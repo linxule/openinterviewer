@@ -83,7 +83,7 @@ OpenRouter is a routing service. Interview content is sent to the selected upstr
 
 ### Default models
 
-Provider catalogs were refreshed on November 22, 2026 to retire deprecated Gemini 2.5/3.1/3.7, Claude 4.5 (`claude-sonnet-4-5`, `claude-opus-4-5`), and GPT-5.6 picker options and add Gemini 4 (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`) and `gpt-6.2-sol`. Without an environment or per-study override, new studies default to `gemini-3.8-flash`, `claude-sonnet-5-5`, `gpt-6.1-sol`, and `openai/gpt-6.1-sol`, respectively. Historical transcripts and saved studies that recorded an older model ID remain readable in the dashboard and study setup, where researchers can select a supported active model before saving or running new interviews.
+The defaults shown in study setup are `gemini-3.8-flash`, `claude-sonnet-5-5`, `gpt-6.1-sol`, and `openai/gpt-6.1-sol`. A saved study's explicit model takes precedence over environment defaults. For callers without a study, direct adapters can fall back to the provider-specific `*_MODEL` variable, then `AI_MODEL`, then their built-in default. Vercel AI Gateway requires an explicit model. See the [5.4.6 release notes](releases/v5.4.6.md) for removed picker options and how to migrate a saved study.
 
 - GPT-6 Luna is available as a lower-cost OpenAI choice.
 - GPT-6.1 Sol and GPT-6.2 Sol require reasoning: turning extra reasoning off selects `low`, not the unsupported `none`.

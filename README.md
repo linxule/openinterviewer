@@ -2,7 +2,7 @@
 
 OpenInterviewer is an open-source platform for adaptive, AI-assisted qualitative interviews. Researchers configure a study, share an opaque participant link, and review transcripts and synthesis in a dashboard. An AI interviewer conducts each interview, and the transcript is saved before any analysis runs.
 
-The latest release is 5.4.5, a maintenance release that updates the AI provider libraries. Version 5.4.4 brought routine dependency updates, and 5.4.3 was a security release that updated Next.js to fix two critical vulnerabilities. Read the [5.4.5](docs/releases/v5.4.5.md), [5.4.4](docs/releases/v5.4.4.md) and [5.4.3](docs/releases/v5.4.3.md) release notes, or [all release notes](docs/releases/).
+The latest release is [5.4.6](docs/releases/v5.4.6.md). It refreshes the study model picker and explains how to migrate saved studies that use removed choices. Read the [upgrade guide](docs/releases/v5.4.6.md#upgrade-an-existing-study) before resuming collection on an affected study, or browse [all release notes](docs/releases/).
 
 The project's own instance is [open-interview.linxule.com](https://open-interview.linxule.com). It is a standalone installation on Cloudflare, with an EU-jurisdiction workspace and provider calls through its own Cloudflare AI Gateway. The former address, `openinterviewer.vercel.app`, redirects there.
 
@@ -133,7 +133,7 @@ For contributors:
 
 - [Development and verification](docs/development.md): checks, test lanes, live-provider smoke test, releases, provider API and model contract, and project structure
 - [Contributing guide](CONTRIBUTING.md) and [agent and architecture guide](AGENTS.md)
-- [Release notes](docs/releases/), latest [5.4.2](docs/releases/v5.4.2.md)
+- [Release notes](docs/releases/), latest [5.4.6](docs/releases/v5.4.6.md)
 - [Translation review, October 2026](docs/translations/REVIEW-2026-10.md)
 
 ## Acknowledgments

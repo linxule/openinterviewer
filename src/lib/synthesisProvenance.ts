@@ -1,6 +1,6 @@
 import type { AggregateSynthesisResult, AIProviderType } from '@/types';
 import { isKnownProviderModel, PROVIDER_MODELS } from './providerRegistry';
-import { gatewayRouteForProvider, isGatewayProvider, toGatewayModelId } from './aiTransport';
+import { gatewayRouteForProvider, isGatewayProvider, toGatewayModelId, type GatewayProviderType } from './aiTransport';
 
 /**
  * Shared validation for server-generated interview, aggregate, and follow-up
@@ -24,13 +24,30 @@ export function validBoundedText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
 }
 
-export function validateProvenance(value: {
+type ProvenanceFields = {
   aiProvider: AIProviderType;
   aiModel: unknown;
   requestedAiModel?: unknown;
   routedProvider?: unknown;
   aiTransport?: unknown;
-}): SynthesisProvenance | null {
+};
+
+// These native choices were selectable through 5.4.5. They can identify a
+// stored result, but must never make a model eligible for a new provider call.
+const HISTORICAL_NATIVE_MODELS: Record<GatewayProviderType, readonly string[]> = {
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-3.7-flash'],
+  claude: ['claude-sonnet-4-5', 'claude-opus-4-5'],
+  openai: ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol'],
+};
+
+export function validateProvenance(value: ProvenanceFields): SynthesisProvenance | null {
+  return readProvenance(value, 'current');
+}
+
+function readProvenance(
+  value: ProvenanceFields,
+  scope: 'current' | 'stored',
+): SynthesisProvenance | null {
   if (!validBoundedText(value.aiModel)
     || !validBoundedText(value.requestedAiModel)) {
     return null;
@@ -41,19 +58,21 @@ export function validateProvenance(value: {
     if (!isKnownProviderModel(value.aiProvider, value.requestedAiModel)
       || !validBoundedText(value.routedProvider)) return null;
   } else if (isGatewayProvider(value.aiProvider)) {
+    const provider = value.aiProvider;
+    const historicalModels = scope === 'stored' ? HISTORICAL_NATIVE_MODELS[provider] : [];
     if (value.routedProvider === undefined) {
-      if (!isKnownProviderModel(value.aiProvider, value.requestedAiModel)) return null;
+      if (!isKnownProviderModel(provider, value.requestedAiModel)
+        && !historicalModels.includes(value.requestedAiModel)) return null;
     } else {
       // A Vercel AI Gateway route never runs through Cloudflare AI Gateway.
       if (value.aiTransport !== undefined) return null;
-      // Describes generation-time execution, regardless of the current
-      // transport setting. Gateway requests use mapped model IDs and one exact
-      // creator route; actual response model IDs remain provider-reported.
-      const provider = value.aiProvider;
+      // Check the exact creator route and its generation-time model mapping,
+      // not the installation's current transport or model defaults.
+      const mapsToRequestedModel = (id: string) =>
+        toGatewayModelId(provider, id) === value.requestedAiModel;
       if (value.routedProvider !== gatewayRouteForProvider(provider)
-        || !PROVIDER_MODELS[provider].some(
-          model => toGatewayModelId(provider, model.id) === value.requestedAiModel,
-        )) return null;
+        || (!PROVIDER_MODELS[provider].some(model => mapsToRequestedModel(model.id))
+          && !historicalModels.some(mapsToRequestedModel))) return null;
     }
   } else {
     return null;
@@ -73,6 +92,7 @@ export function validateProvenance(value: {
  */
 export function aggregateProvenance(
   synthesis: AggregateSynthesisResult,
+  scope: 'current' | 'stored' = 'current',
 ): SynthesisProvenance | null {
-  return validateProvenance(synthesis);
+  return readProvenance(synthesis, scope);
 }

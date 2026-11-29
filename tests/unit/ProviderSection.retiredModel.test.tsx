@@ -98,7 +98,7 @@ describe('retired model historical safety', () => {
     );
 
     const retiredOption = screen.getByRole('option', {
-      name: 'claude-sonnet-4-5 (retired — choose a supported model)',
+      name: 'claude-sonnet-4-5 (not available in this release — choose a supported model)',
     }) as HTMLOptionElement;
     expect(retiredOption.disabled).toBe(true);
     expect(screen.getByRole('alert')).toHaveTextContent('Choose a supported Anthropic Claude model.');
