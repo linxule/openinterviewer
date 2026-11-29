@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_MODEL_BY_PROVIDER, isKnownProviderModel } from '@/lib/providerRegistry';
-import { validateStudyConfig } from '@/lib/studyConfigValidation';
+import { validateStudyConfig, validateStudyConfigUpdate } from '@/lib/studyConfigValidation';
 import { makeStudyConfig } from '../fixtures/models';
 
 describe('current model defaults and retired catalog enforcement', () => {
@@ -54,6 +54,16 @@ describe('current model defaults and retired catalog enforcement', () => {
       ok: false,
       error: 'AI model is not compatible with the selected provider',
     });
+  });
+
+  it('requires an explicit model replacement when editing a study saved on an older release', () => {
+    const previous = makeStudyConfig({ aiProvider: 'gemini', aiModel: 'gemini-2.5-flash', aiProviderCommitment: 'fixed' });
+    expect(validateStudyConfigUpdate(previous, { name: 'Revised study' }, undefined)).toMatchObject({ ok: false });
+    expect(validateStudyConfigUpdate(previous, { aiModel: 'gemini-3.8-flash' }, undefined)).toMatchObject({
+      ok: true,
+      config: { id: previous.id, createdAt: previous.createdAt, aiModel: 'gemini-3.8-flash', aiProviderCommitment: 'fixed' },
+    });
+    expect(previous.aiModel).toBe('gemini-2.5-flash');
   });
 
   it('does not make the expensive flagship or automatic routing a new default or option', () => {

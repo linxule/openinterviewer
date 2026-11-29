@@ -139,6 +139,8 @@ Before rollback, stop collection and explicitly change affected studies to **Off
 
 Changing study configuration advances its revision and invalidates links and participant sessions issued for the previous revision. Generate and distribute a new link after a consequential edit. Pausing/resuming collection and unchanged saves do not advance the revision.
 
+If a release removes your study's configured model from the supported choices, open **Edit study** and explicitly select a replacement before reopening participant access. Follow the [5.4.6 migration steps](releases/v5.4.6.md#upgrade-an-existing-study) for existing interviews and consent.
+
 **New study**, **Edit study** and **Duplicate for testing** have separate draft identities. Reloading an edit loads the matching saved study. A restored stale draft requires review before saving. Duplicate copies configuration only, not interviews, links or analysis. Preview still runs the saved revision.
 
 Pausing blocks participant entry, calls and completion, but preserves the revision and active links. Resuming restores those links; revoked or expired links remain unusable. Saving unchanged configuration does not advance the revision. A real settings change still advances it and invalidates old participant authority.

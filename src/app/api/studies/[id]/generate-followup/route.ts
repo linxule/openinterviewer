@@ -115,7 +115,7 @@ export async function POST(
         { status: 409 },
       );
     }
-    const signedProvenance = aggregateProvenance(stored);
+    const signedProvenance = aggregateProvenance(stored, 'stored');
     if (!signedProvenance) {
       return NextResponse.json(
         { error: 'Stored analysis provenance is incomplete. Re-analyze this study.' },

@@ -58,4 +58,26 @@ describe('synthesis provenance aiTransport (D11)', () => {
     expect(aggregateProvenance({ ...aggregate, aiTransport: 'cloudflare-gateway' })).toMatchObject({ aiTransport: 'cloudflare-gateway' });
     expect(aggregateProvenance({ ...aggregate, aiTransport: 'vercel' as never })).toBeNull();
   });
+
+  it.each([
+    { aiProvider: 'gemini', aiModel: 'gemini-2.5-flash-001', requestedAiModel: 'gemini-2.5-flash' },
+    {
+      aiProvider: 'claude', aiModel: 'claude-sonnet-4-5-20250929',
+      requestedAiModel: 'anthropic/claude-sonnet-4.5', routedProvider: 'anthropic',
+    },
+  ] as const)('reads historic $requestedAiModel without accepting it for new outputs', (provenance) => {
+    const stored: AggregateSynthesisResult = {
+      ...provenance,
+      studyId: 's', studyRevision: 1, interviewIds: ['a'], interviewCount: 1,
+      commonThemes: [], divergentViews: [], keyFindings: [], researchImplications: [],
+      bottomLine: 'x', generatedAt: 1,
+    };
+    expect(aggregateProvenance(stored, 'stored')).toEqual(provenance);
+    expect(aggregateProvenance(stored)).toBeNull();
+    expect(validateProvenance(provenance)).toBeNull();
+    expect(aggregateProvenance({ ...stored, requestedAiModel: 'not-a-known-model' }, 'stored')).toBeNull();
+    if ('routedProvider' in provenance) {
+      expect(aggregateProvenance({ ...stored, routedProvider: 'google' }, 'stored')).toBeNull();
+    }
+  });
 });

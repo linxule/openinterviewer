@@ -66,8 +66,8 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     keyName: 'OPENAI_API_KEY',
     key: SYNTHETIC_SECRETS.OPENAI_API_KEY,
     defaultModel: DEFAULT_OPENAI_MODEL,
-    studyModel: 'gpt-5.6-sol',
-    servedModel: 'gpt-5.6-sol-2026-09-01',
+    studyModel: 'gpt-6.2-sol',
+    servedModel: 'gpt-6.2-sol-2026-09-01',
   },
   claude: {
     host: 'api.anthropic.com',
@@ -86,8 +86,8 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     keyName: 'GEMINI_API_KEY',
     key: 'synthetic-artifact-gemini-key-0001',
     defaultModel: DEFAULT_GEMINI_MODEL,
-    studyModel: 'gemini-2.5-pro',
-    servedModel: 'gemini-2.5-pro-002',
+    studyModel: 'gemini-4-neon',
+    servedModel: 'gemini-4-neon-002',
   },
   openrouter: {
     host: 'openrouter.ai',
@@ -618,7 +618,7 @@ describe('fresh workspace object without WORKSPACE_BOOTSTRAP (gap F2, RT-08)', (
     await expectUninitialized();
     // Sign-in is deliberately available on a held workspace (operators need it).
     const researcher = await signIn(app);
-    const create = await sendJson(app, '/api/studies', 'POST', { config: studyConfig('openai', 'gpt-5.6-sol') }, {
+    const create = await sendJson(app, '/api/studies', 'POST', { config: studyConfig('openai', 'gpt-6.2-sol') }, {
       Cookie: researcher,
       'Idempotency-Key': randomUUID(),
     });

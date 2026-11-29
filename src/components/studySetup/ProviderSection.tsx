@@ -275,7 +275,7 @@ export function ProviderSection({
         >
           {!selectedModelValid && draft.aiProvider !== 'openrouter' && draft.aiModel ? (
             <option value={draft.aiModel} disabled>
-              {draft.aiModel} (retired — choose a supported model)
+              {draft.aiModel} (not available in this release — choose a supported model)
             </option>
           ) : null}
           {selectedProviderModels.map((model) => (
