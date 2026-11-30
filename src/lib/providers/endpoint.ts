@@ -4,11 +4,11 @@
 // Worker env.
 //
 // resolveProviderRoute() is shared by the fetch path, the Queue consumer and
-// readiness, so the three cannot drift; providerEndpoint(provider, route) and
-// effectiveTransport(route, provider) are the only places that turn a route
-// into a destination. Two routes exist: `direct` (each provider's own API)
-// and `cloudflare-gateway` (the installation's Cloudflare AI Gateway, on each
-// provider's native gateway path, with a fixed header set).
+// readiness, so the three cannot drift; providerEndpoint(provider, route) is
+// the only place that turns a route into a destination. Two routes exist:
+// `direct` (each provider's own API) and `cloudflare-gateway` (the
+// installation's Cloudflare AI Gateway, on each provider's native gateway
+// path, with a fixed header set).
 
 import type { AIProviderType } from '@/types';
 import type { AITransport } from '../aiTransport';
@@ -205,37 +205,16 @@ export function resolveProviderRoute(env: RouteEnv): ProviderRouteResolution {
   return { ok: true, route: { transport: 'direct' } };
 }
 
-/**
- * The transport a request for `provider` actually uses on `route`. Per
- * provider so that a provider the gateway cannot serve can stay direct and
- * still be disclosed truthfully; today every provider follows
- * the route.
- */
-export function effectiveTransport(route: ProviderRoute, provider: AIProviderType): EffectiveTransport {
-  void provider;
-  return route.transport;
-}
-
 export function providerEndpoint(provider: AIProviderType, route: ProviderRoute): ProviderEndpoint {
-  const transport = effectiveTransport(route, provider);
-  if (transport === 'cloudflare-gateway' && route.transport === 'cloudflare-gateway') {
+  if (route.transport === 'cloudflare-gateway') {
     const suffix = provider === 'openrouter' ? OPENROUTER_GATEWAY_SUFFIX : '';
     return {
-      transport,
+      transport: route.transport,
       baseURL: `${CF_AI_GATEWAY_ORIGIN}/v1/${route.accountId}/${route.gatewayId}/${GATEWAY_SLUG[provider]}${suffix}`,
       headers: cfAigRequestHeaders(route.token),
     };
   }
   return { transport: 'direct', baseURL: DIRECT_BASE_URL[provider], headers: {} };
-}
-
-/**
- * Whether participant content consented under `disclosed` may be sent on
- * `current`. Direct is always covered: it sends to the named provider
- * only, which every disclosure names. Anything else must match exactly.
- */
-export function covers(disclosed: EffectiveTransport, current: EffectiveTransport): boolean {
-  return current === 'direct' || disclosed === current;
 }
 
 /**

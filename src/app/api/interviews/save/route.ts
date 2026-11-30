@@ -182,20 +182,11 @@ export async function POST(request: Request) {
     if (ratePlan.status === 'refused') return ratePlan.response;
     const rateLimits = ratePlan.rows;
 
-    // The transport disclosed at consent (absent = direct) travels with the
-    // record and the initial generation. Saving makes no provider call, so it
-    // is never refused for coverage.
-    const consentTransport = consentRecord!.disclosedTransport === 'cloudflare-gateway'
-      ? 'cloudflare-gateway' as const
-      : undefined;
     // The store commits the initial analysis job with the save, so its frozen
     // inputs (with the explicit model) are resolved before persistence.
-    const frozen = frozenAnalysisInput(canonical.study, consentTransport);
+    const frozen = frozenAnalysisInput(canonical.study);
     if (!frozen.ok) return frozen.response;
     const initialAnalysis = frozen.input;
-
-    const commitment = canonical.study.config.aiProviderCommitment;
-    const providerCommitmentMember = commitment ? { providerCommitment: commitment } : {};
 
     // Build the interview with server-controlled identity and timestamps.
     const now = Date.now();
@@ -232,14 +223,11 @@ export async function POST(request: Request) {
       studyRevision: canonical.study.revision,
       consentHash: consentRecord!.consentHash,
       consentAcceptedAt: consentRecord!.acceptedAt,
-      ...(consentTransport ? { consentTransport } : {}),
       // The researcher's own choice, at the revision this session is pinned
       // to. Never from the body: see interviewSubmission.ts's explicit field
       // copy, which drops any client-asserted conducting model.
       conductedByProvider: canonical.study.config.aiProvider,
       conductedByModel: canonical.study.config.aiModel,
-      // What the consent notice promised about the provider, at this revision.
-      ...providerCommitmentMember,
       ...(canonical.study.config.interviewerInstructions !== undefined
         ? { conductedWithInstructions: canonical.study.config.interviewerInstructions }
         : {}),
@@ -261,12 +249,8 @@ export async function POST(request: Request) {
       createdAt: clientData.createdAt ?? null,
       consentHash: consentRecord!.consentHash,
       consentAcceptedAt: consentRecord!.acceptedAt,
-      // Only when present, so a direct fingerprint is unchanged.
-      ...(consentTransport ? { consentTransport } : {}),
       conductedByProvider: canonical.study.config.aiProvider,
       conductedByModel: canonical.study.config.aiModel,
-      // Only when present, so a fingerprint without a commitment is unchanged.
-      ...providerCommitmentMember,
       ...(canonical.study.config.interviewerInstructions !== undefined
         ? { conductedWithInstructions: canonical.study.config.interviewerInstructions }
         : {}),

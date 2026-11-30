@@ -16,7 +16,6 @@ import {
   ProfileFieldStatus,
   ProfileField
 } from './types';
-import { isAITransport, type AITransport } from './lib/aiTransport';
 import { isInterviewLanguage, type InterviewLanguage } from './lib/i18n/languages';
 import { tolerantStorage } from './lib/tolerantSessionStorage';
 
@@ -86,11 +85,6 @@ interface ResearchState {
   currentStep: AppStep;
   previousStep: AppStep | null;
   viewMode: ViewMode;
-  /**
-   * The transport the consent page discloses. `null` means it could not be
-   * established (an unknown persisted value): consent fails closed.
-   */
-  aiTransport: AITransport | null;
 
   // Study Configuration (Researcher-defined)
   studyConfig: StudyConfig | null;
@@ -128,7 +122,6 @@ interface ResearchState {
   // Actions - Navigation
   setStep: (step: AppStep) => void;
   setViewMode: (mode: ViewMode) => void;
-  setAiTransport: (transport: AITransport) => void;
 
   // Actions - Study Config
   setStudyConfig: (config: StudyConfig) => void;
@@ -163,17 +156,11 @@ interface ResearchState {
   beginParticipantSession: (
     studyConfig: StudyConfig,
     sessionHandle?: string | null,
-    aiTransport?: AITransport,
   ) => void;
 
   // Actions - Reset
   reset: () => void;
   resetParticipant: () => void;
-}
-
-/** A persisted transport is kept only when it is one this version can disclose; otherwise the consent page refuses. */
-export function migratedTransport(value: unknown): AITransport | null {
-  return isAITransport(value) ? value : null;
 }
 
 /** The sessionStorage key of the persisted store (src/lib/participantLinkHandover.ts reads it back). */
@@ -187,7 +174,6 @@ export const useStore = create<ResearchState>()(
       currentStep: 'setup',
       previousStep: null,
       viewMode: 'researcher',
-      aiTransport: 'direct',
       studyConfig: null,
       participantProfile: null,
       consentGiven: false,
@@ -209,7 +195,6 @@ export const useStore = create<ResearchState>()(
       })),
 
       setViewMode: (mode) => set({ viewMode: mode }),
-      setAiTransport: (aiTransport) => set({ aiTransport }),
 
       setStudyConfig: (config) => set({ studyConfig: config }),
 
@@ -329,11 +314,10 @@ export const useStore = create<ResearchState>()(
 
       setBehaviorData: (data) => set({ behaviorData: data }),
 
-      beginParticipantSession: (config, sessionHandle = null, aiTransport = 'direct') => set({
+      beginParticipantSession: (config, sessionHandle = null) => set({
         studyConfig: config,
         participantSessionHandle: sessionHandle,
         participantLanguage: null,
-        aiTransport,
         viewMode: 'participant',
         currentStep: 'consent',
         previousStep: null,
@@ -353,7 +337,6 @@ export const useStore = create<ResearchState>()(
         currentStep: 'setup',
         previousStep: null,
         viewMode: 'researcher',
-        aiTransport: 'direct',
         studyConfig: null,
         participantProfile: null,
         consentGiven: false,
@@ -397,13 +380,11 @@ export const useStore = create<ResearchState>()(
         }
         const cleanState = { ...(persistedState as Record<string, unknown>) };
         delete cleanState.participantToken;
-        cleanState.aiTransport = migratedTransport(cleanState.aiTransport);
         if (!isInterviewLanguage(cleanState.participantLanguage)) cleanState.participantLanguage = null;
         return cleanState as unknown as ResearchState;
       },
       partialize: (state) => ({
         viewMode: state.viewMode,
-        aiTransport: state.aiTransport,
         studyConfig: state.studyConfig,
         participantProfile: state.participantProfile,
         consentGiven: state.consentGiven,

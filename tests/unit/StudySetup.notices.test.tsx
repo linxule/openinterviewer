@@ -36,7 +36,6 @@ function seedStore(overrides: Record<string, unknown> = {}) {
     setStep: vi.fn(),
     loadExampleStudy: vi.fn(),
     setViewMode: vi.fn(),
-    setAiTransport: vi.fn(),
     resetParticipant: vi.fn(),
     ...overrides,
   });

@@ -93,7 +93,7 @@ Contributing or working with a coding agent? Start with [`CONTRIBUTING.md`](CONT
 
 For researchers:
 
-- [Research guide](docs/research-guide.md): the demo and sample study, running a study, interviewer control and question craft, provider disclosure, languages, voice input, revisions, Explore, exports, projects and researcher AI request limits
+- [Research guide](docs/research-guide.md): the demo and sample study, running a study, interviewer control and question craft, consent and the AI provider, languages, voice input, revisions, Explore, exports, projects and researcher AI request limits
 
 For people running an instance:
 

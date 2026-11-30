@@ -70,7 +70,6 @@ beforeEach(() => {
     setStep: vi.fn(),
     loadExampleStudy: vi.fn(),
     setViewMode: vi.fn(),
-    setAiTransport: vi.fn(),
     resetParticipant: vi.fn(),
   });
 });
@@ -159,7 +158,6 @@ describe('StudySetup document mode (read-mode for saved studies)', () => {
       setStep: vi.fn(),
       loadExampleStudy: vi.fn(),
       setViewMode: vi.fn(),
-      setAiTransport: vi.fn(),
       resetParticipant: vi.fn(),
     });
   }
@@ -282,7 +280,6 @@ describe('StudySetup document mode (read-mode for saved studies)', () => {
       setStep: vi.fn(),
       loadExampleStudy: vi.fn(),
       setViewMode: vi.fn(),
-      setAiTransport: vi.fn(),
       resetParticipant: vi.fn(),
     });
     render(<StudySetup />);
@@ -304,7 +301,6 @@ describe('StudySetup Thank-You Screen section', () => {
       setStep: vi.fn(),
       loadExampleStudy: vi.fn(),
       setViewMode: vi.fn(),
-      setAiTransport: vi.fn(),
       resetParticipant: vi.fn(),
     });
   }

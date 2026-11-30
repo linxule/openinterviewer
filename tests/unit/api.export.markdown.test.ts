@@ -82,16 +82,16 @@ describe('transcripts Markdown builder', () => {
   });
 
   it("records what each participant was told, and never fills in a legacy record's provider", () => {
-    expect(participantTermsLine(interview())).toBe('AI interviewer: Claude Sonnet 5.5 (Anthropic Claude), direct; told the study would use only this provider and model.');
+    expect(participantTermsLine(interview())).toBe('AI interviewer: Claude Sonnet 5.5 (Anthropic Claude); Consent notice named claude-sonnet-5-5 (claude).');
     expect(participantTermsLine(interview({ providerCommitment: 'may-change', consentTransport: 'cloudflare-gateway' })))
-      .toContain('via Cloudflare AI Gateway; told the researcher may use a different AI provider or model');
+      .toContain('; Consent notice said the AI provider or model may change and named the Cloudflare AI Gateway route.');
     expect(participantTermsLine(interview({ conductedByProvider: undefined, conductedByModel: undefined, providerCommitment: undefined })))
-      .toBe('AI interviewer: not recorded, direct; no provider commitment recorded.');
+      .toBe('AI interviewer: not recorded.');
     // A model this release does not list is named by its id.
     expect(participantTermsLine(interview({ conductedByProvider: 'gemini', conductedByModel: 'gemini-2.5-flash' })))
       .toContain('gemini-2.5-flash (Google Gemini)');
     const markdown = buildTranscriptsMarkdown(study, [interview()], exportedAt);
-    expect(markdown).toContain('sending this file to a different AI');
+    expect(markdown).toContain('check it against the consent text your');
     expect(markdown).toContain('- Exported: 2026-10-08T12:00:00Z');
     expect(markdown).toContain('- Started: 2026-10-01T09:00:00Z');
     expect(markdown).toContain('How do people \\*really\\* work?');

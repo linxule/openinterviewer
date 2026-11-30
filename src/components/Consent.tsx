@@ -3,15 +3,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/store';
-import { PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import { buildParticipantOrPreviewHeaders } from '@/services/participantHeaders';
-import { Button, Disclosure, Label, Verbatim } from '@/components/ui';
+import { Button, Label, Verbatim } from '@/components/ui';
 import NavigationStatus from '@/components/NavigationStatus';
 import NoSessionNotice from '@/components/NoSessionNotice';
 import { previewSetupDestination } from '@/lib/previewSetupDestination';
 import { consentTextFor, hasLanguageSetting, LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { useParticipantLanguage } from '@/lib/i18n/useParticipantLanguage';
-import { isAITransport } from '@/lib/aiTransport';
 
 const Consent: React.FC = () => {
   const router = useRouter();
@@ -22,7 +20,6 @@ const Consent: React.FC = () => {
     viewMode,
     initializeProfile,
     participantSessionHandle,
-    aiTransport,
     setParticipantLanguage,
   } = useStore();
   const { language, messages, languages } = useParticipantLanguage();
@@ -41,11 +38,8 @@ const Consent: React.FC = () => {
     return () => { mounted.current = false; };
   }, []);
 
-  // Only a known transport is disclosed; anything else fails closed.
-  const disclosedTransport = isAITransport(aiTransport) ? aiTransport : null;
-
   const handleConsent = async () => {
-    if (!studyConfig || !disclosedTransport || isSubmitting || isOpening || isReturning) return;
+    if (!studyConfig || isSubmitting || isOpening || isReturning) return;
 
     setIsSubmitting(true);
     setConsentError(null);
@@ -56,10 +50,8 @@ const Consent: React.FC = () => {
           researcherPreview: viewMode === 'preview',
           participantSessionHandle,
         }),
-        // The transport this page disclosed; the server records consent only
-        // when it is still the one the study uses. The language names the
-        // consent text read, which the server hashes.
-        body: JSON.stringify({ studyId: studyConfig.id, disclosedTransport, ...(hasSetting ? { language } : {}) }),
+        // The language names the consent text read, which the server hashes.
+        body: JSON.stringify({ studyId: studyConfig.id, ...(hasSetting ? { language } : {}) }),
       });
       const data = await response.json().catch(() => ({})) as {
         acceptedAt?: number;
@@ -96,7 +88,6 @@ const Consent: React.FC = () => {
 
   // Server copy is English; other languages show the matching message by code or status.
   function consentErrorCopy(status: number, data: { error?: string; code?: string }): string {
-    if (data.code === 'DISCLOSURE_CHANGED') return m.errors.disclosureChanged;
     if (data.code === 'LANGUAGE_NOT_OFFERED') return m.errors.languageNotOffered;
     if (language === 'en' && data.error) return data.error;
     if (status === 503 || status === 429) return m.errors.unavailable;
@@ -107,39 +98,6 @@ const Consent: React.FC = () => {
   if (isReturning) return <NavigationStatus>{m.returning}</NavigationStatus>;
 
   if (!studyConfig) return <NoSessionNotice />;
-
-  const selectedProviderId = studyConfig.aiProvider;
-  const selectedProviderName = PROVIDER_OPTIONS.find(provider => provider.id === selectedProviderId)?.label;
-  const providerConfigurationReady = Boolean(
-    selectedProviderId && selectedProviderName && studyConfig.aiModel && disclosedTransport,
-  );
-  // The study's promise about the provider (lib/providerCommitment.ts). Shown
-  // only with a ready configuration; absent on studies saved before it existed.
-  const selectedModelName = selectedProviderId && studyConfig.aiModel
-    ? PROVIDER_MODELS[selectedProviderId].find(model => model.id === studyConfig.aiModel)?.label ?? studyConfig.aiModel
-    : undefined;
-  const providerCommitmentNotice = !providerConfigurationReady
-    ? null
-    : studyConfig.aiProviderCommitment === 'fixed'
-    ? selectedProviderId === 'openrouter'
-      // OpenRouter picks the upstream inference provider per request (no
-      // pinning), so the promise covers the service and the model only.
-      ? m.commitment.fixedOpenRouter(selectedModelName!)
-      : m.commitment.fixed(selectedModelName!, selectedProviderName!)
-    : studyConfig.aiProviderCommitment === 'may-change'
-    ? m.commitment.mayChange
-    : null;
-  const providerDisclosure = !disclosedTransport
-    ? m.transport.unconfirmed
-    : !providerConfigurationReady
-    ? m.transport.notReady
-    : disclosedTransport === 'cloudflare-gateway'
-    ? selectedProviderId === 'openrouter'
-      ? m.transport.cloudflareGatewayOpenRouter
-      : m.transport.cloudflareGateway(selectedProviderName!)
-    : selectedProviderId === 'openrouter'
-    ? m.transport.directOpenRouter
-    : m.transport.direct(selectedProviderName!);
 
   return (
     <main className="min-h-dvh bg-paper-0 px-4 py-12 sm:px-8 sm:py-20">
@@ -212,8 +170,7 @@ const Consent: React.FC = () => {
         <div className="bg-paper-2 p-4 font-sans text-[13px] leading-[20px] text-ink-700">
           <strong className="text-ink-900">{m.dataNoticeLabel}</strong>{' '}
           <span className="font-mono">
-            {providerDisclosure}
-            {providerCommitmentNotice ? <>{' '}{providerCommitmentNotice}</> : null}
+            {m.aiProcessing}
             {studyConfig.voiceInput === 'installation' || studyConfig.voiceInput === 'browser' || studyConfig.voiceInput === 'device'
               ? <>{' '}{m.voice[studyConfig.voiceInput]}</>
               : null}
@@ -223,12 +180,6 @@ const Consent: React.FC = () => {
             ? <>{' '}{m.researcherContact} <span className="font-sans text-ink-900">{studyConfig.researcherContact}</span></>
             : null}
         </div>
-
-        {!providerConfigurationReady && (
-          <Disclosure role="alert">
-            {disclosedTransport ? m.unavailableSettings : m.unavailableReopen}
-          </Disclosure>
-        )}
 
         {consentError && (
           <p role="alert" className="bg-error px-4 py-3 font-sans text-[15px] leading-[24px] text-paper-1">
@@ -246,7 +197,7 @@ const Consent: React.FC = () => {
             type="button"
             variant="primary"
             onClick={handleConsent}
-            disabled={isSubmitting || isOpening || !providerConfigurationReady}
+            disabled={isSubmitting || isOpening}
             aria-busy={isSubmitting || isOpening}
             className="w-full"
           >

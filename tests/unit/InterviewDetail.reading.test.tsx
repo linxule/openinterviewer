@@ -116,6 +116,29 @@ describe('InterviewDetail reading surface', () => {
     expect(footer.textContent?.startsWith('Conducted by gemini-3.7-flash · Synthesized by gemini-2.5-flash')).toBe(true);
   });
 
+  it('shows what a 5.x consent notice named, in one line, only when the record carries it', async () => {
+    storageMock.getInterview.mockResolvedValue(makeStoredInterview({
+      ...interview,
+      conductedByProvider: 'claude',
+      conductedByModel: 'claude-sonnet-5',
+      providerCommitment: 'fixed',
+      consentTransport: 'cloudflare-gateway',
+    }));
+    const page = renderInterviewDetail();
+    expect(await screen.findByText('Consent notice named claude-sonnet-5 (claude) and the Cloudflare AI Gateway route')).toBeInTheDocument();
+    page.unmount();
+
+    storageMock.getInterview.mockResolvedValue(makeStoredInterview({ ...interview, providerCommitment: 'may-change' }));
+    const mayChange = renderInterviewDetail();
+    expect(await screen.findByText('Consent notice said the AI provider or model may change')).toBeInTheDocument();
+    mayChange.unmount();
+
+    storageMock.getInterview.mockResolvedValue(interview);
+    renderInterviewDetail();
+    await screen.findByText('What brought you here today?');
+    expect(screen.queryByText(/^Consent notice/)).not.toBeInTheDocument();
+  });
+
   it('leaves the page frame to the shell', async () => {
     const { container } = renderInterviewDetail();
     await screen.findByText('What brought you here today?');

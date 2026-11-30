@@ -222,8 +222,6 @@ export interface ParticipantConsentRecord {
   studyRevision: number;
   consentHash: string;
   acceptedAt: number;
-  /** The provider transport shown to the participant; absent means direct. */
-  disclosedTransport?: 'cloudflare-gateway';
 }
 
 export type ConsentBinding = {
@@ -231,12 +229,6 @@ export type ConsentBinding = {
   studyId: string;
   studyRevision: number;
   consentText: string;
-  /**
-   * recordConsent only: the transport the participant was shown (absent =
-   * direct). Part of the record's identity: a replay with another value is a
-   * conflict.
-   */
-  disclosedTransport?: 'cloudflare-gateway';
 };
 
 export type RecordConsentOutcome =
@@ -388,14 +380,6 @@ export type AggregateInputsPage =
   | { status: 'ok'; interviews: StoredInterview[]; nextCursor: string | null; totalEligible: number }
   | { status: 'unavailable' };
 
-/**
- * The paid route that aggregate inputs feed. Aggregate synthesis ends in a
- * researcher mutation, so the store serves its inputs only while open;
- * follow-up generation writes nothing and is also served while draining.
- * Absent means `aggregate`, the stricter fence.
- */
-export type AggregateInputsPurpose = 'aggregate' | 'follow-up';
-
 export interface WorkspaceStorePort {
   readonly projects: import('../projects/types').ProjectsStorePort;
   readonly exploration: ExplorationStorePort;
@@ -475,7 +459,6 @@ export interface WorkspaceStorePort {
     cursor: string | null;
     pageSize: number;
     maxPageBytes: number;
-    purpose?: AggregateInputsPurpose;
   }): Promise<AggregateInputsPage>;
 }
 

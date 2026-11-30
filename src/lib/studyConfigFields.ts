@@ -14,7 +14,6 @@ export const STUDY_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   'aiBehavior',
   'aiProvider',
   'aiModel',
-  'aiProviderCommitment',
   'consentText',
   'researcherContact',
   'thankYouText',

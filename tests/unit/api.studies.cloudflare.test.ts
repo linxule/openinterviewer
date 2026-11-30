@@ -830,26 +830,15 @@ describe('POST /api/studies/[id]/generate-followup on Cloudflare', () => {
     store.getAggregate.mockResolvedValue({ status: 'found', aggregate: storedAggregate });
   });
 
-  it('allowed while draining; reads eligibility in bounded pages and stops once every source is seen', async () => {
+  it('allowed while draining; uses the stored aggregate and reads no interview', async () => {
     store.readiness.mockResolvedValue(ready('draining'));
-    store.readAggregateInputs.mockResolvedValueOnce({
-      status: 'ok',
-      interviews: [analyzed(study, 'a'), analyzed(study, 'b')],
-      nextCursor: 'more',
-      totalEligible: 40,
-    });
 
     const response = await generateFollowup(followupRequest(), params);
 
     expect(response.status).toBe(200);
-    expect(store.readAggregateInputs).toHaveBeenCalledTimes(1);
-    expect(store.readAggregateInputs).toHaveBeenCalledWith(expect.objectContaining({
-      studyId: study.id,
-      studyRevision: 3,
-      cursor: null,
-    }));
+    expect(store.readAggregateInputs).not.toHaveBeenCalled();
     expect(store.listInterviews).not.toHaveBeenCalled();
-    expect(generateFollowupStudy).toHaveBeenCalledTimes(1);
+    expect(generateFollowupStudy).toHaveBeenCalledWith(study.config, storedAggregate);
   });
 
   it('refused while frozen or in recovery before any read or provider call', async () => {
@@ -863,47 +852,17 @@ describe('POST /api/studies/[id]/generate-followup on Cloudflare', () => {
     expect(generateFollowupStudy).not.toHaveBeenCalled();
   });
 
-  it('an unreachable workspace or input page is a retryable 503 without a provider call', async () => {
+  it('an unreachable workspace or aggregate is a retryable 503 without a provider call', async () => {
     store.readiness.mockResolvedValueOnce({ status: 'unavailable' });
     const unready = await generateFollowup(followupRequest(), params);
     expect(unready.status).toBe(503);
     await expect(unready.json()).resolves.toEqual({ error: 'Study storage is temporarily unavailable.', retryable: true });
 
     store.readiness.mockResolvedValue(ready());
-    store.readAggregateInputs.mockResolvedValueOnce({ status: 'unavailable' });
-    const pageLost = await generateFollowup(followupRequest(), params);
-    expect(pageLost.status).toBe(503);
-    await expect(pageLost.json()).resolves.toEqual({ error: 'Interview storage is temporarily unavailable.', retryable: true });
-    expect(generateFollowupStudy).not.toHaveBeenCalled();
-  });
-
-  it('keeps the count-based 413 (study interview count and eligible count) without a provider call', async () => {
-    store.readiness.mockResolvedValue(ready());
-    const tooLargeBody = { error: 'This study has too many interviews for interactive follow-up generation.' };
-
-    store.getStudy.mockResolvedValueOnce({ status: 'found', study: { ...study, interviewCount: 1_001 } });
-    const byStudyCount = await generateFollowup(followupRequest(), params);
-    expect(byStudyCount.status).toBe(413);
-    await expect(byStudyCount.json()).resolves.toEqual(tooLargeBody);
-    expect(store.readAggregateInputs).not.toHaveBeenCalled();
-
-    store.readAggregateInputs.mockResolvedValueOnce({ status: 'ok', interviews: [], nextCursor: 'c', totalEligible: 1_001 });
-    const byEligibleCount = await generateFollowup(followupRequest(), params);
-    expect(byEligibleCount.status).toBe(413);
-    await expect(byEligibleCount.json()).resolves.toEqual(tooLargeBody);
-    expect(generateFollowupStudy).not.toHaveBeenCalled();
-  });
-
-  it('a source that is no longer an eligible current-revision input is 409 without a provider call', async () => {
-    store.readiness.mockResolvedValue(ready());
-    store.readAggregateInputs
-      .mockResolvedValueOnce({ status: 'ok', interviews: [analyzed(study, 'a')], nextCursor: 'c1', totalEligible: 2 })
-      .mockResolvedValueOnce({ status: 'ok', interviews: [analyzed(study, 'z')], nextCursor: null, totalEligible: 2 });
-
-    const response = await generateFollowup(followupRequest(), params);
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({ error: 'Synthesis interview provenance is invalid.' });
+    store.getAggregate.mockResolvedValueOnce({ status: 'unavailable' });
+    const aggregateLost = await generateFollowup(followupRequest(), params);
+    expect(aggregateLost.status).toBe(503);
+    await expect(aggregateLost.json()).resolves.toEqual({ error: 'Analysis storage is temporarily unavailable.', retryable: true });
     expect(generateFollowupStudy).not.toHaveBeenCalled();
   });
 });
@@ -1012,10 +971,7 @@ describe('/api/demo/seed on Cloudflare', () => {
   });
 });
 
-// on researcher paid calls: every included transcript's consent
-// must cover the transport of the call; an uncovered one refuses the whole
-// call before the provider, and interviews are never silently dropped.
-describe('aggregate and follow-up consent coverage on Cloudflare AI Gateway', () => {
+describe('aggregate synthesis on Cloudflare AI Gateway', () => {
   const GATEWAY_ROUTE: ProviderRoute = {
     transport: 'cloudflare-gateway',
     accountId: '0123456789abcdef0123456789abcdef',
@@ -1024,37 +980,15 @@ describe('aggregate and follow-up consent coverage on Cloudflare AI Gateway', ()
   };
   const aggregateRequest = (studyId: string) =>
     jsonRequest('http://localhost/api/synthesis/aggregate', 'POST', { studyId });
-  const gatewayConsented = (study: StoredStudy, id: string) => analyzed(study, id, { consentTransport: 'cloudflare-gateway' });
 
-  it('aggregate: refuses on the gateway when any included interview was consented direct, before the provider', async () => {
+  it('runs over interviews collected on either route and records aiTransport', async () => {
     authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
     const study = studyAt(2);
     store.readiness.mockResolvedValue(ready());
     store.getStudy.mockResolvedValue({ status: 'found', study });
     store.readAggregateInputs.mockResolvedValue({
       status: 'ok',
-      interviews: [gatewayConsented(study, 'a'), analyzed(study, 'b'), analyzed(study, 'c')],
-      nextCursor: null,
-      totalEligible: 3,
-    });
-
-    const response = await synthesizeAggregateRoute(aggregateRequest(study.id));
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 2 });
-    expect(getInterviewProvider).not.toHaveBeenCalled();
-    expect(synthesizeAggregate).not.toHaveBeenCalled();
-    expect(store.saveAggregate).not.toHaveBeenCalled();
-  });
-
-  it('aggregate: runs on the gateway when every interview was consented to it, and records aiTransport', async () => {
-    authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
-    const study = studyAt(2);
-    store.readiness.mockResolvedValue(ready());
-    store.getStudy.mockResolvedValue({ status: 'found', study });
-    store.readAggregateInputs.mockResolvedValue({
-      status: 'ok',
-      interviews: [gatewayConsented(study, 'a'), gatewayConsented(study, 'b')],
+      interviews: [analyzed(study, 'a', { consentTransport: 'cloudflare-gateway' }), analyzed(study, 'b')],
       nextCursor: null,
       totalEligible: 2,
     });
@@ -1071,181 +1005,9 @@ describe('aggregate and follow-up consent coverage on Cloudflare AI Gateway', ()
     expect(body.synthesis).toMatchObject({ aiTransport: 'cloudflare-gateway', aiModel: 'gpt-6.1-sol-served' });
     expect(store.saveAggregate).toHaveBeenCalledWith(expect.objectContaining({ aiTransport: 'cloudflare-gateway' }));
   });
-
-  it('aggregate: direct transport is always covered, whatever the interviews were consented to', async () => {
-    const study = studyAt(2);
-    store.readiness.mockResolvedValue(ready());
-    store.getStudy.mockResolvedValue({ status: 'found', study });
-    store.readAggregateInputs.mockResolvedValue({
-      status: 'ok',
-      interviews: [gatewayConsented(study, 'a'), analyzed(study, 'b')],
-      nextCursor: null,
-      totalEligible: 2,
-    });
-    store.saveAggregate.mockResolvedValue('saved');
-
-    const response = await synthesizeAggregateRoute(aggregateRequest(study.id));
-
-    expect(response.status).toBe(200);
-    expect((await response.json()).synthesis).not.toHaveProperty('aiTransport');
-  });
-
-  it('aggregate: an invalid route refuses before the provider, never assuming direct', async () => {
-    authorize(cloudflareContext({ providerRoute: null }));
-    const study = studyAt(2);
-    store.readiness.mockResolvedValue(ready());
-    store.getStudy.mockResolvedValue({ status: 'found', study });
-    store.readAggregateInputs.mockResolvedValue({
-      status: 'ok', interviews: [analyzed(study, 'a'), analyzed(study, 'b')], nextCursor: null, totalEligible: 2,
-    });
-
-    const response = await synthesizeAggregateRoute(aggregateRequest(study.id));
-
-    expect(response.status).toBe(502);
-    expect(synthesizeAggregate).not.toHaveBeenCalled();
-  });
-
-  // (sample workspace): the seeded fixtures are synthetic and carry no
-  // disclosure, so they need none; a real interview beside them still does.
-  describe('sample workspace', () => {
-    const sample = studyAt(2, { id: SAMPLE_STUDY_ID });
-    const fixture = (id: string) => analyzed(sample, id);
-
-    beforeEach(() => {
-      authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
-      store.readiness.mockResolvedValue(ready());
-      store.getStudy.mockResolvedValue({ status: 'found', study: sample });
-      store.saveAggregate.mockResolvedValue('saved');
-    });
-
-    it('aggregate: the seeded fixtures run on the gateway', async () => {
-      store.readAggregateInputs.mockResolvedValue({
-        status: 'ok',
-        interviews: [fixture('interview-demo-sarah'), fixture('interview-demo-marcus'), fixture('interview-demo-priya')],
-        nextCursor: null,
-        totalEligible: 3,
-      });
-
-      const response = await synthesizeAggregateRoute(aggregateRequest(sample.id));
-
-      expect(response.status).toBe(200);
-      expect(synthesizeAggregate).toHaveBeenCalledTimes(1);
-    });
-
-    it('aggregate: a direct-consented participant interview in the sample study is still refused', async () => {
-      store.readAggregateInputs.mockResolvedValue({
-        status: 'ok',
-        interviews: [fixture('interview-demo-sarah'), fixture('interview-demo-marcus'), analyzed(sample, 'session-real')],
-        nextCursor: null,
-        totalEligible: 3,
-      });
-
-      const response = await synthesizeAggregateRoute(aggregateRequest(sample.id));
-
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 1 });
-      expect(synthesizeAggregate).not.toHaveBeenCalled();
-    });
-
-    it('aggregate: fixture ids outside the sample study get no exemption', async () => {
-      const other = studyAt(2);
-      store.getStudy.mockResolvedValue({ status: 'found', study: other });
-      store.readAggregateInputs.mockResolvedValue({
-        status: 'ok',
-        interviews: [analyzed(other, 'interview-demo-sarah'), analyzed(other, 'interview-demo-marcus')],
-        nextCursor: null,
-        totalEligible: 2,
-      });
-
-      const response = await synthesizeAggregateRoute(aggregateRequest(other.id));
-
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ uncoveredInterviewCount: 2 });
-    });
-
-    it('follow-up: an aggregate of the seeded fixtures runs on the gateway', async () => {
-      store.getAggregate.mockResolvedValue({
-        status: 'found',
-        aggregate: {
-          studyId: sample.id, studyRevision: 2, interviewIds: ['interview-demo-sarah', 'interview-demo-marcus'], interviewCount: 2,
-          aiProvider: 'openai', aiModel: 'gpt-6.1-sol-served', requestedAiModel: 'gpt-6.1-sol',
-          commonThemes: [{ theme: 'Trust', frequency: 2, representativeQuotes: ['A'] }], divergentViews: [],
-          keyFindings: ['Trust matters'], researchImplications: ['Study ownership'], bottomLine: 'Ownership shapes trust.',
-          generatedAt: 1, savedAt: 2,
-        } as unknown as StoredAggregateSynthesis,
-      });
-      store.readAggregateInputs.mockResolvedValue({
-        status: 'ok',
-        interviews: [fixture('interview-demo-sarah'), fixture('interview-demo-marcus')],
-        nextCursor: null,
-        totalEligible: 2,
-      });
-
-      const response = await generateFollowup(
-        new Request('http://localhost', { method: 'POST', headers: { Cookie: researcherCookie } }),
-        { params: Promise.resolve({ id: sample.id }) },
-      );
-
-      expect(response.status).toBe(200);
-      expect(generateFollowupStudy).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('follow-up', () => {
-    const study = studyAt(3);
-    const params = { params: Promise.resolve({ id: study.id }) };
-    const followupRequest = () => new Request('http://localhost', { method: 'POST', headers: { Cookie: researcherCookie } });
-    const storedAggregate = {
-      studyId: study.id, studyRevision: 3, interviewIds: ['a', 'b'], interviewCount: 2,
-      aiProvider: 'openai', aiModel: 'gpt-6.1-sol-served', requestedAiModel: 'gpt-6.1-sol',
-      commonThemes: [{ theme: 'Trust', frequency: 2, representativeQuotes: ['A'] }], divergentViews: [],
-      keyFindings: ['Trust matters'], researchImplications: ['Study ownership'], bottomLine: 'Ownership shapes trust.',
-      generatedAt: 1, savedAt: 2,
-    } as unknown as StoredAggregateSynthesis;
-
-    beforeEach(() => {
-      store.readiness.mockResolvedValue(ready());
-      store.getStudy.mockResolvedValue({ status: 'found', study });
-      store.getAggregate.mockResolvedValue({ status: 'found', aggregate: storedAggregate });
-    });
-
-    it('refuses on the gateway when a source interview was consented direct, before the provider', async () => {
-      authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
-      store.readAggregateInputs.mockResolvedValue({
-        status: 'ok', interviews: [gatewayConsented(study, 'a'), analyzed(study, 'b')], nextCursor: null, totalEligible: 2,
-      });
-
-      const response = await generateFollowup(followupRequest(), params);
-
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 1 });
-      expect(generateFollowupStudy).not.toHaveBeenCalled();
-    });
-
-    it('ignores eligible interviews outside the aggregate\'s sources', async () => {
-      authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
-      store.readAggregateInputs.mockResolvedValue({
-        status: 'ok',
-        interviews: [gatewayConsented(study, 'a'), analyzed(study, 'unrelated'), gatewayConsented(study, 'b')],
-        nextCursor: null,
-        totalEligible: 3,
-      });
-
-      const response = await generateFollowup(followupRequest(), params);
-
-      expect(response.status).toBe(200);
-      expect(generateFollowupStudy).toHaveBeenCalledTimes(1);
-    });
-  });
 });
 
 describe('researcher AI budget on aggregate synthesis and follow-up on Cloudflare', () => {
-  const GATEWAY_ROUTE: ProviderRoute = {
-    transport: 'cloudflare-gateway',
-    accountId: '0123456789abcdef0123456789abcdef',
-    gatewayId: 'oi-unit-test',
-    token: 'synthetic-ai-gateway-run-token-0123456789',
-  };
   const study = studyAt(3);
   const params = { params: Promise.resolve({ id: study.id }) };
   const aggregateRequest = () => jsonRequest('http://localhost/api/synthesis/aggregate', 'POST', { studyId: study.id });
@@ -1328,12 +1090,10 @@ describe('researcher AI budget on aggregate synthesis and follow-up on Cloudflar
     expect(provider).not.toHaveBeenCalled();
   });
 
-  it('a refusal that makes no provider call (too few interviews, transport not disclosed) charges nothing', async () => {
+  it('a refusal that makes no provider call (too few interviews, no aggregate) charges nothing', async () => {
     store.readAggregateInputs.mockResolvedValueOnce({ status: 'ok', interviews: [analyzed(study, 'a')], nextCursor: null, totalEligible: 1 });
     expect((await synthesizeAggregateRoute(aggregateRequest())).status).toBe(400);
-
-    authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
-    expect((await synthesizeAggregateRoute(aggregateRequest())).status).toBe(409);
+    store.getAggregate.mockResolvedValueOnce({ status: 'not-found' });
     expect((await generateFollowup(followupRequest(), params)).status).toBe(409);
 
     expect(store.admitResearcherAiRequest).not.toHaveBeenCalled();

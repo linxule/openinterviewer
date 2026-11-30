@@ -82,6 +82,7 @@ export function studyConfig(studyId: string, provider: AIProviderType, overrides
   };
 }
 
+/** `disclosedTransport` writes the member a 5.x object froze for a gateway consent. */
 export function frozenInput(
   config: StudyConfig,
   studyRevision: number,
@@ -139,7 +140,7 @@ export type SeededJob = SeededInterview & { jobId: string; generation: number; m
 
 export type SeedOptions = {
   provider?: AIProviderType;
-  /** The transport the participant was shown at consent (absent = direct). */
+  /** What a 5.x save recorded for a consent that named Cloudflare AI Gateway. */
   disclosedTransport?: 'cloudflare-gateway';
   /** Interview record overrides (for example a legacy `synthesis` or `analysis`). */
   record?: Record<string, unknown>;

@@ -99,8 +99,6 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 ### Participant and AI flow
 
 - Opaque participant links and server-recorded consent: `cloudflare/workspace/participants.ts`, with their records in `src/lib/storage/types.ts`
-- Consent coverage of the provider transport (disclosed transport vs the current route): `src/lib/transportDisclosure.ts`
-- The consent notice's provider commitment (`fixed` or `may-change`) and the retry check that keeps it: `src/lib/providerCommitment.ts`
 - Participant voice input: `src/lib/voice/` (browser recording to 16 kHz WAV, browser dictation, local-only device dictation) and `src/lib/transcription/workersAi.ts` with `src/app/api/transcribe/route.ts` (Workers AI)
 - Interview languages and participant text: `src/lib/i18n/` (`languages.ts` is pure and shared with the Durable Object; `messages/en.ts` is the source every translation must match)
 - Canonical study loading: `src/lib/canonicalStudy.ts`
@@ -109,7 +107,7 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 - Bounded request parsing: `src/lib/requestBody.ts`
 - Providers and prompts: `src/lib/providers/`, `src/lib/prompts/`, `src/lib/ai.ts`, `src/lib/interviewerManner.ts`
 - Transport value: `src/lib/aiTransport.ts`
-- Provider endpoints (explicit per-adapter endpoints, direct or Cloudflare AI Gateway routes with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides, `covers()`): `src/lib/providers/endpoint.ts`
+- Provider endpoints (explicit per-adapter endpoints, direct or Cloudflare AI Gateway routes with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides): `src/lib/providers/endpoint.ts`
 - Provider result validation/errors: `src/lib/providerValidation.ts`, `src/lib/providerErrors.ts`
 - Evidence citation matching (render-time classification; verdicts never stored): `src/lib/evidence.ts`
 - Explicit study datasets, immutable source manifests, saved question protocol and save-only receipts: `src/lib/exploration/`; API entry points `src/app/api/studies/[id]/{dataset,exploration}`; researcher UI `StudyDatasetSelector.tsx`, `StudyExploration.tsx`
@@ -131,14 +129,13 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 - In a study with interview languages, the consent hash is of the chosen language's consent text. Greeting, interview and save name that language and are verified against the same hash, so a switched language fails consent; the saved record's `interviewLanguage` must match it (rechecked by the Durable Object completion). A study without the setting sends and records no language.
 - Researcher preview may call the real provider but must not persist or increment study results.
 - Study revision, link status, ownership, consent, rate limits, and storage uncertainty fail closed.
-- Cloudflare AI Gateway requests go only to the installation's gateway on each provider's native path, carry exactly the six `cf-aig-*` headers, never fall back to direct on a malformed configuration, and record `aiTransport`. A provider call carrying participant content runs only when the transport disclosed at consent covers the current one (direct always does).
-- An interview saved under a study whose consent notice promised a `fixed` provider commitment is sent only to the provider and model it records (`conductedByProvider`, `conductedByModel`). The retry route checks this, and the Durable Object checks it again when it accepts the retry. The object also refuses a saved record whose commitment differs from its own configuration at that revision.
+- Cloudflare AI Gateway requests go only to the installation's gateway on each provider's native path, carry exactly the six `cf-aig-*` headers, never fall back to direct on a malformed configuration, and record `aiTransport`.
 - AI/provider failure is an error. Never substitute a plausible research response, synthesis, or greeting.
 - Completion persistence and study mutation remain atomic and idempotent under retries and concurrency.
 - Project membership is organization metadata, never study configuration or participant authority. Assignment does not advance study revision/timestamps; deleting a project only ungroups studies. Project export requires its distinct final marker, not an inner study marker.
 - Editing a study advances its revision and invalidates older participant authority.
 - Synthesis (per-interview synthesis, aggregate synthesis, follow-up generation) uses the study's own configured provider and model — never a fixed override. Synthesis provenance must record the provider and model actually used, which may differ from the requested model when the provider serves a specific dated snapshot.
-- Exploration uses the exact selected raw corpus, never a sampled or summary-only substitute. Check every selected record's original provider commitment and transport before use. Reserve a durable attempt before admission/provider execution; lookup/replay and signed save-only receipts must never make another provider request. Located quotes are not semantic-entailment verdicts.
+- Exploration uses the exact selected raw corpus, never a sampled or summary-only substitute. Reserve a durable attempt before admission/provider execution; lookup/replay and signed save-only receipts must never make another provider request. Located quotes are not semantic-entailment verdicts.
 - Pausing collection changes access, not configuration revision. Only real configuration changes advance revision. Study deletion fences all late content writes and removes live derived artifacts.
 
 ## Change map and focused gates

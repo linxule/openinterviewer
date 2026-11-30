@@ -23,13 +23,11 @@ import { RESEARCH_STORE_KEY, RESEARCH_STORE_VERSION } from '@/store';
 
 export const LEAVE_LINK_PAGE_FOR = '/consent';
 
-const KNOWN_TRANSPORTS: ReadonlySet<unknown> = new Set(['direct', 'cloudflare-gateway']);
-
 /**
  * Whether a document load will find this participant session in the persisted
- * store: this handle, a study, a known transport (the consent page discloses
- * it) and the current store version (another version is migrated on load, so
- * this check could not vouch for what the new page reads).
+ * store: this handle, a study and the current store version (another version
+ * is migrated on load, so this check could not vouch for what the new page
+ * reads).
  */
 export function sessionSurvivesDocumentLoad(
   sessionHandle: string,
@@ -39,7 +37,7 @@ export function sessionSurvivesDocumentLoad(
     const raw = storage().getItem(RESEARCH_STORE_KEY);
     const persisted = raw ? JSON.parse(raw) as {
       version?: unknown;
-      state?: { participantSessionHandle?: unknown; studyConfig?: unknown; aiTransport?: unknown };
+      state?: { participantSessionHandle?: unknown; studyConfig?: unknown };
     } | null : null;
     const state = persisted?.state;
     const studyConfig = state?.studyConfig as
@@ -49,8 +47,7 @@ export function sessionSurvivesDocumentLoad(
     return persisted?.version === RESEARCH_STORE_VERSION
       && state?.participantSessionHandle === sessionHandle
       && typeof studyConfig === 'object' && studyConfig !== null && typeof studyConfig.id === 'string'
-      && Array.isArray(studyConfig.coreQuestions) && Array.isArray(studyConfig.profileSchema)
-      && KNOWN_TRANSPORTS.has(state.aiTransport);
+      && Array.isArray(studyConfig.coreQuestions) && Array.isArray(studyConfig.profileSchema);
   } catch {
     return false;
   }

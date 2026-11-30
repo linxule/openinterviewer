@@ -12,7 +12,6 @@ import type {
 import type { BackupImportManifest } from '../../src/lib/backup/format';
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import type {
-  AggregateInputsPurpose,
   LoginBudgetAdmitOutcome,
   LoginBudgetRefundOutcome,
   MaintenanceState,
@@ -77,8 +76,6 @@ export type ConsentInput = {
   studyRevision: number;
   consentHash: string;
   now: number;
-  /** recordConsent: the disclosed transport (absent = direct). Ignored by verification. */
-  disclosedTransport?: 'cloudflare-gateway';
 };
 
 export type PersistInput = Omit<PersistCompletedInterviewInput, 'consent'> & {
@@ -90,10 +87,8 @@ export type PersistInput = Omit<PersistCompletedInterviewInput, 'consent'> & {
 export type SaveAggregateInput = { aggregate: StoredAggregateSynthesis; now: number };
 
 /**
- * Bounded aggregate/follow-up inputs: analyzed interviews of one study at one
- * revision, selecting only the fields prompt assembly needs. Paged by keyset.
- * `purpose` selects the maintenance fence of the paid route they feed
- * (absent: `aggregate`).
+ * Bounded aggregate inputs: analyzed interviews of one study at one revision,
+ * selecting only the fields prompt assembly needs. Paged by keyset.
  */
 export type AggregateInputsInput = {
   studyId: string;
@@ -101,7 +96,6 @@ export type AggregateInputsInput = {
   cursor: string | null;
   pageSize: number;
   maxPageBytes: number;
-  purpose?: AggregateInputsPurpose;
 };
 
 export type AggregateInputsOutcome =

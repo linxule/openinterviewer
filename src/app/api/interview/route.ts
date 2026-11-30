@@ -24,12 +24,6 @@ import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { validateProfile, validateTranscript } from '@/lib/interviewSubmission';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { covers } from '@/lib/providers/endpoint';
-import {
-  currentProviderTransport,
-  providerNotConfiguredResponse,
-  transportNotDisclosedResponse,
-} from '@/lib/transportDisclosure';
 import {
   StudyConfig,
   ParticipantProfile,
@@ -154,15 +148,6 @@ export async function POST(request: Request) {
           { error: 'Participant consent is required before continuing the interview.', code: 'CONSENT_REQUIRED' },
           { status: 428 }
         );
-      }
-
-      // Participant content goes only by a transport the consent covers.
-      // Refused before admission, so no budget is consumed and no adapter is
-      // constructed.
-      const current = currentProviderTransport(context, canonical.study.config.aiProvider);
-      if (!current.ok) return providerNotConfiguredResponse();
-      if (!covers(consent.consent.disclosedTransport ?? 'direct', current.transport)) {
-        return transportNotDisclosedResponse();
       }
 
       // Check-all then charge-all through the workspace store, which refuses

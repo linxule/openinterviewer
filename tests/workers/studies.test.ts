@@ -177,6 +177,21 @@ describe('reasoning setting absent or false', () => {
   });
 });
 
+describe('a study stored with the removed provider commitment', () => {
+  it('reads without it, and an edit saves a config without it', async () => {
+    const study = await createStudy();
+    await sql(`UPDATE studies SET config_json = json_set(config_json, '$.aiProviderCommitment', 'fixed') WHERE id = ?`, study.id);
+
+    const read = await currentStudy(study.id);
+    expect(read.config).not.toHaveProperty('aiProviderCommitment');
+    expect(await workspaceStub().replaceStudyConfig({
+      studyId: study.id, expectedRevision: 1, config: { ...read.config, name: 'Renamed' }, now: T0 + 1,
+    })).toMatchObject({ status: 'updated', study: { revision: 2 } });
+    const [row] = await sql<{ config_json: string }>(`SELECT config_json FROM studies WHERE id = ?`, study.id);
+    expect(JSON.parse(row.config_json)).not.toHaveProperty('aiProviderCommitment');
+  });
+});
+
 describe('stored configuration fields this version does not know', () => {
   it('are dropped on read, never a reason to refuse the study, and an unchanged save keeps the revision', async () => {
     const study = await createStudy({ profileSchema: [{ id: 'role', label: 'Role', extractionHint: 'Their role', required: false }] });

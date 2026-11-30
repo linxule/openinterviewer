@@ -6,7 +6,7 @@
 // references, and what provenance a stored aggregate must carry before it is
 // used again.
 //
-// Same harness as api.providerCommitment.cloudflare.test.ts: real
+// Same harness as api.historicalSources.cloudflare.test.ts: real
 // configuration, readiness gate, researcher authentication, request context,
 // researcher AI budget, provenance validation and Durable Object client (with
 // its closed reply tables); only the WorkspaceStore object behind
@@ -272,7 +272,7 @@ describe('aggregate synthesis: what the provider is given and what is stored', (
     // Inputs came from the bounded current-revision pages, never the full collection.
     expect(rpcMethods()).not.toContain('listInterviews');
     expect(rpcCalls.find(call => call.method === 'readAggregateInputs')!.input).toMatchObject({
-      studyId: STUDY_ID, studyRevision: REVISION, purpose: 'aggregate',
+      studyId: STUDY_ID, studyRevision: REVISION,
     });
   });
 
@@ -500,7 +500,6 @@ describe('follow-up generation from the stored aggregate', () => {
       generation: { provider: 'gemini', requestedModel: MODEL, model: SERVED_MODEL },
       parentStudy: { id: STUDY_ID },
     });
-    expect(rpcCalls.find(call => call.method === 'readAggregateInputs')!.input).toMatchObject({ purpose: 'follow-up' });
   });
 
   it('keeps the recorded provenance when the parent study names no provider of its own', async () => {
@@ -541,8 +540,10 @@ describe('follow-up generation from the stored aggregate', () => {
     expect(withoutManner.followUpConfig).not.toHaveProperty('interviewerInstructions');
   });
 
-  it('keeps an explicitly scoped aggregate bound to its original sources after the study changed', async () => {
-    const { scoped } = await scopeToHistoricalSources();
+  it('uses a scoped aggregate as saved after the study and its sources changed, reading no source', async () => {
+    const { sources, scoped } = await scopeToHistoricalSources();
+    sources[0].transcript = [{ ...sources[0].transcript[0], content: 'A different source transcript.' }, sources[0].transcript[1]];
+    handlers.getInterview = () => ({ status: 'not-found' });
 
     const response = await followup();
 
@@ -550,94 +551,18 @@ describe('follow-up generation from the stored aggregate', () => {
     expect(provider.generateFollowupStudy).toHaveBeenCalledWith(study.config, expect.objectContaining({
       studyRevision: 2, interviewIds: ['interview-a', 'interview-b'], scope: scoped.scope,
     }));
-    // Exactly the recorded sources are read; nothing is re-selected.
-    expect(rpcMethods().filter(method => method === 'getInterview')).toHaveLength(2);
+    expect(rpcMethods()).not.toContain('getInterview');
     expect(rpcMethods()).not.toContain('readAggregateInputs');
     expect(rpcMethods()).not.toContain('listInterviews');
   });
 
-  it('does not treat a later analysis retry as a change to the transcript', async () => {
-    const { sources } = await scopeToHistoricalSources();
-    sources[0].synthesis = null;
+  it('uses an unscoped aggregate made at an earlier study revision', async () => {
+    storedAggregate = currentAggregate({ studyRevision: REVISION - 1, requestedAiModel: undefined });
 
     const response = await followup();
 
     expect(response.status).toBe(200);
-    expect(provider.generateFollowupStudy).toHaveBeenCalledOnce();
-  });
-
-  it('refuses a missing original source before budget and provider use', async () => {
-    await scopeToHistoricalSources();
-    handlers.getInterview = () => ({ status: 'not-found' });
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
-  });
-
-  it('refuses a changed original transcript instead of reusing its earlier findings', async () => {
-    const { sources } = await scopeToHistoricalSources();
-    sources[0].transcript = [{ ...sources[0].transcript[0], content: 'A different source transcript.' }, sources[0].transcript[1]];
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
-  });
-
-  it('does not downgrade a malformed explicit manifest to current-revision authority', async () => {
-    const { scoped } = await scopeToHistoricalSources();
-    storedAggregate = { ...scoped, studyRevision: REVISION, scope: { ...scoped.scope!, sourceFingerprint: '0'.repeat(64) } };
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
-  });
-
-  it('rejects a stored aggregate carrying interviewIndex instead of interviewId', async () => {
-    storedAggregate = currentAggregate({
-      commonThemes: [{ theme: 'Trust', frequency: 2, quoteRefs: [{ quote: 'A trusted answer.', turnIndex: 2, interviewIndex: 1 } as never] }],
-    });
-
-    const response = await followup();
-
-    expect(response.status).toBe(400);
-    expectNoPaidCallOrWrite();
-  });
-
-  it('rejects a citation naming an interview outside the aggregate', async () => {
-    storedAggregate = currentAggregate({
-      commonThemes: [{ theme: 'Trust', frequency: 2, quoteRefs: [{ quote: 'A trusted answer.', turnIndex: 2, interviewId: 'interview-z' }] }],
-    });
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
-  });
-
-  it('rejects stale or invented interview provenance', async () => {
-    interviews = [...interviews, analyzed('old', { studyRevision: REVISION - 1 })];
-    storedAggregate = currentAggregate({
-      interviewIds: ['interview-a', 'old'],
-      commonThemes: [{ theme: 'Trust', frequency: 2, quoteRefs: [{ quote: 'short project note', turnIndex: 2, interviewId: 'interview-a' }] }],
-    });
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
-  });
-
-  it("does not accept another study's record as a current-revision source", async () => {
-    interviews = [analyzed('interview-a'), analyzed('interview-b', { studyId: 'another-study' })];
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
+    expect(provider.generateFollowupStudy).toHaveBeenCalledWith(study.config, expect.objectContaining({ studyRevision: REVISION - 1 }));
   });
 
   it('is 409 when no aggregate is stored and 503 retryable when it cannot be read', async () => {
@@ -648,28 +573,6 @@ describe('follow-up generation from the stored aggregate', () => {
     const unavailable = await followup();
     expect(unavailable.status).toBe(503);
     await expect(unavailable.json()).resolves.toMatchObject({ retryable: true });
-    expectNoPaidCallOrWrite();
-  });
-
-  it('rejects an unscoped aggregate from an earlier study revision', async () => {
-    storedAggregate = currentAggregate({ studyRevision: REVISION - 1 });
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    expectNoPaidCallOrWrite();
-  });
-
-  it.each<[string, Partial<StoredAggregateSynthesis>]>([
-    ['no served model', { aiModel: '' }],
-    ['no requested model', { requestedAiModel: undefined }],
-  ])('rejects a stored aggregate with %s as incomplete provenance', async (_label, provenance) => {
-    storedAggregate = currentAggregate(provenance);
-
-    const response = await followup();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({ error: 'Stored analysis provenance is incomplete. Re-analyze this study.' });
     expectNoPaidCallOrWrite();
   });
 

@@ -688,42 +688,12 @@ describe('durable client transport contract', () => {
     expect(await store.listInterviews({ scope: 'all', maximum: 5 })).toEqual({ status: 'ok', items: [] });
   });
 
-  it('aggregate input reads forward exactly their fields and a purpose, defaulting to the stricter aggregate', async () => {
+  it('aggregate input reads forward exactly their fields', async () => {
     const fake = fakeNamespace(() => ({ status: 'ok', interviews: [], nextCursor: null, totalEligible: 0 }));
     const store = createDurableWorkspaceStore({ namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
     const base = { studyId: 'study-a', studyRevision: 2, cursor: 'cursor', pageSize: 10, maxPageBytes: 100 };
-    await store.readAggregateInputs(base);
-    await store.readAggregateInputs({ ...base, purpose: 'follow-up' });
-    await store.readAggregateInputs({ ...base, purpose: 'aggregate' });
-    await store.readAggregateInputs({ ...base, purpose: 'preview', extra: true } as unknown as typeof base);
-    expect(fake.calls).toEqual([
-      { method: 'readAggregateInputs', input: { ...base, purpose: 'aggregate' } },
-      { method: 'readAggregateInputs', input: { ...base, purpose: 'follow-up' } },
-      { method: 'readAggregateInputs', input: { ...base, purpose: 'aggregate' } },
-      { method: 'readAggregateInputs', input: { ...base, purpose: 'aggregate' } },
-    ]);
-  });
-
-  it('against the real object, draining serves follow-up inputs and refuses aggregate inputs', async () => {
-    const store = realStore();
-    const studyInput = await createStudyInput();
-    await store.createStudy(studyInput);
-    const id = 'session-eligible';
-    await sql(
-      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, sample_fixture, study_revision)
-       VALUES (?, ?, ?, 'fp', ?, ?, 0, 1)`,
-      id,
-      studyInput.candidate.id,
-      JSON.stringify(sampleInterview(studyInput.candidate.id, id, T0 - DAY)),
-      T0 - DAY,
-      T0,
-    );
-    const request = { studyId: studyInput.candidate.id, studyRevision: 1, cursor: null, pageSize: 10, maxPageBytes: 1_000_000 };
-    await setMaintenance('draining');
-    const followUp = await store.readAggregateInputs({ ...request, purpose: 'follow-up' });
-    expect(followUp.status === 'ok' && followUp.interviews.map((item) => item.id)).toEqual([id]);
-    expect(await store.readAggregateInputs({ ...request, purpose: 'aggregate' })).toEqual({ status: 'unavailable' });
-    expect(await store.readAggregateInputs(request)).toEqual({ status: 'unavailable' });
+    await store.readAggregateInputs({ ...base, purpose: 'follow-up', extra: true } as unknown as typeof base);
+    expect(fake.calls).toEqual([{ method: 'readAggregateInputs', input: base }]);
   });
 
   it('malformed RPC replies are refused and export sequence checks return the bare status', async () => {

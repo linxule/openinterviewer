@@ -285,10 +285,6 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
       { status: 'failed', generation: 2, failureKind: 'timeout', recoveryRequired: true }],
     ['a mismatched terminal generation', { status: 'state-changed' }, 409, { code: 'ANALYSIS_STATE_CHANGED' }],
     ['a foreign or missing interview', { status: 'not-found' }, 404, { error: 'Interview not found' }],
-    ['a transport the interview\'s consent does not cover', { status: 'transport-not-disclosed' }, 409,
-      { code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 1 }],
-    ['a provider or model the interview\'s fixed commitment does not cover', { status: 'provider-not-disclosed' }, 409,
-      { code: 'PROVIDER_NOT_DISCLOSED' }],
     ['a maintenance hold', { status: 'held', reason: 'maintenance' }, 503, { retryable: true, reason: 'maintenance' }],
     ['a recovery-epoch hold', { status: 'held', reason: 'recovery-epoch-mismatch' }, 503,
       { retryable: true, reason: 'workspace-unavailable' }],
@@ -298,6 +294,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
     ['an unknown allocation commit', { status: 'unavailable' }, 503, { retryable: true }],
     ['a reply outside the contract', { status: 'accepted', body: { status: 'pending', generation: 0, phase: 'not-scheduled' } }, 503,
       { retryable: true }],
+    ['a status an older object may still return', { status: 'provider-not-disclosed' }, 503, { retryable: true }],
   ])('maps %s', async (_label, outcome, status, body) => {
     handlers.acceptAnalysisRetry = () => outcome;
 
@@ -311,7 +308,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
     expect(JSON.stringify(json)).not.toMatch(/epoch|uninitialized|corrupt/);
   });
 
-  it('states the transport the request would use (only for the gateway), never a disclosure of its own', async () => {
+  it('sends the object the same acceptance input on either route', async () => {
     handlers.acceptAnalysisRetry = () => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } });
     expect((await post()).status).toBe(202);
     const gateway = AI_GATEWAY_ENV;
@@ -324,9 +321,8 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
       process.env.AI_TRANSPORT = 'direct';
     }
     const [direct, viaGateway] = acceptInputs();
-    expect(direct).not.toHaveProperty('transport');
-    expect(viaGateway).toMatchObject({ transport: 'cloudflare-gateway' });
-    for (const input of [direct, viaGateway]) expect(input.input).not.toHaveProperty('disclosedTransport');
+    expect(Object.keys(viaGateway).sort()).toEqual(Object.keys(direct).sort());
+    expect(viaGateway.input).toEqual(direct.input);
     expect(JSON.stringify(rpcCalls)).not.toContain(gateway.CF_AI_GATEWAY_TOKEN);
   });
 

@@ -333,8 +333,7 @@ async function mintLink(app: ArtifactHarness, researcher: string, studyId: strin
   return body.token;
 }
 
-/** `aiTransport` is what the consent page discloses and echoes back. */
-type ParticipantSession = { cookie: string; handle: string; aiTransport: string };
+type ParticipantSession = { cookie: string; handle: string };
 
 async function exchange(app: ArtifactHarness, code: string): Promise<ParticipantSession> {
   const response = await send(app, `/api/generate-link?token=${encodeURIComponent(code)}`);
@@ -343,9 +342,10 @@ async function exchange(app: ArtifactHarness, code: string): Promise<Participant
   const cookies = response.headers.getSetCookie();
   expect(cookies).toHaveLength(1);
   expect(cookies[0]).toMatch(/HttpOnly/i);
-  const body = await readJson(response) as { valid: boolean; data: { sessionHandle: string; aiTransport: string } };
+  const body = await readJson(response) as { valid: boolean; data: { sessionHandle: string } };
   expect(body.valid).toBe(true);
-  return { cookie: cookies[0].split(';')[0], handle: body.data.sessionHandle, aiTransport: body.data.aiTransport };
+  expect(body.data).not.toHaveProperty('aiTransport');
+  return { cookie: cookies[0].split(';')[0], handle: body.data.sessionHandle };
 }
 
 /** buildParticipantOrPreviewHeaders: the session selector accompanies the HttpOnly cookie. */
@@ -354,7 +354,7 @@ function participantPost(app: ArtifactHarness, session: ParticipantSession, path
 }
 
 async function consent(app: ArtifactHarness, session: ParticipantSession, studyId: string): Promise<void> {
-  const response = await participantPost(app, session, '/api/consent', { studyId, disclosedTransport: session.aiTransport });
+  const response = await participantPost(app, session, '/api/consent', { studyId });
   expect(response.status).toBe(200);
   expect(await readJson(response)).toMatchObject({ success: true, preview: false });
 }
@@ -474,8 +474,6 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     studyId = await createStudy(app, researcher, provider, spec.studyModel);
     const code = await mintLink(app, researcher, studyId);
     const session = await exchange(app, code);
-    // the link exchange discloses the transport the consent page shows and echoes.
-    expect(session.aiTransport).toBe(transport);
     await consent(app, session, studyId);
 
     const greeting = await participantPost(app, session, '/api/greeting', {});

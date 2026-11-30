@@ -22,7 +22,6 @@ import type {
   AdmissionInput,
   AdmissionOutcome,
   AggregateInputsPage,
-  AggregateInputsPurpose,
   AggregateLoadResult,
   ClearSampleInput,
   ClearSampleOutcome,
@@ -259,8 +258,6 @@ const CLEAR_SAMPLE: StatusTable<ClearSampleOutcome> = {
 const ACCEPT_RETRY: StatusTable<AcceptAnalysisRetryOutcome> = {
   accepted: true,
   limited: true,
-  'transport-not-disclosed': true,
-  'provider-not-disclosed': true,
   existing: true,
   'already-complete': true,
   'state-changed': true,
@@ -447,7 +444,6 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
       studyRevision: input.studyRevision,
       consentHash: await sha256Hex(input.consentText),
       now: input.now,
-      ...(input.disclosedTransport === 'cloudflare-gateway' ? { disclosedTransport: input.disclosedTransport } : {}),
     };
   }
 
@@ -684,7 +680,6 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
           requestFingerprint: await analysisRequestFingerprint(input.expectedGeneration),
           expectedGeneration: input.expectedGeneration,
           input: input.input,
-          ...(input.transport === 'cloudflare-gateway' ? { transport: input.transport } : {}),
           budget: await researcherAiRpcCounters(config.rateLimitSalt, input.budget) ?? undefined,
           now: input.now,
         };
@@ -714,22 +709,18 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
       return outcome.status;
     },
 
-    readAggregateInputs: (input) => {
-      const purpose: AggregateInputsPurpose = input.purpose === 'follow-up' ? 'follow-up' : 'aggregate';
-      return call<AggregateInputsPage>(
-        'readAggregateInputs',
-        {
-          studyId: input.studyId,
-          studyRevision: input.studyRevision,
-          cursor: input.cursor,
-          pageSize: input.pageSize,
-          maxPageBytes: input.maxPageBytes,
-          purpose,
-        },
-        unavailable,
-        isAggregateInputsPage,
-      );
-    },
+    readAggregateInputs: (input) => call<AggregateInputsPage>(
+      'readAggregateInputs',
+      {
+        studyId: input.studyId,
+        studyRevision: input.studyRevision,
+        cursor: input.cursor,
+        pageSize: input.pageSize,
+        maxPageBytes: input.maxPageBytes,
+      },
+      unavailable,
+      isAggregateInputsPage,
+    ),
   };
   return store;
 }

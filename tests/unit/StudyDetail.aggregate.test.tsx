@@ -249,7 +249,7 @@ describe('StudyDetail aggregate reading', () => {
     expect(footer.textContent).toContain('· covers 2 of 3 interviews');
   });
 
-  it('appends "study is now rev N" and disables follow-up when a stored aggregate is stale', async () => {
+  it('notes "study is now rev N" on an aggregate from an earlier revision and still offers a follow-up', async () => {
     stubFetch({
       getAggregate: () => jsonResponse({
         aggregate: { ...aggregateFixture, studyRevision: 3, savedAt: Date.now() },
@@ -261,9 +261,8 @@ describe('StudyDetail aggregate reading', () => {
 
     const footer = screen.getByText(/^Synthesized by/);
     expect(footer.textContent).toContain('· study is now rev 4');
-    const followupButton = screen.getByRole('button', { name: 'Create Follow-up Study' });
-    expect(followupButton).toBeDisabled();
-    expect(screen.getByText(/^Re-analyze first:/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create Follow-up Study' })).toBeEnabled();
+    expect(screen.queryByText(/^Re-analyze first:/)).not.toBeInTheDocument();
   });
 
   it('renders a stored aggregate with fewer than two interviews and explains why re-analysis is disabled', async () => {

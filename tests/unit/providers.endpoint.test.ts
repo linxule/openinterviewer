@@ -12,9 +12,7 @@ import { ClaudeProvider } from '@/lib/providers/claude';
 import {
   CF_AIG_HEADER_NAMES,
   cfAigRequestHeaders,
-  covers,
   DIRECT_BASE_URL,
-  effectiveTransport,
   GATEWAY_SLUG,
   providerEndpoint,
   providerRouteErrors,
@@ -185,7 +183,6 @@ describe('provider endpoint seams', () => {
 
   it.each(Object.keys(DIRECT_BASE_URL) as AIProviderType[])('sends %s to its native gateway path with exactly six cf-aig headers', (type) => {
     const endpoint = providerEndpoint(type, GATEWAY_ROUTE);
-    expect(effectiveTransport(GATEWAY_ROUTE, type)).toBe('cloudflare-gateway');
     expect(endpoint.transport).toBe('cloudflare-gateway');
     expect(endpoint.baseURL).toBe(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT_ID}/${GATEWAY_ID}/${GATEWAY_SLUG[type]}`);
     expect(endpoint.headers).toEqual({
@@ -197,13 +194,6 @@ describe('provider endpoint seams', () => {
       'cf-aig-no-wholesale': 'true',
     });
     expect(new Set(Object.keys(endpoint.headers))).toEqual(new Set(CF_AIG_HEADER_NAMES));
-  });
-
-  it('covers() admits direct always and a gateway only when it was disclosed', () => {
-    expect(covers('direct', 'direct')).toBe(true);
-    expect(covers('cloudflare-gateway', 'direct')).toBe(true);
-    expect(covers('cloudflare-gateway', 'cloudflare-gateway')).toBe(true);
-    expect(covers('direct', 'cloudflare-gateway')).toBe(false);
   });
 
   it('makes the cf-aig set exact whatever a request already carried', () => {
@@ -225,7 +215,6 @@ describe('provider endpoint seams', () => {
   });
 
   it.each(Object.keys(DIRECT_BASE_URL) as AIProviderType[])('gives %s its pinned direct endpoint with no extra headers', (type) => {
-    expect(effectiveTransport(DIRECT, type)).toBe('direct');
     expect(providerEndpoint(type, DIRECT)).toEqual({ transport: 'direct', baseURL: DIRECT_BASE_URL[type], headers: {} });
   });
 });

@@ -6,11 +6,9 @@ import {
   AIProviderType,
   LinkExpirationOption,
   ProfileField,
-  ProviderCommitment,
   StudyConfig,
   VoiceInputMode,
 } from '@/types';
-import { DEFAULT_PROVIDER_COMMITMENT } from '@/lib/providerCommitment';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
 import { defaultConsentText } from '@/lib/consentText';
 import { copyStudyConfiguration } from '@/lib/researcherStudyDraft';
@@ -20,7 +18,6 @@ export interface StudyDraft {
   name: string; description: string; researchQuestion: string;
   coreQuestions: string[]; topicAreas: string[]; profileSchema: ProfileField[];
   aiBehavior: AIBehavior; aiProvider: AIProviderType; aiModel: string;
-  aiProviderCommitment: ProviderCommitment;
   enableReasoning: boolean; linkExpiration: LinkExpirationOption;
   consentText: string; researcherContact: string; thankYouText: string;
   interviewerInstructions: string;
@@ -40,7 +37,6 @@ export interface StudyDraft {
   setResearcherContact(value: string): void;
   selectProvider(id: AIProviderType): void;  // provider + DEFAULT_MODEL_BY_PROVIDER reset
   setAiModel(value: string): void;
-  setAiProviderCommitment(value: ProviderCommitment): void;
   setAiBehavior(value: AIBehavior): void;
   setEnableReasoning(value: boolean): void;
   setLinkExpiration(value: LinkExpirationOption): void;
@@ -93,11 +89,6 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
   const [aiModel, setAiModelState] = useState<string>(
     studyConfig?.aiModel || DEFAULT_MODEL_BY_PROVIDER[studyConfig?.aiProvider || 'gemini']
   );
-  // A study saved before the commitment existed shows the default, so saving
-  // it records an explicit choice.
-  const [aiProviderCommitment, setAiProviderCommitmentState] = useState<ProviderCommitment>(
-    studyConfig?.aiProviderCommitment ?? DEFAULT_PROVIDER_COMMITMENT
-  );
   const [enableReasoning, setEnableReasoningState] = useState(studyConfig?.enableReasoning === true);
   const [linkExpiration, setLinkExpirationState] = useState<LinkExpirationOption>(
     studyConfig?.linkExpiration || '30days'
@@ -136,7 +127,6 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
   const setAiModel = (value: string) => { setAiModelState(value); setIsDirty(true); };
   const setAiBehavior = (value: AIBehavior) => { setAiBehaviorState(value); setIsDirty(true); };
   const setEnableReasoning = (value: boolean) => { setEnableReasoningState(value); setIsDirty(true); };
-  const setAiProviderCommitment = (value: ProviderCommitment) => { setAiProviderCommitmentState(value); setIsDirty(true); };
   const setLinkExpiration = (value: LinkExpirationOption) => { setLinkExpirationState(value); setIsDirty(true); };
   const setConsentText = (value: string) => { setConsentTextState(value); setIsDirty(true); };
   const setThankYouText = (value: string) => { setThankYouTextState(value); setIsDirty(true); };
@@ -260,7 +250,6 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     const provider = config.aiProvider || 'gemini';
     setAiProvider(provider);
     setAiModelState(config.aiModel || DEFAULT_MODEL_BY_PROVIDER[provider]);
-    setAiProviderCommitmentState(config.aiProviderCommitment ?? DEFAULT_PROVIDER_COMMITMENT);
     setEnableReasoningState(config.enableReasoning === true);
     setLinkExpirationState(config.linkExpiration || 'never');
     setConsentTextState(config.consentText);
@@ -307,7 +296,6 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     aiBehavior,
     aiProvider,
     aiModel,
-    aiProviderCommitment,
     enableReasoning,
     linkExpiration,
     linksEnabled: mode === 'update' ? baseConfig?.linksEnabled ?? true : true,
@@ -353,7 +341,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
   return {
     name, description, researchQuestion,
     coreQuestions, topicAreas, profileSchema,
-    aiBehavior, aiProvider, aiModel, aiProviderCommitment,
+    aiBehavior, aiProvider, aiModel,
     enableReasoning, linkExpiration,
     consentText, researcherContact, thankYouText,
     interviewerInstructions,
@@ -362,7 +350,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     savedStudyId, parentStudyInfo, isDirty,
 
     setName, setDescription, setResearchQuestion, setResearcherContact,
-    selectProvider, setAiModel, setAiProviderCommitment, setAiBehavior, setEnableReasoning, setLinkExpiration, setConsentText,
+    selectProvider, setAiModel, setAiBehavior, setEnableReasoning, setLinkExpiration, setConsentText,
     setThankYouText,
     setInterviewerInstructions,
     toggleInterviewLanguage, makeDefaultLanguage, setConsentTranslation, setThankYouTranslation, setVoiceInput,

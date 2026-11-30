@@ -14,11 +14,6 @@ import { consentTextFor } from '@/lib/i18n/languages';
 import { participantLanguageFromBody } from '@/lib/i18n/participantLanguage';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import {
-  currentProviderTransport,
-  disclosedMember,
-  providerNotConfiguredResponse,
-} from '@/lib/transportDisclosure';
 
 const ROUTE = '/api/consent';
 
@@ -83,24 +78,6 @@ export async function POST(request: Request) {
     const chosen = participantLanguageFromBody(study.config, parsedBody.value);
     if (!chosen.ok) return chosen.response;
 
-    // The page states where responses are sent, and the browser echoes the
-    // transport it rendered. Consent is recorded only for the transport this
-    // study uses now; a page rendered for another route must be reopened. A
-    // request that echoes no transport disclosed direct: accepted on a direct
-    // installation, refused on a gateway one.
-    const current = currentProviderTransport(context, study.config.aiProvider);
-    if (!current.ok) return providerNotConfiguredResponse();
-    if ((parsedBody.value.disclosedTransport ?? 'direct') !== current.transport) {
-      return NextResponse.json(
-        {
-          code: 'DISCLOSURE_CHANGED',
-          error: 'How this study sends your responses has changed since this page loaded. Reopen the study link to review the updated notice.',
-        },
-        { status: 409 }
-      );
-    }
-    const disclosure = disclosedMember(current.transport);
-
     const recorded = await context.store.recordConsent({
       participantSessionId,
       // Bind the record to the canonical object loaded while authenticating
@@ -109,7 +86,6 @@ export async function POST(request: Request) {
       studyId: study.id,
       studyRevision: study.revision,
       consentText: consentTextFor(study.config, chosen.language),
-      ...disclosure,
       now: Date.now(),
     });
     if (recorded.status === 'held') {

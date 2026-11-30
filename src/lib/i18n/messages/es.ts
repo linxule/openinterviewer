@@ -9,7 +9,6 @@ export const es: Messages = {
     noCode: 'No se ha proporcionado ningún código de enlace de participante',
     invalid: 'El enlace no es válido o ha caducado',
     noSession: 'No se ha podido iniciar la sesión de participante',
-    transportUnknown: 'Este estudio no ha podido confirmar cómo se envían tus respuestas',
     loadFailed: 'No se ha podido cargar la configuración del estudio',
   },
   noSession: {
@@ -34,10 +33,9 @@ export const es: Messages = {
     feedbackHint: 'Lo que piensas de la propia entrevista',
     estimatedTime: 'Tiempo estimado: 10-15 minutos',
     dataNoticeLabel: 'Aviso sobre los datos:',
+    aiProcessing: 'Esta entrevista la realiza un sistema de IA. Tus respuestas se procesan con servicios de IA elegidos por la persona responsable del estudio.',
     controller: 'La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación.',
     researcherContact: 'Contacto de la persona responsable del estudio:',
-    unavailableSettings: 'Esta entrevista no está disponible hasta que la persona responsable del estudio revise y guarde la configuración del proveedor de IA.',
-    unavailableReopen: 'Esta entrevista no está disponible hasta que vuelvas a abrir el enlace del estudio.',
     back: 'Volver',
     accept: 'Doy mi consentimiento: comenzar la entrevista',
     recording: 'Registrando el consentimiento…',
@@ -45,23 +43,9 @@ export const es: Messages = {
     returning: 'Volviendo a la configuración del estudio…',
     errors: {
       recordFailed: 'No se ha podido registrar el consentimiento. Inténtalo de nuevo.',
-      disclosureChanged: 'La forma en que este estudio envía tus respuestas ha cambiado desde que se cargó esta página. Vuelve a abrir el enlace del estudio para revisar el aviso actualizado.',
       languageNotOffered: 'Este estudio no se ofrece en ese idioma. Vuelve a abrir el enlace del estudio.',
       unavailable: 'Ahora mismo no se puede registrar el consentimiento. Inténtalo de nuevo en unos momentos.',
       reopen: 'Esta página ya no coincide con el estudio. Vuelve a abrir el enlace del estudio.',
-    },
-    transport: {
-      unconfirmed: 'Esta página no ha podido confirmar cómo se envían tus respuestas. Vuelve a abrir el enlace del estudio antes de continuar.',
-      notReady: 'La persona responsable del estudio debe revisar y guardar la configuración del proveedor de IA de este estudio antes de que puedan comenzar las entrevistas.',
-      cloudflareGatewayOpenRouter: 'Tus respuestas se envían a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare (que también aloja este estudio), a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas. Cloudflare puede tratarlas fuera de la UE.',
-      cloudflareGateway: (provider) => `Tus respuestas se envían a ${provider} a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare, que también aloja este estudio. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas y no las envía a ningún otro proveedor. Cloudflare puede tratarlas fuera de la UE.`,
-      directOpenRouter: 'Tus respuestas se envían a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo.',
-      direct: (provider) => `Tus respuestas se envían a ${provider}.`,
-    },
-    commitment: {
-      fixedOpenRouter: (model) => `La entrevista y cualquier análisis posterior de tus respuestas utilizan ${model} a través de OpenRouter; el estudio no los cambia a otro servicio o modelo de IA. OpenRouter puede usar un proveedor upstream compatible con ZDR distinto en cada solicitud.`,
-      fixed: (model, provider) => `La entrevista y cualquier análisis posterior de tus respuestas utilizan ${model} (${provider}); el estudio no los cambia a otro proveedor o modelo de IA.`,
-      mayChange: 'La persona responsable del estudio puede analizar más adelante tus respuestas con otro proveedor o modelo de IA.',
     },
     voice: {
       device: 'Si usas el micrófono, tu navegador convierte tu voz en texto en este ordenador e indica que la grabación no sale de él. Este estudio solo recibe el texto que decidas enviar, nunca la grabación. La primera vez, tu navegador puede descargar un paquete de voz (unos 60 MB).',
@@ -133,6 +117,7 @@ export const es: Messages = {
     consentText: (researchQuestion) => [
       'Gracias por participar en este estudio. Tus respuestas se utilizarán para responder a la siguiente pregunta de investigación:',
       researchQuestion.trim(),
+      'Un sistema de IA realiza esta entrevista y tus respuestas se procesan con servicios de IA elegidos por la persona responsable del estudio.',
       'Puedes detenerte en cualquier momento. ¿Das tu consentimiento para participar?',
     ].join('\n\n'),
     thankYouText: (studyName) => [

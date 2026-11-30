@@ -4,7 +4,6 @@ import { isWellFormedModelId } from './providerRegistry';
 import { isProviderType } from './providers/synthesisModel';
 import { PROFILE_FIELD_FIELDS, STUDY_CONFIG_FIELDS } from './studyConfigFields';
 import { CONSENT_TEXT_PLACEHOLDER, CONSENT_TEXT_PLACEHOLDER_ERROR } from './consentText';
-import { isProviderCommitment } from './providerCommitment';
 import { BRACKETED_PLACEHOLDER, THANK_YOU_TEXT_PLACEHOLDER_ERROR } from './thankYouText';
 
 import { MAX_INTERVIEWER_INSTRUCTIONS_LENGTH } from './interviewerManner';
@@ -183,9 +182,6 @@ export function validateStudyConfig(value: unknown): ValidationResult {
   }
   if (!isBoundedString(value.consentText, MAX_CONSENT_TEXT_LENGTH, true)) {
     return { ok: false, error: 'Consent text is required and must be 20000 characters or fewer' };
-  }
-  if (value.aiProviderCommitment !== undefined && !isProviderCommitment(value.aiProviderCommitment)) {
-    return { ok: false, error: 'Invalid AI provider commitment' };
   }
 
   if (value.parentStudyId !== undefined

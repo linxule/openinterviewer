@@ -1,26 +1,16 @@
 // @vitest-environment node
 //
-// The consent notice's provider commitment, and consent's transport
-// disclosure, on researcher calls over historical sources on the Cloudflare
-// target (AGENTS.md: "An interview saved under a study whose consent notice
-// promised a `fixed` provider commitment is sent only to the provider and
-// model it records (`conductedByProvider`, `conductedByModel`)"; exploration
-// and aggregates "Check every selected record's original provider commitment
-// and transport before use.").
+// Researcher calls over sources collected under another provider, model and
+// transport. What a participant was shown at consent is recorded on their
+// interview; it never decides which model may analyse it.
 //
 // Routes: aggregate synthesis over an explicit dataset selection
 // (src/app/api/synthesis/aggregate/route.ts) and follow-up generation from a
 // stored, explicitly scoped aggregate
-// (src/app/api/studies/[id]/generate-followup/route.ts). Those are the paths
-// that reach transcripts saved under an earlier study revision; the object
-// refuses a current-revision record whose commitment differs from the
-// study's own configuration, so the current-revision paths never meet one.
-//
-// Same harness as api.participant.cloudflare.test.ts: real configuration,
+// (src/app/api/studies/[id]/generate-followup/route.ts). Real configuration,
 // readiness gate, researcher authentication, request context, researcher AI
-// budget and Durable Object client (with its closed reply tables); only the
-// WorkspaceStore object behind WORKSPACE_STORE is a scripted fake that
-// records every RPC, and the provider factory is a spy.
+// budget and Durable Object client; only the WorkspaceStore object behind
+// WORKSPACE_STORE is scripted, and the provider factory is a spy.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
@@ -54,7 +44,7 @@ import type { StoredAggregateSynthesis, StoredInterview, StoredStudy, StudyConfi
 const CLOUDFLARE_ENV = cloudflareEnv({ OPENAI_API_KEY: 'synthetic-openai-provider-key' });
 const GATEWAY = AI_GATEWAY_ENV;
 
-const STUDY_ID = 'study-cf-commitment';
+const STUDY_ID = 'study-cf-historical';
 const CURRENT_REVISION = 3;
 const HISTORICAL_REVISION = 2;
 // The study's provider and model now ...
@@ -63,7 +53,7 @@ const CURRENT_MODEL = 'gemini-4-carbon';
 const EARLIER_MODEL = 'gemini-3.8-flash';
 
 const workspace = scriptedWorkspace();
-const { namespace: workspaceNamespace, methods: rpcMethods } = workspace;
+const { namespace: workspaceNamespace } = workspace;
 let study: StoredStudy;
 let sources: StoredInterview[];
 
@@ -78,10 +68,9 @@ function installRuntime(extraEnv: Record<string, string> = {}): void {
 function configAt(provider: StudyConfig['aiProvider'], model: string): StudyConfig {
   return makeStudyConfig({
     id: STUDY_ID,
-    name: 'Cloudflare commitment study',
+    name: 'Historical sources study',
     aiProvider: provider,
     aiModel: model,
-    aiProviderCommitment: 'fixed',
     createdAt: 1_760_000_000_000,
   });
 }
@@ -204,15 +193,6 @@ const providerCall = {
   followup: provider.generateFollowupStudy,
 };
 
-/** Nothing paid and nothing written: no budget charge, no provider, no aggregate write. */
-function expectRefusedBeforeBudgetAndProvider(): void {
-  expect(rpcMethods()).not.toContain('admitResearcherAiRequest');
-  expect(rpcMethods()).not.toContain('saveAggregate');
-  expect(providerFactory).not.toHaveBeenCalled();
-  expect(provider.synthesizeAggregate).not.toHaveBeenCalled();
-  expect(provider.generateFollowupStudy).not.toHaveBeenCalled();
-}
-
 beforeEach(() => {
   installRuntime();
   cookieJar.clear();
@@ -241,108 +221,19 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('a fixed provider commitment on a historical source refuses the call before budget and provider', () => {
-  it.each(routeNames)('%s: every source matches the current provider and model, so the provider runs once', async (route) => {
+describe('sources collected under another provider, model and transport', () => {
+  it.each(routeNames)('%s: runs once on the current study\'s provider, model and gateway route', async (route) => {
+    installRuntime(GATEWAY);
+    sources = [
+      historical('interview-a', otherProvider),
+      historical('interview-b', earlierModel, { providerCommitment: 'may-change', consentTransport: 'cloudflare-gateway' }),
+    ];
+
     const response = await routes[route]();
 
     expect(response.status).toBe(200);
-    expect(providerFactory).toHaveBeenCalledOnce();
+    expect(providerCall[route]).toHaveBeenCalledOnce();
     expect(providerFactory.mock.calls[0][0]).toMatchObject({ aiProvider: 'gemini', aiModel: CURRENT_MODEL });
-    expect(providerCall[route]).toHaveBeenCalledOnce();
-    // The budget is charged once, before the provider.
-    expect(rpcMethods().filter(method => method === 'admitResearcherAiRequest')).toHaveLength(1);
-  });
-
-  it.each(routeNames.flatMap(route => [
-    [route, 'an earlier model of the same provider', earlierModel],
-    [route, 'another provider', otherProvider],
-  ] as const))('%s: a source committed to %s is 409 PROVIDER_NOT_DISCLOSED', async (route, _label, conducted) => {
-    sources = [historical('interview-a', matching), historical('interview-b', conducted)];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ code: 'PROVIDER_NOT_DISCLOSED' });
-    expectRefusedBeforeBudgetAndProvider();
-  });
-
-  it.each(routeNames)('%s: a fixed source missing its recorded model is refused, never treated as uncommitted', async (route) => {
-    const incomplete = historical('interview-b', matching);
-    delete incomplete.conductedByModel;
-    sources = [historical('interview-a', matching), incomplete];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ code: 'PROVIDER_NOT_DISCLOSED' });
-    expectRefusedBeforeBudgetAndProvider();
-  });
-
-  it.each(routeNames)('%s: a source whose notice said the provider may change, and a record from before commitments, both run', async (route) => {
-    const legacy = historical('interview-b', earlierModel);
-    delete legacy.providerCommitment;
-    sources = [historical('interview-a', earlierModel, { providerCommitment: 'may-change' }), legacy];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(200);
-    expect(providerCall[route]).toHaveBeenCalledOnce();
-  });
-});
-
-describe('the transport disclosed at consent must cover the current transport', () => {
-  it.each(routeNames)('%s: on the AI Gateway, a source consented under direct transport is 409 TRANSPORT_NOT_DISCLOSED', async (route) => {
-    installRuntime(GATEWAY);
-    sources = [
-      historical('interview-a', matching, { consentTransport: 'cloudflare-gateway' }),
-      historical('interview-b', matching),
-    ];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 1 });
-    expectRefusedBeforeBudgetAndProvider();
-  });
-
-  it.each(routeNames)('%s: on the AI Gateway, sources all consented to the gateway run once, through the gateway route', async (route) => {
-    installRuntime(GATEWAY);
-    sources = [
-      historical('interview-a', matching, { consentTransport: 'cloudflare-gateway' }),
-      historical('interview-b', matching, { consentTransport: 'cloudflare-gateway' }),
-    ];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(200);
-    expect(providerFactory).toHaveBeenCalledOnce();
-    expect(providerFactory.mock.calls[0][1]).toMatchObject({ route: { transport: 'cloudflare-gateway', gatewayId: GATEWAY.CF_AI_GATEWAY_ID } });
-    expect(providerCall[route]).toHaveBeenCalledOnce();
-  });
-
-  it.each(routeNames)('%s: direct transport covers every disclosure', async (route) => {
-    sources = [
-      historical('interview-a', matching, { consentTransport: 'cloudflare-gateway' }),
-      historical('interview-b', matching),
-    ];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(200);
-    expect(providerCall[route]).toHaveBeenCalledOnce();
-  });
-
-  it.each(routeNames)('%s: a fixed commitment is still enforced on the gateway when the transport is covered', async (route) => {
-    installRuntime(GATEWAY);
-    sources = [
-      historical('interview-a', matching, { consentTransport: 'cloudflare-gateway' }),
-      historical('interview-b', earlierModel, { consentTransport: 'cloudflare-gateway' }),
-    ];
-
-    const response = await routes[route]();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ code: 'PROVIDER_NOT_DISCLOSED' });
-    expectRefusedBeforeBudgetAndProvider();
+    expect(providerFactory.mock.calls[0][1]).toMatchObject({ route: { transport: 'cloudflare-gateway' } });
   });
 });

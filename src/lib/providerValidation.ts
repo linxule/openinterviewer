@@ -393,69 +393,6 @@ export function validateAggregateSynthesisPayload(input: unknown): AggregateSynt
   });
 }
 
-/**
- * Validates the aggregate the BROWSER posts back to generate-followup: by
- * then every surviving ref carries a server-resolved `interviewId`, never an
- * `interviewIndex`. Also accepts the legacy `representativeQuotes` shape,
- * permanently. Neither field or
- * both fields on the same theme is rejected.
- */
-export function validateResolvedAggregateSynthesis(
-  input: unknown
-): Omit<AggregateSynthesisResult,
-  'studyId' | 'studyRevision' | 'interviewIds' | 'interviewCount'
-  | 'scope'
-  | 'aiProvider' | 'aiModel' | 'requestedAiModel' | 'routedProvider' | 'aiTransport'
-  | 'generatedAt'
-> {
-  return validateAggregateCore<AggregateTheme>(input, (rawTheme, theme, frequency, i) => {
-    const hasLegacy = rawTheme.representativeQuotes !== undefined;
-    const hasRefs = rawTheme.quoteRefs !== undefined;
-    if (hasLegacy === hasRefs) {
-      fail('aggregate synthesis', `commonThemes[${i}]`, 'must carry exactly one of representativeQuotes or quoteRefs');
-    }
-
-    if (hasLegacy) {
-      if (!isStringArray(rawTheme.representativeQuotes)) {
-        fail('aggregate synthesis', `commonThemes[${i}].representativeQuotes`, 'must be an array of strings');
-      }
-      return { theme, frequency, representativeQuotes: rawTheme.representativeQuotes };
-    }
-
-    if (!Array.isArray(rawTheme.quoteRefs) || rawTheme.quoteRefs.length > MAX_AGGREGATE_QUOTE_REFS) {
-      fail('aggregate synthesis', `commonThemes[${i}].quoteRefs`, `must be an array of at most ${MAX_AGGREGATE_QUOTE_REFS} items`);
-    }
-    const quoteRefs: EvidenceRef[] = rawTheme.quoteRefs.map((ref, j) => {
-      if (!isRecord(ref)) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}]`, 'must be an object');
-      }
-      if (
-        typeof ref.quote !== 'string'
-        || ref.quote.length < 1
-        || ref.quote.length > MAX_EVIDENCE_QUOTE
-      ) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].quote`, `must be a string with length between 1 and ${MAX_EVIDENCE_QUOTE}`);
-      }
-      if (!isPositiveInteger(ref.turnIndex)) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].turnIndex`, 'must be an integer of at least 1');
-      }
-      if (typeof ref.interviewId !== 'string' || !INTERVIEW_ID.test(ref.interviewId)) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].interviewId`, 'must be a valid id');
-      }
-      const knownKeys = new Set(['quote', 'turnIndex', 'interviewId']);
-      if (Object.keys(ref).some((key) => !knownKeys.has(key))) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}]`, 'must not carry unknown fields');
-      }
-      return {
-        quote: ref.quote,
-        turnIndex: ref.turnIndex,
-        interviewId: ref.interviewId,
-      };
-    });
-    return { theme, frequency, quoteRefs };
-  });
-}
-
 // ============================================
 // Follow-up study
 // ============================================

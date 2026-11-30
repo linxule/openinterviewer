@@ -5,8 +5,6 @@ import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
 import { executionProvenance } from '@/lib/synthesisProvenance';
-import { commitmentCovers } from '@/lib/providerCommitment';
-import { currentProviderTransport, participantDisclosures, uncoveredCount, researcherTransportNotDisclosedResponse } from '@/lib/transportDisclosure';
 import { getResearcherArtifactSigningSecret } from '@/lib/auth';
 import { assertExplorationCorpus, datasetDigest, loadStudyDataset, normalizeDatasetSelection } from '@/lib/exploration/dataset';
 import { resolveExplorationPayload } from '@/lib/exploration/evidence';
@@ -83,12 +81,6 @@ export async function POST(request: Request, params: Params) {
     if (corpus.status === 'too-large') return noStoreJson({ error: 'The selected dataset is too large for one exploration request. Narrow the selection; no interviews have been sampled.', code: 'EXPLORATION_CORPUS_TOO_LARGE', ...corpus }, 413);
     const providerInput = { question, studyConfig: study.config, interviews: dataset.interviews, ...(previousQuestions ? { previousQuestions } : {}) };
     if (explorationPromptBytes(providerInput) > MAX_EXPLORATION_PROMPT_BYTES) return noStoreJson({ error: 'The complete question and study context are too large for one exploration request. Narrow the selection or shorten the study context; no model request was made.', code: 'EXPLORATION_PROMPT_TOO_LARGE' }, 413);
-    const transport = currentProviderTransport(context, study.config.aiProvider);
-    if (!transport.ok) return noStoreJson({ error: 'The AI transport is not configured.', code: 'PROVIDER_NOT_CONFIGURED' }, 409);
-    const uncovered = uncoveredCount(participantDisclosures(dataset.interviews), transport.transport);
-    if (uncovered) return researcherTransportNotDisclosedResponse(uncovered);
-    const incompatible = dataset.interviews.filter(record => !commitmentCovers(record, study.config.aiProvider, study.config.aiModel)).length;
-    if (incompatible) return noStoreJson({ error: 'Some selected interviews require their original provider and model. Narrow the selection or restore that configuration.', code: 'PROVIDER_COMMITMENT_MISMATCH', incompatibleInterviewCount: incompatible }, 409);
     // Resolve all non-paid prerequisites before admitting a durable attempt.
     let provider;
     try {

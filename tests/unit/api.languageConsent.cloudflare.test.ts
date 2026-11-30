@@ -206,7 +206,7 @@ const turns = {
 const turnNames = Object.keys(turns) as Array<keyof typeof turns>;
 
 async function consentIn(language: string | undefined): Promise<Response> {
-  return consentPOST(await participantRequest('/api/consent', withLanguage({ studyId: STUDY_ID, disclosedTransport: 'direct' }, language)));
+  return consentPOST(await participantRequest('/api/consent', withLanguage({ studyId: STUDY_ID }, language)));
 }
 
 beforeEach(() => {

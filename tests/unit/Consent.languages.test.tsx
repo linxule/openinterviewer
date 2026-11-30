@@ -15,7 +15,6 @@ const multilingual = makeStudyConfig({
   consentTextTranslations: { ja: '日本語の同意文です。' },
   aiProvider: 'claude',
   aiModel: 'claude-sonnet-5',
-  aiProviderCommitment: 'fixed',
 });
 
 function setLanguages(...languages: string[]) {
@@ -42,8 +41,8 @@ describe('Consent page languages', () => {
     render(<Consent />);
     expect(screen.getByText('日本語の同意文です。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '同意してインタビューを始める' })).toBeInTheDocument();
-    expect(screen.getByText(/あなたの回答は Anthropic Claude に送信されます。/)).toBeInTheDocument();
-    expect(screen.getByText(/Claude Sonnet 5（Anthropic Claude）/)).toBeInTheDocument();
+    expect(screen.getByText(/インタビュアーは AI システムです。あなたの回答は、研究者が選んだ AI サービスによって処理されます。/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Anthropic|Claude/);
     expect(document.documentElement.lang).toBe('ja');
   });
 
@@ -75,9 +74,9 @@ describe('Consent page languages', () => {
 
   it('shows a refusal in the chosen language', async () => {
     setLanguages('ja');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'DISCLOSURE_CHANGED', error: 'English server copy' }), { status: 409 })));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'LANGUAGE_NOT_OFFERED', error: 'English server copy' }), { status: 409 })));
     render(<Consent />);
     fireEvent.click(screen.getByRole('button', { name: '同意してインタビューを始める' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('このページを読み込んだ後に');
+    expect(await screen.findByRole('alert')).toHaveTextContent('この研究はその言語では提供されていません。');
   });
 });

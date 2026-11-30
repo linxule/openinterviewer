@@ -19,7 +19,6 @@ import {
 } from '@/lib/auth';
 import { getAppBaseUrl } from '@/lib/appBaseUrl';
 import { providerCredentialRefusal } from '@/lib/providerAvailability';
-import { currentProviderTransport } from '@/lib/transportDisclosure';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { PARTICIPANT_EXCHANGE_HELD_COPY, researcherHeldCopy, workspaceHeldResponse } from '@/lib/canonicalStudy';
@@ -249,18 +248,6 @@ export async function GET(request: Request) {
       return NextResponse.json({ valid: false, error: 'Study is no longer active.' }, { status: 403, headers: NO_STORE });
     }
 
-    // The transport the consent page discloses: the one a request for this
-    // study's provider uses on the current route. An invalid route starts no
-    // session rather than disclosing a guess.
-    const current = currentProviderTransport(live.context ?? {}, live.study.config.aiProvider);
-    if (!current.ok) {
-      return NextResponse.json(
-        { valid: false, error: 'This study is not available right now.', retryable: false },
-        { status: 503, headers: NO_STORE },
-      );
-    }
-    const aiTransport = current.transport;
-
     // Prompts are built server-side from the canonical study; the researcher's
     // instructions to the interviewer never need to reach the participant's browser.
     const { interviewerInstructions: _interviewerInstructions, ...participantStudyConfig } = live.study.config;
@@ -269,7 +256,6 @@ export async function GET(request: Request) {
       data: {
         studyConfig: participantStudyConfig,
         sessionHandle,
-        aiTransport,
       },
     }, { headers: NO_STORE });
     const remainingSeconds = loaded.link.expiresAt

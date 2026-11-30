@@ -53,153 +53,20 @@ describe('Consent server recording', () => {
     expect(useStore.getState().currentStep).toBe('setup');
   });
 
-  it('names the selected direct provider without exposing credential details', () => {
-    render(<Consent />);
-
-    expect(screen.getByText(/Your responses are sent to Google Gemini\./)).toBeInTheDocument();
-    expect(screen.getByText(/researcher is the study's data controller/i)).toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent(/API key|GEMINI_API_KEY|AIza/i);
-  });
-
-  describe('provider commitment in the data notice', () => {
-    const begin = (config: Parameters<typeof makeStudyConfig>[0]) => {
-      useStore.setState(useStore.getInitialState(), true);
-      useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'study-a', ...config }), 'participant-handle-a-123456');
-    };
-
-    it('fixed: names the model and says the study does not switch provider or model', () => {
-      begin({ aiProvider: 'claude', aiModel: 'claude-sonnet-5', aiProviderCommitment: 'fixed' });
-      render(<Consent />);
-
-      expect(screen.getByText(/Your responses are sent to Anthropic Claude\./)).toBeInTheDocument();
-      expect(screen.getByText(
-        /The interview and any later analysis of your responses use Claude Sonnet 5 \(Anthropic Claude\); the study does not switch them to another AI provider or model\./,
-      )).toBeInTheDocument();
-    });
-
-    it('fixed: a custom OpenRouter model is named by its id', () => {
-      begin({ aiProvider: 'openrouter', aiModel: 'acme/model-x', aiProviderCommitment: 'fixed' });
-      render(<Consent />);
-
-      expect(screen.getByText(
-        /use acme\/model-x through OpenRouter; the study does not switch them to another AI service or model\. OpenRouter may use a different ZDR-compatible upstream provider for each request\./,
-      )).toBeInTheDocument();
-      expect(document.body).not.toHaveTextContent(/another AI provider or model/);
-    });
-
-    it('may-change: says the researcher may later use a different provider or model', () => {
-      begin({ aiProvider: 'claude', aiModel: 'claude-sonnet-5', aiProviderCommitment: 'may-change' });
-      render(<Consent />);
-
-      expect(screen.getByText(/The researcher may later analyze your responses with a different AI provider or model\./)).toBeInTheDocument();
-      expect(document.body).not.toHaveTextContent(/does not switch/);
-    });
-
-    it('a study saved before commitments existed keeps the old notice', () => {
-      begin({ aiProvider: 'claude', aiModel: 'claude-sonnet-5' });
-      render(<Consent />);
-
-      expect(screen.getByText(/Your responses are sent to Anthropic Claude\./)).toBeInTheDocument();
-      expect(document.body).not.toHaveTextContent(/does not switch|may later analyze/);
-    });
-  });
-
-  it('disables the primary consent button until the provider configuration is ready', () => {
+  it('says the interviewer is an AI and names no provider, model or route', () => {
+    useStore.setState(useStore.getInitialState(), true);
     useStore.getState().beginParticipantSession(
-      makeStudyConfig({ id: 'study-unconfigured', aiModel: '' }),
-      'participant-handle-unconfigured-123456'
-    );
-
-    render(<Consent />);
-
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'This interview is unavailable until the researcher reviews and saves its AI provider settings.'
-    );
-    expect(screen.getByRole('button', { name: /I consent — begin the interview/i })).toBeDisabled();
-  });
-
-  it('discloses OpenRouter and its privacy-compatible upstream routing', () => {
-    useStore.getState().beginParticipantSession(
-      makeStudyConfig({
-        id: 'study-openrouter',
-        aiProvider: 'openrouter',
-        aiModel: 'openai/gpt-5.6-terra',
-      }),
-      'participant-handle-openrouter-123456'
-    );
-
-    render(<Consent />);
-
-    expect(screen.getByText(/sent to OpenRouter and a ZDR-compatible upstream inference provider/i)).toBeInTheDocument();
-    expect(screen.getByText(/retention, access, and deletion details/i)).toBeInTheDocument();
-  });
-
-  it.each([
-    ['gemini', 'gemini-3.7-flash', 'Google Gemini'],
-    ['claude', 'claude-sonnet-5', 'Anthropic Claude'],
-    ['openai', 'gpt-5.6-terra', 'OpenAI'],
-  ] as const)('discloses Cloudflare AI Gateway for %s, with no logging or caching and no EU pinning', (provider, model, label) => {
-    useStore.getState().beginParticipantSession(
-      makeStudyConfig({ id: `study-cf-${provider}`, aiProvider: provider, aiModel: model }),
-      `participant-handle-cf-${provider}-123456`,
-      'cloudflare-gateway',
-    );
-
-    render(<Consent />);
-
-    const notice = screen.getByText(/through Cloudflare AI Gateway/);
-    expect(notice).toHaveTextContent(`Your responses are sent to ${label} through Cloudflare AI Gateway, a relay operated by Cloudflare, which also hosts this study.`);
-    expect(notice).toHaveTextContent('configured not to log or cache your responses and does not send them to any other provider');
-    expect(notice).toHaveTextContent('Cloudflare may process them outside the EU.');
-    expect(notice).not.toHaveTextContent(/Vercel/);
-    expect(screen.getByRole('button', { name: /I consent — begin the interview/i })).toBeEnabled();
-  });
-
-  it('discloses Cloudflare AI Gateway before OpenRouter and its upstream routing', () => {
-    useStore.getState().beginParticipantSession(
-      makeStudyConfig({ id: 'study-cf-openrouter', aiProvider: 'openrouter', aiModel: 'openai/gpt-5.6-terra' }),
-      'participant-handle-cf-openrouter-123456',
-      'cloudflare-gateway',
-    );
-
-    render(<Consent />);
-
-    const notice = screen.getByText(/through Cloudflare AI Gateway/);
-    expect(notice).toHaveTextContent('a relay operated by Cloudflare (which also hosts this study), to OpenRouter and a ZDR-compatible upstream inference provider');
-    expect(notice).toHaveTextContent('configured not to log or cache your responses');
-    expect(notice).toHaveTextContent('Cloudflare may process them outside the EU.');
-  });
-
-  it('records consent for the transport it disclosed', async () => {
-    useStore.getState().beginParticipantSession(
-      makeStudyConfig({ id: 'study-a' }),
+      makeStudyConfig({ id: 'study-a', aiProvider: 'openrouter', aiModel: 'anthropic/claude-sonnet-5.5' }),
       'participant-handle-a-123456',
-      'cloudflare-gateway',
     );
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ acceptedAt: 1_700_000_000_000 }), { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(<Consent />);
-    fireEvent.click(screen.getByRole('button', { name: /I consent — begin the interview/i }));
-
-    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/interview'));
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ studyId: 'study-a', disclosedTransport: 'cloudflare-gateway' });
-  });
-
-  it.each([null, 'carrier-pigeon'])('fails closed on an unknown transport (%s): no disclosure guess and no consent', (transport) => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    useStore.setState({ aiTransport: transport as never });
 
     render(<Consent />);
 
-    expect(screen.getByText(/could not confirm how your responses are sent/i)).toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent(/Your responses are sent/);
-    expect(screen.getByRole('alert')).toHaveTextContent('This interview is unavailable until you reopen the study link.');
-    const button = screen.getByRole('button', { name: /I consent — begin the interview/i });
-    expect(button).toBeDisabled();
-    fireEvent.click(button);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByText(/The interviewer is an AI system\. Your responses are processed by AI services the researcher has chosen\./)).toBeInTheDocument();
+    expect(screen.getByText(/researcher is the study's data controller/i)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/OpenRouter|Anthropic|Claude|Gemini|OpenAI|Cloudflare|Gateway|API key/);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /I consent — begin the interview/i })).toBeEnabled();
   });
 
   it('submits the tab session selector and uses the server-issued timestamp', async () => {
@@ -222,7 +89,7 @@ describe('Consent server recording', () => {
         'Content-Type': 'application/json',
         'X-OpenInterviewer-Participant-Session': 'participant-handle-a-123456',
       }),
-      body: JSON.stringify({ studyId: 'study-a', disclosedTransport: 'direct' }),
+      body: JSON.stringify({ studyId: 'study-a' }),
     }));
     expect(useStore.getState()).toMatchObject({
       consentGiven: true,

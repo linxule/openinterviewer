@@ -9,7 +9,6 @@ export const ko: Messages = {
     noCode: '참여자 링크 코드가 없습니다',
     invalid: '링크가 유효하지 않거나 만료되었습니다',
     noSession: '참여자 세션을 시작할 수 없습니다',
-    transportUnknown: '이 연구에서 응답이 어떻게 전송되는지 확인할 수 없습니다',
     loadFailed: '연구 설정을 불러오지 못했습니다',
   },
   noSession: {
@@ -34,10 +33,9 @@ export const ko: Messages = {
     feedbackHint: '이번 인터뷰 자체에 대한 생각',
     estimatedTime: '예상 소요 시간: 10~15분',
     dataNoticeLabel: '데이터 안내:',
+    aiProcessing: '인터뷰어는 AI 시스템입니다. 응답은 연구자가 선택한 AI 서비스에서 처리됩니다.',
     controller: '연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요.',
     researcherContact: '연구자 연락처:',
-    unavailableSettings: '연구자가 이 연구의 AI 제공업체 설정을 검토하고 저장할 때까지 이 인터뷰를 이용할 수 없습니다.',
-    unavailableReopen: '연구 링크를 다시 열기 전까지 이 인터뷰를 이용할 수 없습니다.',
     back: '뒤로',
     accept: '동의합니다 — 인터뷰 시작',
     recording: '동의를 기록하는 중…',
@@ -45,23 +43,9 @@ export const ko: Messages = {
     returning: '연구 설정으로 돌아가는 중…',
     errors: {
       recordFailed: '동의를 기록할 수 없습니다. 다시 시도해 주세요.',
-      disclosureChanged: '이 페이지를 불러온 후 이 연구가 응답을 전송하는 방식이 변경되었습니다. 연구 링크를 다시 열어 변경된 안내를 확인해 주세요.',
       languageNotOffered: '이 연구는 해당 언어로 제공되지 않습니다. 연구 링크를 다시 열어 주세요.',
       unavailable: '지금은 동의를 기록할 수 없습니다. 잠시 후 다시 시도해 주세요.',
       reopen: '이 페이지가 더 이상 연구와 일치하지 않습니다. 연구 링크를 다시 열어 주세요.',
-    },
-    transport: {
-      unconfirmed: '이 페이지에서 응답이 어떻게 전송되는지 확인할 수 없습니다. 계속하기 전에 연구 링크를 다시 열어 주세요.',
-      notReady: '인터뷰를 시작하려면 먼저 연구자가 이 연구의 AI 제공업체 설정을 검토하고 저장해야 합니다.',
-      cloudflareGatewayOpenRouter: '응답은 Cloudflare AI Gateway를 거쳐 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다. Cloudflare AI Gateway는 Cloudflare(이 연구의 호스팅도 담당)가 운영하는 중계 서비스이며, 응답을 기록하거나 캐시하지 않도록 설정되어 있습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다.',
-      cloudflareGateway: (provider) => `응답은 Cloudflare AI Gateway를 거쳐 ${provider}(으)로 전송됩니다. Cloudflare AI Gateway는 Cloudflare가 운영하는 중계 서비스이며, 이 연구의 호스팅도 Cloudflare가 담당합니다. 이 중계 서비스는 응답을 기록하거나 캐시하지 않도록 설정되어 있으며, 다른 제공업체로 전송하지 않습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다.`,
-      directOpenRouter: '응답은 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다.',
-      direct: (provider) => `응답은 ${provider}(으)로 전송됩니다.`,
-    },
-    commitment: {
-      fixedOpenRouter: (model) => `인터뷰와 이후의 응답 분석에는 OpenRouter를 통해 ${model}을(를) 사용하며, 이 연구는 다른 AI 서비스나 모델로 바꾸지 않습니다. OpenRouter는 요청마다 다른 데이터 무보존(ZDR) 호환 업스트림 제공업체를 사용할 수 있습니다.`,
-      fixed: (model, provider) => `인터뷰와 이후의 응답 분석에는 ${model}(${provider})을(를) 사용하며, 이 연구는 다른 AI 제공업체나 모델로 바꾸지 않습니다.`,
-      mayChange: '연구자는 나중에 다른 AI 제공업체나 모델로 응답을 분석할 수 있습니다.',
     },
     voice: {
       device: '마이크를 사용하면 브라우저가 이 컴퓨터에서 음성을 텍스트로 변환하며, 녹음은 이 컴퓨터를 벗어나지 않는다고 안내합니다. 이 연구는 참여자님이 보내기로 선택한 텍스트만 받으며 녹음은 받지 않습니다. 처음 사용할 때 브라우저가 음성 팩(약 60 MB)을 다운로드할 수 있습니다.',
@@ -133,6 +117,7 @@ export const ko: Messages = {
     consentText: (researchQuestion) => [
       '이 연구에 참여해 주셔서 감사합니다. 참여자님의 응답은 다음 연구 질문에 답하는 데 사용됩니다.',
       researchQuestion.trim(),
+      '이 인터뷰는 AI 인터뷰어가 진행하며, 응답은 연구자가 선택한 AI 서비스에서 처리됩니다.',
       '언제든지 중단하실 수 있습니다. 참여에 동의하십니까?',
     ].join('\n\n'),
     thankYouText: (studyName) => [

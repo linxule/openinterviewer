@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { makeStudyConfig } from '../fixtures/models';
 const routing = vi.hoisted(() => ({ push: vi.fn(), params: new URLSearchParams() }));
 vi.mock('next/navigation', () => ({ useRouter: () => routing, useSearchParams: () => routing.params }));
-const state = vi.hoisted(() => ({ studyConfig: null, setStudyConfig: vi.fn(), setStep: vi.fn(), loadExampleStudy: vi.fn(), setViewMode: vi.fn(), setAiTransport: vi.fn(), resetParticipant: vi.fn() }));
+const state = vi.hoisted(() => ({ studyConfig: null, setStudyConfig: vi.fn(), setStep: vi.fn(), loadExampleStudy: vi.fn(), setViewMode: vi.fn(), resetParticipant: vi.fn() }));
 vi.mock('@/store', () => ({ useStore: Object.assign(() => state, { getState: () => state }) }));
 import StudySetup from '@/components/StudySetup';
 const projectId = '11111111-1111-4111-8111-111111111111';

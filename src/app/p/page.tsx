@@ -5,16 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useStore } from '@/store';
 import { StudyConfig } from '@/types';
 import { Verbatim } from '@/components/ui';
-import { isAITransport, type AITransport } from '@/lib/aiTransport';
 import { leaveLinkPage } from '@/lib/participantLinkHandover';
 import { participantLinkCode } from '@/lib/participantLinkPath';
 import { browserMessages } from '@/lib/i18n/useParticipantLanguage';
 import { messagesFor } from '@/lib/i18n/messages';
-
-/** The exchange's transport; anything but the two known values (including none) is null. */
-function participantTransport(value: unknown): AITransport | null {
-  return isAITransport(value) ? value : null;
-}
 
 /**
  * Resolves a participant link and hands over to `/consent`. It never renders
@@ -71,24 +65,12 @@ export default function ParticipantPage() {
         const resolvedLink = result.data as {
           studyConfig: StudyConfig;
           sessionHandle?: string;
-          aiTransport?: unknown;
         };
         if (!resolvedLink.sessionHandle) {
           setError(text.noSession);
           return;
         }
-        // The consent page discloses this transport, so an unknown value is a
-        // load error rather than a guess.
-        const aiTransport = participantTransport(resolvedLink.aiTransport);
-        if (!aiTransport) {
-          setError(text.transportUnknown);
-          return;
-        }
-        beginParticipantSession(
-          resolvedLink.studyConfig,
-          resolvedLink.sessionHandle,
-          aiTransport,
-        );
+        beginParticipantSession(resolvedLink.studyConfig, resolvedLink.sessionHandle);
         // Stay on the loading view until /consent replaces this document.
         leaveLinkPage(resolvedLink.sessionHandle, (href) => router.replace(href));
       } catch (err) {

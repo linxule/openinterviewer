@@ -116,8 +116,6 @@ export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-6.2-sol';
 // Link expiration options
 export type LinkExpirationOption = 'never' | '7days' | '30days' | '90days';
 
-export type ProviderCommitment = 'fixed' | 'may-change';
-
 /**
  * Participant voice input. 'installation': recordings are transcribed by this
  * installation's Cloudflare account (Workers AI) and not stored. 'browser':
@@ -141,15 +139,6 @@ export interface StudyConfig {
   // and the frozen analysis input refuse a stored study without them.
   aiProvider?: AIProviderType;
   aiModel?: string;
-  /**
-   * What the consent notice promises about the AI provider (see
-   * lib/providerCommitment.ts). 'fixed': it names the provider and model and
-   * no later call may send a transcript to another. 'may-change': it says the
-   * researcher may later use a different provider or model. Absent (studies
-   * saved before this field): the notice names the provider only and nothing
-   * is enforced, as before.
-   */
-  aiProviderCommitment?: ProviderCommitment;
   consentText: string;
   /**
    * Optional. Shown to participants on their submission receipt so they can
@@ -350,7 +339,13 @@ export interface StoredInterview {
   completedAt: number;
   status: 'in_progress' | 'completed';
   studyRevision?: number;
-  /** Server-owned collection protocol snapshot; absent on legacy records. */
+  /**
+   * Server-owned collection protocol snapshot; absent on legacy records. Kept
+   * as saved and never projected (the source content hash covers it), so one
+   * saved by an earlier version may carry fields this version no longer has:
+   * read its fields by name, and project it before using it as a current
+   * configuration.
+   */
   collectionConfig?: StudyConfig;
   consentHash?: string;
   consentAcceptedAt?: number;
@@ -368,12 +363,8 @@ export interface StoredInterview {
   /** The synthesis request went through Cloudflare AI Gateway; absent otherwise. */
   aiTransport?: 'cloudflare-gateway';
 
-  /**
-   * The provider transport disclosed to the participant at consent, copied
-   * from the verified consent record at save time. Absent means direct. A provider call carrying this transcript runs only on a
-   * transport the disclosure covers.
-   */
-  consentTransport?: 'cloudflare-gateway';
+  /** Written by 5.x from its consent notice; not enforced. */
+  readonly consentTransport?: 'cloudflare-gateway';
 
   /**
    * The provider and model that conducted the CONVERSATION — the researcher's
@@ -391,13 +382,8 @@ export interface StoredInterview {
    */
   conductedByProvider?: AIProviderType;
   conductedByModel?: string;
-  /**
-   * The study's `aiProviderCommitment` at the revision the participant
-   * consented under, copied at save and never back-filled. With 'fixed', a
-   * later call may send this transcript only to `conductedByProvider` /
-   * `conductedByModel` (lib/providerCommitment.ts).
-   */
-  providerCommitment?: ProviderCommitment;
+  /** Written by 5.x from its consent notice; not enforced. */
+  readonly providerCommitment?: 'fixed' | 'may-change';
   /** Researcher instructions in force at save time; never back-filled. */
   conductedWithInstructions?: string;
   /**

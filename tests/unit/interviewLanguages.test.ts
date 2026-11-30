@@ -150,15 +150,6 @@ describe('participant dictionaries', () => {
     }
   });
 
-  it('every data notice names the provider, model and Cloudflare exactly as given', () => {
-    for (const [language, messages] of Object.entries(MESSAGES) as Array<[string, Messages]>) {
-      expect(messages.consent.transport.cloudflareGateway('Anthropic Claude'), language).toContain('Anthropic Claude');
-      expect(messages.consent.transport.cloudflareGateway('Anthropic Claude'), language).toContain('Cloudflare');
-      expect(messages.consent.commitment.fixed('Claude Sonnet 5.5', 'Anthropic Claude'), language).toContain('Claude Sonnet 5.5');
-      expect(messages.consent.commitment.fixedOpenRouter('openai/gpt-x'), language).toContain('openai/gpt-x');
-    }
-  });
-
   it('the generated default texts keep the research question and study name verbatim', () => {
     for (const language of INTERVIEW_LANGUAGES) {
       expect(defaultConsentText('  Why do people return?  ', language)).toContain('Why do people return?');

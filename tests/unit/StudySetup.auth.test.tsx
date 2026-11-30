@@ -100,7 +100,6 @@ beforeEach(() => {
     setStep: vi.fn(),
     loadExampleStudy: vi.fn(),
     setViewMode: vi.fn(),
-    setAiTransport: vi.fn(),
     resetParticipant: vi.fn(),
   });
 });
@@ -248,10 +247,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
 
     render(<StudySetup />);
 
-    await waitFor(() => {
-      expect(storeMock.state.setAiTransport).toHaveBeenCalledWith('cloudflare-gateway');
-    });
-    expect(screen.getByText(/through Cloudflare AI Gateway\./)).toBeInTheDocument();
+    expect(await screen.findByText(/through Cloudflare AI Gateway\./)).toBeInTheDocument();
     expect(screen.queryByText(/Vercel AI Gateway/)).not.toBeInTheDocument();
     for (const name of [/Google Gemini/, /Anthropic Claude/, /^OpenAI/, /OpenRouter/]) {
       expect(screen.getByRole('radio', { name })).toBeInTheDocument();
@@ -269,7 +265,6 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
 
     expect(await screen.findByText('Provider availability could not be verified')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Study' })).toBeDisabled();
-    expect(storeMock.state.setAiTransport).not.toHaveBeenCalled();
   });
 
   it('hides unconfigured provider choices and reads an absent key boolean as not configured', async () => {

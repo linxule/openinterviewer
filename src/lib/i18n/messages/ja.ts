@@ -9,7 +9,6 @@ export const ja: Messages = {
     noCode: '参加者用リンクのコードがありません',
     invalid: 'リンクが無効か、有効期限が切れています',
     noSession: '参加者セッションを開始できませんでした',
-    transportUnknown: 'この研究では、回答の送信方法を確認できませんでした',
     loadFailed: '研究の設定を読み込めませんでした',
   },
   noSession: {
@@ -34,10 +33,9 @@ export const ja: Messages = {
     feedbackHint: 'このインタビューそのものについてのご感想',
     estimatedTime: '所要時間の目安：10〜15分',
     dataNoticeLabel: 'データに関するお知らせ：',
+    aiProcessing: 'インタビュアーは AI システムです。あなたの回答は、研究者が選んだ AI サービスによって処理されます。',
     controller: 'この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。',
     researcherContact: '研究者の連絡先：',
-    unavailableSettings: '研究者がこの研究の AI プロバイダー設定を確認・保存するまで、このインタビューはご利用いただけません。',
-    unavailableReopen: '研究のリンクを開き直すまで、このインタビューはご利用いただけません。',
     back: '戻る',
     accept: '同意してインタビューを始める',
     recording: '同意を記録しています…',
@@ -45,23 +43,9 @@ export const ja: Messages = {
     returning: '研究の設定に戻っています…',
     errors: {
       recordFailed: '同意を記録できませんでした。もう一度お試しください。',
-      disclosureChanged: 'このページを読み込んだ後に、この研究の回答の送信方法が変更されました。研究のリンクを開き直して、更新されたお知らせをご確認ください。',
       languageNotOffered: 'この研究はその言語では提供されていません。研究のリンクを開き直してください。',
       unavailable: '現在、同意を記録できません。しばらくしてからもう一度お試しください。',
       reopen: 'このページは研究の内容と一致しなくなりました。研究のリンクを開き直してください。',
-    },
-    transport: {
-      unconfirmed: 'このページでは、回答の送信方法を確認できませんでした。続ける前に、研究のリンクを開き直してください。',
-      notReady: 'インタビューを始める前に、研究者がこの研究の AI プロバイダー設定を確認・保存する必要があります。',
-      cloudflareGatewayOpenRouter: 'あなたの回答は、Cloudflare AI Gateway を経由して OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。Cloudflare AI Gateway は Cloudflare（この研究のホスティングも担当）が運営する中継サービスで、回答を記録・キャッシュしないよう設定されています。Cloudflare は回答を EU 域外で処理する場合があります。',
-      cloudflareGateway: (provider) => `あなたの回答は、Cloudflare AI Gateway を経由して ${provider} に送信されます。Cloudflare AI Gateway は Cloudflare が運営する中継サービスで、この研究のホスティングも Cloudflare が担当しています。この中継サービスは回答を記録・キャッシュしないよう設定されており、ほかのプロバイダーには送信しません。Cloudflare は回答を EU 域外で処理する場合があります。`,
-      directOpenRouter: 'あなたの回答は、OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。',
-      direct: (provider) => `あなたの回答は ${provider} に送信されます。`,
-    },
-    commitment: {
-      fixedOpenRouter: (model) => `インタビューおよびその後の回答の分析には、OpenRouter 経由で ${model} を使用します。この研究で別の AI サービスやモデルに切り替えることはありません。OpenRouter は、リクエストごとに異なるゼロデータ保持（ZDR）対応の上流プロバイダーを使用する場合があります。`,
-      fixed: (model, provider) => `インタビューおよびその後の回答の分析には ${model}（${provider}）を使用します。この研究で別の AI プロバイダーやモデルに切り替えることはありません。`,
-      mayChange: '研究者は今後、別の AI プロバイダーやモデルを使ってあなたの回答を分析する場合があります。',
     },
     voice: {
       device: 'マイクを使用すると、ブラウザがこのコンピューター上で音声を文字に変換し、録音はこのコンピューターの外に出ないとしています。この研究が受け取るのは、送信を選択した文字だけで、録音は受け取りません。初回は、ブラウザが音声パック（約60 MB）をダウンロードすることがあります。',
@@ -133,6 +117,7 @@ export const ja: Messages = {
     consentText: (researchQuestion) => [
       'この研究にご参加いただきありがとうございます。あなたの回答は、次の研究課題に答えるために使用されます。',
       researchQuestion.trim(),
+      'このインタビューは AI システムが行い、あなたの回答は研究者が選んだ AI サービスによって処理されます。',
       'いつでも中止することができます。参加に同意しますか？',
     ].join('\n\n'),
     thankYouText: (studyName) => [

@@ -67,7 +67,6 @@ export const REQUEST_LOG_REASON_ALLOWLIST = [
   'message-invalid',
   'provider-key-missing',
   'provider-route-invalid',
-  'transport-not-disclosed',
 ] as const;
 
 export type RequestLogField = (typeof REQUEST_LOG_ALLOWLIST)[number];

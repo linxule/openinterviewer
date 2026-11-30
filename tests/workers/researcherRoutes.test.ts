@@ -30,7 +30,7 @@ import { POST as followupPOST } from '../../src/app/api/studies/[id]/generate-fo
 import { GET as interviewsGET } from '../../src/app/api/interviews/route';
 import { GET as studiesGET } from '../../src/app/api/studies/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../src/lib/auth';
-import { forEachEligibleAggregateInput, loadAggregateInputs } from '../../src/lib/aggregateInputs';
+import { loadAggregateInputs } from '../../src/lib/aggregateInputs';
 import { createDurableWorkspaceStore, MAX_LIST_INTERVIEWS_BYTES } from '../../src/lib/storage/durableObject';
 import { hmacSha256Hex } from '../../src/lib/digest';
 import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
@@ -160,27 +160,16 @@ function realStore(namespace: unknown = testEnv.WORKSPACE_STORE) {
   return createDurableWorkspaceStore({ namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
 }
 
-describe('aggregate and follow-up inputs carry their route purpose to the object', () => {
-  it('the aggregate helper is refused while draining and the follow-up helper is served', async () => {
+describe('aggregate inputs and follow-up generation under maintenance', () => {
+  it('the aggregate helper is served while open and refused while draining', async () => {
     const study = await createStudy();
     await insertAnalyzed(study.id, 'session-a', T0 - 1);
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
-    const { namespace, calls } = forwardingNamespace();
-    const store = realStore(namespace);
+    const store = realStore(forwardingNamespace().namespace);
 
     expect(await loadAggregateInputs(store, study)).toMatchObject({ status: 'ok' });
-
     await setMaintenance('draining');
     expect(await loadAggregateInputs(store, study)).toEqual({ status: 'unavailable' });
-    const seen: string[] = [];
-    const pass = await forEachEligibleAggregateInput(store, study, (page) => {
-      seen.push(...page.map((interview) => interview.id));
-      return true;
-    }, 'follow-up');
-    expect(pass).toBe('done');
-    expect(seen).toEqual(['session-a', 'session-b']);
-
-    expect(calls.map(({ input }) => (input as { purpose?: unknown }).purpose)).toEqual(['aggregate', 'aggregate', 'follow-up']);
   });
 
   it('aggregate synthesis is refused before any provider call when draining begins after its readiness check', async () => {
@@ -201,7 +190,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     expect(methods).not.toContain('saveAggregate');
     const inputs = calls.filter(({ method }) => method === 'readAggregateInputs');
     expect(inputs).toHaveLength(1);
-    expect(inputs[0].input).toMatchObject({ studyId: study.id, studyRevision: 1, purpose: 'aggregate' });
+    expect(inputs[0].input).toMatchObject({ studyId: study.id, studyRevision: 1 });
     expect(providerFactory).not.toHaveBeenCalled();
     expect(provider.synthesizeAggregate).not.toHaveBeenCalled();
   });
@@ -220,7 +209,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it('follow-up generation is served while draining, reading its inputs with the follow-up purpose', async () => {
+  it('follow-up generation is served while draining from the stored aggregate, reading no interview', async () => {
     const study = await createStudy();
     await insertAnalyzed(study.id, 'session-a', T0 - 1);
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
@@ -236,9 +225,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ followUpConfig: { parentStudyId: study.id } });
-    const inputs = calls.filter(({ method }) => method === 'readAggregateInputs');
-    expect(inputs.length).toBeGreaterThanOrEqual(1);
-    for (const { input } of inputs) expect(input).toMatchObject({ purpose: 'follow-up' });
+    expect(calls.map(({ method }) => method)).not.toContain('readAggregateInputs');
     expect(provider.generateFollowupStudy).toHaveBeenCalledTimes(1);
   });
 
@@ -248,7 +235,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
     await saveStoredAggregate(study, ['session-a', 'session-b']);
     const { namespace } = forwardingNamespace({
-      readAggregateInputs: () => setMaintenance('frozen'),
+      admitResearcherAiRequest: () => setMaintenance('frozen'),
     });
     useInvocation(namespace);
 

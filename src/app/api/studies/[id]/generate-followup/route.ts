@@ -5,43 +5,17 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import {
-  getInterviewProvider,
-} from '@/lib/providers';
+import { getInterviewProvider } from '@/lib/providers';
 import { getRequestContext, providerKeysFromContext } from '@/lib/researcherContext';
 import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
-import {
-  forEachEligibleAggregateInput,
-  MAX_AGGREGATE_INTERVIEWS,
-  MAX_AGGREGATE_INPUT_BYTES,
-  aggregateInputTooLargeBody,
-} from '@/lib/aggregateInputs';
 import { mapReadinessHold, mapStudyLoad, PAID_CALL_STATES } from '@/lib/storeResponses';
-import { AggregateSynthesisResult, StoredInterview, StudyConfig } from '@/types';
-import { validateResolvedAggregateSynthesis } from '@/lib/providerValidation';
+import { StudyConfig } from '@/types';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
-import { validateProvenance } from '@/lib/synthesisProvenance';
-import {
-  currentProviderTransport,
-  providerNotConfiguredResponse,
-  researcherTransportNotDisclosedResponse,
-  participantDisclosures,
-  uncoveredCount,
-} from '@/lib/transportDisclosure';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { datasetDigest, immutableSourceContentHash } from '@/lib/exploration/dataset';
-import { isDatasetManifest } from '@/lib/exploration/validation';
-import { serializedBytes } from '@/lib/byteSize';
-import { commitmentCovers } from '@/lib/providerCommitment';
-import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
 
 const ROUTE = '/api/studies/[id]/generate-followup';
-const INTERVIEW_MESSAGES = {
-  unavailable: 'Interview storage is temporarily unavailable.',
-  tooLarge: 'This study has too many interviews for interactive follow-up generation.',
-};
 
 export async function POST(
   request: Request,
@@ -70,12 +44,11 @@ export async function POST(
     const held = mapReadinessHold(readiness, PAID_CALL_STATES, ROUTE);
     if (held) return held;
 
-    const loadedStudy = await store.getStudy(studyId);
+    const [loadedStudy, loadedAggregate] = await Promise.all([store.getStudy(studyId), store.getAggregate(studyId)]);
     const studyMapped = mapStudyLoad(loadedStudy);
     if (!studyMapped.ok) return NextResponse.json(studyMapped.body, { status: studyMapped.status });
     const parentStudy = studyMapped.study;
 
-    const loadedAggregate = await store.getAggregate(parentStudy.id);
     if (loadedAggregate.status === 'unavailable') {
       return NextResponse.json(
         { error: 'Analysis storage is temporarily unavailable.', retryable: true },
@@ -88,127 +61,7 @@ export async function POST(
         { status: 409 },
       );
     }
-    const stored = loadedAggregate.aggregate;
-
-    // Legacy aggregates bind the current revision. Explicit scope instead
-    // binds its original immutable source records; a later config edit does
-    // not rewrite that evidence or silently move the aggregate to a new set.
-    if (!Number.isSafeInteger(stored.studyRevision) || stored.studyRevision < 1
-      || stored.studyRevision > parentStudy.revision
-      || (stored.scope === undefined && stored.studyRevision !== parentStudy.revision)) {
-      return NextResponse.json(
-        { error: 'Synthesis provenance does not match the current study.' },
-        { status: 409 },
-      );
-    }
-    const signedProvenance = validateProvenance(stored);
-    if (!signedProvenance) {
-      return NextResponse.json(
-        { error: 'Stored analysis provenance is incomplete. Re-analyze this study.' },
-        { status: 409 },
-      );
-    }
-    let providerSynthesis;
-    try {
-      providerSynthesis = validateResolvedAggregateSynthesis(stored);
-    } catch {
-      return NextResponse.json({ error: 'Missing or invalid synthesis data' }, { status: 400 });
-    }
-    const interviewIds = stored.interviewIds;
-    if (!Array.isArray(interviewIds) || interviewIds.length === 0
-      || interviewIds.length > MAX_AGGREGATE_INTERVIEWS
-      || interviewIds.some(id => typeof id !== 'string')
-      || new Set(interviewIds).size !== interviewIds.length
-      || stored.interviewCount !== interviewIds.length) {
-      return NextResponse.json({ error: 'Synthesis interview provenance is invalid.' }, { status: 409 });
-    }
-    const wanted = new Set(interviewIds);
-    if (providerSynthesis.commonThemes.some(theme => theme.quoteRefs?.some(ref => !ref.interviewId || !wanted.has(ref.interviewId)))) {
-      return NextResponse.json({ error: 'Synthesis citation provenance is invalid.' }, { status: 409 });
-    }
-
-    const eligibleIds = new Set<string>();
-    // The aggregate carries participant quotes, so every source interview's
-    // consent must cover the transport of this call.
-    const current = currentProviderTransport(gated.context, parentStudy.config.aiProvider);
-    if (!current.ok) return providerNotConfiguredResponse();
-    const sources: StoredInterview[] = [];
-    if (stored.scope !== undefined) {
-      const scope = stored.scope;
-      if (!isDatasetManifest(scope) || scope.studyId !== parentStudy.id
-        || scope.selectedCount !== interviewIds.length
-        || scope.sources.some((source, index) => source.interviewId !== interviewIds[index])
-        || scope.sourceFingerprint !== await datasetDigest({ studyId: scope.studyId, selection: scope.selection, sources: scope.sources })) {
-        return NextResponse.json({ error: 'Synthesis dataset provenance is invalid.' }, { status: 409 });
-      }
-      let sourceBytes = 0;
-      // Bounded parallel reads of exactly the original IDs, not a freshly
-      // evaluated filter that could include new interviews after generation.
-      for (let offset = 0; offset < scope.sources.length; offset += 20) {
-        const positions = scope.sources.slice(offset, offset + 20);
-        const loaded = await Promise.all(positions.map(source => store.getInterview(source.interviewId)));
-        for (let index = 0; index < loaded.length; index += 1) {
-          const record = loaded[index];
-          if (record.status === 'unavailable') {
-            return NextResponse.json({ error: INTERVIEW_MESSAGES.unavailable, retryable: true }, { status: 503 });
-          }
-          if (record.status !== 'found' || record.interview.studyId !== parentStudy.id) {
-            return NextResponse.json({ error: 'An original analysis source is no longer available. Re-analyze the selected dataset.' }, { status: 409 });
-          }
-          sourceBytes += serializedBytes(record.interview);
-          if (sourceBytes > MAX_AGGREGATE_INPUT_BYTES) return NextResponse.json(aggregateInputTooLargeBody(), { status: 413 });
-          const source = positions[index];
-          if ((record.interview.studyRevision ?? null) !== source.studyRevision
-            || await immutableSourceContentHash(record.interview) !== source.contentHash) {
-            return NextResponse.json({ error: 'An original analysis source has changed. Re-analyze the selected dataset.' }, { status: 409 });
-          }
-          eligibleIds.add(record.interview.id);
-          sources.push(record.interview);
-        }
-      }
-    } else {
-      // Only eligibility is needed: page current-revision analyzed interviews,
-      // keep ids and stop once every aggregate source has been seen.
-      const pass = await forEachEligibleAggregateInput(store, parentStudy, page => {
-        for (const interview of page) {
-          if (wanted.has(interview.id) && !eligibleIds.has(interview.id)) {
-            eligibleIds.add(interview.id);
-            sources.push(interview);
-          }
-        }
-        return eligibleIds.size < wanted.size;
-      }, 'follow-up');
-      if (pass === 'unavailable') {
-        return NextResponse.json({ error: INTERVIEW_MESSAGES.unavailable, retryable: true }, { status: 503 });
-      }
-      if (pass === 'too-large') {
-        return NextResponse.json({ error: INTERVIEW_MESSAGES.tooLarge }, { status: 413 });
-      }
-    }
-    if (interviewIds.some(id => !eligibleIds.has(id))) {
-      return NextResponse.json({ error: 'Synthesis interview provenance is invalid.' }, { status: 409 });
-    }
-    if (sources.some(interview => !commitmentCovers(interview, parentStudy.config.aiProvider, parentStudy.config.aiModel))) {
-      return researcherProviderNotDisclosedResponse();
-    }
-    const uncovered = uncoveredCount(participantDisclosures(sources), current.transport);
-    if (uncovered > 0) return researcherTransportNotDisclosedResponse(uncovered);
-    const synthesis: AggregateSynthesisResult = {
-      studyId: parentStudy.id,
-      studyRevision: stored.studyRevision,
-      interviewIds,
-      interviewCount: interviewIds.length,
-      aiProvider: signedProvenance.aiProvider,
-      requestedAiModel: signedProvenance.requestedAiModel,
-      aiModel: signedProvenance.aiModel,
-      routedProvider: signedProvenance.routedProvider,
-      ...(signedProvenance.aiTransport ? { aiTransport: signedProvenance.aiTransport } : {}),
-      generatedAt: typeof stored.generatedAt === 'number' && Number.isSafeInteger(stored.generatedAt)
-        ? stored.generatedAt
-        : Date.now(),
-      ...providerSynthesis,
-      ...(stored.scope ? { scope: stored.scope } : {}),
-    };
+    const synthesis = loadedAggregate.aggregate;
 
     const budgetLimited = await researcherAiBudgetResponse(request, 'followup', store, ROUTE);
     if (budgetLimited) return budgetLimited;
@@ -253,7 +106,6 @@ export async function POST(
       researcherContact: parentStudy.config.researcherContact,
       aiProvider: parentStudy.config.aiProvider,
       aiModel: parentStudy.config.aiModel,
-      aiProviderCommitment: parentStudy.config.aiProviderCommitment,
       enableReasoning: parentStudy.config.enableReasoning,
       parentStudyId: parentStudy.id,
       parentStudyName: parentStudy.config.name,

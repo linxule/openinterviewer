@@ -87,7 +87,7 @@ describe('persisted store when sessionStorage writes fail (issue #52)', () => {
     vi.spyOn(jsdomStorage(), 'setItem').mockImplementation(() => { throw quotaExceeded(); });
     const store = useStore.getState();
 
-    expect(() => store.beginParticipantSession(makeStudyConfig({ id: 'study-quota' }), 'handle-quota', 'direct')).not.toThrow();
+    expect(() => store.beginParticipantSession(makeStudyConfig({ id: 'study-quota' }), 'handle-quota')).not.toThrow();
     expect(() => store.addMessage({ id: 'm1', role: 'ai', content: 'Hello', timestamp: 1 })).not.toThrow();
     expect(() => store.giveConsent(1_700_000_000_000)).not.toThrow();
 

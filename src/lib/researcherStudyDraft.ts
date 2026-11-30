@@ -1,6 +1,5 @@
 import type { StudyConfig } from '@/types';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import { DEFAULT_PROVIDER_COMMITMENT } from '@/lib/providerCommitment';
 import { isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 
 export type StudySetupIntent = 'create' | 'edit' | 'duplicate' | 'followup';
@@ -39,7 +38,6 @@ export function copyStudyConfiguration(config: Partial<StudyConfig>): StudyConfi
     aiBehavior: config.aiBehavior ?? 'standard',
     aiProvider: provider,
     aiModel: config.aiModel ?? DEFAULT_MODEL_BY_PROVIDER[provider],
-    aiProviderCommitment: config.aiProviderCommitment ?? DEFAULT_PROVIDER_COMMITMENT,
     enableReasoning: config.enableReasoning,
     linkExpiration: config.linkExpiration ?? '30days',
     linksEnabled: true,
@@ -83,7 +81,6 @@ export function readResearcherDraft(key: string): StoredDraft | null {
       || !['standard', 'structured', 'exploratory'].includes(config.aiBehavior)
       || !['gemini', 'claude', 'openai', 'openrouter'].includes(config.aiProvider)
       || typeof config.aiModel !== 'string'
-      || !['fixed', 'may-change'].includes(config.aiProviderCommitment)
       || !['never', '7days', '30days', '90days'].includes(config.linkExpiration)
       || ['researcherContact', 'thankYouText', 'interviewerInstructions'].some(field => config[field] !== undefined && typeof config[field] !== 'string')
       || (config.enableReasoning !== undefined && typeof config.enableReasoning !== 'boolean')) return null;

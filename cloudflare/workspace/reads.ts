@@ -359,13 +359,11 @@ const ELIGIBLE = `i.study_id = ?
   )`;
 
 /**
- * Inputs for one paid aggregate or follow-up call. They exist only to feed a
- * provider, so they are fenced like the route they feed rather than like a
- * read: follow-up generation is a paid call without a write, served while open
- * or draining; aggregate synthesis ends in a researcher mutation, so it
- * is served only while open and refused before the provider is paid. A request
- * without a purpose gets the stricter aggregate fence. Both refuse a
- * recovery-epoch mismatch.
+ * Inputs for one paid aggregate call. They exist only to feed a provider, so
+ * they are fenced like the route they feed rather than like a read: aggregate
+ * synthesis ends in a researcher mutation, so its inputs are served only while
+ * open and refused before the provider is paid, and on a recovery-epoch
+ * mismatch.
  */
 export async function readAggregateInputs(
   ws: WorkspaceContext,
@@ -383,7 +381,6 @@ export async function readAggregateInputs(
       || typeof input.maxPageBytes !== 'number'
       || !Number.isSafeInteger(input.maxPageBytes)
       || input.maxPageBytes < 1
-      || (input.purpose !== undefined && input.purpose !== 'aggregate' && input.purpose !== 'follow-up')
     ) {
       return { status: 'unavailable' };
     }
@@ -392,10 +389,9 @@ export async function readAggregateInputs(
     const pageSize = Math.min(input.pageSize, MAX_PAGE_SIZE);
     const maxPageBytes = Math.min(input.maxPageBytes, MAX_COLLECTION_BYTES);
     const base = [input.studyId, input.studyRevision];
-    const operation = input.purpose === 'follow-up' ? 'job-settlement' : 'researcher-mutation';
 
     return ws.storage.transactionSync((): Rpc.AggregateInputsOutcome => {
-      if (!gate(ws, operation).ok) return { status: 'unavailable' };
+      if (!gate(ws, 'researcher-mutation').ok) return { status: 'unavailable' };
       const totalEligible = ws.sql
         .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${JOINED_FROM} WHERE ${ELIGIBLE}`, ...base)
         .one().n;

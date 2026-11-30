@@ -9,7 +9,6 @@ export const fr: Messages = {
     noCode: 'Aucun code de lien participant fourni',
     invalid: 'Lien invalide ou expiré',
     noSession: 'La session participant n’a pas pu être établie',
-    transportUnknown: 'Cette étude n’a pas pu confirmer comment vos réponses sont transmises',
     loadFailed: 'Impossible de charger la configuration de l’étude',
   },
   noSession: {
@@ -34,10 +33,9 @@ export const fr: Messages = {
     feedbackHint: 'Votre avis sur l’entretien lui-même',
     estimatedTime: 'Durée estimée : 10 à 15 minutes',
     dataNoticeLabel: 'Informations sur les données :',
+    aiProcessing: 'Cet entretien est mené par un système d’IA. Vos réponses sont traitées par des services d’IA choisis par la personne responsable de l’étude.',
     controller: 'La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression.',
     researcherContact: 'Contact de la personne responsable de l’étude :',
-    unavailableSettings: 'Cet entretien n’est pas disponible tant que la personne responsable de l’étude n’a pas vérifié et enregistré les paramètres du fournisseur d’IA.',
-    unavailableReopen: 'Cet entretien n’est pas disponible tant que vous n’avez pas rouvert le lien de l’étude.',
     back: 'Retour',
     accept: 'J’accepte — commencer l’entretien',
     recording: 'Enregistrement du consentement…',
@@ -45,23 +43,9 @@ export const fr: Messages = {
     returning: 'Retour à la configuration de l’étude…',
     errors: {
       recordFailed: 'Le consentement n’a pas pu être enregistré. Veuillez réessayer.',
-      disclosureChanged: 'La manière dont cette étude transmet vos réponses a changé depuis le chargement de cette page. Rouvrez le lien de l’étude pour consulter les informations à jour.',
       languageNotOffered: 'Cette étude n’est pas proposée dans cette langue. Rouvrez le lien de l’étude.',
       unavailable: 'Le consentement ne peut pas être enregistré pour le moment. Veuillez réessayer dans quelques instants.',
       reopen: 'Cette page ne correspond plus à l’étude. Rouvrez le lien de l’étude.',
-    },
-    transport: {
-      unconfirmed: 'Cette page n’a pas pu confirmer comment vos réponses sont transmises. Rouvrez le lien de l’étude avant de continuer.',
-      notReady: 'La personne responsable de l’étude doit vérifier et enregistrer les paramètres du fournisseur d’IA avant que les entretiens puissent commencer.',
-      cloudflareGatewayOpenRouter: 'Vos réponses sont transmises via Cloudflare AI Gateway, un relais exploité par Cloudflare (qui héberge également cette étude), à OpenRouter et à un fournisseur d’inférence en amont compatible ZDR (zéro conservation des données) sélectionné pour ce modèle. Le relais est configuré pour ne pas journaliser ni mettre en cache vos réponses. Cloudflare peut les traiter en dehors de l’UE.',
-      cloudflareGateway: (provider) => `Vos réponses sont transmises à ${provider} via Cloudflare AI Gateway, un relais exploité par Cloudflare, qui héberge également cette étude. Le relais est configuré pour ne pas journaliser ni mettre en cache vos réponses et ne les transmet à aucun autre fournisseur. Cloudflare peut les traiter en dehors de l’UE.`,
-      directOpenRouter: 'Vos réponses sont transmises à OpenRouter et à un fournisseur d’inférence en amont compatible ZDR (zéro conservation des données) sélectionné pour ce modèle.',
-      direct: (provider) => `Vos réponses sont transmises à ${provider}.`,
-    },
-    commitment: {
-      fixedOpenRouter: (model) => `L’entretien et toute analyse ultérieure de vos réponses utilisent ${model} via OpenRouter ; l’étude ne les fait pas passer à un autre service ou modèle d’IA. OpenRouter peut utiliser un fournisseur en amont compatible ZDR différent pour chaque requête.`,
-      fixed: (model, provider) => `L’entretien et toute analyse ultérieure de vos réponses utilisent ${model} (${provider}) ; l’étude ne les fait pas passer à un autre fournisseur ou modèle d’IA.`,
-      mayChange: 'La personne responsable de l’étude peut analyser ultérieurement vos réponses avec un autre fournisseur ou modèle d’IA.',
     },
     voice: {
       device: 'Si vous utilisez le microphone, votre navigateur transcrit votre voix en texte sur cet ordinateur et indique que l’enregistrement y reste. Cette étude ne reçoit que le texte que vous choisissez d’envoyer, jamais l’enregistrement. Lors de la première utilisation, votre navigateur peut télécharger un pack vocal (environ 60 Mo).',
@@ -133,6 +117,7 @@ export const fr: Messages = {
     consentText: (researchQuestion) => [
       'Merci de participer à cette étude. Vos réponses serviront à répondre à la question de recherche suivante :',
       researchQuestion.trim(),
+      'Un système d’IA mène cet entretien, et vos réponses sont traitées par des services d’IA choisis par la personne responsable de l’étude.',
       'Vous pouvez vous arrêter à tout moment. Acceptez-vous de participer ?',
     ].join('\n\n'),
     thankYouText: (studyName) => [

@@ -66,14 +66,6 @@ export type FrozenAnalysisInput = {
   studyRevision: number;
   requestedProvider: AIProviderType;
   requestedModel: string;
-  /**
-   * The transport disclosed at consent, copied from the verified consent
-   * (absent = direct). Execution refuses, before the start marker and without
-   * a provider request, when the current route is not covered. An
-   * optional member, so the input schema version is unchanged: N-1 readers
-   * ignore unknown members.
-   */
-  disclosedTransport?: 'cloudflare-gateway';
 };
 
 // ---------- Queue envelope ----------
@@ -152,18 +144,8 @@ export type AcceptAnalysisRetryInput = {
   /** sha256 over API version and expectedGeneration. */
   requestFingerprint: string;
   expectedGeneration: number;
-  /**
-   * Acceptance-time frozen inputs; used only when a generation is allocated.
-   * The object replaces `disclosedTransport` with the interview's own
-   * recorded disclosure.
-   */
+  /** Acceptance-time frozen inputs; used only when a generation is allocated. */
   input: FrozenAnalysisInput;
-  /**
-   * The transport this installation would use for the request now (absent =
-   * direct). A new generation is allocated only when the interview's
-   * disclosure covers it; otherwise `transport-not-disclosed`.
-   */
-  transport?: 'cloudflare-gateway';
   /**
    * Researcher AI budget windows (hex64 salted keys), checked and charged
    * in the allocation transaction only when a new generation is allocated.
@@ -177,8 +159,6 @@ export type AcceptAnalysisRetryOutcome =
   | { status: 'accepted'; body: AnalysisStatusBody }
   /** The researcher AI budget refused a new generation; nothing was written. */
   | { status: 'limited'; retryAfterSeconds: number }
-  | { status: 'transport-not-disclosed' }
-  | { status: 'provider-not-disclosed' }
   | { status: 'existing'; body: AnalysisStatusBody }
   | { status: 'already-complete'; body: AnalysisStatusBody }
   | { status: 'state-changed' }

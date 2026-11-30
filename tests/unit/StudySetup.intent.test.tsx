@@ -34,7 +34,7 @@ beforeEach(() => {
   mutations = [];
   context.state = {
     studyConfig: studies[A], setStudyConfig: vi.fn(config => { context.state.studyConfig = config; }),
-    setStep: vi.fn(), loadExampleStudy: vi.fn(), setViewMode: vi.fn(), setAiTransport: vi.fn(), resetParticipant: vi.fn(),
+    setStep: vi.fn(), loadExampleStudy: vi.fn(), setViewMode: vi.fn(), resetParticipant: vi.fn(),
   };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -58,7 +58,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function ready() {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Load Example' })).toBeEnabled());
-  await waitFor(() => expect(context.state.setAiTransport).toHaveBeenCalledWith('direct'));
+  await waitFor(() => expect(screen.queryByText('Checking configured AI providers…')).not.toBeInTheDocument());
 }
 
 function fillNew(name: string) {

@@ -11,6 +11,7 @@ import { useInterviewAnalysis } from '@/components/analysis/useInterviewAnalysis
 import { useSetTrailingCrumb } from '@/components/shell/breadcrumb';
 import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
+import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
 
 interface InterviewDetailProps {
   interviewId: string;
@@ -206,6 +207,7 @@ const InterviewDetail: React.FC<InterviewDetailProps> = ({ interviewId, studyId,
   const savedAt = Number.isFinite(interview.completedAt)
     ? new Date(interview.completedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : 'time unrecorded';
+  const consentNotice = recordedConsentNotice(interview);
 
   return (
     <div>
@@ -239,6 +241,7 @@ const InterviewDetail: React.FC<InterviewDetailProps> = ({ interviewId, studyId,
         <dd className="mt-2 font-mono text-[13px] text-ink-500 wrap-break-word">
           {interview.conductedByProvider ?? 'not recorded'} · {interview.conductedByModel ?? 'not recorded'}
         </dd>
+        {consentNotice && <dd className="mt-1 font-sans text-[13px] text-ink-500">{consentNotice}</dd>}
         <dt className="mt-4"><Label>Instructions at save time</Label></dt>
         <dd className="mt-2 font-sans text-[15px] leading-[24px] text-ink-700 whitespace-pre-wrap max-w-measure wrap-break-word">
           {interview.conductedWithInstructions ?? 'Default manner (none recorded)'}

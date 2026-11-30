@@ -9,7 +9,6 @@ export const zh: Messages = {
     noCode: '未提供参与者链接代码',
     invalid: '链接无效或已过期',
     noSession: '无法建立参与者会话',
-    transportUnknown: '本研究无法确认您的回答将如何发送',
     loadFailed: '无法加载研究配置',
   },
   noSession: {
@@ -34,10 +33,9 @@ export const zh: Messages = {
     feedbackHint: '您对这次访谈本身的看法',
     estimatedTime: '预计用时：10–15 分钟',
     dataNoticeLabel: '数据说明：',
+    aiProcessing: '本访谈由 AI 系统进行。您的回答将由研究人员选择的 AI 服务处理。',
     controller: '研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。',
     researcherContact: '研究人员联系方式：',
-    unavailableSettings: '在研究人员检查并保存本研究的 AI 服务商设置之前，此访谈暂不可用。',
-    unavailableReopen: '在您重新打开研究链接之前，此访谈不可用。',
     back: '返回',
     accept: '我同意——开始访谈',
     recording: '正在记录您的同意……',
@@ -45,23 +43,9 @@ export const zh: Messages = {
     returning: '正在返回研究设置……',
     errors: {
       recordFailed: '无法记录您的同意，请重试。',
-      disclosureChanged: '自本页面加载以来，本研究发送您回答的方式已经改变。请重新打开研究链接，查看更新后的说明。',
       languageNotOffered: '本研究不提供该语言。请重新打开研究链接。',
       unavailable: '暂时无法记录您的同意，请稍后再试。',
       reopen: '此页面已与研究不一致。请重新打开研究链接。',
-    },
-    transport: {
-      unconfirmed: '此页面无法确认您的回答将如何发送。继续之前，请重新打开研究链接。',
-      notReady: '研究人员必须先检查并保存本研究的 AI 服务商设置，访谈才能开始。',
-      cloudflareGatewayOpenRouter: '您的回答将通过 Cloudflare AI Gateway 发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务（本研究也由 Cloudflare 托管），已设置为不记录、不缓存您的回答。Cloudflare 可能在欧盟以外处理这些回答。',
-      cloudflareGateway: (provider) => `您的回答将通过 Cloudflare AI Gateway 发送至 ${provider}。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务，本研究也由 Cloudflare 托管。该中转服务已设置为不记录、不缓存您的回答，也不会将其发送给任何其他服务商。Cloudflare 可能在欧盟以外处理这些回答。`,
-      directOpenRouter: '您的回答将发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。',
-      direct: (provider) => `您的回答将发送至 ${provider}。`,
-    },
-    commitment: {
-      fixedOpenRouter: (model) => `访谈及之后对您回答的任何分析都通过 OpenRouter 使用 ${model}；本研究不会改用其他 AI 服务或模型。OpenRouter 可能会为每次请求选用不同的、兼容零数据保留（ZDR）的上游服务商。`,
-      fixed: (model, provider) => `访谈及之后对您回答的任何分析都使用 ${model}（${provider}）；本研究不会改用其他 AI 服务商或模型。`,
-      mayChange: '研究人员之后可能会使用其他 AI 服务商或模型分析您的回答。',
     },
     voice: {
       device: '如果您使用麦克风，浏览器会在这台电脑上将您的语音转为文字，并表示录音不会离开这台电脑。本研究只会收到您选择发送的文字，不会收到录音。首次使用时，浏览器可能需要下载语音包（约 60 MB）。',
@@ -133,6 +117,7 @@ export const zh: Messages = {
     consentText: (researchQuestion) => [
       '感谢您参与本项研究。您的回答将用于回答以下研究问题：',
       researchQuestion.trim(),
+      '本次访谈由 AI 系统进行，您的回答将由研究人员选择的 AI 服务处理。',
       '您可以随时停止。您是否同意参与？',
     ].join('\n\n'),
     thankYouText: (studyName) => [

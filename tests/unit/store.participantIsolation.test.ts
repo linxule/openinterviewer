@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { migratedTransport, useStore } from '@/store';
+import { useStore } from '@/store';
 import { makeStudyConfig } from '../fixtures/models';
 
 /**
@@ -104,39 +104,6 @@ describe('participant session isolation', () => {
     const migrated = JSON.parse(sessionStorage.getItem('research-tool-storage') || '{}');
     expect(migrated.version).toBe(7);
     expect(migrated.state).not.toHaveProperty('participantToken');
-    // A transport the store cannot vouch for is dropped; the consent page then refuses.
-    expect(migrated.state.aiTransport).toBeNull();
-  });
-
-  it.each(['direct', 'cloudflare-gateway'] as const)('migration keeps the known transport %s', async (transport) => {
-    sessionStorage.setItem('research-tool-storage', JSON.stringify({
-      version: 6,
-      state: { viewMode: 'participant', aiTransport: transport, participantSessionHandle: 'participant-handle-a-123456' },
-    }));
-
-    await useStore.persist.rehydrate();
-
-    expect(useStore.getState().aiTransport).toBe(transport);
-  });
-
-  it('the transport migration never turns an unknown value into a transport', () => {
-    expect(migratedTransport('carrier-pigeon')).toBeNull();
-    expect(migratedTransport(undefined)).toBeNull();
-    // The Vercel AI Gateway transport no longer exists, so it cannot be disclosed.
-    expect(migratedTransport('gateway')).toBeNull();
-    expect(migratedTransport('direct')).toBe('direct');
-    expect(migratedTransport('cloudflare-gateway')).toBe('cloudflare-gateway');
-  });
-
-  it('a persisted session on the removed Vercel transport loses it on load', async () => {
-    sessionStorage.setItem('research-tool-storage', JSON.stringify({
-      version: 6,
-      state: { viewMode: 'participant', aiTransport: 'gateway', participantSessionHandle: 'participant-handle-a-123456' },
-    }));
-
-    await useStore.persist.rehydrate();
-
-    expect(useStore.getState().aiTransport).toBeNull();
   });
 
   it('keeps real participant and researcher preview modes distinct', () => {
@@ -148,17 +115,5 @@ describe('participant session isolation', () => {
 
     useStore.getState().setViewMode('preview');
     expect(useStore.getState().viewMode).toBe('preview');
-  });
-
-  it('binds the participant view to the non-secret deployment transport disclosure', () => {
-    useStore.getState().beginParticipantSession(
-      makeStudyConfig({ id: 'study-gateway', name: 'Gateway Study' }),
-      'participant-handle-gateway-123456',
-      'cloudflare-gateway',
-    );
-
-    expect(useStore.getState().aiTransport).toBe('cloudflare-gateway');
-    const persisted = JSON.parse(sessionStorage.getItem('research-tool-storage') || '{}');
-    expect(persisted.state.aiTransport).toBe('cloudflare-gateway');
   });
 });

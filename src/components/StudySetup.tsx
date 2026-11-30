@@ -60,7 +60,6 @@ const StudySetupForm: React.FC = () => {
     studyConfig,
     loadExampleStudy,
     setViewMode,
-    setAiTransport,
   } = useStore();
 
   const projectId = searchParams.get('projectId');
@@ -186,7 +185,6 @@ const StudySetupForm: React.FC = () => {
             ...(isInterviewLanguage(data.analysisLanguage) ? { analysisLanguage: data.analysisLanguage } : {}),
             ...(data.analysisLanguageInvalid === true ? { analysisLanguageInvalid: true } : {}),
           });
-          setAiTransport(data.aiTransport);
         }
       } catch (error) {
         console.error('Could not verify configured AI providers:', error);
@@ -200,7 +198,7 @@ const StudySetupForm: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, setAiTransport]);
+  }, [isAuthenticated]);
 
   // The URL owns intent and identity. A session's last preview is never edit authority.
   useEffect(() => {

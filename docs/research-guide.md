@@ -81,18 +81,11 @@ Two worked examples to paste into Interviewer Manner:
 
 Instructions ride every turn, so a long manner costs tokens on each one. Each interview record snapshots the instructions in force when it was saved, so later study edits do not rewrite its record.
 
-## Choose what participants are told about the AI provider
+## Consent and the AI provider
 
-Analysis uses the study's current configured provider and model, including when the study was edited after collection. The result records the study revision used. Each interview separately records the provider and model configured when it was saved.
+The consent text is yours to write. The consent page shows it with a fixed data notice saying the interviewer is an AI system and that responses are processed by AI services you have chosen, and a new study's default consent text says the same in words you can edit. For your methods section, each interview records the provider and model that held the conversation, the hash of the consent text the participant accepted and when, and each analysis records the provider, model and study revision that produced it. The app does not restrict which model analyses an interview: analysis uses the study's current provider and model, including after the study was edited. Interviews collected before 6.0 also show what that version's consent notice named.
 
-Each study sets what participants are told about the AI provider, in **AI Provider → What participants are told**:
-
-- **Only this provider and model** (the default for new studies). The consent notice names the provider and the model, and says the study does not switch them. An interview saved under this setting can be re-analyzed only with that provider and model. After you switch the study to another one, re-analyzing an earlier interview is refused (`PROVIDER_NOT_DISCLOSED`) until you set the study back.
-- **The provider or model may change.** The consent notice names the provider and says you may later analyze responses with a different provider or model. Re-analysis uses whatever the study is set to.
-
-Studies saved before this setting existed keep their old notice, and their interviews are not checked, until the study is saved again.
-
-Aggregate analysis defaults to the current revision, but an explicit dataset may include earlier revisions. Aggregate analysis, exploration and follow-up generation check each selected interview's provider commitment and transport disclosure before sending content. Follow-up generation preserves the stored aggregate's source scope. Researcher previews do not store research records. If preview analysis fails, **Export transcript** still opens the transcript download.
+Aggregate analysis defaults to the current revision, but an explicit dataset may include earlier revisions. Follow-up generation works from the stored aggregate as it was saved, including its source scope. Researcher previews do not store research records. If preview analysis fails, **Export transcript** still opens the transcript download.
 
 ## Interview languages
 
@@ -192,7 +185,7 @@ CSVs use UTF-8 with BOM and CRLF. Formula-like text is protected with an added a
 - Grouping is organization, not study configuration. It does not change a study's revision, questions, consent, participant links, transcripts or provider choices.
 - A project's **···** actions rename it, export its transcripts, or delete the project. Deleting a project moves its studies to Ungrouped; it deletes no study or interview.
 - Creating a study and assigning it are 2 separate saves. If assignment fails, the study still opens with a notice. Move it from the study list; do not create it again. Uncertain project changes are refreshed, not automatically retried.
-- **Export transcripts** downloads one Markdown file containing each study's saved transcripts, including an empty-study header where appropriate. It makes no AI calls and keeps each interview's recorded provider/transport disclosure. The limit is 500 interviews in total; export larger collections study by study. The client refuses an incomplete download, including a file cut after a valid inner study footer. A transcript-free project has nothing to download.
+- **Export transcripts** downloads one Markdown file containing each study's saved transcripts, including an empty-study header where appropriate. It makes no AI calls and keeps each interview's conducting provider and model, and what a pre-6.0 consent notice named. The limit is 500 interviews in total; export larger collections study by study. The client refuses an incomplete download, including a file cut after a valid inner study footer. A transcript-free project has nothing to download.
 
 Project exports are checked concatenations of per-study snapshots, not one cross-study point-in-time snapshot. The project name and membership roster are checked again at completion. The workspace supports at most 1,000 projects and 1,000 studies in its project listing. Oversize collections are refused rather than truncated. A failed grouping read shows a notice and the flat list, not a guessed Ungrouped view.
 

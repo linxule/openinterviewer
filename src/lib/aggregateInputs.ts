@@ -37,16 +37,14 @@ export type EligibleInputsPass = 'done' | 'stopped' | 'too-large' | 'unavailable
  * is the number of eligible records met while paging, which grows when
  * interviews are saved meanwhile.
  *
- * `purpose` names the paid route the inputs feed; the store fences each page
- * like that route (aggregate: open only; follow-up: open or draining), so a
+ * The store fences each page like aggregate synthesis (open only), so a
  * maintenance transition after the route's readiness check still refuses
- * before the provider is paid. It defaults to the stricter aggregate.
+ * before the provider is paid.
  */
-export async function forEachEligibleAggregateInput(
+async function forEachEligibleAggregateInput(
   store: WorkspaceStorePort,
   study: StoredStudy,
   visit: (interviews: StoredInterview[]) => boolean,
-  purpose: 'aggregate' | 'follow-up' = 'aggregate',
 ): Promise<EligibleInputsPass> {
   if (study.interviewCount > MAX_AGGREGATE_INTERVIEWS) return 'too-large';
   let cursor: string | null = null;
@@ -59,7 +57,6 @@ export async function forEachEligibleAggregateInput(
       cursor,
       pageSize: AGGREGATE_INPUT_PAGE_SIZE,
       maxPageBytes: AGGREGATE_INPUT_PAGE_BYTES,
-      purpose,
     });
     if (page.status !== 'ok' || !Array.isArray(page.interviews)) return 'unavailable';
     if (page.totalEligible > MAX_AGGREGATE_INTERVIEWS) return 'too-large';

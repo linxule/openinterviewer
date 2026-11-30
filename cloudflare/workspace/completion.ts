@@ -21,7 +21,6 @@ import {
 import { consentMatches, readConsent, resolveLink } from './participants';
 import { sha256Hex } from '../../src/lib/digest';
 import { logRequestEvent } from '../../src/lib/requestLog';
-import { isProviderCommitment } from '../../src/lib/providerCommitment';
 import { consentTextFor, hasLanguageSetting, isInterviewLanguage, studyLanguages } from '../../src/lib/i18n/languages';
 import {
   decodeStudyRow,
@@ -88,8 +87,7 @@ function isValidFrozen(frozen: unknown, studyId: string, revision: number): froz
     && PROVIDERS.has(frozen.requestedProvider)
     && typeof frozen.requestedModel === 'string'
     && frozen.requestedModel.length > 0
-    && frozen.requestedModel.length <= MAX_MODEL_LENGTH
-    && (frozen.disclosedTransport === undefined || frozen.disclosedTransport === 'cloudflare-gateway');
+    && frozen.requestedModel.length <= MAX_MODEL_LENGTH;
 }
 
 /** Input validation and every await (digests) happen before the transaction. */
@@ -105,8 +103,6 @@ async function prepare(input: Rpc.PersistInput): Promise<Prepared | null> {
     || !isSafeTime(interview.createdAt)
     || !isSafeTime(interview.completedAt)
     || (interview.studyRevision !== undefined && !isRevision(interview.studyRevision))
-    || (interview.consentTransport !== undefined && interview.consentTransport !== 'cloudflare-gateway')
-    || (interview.providerCommitment !== undefined && !isProviderCommitment(interview.providerCommitment))
     || (interview.interviewLanguage !== undefined && !isInterviewLanguage(interview.interviewLanguage))
   ) {
     return null;
@@ -227,14 +223,6 @@ function decide(ws: WorkspaceContext, prepared: Prepared): Decision {
     canonicalJson(requested.studyConfig) !== canonicalJson(study.config)
     || (study.config.aiProvider && requested.requestedProvider !== study.config.aiProvider)
     || (study.config.aiModel && requested.requestedModel !== study.config.aiModel)
-    // The record's provider commitment is the object's own configuration at
-    // this revision, and a fixed one names that revision's provider and model.
-    || (interview.providerCommitment ?? null) !== (study.config.aiProviderCommitment ?? null)
-    // A fixed one needs the study's own explicit provider and model: it never
-    // rests on the installation-default fallback.
-    || (interview.providerCommitment === 'fixed'
-      && (typeof study.config.aiProvider !== 'string' || typeof study.config.aiModel !== 'string'
-        || interview.conductedByProvider !== study.config.aiProvider || interview.conductedByModel !== study.config.aiModel))
     // A study with a language setting records one of its languages, and the
     // record's consent is that language's text; a study without one records none.
     || (hasLanguageSetting(study.config)
@@ -283,10 +271,6 @@ function decide(ws: WorkspaceContext, prepared: Prepared): Decision {
     || (interview.participantLinkId !== undefined && interview.participantLinkId !== linkId)
     || interview.consentHash !== stored.consentHash
     || interview.consentAcceptedAt !== stored.acceptedAt
-    // The disclosed transport travels from the stored consent to the record
-    // and to the initial generation unchanged.
-    || (interview.consentTransport ?? null) !== (stored.disclosedTransport ?? null)
-    || (requested.disclosedTransport ?? null) !== (stored.disclosedTransport ?? null)
   ) {
     logInvalid();
     return refuse({ status: 'conflict' });
@@ -334,7 +318,6 @@ function decide(ws: WorkspaceContext, prepared: Prepared): Decision {
       studyRevision: study.revision,
       requestedProvider: requested.requestedProvider,
       requestedModel: requested.requestedModel,
-      ...(stored.disclosedTransport === 'cloudflare-gateway' ? { disclosedTransport: stored.disclosedTransport } : {}),
     },
   };
 }

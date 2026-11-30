@@ -672,9 +672,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   ];
 
   const aggregateSaved = aggregateSynthesis?.savedAt !== undefined;
-  const aggregateIsStale = Boolean(
-    study && aggregateSynthesis && !aggregateSynthesis.scope && aggregateSynthesis.studyRevision !== study.revision,
-  );
   const aggregateNote = (() => {
     if (!aggregateSynthesis) return undefined;
     if (!aggregateSaved) return 'not saved — regenerate to refresh';
@@ -797,14 +794,12 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                   <Button
                     variant="quiet"
                     onClick={handleGenerateFollowup}
-                    disabled={isGeneratingFollowup || aggregateIsStale}
+                    disabled={isGeneratingFollowup}
                   >
                     {isGeneratingFollowup ? 'Generating...' : 'Create Follow-up Study'}
                   </Button>
                   <p className="mt-2 text-[13px] text-ink-500">
-                    {aggregateIsStale
-                      ? `Re-analyze first: this analysis was made at study rev ${aggregateSynthesis.studyRevision} and the study is now at rev ${study!.revision}.`
-                      : aggregateSynthesis.scope ? 'Generate a new study from the exact historical dataset saved with this analysis, not from newer interviews.' : 'Generate a new study based on gaps and patterns found in this analysis.'}
+                    {aggregateSynthesis.scope ? 'Generate a new study from the exact historical dataset saved with this analysis, not from newer interviews.' : 'Generate a new study based on gaps and patterns found in this analysis.'}
                   </p>
                 </div>
 

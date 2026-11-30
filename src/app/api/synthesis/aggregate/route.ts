@@ -34,16 +34,7 @@ import { loadStudyDataset } from '@/lib/exploration/dataset';
 import { parseDatasetSelection } from '@/lib/exploration/validation';
 import { serializedBytes } from '@/lib/byteSize';
 import type { DatasetManifest } from '@/lib/exploration/types';
-import { commitmentCovers } from '@/lib/providerCommitment';
-import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
 import { isAwaitingAnalysis } from '@/lib/analysisState';
-import {
-  currentProviderTransport,
-  providerNotConfiguredResponse,
-  researcherTransportNotDisclosedResponse,
-  participantDisclosures,
-  uncoveredCount,
-} from '@/lib/transportDisclosure';
 
 const ROUTE = '/api/synthesis/aggregate';
 const INTERVIEW_MESSAGES = {
@@ -163,19 +154,6 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-
-    if (selectedInterviews.some(interview => !commitmentCovers(interview, study.config.aiProvider, study.config.aiModel))) {
-      return researcherProviderNotDisclosedResponse();
-    }
-
-    // Every included transcript's consent must cover the transport this call
-    // would use. An uncovered interview refuses the whole call; interviews
-    // are never silently dropped from an aggregate. Sample fixtures are
-    // synthetic and need no disclosure.
-    const current = currentProviderTransport(gated.context, study.config.aiProvider);
-    if (!current.ok) return providerNotConfiguredResponse();
-    const uncovered = uncoveredCount(participantDisclosures(selectedInterviews), current.transport);
-    if (uncovered > 0) return researcherTransportNotDisclosedResponse(uncovered);
 
     // The route holds the transcripts; the prompt builder does not. So the
     // catalogue the provider sees is already checked against the records it

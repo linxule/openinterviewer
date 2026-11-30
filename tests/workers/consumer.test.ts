@@ -539,7 +539,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
   it.each(['claude', 'openai', 'gemini', 'openrouter'] as const)(
     '%s: one request to the native gateway path with exactly the six cf-aig headers; provenance records the gateway',
     async (providerName) => {
-      const job = await seedJob({ provider: providerName, disclosedTransport: 'cloudflare-gateway' });
+      const job = await seedJob({ provider: providerName });
       const provider = installProviderFixture({ kind: 'success' });
       const output = captureConsole();
       const result = await deliver([job.message], { env: GATEWAY_ENV });
@@ -557,14 +557,14 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
         aiTransport: 'cloudflare-gateway',
       });
       const read = await workspaceStub().getInterview({ interviewId: job.interviewId });
-      expect(read).toMatchObject({ status: 'found', interview: { aiTransport: 'cloudflare-gateway', consentTransport: 'cloudflare-gateway' } });
+      expect(read).toMatchObject({ status: 'found', interview: { aiTransport: 'cloudflare-gateway' } });
       expect(output.text()).toContain('"transport":"cloudflare-gateway"');
       expect(output.text()).not.toContain(GATEWAY_ENV.CF_AI_GATEWAY_TOKEN);
     },
   );
 
   it('routes through the gateway from the invocation env even when process.env says direct', async () => {
-    const job = await seedJob({ provider: 'claude', disclosedTransport: 'cloudflare-gateway' });
+    const job = await seedJob({ provider: 'claude' });
     vi.stubEnv('AI_TRANSPORT', 'direct');
     try {
       const provider = installProviderFixture({ kind: 'success' });
@@ -575,18 +575,16 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
     }
   });
 
-  it('a direct-consented job on the gateway is refused before the start marker with zero requests', async () => {
+  it('runs a job whose interview consented under direct through the gateway', async () => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
-    const output = captureConsole();
     const result = await deliver([job.message], { env: GATEWAY_ENV });
     expect(result.explicitAcks).toHaveLength(1);
-    expect(provider.requests).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'provider', started_at: null });
-    expect(output.text()).toContain('"reason":"transport-not-disclosed"');
+    expect(provider.requests.map((request) => request.url)).toEqual([GATEWAY_URL.claude]);
+    expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete' });
   });
 
-  it('a gateway-consented job may always run direct (covered)', async () => {
+  it('runs direct a job a 5.x object froze with the gateway disclosure', async () => {
     const job = await seedJob({ provider: 'openai', disclosedTransport: 'cloudflare-gateway' });
     const provider = installProviderFixture({ kind: 'success' });
     await deliver([job.message]);
@@ -603,7 +601,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
     ['a missing Run token', { CF_AI_GATEWAY_TOKEN: '' }],
     ['gateway identifiers on direct', { AI_TRANSPORT: 'direct' }],
   ])('refuses %s before the start marker with zero requests, never falling back to direct', async (_label, override) => {
-    const job = await seedJob({ provider: 'claude', disclosedTransport: 'cloudflare-gateway' });
+    const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
     const output = captureConsole();
     const result = await deliver([job.message], { env: { ...GATEWAY_ENV, ...override } });
@@ -615,7 +613,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
   });
 
   it('a gateway 401 AiGatewayError after the start marker is a known failure, one request', async () => {
-    const job = await seedJob({ provider: 'claude', disclosedTransport: 'cloudflare-gateway' });
+    const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({
       kind: 'status',
       status: 401,
@@ -636,7 +634,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
     ['a gateway 524', { kind: 'status', status: 524 } as const],
     ['a dropped connection', { kind: 'network' } as const],
   ])('%s after the start marker is recovery-required with exactly one request', async (_label, behavior) => {
-    const job = await seedJob({ provider: 'openai', disclosedTransport: 'cloudflare-gateway' });
+    const job = await seedJob({ provider: 'openai' });
     const provider = installProviderFixture(behavior);
     const result = await deliver([job.message], { env: GATEWAY_ENV });
     expect(result.explicitAcks).toHaveLength(1);

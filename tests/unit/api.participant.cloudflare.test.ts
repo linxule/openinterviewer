@@ -290,7 +290,8 @@ describe('participant link exchange', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.get('set-cookie')).toContain(`participant-session-${HANDLE}=`);
     expect(response.headers.get('set-cookie')).toContain('HttpOnly');
-    expect(body).toMatchObject({ valid: true, data: { sessionHandle: HANDLE, aiTransport: 'direct' } });
+    expect(body).toMatchObject({ valid: true, data: { sessionHandle: HANDLE } });
+    expect(body.data).not.toHaveProperty('aiTransport');
     expect(body.data.studyConfig).not.toHaveProperty('interviewerInstructions');
     // Exchange, then the new session's own authority re-check.
     expect(rpcInputs('getParticipantLink')).toEqual([
@@ -464,7 +465,6 @@ describe('server-recorded consent', () => {
 
     const response = await consentPOST(await participantRequest('/api/consent', {
       studyId: STUDY_ID,
-      disclosedTransport: 'direct',
       acceptedAt: 1,
       consentHash: 'client-controlled',
     }));
@@ -501,7 +501,7 @@ describe('server-recorded consent', () => {
   ) => {
     handlers.recordConsent = () => ({ status: 'held', reason });
 
-    const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' }));
+    const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID }));
 
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({ error, retryable, reason: publicReason });
@@ -988,99 +988,39 @@ describe('researcher AI budget on preview routes', () => {
   });
 });
 
-// At the route boundary with a scripted object: which transport the exchange
-// discloses, what consent records, and that a transcript is frozen with the
-// disclosure it was consented under.
-describe('Cloudflare AI Gateway disclosure on participant routes', () => {
-  const GATEWAY = AI_GATEWAY_ENV;
-  const gatewayConsent = { status: 'accepted', consent: { ...acceptedConsent.consent, disclosedTransport: 'cloudflare-gateway' } };
-
+// At the route boundary with a scripted object, on the gateway: consent,
+// turns and save carry no route and record none.
+describe('the route a participant\'s responses take is not part of consent', () => {
   function useGateway(): void {
-    stubEnv(GATEWAY);
+    stubEnv(AI_GATEWAY_ENV);
     installInvocation(
-      { ...CLOUDFLARE_ENV, ...GATEWAY, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
+      { ...CLOUDFLARE_ENV, ...AI_GATEWAY_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
       { kind: 'address', address: ADDRESS },
     );
   }
 
-  it('records the gateway disclosure the page echoed, and refuses an echo of any other transport', async () => {
+  it('records consent on a gateway installation with no transport in the request or the record', async () => {
     useGateway();
-    handlers.recordConsent = () => gatewayConsent;
-
-    const stale = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' }));
-    expect(stale.status).toBe(409);
-    await expect(stale.json()).resolves.toMatchObject({ code: 'DISCLOSURE_CHANGED' });
-    expect(rpcMethods()).not.toContain('recordConsent');
-
-    const accepted = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'cloudflare-gateway' }));
-    expect(accepted.status).toBe(200);
-    expect(rpcInputs('recordConsent')).toEqual([expect.objectContaining({ disclosedTransport: 'cloudflare-gateway' })]);
-  });
-
-  it('a direct consent records no disclosure member (the direct record is unchanged)', async () => {
     handlers.recordConsent = () => acceptedConsent;
-    expect((await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' }))).status).toBe(200);
-    expect(rpcInputs('recordConsent')[0]).not.toHaveProperty('disclosedTransport');
-  });
 
-  it('a direct installation accepts a page from before the transport echo (it could only have disclosed direct)', async () => {
-    handlers.recordConsent = () => acceptedConsent;
-    expect((await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID }))).status).toBe(200);
-    expect(rpcInputs('recordConsent')[0]).not.toHaveProperty('disclosedTransport');
-  });
+    const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID }));
 
-  it('a gateway installation refuses a page from before the transport echo', async () => {
-    useGateway();
-    handlers.recordConsent = () => gatewayConsent;
-    const stale = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID }));
-    expect(stale.status).toBe(409);
-    await expect(stale.json()).resolves.toMatchObject({ code: 'DISCLOSURE_CHANGED' });
-    expect(rpcMethods()).not.toContain('recordConsent');
-  });
-
-  it('greeting and interview refuse an uncovered consent before admission and before any adapter', async () => {
-    useGateway();
-    for (const [call, path, body] of [[greetingPOST, '/api/greeting', {}], [interviewPOST, '/api/interview', interviewBody]] as const) {
-      const response = await call(await participantRequest(path, body));
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ code: 'TRANSPORT_NOT_DISCLOSED' });
-    }
-    expect(rpcMethods()).not.toContain('admitParticipantRequest');
-    expect(providerFactory).not.toHaveBeenCalled();
-  });
-
-  it('a covered gateway consent reaches the adapter with the gateway route', async () => {
-    useGateway();
-    handlers.verifyConsent = () => gatewayConsent;
-    const response = await greetingPOST(await participantRequest('/api/greeting', {}));
     expect(response.status).toBe(200);
-    expect(providerFactory).toHaveBeenCalledOnce();
-    expect(providerFactory.mock.calls[0][1]).toMatchObject({ route: { transport: 'cloudflare-gateway', gatewayId: GATEWAY.CF_AI_GATEWAY_ID } });
+    expect(rpcInputs('recordConsent')[0]).not.toHaveProperty('disclosedTransport');
   });
 
-  it('save copies the verified disclosure to the record and the frozen input; only then does it enter the fingerprint', async () => {
+  it('a turn and a save succeed after the installation moved to the gateway mid-interview', async () => {
+    useGateway();
     handlers.persistCompletedInterview = () => ({ status: 'created' });
-    expect((await savePOST(await participantRequest('/api/interviews/save', saveBody()))).status).toBe(200);
-    const [direct] = rpcInputs('persistCompletedInterview');
-    expect(direct.interview).not.toHaveProperty('consentTransport');
-    expect(direct.initialAnalysis).not.toHaveProperty('disclosedTransport');
 
-    rpcCalls.length = 0;
-    handlers.verifyConsent = () => gatewayConsent;
+    expect((await greetingPOST(await participantRequest('/api/greeting', {}))).status).toBe(200);
+    expect((await interviewPOST(await participantRequest('/api/interview', interviewBody))).status).toBe(200);
+    expect(providerFactory.mock.calls[1][1]).toMatchObject({ route: { transport: 'cloudflare-gateway' } });
     expect((await savePOST(await participantRequest('/api/interviews/save', saveBody()))).status).toBe(200);
-    const [gateway] = rpcInputs('persistCompletedInterview');
-    expect(gateway.interview).toMatchObject({ consentTransport: 'cloudflare-gateway' });
-    expect(gateway.initialAnalysis).toMatchObject({ disclosedTransport: 'cloudflare-gateway' });
-    // Same submission, different disclosure: a different submission identity.
-    expect(gateway.fingerprint).not.toBe(direct.fingerprint);
-    expect(providerFactory).not.toHaveBeenCalled();
-  });
-
-  it('the link exchange discloses the gateway on a gateway installation', async () => {
-    useGateway();
-    const response = await exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`));
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({ valid: true, data: { aiTransport: 'cloudflare-gateway' } });
+    const [persisted] = rpcInputs('persistCompletedInterview');
+    expect(persisted.interview).not.toHaveProperty('consentTransport');
+    expect(persisted.interview).not.toHaveProperty('providerCommitment');
+    expect(persisted.initialAnalysis).not.toHaveProperty('disclosedTransport');
   });
 });
 
@@ -1164,7 +1104,7 @@ describe('participant session re-check on every request', () => {
     arrange();
 
     const responses = {
-      consent: await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' })),
+      consent: await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID })),
       greeting: await greetingPOST(await participantRequest('/api/greeting', {})),
       interview: await interviewPOST(await participantRequest('/api/interview', interviewBody)),
       save: await savePOST(await participantRequest('/api/interviews/save', saveBody())),
@@ -1181,7 +1121,7 @@ describe('participant session re-check on every request', () => {
 
 describe('server-recorded consent: storage failure, study assertion and preview', () => {
   it('a consent record the store cannot write is a retryable 503, never an acceptance', async () => {
-    const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' }));
+    const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID }));
 
     expect(rpcMethods()).toContain('recordConsent');
     expect(response.status).toBe(503);
@@ -1194,7 +1134,7 @@ describe('server-recorded consent: storage failure, study assertion and preview'
   it('a body naming another study is refused before any consent record: the session names the study', async () => {
     handlers.recordConsent = () => acceptedConsent;
 
-    const response = await consentPOST(await participantRequest('/api/consent', { studyId: 'another-study', disclosedTransport: 'direct' }));
+    const response = await consentPOST(await participantRequest('/api/consent', { studyId: 'another-study' }));
 
     expect(response.status).toBe(403);
     expect(rpcMethods()).not.toContain('recordConsent');
@@ -1292,22 +1232,6 @@ describe('what a save records comes from the server, never from the body', () =>
     await expect(response.json()).resolves.toMatchObject({ success: true, created: true });
     expect(interview).toMatchObject({ synthesis: null });
     expect(JSON.stringify(interview)).not.toContain('Onboarding friction');
-  });
-
-  it.each(['fixed', 'may-change'] as const)('records the study\'s %s provider commitment, whatever the body asserts', async (commitment) => {
-    studyWith({ aiProviderCommitment: commitment });
-
-    const { response, interview } = await save({
-      ...saveBody(),
-      providerCommitment: commitment === 'fixed' ? 'may-change' : 'fixed',
-    });
-
-    expect(response.status).toBe(200);
-    expect(interview).toMatchObject({
-      providerCommitment: commitment,
-      conductedByProvider: 'gemini',
-      conductedByModel: STUDY_MODEL,
-    });
   });
 
   it('the interviewer instructions in force are recorded and are part of the submission identity', async () => {

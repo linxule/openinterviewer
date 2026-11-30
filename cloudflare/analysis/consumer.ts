@@ -20,7 +20,7 @@ import {
 import type { Synthesizer } from '../../src/lib/ai';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore';
 import { executeQueuedSynthesis, loadQueuedSynthesisProvider, providerKeyFromEnv } from './execute';
-import { covers, effectiveTransport, providerEndpoint, resolveProviderRoute } from '../../src/lib/providers/endpoint';
+import { providerEndpoint, resolveProviderRoute } from '../../src/lib/providers/endpoint';
 import { logJobEvent } from './telemetry';
 
 export type ConsumerEnv = {
@@ -180,17 +180,14 @@ async function processJob(
 
   // The route comes from this invocation's env: the Queue path has no
   // readiness gate, so the route (transport, gateway identifiers and token,
-  // SDK override variables) is checked here, before any key or adapter. Then
-  // the transport this provider would use must be covered by the one
-  // disclosed at consent. Every refusal below is a known failure recorded
-  // without any provider request.
+  // SDK override variables) is checked here, before any key or adapter.
+  // Every refusal below is a known failure recorded without any provider
+  // request.
   const route = resolveProviderRoute(env);
-  const transport = route.ok ? effectiveTransport(route.route, frozen.requestedProvider) : null;
-  const disclosed = frozen.disclosedTransport ?? 'direct';
-  const covered = transport !== null && covers(disclosed, transport);
-  const key = covered ? providerKeyFromEnv(env, frozen.requestedProvider) : null;
+  const transport = route.ok ? route.route.transport : null;
+  const key = providerKeyFromEnv(env, frozen.requestedProvider);
   let provider: Synthesizer | null = null;
-  if (route.ok && covered && key) {
+  if (route.ok && key) {
     try {
       // Validated, loaded and constructed before the start marker.
       provider = await loadQueuedSynthesisProvider(
@@ -208,9 +205,7 @@ async function processJob(
       operation: 'execute',
       reason: !route.ok
         ? 'provider-route-invalid'
-        : !covered
-          ? 'transport-not-disclosed'
-          : key ? 'provider-failure' : 'provider-key-missing',
+        : key ? 'provider-failure' : 'provider-key-missing',
       provider: frozen.requestedProvider,
       ...(transport ? { transport } : {}),
     });

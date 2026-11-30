@@ -23,11 +23,6 @@ import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/reque
 import { readBoundedJsonObject, requestMediaType } from '@/lib/requestBody';
 import { parseIdempotencyKey } from '@/lib/uuid';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import type { ProviderRoute } from '@/lib/providers/endpoint';
-import {
-  currentProviderTransport,
-  researcherTransportNotDisclosedResponse,
-} from '@/lib/transportDisclosure';
 import {
   ANALYSIS_POLL_AFTER_MS,
   type AcceptAnalysisRetryOutcome,
@@ -35,7 +30,6 @@ import {
 } from '@/lib/storage/analysisProtocol';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 import type { InterviewAnalysisFailureKind } from '@/types';
-import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
 import { noStoreJson } from '@/lib/noStoreJson';
 
 const ROUTE = '/api/interviews/[id]/analyze';
@@ -72,7 +66,6 @@ type AnalysisTarget = {
   interviewId: string;
   studyId: string;
   store: WorkspaceStorePort;
-  providerRoute: ProviderRoute | null;
 };
 
 /**
@@ -101,7 +94,7 @@ async function resolveTarget(
   }
   return {
     ok: true,
-    target: { interviewId: id, studyId, store: gated.context.store, providerRoute: gated.context.providerRoute },
+    target: { interviewId: id, studyId, store: gated.context.store },
   };
 }
 
@@ -193,10 +186,6 @@ function acceptOutcomeResponse(outcome: AcceptAnalysisRetryOutcome): NextRespons
       );
     case 'not-found':
       return noStoreJson({ error: 'Interview not found' }, 404);
-    case 'transport-not-disclosed':
-      return researcherTransportNotDisclosedResponse(1, { 'Cache-Control': 'no-store' });
-    case 'provider-not-disclosed':
-      return researcherProviderNotDisclosedResponse({ 'Cache-Control': 'no-store' });
     case 'held':
       return heldResponse(outcome.reason);
     case 'limited':
@@ -218,7 +207,7 @@ export async function POST(request: Request, { params }: RouteParams): Promise<N
   try {
     const resolved = await resolveTarget(request, params);
     if (!resolved.ok) return resolved.response;
-    const { interviewId, studyId, store, providerRoute } = resolved.target;
+    const { interviewId, studyId, store } = resolved.target;
 
     const idempotencyKey = parseIdempotencyKey(request.headers.get('Idempotency-Key'));
     if (!idempotencyKey) {
@@ -244,15 +233,6 @@ export async function POST(request: Request, { params }: RouteParams): Promise<N
     const frozen = frozenAnalysisInput(canonical.study);
     if (!frozen.ok) return withNoStore(frozen.response);
 
-    // The store allocates the paid generation only when the interview's
-    // recorded disclosure covers the transport this request would use now,
-    // and freezes that disclosure with it. An invalid route accepts nothing.
-    const current = currentProviderTransport({ providerRoute }, canonical.study.config.aiProvider);
-    if (!current.ok) {
-      logRequestEvent({ event: 'route.failure', route: ROUTE, method: 'POST', status: 503, reason: 'provider-route-invalid' });
-      return noStoreJson({ error: 'AI provider is not configured on the server.', retryable: false }, 503);
-    }
-
     // The store charges these only when it allocates a new generation.
     const budget = await researcherAiCounters(request, 'analysis');
     if (!budget) return researcherAiIdentityResponse(ROUTE, 'analysis');
@@ -263,7 +243,6 @@ export async function POST(request: Request, { params }: RouteParams): Promise<N
       rawIdempotencyKey: idempotencyKey,
       expectedGeneration,
       input: frozen.input,
-      ...(current.transport === 'cloudflare-gateway' ? { transport: current.transport } : {}),
       budget,
       now: Date.now(),
     });

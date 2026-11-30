@@ -148,7 +148,7 @@ describe('analysis file builders', () => {
     expect(record.study).toEqual({ id: 'study-1', name: 'Study 1' });
     expect(record.interview).not.toHaveProperty('voiceInput');
     expect(record.interview).not.toHaveProperty('language');
-    expect(record.consent).toEqual({ conductedBy: {}, transport: 'direct' });
+    expect(record.consent).toEqual({ conductedBy: {} });
     expect(record.analysis).toEqual({ status: 'pending', transport: 'direct' });
     expect(record.profile.fields.every((field: { label: string }) => field.label === DEFINITION_UNAVAILABLE)).toBe(true);
     interview.collectionConfig = makeStudyConfig();

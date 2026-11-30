@@ -17,18 +17,15 @@ vi.mock('@/lib/participantLinkHandover', () => handover);
 
 import ParticipantPage from '@/app/p/page';
 
-const ABSENT = Symbol('absent');
-
 // jsdom's Storage, not the Node global of the same name.
 const jsdomStorage = () => Object.getPrototypeOf(window.sessionStorage) as Storage;
 
-function resolvedLink(aiTransport: unknown = 'direct'): Response {
+function resolvedLink(): Response {
   return new Response(JSON.stringify({
     valid: true,
     data: {
       studyConfig: makeStudyConfig({ id: 'study-link' }),
       sessionHandle: 'participant-handle-link-123456',
-      ...(aiTransport === ABSENT ? {} : { aiTransport }),
     },
   }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 }
@@ -130,35 +127,11 @@ describe('participant link page during a delayed route change', () => {
   });
 });
 
-describe('participant link page transport disclosure', () => {
-  it.each(['direct', 'cloudflare-gateway'])('carries the exchanged transport %s to the consent page', async (transport) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(resolvedLink(transport)));
-
-    render(<ParticipantPage />);
-
-    await waitFor(() => expect(handover.leaveLinkPage).toHaveBeenCalledTimes(1));
-    expect(navigation.replace).not.toHaveBeenCalled();
-    expect(navigation.push).not.toHaveBeenCalled();
-    expect(useStore.getState().aiTransport).toBe(transport);
-  });
-
-  it.each([ABSENT, 'carrier-pigeon', 'gateway', null])('fails closed on an unknown transport (%s): no session and no consent page', async (transport) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(resolvedLink(transport)));
-
-    render(<ParticipantPage />);
-
-    expect(await screen.findByText('This study could not confirm how your responses are sent')).toBeInTheDocument();
-    expect(handover.leaveLinkPage).not.toHaveBeenCalled();
-    expect(useStore.getState().participantSessionHandle).toBeNull();
-  });
-});
-
 describe('participant link hand-over', () => {
   const actual = () => vi.importActual<typeof import('@/lib/participantLinkHandover')>('@/lib/participantLinkHandover');
   const persistedState = (handle: string) => ({
     participantSessionHandle: handle,
     studyConfig: makeStudyConfig({ id: 'persisted-study' }),
-    aiTransport: 'direct',
   });
   const stored = (entry: unknown) => () => ({
     getItem: (key: string) => (key === 'research-tool-storage' ? JSON.stringify(entry) : null),
@@ -184,8 +157,6 @@ describe('participant link hand-over', () => {
     ['a study without an id', stored({ state: { ...persistedState('handle-1'), studyConfig: {} }, version: 7 })],
     ['a study with only an id', stored({ state: { ...persistedState('handle-1'), studyConfig: { id: 'study-1' } }, version: 7 })],
     ['a study without profile fields', stored({ state: { ...persistedState('handle-1'), studyConfig: { id: 'study-1', coreQuestions: [] } }, version: 7 })],
-    ['no transport persisted', stored({ state: { ...persistedState('handle-1'), aiTransport: null }, version: 7 })],
-    ['an unknown transport persisted', stored({ state: { ...persistedState('handle-1'), aiTransport: 'carrier-pigeon' }, version: 7 })],
     ['an older store version', stored({ state: persistedState('handle-1'), version: 6 })],
     ['a newer store version', stored({ state: persistedState('handle-1'), version: 8 })],
     ['no store version', stored({ state: persistedState('handle-1') })],
@@ -200,7 +171,7 @@ describe('participant link hand-over', () => {
 
   it('reads back what the store actually persists for a new participant session', async () => {
     const { sessionSurvivesDocumentLoad } = await actual();
-    useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'persisted-study' }), 'persisted-handle', 'cloudflare-gateway');
+    useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'persisted-study' }), 'persisted-handle');
     expect(sessionSurvivesDocumentLoad('persisted-handle')).toBe(true);
     expect(sessionSurvivesDocumentLoad('another-handle')).toBe(false);
   });
@@ -208,12 +179,12 @@ describe('participant link hand-over', () => {
   it('keeps the session in memory with the client router when the store cannot write it (quota)', async () => {
     const { leaveLinkPage } = await actual();
     // An earlier session in this tab was persisted; the new one does not fit.
-    useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'earlier-study' }), 'earlier-handle', 'direct');
+    useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'earlier-study' }), 'earlier-handle');
     vi.spyOn(jsdomStorage(), 'setItem').mockImplementation(() => {
       throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
     });
 
-    expect(() => useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'new-study' }), 'new-handle', 'direct'))
+    expect(() => useStore.getState().beginParticipantSession(makeStudyConfig({ id: 'new-study' }), 'new-handle'))
       .not.toThrow();
     // The stale entry is gone, so no document load could restore the earlier session.
     expect(sessionStorage.getItem('research-tool-storage')).toBeNull();

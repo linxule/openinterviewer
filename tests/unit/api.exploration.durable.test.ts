@@ -6,6 +6,7 @@ import type { ResearcherContext } from '@/lib/researcherContext';
 import type { WorkspaceStorePort } from '@/lib/storage/types';
 import type { CompleteExplorationInput, ExplorationAnswer, ExplorationReservation, FailExplorationInput } from '@/lib/exploration/types';
 import { MAX_EXPLORATION_CORPUS_BYTES } from '@/lib/exploration/types';
+import { immutableSourceContentHash } from '@/lib/exploration/dataset';
 import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
 import * as jose from 'jose';
 import { getResearcherArtifactSigningSecret, TOKEN_ISSUER } from '@/lib/auth';
@@ -186,10 +187,9 @@ describe('durable exploration request boundary', () => {
     expect((await (await first).json()).answer.id).toBe(replay.answer.id);
   });
 
-  it('replays the saved attempt before newly incompatible/oversized sources or unavailable provider configuration', async () => {
+  it('replays the saved attempt before newly oversized sources or unavailable provider configuration', async () => {
     const first = await (await ask()).json();
     interviews[0].transcript[1].content = 'x'.repeat(MAX_EXPLORATION_CORPUS_BYTES);
-    interviews[0].providerCommitment = 'fixed'; interviews[0].conductedByProvider = 'openai'; interviews[0].conductedByModel = 'gpt-6.1-sol';
     getInterviewProvider.mockImplementation(() => { throw new Error('Synthetic missing provider key'); });
     vi.stubEnv('SESSION_SECRET', '');
     const second = await ask();
@@ -286,20 +286,19 @@ describe('preflight fails closed before paid admission', () => {
     expect(readiness).not.toHaveBeenCalled(); expect(getStudy).not.toHaveBeenCalled(); expect(listInterviews).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
 
-  it('checks fixed source provider/model commitments without silently excluding incompatible interviews', async () => {
-    interviews[0].providerCommitment = 'fixed'; interviews[0].conductedByProvider = 'openai'; interviews[0].conductedByModel = 'gpt-6.1-sol';
-    const response = await ask();
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: 'PROVIDER_COMMITMENT_MISMATCH', incompatibleInterviewCount: 1 });
-    expect(reserve).not.toHaveBeenCalled(); expect(getInterviewProvider).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
-  });
-
-  it('checks each source transport disclosure before any gateway request', async () => {
+  it('explores sources collected under another provider, model and transport on the current configuration', async () => {
+    // A 5.x snapshot also carries a field this version no longer has.
+    const collectionConfig = { ...interviews[0].collectionConfig!, aiProviderCommitment: 'fixed' } as typeof study.config;
+    interviews[0] = { ...interviews[0], collectionConfig, providerCommitment: 'fixed', conductedByProvider: 'openai', conductedByModel: 'gpt-6.1-sol' };
     context.providerRoute = { transport: 'cloudflare-gateway', accountId: '0123456789abcdef0123456789abcdef', gatewayId: 'fixture', token: 'synthetic-run-token' };
     const response = await ask();
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 1 });
-    expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(exploreStudy).toHaveBeenCalledOnce();
+    // The answer's source hash is the record's own, snapshot as stored.
+    const [{ answer }] = reserve.mock.calls[0] as [ExplorationReservation];
+    expect(answer.scope.sources).toEqual([
+      { interviewId: interviews[0].id, studyRevision: 1, contentHash: await immutableSourceContentHash(interviews[0]) },
+    ]);
   });
 
   it('refuses an oversized complete corpus rather than sampling, before charging or reserving', async () => {

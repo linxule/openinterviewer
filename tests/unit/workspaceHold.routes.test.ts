@@ -331,7 +331,7 @@ const CASES: HeldCase[] = [
     name: 'consent (record)',
     route: '/api/consent',
     hold: writeHold('recordConsent'),
-    call: async () => consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' })),
+    call: async () => consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID })),
     heldRpc: 'recordConsent',
     copy: CONSENT_COPY,
   },

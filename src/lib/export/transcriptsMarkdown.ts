@@ -11,12 +11,12 @@
 import type { StoredInterview, StoredStudy, StudyConfig } from '@/types';
 import { PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_NATIVE_NAMES } from '@/lib/i18n/languages';
+import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
 
 export const AI_SHARING_WARNING = [
-    '> **Before sharing this file with an AI tool:** each interview below records what its',
-    '> participant was told about the AI that would handle their responses. Where a participant',
-    '> was told the study uses only one provider and model, sending this file to a different AI',
-    '> service may break that promise.',
+    '> **Before sharing this file with an AI tool:** check it against the consent text your',
+    '> participants accepted. Each interview below records which AI held the conversation and,',
+    '> for interviews collected before 6.0, what that version\'s consent notice named.',
 ].join('\n');
 
 export const TRANSCRIPTS_MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
@@ -67,18 +67,13 @@ function modelName(provider: string | undefined, model: string | undefined): str
   return models.find((entry) => entry.id === model)?.label ?? model;
 }
 
-/** What the participant was told about the AI, from the record's own snapshot. */
+/** Which AI held the conversation, and what a 5.x consent notice named when the record carries it. */
 export function participantTermsLine(interview: StoredInterview): string {
   const conducted = interview.conductedByProvider && interview.conductedByModel
     ? `${modelName(interview.conductedByProvider, interview.conductedByModel)} (${providerName(interview.conductedByProvider)})`
     : 'not recorded';
-  const commitment = interview.providerCommitment === 'fixed'
-    ? 'told the study would use only this provider and model'
-    : interview.providerCommitment === 'may-change'
-    ? 'told the researcher may use a different AI provider or model'
-    : 'no provider commitment recorded';
-  const transport = interview.consentTransport === 'cloudflare-gateway' ? 'via Cloudflare AI Gateway' : 'direct';
-  return escapeMarkdownInline(`AI interviewer: ${conducted}, ${transport}; ${commitment}.`);
+  const notice = recordedConsentNotice(interview);
+  return escapeMarkdownInline(`AI interviewer: ${conducted}${notice ? `; ${notice}` : ''}.`);
 }
 
 /** The language the participant chose, for interviews of a study that offered languages; else null. */
