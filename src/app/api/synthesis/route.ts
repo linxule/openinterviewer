@@ -131,7 +131,7 @@ export async function POST(request: Request) {
         behaviorData,
         participantProfile
       );
-      // Match-rate telemetry (ADR-003: counts only — never quote or turn text).
+      // Match-rate telemetry: counts only, never quote or turn text.
       // Telemetry must never fail the synthesis response.
       try {
         const refs = result.value.themes.flatMap(theme => theme.evidenceRefs ?? []);

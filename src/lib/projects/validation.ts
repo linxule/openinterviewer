@@ -1,4 +1,5 @@
 import { MAX_PROJECTS, MAX_PROJECT_STUDIES, type Project, type ProjectOutcome } from './types';
+import { isWorkspaceHoldReason } from '../storage/types';
 
 export function closed(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -12,7 +13,7 @@ export function isStudyId(value: unknown): value is string {
 }
 export function normalizeProjectName(value: unknown): string | null {
   // Reject controls before trimming so leading newlines are not silently accepted.
-  // Lone UTF-16 surrogates cannot be stored as UTF-8 (Redis readers reject them), so they are refused here.
+  // Lone UTF-16 surrogates cannot be stored as UTF-8 unchanged, so they are refused here.
   if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f]/.test(value)
     || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value)) return null;
   const name = value.trim();
@@ -28,7 +29,6 @@ function ids(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= MAX_PROJECT_STUDIES
     && value.every(isStudyId) && new Set(value).size === value.length;
 }
-const HOLDS = ['maintenance', 'schema-unsupported', 'workspace-identity-mismatch', 'recovery-epoch-mismatch', 'workspace-uninitialized', 'workspace-unconfigured'];
 const FAILURES: Record<string, string[]> = {
   list: ['too-large', 'unavailable'], read: ['not-found', 'too-large', 'unavailable'],
   create: ['quota', 'conflict', 'unavailable', 'ambiguous'],
@@ -40,7 +40,7 @@ const FAILURES: Record<string, string[]> = {
 export function isProjectOutcome(value: unknown, method: string, input?: { projectId?: string | null; studyId?: string; name?: string }): value is ProjectOutcome {
   if (!value || typeof value !== 'object' || !('status' in value)) return false;
   const v = value as Record<string, unknown>;
-  if (v.status === 'held') return closed(v, ['status', 'reason']) && HOLDS.includes(v.reason as string);
+  if (v.status === 'held') return closed(v, ['status', 'reason']) && isWorkspaceHoldReason(v.reason);
   if (typeof v.status !== 'string') return false;
   if (FAILURES[method]?.includes(v.status)) return closed(v, ['status']);
   if (method === 'list' && v.status === 'ok') {

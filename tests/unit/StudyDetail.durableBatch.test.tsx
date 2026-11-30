@@ -126,7 +126,6 @@ describe('StudyDetail — durable analysis batch', () => {
     await flush();
     expect(posts()).toHaveLength(1);
     expect(posts()[0]).toMatchObject({ interviewId: 'session-1', body: { expectedGeneration: 0 } });
-    expect(posts()[0].headers['X-OpenInterviewer-Analysis-Version']).toBe('2');
     expect(screen.getByRole('button', { name: 'Analyzing 0 of 2…' })).toBeDisabled();
 
     await flush(2_000);
@@ -319,21 +318,5 @@ describe('StudyDetail — durable analysis batch', () => {
     await flush(10 * 60_000);
     expect(reads()).toHaveLength(1);
     expect(posts()).toHaveLength(1);
-  });
-
-  it('a server that requires a newer client stops the batch with a reload action and no status read', async () => {
-    script['session-2'] = { POST: [json({ code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED' }, 409)] };
-    await renderStudy([interview(1, { status: 'pending', attempts: 0, lastAttemptAt: 1, generation: 1 }), interview(2)]);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze 1 pending' }));
-    await flush();
-
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Reload this page to analyze interviews.');
-    expect(within(alert).getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
-    expect(posts().map((call) => call.interviewId)).toEqual(['session-2']);
-    expect(posts()[0].headers['X-OpenInterviewer-Analysis-Version']).toBe('2');
-    await flush(60_000);
-    expect(reads()).toHaveLength(0);
   });
 });

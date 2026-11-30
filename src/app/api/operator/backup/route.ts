@@ -4,7 +4,7 @@
 // `watermark` is `<maintenanceVersion>:<mutationSeq>` from the first page;
 // omit it only for the first page. A later page (one with a cursor) without
 // it is refused (400), so the object checks every later page against it.
-// Cloudflare target only; operator authority required; exempt from the
+// Operator authority required; exempt from the
 // deployment-readiness gate (see ../_lib/http.ts).
 //
 //   200 { status:'ok', watermark, family, rows, nextCursor, families, schemaVersion, workspaceId }

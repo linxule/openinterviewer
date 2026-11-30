@@ -4,18 +4,11 @@
 // so their byte layout must not change while receipts are live.
 
 import { createHash, randomUUID } from 'crypto';
-import { isUuid } from './wire/types';
 import type { StoredStudy, StudyConfig } from '@/types';
 
 const NUL = Buffer.from([0]);
 /** Fixed member of the digest input; every stored create receipt was hashed with it. */
 const KEY_SCOPE = 'standalone';
-
-export function parseIdempotencyKey(raw: string | null | undefined): string | null {
-  if (typeof raw !== 'string') return null;
-  const key = raw.trim();
-  return isUuid(key) ? key : null;
-}
 
 export function hashCreateIdempotencyKey(rawKey: string): string {
   return createHash('sha256')

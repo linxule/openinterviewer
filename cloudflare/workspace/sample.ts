@@ -6,7 +6,7 @@
 import type * as Port from '../../src/lib/storage/types';
 import type { StoredInterview, StoredStudy } from '../../src/types';
 import { bumpMutationSeq, gate, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
-import { sha256Hex } from './participants';
+import { sha256Hex } from '../../src/lib/digest';
 import {
   INTERVIEW_ID,
   isFenced,
@@ -17,9 +17,9 @@ import {
   MAX_ROW_BYTES,
   readStudyRow,
   STUDY_ID,
-  utf8Bytes,
   writeFence,
 } from './studies';
+import { utf8Bytes } from '../../src/lib/byteSize';
 
 const MAX_FIXTURE_STUDIES = 10;
 const MAX_FIXTURE_INTERVIEWS = 50;

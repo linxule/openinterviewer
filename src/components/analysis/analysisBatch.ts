@@ -26,7 +26,7 @@ export type AnalysisBatchProgress = {
   failed: number;
 };
 
-export type AnalysisBatchStopReason = 'update-required' | 'state-changed' | 'other';
+export type AnalysisBatchStopReason = 'state-changed' | 'other';
 
 export type AnalysisBatchResult =
   | { kind: 'finished'; progress: AnalysisBatchProgress }
@@ -36,7 +36,7 @@ export type AnalysisBatchResult =
   | { kind: 'cancelled'; progress: AnalysisBatchProgress };
 
 function stopReason(kind: AnalysisRequestFailureKind): AnalysisBatchStopReason {
-  return kind === 'update-required' || kind === 'state-changed' ? kind : 'other';
+  return kind === 'state-changed' ? kind : 'other';
 }
 
 export type AnalysisBatchOptions = {

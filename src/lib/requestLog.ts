@@ -1,6 +1,9 @@
-// Allowlisted structured request logging (ADR-003).
+// Allowlisted structured request logging.
 // Stdout JSON only. Never print prompts, bodies, cookies, tokens, handles,
-// keys, Redis URLs, error messages, stacks, or provider payloads.
+// keys, error messages, stacks, or provider payloads.
+
+import { isAITransport } from './aiTransport';
+import { UUID_V4 } from './uuid';
 
 export const REQUEST_LOG_ALLOWLIST = [
   'ts',
@@ -77,7 +80,6 @@ export type RequestLogEvent = Partial<Record<RequestLogField, string | number | 
 const FIELD_ALLOWLIST = new Set<string>(REQUEST_LOG_ALLOWLIST);
 const EVENT_ALLOWLIST = new Set<string>(REQUEST_LOG_EVENT_ALLOWLIST);
 const REASON_ALLOWLIST = new Set<string>(REQUEST_LOG_REASON_ALLOWLIST);
-const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const loggedErrors = new WeakSet<object>();
 
@@ -126,14 +128,14 @@ function sanitizeField(field: string, value: unknown): string | number | boolean
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   }
   if (field === 'transport') {
-    return value === 'direct' || value === 'cloudflare-gateway' ? value : undefined;
+    return isAITransport(value) ? value : undefined;
   }
   if (field === 'origin') {
     // Only the gateway tag: a provider failure answered by AI Gateway itself.
     return value === 'gateway' ? value : undefined;
   }
   if (field === 'refsOffered' || field === 'refsLocated') {
-    // Counts only, ever (ADR-003): a string here could carry participant speech.
+    // Counts only, ever: a string here could carry participant speech.
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   }
   return value;

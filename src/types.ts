@@ -324,7 +324,7 @@ export interface InterviewAnalysisState {
   /** The generation this state describes; 0 for a record that never had a job. */
   generation?: number;
   /**
-   * Durable (Cloudflare) analysis only. True when a paid provider call may have
+   * True when a paid provider call may have
    * run but its outcome could not be confirmed; `status` is then `failed` with
    * `failureKind: 'timeout'`, and another run may make another paid request.
    */
@@ -367,8 +367,7 @@ export interface StoredInterview {
 
   /**
    * The provider transport disclosed to the participant at consent, copied
-   * from the verified consent record at save time (Cloudflare only). Absent
-   * means direct. A provider call carrying this transcript runs only on a
+   * from the verified consent record at save time. Absent means direct. A provider call carrying this transcript runs only on a
    * transport the disclosure covers.
    */
   consentTransport?: 'cloudflare-gateway';
@@ -378,7 +377,7 @@ export interface StoredInterview {
    * own choice, snapshotted server-side from the canonical study config at
    * save time. Safe to treat as the model every turn used: the participant
    * session is pinned to a study revision (auth.ts), a config edit advances
-   * that revision (kv.ts REPLACE_STUDY_CONFIG_SCRIPT), and a moved revision
+   * that revision (cloudflare/workspace/studies.ts), and a moved revision
    * refuses every participant request (researcherContext.ts) — so the config
    * cannot change inside one interview.
    *

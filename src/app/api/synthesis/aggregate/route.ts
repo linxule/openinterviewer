@@ -31,7 +31,8 @@ import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/reque
 import { resolveEvidenceRef, withRecordBackedEvidence } from '@/lib/evidence';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { loadStudyDataset } from '@/lib/exploration/dataset';
-import { parseDatasetSelection, serializedBytes } from '@/lib/exploration/validation';
+import { parseDatasetSelection } from '@/lib/exploration/validation';
+import { serializedBytes } from '@/lib/byteSize';
 import type { DatasetManifest } from '@/lib/exploration/types';
 import { commitmentCovers } from '@/lib/providerCommitment';
 import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
@@ -104,6 +105,7 @@ export async function POST(request: Request) {
     const study = studyMapped.study;
 
     let selectedInterviews: StoredInterview[];
+    let selectedBytes: number;
     let scope: DatasetManifest | undefined;
     if (selection) {
       const dataset = await loadStudyDataset({ studyId, selection, store });
@@ -117,6 +119,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: INTERVIEW_MESSAGES.unavailable, retryable: true }, { status: 503 });
       }
       selectedInterviews = dataset.interviews;
+      selectedBytes = serializedBytes(selectedInterviews);
       scope = dataset.description.manifest;
       const unanalyzed = selectedInterviews.filter(interview => !interview.synthesis || isAwaitingAnalysis(interview)).length;
       if (unanalyzed > 0) {
@@ -142,9 +145,10 @@ export async function POST(request: Request) {
         return NextResponse.json(aggregateInputTooLargeBody(), { status: 413 });
       }
       selectedInterviews = inputs.interviews;
+      selectedBytes = inputs.bytes;
     }
 
-    if (serializedBytes(selectedInterviews) > MAX_AGGREGATE_INPUT_BYTES) {
+    if (selectedBytes > MAX_AGGREGATE_INPUT_BYTES) {
       return NextResponse.json(aggregateInputTooLargeBody(), { status: 413 });
     }
 
@@ -262,7 +266,7 @@ export async function POST(request: Request) {
     const stored: StoredAggregateSynthesis = { ...fullResult, savedAt };
     const write = await store.saveAggregate(stored);
 
-    // Match-rate telemetry (ADR-003: counts only — never quote, turn, or
+    // Match-rate telemetry (counts only, never quote, turn, or
     // interview-id text). This is the only place the server runs the matcher
     // on aggregate refs; the result never touches fullResult.
     try {

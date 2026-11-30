@@ -26,67 +26,32 @@ vi.mock('next/headers', () => ({
 
 import { POST } from '@/app/api/auth/route';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth';
-import {
-  WORKER_INVOCATION_ACCESSOR, type AdmissionIdentity,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import type { AdmissionIdentity } from '@/lib/runtime/workerInvocation';
 import { loginClientKey } from '@/lib/storage/durableObject';
+import {
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  installInvocation as installWorkerInvocation,
+  OPENAI_PROVIDER,
+  scriptedWorkspace,
+  stubEnv,
+} from '../fixtures/workerRuntime';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
 const PASSWORD = 'synthetic-admin-password-1';
 const SALT = 'synthetic-rate-limit-salt-0123456789abcdef';
 const ADDRESS = '203.0.113.7';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-  ADMIN_PASSWORD: PASSWORD,
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: SALT,
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
-const MANAGED_ENV = [...Object.keys(CLOUDFLARE_ENV), 'NODE_ENV'];
+const CLOUDFLARE_ENV = cloudflareEnv({ ...OPENAI_PROVIDER, ADMIN_PASSWORD: PASSWORD, RATE_LIMIT_SALT: SALT });
 
-type RpcCall = { method: string; input: { clientKey: string; now: number } };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers } = workspace;
 let logLines: string[] = [];
 
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input: { clientKey: string; now: number }) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-
 function installInvocation(env: Record<string, unknown> = {}, identity: AdmissionIdentity | null = { kind: 'address', address: ADDRESS }): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: { send: async () => undefined }, ...env },
+  installWorkerInvocation(
+    { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue, ...env },
     identity,
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  );
 }
 
 function login(body: unknown): Request {
@@ -127,12 +92,9 @@ function atomicBudget(maximum: number): { counts: Map<string, number> } {
 }
 
 beforeEach(() => {
-  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
-  Reflect.deleteProperty(process.env, 'NODE_ENV');
+  stubEnv({ ...CLOUDFLARE_ENV, NODE_ENV: undefined });
   installInvocation();
-  rpcCalls = [];
-  handlers = {};
+  workspace.reset();
   cookieJar.clear();
   logLines = [];
   vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
@@ -141,11 +103,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  for (const name of MANAGED_ENV) {
-    if (savedEnv[name] === undefined) delete process.env[name];
-    else process.env[name] = savedEnv[name];
-  }
+  clearInvocation();
+  vi.unstubAllEnvs();
   const logged = logLines.join('\n');
   expect(logged).not.toContain(PASSWORD);
   expect(logged).not.toContain(ADDRESS);

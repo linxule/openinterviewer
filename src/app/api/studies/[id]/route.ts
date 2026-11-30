@@ -18,7 +18,7 @@ import {
   readStudyMutationBody,
   validateStudyConfigUpdate,
 } from '@/lib/studyConfigValidation';
-import { missingProviderCredential } from '@/lib/providerAvailability';
+import { providerCredentialRefusal } from '@/lib/providerAvailability';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
@@ -164,19 +164,8 @@ export async function PUT(
       return NextResponse.json({ error: validatedConfig.error }, { status: 400 });
     }
     const updatedConfig = validatedConfig.config;
-    let missingProvider;
-    try {
-      missingProvider = missingProviderCredential(context, updatedConfig);
-    } catch {
-      return NextResponse.json({ error: 'The selected AI provider is invalid.' }, { status: 400 });
-    }
-    if (missingProvider) {
-      return NextResponse.json({
-        error: 'Connect a key for the selected AI provider before updating this study.',
-        code: 'PROVIDER_NOT_CONFIGURED',
-        provider: missingProvider,
-      }, { status: 409 });
-    }
+    const credentialRefusal = providerCredentialRefusal(context, updatedConfig, 'updating this study');
+    if (credentialRefusal) return credentialRefusal;
 
     // Soft lock: warn if study has interviews, allow if user confirms.
     if (study.interviewCount > 0 && !confirmed && !studyConfigsEqual(study.config, updatedConfig)) {

@@ -125,10 +125,10 @@ describe('provenance is mandatory', () => {
 
 describe('control: the default policy keeps SDK retries for synchronous paths', () => {
   it.each([
-    ['openai', () => new OpenAIProvider(PROVIDER_MODELS.openai.requested, 'sk-synthetic'), 3],
-    ['claude', () => new ClaudeProvider(PROVIDER_MODELS.claude.requested, 'sk-ant-synthetic'), 3],
-    ['gemini', () => new GeminiProvider(PROVIDER_MODELS.gemini.requested, 'synthetic-gemini'), 5],
-    ['openrouter', () => new OpenRouterProvider(PROVIDER_MODELS.openrouter.requested, 'synthetic-openrouter'), 3],
+    ['openai', () => new OpenAIProvider(PROVIDER_MODELS.openai.requested, 'sk-synthetic', providerEndpoint('openai', { transport: 'direct' })), 3],
+    ['claude', () => new ClaudeProvider(PROVIDER_MODELS.claude.requested, 'sk-ant-synthetic', providerEndpoint('claude', { transport: 'direct' })), 3],
+    ['gemini', () => new GeminiProvider(PROVIDER_MODELS.gemini.requested, 'synthetic-gemini', providerEndpoint('gemini', { transport: 'direct' })), 5],
+    ['openrouter', () => new OpenRouterProvider(PROVIDER_MODELS.openrouter.requested, 'synthetic-openrouter', providerEndpoint('openrouter', { transport: 'direct' })), 3],
   ] as const)('%s retries a 500 under the default policy but not under queued-synthesis', async (provider, make, defaultRequests) => {
     // OpenRouter's default backoff has no retry count, only a one-hour budget,
     // so its fixture recovers after two failures; the others exhaust maxRetries.

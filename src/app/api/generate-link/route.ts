@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { StudyConfig, LinkExpirationOption } from '@/types';
 import { getRequestContext, resolveParticipantOrPreviewContext } from '@/lib/researcherContext';
-import { linkStorageFailure, mapStudyLoad } from '@/lib/storeResponses';
+import { linkStorageFailureResponse, mapStudyLoad } from '@/lib/storeResponses';
 import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import {
   createParticipantSessionToken,
@@ -18,7 +18,7 @@ import {
   PARTICIPANT_SESSION_HEADER_NAME,
 } from '@/lib/auth';
 import { getAppBaseUrl } from '@/lib/appBaseUrl';
-import { missingProviderCredential } from '@/lib/providerAvailability';
+import { providerCredentialRefusal } from '@/lib/providerAvailability';
 import { validateStudyConfig } from '@/lib/studyConfigValidation';
 import { currentProviderTransport } from '@/lib/transportDisclosure';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
@@ -47,21 +47,6 @@ const getExpirationTime = (option: LinkExpirationOption | undefined, now: number
     default: return now + 30 * DAY_MS;
   }
 };
-
-// A link store result that could not be established is a retryable 503.
-function linkStorageFailureResponse(
-  result: { status: string },
-  audience: 'researcher' | 'participant',
-  extra: Record<string, unknown> = {},
-  headers?: HeadersInit,
-): NextResponse | null {
-  const failure = linkStorageFailure(result, audience);
-  if (!failure) return null;
-  return NextResponse.json(
-    { ...extra, error: failure.error, retryable: failure.retryable },
-    { status: failure.statusCode, headers },
-  );
-}
 
 // Participant exchange responses set (or refuse) a session cookie: never cache.
 const NO_STORE = { 'Cache-Control': 'no-store' } as const;
@@ -138,22 +123,11 @@ export async function POST(request: Request) {
       );
     }
 
-    let missingProvider;
-    try {
-      missingProvider = missingProviderCredential(gated.context, savedConfig);
-    } catch {
-      return NextResponse.json({ error: 'The selected AI provider is invalid.' }, { status: 400 });
-    }
-    if (missingProvider) {
-      return NextResponse.json({
-        error: 'Connect a key for the selected AI provider before creating a participant link.',
-        code: 'PROVIDER_NOT_CONFIGURED',
-        provider: missingProvider,
-      }, { status: 409 });
-    }
+    const credentialRefusal = providerCredentialRefusal(gated.context, savedConfig, 'creating a participant link');
+    if (credentialRefusal) return credentialRefusal;
 
     const now = Date.now();
-    const studyRevision = mapped.study.revision ?? 1;
+    const studyRevision = mapped.study.revision;
     const expiresAt = getExpirationTime(savedConfig.linkExpiration, now);
     // The workspace store re-checks the study, its revision and link status
     // at the write.

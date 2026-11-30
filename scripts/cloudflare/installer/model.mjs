@@ -34,6 +34,9 @@ export const RECOMMENDED_JURISDICTION = 'eu';
 
 export const GENERATED_SECRETS = ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN'];
 export const EPOCH_SECRET = 'ANALYSIS_RECOVERY_EPOCH';
+/** The shapes isValidWorkspaceId / isValidRecoveryEpoch accept (src/lib/storage/analysisProtocol.ts). */
+export const WORKSPACE_ID_PATTERN = /^ws_[a-f0-9]{32}$/;
+export const RECOVERY_EPOCH_PATTERN = /^ep_[a-f0-9]{32}$/;
 export const PASSWORD_SECRET = 'ADMIN_PASSWORD';
 export const MIN_PASSWORD_LENGTH = 16;
 

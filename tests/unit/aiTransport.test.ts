@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { activeAITransport, resolveAITransport } from '@/lib/aiTransport';
+import { resolveAITransport } from '@/lib/aiTransport';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -20,17 +20,8 @@ describe('AI transport configuration', () => {
     expect(resolveAITransport({ AI_TRANSPORT: value })).toEqual({ ok: false, error: 'invalid_ai_transport' });
   });
 
-  it('reads process.env by default, and the throwing form names the error but never the value', () => {
+  it('reads process.env by default', () => {
     vi.stubEnv('AI_TRANSPORT', 'cloudflare-gateway');
     expect(resolveAITransport()).toEqual({ ok: true, transport: 'cloudflare-gateway' });
-    expect(activeAITransport()).toBe('cloudflare-gateway');
-
-    vi.stubEnv('AI_TRANSPORT', 'carrier-pigeon');
-    expect(() => activeAITransport()).toThrow('Unsupported deployment configuration: invalid_ai_transport');
-    try {
-      activeAITransport();
-    } catch (error) {
-      expect(String(error)).not.toContain('carrier-pigeon');
-    }
   });
 });

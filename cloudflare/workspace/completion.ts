@@ -18,7 +18,8 @@ import {
   type WorkspaceContext,
   type WorkspaceMeta,
 } from './context';
-import { consentMatches, readConsent, resolveLink, sha256Hex } from './participants';
+import { consentMatches, readConsent, resolveLink } from './participants';
+import { sha256Hex } from '../../src/lib/digest';
 import { logRequestEvent } from '../../src/lib/requestLog';
 import { isProviderCommitment } from '../../src/lib/providerCommitment';
 import { consentTextFor, hasLanguageSetting, isInterviewLanguage, studyLanguages } from '../../src/lib/i18n/languages';
@@ -35,8 +36,8 @@ import {
   MAX_ROW_BYTES,
   readStudyRow,
   STUDY_ID,
-  utf8Bytes,
 } from './studies';
+import { utf8Bytes } from '../../src/lib/byteSize';
 
 const MAX_PERSIST_RATE_PLAN = 4;
 const RATE_PLAN_KEY = /^interview-rate:[a-f0-9]{64}:\d{1,16}$/;

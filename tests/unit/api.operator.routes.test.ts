@@ -7,13 +7,20 @@
 // exercised against real SQLite in tests/workers/{operator,backup}.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  cookieJar,
+  installInvocation as installWorkerInvocation,
+  OPENAI_PROVIDER,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  WORKSPACE_ID,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 import { GET as statusGET } from '@/app/api/operator/status/route';
 import { POST as maintenancePOST } from '@/app/api/operator/maintenance/route';
@@ -22,77 +29,22 @@ import { POST as importPOST } from '@/app/api/operator/backup/import/route';
 import { POST as activatePOST } from '@/app/api/operator/recovery/activate/route';
 import { POST as restorePOST } from '@/app/api/operator/recovery/restore/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
 const EPOCH = 'ep_fedcba9876543210fedcba9876543210';
 const OLD_EPOCH = `ep_${'0'.repeat(31)}e`;
 const CONTENT_MARKER = 'synthetic-participant-speech-51aa';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: TOKEN,
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: EPOCH,
-};
-const MANAGED_ENV = [...Object.keys(CLOUDFLARE_ENV), 'NODE_ENV'];
+const CLOUDFLARE_ENV = cloudflareEnv({ ...OPENAI_PROVIDER, OPERATOR_TOKEN: TOKEN, ANALYSIS_RECOVERY_EPOCH: EPOCH });
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
-let jurisdictions: string[] = [];
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers, jurisdictions } = workspace;
 let logLines: string[] = [];
 
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-
-function namespace(): Record<string, unknown> {
-  const selected = {
-    idFromName: () => ({}),
-    getByName(name: string) {
-      if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-      return workspaceStub;
-    },
-  };
-  return {
-    ...selected,
-    jurisdiction(value: string) {
-      jurisdictions.push(value);
-      return selected;
-    },
-  };
-}
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
-
 function installInvocation(env: Record<string, unknown> = {}): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, WORKSPACE_STORE: namespace(), ANALYSIS_QUEUE: analysisQueue, ...env },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installWorkerInvocation(
+    { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue, ...env },
+    { kind: 'address', address: '203.0.113.7' },
+  );
 }
 
 function operatorHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -129,13 +81,9 @@ function operatorEvents(): Array<Record<string, unknown>> {
 }
 
 beforeEach(async () => {
-  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
-  Reflect.deleteProperty(process.env, 'NODE_ENV');
+  stubEnv({ ...CLOUDFLARE_ENV, NODE_ENV: undefined });
   installInvocation();
-  rpcCalls = [];
-  handlers = {};
-  jurisdictions = [];
+  workspace.reset();
   logLines = [];
   vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
     logLines.push(String(line));
@@ -145,11 +93,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  for (const name of MANAGED_ENV) {
-    if (savedEnv[name] === undefined) delete process.env[name];
-    else process.env[name] = savedEnv[name];
-  }
+  clearInvocation();
+  vi.unstubAllEnvs();
   const logged = logLines.join('\n');
   expect(logged).not.toContain(TOKEN);
   expect(logged).not.toContain(CONTENT_MARKER);

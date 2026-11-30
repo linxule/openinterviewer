@@ -138,7 +138,7 @@ export async function POST(request: Request) {
     const consentBinding = {
       participantSessionId: participantSessionId!,
       studyId: canonical.study.id,
-      studyRevision: canonical.study.revision ?? 1,
+      studyRevision: canonical.study.revision,
       consentText: consentTextFor(canonical.study.config, chosen.language),
     };
     let consentRecord: ParticipantConsentRecord | null = null;
@@ -229,7 +229,7 @@ export async function POST(request: Request) {
         : now,
       completedAt: now,  // Always server-generated
       status: 'completed',  // Always set by server
-      studyRevision: canonical.study.revision ?? 1,
+      studyRevision: canonical.study.revision,
       consentHash: consentRecord!.consentHash,
       consentAcceptedAt: consentRecord!.acceptedAt,
       ...(consentTransport ? { consentTransport } : {}),
@@ -277,7 +277,7 @@ export async function POST(request: Request) {
     const persistence = await context.store.persistCompletedInterview({
       interview,
       fingerprint,
-      expectedStudyRevision: canonical.study.revision ?? 1,
+      expectedStudyRevision: canonical.study.revision,
       allowDisabledLinks: false,
       ratePlan: rateLimits,
       identity: {

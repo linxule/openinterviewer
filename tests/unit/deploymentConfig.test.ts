@@ -9,7 +9,7 @@ import {
   workspaceReadinessError,
   type WorkerBindingPresence,
 } from '@/lib/deploymentConfig';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
+import { clearInvocation, installInvocation as installWorkerInvocation } from '../fixtures/workerRuntime';
 import { SDK_ENV_OVERRIDE_NAMES } from '@/lib/providers/endpoint';
 
 const ADMIN = 'synthetic-admin-password-1';
@@ -19,7 +19,6 @@ const SALT = 'synthetic-rate-limit-salt-0123456789abcdef';
 const OPERATOR = 'synthetic-operator-token-0123456789abcdefg';
 const GEMINI = 'synthetic-gemini-provider-key';
 const BINDINGS: WorkerBindingPresence = { workspaceStore: true, analysisQueue: true };
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
 
 function installationEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const env: Record<string, string | undefined> = {
@@ -44,12 +43,11 @@ function installationEnv(overrides: Record<string, string | undefined> = {}): No
 }
 
 function installInvocation(env: Record<string, unknown>): void {
-  const invocation: WorkerInvocation = { env, identity: null, source: 'fetch' };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installWorkerInvocation(env, null);
 }
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
 });
 
 describe('deployment configuration validation', () => {

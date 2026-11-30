@@ -21,6 +21,7 @@ import {
   REFUSED,
   isOwnWorkersDevHost,
   validateOrigin,
+  WORKSPACE_ID_PATTERN,
 } from './model.mjs';
 import { buildInstallationConfig, configDrift, identityDiff, installationIdentity, readInstallationConfig } from './state.mjs';
 import { gatewayChecks } from './gateway.mjs';
@@ -271,8 +272,6 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
   };
 }
 
-const WORKSPACE_ID = /^ws_[a-f0-9]{32}$/;
-
 /**
  * The transport rules as the Worker enforces them (src/lib/providers/endpoint.ts): direct with
  * both gateway identifiers empty, or cloudflare-gateway with a 32-hex account
@@ -308,7 +307,7 @@ export function checkDeployedConfig({ template, config }) {
   diffs.push(...bootstrapProblems(vars));
   diffs.push(...transportProblems(vars));
   if (vars.AI_PROVIDER && !Object.hasOwn(PROVIDER_KEYS, vars.AI_PROVIDER)) diffs.push(`vars.AI_PROVIDER ${JSON.stringify(vars.AI_PROVIDER)} is not a supported provider`);
-  if (vars.WORKSPACE_ID && !WORKSPACE_ID.test(vars.WORKSPACE_ID)) diffs.push('vars.WORKSPACE_ID is not ws_ followed by 32 hex characters');
+  if (vars.WORKSPACE_ID && !WORKSPACE_ID_PATTERN.test(vars.WORKSPACE_ID)) diffs.push('vars.WORKSPACE_ID is not ws_ followed by 32 hex characters');
   if (!Object.values(JURISDICTIONS).includes(vars.WORKSPACE_JURISDICTION ?? '')) diffs.push(`vars.WORKSPACE_JURISDICTION ${JSON.stringify(vars.WORKSPACE_JURISDICTION)} is not eu, fedramp or empty`);
   let origin = null;
   if (vars.APP_BASE_URL) {

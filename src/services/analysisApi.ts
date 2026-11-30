@@ -6,8 +6,6 @@ const FAILURE_KINDS = new Set<InterviewAnalysisFailureKind>([
   'provider', 'invalid-output', 'too-large', 'timeout', 'storage',
 ]);
 
-const UPDATE_REQUIRED_MESSAGE = 'Reload this page to analyze interviews.';
-
 function analyzeUrl(interviewId: string, studyId: string): string {
   return `/api/interviews/${encodeURIComponent(interviewId)}/analyze?studyId=${encodeURIComponent(studyId)}`;
 }
@@ -19,10 +17,8 @@ async function readBody(response: Response): Promise<Record<string, unknown> | n
 
 // The analysis API: a versioned, idempotent start and a read-only status.
 
-export const ANALYSIS_API_VERSION = '2';
 
 export type AnalysisRequestFailureKind =
-  | 'update-required'  // 409 ANALYSIS_CLIENT_UPDATE_REQUIRED: this page predates the server
   | 'state-changed'    // 409 ANALYSIS_STATE_CHANGED: refresh before another action
   | 'key-conflict'     // 409 ANALYSIS_REQUEST_KEY_CONFLICT
   | 'not-found'        // 404
@@ -52,7 +48,6 @@ export type AnalysisStatusResult =
 type Method = 'POST' | 'GET';
 
 const START_MESSAGES: Record<AnalysisRequestFailureKind, string> = {
-  'update-required': UPDATE_REQUIRED_MESSAGE,
   'state-changed': 'This interview’s analysis changed since the page loaded. Check its latest status before running it again.',
   'key-conflict': 'This analysis request could not be matched to the earlier attempt. Reload the page before trying again.',
   'not-found': 'This interview could not be found. It may have been deleted.',
@@ -66,7 +61,6 @@ const START_MESSAGES: Record<AnalysisRequestFailureKind, string> = {
 };
 
 const STATUS_MESSAGES: Record<AnalysisRequestFailureKind, string> = {
-  'update-required': UPDATE_REQUIRED_MESSAGE,
   'state-changed': 'The latest analysis status could not be checked. Try again.',
   'key-conflict': 'The latest analysis status could not be checked. Try again.',
   'not-found': 'This interview could not be found. It may have been deleted.',
@@ -146,7 +140,6 @@ function classifyRefusal(
 ): AnalysisRequestFailure {
   if (status === 409) {
     switch (body?.code) {
-      case 'ANALYSIS_CLIENT_UPDATE_REQUIRED': return failure(method, 'update-required', false);
       case 'ANALYSIS_STATE_CHANGED': return failure(method, 'state-changed', false);
       case 'ANALYSIS_REQUEST_KEY_CONFLICT': return failure(method, 'key-conflict', false);
       default: return failure(method, 'request', false);
@@ -201,7 +194,6 @@ export async function startInterviewAnalysisV2(input: StartInterviewAnalysisInpu
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-OpenInterviewer-Analysis-Version': ANALYSIS_API_VERSION,
       'Idempotency-Key': input.idempotencyKey,
     },
     body: JSON.stringify({ expectedGeneration: input.expectedGeneration }),

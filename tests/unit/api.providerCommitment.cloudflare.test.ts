@@ -24,13 +24,20 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  AI_GATEWAY_ENV,
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  cookieJar,
+  installInvocation,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  type RpcHandlers,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 const providerFactory = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/providers', async (importOriginal) => ({
@@ -42,32 +49,10 @@ import { POST as aggregatePOST } from '@/app/api/synthesis/aggregate/route';
 import { POST as followupPOST } from '@/app/api/studies/[id]/generate-followup/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { buildDatasetDescription } from '@/lib/exploration/dataset';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { StoredAggregateSynthesis, StoredInterview, StoredStudy, StudyConfig } from '@/types';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'gemini',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
-const GATEWAY = {
-  AI_TRANSPORT: 'cloudflare-gateway',
-  CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-  CF_AI_GATEWAY_ID: 'oi-unit-test',
-  CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
-};
+const CLOUDFLARE_ENV = cloudflareEnv({ OPENAI_API_KEY: 'synthetic-openai-provider-key' });
+const GATEWAY = AI_GATEWAY_ENV;
 
 const STUDY_ID = 'study-cf-commitment';
 const CURRENT_REVISION = 3;
@@ -77,43 +62,17 @@ const CURRENT_MODEL = 'gemini-4-carbon';
 // ... and what an earlier revision's consent notice named.
 const EARLIER_MODEL = 'gemini-3.8-flash';
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
+const workspace = scriptedWorkspace();
+const { namespace: workspaceNamespace, methods: rpcMethods } = workspace;
 let study: StoredStudy;
 let sources: StoredInterview[];
 
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
-
 function installRuntime(extraEnv: Record<string, string> = {}): void {
-  for (const [name, value] of Object.entries({ ...CLOUDFLARE_ENV, ...extraEnv })) vi.stubEnv(name, value);
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, ...extraEnv, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
-    identity: { kind: 'address', address: '203.0.113.33' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  stubEnv({ ...CLOUDFLARE_ENV, ...extraEnv });
+  installInvocation(
+    { ...CLOUDFLARE_ENV, ...extraEnv, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
+    { kind: 'address', address: '203.0.113.33' },
+  );
 }
 
 function configAt(provider: StudyConfig['aiProvider'], model: string): StudyConfig {
@@ -204,23 +163,19 @@ async function scopedAggregate(): Promise<StoredAggregateSynthesis> {
   };
 }
 
-function defaultHandlers(): Record<string, Handler> {
+function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study }),
     listInterviews: () => ({ status: 'ok', items: sources, nextCursor: null, count: sources.length }),
-    getInterview: ((input: { interviewId: string }) => {
+    getInterview: (input: { interviewId: string }) => {
       const interview = sources.find(source => source.id === input.interviewId);
       return interview ? { status: 'found', interview } : { status: 'not-found' };
-    }) as Handler,
+    },
     getAggregate: async () => ({ status: 'found', aggregate: await scopedAggregate() }),
     admitResearcherAiRequest: () => ({ status: 'admitted' }),
     saveAggregate: () => 'saved',
   };
-}
-
-function rpcMethods(): string[] {
-  return rpcCalls.map(call => call.method);
 }
 
 async function researcherRequest(url: string, body?: unknown): Promise<Request> {
@@ -260,7 +215,6 @@ function expectRefusedBeforeBudgetAndProvider(): void {
 
 beforeEach(() => {
   installRuntime();
-  rpcCalls = [];
   cookieJar.clear();
   study = makeStoredStudy({
     id: STUDY_ID,
@@ -269,7 +223,7 @@ beforeEach(() => {
     interviewCount: 2,
   });
   sources = [historical('interview-a', matching), historical('interview-b', matching)];
-  handlers = defaultHandlers();
+  workspace.reset(defaultHandlers());
   provider.synthesizeAggregate.mockResolvedValue({
     value: aggregateOutput,
     execution: { provider: 'gemini', requestedModel: CURRENT_MODEL, model: `${CURRENT_MODEL}-001` },
@@ -283,7 +237,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
 });
 

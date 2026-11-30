@@ -20,7 +20,12 @@
 
 import { isProject, isProjectId, isStudyId } from '../../src/lib/projects/validation';
 import type * as Port from '../../src/lib/storage/types';
-import { isRestoreBookmark, RESTORE_WINDOW_MS, type MaintenanceState } from '../../src/lib/storage/types';
+import {
+  isMaintenanceState,
+  isRestoreBookmark,
+  RESTORE_WINDOW_MS,
+  type MaintenanceState,
+} from '../../src/lib/storage/types';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/analysisProtocol';
 import {
   BACKUP_FAMILIES,
@@ -51,6 +56,7 @@ import {
 import { CorruptRecordError, parseRecord } from './projection';
 import { isExplorationAnswer } from '../../src/lib/exploration/validation';
 import { decodeAnswerRow } from './exploration';
+import { utf8Bytes } from '../../src/lib/byteSize';
 import { readJob, settleJob, type JobRow } from './analysis';
 
 /** Bounded, write-free readiness: schema, identity, epoch and maintenance state. */
@@ -66,14 +72,9 @@ export async function readiness(ws: WorkspaceContext): Promise<Port.StoreReadine
 
 // ---------- Shared helpers ----------
 
-const MAINTENANCE_STATES: ReadonlyArray<MaintenanceState> = ['open', 'draining', 'frozen', 'recovery'];
 /** Largest backup page the object materializes, whatever pageSize asks for. */
 export const BACKUP_MAX_PAGE_BYTES = 8 * 1024 * 1024;
 const BACKUP_ROW_OVERHEAD_BYTES = 256;
-
-function isMaintenanceState(value: unknown): value is MaintenanceState {
-  return typeof value === 'string' && (MAINTENANCE_STATES as ReadonlyArray<string>).includes(value);
-}
 
 function isSafeCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -540,10 +541,6 @@ function workspaceIsEmpty(sql: SqlStorage): boolean {
   return BACKUP_FAMILIES.every((family) => family.name === 'workspace_meta' || countRows(sql, family.name) === 0);
 }
 
-function utf8Length(value: string): number {
-  return new TextEncoder().encode(value).byteLength;
-}
-
 /**
  * Per-row byte ceilings shared with the writers: every assembled row within
  * the measured SQLite row ceiling, and the attached synthesis and stored
@@ -553,13 +550,13 @@ function rowWithinLimits(family: BackupFamily, row: Record<string, string | numb
   let total = 0;
   for (const column of family.columns) {
     const value = row[column.name];
-    total += typeof value === 'string' ? utf8Length(value) : 8;
+    total += typeof value === 'string' ? utf8Bytes(value) : 8;
   }
   if (total > MAX_ROW_BYTES) return false;
   if (family.name === 'analysis' && typeof row.synthesis_json === 'string') {
-    return utf8Length(row.synthesis_json) <= MAX_ATTACHED_SYNTHESIS_BYTES;
+    return utf8Bytes(row.synthesis_json) <= MAX_ATTACHED_SYNTHESIS_BYTES;
   }
-  if (family.name === 'aggregates') return utf8Length(row.aggregate_json as string) <= MAX_STORED_AGGREGATE_BYTES;
+  if (family.name === 'aggregates') return utf8Bytes(row.aggregate_json as string) <= MAX_STORED_AGGREGATE_BYTES;
   return true;
 }
 

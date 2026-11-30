@@ -28,18 +28,12 @@ export interface AIProviderKeys {
   route?: ProviderRoute;
 }
 
-/**
- * Resolve the provider exactly as the provider factory does.
- *
- * Keep this normalization centralized so provenance cannot claim an invalid
- * environment value while the factory silently falls back to Gemini.
- */
-export function resolveProviderType(studyConfig?: StudyConfig): ProviderType {
-  if (studyConfig && !studyConfig.aiProvider) {
+/** The study's saved provider, refused when absent or unknown. */
+export function resolveProviderType(studyConfig: StudyConfig): ProviderType {
+  const configuredProvider = studyConfig.aiProvider;
+  if (!configuredProvider) {
     throw new Error('Canonical study is missing an explicit AI provider');
   }
-  const configuredProvider = studyConfig?.aiProvider || process.env.AI_PROVIDER;
-  if (configuredProvider === undefined || configuredProvider === '') return 'gemini';
   if (!isProviderType(configuredProvider)) {
     throw new Error(`Unsupported AI provider: ${configuredProvider}`);
   }
@@ -48,27 +42,27 @@ export function resolveProviderType(studyConfig?: StudyConfig): ProviderType {
 
 /**
  * The Worker env is the only key source. A missing key is passed as '' so the
- * adapter refuses instead of reading process.env, and every adapter gets an
- * explicit endpoint from the resolved route.
+ * adapter refuses, and every adapter gets an explicit endpoint from the
+ * resolved route.
  */
-export function getInterviewProvider(studyConfig?: StudyConfig, keys?: AIProviderKeys): AIProvider {
+export function getInterviewProvider(studyConfig: StudyConfig, keys: AIProviderKeys): AIProvider {
   const providerType = resolveProviderType(studyConfig);
-  if (studyConfig && !studyConfig.aiModel) {
+  const model = studyConfig.aiModel;
+  if (!model) {
     throw new Error('Canonical study is missing an explicit AI model');
   }
-  const model = studyConfig?.aiModel;
-  const route = keys?.route;
+  const route = keys.route;
   if (!route) throw new Error('The provider route is not configured for this deployment');
   const endpoint = providerEndpoint(providerType, route);
   switch (providerType) {
     case 'claude':
-      return new ClaudeProvider(model, keys?.anthropicApiKey || '', endpoint);
+      return new ClaudeProvider(model, keys.anthropicApiKey || '', endpoint);
     case 'openai':
-      return new OpenAIProvider(model, keys?.openaiApiKey || '', endpoint);
+      return new OpenAIProvider(model, keys.openaiApiKey || '', endpoint);
     case 'openrouter':
-      return new OpenRouterProvider(model, keys?.openrouterApiKey || '', endpoint);
+      return new OpenRouterProvider(model, keys.openrouterApiKey || '', endpoint);
     case 'gemini':
-      return new GeminiProvider(model, keys?.geminiApiKey || '', endpoint);
+      return new GeminiProvider(model, keys.geminiApiKey || '', endpoint);
   }
 }
 

@@ -89,7 +89,6 @@ beforeEach(async () => {
   const invocation: WorkerInvocation = {
     env: { ...testEnv, ADMIN_PASSWORD },
     identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
   };
   runtime[WORKER_INVOCATION_ACCESSOR] = () => invocation;
   providerFactory.mockReturnValue(provider);
@@ -365,7 +364,6 @@ function useWorkerEnv(extra: Record<string, string>): void {
   const invocation: WorkerInvocation = {
     env: { ...testEnv, ADMIN_PASSWORD, ...extra },
     identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
   };
   runtime[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }

@@ -17,6 +17,7 @@ import {
   AggregateTheme,
 } from '@/types';
 import { MAX_AGGREGATE_QUOTE_REFS } from '@/lib/prompts/synthesis';
+import { serializedBytes } from './byteSize';
 import type { ExplorationProviderPayload, ExplorationQuoteClaim } from './exploration/types';
 import { MAX_EXPLORATION_SELECTED_INTERVIEWS } from './exploration/types';
 import {
@@ -552,7 +553,7 @@ export function validateExplorationPayload(input: unknown): ExplorationProviderP
   }
   const limitations = input.limitations.map((value, i) => explorationText(value, 2_000, `limitations[${i}]`));
   const result = { answer, findings, limitations };
-  if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_EXPLORATION_PAYLOAD_BYTES) {
+  if (serializedBytes(result) > MAX_EXPLORATION_PAYLOAD_BYTES) {
     fail('exploration', 'root', `must serialize to at most ${MAX_EXPLORATION_PAYLOAD_BYTES} bytes`);
   }
   return result;

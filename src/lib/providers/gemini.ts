@@ -20,7 +20,6 @@ import {
   type AggregateSynthesisResult,
   type AIInterviewResponse,
   type BehaviorData,
-  DEFAULT_GEMINI_MODEL,
   type InterviewMessage,
   type ParticipantProfile,
   type QuestionProgress,
@@ -111,30 +110,23 @@ export class GeminiProvider implements AIProvider {
   private readonly transport: EffectiveTransport;
 
   /**
-   * `endpoint` (Cloudflare target): the Gemini API (never Vertex), a fixed
-   * API version and an explicit base URL and headers, so no SDK environment
-   * default is ever read. Without it, construction is unchanged.
+   * The Gemini API (never Vertex), a fixed API version and an explicit base
+   * URL and headers, so no SDK environment default is ever read.
    */
-  constructor(model?: string, apiKey?: string | null, endpoint?: ProviderEndpoint) {
-    const key = apiKey !== undefined ? (apiKey || undefined) : process.env.GEMINI_API_KEY;
-    if (!key) throw new Error('GEMINI_API_KEY is required');
+  constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
+    if (!apiKey) throw new Error('GEMINI_API_KEY is required');
 
-    this.transport = endpoint?.transport ?? 'direct';
-    this.ai = endpoint
-      ? new GoogleGenAI({
-        apiKey: key,
-        vertexai: false,
-        apiVersion: 'v1beta',
-        httpOptions: {
-          baseUrl: endpoint.baseURL,
-          ...(Object.keys(endpoint.headers).length > 0 ? { headers: { ...endpoint.headers } } : {}),
-        },
-      })
-      : new GoogleGenAI({ apiKey: key });
-    this.model = model
-      || process.env.GEMINI_MODEL
-      || process.env.AI_MODEL
-      || DEFAULT_GEMINI_MODEL;
+    this.transport = endpoint.transport;
+    this.ai = new GoogleGenAI({
+      apiKey,
+      vertexai: false,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        baseUrl: endpoint.baseURL,
+        ...(Object.keys(endpoint.headers).length > 0 ? { headers: { ...endpoint.headers } } : {}),
+      },
+    });
+    this.model = model;
     if (!isKnownProviderModel('gemini', this.model)) {
       throw new Error(`Unsupported Gemini model: ${this.model}`);
     }

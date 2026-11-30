@@ -16,7 +16,7 @@ import {
   ProfileFieldStatus,
   ProfileField
 } from './types';
-import type { AITransport } from './lib/aiTransport';
+import { isAITransport, type AITransport } from './lib/aiTransport';
 import { isInterviewLanguage, type InterviewLanguage } from './lib/i18n/languages';
 import { tolerantStorage } from './lib/tolerantSessionStorage';
 
@@ -173,7 +173,7 @@ interface ResearchState {
 
 /** A persisted transport is kept only when it is one this version can disclose; otherwise the consent page refuses. */
 export function migratedTransport(value: unknown): AITransport | null {
-  return value === 'direct' || value === 'cloudflare-gateway' ? value : null;
+  return isAITransport(value) ? value : null;
 }
 
 /** The sessionStorage key of the persisted store (src/lib/participantLinkHandover.ts reads it back). */

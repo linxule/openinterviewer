@@ -20,7 +20,6 @@ import {
   type AggregateSynthesisResult,
   type AIInterviewResponse,
   type BehaviorData,
-  DEFAULT_OPENROUTER_MODEL,
   type InterviewMessage,
   type ParticipantProfile,
   type QuestionProgress,
@@ -122,36 +121,27 @@ export class OpenRouterProvider implements AIProvider {
   private readonly transport: EffectiveTransport;
 
   /**
-   * `endpoint` (Cloudflare target): an explicit server URL, so the SDK never
-   * reads OPENROUTER_BASE_URL. The SDK has no default headers, so gateway
-   * headers are set, exactly, by a beforeRequest hook on its HTTP client.
-   * Without it, construction is unchanged.
+   * An explicit server URL, so the SDK never reads OPENROUTER_BASE_URL. The
+   * SDK has no default headers, so gateway headers are set, exactly, by a
+   * beforeRequest hook on its HTTP client.
    */
-  constructor(model?: string, apiKey?: string | null, endpoint?: ProviderEndpoint) {
-    const key = apiKey !== undefined ? (apiKey || undefined) : process.env.OPENROUTER_API_KEY;
-    if (!key) throw new Error('OPENROUTER_API_KEY is required for OpenRouter provider');
+  constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
+    if (!apiKey) throw new Error('OPENROUTER_API_KEY is required for OpenRouter provider');
 
-    this.transport = endpoint?.transport ?? 'direct';
-    if (endpoint) {
-      const gatewayHeaders = endpoint.headers;
-      const httpClient = Object.keys(gatewayHeaders).length > 0
-        ? new HTTPClient().addHook('beforeRequest', (request) => {
-          withExactGatewayHeaders(request.headers, gatewayHeaders);
-        })
-        : undefined;
-      this.client = new OpenRouter({
-        apiKey: key,
-        appTitle: 'OpenInterviewer',
-        serverURL: endpoint.baseURL,
-        ...(httpClient ? { httpClient } : {}),
-      });
-    } else {
-      this.client = new OpenRouter({ apiKey: key, appTitle: 'OpenInterviewer' });
-    }
-    this.model = model
-      || process.env.OPENROUTER_MODEL
-      || process.env.AI_MODEL
-      || DEFAULT_OPENROUTER_MODEL;
+    this.transport = endpoint.transport;
+    const gatewayHeaders = endpoint.headers;
+    const httpClient = Object.keys(gatewayHeaders).length > 0
+      ? new HTTPClient().addHook('beforeRequest', (request) => {
+        withExactGatewayHeaders(request.headers, gatewayHeaders);
+      })
+      : undefined;
+    this.client = new OpenRouter({
+      apiKey,
+      appTitle: 'OpenInterviewer',
+      serverURL: endpoint.baseURL,
+      ...(httpClient ? { httpClient } : {}),
+    });
+    this.model = model;
     if (!isKnownProviderModel('openrouter', this.model)) {
       throw new Error(`Unsupported OpenRouter model: ${this.model}`);
     }

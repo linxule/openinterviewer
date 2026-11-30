@@ -240,12 +240,6 @@ describe.each(Object.keys(ADAPTERS) as AIProviderType[])('%s adapter with an exp
     if (type !== 'openai' && type !== 'openrouter') expect(request.headers).not.toHaveProperty('authorization');
     expect(Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-'))).toEqual([]);
   });
-
-  it('control: an adapter constructed without an endpoint is moved by the same environment', async () => {
-    const Adapter = ADAPTERS[type];
-    const request = await firstRequest(new Adapter(MODELS[type], KEYS[type]), type);
-    expect(request.url).not.toBe(DIRECT_REQUEST_URL[type]);
-  });
 });
 
 describe('Cloudflare provider factory', () => {

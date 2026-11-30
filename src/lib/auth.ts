@@ -162,7 +162,8 @@ export { SESSION_COOKIE_NAME };
 // === Participant Token Verification ===
 
 // Parse cookies from request headers
-function getCookieValue(request: Request, name: string): string | null {
+/** A request cookie's raw value, or null when absent. */
+export function getCookieValue(request: Request, name: string): string | null {
   const cookieHeader = request.headers.get('Cookie');
   if (!cookieHeader) return null;
 

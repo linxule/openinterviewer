@@ -84,7 +84,7 @@ describe('end-to-end durable analysis', () => {
     const runtime = globalThis as unknown as Record<symbol, unknown>;
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
-    runtime[WORKER_INVOCATION_ACCESSOR] = () => ({ env: { ...testEnv, ANALYSIS_LANGUAGE: 'zh' }, identity: null, source: 'queue' });
+    runtime[WORKER_INVOCATION_ACCESSOR] = () => ({ env: { ...testEnv, ANALYSIS_LANGUAGE: 'zh' }, identity: null });
     try {
       const result = await deliver([job.message]);
       expect(result.explicitAcks).toHaveLength(1);

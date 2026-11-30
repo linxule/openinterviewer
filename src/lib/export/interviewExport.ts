@@ -1,11 +1,10 @@
-// Researcher ZIP export content. The one copy of the entry
-// builders: src/app/api/interviews/export/route.ts imports them for the Node
-// JSZip archive and for the Cloudflare streaming archive, so both targets
-// produce the same entries with the same decompressed bytes: per interview
-// NNN_<date>_<id8>.json and .md, then aggregates/<studyId>.json (with JSZip's
-// implicit aggregates/ folder entry), then summary.csv with formula-safe
-// cells, plus snapshot-only analysis files (analysisFiles.ts). The parity tests (zipStream.test.ts, api.export.durable.test.ts)
-// compare the two archives entry by entry.
+// Researcher ZIP export content: the entry builders the streaming archive in
+// src/app/api/interviews/export/route.ts writes. Per interview
+// NNN_<date>_<id8>.json and .md, then the aggregates/ folder entry and
+// aggregates/<studyId>.json, then summary.csv with formula-safe cells, plus
+// snapshot-only analysis files (analysisFiles.ts). zipStream.test.ts and
+// api.export.durable.test.ts open the archive with JSZip and check it entry
+// by entry.
 
 import type { StoredAggregateSynthesis, StoredInterview } from '@/types';
 import type { ExplorationAnswer } from '@/lib/exploration/types';

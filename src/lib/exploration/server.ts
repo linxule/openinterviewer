@@ -6,11 +6,9 @@ import { mapReadinessHold, mapStudyLoad, RESEARCHER_MUTATION_STATES } from '@/li
 import type { StoredStudy } from '@/types';
 import type { ExplorationAnswer, ExplorationStorePort } from './types';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS } from './types';
+import { noStoreJson } from '@/lib/noStoreJson';
 
 export const EXPLORATION_ROUTE = '/api/studies/[id]/exploration';
-export const explorationJson = (body: unknown, status = 200) => NextResponse.json(body, {
-  status, headers: { 'Cache-Control': 'no-store' },
-});
 
 export async function explorationContext(studyId: string, mutation = false): Promise<
   { ok: true; context: ResearcherContext; study: StoredStudy; notebook: ExplorationStorePort }
@@ -21,16 +19,16 @@ export async function explorationContext(studyId: string, mutation = false): Pro
   const gated = await getRequestContext();
   const denied = workspaceUnavailableResponse(gated);
   if (denied) return { ok: false, response: denied };
-  if (!gated.authorized || !gated.context) return { ok: false, response: explorationJson({ error: gated.error || 'Unauthorized' }, 401) };
+  if (!gated.authorized || !gated.context) return { ok: false, response: noStoreJson({ error: gated.error || 'Unauthorized' }, 401) };
   const context = gated.context;
   if (mutation) {
     const readiness = await context.store.readiness();
-    if (readiness.status === 'unavailable') return { ok: false, response: explorationJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503) };
+    if (readiness.status === 'unavailable') return { ok: false, response: noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503) };
     const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, EXPLORATION_ROUTE);
     if (held) return { ok: false, response: held };
   }
   const loaded = mapStudyLoad(await context.store.getStudy(studyId));
-  if (!loaded.ok) return { ok: false, response: explorationJson(loaded.body, loaded.status) };
+  if (!loaded.ok) return { ok: false, response: noStoreJson(loaded.body, loaded.status) };
   return { ok: true, context, study: loaded.study, notebook: context.store.exploration };
 }
 

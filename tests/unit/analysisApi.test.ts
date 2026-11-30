@@ -31,7 +31,6 @@ describe('durable analysis start', () => {
     expect(init.method).toBe('POST');
     expect(init.headers).toEqual({
       'Content-Type': 'application/json',
-      'X-OpenInterviewer-Analysis-Version': '2',
       'Idempotency-Key': KEY,
     });
     expect(JSON.parse(init.body as string)).toEqual({ expectedGeneration: 2 });
@@ -94,7 +93,6 @@ describe('durable analysis start', () => {
   });
 
   it.each<[number, Record<string, unknown>, string, boolean, string]>([
-    [409, { code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED' }, 'update-required', false, 'Reload this page to analyze interviews.'],
     [409, { code: 'ANALYSIS_STATE_CHANGED' }, 'state-changed', false, 'This interview’s analysis changed since the page loaded. Check its latest status before running it again.'],
     [409, { code: 'ANALYSIS_REQUEST_KEY_CONFLICT' }, 'key-conflict', false, 'This analysis request could not be matched to the earlier attempt. Reload the page before trying again.'],
     [404, {}, 'not-found', false, 'This interview could not be found. It may have been deleted.'],

@@ -7,13 +7,13 @@ import { NextResponse } from 'next/server';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import { getRequestContext, type ResearcherContext } from '@/lib/researcherContext';
-import { linkStorageFailure, mapStudyLoad } from '@/lib/storeResponses';
+import { linkStorageFailureResponse, mapStudyLoad } from '@/lib/storeResponses';
 import { researcherHeldCopy, workspaceHeldResponse } from '@/lib/canonicalStudy';
 import { logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
+import { HEX64 } from '@/lib/wire/types';
 
 const STUDY_ID_PATTERN = /^[A-Za-z0-9-]{1,128}$/;
-const LINK_ID_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_DELETE_BODY_BYTES = 4_096;
 const MAX_LISTED_LINKS = 1_000;
 const ROUTE = '/api/studies/[id]/participant-links';
@@ -26,16 +26,6 @@ function serviceUnavailable(): NextResponse {
   return NextResponse.json(
     { error: 'Participant link service is temporarily unavailable', retryable: true },
     { status: 503, headers: { 'Cache-Control': 'no-store' } }
-  );
-}
-
-// A link store result that could not be established is a retryable 503.
-function linkStorageFailureResponse(result: { status: string }): NextResponse | null {
-  const failure = linkStorageFailure(result, 'researcher');
-  if (!failure) return null;
-  return NextResponse.json(
-    { error: failure.error, retryable: failure.retryable },
-    { status: failure.statusCode },
   );
 }
 
@@ -90,7 +80,7 @@ export async function GET(
       maximum: MAX_LISTED_LINKS,
       now: Date.now(),
     });
-    const denied = linkStorageFailureResponse(result);
+    const denied = linkStorageFailureResponse(result, 'researcher');
     if (denied) return denied;
     if (result.status !== 'ok') return serviceUnavailable();
 
@@ -123,7 +113,7 @@ export async function DELETE(
       );
     }
     const linkId = parsed.value.linkId;
-    if (typeof linkId !== 'string' || !LINK_ID_PATTERN.test(linkId)) {
+    if (typeof linkId !== 'string' || !HEX64.test(linkId)) {
       return NextResponse.json({ error: 'Invalid participant link ID' }, { status: 400 });
     }
 
@@ -132,7 +122,7 @@ export async function DELETE(
       linkId,
       now: Date.now(),
     });
-    const denied = linkStorageFailureResponse(result);
+    const denied = linkStorageFailureResponse(result, 'researcher');
     if (denied) return denied;
     if (result.status === 'held') {
       return workspaceHeldResponse({

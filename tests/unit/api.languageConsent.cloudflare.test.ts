@@ -19,14 +19,20 @@
 
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import { makeLinkRecord, makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  analysisQueue,
+  clearInvocation,
+  CLOUDFLARE_ENV,
+  cookieJar,
+  installInvocation,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  type RpcHandlers,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 const afterMock = vi.hoisted(() => vi.fn());
 vi.mock('next/server', async (importOriginal) => ({
@@ -49,28 +55,7 @@ import {
   getParticipantSessionCookieName,
   PARTICIPANT_SESSION_HEADER_NAME,
 } from '@/lib/auth';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
 import type { StoredStudy, StudyConfig } from '@/types';
-
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'gemini',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
 
 const STUDY_ID = 'study-cf-languages';
 const REVISION = 5;
@@ -91,8 +76,6 @@ function sha256(text: string): string {
 
 const LINK_ID = sha256(LINK_CODE);
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
 type ConsentRpcInput = {
   participantSessionId: string;
   studyId: string;
@@ -101,40 +84,17 @@ type ConsentRpcInput = {
   now: number;
 };
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, namespace: workspaceNamespace, methods: rpcMethods, inputs: rpcInputs } = workspace;
 let study: StoredStudy;
 /** The object's consent row: the digest recordConsent stored, if any. */
 let recordedConsent: { hash: string; acceptedAt: number } | null = null;
 
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
-
 function installRuntime(): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
-    identity: { kind: 'address', address: ADDRESS },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installInvocation(
+    { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
+    { kind: 'address', address: ADDRESS },
+  );
 }
 
 function languageConfig(overrides: Partial<StudyConfig> = {}): StudyConfig {
@@ -159,38 +119,30 @@ function monolingualConfig(): StudyConfig {
   return config;
 }
 
-const linkRecord = {
-  id: LINK_ID,
-  version: 1,
-  studyId: STUDY_ID,
-  studyRevision: REVISION,
-  createdAt: 1_760_000_000_000,
-  expiresAt: null,
-  revokedAt: null,
-};
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
 
 function consentRecord(hash: string, acceptedAt: number) {
   return { version: 1, participantSessionId: HANDLE, studyId: STUDY_ID, studyRevision: REVISION, consentHash: hash, acceptedAt };
 }
 
-function defaultHandlers(): Record<string, Handler> {
+function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study }),
     getParticipantLink: () => ({ status: 'found', link: linkRecord }),
-    recordConsent: ((input: ConsentRpcInput) => {
+    recordConsent: (input: ConsentRpcInput) => {
       if (input.participantSessionId !== HANDLE || input.studyRevision !== REVISION) return { status: 'conflict' };
       if (recordedConsent && recordedConsent.hash !== input.consentHash) return { status: 'conflict' };
       recordedConsent ??= { hash: input.consentHash, acceptedAt: input.now };
       return { status: 'accepted', consent: consentRecord(recordedConsent.hash, recordedConsent.acceptedAt) };
-    }) as Handler,
-    verifyConsent: ((input: ConsentRpcInput) => {
+    },
+    verifyConsent: (input: ConsentRpcInput) => {
       if (!recordedConsent) return { status: 'missing' };
       return input.participantSessionId === HANDLE && input.studyId === STUDY_ID
         && input.studyRevision === REVISION && input.consentHash === recordedConsent.hash
         ? { status: 'accepted', consent: consentRecord(recordedConsent.hash, recordedConsent.acceptedAt) }
         : { status: 'mismatch' };
-    }) as Handler,
+    },
     admitParticipantRequest: () => ({ status: 'admitted' }),
     persistCompletedInterview: () => ({ status: 'created' }),
   };
@@ -201,14 +153,6 @@ const provider = {
   generateInterviewResponse: vi.fn(),
   synthesizeInterview: vi.fn(),
 };
-
-function rpcMethods(): string[] {
-  return rpcCalls.map(call => call.method);
-}
-
-function rpcInputs(method: string): Array<Record<string, unknown>> {
-  return rpcCalls.filter(call => call.method === method).map(call => call.input as Record<string, unknown>);
-}
 
 async function participantRequest(path: string, body: unknown): Promise<Request> {
   const token = await createParticipantSessionToken(
@@ -266,11 +210,10 @@ async function consentIn(language: string | undefined): Promise<Response> {
 }
 
 beforeEach(() => {
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) vi.stubEnv(name, value);
-  rpcCalls = [];
+  stubEnv(CLOUDFLARE_ENV);
   recordedConsent = null;
   study = makeStoredStudy({ id: STUDY_ID, config: languageConfig(), revision: REVISION });
-  handlers = defaultHandlers();
+  workspace.reset(defaultHandlers());
   cookieJar.clear();
   installRuntime();
   provider.getInterviewGreeting.mockResolvedValue('A synthetic greeting.');
@@ -286,7 +229,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
   // No participant save on Cloudflare schedules in-process analysis.
   expect(afterMock).not.toHaveBeenCalled();
@@ -307,7 +250,7 @@ describe('consent is recorded against the chosen language\'s consent text', () =
 describe('a switched language fails consent at every participant route', () => {
   it.each(turnNames)('%s naming language B after consent in A is 428: verified against B\'s hash, no admission, provider or persist', async (turn) => {
     expect((await consentIn(LANGUAGE_A)).status).toBe(200);
-    rpcCalls = [];
+    rpcCalls.length = 0;
 
     const response = await turns[turn](LANGUAGE_B);
 
@@ -324,7 +267,7 @@ describe('a switched language fails consent at every participant route', () => {
 
   it.each(turnNames)('%s with no language after consent in A is 428 (absent means the study\'s first language, B)', async (turn) => {
     expect((await consentIn(LANGUAGE_A)).status).toBe(200);
-    rpcCalls = [];
+    rpcCalls.length = 0;
 
     const response = await turns[turn](undefined);
 
@@ -350,7 +293,7 @@ describe('a switched language fails consent at every participant route', () => {
 describe('the consented language passes consent at every participant route', () => {
   it('greeting and interview naming A are verified against A\'s hash and run in A only', async () => {
     expect((await consentIn(LANGUAGE_A)).status).toBe(200);
-    rpcCalls = [];
+    rpcCalls.length = 0;
 
     const greeting = await turns.greeting(LANGUAGE_A);
     const interview = await turns.interview(LANGUAGE_A);
@@ -368,7 +311,7 @@ describe('the consented language passes consent at every participant route', () 
 
   it('save naming A persists once with A\'s consent hash and records interviewLanguage A', async () => {
     expect((await consentIn(LANGUAGE_A)).status).toBe(200);
-    rpcCalls = [];
+    rpcCalls.length = 0;
 
     const response = await turns.save(LANGUAGE_A);
 

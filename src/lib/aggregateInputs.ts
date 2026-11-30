@@ -4,6 +4,7 @@
 
 import type { StoredInterview, StoredStudy } from '@/types';
 import type { WorkspaceStorePort } from './storage/types';
+import { serializedBytes } from './byteSize';
 
 /** The most interviews one aggregate or follow-up request may read. */
 export const MAX_AGGREGATE_INTERVIEWS = 1_000;
@@ -78,7 +79,8 @@ export async function forEachEligibleAggregateInput(
 }
 
 export type AggregateInputsResult =
-  | { status: 'ok'; interviews: StoredInterview[] }
+  /** `bytes`: the UTF-8 length of `JSON.stringify(interviews)`, counted while paging. */
+  | { status: 'ok'; interviews: StoredInterview[]; bytes: number }
   | { status: 'too-large' }
   | { status: 'input-too-large' }
   | { status: 'unavailable' };
@@ -88,19 +90,19 @@ export async function loadAggregateInputs(
   store: WorkspaceStorePort,
   study: StoredStudy,
 ): Promise<AggregateInputsResult> {
-  const encoder = new TextEncoder();
   const interviews: StoredInterview[] = [];
   let bytes = 0;
   const pass = await forEachEligibleAggregateInput(store, study, page => {
     for (const interview of page) {
-      bytes += encoder.encode(JSON.stringify(interview)).byteLength;
+      bytes += serializedBytes(interview);
       if (bytes > MAX_AGGREGATE_INPUT_BYTES) return false;
       interviews.push(interview);
     }
     return true;
   });
   if (pass === 'stopped') return { status: 'input-too-large' };
-  if (pass === 'done') return { status: 'ok', interviews };
+  // The array's brackets and separating commas.
+  if (pass === 'done') return { status: 'ok', interviews, bytes: bytes + Math.max(interviews.length - 1, 0) + 2 };
   return { status: pass };
 }
 

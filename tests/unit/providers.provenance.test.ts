@@ -10,6 +10,7 @@ import {
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
 } from '@/types';
+import { directEndpoint } from './directEndpoint';
 import { makeStudyConfig } from '../fixtures/models';
 
 const providerRequest = vi.hoisted(() => vi.fn());
@@ -94,7 +95,7 @@ describe.each([
 
   it.each([undefined, null, '', ' \t '])('rejects absent or blank served models (%j)', async (model) => {
     providerRequest.mockResolvedValue(synthesisResponse(provider, model));
-    const adapter = new Provider(requestedModel, 'synthetic-test-key');
+    const adapter = new Provider(requestedModel, 'synthetic-test-key', directEndpoint(provider));
 
     const result = adapter.synthesizeInterview([], config, behavior, null);
 
@@ -105,7 +106,7 @@ describe.each([
   it('keeps the dated served snapshot separate from the requested alias', async () => {
     const servedModel = `${requestedModel}-2026-09-06`;
     providerRequest.mockResolvedValue(synthesisResponse(provider, ` ${servedModel} `));
-    const adapter = new Provider(requestedModel, 'synthetic-test-key');
+    const adapter = new Provider(requestedModel, 'synthetic-test-key', directEndpoint(provider));
 
     const result = await adapter.synthesizeInterview([], config, behavior, null);
 

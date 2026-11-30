@@ -11,6 +11,7 @@ import type {
   StudyConfig,
   SynthesisResult,
 } from '@/types';
+import type { SynthesisProvenance } from '../synthesisProvenance';
 
 // ---------- Tested constants ----------
 
@@ -237,14 +238,7 @@ export type MarkStartedOutcome =
   | { status: 'held' }
   | { status: 'unavailable' };
 
-export type ProviderProvenance = {
-  aiProvider: AIProviderType;
-  aiModel: string;
-  requestedAiModel: string;
-  routedProvider?: string;
-  /** Present only for a request through Cloudflare AI Gateway. */
-  aiTransport?: 'cloudflare-gateway';
-};
+export type ProviderProvenance = SynthesisProvenance;
 
 export type FinishAnalysisJobInput = JobFence & {
   claimNonce: string;

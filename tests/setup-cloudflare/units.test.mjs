@@ -238,9 +238,9 @@ test('an ADMIN_PASSWORD whose sign-in body exceeds 1 KiB is refused, measured in
   assert.equal(validateSuppliedSecret('GEMINI_API_KEY', 'k'.repeat(2000)), 'k'.repeat(2000));
 });
 
-test('the placeholder pattern matches check-setup.mjs and deploymentConfig.ts', () => {
+test('the placeholder pattern matches deploymentConfig.ts', () => {
   const literal = SECRET_PLACEHOLDERS.toString();
-  for (const file of ['scripts/check-setup.mjs', 'src/lib/deploymentConfig.ts']) {
+  for (const file of ['src/lib/deploymentConfig.ts']) {
     assert.ok(readFileSync(path.join(ROOT, file), 'utf8').includes(`SECRET_PLACEHOLDERS = ${literal}`), file);
   }
 });

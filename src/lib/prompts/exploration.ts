@@ -1,5 +1,6 @@
 import type { ExplorationProviderInput } from '../exploration/types';
 import { explorationCorpus } from '../exploration/corpus';
+import { utf8Bytes } from '../byteSize';
 
 /** Kept separate from source data in every native and Gateway adapter. */
 export const explorationSystemPrompt = `You help a researcher explore selected qualitative interviews.
@@ -59,5 +60,5 @@ export function buildExplorationPrompt(input: ExplorationProviderInput): string 
 }
 
 export function explorationPromptBytes(input: ExplorationProviderInput): number {
-  return new TextEncoder().encode(explorationSystemPrompt + buildExplorationPrompt(input)).byteLength;
+  return utf8Bytes(explorationSystemPrompt + buildExplorationPrompt(input));
 }

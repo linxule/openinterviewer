@@ -31,10 +31,7 @@ import { createDurableLoginBudget } from '@/lib/storage/durableObject';
 import { durableWorkspaceSettings } from '@/lib/storage/resolve';
 import type { LoginAttemptBudgetPort } from '@/lib/storage/types';
 import { MAX_CLOUDFLARE_LOGIN_BODY_BYTES } from '@/lib/loginBody';
-
-function noStoreJson(body: Record<string, unknown>, status: number, headers: Record<string, string> = {}) {
-  return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
-}
+import { noStoreJson } from '@/lib/noStoreJson';
 
 function signInUnavailable(reason: 'unavailable' | 'binding-missing' | 'not-configured') {
   logRequestEvent({ event: 'workspace.store', route: '/api/auth', method: 'POST', operation: 'login', status: 503, reason });

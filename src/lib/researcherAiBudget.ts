@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { NextResponse } from 'next/server';
-import { SESSION_COOKIE_NAME, verifySessionToken } from './auth';
+import { getCookieValue, SESSION_COOKIE_NAME, verifySessionToken } from './auth';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from './canonicalStudy';
 import { logRequestEvent } from './requestLog';
 import {
@@ -63,16 +63,6 @@ export const RESEARCHER_AI_POLICY: Record<ResearcherAiOperation, { session: Wind
 const LIMITED_MESSAGE = 'Too many AI requests from this workspace. Please wait before trying again.';
 const UNAVAILABLE_MESSAGE = 'Unable to verify AI request limits. Please try again later.';
 
-function cookieValue(request: Request, name: string): string | null {
-  const header = request.headers.get('cookie');
-  if (!header) return null;
-  for (const pair of header.split(';')) {
-    const [key, ...parts] = pair.trim().split('=');
-    if (key === name) return parts.join('=') || null;
-  }
-  return null;
-}
-
 /**
  * The researcher budget counters for this request, in policy order, or null
  * when the request carries no verified researcher session. The session
@@ -83,7 +73,7 @@ export async function researcherAiCounters(
   request: Request,
   operation: ResearcherAiOperation,
 ): Promise<ResearcherAiCounter[] | null> {
-  const token = cookieValue(request, SESSION_COOKIE_NAME);
+  const token = getCookieValue(request, SESSION_COOKIE_NAME);
   if (!token || token.length > 8_192) return null;
   const session = await verifySessionToken(token);
   if (!session.valid) return null;

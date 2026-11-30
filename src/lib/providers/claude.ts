@@ -20,7 +20,6 @@ import {
   type AggregateSynthesisResult,
   type AIInterviewResponse,
   type BehaviorData,
-  DEFAULT_CLAUDE_MODEL,
   type InterviewMessage,
   type ParticipantProfile,
   type QuestionProgress,
@@ -154,30 +153,23 @@ export class ClaudeProvider implements AIProvider {
   private readonly transport: EffectiveTransport;
 
   /**
-   * `endpoint` (Cloudflare target): an explicit base URL and headers, and no
-   * bearer token, so no SDK environment default is ever read. Gateway
-   * headers are made exact on every request (gatewayFetch). Without it,
-   * construction is unchanged.
+   * An explicit base URL and headers, and no bearer token, so no SDK
+   * environment default is ever read. Gateway headers are made exact on every
+   * request (gatewayFetch).
    */
-  constructor(model?: string, apiKey?: string | null, endpoint?: ProviderEndpoint) {
-    const key = apiKey !== undefined ? (apiKey || undefined) : process.env.ANTHROPIC_API_KEY;
-    if (!key) throw new Error('ANTHROPIC_API_KEY is required for Claude provider');
+  constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
+    if (!apiKey) throw new Error('ANTHROPIC_API_KEY is required for Claude provider');
 
-    this.transport = endpoint?.transport ?? 'direct';
-    this.client = endpoint
-      ? new Anthropic({
-        apiKey: key,
-        authToken: null,
-        baseURL: endpoint.baseURL,
-        ...(Object.keys(endpoint.headers).length > 0
-          ? { defaultHeaders: { ...endpoint.headers }, fetch: gatewayFetch(endpoint.headers) }
-          : {}),
-      })
-      : new Anthropic({ apiKey: key });
-    this.model = model
-      || process.env.CLAUDE_MODEL
-      || process.env.AI_MODEL
-      || DEFAULT_CLAUDE_MODEL;
+    this.transport = endpoint.transport;
+    this.client = new Anthropic({
+      apiKey,
+      authToken: null,
+      baseURL: endpoint.baseURL,
+      ...(Object.keys(endpoint.headers).length > 0
+        ? { defaultHeaders: { ...endpoint.headers }, fetch: gatewayFetch(endpoint.headers) }
+        : {}),
+    });
+    this.model = model;
     if (!isKnownProviderModel('claude', this.model)) {
       throw new Error(`Unsupported Claude model: ${this.model}`);
     }

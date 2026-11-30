@@ -14,13 +14,13 @@ import {
   validateStudyConfigForCreate,
 } from '@/lib/studyConfigValidation';
 import type { StudyConfig } from '@/types';
-import { missingProviderCredential } from '@/lib/providerAvailability';
+import { providerCredentialRefusal } from '@/lib/providerAvailability';
 import {
   createFingerprint,
   hashCreateIdempotencyKey,
   mintCreateStudy,
-  parseIdempotencyKey,
 } from '@/lib/studyCreate';
+import { parseIdempotencyKey } from '@/lib/uuid';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { StudyListView, WorkspaceStorePort } from '@/lib/storage/types';
@@ -116,19 +116,8 @@ export async function POST(request: Request) {
     }
     const serverConfig = validatedConfig.config;
 
-    let missingProvider;
-    try {
-      missingProvider = missingProviderCredential(context, serverConfig);
-    } catch {
-      return NextResponse.json({ error: 'The selected AI provider is invalid.' }, { status: 400 });
-    }
-    if (missingProvider) {
-      return NextResponse.json({
-        error: 'Connect a key for the selected AI provider before saving this study.',
-        code: 'PROVIDER_NOT_CONFIGURED',
-        provider: missingProvider,
-      }, { status: 409 });
-    }
+    const credentialRefusal = providerCredentialRefusal(context, serverConfig, 'saving this study');
+    if (credentialRefusal) return credentialRefusal;
 
     const idempotencyKey = parseIdempotencyKey(request.headers.get('Idempotency-Key'));
     if (!idempotencyKey) {

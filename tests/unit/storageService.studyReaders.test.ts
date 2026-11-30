@@ -104,13 +104,4 @@ describe('getAllStudies', () => {
     expect(listed.studies).toEqual([item]);
     expect(listed.outcome).toEqual({ status: 'ok', value: { studies: [item] } });
   });
-
-  it('projects whole studies from a server that predates the summary view', async () => {
-    const study = makeStoredStudy({ config: makeStudyConfig({ coreQuestions: ['One?', 'Two?', 'Three?'] }) });
-    reply({ studies: [study] });
-
-    const listed = await getAllStudies();
-    expect(listed.studies).toEqual([JSON.parse(JSON.stringify(toStudyListItem(study)))]);
-    expect(listed.studies[0]).toMatchObject({ coreQuestionCount: 3 });
-  });
 });

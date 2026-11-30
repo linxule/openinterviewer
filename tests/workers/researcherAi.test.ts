@@ -205,7 +205,6 @@ describe('acceptAnalysisRetry researcher AI charge', () => {
       studyId: seeded.studyId,
       interviewId: seeded.interviewId,
       rawIdempotencyKey: crypto.randomUUID(),
-      apiVersion: 2,
       expectedGeneration: 1,
       input: frozenInput(seeded.config, 1),
       budget: [{ key: rawKey, maximum: 500, windowSeconds: 86_400 }],

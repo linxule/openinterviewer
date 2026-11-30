@@ -123,7 +123,7 @@ export function frozenAnalysisInput(
  */
 export type WorkspaceHoldPublicReason = 'maintenance' | 'workspace-unavailable';
 
-const HOLD_LOG_REASON: Record<WorkspaceHoldReason, RequestLogReason> = {
+export const HOLD_LOG_REASON: Record<WorkspaceHoldReason, RequestLogReason> = {
   maintenance: 'maintenance-hold',
   'schema-unsupported': 'schema-unsupported',
   'workspace-identity-mismatch': 'workspace-identity-mismatch',

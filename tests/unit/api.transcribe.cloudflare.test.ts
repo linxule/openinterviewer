@@ -15,14 +15,20 @@
 
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import { makeLinkRecord, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  analysisQueue,
+  clearInvocation,
+  CLOUDFLARE_ENV,
+  cookieJar,
+  installInvocation,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  type RpcHandlers,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 const providerFactory = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/providers', async (importOriginal) => ({
@@ -38,28 +44,7 @@ import {
 } from '@/lib/auth';
 import { encodeWav } from '@/lib/voice/wavClip';
 import { MAX_VOICE_BYTES, WORKERS_AI_TRANSCRIPTION_MODEL } from '@/lib/transcription/workersAi';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
 import type { StoredStudy, StudyConfig } from '@/types';
-
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'gemini',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
 
 const STUDY_ID = 'study-cf-voice';
 const REVISION = 4;
@@ -77,35 +62,11 @@ function sha256(text: string): string {
 
 const LINK_ID = sha256(LINK_CODE);
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
 /** Every step that matters, in order: store RPCs by method, then `ai.run`. */
 let events: string[] = [];
 
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      events.push(property);
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
+const workspace = scriptedWorkspace({ onCall: method => events.push(method) });
+const { calls: rpcCalls, handlers, namespace: workspaceNamespace, methods: rpcMethods, inputs: rpcInputs } = workspace;
 
 const aiRun = vi.fn();
 const aiBinding = { run: aiRun };
@@ -115,12 +76,7 @@ function installRuntime(bindings: Record<string, unknown> = {
   ANALYSIS_QUEUE: analysisQueue,
   AI: aiBinding,
 }): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, ...bindings },
-    identity: { kind: 'address', address: ADDRESS },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installInvocation({ ...CLOUDFLARE_ENV, ...bindings }, { kind: 'address', address: ADDRESS });
 }
 
 function voiceConfig(overrides: Partial<StudyConfig> = {}): StudyConfig {
@@ -142,15 +98,7 @@ function storedStudy(config: StudyConfig = voiceConfig()): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: REVISION });
 }
 
-const linkRecord = {
-  id: LINK_ID,
-  version: 1,
-  studyId: STUDY_ID,
-  studyRevision: REVISION,
-  createdAt: 1_760_000_000_000,
-  expiresAt: null,
-  revokedAt: null,
-};
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
 
 /** What the real object answers for a consent recorded in `language`. */
 function consentRecordedIn(consentText: string) {
@@ -173,12 +121,12 @@ function consentRecordedIn(consentText: string) {
   );
 }
 
-function defaultHandlers(): Record<string, Handler> {
+function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study: storedStudy() }),
     getParticipantLink: () => ({ status: 'found', link: linkRecord }),
-    verifyConsent: consentRecordedIn(CONSENT_JA) as Handler,
+    verifyConsent: consentRecordedIn(CONSENT_JA),
     admitParticipantRequest: () => ({ status: 'admitted' }),
   };
 }
@@ -211,14 +159,6 @@ async function transcribeRequest(
   });
 }
 
-function rpcMethods(): string[] {
-  return rpcCalls.map(call => call.method);
-}
-
-function rpcInputs(method: string): Array<Record<string, unknown>> {
-  return rpcCalls.filter(call => call.method === method).map(call => call.input as Record<string, unknown>);
-}
-
 /** Every line any console method printed during the test. */
 function loggedText(): string {
   const spies = [console.error, console.warn, console.log, console.info, console.debug];
@@ -226,10 +166,9 @@ function loggedText(): string {
 }
 
 beforeEach(() => {
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) vi.stubEnv(name, value);
-  rpcCalls = [];
+  stubEnv(CLOUDFLARE_ENV);
   events = [];
-  handlers = defaultHandlers();
+  workspace.reset(defaultHandlers());
   cookieJar.clear();
   installRuntime();
   aiRun.mockReset();
@@ -243,7 +182,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
   expect(providerFactory).not.toHaveBeenCalled();
 });
@@ -356,7 +295,7 @@ describe('voice transcription on Cloudflare: consent before admission and Worker
 
   it('consent given in another language does not cover a clip in this one: 428 before admission and Workers AI', async () => {
     // The participant consented in English; the clip names Japanese.
-    handlers.verifyConsent = consentRecordedIn(CONSENT_EN) as Handler;
+    handlers.verifyConsent = consentRecordedIn(CONSENT_EN);
 
     const response = await transcribePOST(await transcribeRequest());
 

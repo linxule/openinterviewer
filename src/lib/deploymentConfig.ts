@@ -2,12 +2,13 @@
 // Never import this module from client components. The public view exposes
 // booleans and stable error identifiers only — never secret or URL values.
 
-import { isLocalAppHost, parseAppBaseUrl } from './appBaseUrl';
+import { isLocalHostname, parseAppBaseUrl } from './appBaseUrl';
 import { resolveAITransport, type AITransport } from './aiTransport';
 import { workerBinding } from './runtime/workerInvocation';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from './storage/analysisProtocol';
 import { loginBodyBytes, MAX_CLOUDFLARE_LOGIN_BODY_BYTES } from './loginBody';
 import { providerRouteErrors } from './providers/endpoint';
+import { PROVIDER_KEY_NAMES } from './providerRegistry';
 import type { StoreReadiness } from './storage/types';
 
 export const MIN_SECRET_LENGTH = 32;
@@ -73,15 +74,8 @@ export type WorkerBindingPresence = {
 
 type ConfigEnv = NodeJS.ProcessEnv;
 
-// Same template-value pattern as scripts/check-setup.mjs.
-const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
-
-const PROVIDER_KEY_NAMES = {
-  gemini: 'GEMINI_API_KEY',
-  claude: 'ANTHROPIC_API_KEY',
-  openai: 'OPENAI_API_KEY',
-  openrouter: 'OPENROUTER_API_KEY',
-} as const;
+// Same template-value pattern as scripts/cloudflare/installer/model.mjs.
+export const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
 
 function hasMethod(value: unknown, name: string): boolean {
   return typeof value === 'object'
@@ -131,7 +125,7 @@ function validateAppBaseUrl(env: ConfigEnv, errors: DeploymentConfigError[]): vo
     return;
   }
 
-  if (url.protocol !== 'https:' || isLocalAppHost(url.hostname)) {
+  if (url.protocol !== 'https:' || isLocalHostname(url.hostname)) {
     errors.push('insecure_app_base_url');
   }
 }

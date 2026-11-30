@@ -17,7 +17,7 @@ import {
   type MarkStartedInput,
   type MarkStartedOutcome,
 } from '../../src/lib/storage/analysisProtocol';
-import type { AIProvider } from '../../src/lib/ai';
+import type { Synthesizer } from '../../src/lib/ai';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore';
 import { executeQueuedSynthesis, loadQueuedSynthesisProvider, providerKeyFromEnv } from './execute';
 import { covers, effectiveTransport, providerEndpoint, resolveProviderRoute } from '../../src/lib/providers/endpoint';
@@ -189,7 +189,7 @@ async function processJob(
   const disclosed = frozen.disclosedTransport ?? 'direct';
   const covered = transport !== null && covers(disclosed, transport);
   const key = covered ? providerKeyFromEnv(env, frozen.requestedProvider) : null;
-  let provider: AIProvider | null = null;
+  let provider: Synthesizer | null = null;
   if (route.ok && covered && key) {
     try {
       // Validated, loaded and constructed before the start marker.

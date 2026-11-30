@@ -4,12 +4,12 @@
 // projection so SQL internals never reach UI/export consumers.
 
 import type {
-  AIProviderType,
   InterviewAnalysisFailureKind,
   InterviewAnalysisState,
   StoredInterview,
   SynthesisResult,
 } from '../../src/types';
+import type { SynthesisProvenance } from '../../src/lib/synthesisProvenance';
 
 export type AnalysisRow = {
   interview_id: string;
@@ -28,13 +28,6 @@ export type AnalysisRow = {
 export const ANALYSIS_COLUMNS = `interview_id, status, current_generation, attempts, last_attempt_at, failure_kind,
   recovery_required, study_revision, synthesis_json, provenance_json, updated_at`;
 
-type Provenance = {
-  aiProvider: AIProviderType;
-  aiModel: string;
-  requestedAiModel: string;
-  routedProvider?: string;
-  aiTransport?: 'cloudflare-gateway';
-};
 
 // Members owned by the analysis row; never taken from the immutable record
 // once an analysis row exists.
@@ -116,7 +109,7 @@ export function projectInterview(recordJson: string, expectedId: string, row: An
     if (!row.synthesis_json || !row.provenance_json) throw new CorruptRecordError('analysis');
     try {
       synthesis = JSON.parse(row.synthesis_json) as SynthesisResult;
-      const provenance = JSON.parse(row.provenance_json) as Provenance;
+      const provenance = JSON.parse(row.provenance_json) as SynthesisProvenance;
       projected.aiProvider = provenance.aiProvider;
       projected.aiModel = provenance.aiModel;
       projected.requestedAiModel = provenance.requestedAiModel;

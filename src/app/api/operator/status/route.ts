@@ -1,6 +1,6 @@
 // GET /api/operator/status — workspace maintenance state/version, activated
 // recovery epoch, record counts, analysis job counts and the scheduled alarm
-//. Cloudflare target only; operator authority required.
+//. Operator authority required.
 // Counts and identifiers only, never research content. Exempt from the
 // deployment-readiness gate (see ../_lib/http.ts).
 
@@ -12,11 +12,11 @@ import {
   heldResponse,
   internalFailure,
   isCountRecord,
-  isMaintenanceState,
   isSafeCount,
   readUnavailableResponse,
   rpcFailureResponse,
 } from '../_lib/http';
+import { isMaintenanceState } from '@/lib/storage/types';
 import { callOperatorRpc, type OperatorReply } from '../_lib/workspaceRpc';
 
 const LABEL: OperatorRequestLabel = { route: '/api/operator/status', method: 'GET', operation: 'status' };

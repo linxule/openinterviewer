@@ -40,8 +40,7 @@ describe('study operation client contract', () => {
 
     await expect(getAllStudies()).resolves.toMatchObject({
       studies: [],
-      warning: 'Study storage is temporarily unavailable.',
-      outcome: { status: 'unavailable', retryable: true },
+      outcome: { status: 'unavailable', error: 'Study storage is temporarily unavailable.', retryable: true },
     });
     await expect(exportAllInterviews()).rejects.toBeInstanceOf(ResearcherStorageUnavailableError);
   });

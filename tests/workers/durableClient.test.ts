@@ -423,7 +423,7 @@ describe('durable client transport contract', () => {
     const frozen = frozenInput((await createStudyInput()).candidate);
     const budgetKey = 'researcher-ai:analysis:researcher:86400:workspace';
     const outcome = await store.acceptAnalysisRetry({
-      studyId: 'study-a', interviewId: 'session-a', expectedGeneration: 1, input: frozen, now: T0, rawIdempotencyKey: key, apiVersion: 2,
+      studyId: 'study-a', interviewId: 'session-a', expectedGeneration: 1, input: frozen, now: T0, rawIdempotencyKey: key,
       budget: [{ key: budgetKey, maximum: 500, windowSeconds: 86_400 }],
     });
     expect(outcome.status).toBe('accepted');
@@ -488,7 +488,7 @@ describe('durable client transport contract', () => {
     })).toBe('unavailable');
     expect(await store.seedSampleWorkspace({ studies: [], interviews: [], now: T0 })).toEqual(unavailable);
     expect(await store.acceptAnalysisRetry({
-      studyId: 's', interviewId: 'i', expectedGeneration: 0, input: frozenInput(study), now: T0, rawIdempotencyKey: 'k', apiVersion: 2,
+      studyId: 's', interviewId: 'i', expectedGeneration: 0, input: frozenInput(study), now: T0, rawIdempotencyKey: 'k',
       budget: [{ key: 'researcher-ai:analysis:researcher:86400:workspace', maximum: 1, windowSeconds: 1 }],
     })).toEqual(unavailable);
   });
@@ -543,7 +543,7 @@ describe('durable client transport contract', () => {
     })).toBe('unavailable');
     expect(await store.seedSampleWorkspace({ studies: [], interviews: [], now: T0 })).toEqual(unavailable);
     expect(await store.acceptAnalysisRetry({
-      studyId: 's', interviewId: 'i', expectedGeneration: 0, input: frozenInput(study), now: T0, rawIdempotencyKey: 'k', apiVersion: 2,
+      studyId: 's', interviewId: 'i', expectedGeneration: 0, input: frozenInput(study), now: T0, rawIdempotencyKey: 'k',
       budget: [{ key: 'researcher-ai:analysis:researcher:86400:workspace', maximum: 1, windowSeconds: 1 }],
     })).toEqual(unavailable);
     expect(await store.readAnalysisStatus({ studyId: 's', interviewId: 'i' })).toEqual(unavailable);

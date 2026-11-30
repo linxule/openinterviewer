@@ -8,6 +8,7 @@ import { OpenRouterProvider } from '@/lib/providers/openrouter';
 import { SYNTHESIS_DEADLINE_MS } from '@/lib/providers/shared';
 import type { AIProvider, ProviderExecutionPolicy } from '@/lib/ai';
 import type { AIProviderType } from '@/types';
+import { directEndpoint } from './directEndpoint';
 import { makeStudyConfig } from '../fixtures/models';
 
 const claudeCreate = vi.hoisted(() => vi.fn());
@@ -65,7 +66,7 @@ const cases: Case[] = [
   {
     provider: 'claude',
     model: 'claude-sonnet-5',
-    make: () => new ClaudeProvider('claude-sonnet-5', 'sk-ant-test'),
+    make: () => new ClaudeProvider('claude-sonnet-5', 'sk-ant-test', directEndpoint('claude')),
     mock: claudeCreate,
     optionsArg: 1,
     defaultOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline }),
@@ -75,7 +76,7 @@ const cases: Case[] = [
   {
     provider: 'openai',
     model: 'gpt-6.1-sol',
-    make: () => new OpenAIProvider('gpt-6.1-sol', 'sk-test'),
+    make: () => new OpenAIProvider('gpt-6.1-sol', 'sk-test', directEndpoint('openai')),
     mock: openaiCreate,
     optionsArg: 1,
     defaultOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline }),
@@ -85,7 +86,7 @@ const cases: Case[] = [
   {
     provider: 'gemini',
     model: 'gemini-3.8-flash',
-    make: () => new GeminiProvider('gemini-3.8-flash', 'gemini-test'),
+    make: () => new GeminiProvider('gemini-3.8-flash', 'gemini-test', directEndpoint('gemini')),
     mock: geminiCreate,
     optionsArg: 1,
     defaultOptions: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) } }),
@@ -95,7 +96,7 @@ const cases: Case[] = [
   {
     provider: 'openrouter',
     model: 'openai/gpt-6.1-sol',
-    make: () => new OpenRouterProvider('openai/gpt-6.1-sol', 'or-test'),
+    make: () => new OpenRouterProvider('openai/gpt-6.1-sol', 'or-test', directEndpoint('openrouter')),
     mock: openrouterSend,
     optionsArg: 1,
     defaultOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeoutMs: deadline }),

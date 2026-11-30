@@ -22,22 +22,16 @@ import { validateSetup } from '../../scripts/check-setup.mjs';
 import { POST } from '@/app/api/auth/route';
 import { validateDeploymentConfig } from '@/lib/deploymentConfig';
 import { loginBodyBytes, MAX_CLOUDFLARE_LOGIN_BODY_BYTES, MAX_LOGIN_PASSWORD_LENGTH } from '@/lib/loginBody';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
+import {
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  installInvocation as installWorkerInvocation,
+  OPENAI_PROVIDER,
+  stubEnv,
+} from '../fixtures/workerRuntime';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
+const CLOUDFLARE_ENV = cloudflareEnv({ ...OPENAI_PROVIDER, ADMIN_PASSWORD: undefined });
 const BINDINGS = { workspaceStore: true, analysisQueue: true };
 function configuredWith(password: string): NodeJS.ProcessEnv {
   const env: Record<string, string> = { ...CLOUDFLARE_ENV, ADMIN_PASSWORD: password };
@@ -56,25 +50,20 @@ const ONE_PAST = {
   escaped: '"'.repeat(505),
 };
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
-
 function installInvocation(adminPassword: string): void {
   const budget = {
     admitLoginAttempt: async () => ({ status: 'admitted' }),
     refundLoginAttempt: async () => ({ status: 'refunded' }),
   };
-  const invocation: WorkerInvocation = {
-    env: {
+  installWorkerInvocation(
+    {
       ...CLOUDFLARE_ENV,
       ADMIN_PASSWORD: adminPassword,
       WORKSPACE_STORE: { idFromName: () => ({}), getByName: () => budget },
-      ANALYSIS_QUEUE: { send: async () => undefined },
+      ANALYSIS_QUEUE: analysisQueue,
     },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+    { kind: 'address', address: '203.0.113.7' },
+  );
 }
 
 function signIn(password: string): Promise<Response> {
@@ -86,19 +75,12 @@ function signIn(password: string): Promise<Response> {
 }
 
 beforeEach(() => {
-  savedEnv = {};
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) {
-    savedEnv[name] = process.env[name];
-    process.env[name] = value;
-  }
+  stubEnv(CLOUDFLARE_ENV);
 });
 
 afterEach(() => {
-  for (const [name, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  vi.unstubAllEnvs();
+  clearInvocation();
 });
 
 describe('ADMIN_PASSWORD sign-in limit', () => {

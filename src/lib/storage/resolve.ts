@@ -3,7 +3,7 @@
 
 import { currentWorkerInvocation } from '../runtime/workerInvocation';
 import { isValidWorkspaceId } from './analysisProtocol';
-import { createDurableWorkspaceStore } from './durableObject';
+import { createDurableWorkspaceStore, type DurableWorkspaceConfig } from './durableObject';
 import type { WorkspaceStorePort } from './types';
 
 export class WorkspaceStoreUnavailableError extends Error {
@@ -13,15 +13,8 @@ export class WorkspaceStoreUnavailableError extends Error {
   }
 }
 
-type DurableSettings = {
-  namespace: unknown;
-  workspaceId: string;
-  jurisdiction: '' | 'eu' | 'fedramp';
-  rateLimitSalt: string;
-};
-
 /** Validated workspace settings from the current Worker invocation. */
-export function durableWorkspaceSettings(): DurableSettings {
+export function durableWorkspaceSettings(): DurableWorkspaceConfig {
   const invocation = currentWorkerInvocation();
   if (!invocation) throw new WorkspaceStoreUnavailableError('binding-missing');
   const env = invocation.env;

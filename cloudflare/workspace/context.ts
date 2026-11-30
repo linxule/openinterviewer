@@ -10,7 +10,14 @@ import type {
   FrozenAnalysisInput,
 } from '../../src/lib/storage/analysisProtocol';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/analysisProtocol';
-import type { MaintenanceState, WorkspaceHoldReason } from '../../src/lib/storage/types';
+import {
+  OPERATION_STATES,
+  type MaintenanceState,
+  type OperationClass,
+  type WorkspaceHoldReason,
+} from '../../src/lib/storage/types';
+
+export type { OperationClass };
 
 export type WorkspaceEnv = {
   WORKSPACE_ID?: string;
@@ -35,33 +42,6 @@ export type WorkspaceContext = {
   env: WorkspaceEnv;
   /** The object's name as selected by getByName (the configured WORKSPACE_ID). */
   objectName: string | undefined;
-};
-
-/**
- * Operation classes for the maintenance matrix.
- * - read: researcher/operator reads; allowed in every state.
- * - participant-entry: link exchange / new collection starts; open only.
- * - participant-session: consent, admission, save by an existing session; open or draining.
- * - researcher-mutation: study/link/aggregate/sample writes and analysis retries; open only.
- * - researcher-ai: researcher AI budget charges before a paid researcher
- *   call; open or draining, the states a paid no-write call runs in.
- * - job-settlement: dispatch, claim, start, finish; open or draining.
- */
-export type OperationClass =
-  | 'read'
-  | 'participant-entry'
-  | 'participant-session'
-  | 'researcher-mutation'
-  | 'researcher-ai'
-  | 'job-settlement';
-
-const ALLOWED: Record<OperationClass, ReadonlyArray<MaintenanceState>> = {
-  read: ['open', 'draining', 'frozen', 'recovery'],
-  'participant-entry': ['open'],
-  'participant-session': ['open', 'draining'],
-  'researcher-mutation': ['open'],
-  'researcher-ai': ['open', 'draining'],
-  'job-settlement': ['open', 'draining'],
 };
 
 type MetaRow = {
@@ -115,7 +95,7 @@ export function gate(ws: WorkspaceContext, operation: OperationClass): GateResul
       return { ok: false, reason: 'recovery-epoch-mismatch' };
     }
   }
-  if (!ALLOWED[operation].includes(meta.maintenanceState)) {
+  if (!OPERATION_STATES[operation].includes(meta.maintenanceState)) {
     return { ok: false, reason: 'maintenance' };
   }
   return { ok: true, meta };

@@ -3,7 +3,7 @@
 // rows} | null, finalize? }. The object accepts chunks idempotently by
 // (family, index) under one manifest digest, only in `recovery` and only into
 // an empty workspace; finalize validates counts and references and keeps
-// dispatch suspended. Cloudflare target only; operator authority required;
+// dispatch suspended. Operator authority required;
 // exempt from the deployment-readiness gate (see ../../_lib/http.ts).
 //
 //   200 accepted { family, index, duplicate } | finalized { counts }
@@ -30,9 +30,9 @@ import {
   rpcFailureResponse,
 } from '../../_lib/http';
 import { callOperatorRpc, type OperatorReply } from '../../_lib/workspaceRpc';
+import { HEX64 } from '@/lib/wire/types';
 
 const LABEL: OperatorRequestLabel = { route: '/api/operator/backup/import', method: 'POST', operation: 'backup.import' };
-const SHA256_HEX = /^[0-9a-f]{64}$/;
 const ERROR_CLASS = /^[a-z][a-z-]{0,63}$/;
 const RESEND = 'Resend the same chunk (accepted chunks are acknowledged as duplicates), then finalize.';
 
@@ -44,7 +44,7 @@ function chunkInput(value: unknown): ChunkInput | null {
   const keys = Object.keys(chunk);
   if (keys.length !== 4 || !['family', 'index', 'sha256', 'rows'].every((key) => keys.includes(key))) return null;
   if (typeof chunk.family !== 'string' || !BACKUP_FAMILY_NAMES.includes(chunk.family)) return null;
-  if (!isSafeCount(chunk.index) || typeof chunk.sha256 !== 'string' || !SHA256_HEX.test(chunk.sha256)) return null;
+  if (!isSafeCount(chunk.index) || typeof chunk.sha256 !== 'string' || !HEX64.test(chunk.sha256)) return null;
   if (!Array.isArray(chunk.rows) || chunk.rows.length === 0 || chunk.rows.length > BACKUP_MAX_CHUNK_ROWS) return null;
   return { family: chunk.family, index: chunk.index, sha256: chunk.sha256, rows: chunk.rows };
 }

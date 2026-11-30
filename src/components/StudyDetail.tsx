@@ -865,11 +865,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
             {batchError && (
               <Notice tone="error" eyebrow="Analysis batch stopped" role="alert" className="mb-4">
                 <p className="mt-1 text-[13px] text-ink-700">{batchError.message}</p>
-                {batchError.reason === 'update-required' && (
-                  <Button type="button" variant="quiet" className="mt-3 min-h-11" onClick={() => window.location.reload()}>
-                    Reload page
-                  </Button>
-                )}
               </Notice>
             )}
 

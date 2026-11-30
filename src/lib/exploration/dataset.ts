@@ -8,8 +8,10 @@ import {
   type DatasetSelection,
   type RecordedProfileFilter,
 } from './types';
-import { isDatasetSelection, isExplorationId, MAX_DATASET_RETAINED_INTERVIEWS, serializedBytes } from './validation';
+import { isDatasetSelection, isExplorationId, MAX_DATASET_RETAINED_INTERVIEWS } from './validation';
+import { serializedBytes } from '../byteSize';
 import { explorationCorpus } from './corpus';
+import { sha256Hex } from '../digest';
 
 export type DatasetBuildResult =
   | { status: 'ok'; description: DatasetDescription; interviews: StoredInterview[] }
@@ -30,9 +32,8 @@ export function canonicalJson(value: unknown): string {
   throw new Error('invalid immutable dataset input');
 }
 
-export async function datasetDigest(value: unknown): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalJson(value)));
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+export function datasetDigest(value: unknown): Promise<string> {
+  return sha256Hex(canonicalJson(value));
 }
 
 /** Analysis retries, summaries and execution timestamps do not alter source identity. */
@@ -201,7 +202,7 @@ export async function loadStudyDataset(input: {
 }): Promise<DatasetBuildResult> {
   if (!isExplorationId(input.studyId) || !isDatasetSelection(input.selection ?? {})) return { status: 'invalid-selection', reason: 'shape' };
   try {
-    // Durable store implements bounded keyset pagination behind this port.
+    // The store pages this read with a bounded keyset cursor.
     const loaded = await input.store.listInterviews({ scope: 'study', studyId: input.studyId, maximum: MAX_DATASET_RETAINED_INTERVIEWS });
     if (loaded.status !== 'ok') return loaded;
     return buildDatasetDescription(input.studyId, loaded.items, input.selection);

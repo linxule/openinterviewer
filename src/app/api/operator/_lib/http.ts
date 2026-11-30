@@ -16,18 +16,17 @@
 // (target, OPERATOR_TOKEN, recent session) applies to every call either way.
 
 import type { NextResponse } from 'next/server';
-import { readBoundedJsonObject } from '@/lib/requestBody';
-import { logRequestFailure, type RequestLogReason } from '@/lib/requestLog';
+import { readBoundedJsonObject, requestMediaType } from '@/lib/requestBody';
+import { logRequestFailure } from '@/lib/requestLog';
+import { HOLD_LOG_REASON } from '@/lib/canonicalStudy';
 import {
   logOperatorAction,
-  operatorJson,
   operatorRefusal,
   type OperatorRequestLabel,
 } from '@/lib/operatorAuth';
-import type { MaintenanceState, WorkspaceHoldReason } from '@/lib/storage/types';
+import { isWorkspaceHoldReason, type MaintenanceState } from '@/lib/storage/types';
 import type { OperatorRpcResult } from './workspaceRpc';
-
-export const MAINTENANCE_STATES: ReadonlyArray<MaintenanceState> = ['open', 'draining', 'frozen', 'recovery'];
+import { noStoreJson } from '@/lib/noStoreJson';
 
 /**
  * Largest backup import request: one chunk as the exporter wrote it (at most
@@ -37,10 +36,6 @@ export const MAINTENANCE_STATES: ReadonlyArray<MaintenanceState> = ['open', 'dra
  * scripts/cloudflare/operator.mjs, which applies the same bound.
  */
 export const MAX_IMPORT_BODY_BYTES = 24 * 1024 * 1024;
-
-export function isMaintenanceState(value: unknown): value is MaintenanceState {
-  return typeof value === 'string' && (MAINTENANCE_STATES as ReadonlyArray<string>).includes(value);
-}
 
 /** True when a maintenance transition enables work the current state holds back. */
 export function transitionResumesWork(expected: MaintenanceState, next: MaintenanceState): boolean {
@@ -59,33 +54,13 @@ export function isCountRecord(value: unknown): value is Record<string, number> {
     && Object.values(value as Record<string, unknown>).every(isSafeCount);
 }
 
-const HOLD_REASONS: ReadonlyArray<WorkspaceHoldReason> = [
-  'maintenance',
-  'schema-unsupported',
-  'workspace-identity-mismatch',
-  'workspace-uninitialized',
-  'workspace-unconfigured',
-  'recovery-epoch-mismatch',
-];
-
-const HOLD_LOG_REASON: Record<WorkspaceHoldReason, RequestLogReason> = {
-  maintenance: 'maintenance-hold',
-  'schema-unsupported': 'schema-unsupported',
-  'workspace-identity-mismatch': 'workspace-identity-mismatch',
-  'workspace-uninitialized': 'not-configured',
-  'workspace-unconfigured': 'not-configured',
-  'recovery-epoch-mismatch': 'epoch-mismatch',
-};
-
 /**
  * A held workspace. `reason` uses the public allowlist ('maintenance' or
  * 'workspace-unavailable'); the authenticated operator also gets the exact
  * hold reason, which is needed to choose the next recovery step.
  */
 export function heldResponse(label: OperatorRequestLabel, rawReason: unknown): NextResponse {
-  const holdReason = (HOLD_REASONS as ReadonlyArray<unknown>).includes(rawReason)
-    ? (rawReason as WorkspaceHoldReason)
-    : null;
+  const holdReason = isWorkspaceHoldReason(rawReason) ? rawReason : null;
   return operatorRefusal(
     label,
     503,
@@ -152,19 +127,13 @@ export function conflict(label: OperatorRequestLabel, body: Record<string, unkno
 
 export function accepted(label: OperatorRequestLabel, body: Record<string, unknown>): NextResponse {
   logOperatorAction(label, 200);
-  return operatorJson(body, 200);
+  return noStoreJson(body, 200);
 }
 
 export function internalFailure(label: OperatorRequestLabel, error: unknown): NextResponse {
   logRequestFailure({ event: 'route.failure', route: label.route, method: label.method, status: 500 }, error);
   logOperatorAction(label, 500);
-  return operatorJson({ error: 'Operator request failed.', code: 'INTERNAL' }, 500);
-}
-
-function isJsonContentType(header: string | null): boolean {
-  if (!header) return false;
-  const [type] = header.split(';');
-  return type.trim().toLowerCase() === 'application/json';
+  return noStoreJson({ error: 'Operator request failed.', code: 'INTERNAL' }, 500);
 }
 
 export type OperatorBody =
@@ -182,7 +151,7 @@ export async function readOperatorBody(
   maximumBytes: number,
   allowedKeys: ReadonlyArray<string>,
 ): Promise<OperatorBody> {
-  if (!isJsonContentType(request.headers.get('content-type'))) {
+  if (requestMediaType(request) !== 'application/json') {
     return {
       ok: false,
       response: operatorRefusal(label, 415, { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' }, 'invalid'),

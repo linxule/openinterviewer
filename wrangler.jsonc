@@ -15,12 +15,12 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
 
-  // Release isolation (SETUP-05): no Version URLs; staging is a separately
+  // Release isolation: no Version URLs; staging is a separately
   // named Worker with its own Durable Object namespace, Queue and secrets.
   "workers_dev": true,
   "preview_urls": false,
 
-  // RT-10: invocation logs capture raw request URLs, including /p/<code> and
+  // Invocation logs would capture raw request URLs, including /p/<code> and
   // /api/generate-link?token=<code>; keep only allowlisted application events.
   "observability": {
     "enabled": true,
@@ -31,7 +31,7 @@
   },
 
   "vars": {
-    // direct | cloudflare-gateway (RT-11). With cloudflare-gateway the two
+    // direct | cloudflare-gateway. With cloudflare-gateway the two
     // identifiers below name the installation's own AI Gateway; on direct
     // they stay empty.
     "AI_TRANSPORT": "direct",

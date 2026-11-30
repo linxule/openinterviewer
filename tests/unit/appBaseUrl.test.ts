@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest';
-import { getAppBaseUrl, isLocalAppHost } from '@/lib/appBaseUrl';
+import { getAppBaseUrl, isLocalHostname } from '@/lib/appBaseUrl';
 
 describe('getAppBaseUrl', () => {
   it('requires an explicit origin and never relies on NODE_ENV', () => {
@@ -47,9 +47,9 @@ describe('getAppBaseUrl', () => {
   });
 
   it('classifies public hosts and addresses as non-local', () => {
-    expect(isLocalAppHost('research.example')).toBe(false);
-    expect(isLocalAppHost('203.0.113.7')).toBe(false);
-    expect(isLocalAppHost('[2001:db8::1]')).toBe(false);
-    expect(isLocalAppHost('localhost.example')).toBe(false);
+    expect(isLocalHostname('research.example')).toBe(false);
+    expect(isLocalHostname('203.0.113.7')).toBe(false);
+    expect(isLocalHostname('[2001:db8::1]')).toBe(false);
+    expect(isLocalHostname('localhost.example')).toBe(false);
   });
 });

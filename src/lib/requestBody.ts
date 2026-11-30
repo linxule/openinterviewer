@@ -1,3 +1,10 @@
+import { utf8Bytes } from './byteSize';
+
+/** The Content-Type's media type, lower-cased without parameters ('' when absent). */
+export function requestMediaType(request: Request): string {
+  return (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+}
+
 export type BoundedJsonObjectResult =
   | { ok: true; value: Record<string, unknown> }
   | { ok: false; status: 400 | 413 };
@@ -62,7 +69,7 @@ export async function readBoundedJsonObject(
     // replaced). Replacement can grow the text, so the decoded length is
     // bounded too, as it was when the whole body was read with text().
     const text = new TextDecoder().decode(bytes);
-    if (new TextEncoder().encode(text).byteLength > maximumBytes) {
+    if (utf8Bytes(text) > maximumBytes) {
       return { ok: false, status: 413 };
     }
     const value: unknown = JSON.parse(text);

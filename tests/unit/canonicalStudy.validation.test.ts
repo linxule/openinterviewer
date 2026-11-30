@@ -16,7 +16,7 @@ import {
   workspaceHeldResponse,
 } from '@/lib/canonicalStudy';
 import { ANALYSIS_INPUT_SCHEMA_VERSION } from '@/lib/storage/analysisProtocol';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
+import { clearInvocation, installInvocation } from '../fixtures/workerRuntime';
 
 const getStudy = vi.fn<(studyId: string) => Promise<StudyLoadResult>>();
 const store = { getStudy };
@@ -257,19 +257,16 @@ describe('participant context refusals', () => {
 
 describe('participant admission through the workspace store', () => {
   const authority = { sessionId: 'session-a', linkId: 'a'.repeat(64) };
-  const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
 
   // Admission reads the salt and the client address from the Worker invocation.
   beforeEach(() => {
-    const invocation: WorkerInvocation = {
-      env: { RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef' },
-      identity: { kind: 'address', address: '203.0.113.5' },
-      source: 'fetch',
-    };
-    runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+    installInvocation(
+      { RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef' },
+      { kind: 'address', address: '203.0.113.5' },
+    );
   });
   afterEach(() => {
-    delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+    clearInvocation();
   });
 
   function admission(outcome: Awaited<ReturnType<WorkspaceStorePort['admitParticipantRequest']>>) {

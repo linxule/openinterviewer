@@ -30,9 +30,8 @@ export default function StudyList() {
   const loadStudies = async () => {
     setLoading(true);
     try {
-      const { studies: data, warning, outcome } = await getAllStudies();
+      const [{ studies: data, outcome }, result] = await Promise.all([getAllStudies(), listProjects()]);
       setStudies(data);
-      const result = await listProjects();
       if (result.status === 'ok' && result.value.studyIds.length === data.length
         && data.every(study => result.value.studyIds.includes(study.id))) {
         setProjectSnapshot(result.value);
@@ -40,7 +39,7 @@ export default function StudyList() {
         setProjectSnapshot(null);
         setProjectNotice('Project grouping could not be loaded or has changed. Refresh to see current grouping. The flat study list is shown below.');
       }
-      setKvWarning(warning || (outcome.status !== 'ok' ? outcome.error : null));
+      setKvWarning(outcome.status !== 'ok' ? outcome.error : null);
     } catch (error) {
       console.error('Error loading studies:', error);
     } finally {

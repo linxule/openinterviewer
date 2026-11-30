@@ -124,25 +124,6 @@ describe('StudyList register table', () => {
     expect(router.push).toHaveBeenCalledWith(`/setup?prefill=edit&studyId=${study.id}`);
   });
 
-  it('whole studies from a server that ignores ?view=summary still render their question count', async () => {
-    const actual = await vi.importActual<typeof import('@/services/storageService')>('@/services/storageService');
-    storageMock.getAllStudies.mockImplementation(actual.getAllStudies);
-    const study = makeStoredStudy({
-      config: makeStudyConfig({ name: 'Study Alpha', coreQuestions: ['One?', 'Two?', 'Three?', 'Four?'] }),
-    });
-    const fetchMock = vi.fn(async (url: string) => new Response(
-      JSON.stringify(url.startsWith('/api/studies') ? { studies: [study] } : {}),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    ));
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(<StudyList />);
-    const table = await screen.findByRole('table');
-    const row = within(table).getByRole('button', { name: 'Study Alpha' }).closest('tr')!;
-    expect(within(row).getByText('4')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith('/api/studies?view=summary');
-  });
-
   it('populated deletion opens the study Settings danger zone without a delete request', async () => {
     const study = makeStoredStudy({ config: makeStudyConfig({ name: 'Study Alpha' }), interviewCount: 3 });
     storageMock.getAllStudies.mockResolvedValue({ studies: [toStudyListItem(study)], outcome: { status: 'ok' } });

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import type { StoredAggregateSynthesis, StoredInterview } from '@/types';
 import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
+import { CLOUDFLARE_ENV, scriptedWorkspace, WORKSPACE_ID } from '../fixtures/workerRuntime';
 
 const contextMock = vi.hoisted(() => ({ getRequestContext: vi.fn() }));
 vi.mock('@/lib/researcherContext', () => contextMock);
@@ -41,35 +42,19 @@ import {
   ResearcherStorageUnavailableError,
 } from '@/services/storageService';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
 const SEQUENCE = 41;
 const EOCD = [0x50, 0x4b, 0x05, 0x06];
 
-type RpcCall = { method: string; input: Record<string, unknown> };
-type Handler = (input: Record<string, unknown>) => unknown;
-
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
-
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input: Record<string, unknown>) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input);
-    };
-  },
-});
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers } = workspace;
 
 function durableContext() {
   return {
     store: createDurableWorkspaceStore({
-      namespace: { getByName: () => workspaceStub },
+      namespace: workspace.namespace,
       workspaceId: WORKSPACE_ID,
       jurisdiction: '',
-      rateLimitSalt: 'synthetic-rate-limit-salt-0123456789abcdef',
+      rateLimitSalt: CLOUDFLARE_ENV.RATE_LIMIT_SALT,
     }),
   };
 }
@@ -279,11 +264,10 @@ const INCOMPLETE_EXPORT = {
   retryable: true,
 } as const;
 
-const methods = () => rpcCalls.map((call) => call.method);
+const methods = workspace.methods;
 
 beforeEach(() => {
-  rpcCalls = [];
-  handlers = {};
+  workspace.reset();
   exportStreamSpy.inputs = [];
   exportStreamSpy.limitsOverride = null;
   contextMock.getRequestContext.mockResolvedValue({ authorized: true, context: durableContext() });

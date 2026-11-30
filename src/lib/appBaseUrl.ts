@@ -8,7 +8,7 @@ type BaseUrlEnv = Readonly<Record<string, string | undefined>>;
 
 const IPV6_LOOPBACK = '0000:0000:0000:0000:0000:0000:0000:0001';
 
-function isLocalHostname(hostname: string): boolean {
+export function isLocalHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   // WHATWG URL serializes IPv6 hosts in brackets and IPv4 in dotted-quad form.
@@ -31,10 +31,6 @@ export function parseAppBaseUrl(value: string): URL | null {
   }
 }
 
-export function formatAppBaseUrl(url: URL): string {
-  return url.origin;
-}
-
 export function getAppBaseUrl(env: BaseUrlEnv = process.env): string {
   const configured = env.APP_BASE_URL?.trim();
   if (!configured) throw new Error('APP_BASE_URL is required');
@@ -43,9 +39,5 @@ export function getAppBaseUrl(env: BaseUrlEnv = process.env): string {
   if (url.protocol !== 'https:' || isLocalHostname(url.hostname)) {
     throw new Error('APP_BASE_URL must be a stable HTTPS origin');
   }
-  return formatAppBaseUrl(url);
-}
-
-export function isLocalAppHost(hostname: string): boolean {
-  return isLocalHostname(hostname);
+  return url.origin;
 }

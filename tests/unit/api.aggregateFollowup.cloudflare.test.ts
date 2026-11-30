@@ -15,13 +15,19 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  cookieJar,
+  installInvocation,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  type RpcHandlers,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 const providerFactory = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/providers', async (importOriginal) => ({
@@ -35,72 +41,29 @@ import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { withRecordBackedEvidence } from '@/lib/evidence';
 import { buildDatasetDescription } from '@/lib/exploration/dataset';
 import { ProviderFailure } from '@/lib/providerErrors';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { StoredAggregateSynthesis, StoredInterview, StoredStudy, SynthesisResult } from '@/types';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const WORKER_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'gemini',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
-  OPENROUTER_API_KEY: 'synthetic-openrouter-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
+const WORKER_ENV = cloudflareEnv({ OPENROUTER_API_KEY: 'synthetic-openrouter-provider-key' });
 
 const STUDY_ID = 'study-cf-aggregate';
 const REVISION = 3;
 const MODEL = 'gemini-4-carbon';
 const SERVED_MODEL = `${MODEL}-001`;
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers, namespace: workspaceNamespace } = workspace;
 let study: StoredStudy;
 /** Every interview the object holds for the study, newest first. */
 let interviews: StoredInterview[];
 /** The aggregate the object holds for the study, if any. */
 let storedAggregate: StoredAggregateSynthesis | null;
 
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
-
 function installRuntime(): void {
-  for (const [name, value] of Object.entries(WORKER_ENV)) vi.stubEnv(name, value);
-  const invocation: WorkerInvocation = {
-    env: { ...WORKER_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
-    identity: { kind: 'address', address: '203.0.113.34' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  stubEnv(WORKER_ENV);
+  installInvocation(
+    { ...WORKER_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
+    { kind: 'address', address: '203.0.113.34' },
+  );
 }
 
 const ANSWER_A = 'I keep a short project note so I remember why I saved it.';
@@ -183,24 +146,24 @@ function currentAggregate(extra: Partial<StoredAggregateSynthesis> = {}): Stored
   };
 }
 
-function defaultHandlers(): Record<string, Handler> {
+function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study }),
     listInterviews: () => ({ status: 'ok', items: interviews, nextCursor: null, count: interviews.length }),
     // The object's page; the route keeps only this study's current-revision analyzed rows.
     readAggregateInputs: () => ({ status: 'ok', interviews, nextCursor: null, totalEligible: interviews.length }),
-    getInterview: ((input: { interviewId: string }) => {
+    getInterview: (input: { interviewId: string }) => {
       const interview = interviews.find(candidate => candidate.id === input.interviewId);
       return interview ? { status: 'found', interview } : { status: 'not-found' };
-    }) as Handler,
+    },
     getAggregate: () => (storedAggregate ? { status: 'found', aggregate: storedAggregate } : { status: 'not-found' }),
     admitResearcherAiRequest: () => ({ status: 'admitted' }),
     saveAggregate: () => 'saved',
   };
 }
 
-const rpcMethods = () => rpcCalls.map(call => call.method);
+const rpcMethods = workspace.methods;
 const savedAggregates = () => rpcCalls
   .filter(call => call.method === 'saveAggregate')
   .map(call => (call.input as { aggregate: StoredAggregateSynthesis }).aggregate);
@@ -239,7 +202,6 @@ let logged: MockInstance<typeof console.error>;
 
 beforeEach(() => {
   installRuntime();
-  rpcCalls = [];
   cookieJar.clear();
   study = makeStoredStudy({
     id: STUDY_ID,
@@ -249,7 +211,7 @@ beforeEach(() => {
   });
   interviews = [analyzed('interview-a'), analyzed('interview-b')];
   storedAggregate = currentAggregate();
-  handlers = defaultHandlers();
+  workspace.reset(defaultHandlers());
   provider.synthesizeAggregate.mockResolvedValue(aggregateOutput([{ interviewIndex: 1, turnIndex: 2, quote: 'short project note' }]));
   provider.generateFollowupStudy.mockResolvedValue({
     value: { name: 'Follow-up', researchQuestion: 'What creates trust?', coreQuestions: ['When did trust change?'] },
@@ -260,7 +222,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
 });
 

@@ -6,7 +6,6 @@ import {
   StoredStudy,
   StudyConfig,
   StudyListItem,
-  toStudyListItem,
 } from '@/types';
 import { logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { hasTranscriptsCompleteMarker } from '@/lib/export/transcriptsMarkdown';
@@ -391,43 +390,27 @@ export function readStudyInterviews(studyId: string): Promise<ResearcherStorageO
   );
 }
 
-/**
- * A server from before the summary view ignores `?view=summary` and answers
- * whole studies; those are projected here, so the list renders either way.
- */
-function asStudyListEntry(item: StudyListItem | StoredStudy): StudyListItem {
-  if ('coreQuestionCount' in item) return item;
-  return toStudyListItem(item);
-}
-
 // Get all studies (researcher only)
 export async function getAllStudies(): Promise<{
   studies: StudyListItem[];
-  warning?: string;
   outcome: ResearcherStorageOutcome<{ studies: StudyListItem[] }>;
 }> {
   try {
     const response = await fetch('/api/studies?view=summary');
     const data = await response.json().catch(() => ({})) as {
-      studies?: Array<StudyListItem | StoredStudy>;
+      studies?: StudyListItem[];
       code?: string;
       error?: string;
     };
     if (!response.ok) {
-      const outcome = classifyResearcherStorageFailure(response, data);
-      return {
-        studies: [],
-        warning: outcome.error,
-        outcome,
-      };
+      return { studies: [], outcome: classifyResearcherStorageFailure(response, data) };
     }
-    const value = { studies: (data.studies || []).map(asStudyListEntry) };
+    const value = { studies: data.studies || [] };
     return { ...value, outcome: { status: 'ok', value } };
   } catch (error) {
     logRequestFailure({ event: 'route.failure' }, error);
     return {
       studies: [],
-      warning: 'Study storage is temporarily unavailable.',
       outcome: { status: 'unavailable', error: 'Study storage is temporarily unavailable.', retryable: true },
     };
   }

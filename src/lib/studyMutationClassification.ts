@@ -40,13 +40,6 @@ export function classifyStudyMutation(
     return { outcome: 'unauthorized', body };
   }
 
-  if (
-    status === 409
-    && (body.code === IDEMPOTENCY_KEY_REUSE || body.code === IDEMPOTENCY_KEY_CONSUMED)
-  ) {
-    return { outcome: 'error', status, body };
-  }
-
   if (status === 409 && body.requiresConfirmation) {
     return {
       outcome: 'confirm-required',
@@ -55,7 +48,7 @@ export function classifyStudyMutation(
     };
   }
 
-  if ((status === 200 || status === 201) && body.study && typeof body.study.id === 'string') {
+  if (status === 200 && body.study && typeof body.study.id === 'string') {
     return { outcome: 'success', body };
   }
 

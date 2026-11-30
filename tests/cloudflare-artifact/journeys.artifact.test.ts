@@ -520,7 +520,6 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     // already-complete and starts no paid call; polling started none either.
     const retry = await sendJson(app, analyzePath(studyId, interviewId), 'POST', { expectedGeneration: 1 }, {
       Cookie: researcher,
-      'X-OpenInterviewer-Analysis-Version': '2',
       'Idempotency-Key': randomUUID(),
     });
     expect(retry.status).toBe(200);

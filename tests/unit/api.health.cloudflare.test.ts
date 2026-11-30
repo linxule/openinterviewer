@@ -9,27 +9,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GET as healthGET } from '@/app/api/health/ready/route';
 import { GET as readinessGET } from '@/app/api/config/readiness/route';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { StoreReadiness } from '@/lib/storage/types';
+import {
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  installInvocation as installWorkerInvocation,
+  OPENAI_PROVIDER,
+  stubEnv,
+} from '../fixtures/workerRuntime';
 
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID: 'ws_0123456789abcdef0123456789abcdef',
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
-const MANAGED_ENV = [...Object.keys(CLOUDFLARE_ENV), 'NODE_ENV'];
+const CLOUDFLARE_ENV = cloudflareEnv(OPENAI_PROVIDER);
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
 let rpcCalls: string[] = [];
 let readiness: ReturnType<typeof vi.fn<() => Promise<StoreReadiness>>>;
 
@@ -46,21 +37,13 @@ const workspaceStub = new Proxy({}, {
   },
 });
 const workspaceNamespace = { idFromName: () => ({}), getByName: () => workspaceStub };
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
 
 function installInvocation(bindings: Record<string, unknown>): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, ...bindings },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installWorkerInvocation({ ...CLOUDFLARE_ENV, ...bindings }, { kind: 'address', address: '203.0.113.7' });
 }
 
 beforeEach(() => {
-  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
-  Reflect.deleteProperty(process.env, 'NODE_ENV');
+  stubEnv({ ...CLOUDFLARE_ENV, NODE_ENV: undefined });
   installInvocation({ WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue });
   rpcCalls = [];
   readiness = vi.fn(async (): Promise<StoreReadiness> => ({ status: 'ready', maintenance: 'open' }));
@@ -68,11 +51,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  for (const name of MANAGED_ENV) {
-    if (savedEnv[name] === undefined) delete process.env[name];
-    else process.env[name] = savedEnv[name];
-  }
+  clearInvocation();
+  vi.unstubAllEnvs();
   expect(rpcCalls.filter((name) => name !== 'readiness')).toEqual([]);
 });
 
@@ -182,7 +162,7 @@ describe('/api/health/ready', () => {
   });
 
   it('is not ready outside a Worker invocation because no binding is visible', async () => {
-    delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+    clearInvocation();
     const response = await healthGET();
 
     expect(response.status).toBe(503);

@@ -9,21 +9,20 @@ import {
   voiceTranscriptionAvailable,
   WORKERS_AI_TRANSCRIPTION_MODEL,
 } from '@/lib/transcription/workersAi';
-import { WORKER_INVOCATION_ACCESSOR } from '@/lib/runtime/workerInvocation';
+import { clearInvocation, installInvocation } from '../fixtures/workerRuntime';
 
 // The clip check and the Workers AI adapter. The route's gates (consent,
 // admission, holds, the clip refusals) are in api.transcribe.cloudflare.test.ts.
 
 const clip = () => encodeWav(new Float32Array(16_000).map((_, i) => Math.sin(i / 10) * 0.2));
 const aiRun = vi.fn();
-const runtimeGlobals = globalThis as Record<symbol, unknown>;
 
 function withAiBinding() {
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => ({ env: { AI: { run: aiRun } }, identity: null, source: 'fetch' });
+  installInvocation({ AI: { run: aiRun } }, null);
 }
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });

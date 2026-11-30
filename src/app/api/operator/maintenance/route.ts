@@ -1,6 +1,6 @@
 // POST /api/operator/maintenance — compare-and-set maintenance transition
 //. Body: { expectedState, expectedVersion, nextState,
-// classifyInFlight? }. Cloudflare target only; operator authority required.
+// classifyInFlight? }. Operator authority required.
 //
 //   200 transitioned | already (a replay of the recorded transition)
 //   409 MAINTENANCE_CONFLICT with the current { state, version }
@@ -21,13 +21,13 @@ import {
   conflict,
   heldResponse,
   internalFailure,
-  isMaintenanceState,
   isSafeCount,
   outcomeUnknownResponse,
   readOperatorBody,
   rpcFailureResponse,
   transitionResumesWork,
 } from '../_lib/http';
+import { isMaintenanceState } from '@/lib/storage/types';
 import { callOperatorRpc } from '../_lib/workspaceRpc';
 
 const LABEL: OperatorRequestLabel = { route: '/api/operator/maintenance', method: 'POST', operation: 'maintenance' };

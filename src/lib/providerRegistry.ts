@@ -10,6 +10,14 @@ import {
   OPENROUTER_MODELS,
 } from '@/types';
 
+/** Each provider's native secret name in the Worker env. */
+export const PROVIDER_KEY_NAMES = {
+  gemini: 'GEMINI_API_KEY',
+  claude: 'ANTHROPIC_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+} as const satisfies Record<AIProviderType, string>;
+
 export const PROVIDER_OPTIONS: ReadonlyArray<{
   id: AIProviderType;
   label: string;

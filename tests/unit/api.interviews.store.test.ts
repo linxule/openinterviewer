@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoredInterview } from '@/types';
 import { makeStoredInterview } from '../fixtures/models';
+import { CLOUDFLARE_ENV, scriptedWorkspace, WORKSPACE_ID } from '../fixtures/workerRuntime';
 
 const contextMock = vi.hoisted(() => ({ getRequestContext: vi.fn() }));
 vi.mock('@/lib/researcherContext', () => contextMock);
@@ -14,29 +15,16 @@ import { GET as listGET } from '@/app/api/interviews/route';
 import { GET as detailGET } from '@/app/api/interviews/[id]/route';
 import { createDurableWorkspaceStore } from '@/lib/storage/durableObject';
 
-type RpcCall = { method: string; input: Record<string, unknown> };
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, (input: Record<string, unknown>) => unknown> = {};
-
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input: Record<string, unknown>) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input);
-    };
-  },
-});
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers } = workspace;
 
 function workspaceContext() {
   return {
     store: createDurableWorkspaceStore({
-      namespace: { getByName: () => workspaceStub },
-      workspaceId: 'ws_0123456789abcdef0123456789abcdef',
+      namespace: workspace.namespace,
+      workspaceId: WORKSPACE_ID,
       jurisdiction: '',
-      rateLimitSalt: 'synthetic-rate-limit-salt-0123456789abcdef',
+      rateLimitSalt: CLOUDFLARE_ENV.RATE_LIMIT_SALT,
     }),
   };
 }
@@ -52,8 +40,7 @@ const detail = (id: string, studyId?: string) => detailGET(
 );
 
 beforeEach(() => {
-  rpcCalls = [];
-  handlers = {};
+  workspace.reset();
 });
 
 describe('researcher interview reads through the workspace store', () => {

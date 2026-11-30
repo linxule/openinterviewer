@@ -18,14 +18,13 @@
 export const dynamic = 'force-dynamic';
 
 import { operatorAuthorityRefusal, operatorRefusal, type OperatorRequestLabel } from '@/lib/operatorAuth';
-import { isRestoreBookmark, RESTORE_WINDOW_MS } from '@/lib/storage/types';
+import { isMaintenanceState, isRestoreBookmark, RESTORE_WINDOW_MS } from '@/lib/storage/types';
 import {
   accepted,
   badRequest,
   conflict,
   heldResponse,
   internalFailure,
-  isMaintenanceState,
   isSafeCount,
   outcomeUnknownResponse,
   readOperatorBody,

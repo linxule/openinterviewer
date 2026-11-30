@@ -18,6 +18,7 @@ import {
   STUDY_ID,
 } from './studies';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
+import { sha256Hex } from '../../src/lib/digest';
 
 /** Unexpired, unrevoked links per workspace. */
 export const MAX_ACTIVE_LINKS = 1_000;
@@ -25,11 +26,6 @@ export const CONSENT_TTL_MS = 4 * 60 * 60 * 1000;
 
 const SESSION_ID = /^[A-Za-z0-9_-]{16,128}$/;
 const CONSENT_STUDY_ID = /^[A-Za-z0-9_-]{1,120}$/;
-
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
 
 // ---------- Link rows ----------
 

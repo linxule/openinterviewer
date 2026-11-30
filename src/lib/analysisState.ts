@@ -22,8 +22,8 @@ export function isAwaitingAnalysis(
 }
 
 /**
- * A recorded failure whose paid provider outcome could not be confirmed
- * (durable analysis only). Running it again may make another paid request.
+ * A recorded failure whose paid provider outcome could not be confirmed.
+ * Running it again may make another paid request.
  */
 export function needsAnalysisRecovery(
   interview: Pick<StoredInterview, 'analysis' | 'synthesis'>,
@@ -32,8 +32,8 @@ export function needsAnalysisRecovery(
 }
 
 /**
- * The last server-confirmed analysis state of one interview under the durable
- * (v2) protocol, whether it came from the stored record or the status API.
+ * The last server-confirmed analysis state of one interview, whether it came
+ * from the stored record or the status API.
  * `already-complete` is folded into `complete`; polling hints are dropped.
  */
 export type ConfirmedAnalysis =

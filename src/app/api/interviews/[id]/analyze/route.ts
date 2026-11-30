@@ -20,8 +20,8 @@ import {
   researcherAiLimitedResponse,
 } from '@/lib/researcherAiBudget';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
-import { readBoundedJsonObject } from '@/lib/requestBody';
-import { UUID_V4 } from '@/lib/uuid';
+import { readBoundedJsonObject, requestMediaType } from '@/lib/requestBody';
+import { parseIdempotencyKey } from '@/lib/uuid';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { ProviderRoute } from '@/lib/providers/endpoint';
 import {
@@ -36,6 +36,7 @@ import {
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 import type { InterviewAnalysisFailureKind } from '@/types';
 import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
+import { noStoreJson } from '@/lib/noStoreJson';
 
 const ROUTE = '/api/interviews/[id]/analyze';
 const STUDY_ID_PATTERN = /^[A-Za-z0-9-]{1,128}$/;
@@ -43,8 +44,6 @@ const STUDY_ID_PATTERN = /^[A-Za-z0-9-]{1,128}$/;
 type RouteParams = { params: Promise<{ id: string }> };
 
 const INTERVIEW_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const ANALYSIS_VERSION_HEADER = 'X-OpenInterviewer-Analysis-Version';
-const ANALYSIS_API_VERSION = '2';
 /** `{"expectedGeneration":9007199254740991}` is 38 bytes; nothing larger is a valid body. */
 const MAX_ANALYSIS_BODY_BYTES = 256;
 
@@ -59,11 +58,6 @@ const FAILURE_KINDS: ReadonlySet<InterviewAnalysisFailureKind> = new Set([
 ]);
 
 type Method = 'POST' | 'GET';
-
-/** Every response is private and uncacheable. */
-function noStoreJson(body: Record<string, unknown>, status: number): NextResponse {
-  return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
-}
 
 function withNoStore(response: NextResponse): NextResponse {
   response.headers.set('Cache-Control', 'no-store');
@@ -109,10 +103,6 @@ async function resolveTarget(
     ok: true,
     target: { interviewId: id, studyId, store: gated.context.store, providerRoute: gated.context.providerRoute },
   };
-}
-
-function isJsonContentType(value: string | null): boolean {
-  return value?.split(';')[0].trim().toLowerCase() === 'application/json';
 }
 
 /** The whole body is `{ expectedGeneration: <nonnegative safe integer> }`. */
@@ -230,19 +220,11 @@ export async function POST(request: Request, { params }: RouteParams): Promise<N
     if (!resolved.ok) return resolved.response;
     const { interviewId, studyId, store, providerRoute } = resolved.target;
 
-    // An older cached client must not start work it cannot follow. Checked
-    // after authentication and before any parsing or mutation.
-    if (request.headers.get(ANALYSIS_VERSION_HEADER)?.trim() !== ANALYSIS_API_VERSION) {
-      return noStoreJson(
-        { code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED', error: 'Reload this page to analyze interviews.' },
-        409,
-      );
-    }
-    const idempotencyKey = request.headers.get('Idempotency-Key')?.trim() ?? '';
-    if (!UUID_V4.test(idempotencyKey)) {
+    const idempotencyKey = parseIdempotencyKey(request.headers.get('Idempotency-Key'));
+    if (!idempotencyKey) {
       return noStoreJson({ error: 'Idempotency-Key header must be a UUID.' }, 400);
     }
-    if (!isJsonContentType(request.headers.get('content-type'))) {
+    if (requestMediaType(request) !== 'application/json') {
       return noStoreJson({ error: 'Content-Type must be application/json.' }, 400);
     }
     const parsed = await readBoundedJsonObject(request, MAX_ANALYSIS_BODY_BYTES);
@@ -279,7 +261,6 @@ export async function POST(request: Request, { params }: RouteParams): Promise<N
       studyId,
       interviewId,
       rawIdempotencyKey: idempotencyKey,
-      apiVersion: 2,
       expectedGeneration,
       input: frozen.input,
       ...(current.transport === 'cloudflare-gateway' ? { transport: current.transport } : {}),

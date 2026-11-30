@@ -68,6 +68,7 @@ import { signInBudgetSubject } from '../runtime/clientAddress';
 import { logRequestEvent } from '../requestLog';
 import type * as E from '../exploration/types';
 import { isExplorationAnswer } from '../exploration/validation';
+import { hmacSha256Hex, sha256Hex } from '../digest';
 
 export type DurableWorkspaceConfig = {
   /** env.WORKSPACE_STORE (DurableObjectNamespace). */
@@ -312,14 +313,6 @@ function serializedBytes(value: unknown): number {
   return encoder.encode(JSON.stringify(value)).byteLength;
 }
 
-function toHex(buffer: ArrayBuffer): string {
-  return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-export async function sha256Hex(text: string): Promise<string> {
-  return toHex(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
-}
-
 /**
  * Researcher AI counters salted and digested for the object, or null when a
  * key is not a researcher key: a `rate-limit:` participant key can never be
@@ -339,17 +332,6 @@ async function researcherAiRpcCounters(
     maximum: counter.maximum,
     windowSeconds: counter.windowSeconds,
   })));
-}
-
-export async function hmacSha256Hex(secret: string, text: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  return toHex(await crypto.subtle.sign('HMAC', key, encoder.encode(text)));
 }
 
 /** 32 random bytes as unpadded base64url: always 43 characters. */

@@ -1,18 +1,14 @@
 // Workspace store results as researcher HTTP responses: loads, collections and
 // the maintenance gate each request class must pass.
 
-import type { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import type { StoredInterview, StoredStudy } from '@/types';
+import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from './canonicalStudy';
 import {
-  RESEARCHER_WORKSPACE_HELD_COPY,
-  workspaceHeldResponse,
-  type WorkspaceHeldCopy,
-} from './canonicalStudy';
-import type {
-  CollectionLoadResult,
-  MaintenanceState,
-  StoreReadiness,
-  WorkspaceHoldReason,
+  OPERATION_STATES,
+  type CollectionLoadResult,
+  type MaintenanceState,
+  type StoreReadiness,
 } from './storage/types';
 
 export function mapCollectionLoad<T>(
@@ -63,37 +59,27 @@ export function mapInterviewLoad(
 // ---------- Maintenance gate ----------
 
 /**
- * Maintenance states in which a request class may proceed.
- * Reads run in every state; researcher mutations only while open. Aggregate
- * synthesis ends in a researcher mutation (the aggregate write), so it is
- * refused outside open before the provider is paid. PAID_CALL_STATES is for
- * paid calls that write nothing (follow-up generation): open or draining.
+ * Maintenance states in which a request class may proceed, from the store's
+ * own matrix. Aggregate synthesis ends in a researcher mutation (the
+ * aggregate write), so it is refused outside open before the provider is
+ * paid. PAID_CALL_STATES is for paid calls that write nothing (follow-up
+ * generation), the states a researcher AI charge is admitted in.
  */
-export const RESEARCHER_READ_STATES: ReadonlyArray<MaintenanceState> = ['open', 'draining', 'frozen', 'recovery'];
-export const RESEARCHER_MUTATION_STATES: ReadonlyArray<MaintenanceState> = ['open'];
-export const PAID_CALL_STATES: ReadonlyArray<MaintenanceState> = ['open', 'draining'];
-
-/**
- * Hold reasons under which the store still serves reads: an
- * operator inspects a restored workspace before activating its recovery
- * epoch (cloudflare/workspace/context.ts `gate(ws, 'read')`). Schema,
- * identity and bootstrap holds refuse reads too.
- */
-export const READABLE_HOLD_REASONS: ReadonlyArray<WorkspaceHoldReason> = ['recovery-epoch-mismatch'];
+export const RESEARCHER_MUTATION_STATES = OPERATION_STATES['researcher-mutation'];
+export const PAID_CALL_STATES = OPERATION_STATES['researcher-ai'];
 
 /**
  * A readiness result that is not `unavailable` (callers keep their own
- * unavailable bodies) mapped to the held-workspace response
- * (canonicalStudy.workspaceHeldResponse, with the researcher copy unless the
- * route passes its own), or null when the request class may proceed in the
- * current maintenance state.
+ * unavailable bodies) mapped to the researcher held-workspace response
+ * (canonicalStudy.workspaceHeldResponse), or null when the request class may
+ * proceed in the current maintenance state.
  */
 export function mapReadinessHold(
   readiness: Exclude<StoreReadiness, { status: 'unavailable' }>,
   allowed: ReadonlyArray<MaintenanceState>,
   route: string,
-  copy: WorkspaceHeldCopy = RESEARCHER_WORKSPACE_HELD_COPY,
 ): NextResponse | null {
+  const copy = RESEARCHER_WORKSPACE_HELD_COPY;
   if (readiness.status === 'held') return workspaceHeldResponse({ route, reason: readiness.reason, ...copy });
   return allowed.includes(readiness.maintenance)
     ? null
@@ -102,35 +88,34 @@ export function mapReadinessHold(
 
 /**
  * mapReadinessHold for a researcher read: every maintenance state and a
- * recovery-epoch hold may read (as the store's read gate does); the other
- * holds refuse.
+ * recovery-epoch hold may read, as the store's read gate does (an operator
+ * inspects a restored workspace before activating its epoch); schema,
+ * identity and bootstrap holds refuse.
  */
 export function mapReadReadinessHold(
   readiness: Exclude<StoreReadiness, { status: 'unavailable' }>,
   route: string,
-  copy: WorkspaceHeldCopy = RESEARCHER_WORKSPACE_HELD_COPY,
 ): NextResponse | null {
-  if (readiness.status === 'held' && READABLE_HOLD_REASONS.includes(readiness.reason)) return null;
-  return mapReadinessHold(readiness, RESEARCHER_READ_STATES, route, copy);
+  if (readiness.status === 'held' && readiness.reason === 'recovery-epoch-mismatch') return null;
+  return mapReadinessHold(readiness, OPERATION_STATES.read, route);
 }
 
 // ---------- Participant links ----------
 
 /**
  * A link store result that could not be established (`unavailable`, or a
- * possibly-committed `ambiguous`), as the 503 each audience receives; null
- * for every other result.
+ * possibly-committed `ambiguous`), as the retryable 503 each audience
+ * receives; null for every other result.
  */
-export function linkStorageFailure(
+export function linkStorageFailureResponse(
   result: { status: string },
   audience: 'researcher' | 'participant',
-): { statusCode: 503; error: string; retryable: true } | null {
+  extra: Record<string, unknown> = {},
+  headers?: HeadersInit,
+): NextResponse | null {
   if (result.status !== 'unavailable' && result.status !== 'ambiguous') return null;
-  return {
-    statusCode: 503,
-    error: audience === 'participant'
-      ? 'Unable to verify study status. Please try again later.'
-      : 'Unable to verify study authority',
-    retryable: true,
-  };
+  const error = audience === 'participant'
+    ? 'Unable to verify study status. Please try again later.'
+    : 'Unable to verify study authority';
+  return NextResponse.json({ ...extra, error, retryable: true }, { status: 503, headers });
 }

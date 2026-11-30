@@ -8,11 +8,11 @@
 // modules: an isolate evaluates one SDK when a queued job for that provider
 // executes, never at startup.
 
-import type { AIProvider } from '../../src/lib/ai';
+import type { Synthesizer } from '../../src/lib/ai';
 import { ProviderFailure, ProviderTimeoutError } from '../../src/lib/providerErrors';
-import { isKnownProviderModel } from '../../src/lib/providerRegistry';
+import { isKnownProviderModel, PROVIDER_KEY_NAMES } from '../../src/lib/providerRegistry';
 import { validateSynthesisResult } from '../../src/lib/providerValidation';
-import { validateProvenance } from '../../src/lib/synthesisProvenance';
+import { executionProvenance } from '../../src/lib/synthesisProvenance';
 import type { RequestLogReason } from '../../src/lib/requestLog';
 import {
   MAX_ATTACHED_SYNTHESIS_BYTES,
@@ -26,13 +26,13 @@ import type {
   ParticipantProfile,
   StudyConfig,
 } from '../../src/types';
-import { PROVIDER_KEY_NAMES, serializedByteLength } from './policy';
+import { serializedBytes } from '../../src/lib/byteSize';
 import type { EffectiveTransport, ProviderEndpoint } from '../../src/lib/providers/endpoint';
 
 export type JobOutcome = FinishAnalysisJobInput['outcome'];
 export type ClassifiedOutcome = { outcome: JobOutcome; reason?: RequestLogReason };
 
-type AdapterClass = new (model: string, apiKey: string, endpoint: ProviderEndpoint) => AIProvider;
+type AdapterClass = new (model: string, apiKey: string, endpoint: ProviderEndpoint) => Synthesizer;
 
 const ADAPTERS: Readonly<Record<AIProviderType, () => Promise<AdapterClass>>> = {
   claude: async () => (await import('../../src/lib/providers/claude')).ClaudeProvider,
@@ -50,8 +50,8 @@ export class AdapterLoadError extends Error {
 }
 
 /** Loads the frozen adapter once, when first needed, and delegates to it. */
-class DeferredAdapter implements AIProvider {
-  private loaded: Promise<AIProvider> | null = null;
+class DeferredAdapter implements Synthesizer {
+  private loaded: Promise<Synthesizer> | null = null;
 
   constructor(
     private readonly provider: AIProviderType,
@@ -61,7 +61,7 @@ class DeferredAdapter implements AIProvider {
   ) {}
 
   /** Load and construct the adapter; rejects with AdapterLoadError. */
-  load(): Promise<AIProvider> {
+  load(): Promise<Synthesizer> {
     this.loaded ??= (async () => {
       try {
         const Adapter = await ADAPTERS[this.provider]();
@@ -73,32 +73,8 @@ class DeferredAdapter implements AIProvider {
     return this.loaded;
   }
 
-  private adapter(): Promise<AIProvider> {
-    return this.load();
-  }
-
-  async generateInterviewResponse(...args: Parameters<AIProvider['generateInterviewResponse']>) {
-    return (await this.adapter()).generateInterviewResponse(...args);
-  }
-
-  async getInterviewGreeting(...args: Parameters<AIProvider['getInterviewGreeting']>) {
-    return (await this.adapter()).getInterviewGreeting(...args);
-  }
-
-  async synthesizeInterview(...args: Parameters<AIProvider['synthesizeInterview']>) {
-    return (await this.adapter()).synthesizeInterview(...args);
-  }
-
-  async synthesizeAggregate(...args: Parameters<AIProvider['synthesizeAggregate']>) {
-    return (await this.adapter()).synthesizeAggregate(...args);
-  }
-
-  async exploreStudy(...args: Parameters<AIProvider['exploreStudy']>) {
-    return (await this.adapter()).exploreStudy(...args);
-  }
-
-  async generateFollowupStudy(...args: Parameters<AIProvider['generateFollowupStudy']>) {
-    return (await this.adapter()).generateFollowupStudy(...args);
+  async synthesizeInterview(...args: Parameters<Synthesizer['synthesizeInterview']>) {
+    return (await this.load()).synthesizeInterview(...args);
   }
 }
 
@@ -119,7 +95,7 @@ export function createQueuedSynthesisProvider(
   model: string,
   key: string,
   endpoint: ProviderEndpoint,
-): AIProvider {
+): Synthesizer {
   if (!Object.hasOwn(ADAPTERS, provider)) throw new Error(`Unsupported provider: ${provider}`);
   if (!key) throw new Error(`A ${provider} key is required`);
   if (!isKnownProviderModel(provider, model)) throw new Error(`Unsupported ${provider} model: ${model}`);
@@ -136,7 +112,7 @@ export async function loadQueuedSynthesisProvider(
   model: string,
   key: string,
   endpoint: ProviderEndpoint,
-): Promise<AIProvider> {
+): Promise<Synthesizer> {
   const deferred = createQueuedSynthesisProvider(provider, model, key, endpoint) as DeferredAdapter;
   await deferred.load();
   return deferred;
@@ -178,7 +154,7 @@ export function classifyProviderException(error: unknown): ClassifiedOutcome {
  * is invalid output, never attached.
  */
 export async function executeQueuedSynthesis(
-  provider: AIProvider,
+  provider: Synthesizer,
   inputs: ClaimedAnalysisInputs,
   deadlineMs: number,
   transport: EffectiveTransport = 'direct',
@@ -201,13 +177,7 @@ export async function executeQueuedSynthesis(
   } catch (error) {
     return classifyProviderException(error);
   }
-  const provenance = validateProvenance({
-    aiProvider: result.execution.provider,
-    aiModel: result.execution.model,
-    requestedAiModel: result.execution.requestedModel,
-    routedProvider: result.execution.routedProvider,
-    aiTransport: result.execution.aiTransport,
-  });
+  const provenance = executionProvenance(result.execution);
   if (
     !provenance
     || provenance.aiProvider !== frozen.requestedProvider
@@ -222,7 +192,7 @@ export async function executeQueuedSynthesis(
   } catch {
     return { outcome: { kind: 'failed', failureKind: 'invalid-output' }, reason: 'invalid' };
   }
-  if (serializedByteLength(synthesis) > MAX_ATTACHED_SYNTHESIS_BYTES) {
+  if (serializedBytes(synthesis) > MAX_ATTACHED_SYNTHESIS_BYTES) {
     return { outcome: { kind: 'failed', failureKind: 'too-large' }, reason: 'too-large' };
   }
   return { outcome: { kind: 'complete', synthesis, provenance } };

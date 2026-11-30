@@ -1,4 +1,4 @@
-// Portable closed validators shared by HTTP, Redis and Worker storage. No
+// Portable closed validators shared by the routes and the Durable Object. No
 // provider/runtime imports: a malformed artifact never authorizes a write.
 import type { ProviderExecution } from '@/lib/ai';
 import type { EvidenceRef } from '@/types';
@@ -16,13 +16,14 @@ import {
   type FailExplorationInput,
   type RecordedProfileFilter,
 } from './types';
+import { serializedBytes } from '../byteSize';
+import { HEX64 } from '../wire/types';
 
 export const MAX_EXPLORATION_RESULT_BYTES = 128 * 1024;
 export const MAX_EXPLORATION_ARTIFACT_BYTES = 192 * 1024;
 export const MAX_DATASET_RETAINED_INTERVIEWS = 1_000;
 export const MAX_DATASET_FILTERS = 20;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,120}$/;
-const DIGEST = /^[a-f0-9]{64}$/;
 const FAILURE_KIND = /^[a-z][a-z0-9-]{0,99}$/;
 type RecordValue = Record<string, unknown>;
 
@@ -47,22 +48,13 @@ export function isExplorationId(value: unknown): value is string {
 }
 
 export function isExplorationDigest(value: unknown): value is string {
-  return typeof value === 'string' && DIGEST.test(value);
+  return typeof value === 'string' && HEX64.test(value);
 }
 
 export function isExplorationQuestion(value: unknown): value is string {
   return text(value, MAX_EXPLORATION_QUESTION_CHARS);
 }
 
-/** UTF-8 bytes, not UTF-16 string length; cyclic/unsupported input fails closed. */
-export function serializedBytes(value: unknown): number {
-  try {
-    const serialized = JSON.stringify(value);
-    return typeof serialized === 'string' ? new TextEncoder().encode(serialized).byteLength : Infinity;
-  } catch {
-    return Infinity;
-  }
-}
 
 function unique(values: readonly unknown[]): boolean {
   return new Set(values).size === values.length;

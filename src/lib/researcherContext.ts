@@ -9,6 +9,7 @@ import { verifySessionToken, verifyParticipantToken, SESSION_COOKIE_NAME } from 
 import { StoredStudy } from '@/types';
 import type { AIProviderKeys } from './providers';
 import { resolveProviderRoute, type ProviderRoute } from './providers/endpoint';
+import { PROVIDER_KEY_NAMES } from './providerRegistry';
 import { validateStudyConfig } from './studyConfigValidation';
 import { logRequestFailure } from './requestLog';
 
@@ -55,10 +56,10 @@ function workspaceContext(): ResearcherContext {
   const route = resolveProviderRoute(env);
   return {
     store: resolveWorkspaceStore(),
-    geminiApiKey: secret('GEMINI_API_KEY'),
-    anthropicApiKey: secret('ANTHROPIC_API_KEY'),
-    openaiApiKey: secret('OPENAI_API_KEY'),
-    openrouterApiKey: secret('OPENROUTER_API_KEY'),
+    geminiApiKey: secret(PROVIDER_KEY_NAMES.gemini),
+    anthropicApiKey: secret(PROVIDER_KEY_NAMES.claude),
+    openaiApiKey: secret(PROVIDER_KEY_NAMES.openai),
+    openrouterApiKey: secret(PROVIDER_KEY_NAMES.openrouter),
     providerRoute: route.ok ? route.route : null,
   };
 }
@@ -266,7 +267,7 @@ export async function resolveParticipantOrPreviewContext(
         statusCode: 403,
       };
     }
-    if ((study.revision ?? 1) !== auth.studyRevision) {
+    if (study.revision !== auth.studyRevision) {
       return { valid: false, context: null, error: 'This study link was replaced after the study changed.', statusCode: 409 };
     }
     return {

@@ -32,7 +32,8 @@ import {
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { datasetDigest, immutableSourceContentHash } from '@/lib/exploration/dataset';
-import { isDatasetManifest, serializedBytes } from '@/lib/exploration/validation';
+import { isDatasetManifest } from '@/lib/exploration/validation';
+import { serializedBytes } from '@/lib/byteSize';
 import { commitmentCovers } from '@/lib/providerCommitment';
 import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
 

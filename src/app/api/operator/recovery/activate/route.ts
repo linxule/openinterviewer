@@ -4,7 +4,7 @@
 // only in `recovery`: every restored unfinished generation becomes
 // recovery-required, then the deployment's configured epoch is activated.
 // The epoch value itself always comes from the Worker's secret binding, never
-// from this request. Cloudflare target only; operator authority required;
+// from this request. Operator authority required;
 // exempt from the deployment-readiness gate (see ../../_lib/http.ts).
 //
 //   200 activated { reconciledJobs } | already-active

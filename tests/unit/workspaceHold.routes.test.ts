@@ -14,14 +14,21 @@
 
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import { makeLinkRecord, makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  analysisQueue,
+  clearInvocation,
+  CLOUDFLARE_ENV,
+  cookieJar,
+  installInvocation,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  type RpcHandlers,
+  type WorkspaceRpc,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 const afterMock = vi.hoisted(() => vi.fn());
 vi.mock('next/server', async (importOriginal) => ({
@@ -55,26 +62,8 @@ import {
   PARTICIPANT_SESSION_HEADER_NAME,
   SESSION_COOKIE_NAME,
 } from '@/lib/auth';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { WorkspaceHoldReason } from '@/lib/storage/types';
 import type { StoredStudy } from '@/types';
-
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'gemini',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
 
 const STUDY_ID = '11111111-1111-4111-8111-111111111111';
 const INTERVIEW_ID = 'interview-held-1';
@@ -110,41 +99,14 @@ const LOGGED: Record<WorkspaceHoldReason, string> = {
   'recovery-epoch-mismatch': 'epoch-mismatch',
 };
 
-type Handler = (input: never) => unknown;
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let rpcCalls: Array<{ method: string; input: unknown }> = [];
-let handlers: Record<string, Handler> = {};
-
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers } = workspace;
 
 function installRuntime(): void {
-  const invocation: WorkerInvocation = {
-    env: {
-      ...CLOUDFLARE_ENV,
-      WORKSPACE_STORE: workspaceNamespace,
-      ANALYSIS_QUEUE: { send: async () => undefined, sendBatch: async () => undefined },
-    },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installInvocation(
+    { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue },
+    { kind: 'address', address: '203.0.113.7' },
+  );
 }
 
 function canonicalStudy(): StoredStudy {
@@ -159,17 +121,9 @@ function canonicalStudy(): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: REVISION });
 }
 
-const linkRecord = {
-  id: LINK_ID,
-  version: 1,
-  studyId: STUDY_ID,
-  studyRevision: REVISION,
-  createdAt: 1_760_000_000_000,
-  expiresAt: null,
-  revokedAt: null,
-};
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
 
-function defaultHandlers(): Record<string, Handler> {
+function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study: canonicalStudy() }),
@@ -276,7 +230,7 @@ function readinessHold(reason: WorkspaceHoldReason): void {
     : { status: 'held', reason });
 }
 
-function writeHold(method: string, extra: Record<string, unknown> = {}) {
+function writeHold(method: WorkspaceRpc, extra: Record<string, unknown> = {}) {
   return (reason: WorkspaceHoldReason) => {
     handlers[method] = () => ({ status: 'held', reason, ...extra });
   };
@@ -625,7 +579,7 @@ const CASES: HeldCase[] = [
       await researcherRequest(`/api/interviews/${INTERVIEW_ID}/analyze?studyId=${STUDY_ID}`, {
         method: 'POST',
         body: { expectedGeneration: 1 },
-        headers: { 'X-OpenInterviewer-Analysis-Version': '2', 'Idempotency-Key': IDEMPOTENCY_KEY },
+        headers: { 'Idempotency-Key': IDEMPOTENCY_KEY },
       }),
       { params: Promise.resolve({ id: INTERVIEW_ID }) },
     ),
@@ -639,16 +593,15 @@ const CASES: HeldCase[] = [
 const TABLE = CASES.flatMap(entry => (entry.reasons ?? HOLD_REASONS).map(reason => [entry.name, reason, entry] as const));
 
 beforeEach(() => {
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) vi.stubEnv(name, value);
-  rpcCalls = [];
-  handlers = defaultHandlers();
+  stubEnv(CLOUDFLARE_ENV);
+  workspace.reset(defaultHandlers());
   cookieJar.clear();
   installRuntime();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   providerFactory.mockReset();

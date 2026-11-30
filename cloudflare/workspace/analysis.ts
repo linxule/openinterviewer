@@ -24,7 +24,7 @@ import { validateSynthesisResult } from '../../src/lib/providerValidation';
 import { validateProvenance } from '../../src/lib/synthesisProvenance';
 import { covers } from '../../src/lib/providers/endpoint';
 import { commitmentCovers } from '../../src/lib/providerCommitment';
-import { serializedByteLength } from '../analysis/policy';
+import { serializedBytes } from '../../src/lib/byteSize';
 import { logJobEvent, type JobOperation } from '../analysis/telemetry';
 import type * as Rpc from './rpcTypes';
 import {
@@ -850,7 +850,7 @@ function prepareComplete(
   if (!covers(disclosedTransport ?? 'direct', provenance.aiTransport ?? 'direct')) {
     return { valid: false, failureKind: 'invalid-output' };
   }
-  if (serializedByteLength(synthesis) > MAX_ATTACHED_SYNTHESIS_BYTES) return { valid: false, failureKind: 'too-large' };
+  if (serializedBytes(synthesis) > MAX_ATTACHED_SYNTHESIS_BYTES) return { valid: false, failureKind: 'too-large' };
   return { valid: true, synthesisJson: JSON.stringify(synthesis), provenanceJson: JSON.stringify(provenance) };
 }
 

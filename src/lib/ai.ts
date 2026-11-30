@@ -79,6 +79,9 @@ export interface AIProvider {
   ): Promise<ProviderResult<FollowupStudy>>;
 }
 
+/** The one capability the Queue consumer uses. */
+export type Synthesizer = Pick<AIProvider, 'synthesizeInterview'>;
+
 export interface ProviderExecution {
   provider: AIProviderType;
   requestedModel: string;

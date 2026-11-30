@@ -7,6 +7,7 @@ import {
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
 } from '@/types';
+import { directEndpoint } from './directEndpoint';
 import { makeStudyConfig } from '../fixtures/models';
 
 const geminiCreateMock = vi.hoisted(() => vi.fn());
@@ -76,7 +77,7 @@ describe('GeminiProvider Interactions API', () => {
       output_text: JSON.stringify(interview),
       model: DEFAULT_GEMINI_MODEL,
     });
-    const provider = new GeminiProvider(undefined, 'gemini-test');
+    const provider = new GeminiProvider(DEFAULT_GEMINI_MODEL, 'gemini-test', directEndpoint('gemini'));
     const config = makeStudyConfig({
       aiProvider: 'gemini',
       aiModel: DEFAULT_GEMINI_MODEL,
@@ -112,7 +113,7 @@ describe('GeminiProvider Interactions API', () => {
       output_text: JSON.stringify(synthesis),
       model: 'gemini-4-argon-2026-07-15',
     });
-    const provider = new GeminiProvider(undefined, 'gemini-test');
+    const provider = new GeminiProvider(DEFAULT_GEMINI_MODEL, 'gemini-test', directEndpoint('gemini'));
     const studyModel = 'gemini-3.8-flash-researcher-choice';
 
     const result = await provider.synthesizeInterview(
@@ -154,7 +155,7 @@ describe('GeminiProvider Interactions API', () => {
   });
 
   it('fails closed instead of falling back to a default when the study has no explicit model', async () => {
-    const provider = new GeminiProvider(undefined, 'gemini-test');
+    const provider = new GeminiProvider(DEFAULT_GEMINI_MODEL, 'gemini-test', directEndpoint('gemini'));
     const config = makeStudyConfig({ aiProvider: 'gemini', aiModel: DEFAULT_GEMINI_MODEL });
     delete config.aiModel;
 
@@ -202,7 +203,7 @@ describe('ClaudeProvider native structured output', () => {
       ],
       model,
     });
-    const provider = new ClaudeProvider(model, 'claude-test');
+    const provider = new ClaudeProvider(model, 'claude-test', directEndpoint('claude'));
     const result = await provider.generateInterviewResponse(
       [{ id: 'm1', role: 'user', content: 'Hello', timestamp: 1 }],
       makeStudyConfig({ aiProvider: 'claude', aiModel: model, enableReasoning: false }),
@@ -230,7 +231,7 @@ describe('ClaudeProvider native structured output', () => {
       model: 'claude-sonnet-5-5',
       stop_reason: 'refusal',
     });
-    const provider = new ClaudeProvider('claude-sonnet-5-5', 'claude-test');
+    const provider = new ClaudeProvider('claude-sonnet-5-5', 'claude-test', directEndpoint('claude'));
 
     await expect(provider.synthesizeInterview(
       [], makeStudyConfig({ aiProvider: 'claude', aiModel: 'claude-sonnet-5-5' }), behavior, null,
@@ -245,7 +246,7 @@ describe('ClaudeProvider native structured output', () => {
       content: [{ type: 'text', text: JSON.stringify(interview) }],
       model: DEFAULT_CLAUDE_MODEL,
     });
-    const provider = new ClaudeProvider(undefined, 'claude-test');
+    const provider = new ClaudeProvider(DEFAULT_CLAUDE_MODEL, 'claude-test', directEndpoint('claude'));
     const config = makeStudyConfig({
       aiProvider: 'claude',
       aiModel: DEFAULT_CLAUDE_MODEL,
@@ -274,7 +275,7 @@ describe('ClaudeProvider native structured output', () => {
       content: [{ type: 'text', text: JSON.stringify(synthesis) }],
       model: 'claude-opus-5-20260801',
     });
-    const provider = new ClaudeProvider(undefined, 'claude-test');
+    const provider = new ClaudeProvider(DEFAULT_CLAUDE_MODEL, 'claude-test', directEndpoint('claude'));
     const studyModel = 'claude-opus-5-researcher-choice';
 
     const result = await provider.synthesizeInterview(
@@ -293,7 +294,7 @@ describe('ClaudeProvider native structured output', () => {
   });
 
   it('fails closed instead of falling back to a default when the study has no explicit model', async () => {
-    const provider = new ClaudeProvider(undefined, 'claude-test');
+    const provider = new ClaudeProvider(DEFAULT_CLAUDE_MODEL, 'claude-test', directEndpoint('claude'));
     const config = makeStudyConfig({ aiProvider: 'claude', aiModel: DEFAULT_CLAUDE_MODEL });
     delete config.aiModel;
 

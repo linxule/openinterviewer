@@ -7,7 +7,8 @@ import { MAX_EXPLORATION_CORPUS_BYTES, MAX_EXPLORATION_QUESTION_CHARS, MAX_EXPLO
 import { askStudyQuestion, listStudyExplorationsPage, readStudyExploration, saveStudyExploration, type ExplorationSubmission, ExplorationApiError } from '@/services/explorationApi';
 import { getInterview } from '@/services/storageService';
 import { immutableSourceContentHash } from '@/lib/exploration/dataset';
-import { isExplorationAnswer, serializedBytes } from '@/lib/exploration/validation';
+import { isExplorationAnswer } from '@/lib/exploration/validation';
+import { serializedBytes } from '@/lib/byteSize';
 import { resolveEvidenceRef } from '@/lib/evidence';
 import { shortInterviewId } from '@/lib/interviewId';
 import { Button, Citation, Coordinate, Field, Label, Notice, Rule, Verbatim } from '@/components/ui';

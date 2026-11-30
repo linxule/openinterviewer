@@ -11,8 +11,9 @@
 // provider's native gateway path, with a fixed header set).
 
 import type { AIProviderType } from '@/types';
+import type { AITransport } from '../aiTransport';
 
-export type EffectiveTransport = 'direct' | 'cloudflare-gateway';
+export type EffectiveTransport = AITransport;
 
 export type ProviderRoute =
   | { readonly transport: 'direct' }
@@ -82,8 +83,8 @@ export const CF_AIG_HEADER_NAMES = Object.keys(cfAigRequestHeaders('x')) as read
  * Environment names the installed SDKs read when constructed or called:
  * base URLs, auth tokens, custom headers, request logging, Vertex or
  * enterprise selection, API version and project, and attribution headers.
- * Refused on Cloudflare whatever their value (readiness, check-setup and
- * route resolution). Sources: @anthropic-ai/sdk client.mjs, openai
+ * Refused whatever their value (readiness, check-setup and route
+ * resolution). Sources: @anthropic-ai/sdk client.mjs, openai
  * client.mjs, @google/genai dist/node/index.mjs, @openrouter/sdk lib/env.js.
  */
 export const SDK_ENV_OVERRIDE_NAMES = [
@@ -226,10 +227,6 @@ export function providerEndpoint(provider: AIProviderType, route: ProviderRoute)
     };
   }
   return { transport: 'direct', baseURL: DIRECT_BASE_URL[provider], headers: {} };
-}
-
-export function isEffectiveTransport(value: unknown): value is EffectiveTransport {
-  return value === 'direct' || value === 'cloudflare-gateway';
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { AggregateSynthesisResult, AIProviderType } from '@/types';
+import type { ProviderExecution } from './ai';
 import { isKnownProviderModel } from './providerRegistry';
 
 /**
@@ -43,6 +44,17 @@ const HISTORICAL_NATIVE_MODELS: Record<NativeProvider, readonly string[]> = {
 
 export function validateProvenance(value: ProvenanceFields): SynthesisProvenance | null {
   return readProvenance(value, 'current');
+}
+
+/** The provenance a provider execution reports, or null when it is not valid. */
+export function executionProvenance(execution: ProviderExecution): SynthesisProvenance | null {
+  return validateProvenance({
+    aiProvider: execution.provider,
+    aiModel: execution.model,
+    requestedAiModel: execution.requestedModel,
+    routedProvider: execution.routedProvider,
+    aiTransport: execution.aiTransport,
+  });
 }
 
 function readProvenance(

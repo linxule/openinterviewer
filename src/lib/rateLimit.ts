@@ -139,7 +139,7 @@ export function participantAdmissionRefusal(operation?: ParticipantOperation): N
   return isSubrequestAdmission() ? subrequestRefusalResponse(operation) : null;
 }
 
-function saveLimitSubject(
+function limitSubject(
   limit: Limit,
   studyId: string,
   identity: string,
@@ -148,7 +148,6 @@ function saveLimitSubject(
   if (limit.scope === 'client') return `${studyId}:${identity}`;
   if (limit.scope === 'session') return authority.sessionId ?? null;
   if (limit.scope === 'link') return authority.linkId ?? null;
-  if (limit.scope === 'researcher') return studyId;
   return studyId;
 }
 
@@ -168,7 +167,7 @@ export function getSavePersistRatePlan(
   const rows: PersistRatePlanRow[] = [];
 
   for (const limit of LIMITS.save) {
-    const scopeSubject = saveLimitSubject(limit, studyId, identity, authority);
+    const scopeSubject = limitSubject(limit, studyId, identity, authority);
     if (!scopeSubject) return null;
     const planId = createHmac('sha256', subject.salt)
       .update(`save:${limit.scope}:${limit.windowSeconds}:${scopeSubject}`)
@@ -275,15 +274,7 @@ export function getParticipantRateLimitCounters(
   const counters: ParticipantRateLimitCounter[] = [];
 
   for (const limit of LIMITS[operation]) {
-    const subject = limit.scope === 'client'
-      ? `${studyId}:${identity}`
-      : limit.scope === 'session'
-        ? authority.sessionId
-        : limit.scope === 'link'
-          ? authority.linkId
-          : limit.scope === 'researcher'
-            ? studyId
-            : studyId;
+    const subject = limitSubject(limit, studyId, identity, authority);
     if (!subject) return null;
     counters.push({
       key: `rate-limit:${operation}:${limit.scope}:${limit.windowSeconds}:${subject}`,

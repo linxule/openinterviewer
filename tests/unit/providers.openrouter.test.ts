@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenRouterProvider, openRouterReasoningEffort } from '@/lib/providers/openrouter';
 import { DEFAULT_OPENROUTER_MODEL } from '@/types';
+import { directEndpoint } from './directEndpoint';
 import { makeStudyConfig } from '../fixtures/models';
 
 const sendMock = vi.hoisted(() => vi.fn());
@@ -71,26 +72,24 @@ describe('openRouterReasoningEffort', () => {
 describe('OpenRouterProvider', () => {
   it('uses the official OpenRouter SDK and refuses an empty key instead of falling back to env', () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'or-env');
-    expect(() => new OpenRouterProvider(undefined, '')).toThrow('OPENROUTER_API_KEY is required');
+    expect(() => new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, '', directEndpoint('openrouter'))).toThrow('OPENROUTER_API_KEY is required');
 
-    new OpenRouterProvider(undefined, 'or-test');
+    new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
     expect(clientCtorMock).toHaveBeenCalledWith({
       apiKey: 'or-test',
       appTitle: 'OpenInterviewer',
+      serverURL: 'https://openrouter.ai/api/v1',
     });
   });
 
   it('allows a bounded custom provider/model slug but rejects automatic routing', () => {
-    vi.stubEnv('OPENROUTER_MODEL', 'qwen/qwen3.6-plus');
-    expect(() => new OpenRouterProvider(undefined, 'or-test')).not.toThrow();
-
-    vi.stubEnv('OPENROUTER_MODEL', 'openrouter/auto');
-    expect(() => new OpenRouterProvider(undefined, 'or-test')).toThrow(/Unsupported OpenRouter model/);
+    expect(() => new OpenRouterProvider('qwen/qwen3.6-plus', 'or-test', directEndpoint('openrouter'))).not.toThrow();
+    expect(() => new OpenRouterProvider('openrouter/auto', 'or-test', directEndpoint('openrouter'))).toThrow(/Unsupported OpenRouter model/);
   });
 
   it('sends strict schema and privacy-constrained routing on the stable chat API', async () => {
     sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson())));
-    const provider = new OpenRouterProvider(undefined, 'or-test');
+    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
     await provider.generateInterviewResponse(
       [{ id: 'm1', role: 'user', content: 'Hi', timestamp: 1 }],
@@ -120,7 +119,7 @@ describe('OpenRouterProvider', () => {
 
   it('applies the same privacy policy to plain-text greetings', async () => {
     sendMock.mockResolvedValue(completion('Welcome!'));
-    const provider = new OpenRouterProvider(undefined, 'or-test');
+    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
     await expect(provider.getInterviewGreeting(studyConfig())).resolves.toBe('Welcome!');
     expect(sendMock.mock.calls[0][0].chatRequest.provider).toEqual({
@@ -141,7 +140,7 @@ describe('OpenRouterProvider', () => {
       keyInsights: ['Insight'], bottomLine: 'Bottom line.',
     }), { model, provider: 'Upstream' }));
 
-    await new OpenRouterProvider(undefined, 'or-test').synthesizeInterview(
+    await new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter')).synthesizeInterview(
       [],
       makeStudyConfig({ aiProvider: 'openrouter', aiModel: model }),
       { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
@@ -162,7 +161,7 @@ describe('OpenRouterProvider', () => {
       keyInsights: ['Insight'],
       bottomLine: 'Bottom line.',
     }), { model: 'openai/gpt-5.6-sol-2026-08-01', provider: 'OpenAI' }));
-    const provider = new OpenRouterProvider(undefined, 'or-test');
+    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
     const studyModel = 'openai/gpt-5.6-researcher-choice';
 
     const result = await provider.synthesizeInterview(
@@ -182,7 +181,7 @@ describe('OpenRouterProvider', () => {
   });
 
   it('fails closed instead of falling back to a default when the study has no explicit model', async () => {
-    const provider = new OpenRouterProvider(undefined, 'or-test');
+    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
     const config = studyConfig();
     delete config.aiModel;
 
@@ -204,7 +203,7 @@ describe('OpenRouterProvider', () => {
       keyInsights: [],
       bottomLine: 'Bottom line.',
     })));
-    const provider = new OpenRouterProvider(undefined, 'or-test');
+    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
     await expect(provider.synthesizeInterview(
       [],
@@ -219,7 +218,7 @@ describe('OpenRouterProvider', () => {
 
   it('fails once without retrying a rejected strict-schema request', async () => {
     sendMock.mockRejectedValue({ status: 400, name: 'APIError' });
-    const provider = new OpenRouterProvider(undefined, 'or-test');
+    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
     await expect(provider.generateInterviewResponse(
       [],

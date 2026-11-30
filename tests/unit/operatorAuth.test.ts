@@ -13,12 +13,7 @@ vi.mock('node:crypto', async (importOriginal) => {
   return { ...actual, timingSafeEqual: vi.fn(actual.timingSafeEqual) };
 });
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 import { timingSafeEqual } from 'node:crypto';
 import { createParticipantSessionToken, createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
@@ -28,7 +23,12 @@ import {
   operatorTokensMatch,
   type OperatorRequestLabel,
 } from '@/lib/operatorAuth';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
+import {
+  clearInvocation,
+  cookieJar,
+  installInvocation as installWorkerInvocation,
+  stubEnv,
+} from '../fixtures/workerRuntime';
 
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
 const PROCESS_ENV: Record<string, string> = {
@@ -36,20 +36,12 @@ const PROCESS_ENV: Record<string, string> = {
   SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
   PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
 };
-const MANAGED_ENV = [...Object.keys(PROCESS_ENV), 'OPERATOR_TOKEN', 'NODE_ENV'];
 const LABEL: OperatorRequestLabel = { route: '/api/operator/status', method: 'GET', operation: 'status' };
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
 let logLines: string[] = [];
 
 function installInvocation(env: Record<string, unknown>): void {
-  const invocation: WorkerInvocation = {
-    env: { ...PROCESS_ENV, ...env },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installWorkerInvocation({ ...PROCESS_ENV, ...env }, { kind: 'address', address: '203.0.113.7' });
 }
 
 function request(authorization?: string): Request {
@@ -74,10 +66,7 @@ function operatorEvents(): Array<Record<string, unknown>> {
 }
 
 beforeEach(() => {
-  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
-  for (const [name, value] of Object.entries(PROCESS_ENV)) process.env[name] = value;
-  delete process.env.OPERATOR_TOKEN;
-  Reflect.deleteProperty(process.env, 'NODE_ENV');
+  stubEnv({ ...PROCESS_ENV, OPERATOR_TOKEN: undefined, NODE_ENV: undefined });
   installInvocation({ OPERATOR_TOKEN: TOKEN });
   cookieJar.clear();
   logLines = [];
@@ -88,11 +77,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  for (const name of MANAGED_ENV) {
-    if (savedEnv[name] === undefined) delete process.env[name];
-    else process.env[name] = savedEnv[name];
-  }
+  clearInvocation();
+  vi.unstubAllEnvs();
   // No refusal or acceptance ever logs the token, a cookie or a password.
   const joined = logLines.join('\n');
   expect(joined).not.toContain(TOKEN);

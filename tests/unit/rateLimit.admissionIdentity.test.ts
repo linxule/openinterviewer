@@ -12,16 +12,11 @@ import {
   savePersistRatePlanOrResponse,
 } from '@/lib/rateLimit';
 import type { AdmissionInput, AdmissionOutcome } from '@/lib/storage/types';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  type AdmissionIdentity,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import type { AdmissionIdentity } from '@/lib/runtime/workerInvocation';
+import { clearInvocation, installInvocation } from '../fixtures/workerRuntime';
 
 const SALT = 'synthetic-rate-limit-salt-0123456789abcdef';
 const AUTHORITY = { sessionId: 'session-a', linkId: 'link-a' };
-
-type AccessorGlobal = { [WORKER_INVOCATION_ACCESSOR]?: () => WorkerInvocation | null };
 
 function bucket(salt: string, address: string): string {
   return createHmac('sha256', salt).update(address).digest('hex').slice(0, 24);
@@ -35,9 +30,7 @@ function clientKey(operation: 'greeting' | 'interview' = 'interview'): string {
 }
 
 function enterWorker(identity: AdmissionIdentity | null, env: Record<string, unknown> = { RATE_LIMIT_SALT: SALT }) {
-  const invocation: WorkerInvocation = { env, identity, source: 'fetch' };
-  (globalThis as AccessorGlobal)[WORKER_INVOCATION_ACCESSOR] = () => invocation;
-  return invocation;
+  installInvocation(env, identity);
 }
 
 type ConsoleSpy = MockInstance<(...args: unknown[]) => void>;
@@ -66,7 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete (globalThis as AccessorGlobal)[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
 });
 

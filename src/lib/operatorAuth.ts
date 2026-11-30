@@ -19,13 +19,13 @@ import { SESSION_COOKIE_NAME, verifySessionToken } from './auth';
 import { logRequestEvent, type RequestLogReason } from './requestLog';
 import { hasRecentResearcherSession } from './researcherContext';
 import { currentWorkerInvocation } from './runtime/workerInvocation';
+import { SECRET_PLACEHOLDERS } from './deploymentConfig';
+import { noStoreJson } from '@/lib/noStoreJson';
 
 export const OPERATOR_SESSION_MAX_AGE_SECONDS = 15 * 60;
 export const MIN_OPERATOR_TOKEN_LENGTH = 32;
 /** Longest Authorization header value considered; anything longer is refused unread. */
 const MAX_AUTHORIZATION_LENGTH = 1024;
-// Same template-value pattern as deploymentConfig and scripts/check-setup.mjs.
-const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
 
 export type OperatorOperation =
   | 'status'
@@ -56,11 +56,6 @@ export function logOperatorAction(
   });
 }
 
-/** JSON with `Cache-Control: no-store`, the only response shape operator routes use. */
-export function operatorJson(body: Record<string, unknown>, status: number, headers: Record<string, string> = {}): NextResponse {
-  return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
-}
-
 /** A refusal: logged, then returned. */
 export function operatorRefusal(
   label: OperatorRequestLabel,
@@ -70,7 +65,7 @@ export function operatorRefusal(
   headers?: Record<string, string>,
 ): NextResponse {
   logOperatorAction(label, status, reason);
-  return operatorJson(body, status, headers);
+  return noStoreJson(body, status, headers);
 }
 
 function digest(value: string): Buffer {

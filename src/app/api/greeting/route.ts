@@ -94,7 +94,7 @@ export async function POST(request: Request) {
       const consent = await context.store.verifyConsent({
         participantSessionId,
         studyId: canonical.study.id,
-        studyRevision: canonical.study.revision ?? 1,
+        studyRevision: canonical.study.revision,
         consentText: consentTextFor(canonical.study.config, chosen.language),
         now: Date.now(),
       });

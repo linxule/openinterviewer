@@ -1,8 +1,9 @@
-import { withProjects, invalidProjectRequest, projectOutcomeResponse, projectJson } from '@/lib/projects/http';
+import { withProjects, invalidProjectRequest, projectOutcomeResponse } from '@/lib/projects/http';
 import { isProjectId } from '@/lib/projects/validation';
 import { prepareStudyTranscriptsSource, exportChangedResponse, exportUnavailableResponse } from '@/lib/export/studyTranscriptsSource';
 import { createProjectTranscriptsStream } from '@/lib/export/projectTranscriptsMarkdown';
 import { transcriptsContentDisposition, TRANSCRIPTS_MARKDOWN_CONTENT_TYPE } from '@/lib/export/transcriptsMarkdown';
+import { noStoreJson } from '@/lib/noStoreJson';
 
 export const dynamic = 'force-dynamic';
 const ROUTE = '/api/projects/[id]/export';
@@ -25,9 +26,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       if (counted.status === 'too-large') total = 501;
       else if (counted.status === 'ok') total += counted.count;
       else if (counted.status !== 'empty') return exportUnavailableResponse();
-      if (total > 500) return projectJson({ error: 'This project exceeds 500 interviews. Export individual studies instead.', code: 'PROJECT_EXPORT_TOO_LARGE' }, 413);
+      if (total > 500) return noStoreJson({ error: 'This project exceeds 500 interviews. Export individual studies instead.', code: 'PROJECT_EXPORT_TOO_LARGE' }, 413);
     }
-    if (total === 0) return projectJson({ error: 'This project has no saved interviews to export.', code: 'NO_TRANSCRIPTS' }, 404);
+    if (total === 0) return noStoreJson({ error: 'This project has no saved interviews to export.', code: 'NO_TRANSCRIPTS' }, 404);
     members.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     const verify = async (): Promise<Response | null> => {
       const current = await projects.read({ projectId: id });

@@ -22,9 +22,9 @@ import {
   parseKeysetCursor,
   readStudyRow,
   STUDY_ID,
-  utf8Bytes,
   type KeysetCursor,
 } from './studies';
+import { utf8Bytes } from '../../src/lib/byteSize';
 
 /** Serialized ceiling for one stored aggregate. */
 export const MAX_STORED_AGGREGATE_BYTES = 256_000;

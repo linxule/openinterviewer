@@ -11,6 +11,7 @@ import NoSessionNotice from '@/components/NoSessionNotice';
 import { previewSetupDestination } from '@/lib/previewSetupDestination';
 import { consentTextFor, hasLanguageSetting, LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { useParticipantLanguage } from '@/lib/i18n/useParticipantLanguage';
+import { isAITransport } from '@/lib/aiTransport';
 
 const Consent: React.FC = () => {
   const router = useRouter();
@@ -41,9 +42,7 @@ const Consent: React.FC = () => {
   }, []);
 
   // Only a known transport is disclosed; anything else fails closed.
-  const disclosedTransport = aiTransport === 'direct' || aiTransport === 'cloudflare-gateway'
-    ? aiTransport
-    : null;
+  const disclosedTransport = isAITransport(aiTransport) ? aiTransport : null;
 
   const handleConsent = async () => {
     if (!studyConfig || !disclosedTransport || isSubmitting || isOpening || isReturning) return;

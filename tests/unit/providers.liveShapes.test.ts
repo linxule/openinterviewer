@@ -17,6 +17,7 @@ import {
   synthesisResponseSchema,
 } from '@/lib/providerSchemas';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OPENROUTER_MODEL } from '@/types';
+import { directEndpoint } from './directEndpoint';
 import { makeStudyConfig } from '../fixtures/models';
 
 const providerRequest = vi.hoisted(() => vi.fn());
@@ -111,7 +112,7 @@ describe('claudeOutputSchema', () => {
       model: DEFAULT_CLAUDE_MODEL,
       content: [{ type: 'text', text: JSON.stringify({ message: 'Tell me more.', questionAddressed: null, phaseTransition: null, profileUpdates: [], shouldConclude: false }) }],
     });
-    const provider = new ClaudeProvider(DEFAULT_CLAUDE_MODEL, 'synthetic-test-key');
+    const provider = new ClaudeProvider(DEFAULT_CLAUDE_MODEL, 'synthetic-test-key', directEndpoint('claude'));
     await provider.generateInterviewResponse(
       [{ id: 'a1', role: 'ai', content: 'Hello.', timestamp: 1 }, { id: 'u1', role: 'user', content: 'Hi.', timestamp: 2 }],
       makeStudyConfig({ aiProvider: 'claude', aiModel: DEFAULT_CLAUDE_MODEL }),
@@ -163,7 +164,7 @@ describe('upstreamProvider (OpenRouter provenance)', () => {
       }) } }],
       openrouterMetadata: live,
     });
-    const result = await new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key').synthesizeInterview(
+    const result = await new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key', directEndpoint('openrouter')).synthesizeInterview(
       [],
       makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL }),
       { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
@@ -182,7 +183,7 @@ describe('upstreamProvider (OpenRouter provenance)', () => {
       }) } }],
       openrouterMetadata: { attempt: 1, endpoints: { available: [] } },
     });
-    const result = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key').synthesizeInterview(
+    const result = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key', directEndpoint('openrouter')).synthesizeInterview(
       [],
       makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL }),
       { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },

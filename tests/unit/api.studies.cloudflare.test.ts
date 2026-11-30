@@ -7,6 +7,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  clearInvocation,
+  cloudflareEnv,
+  installInvocation,
+  OPENAI_PROVIDER,
+  stubEnv,
+} from '../fixtures/workerRuntime';
 import { toStudyListItem, type StoredAggregateSynthesis, type StoredInterview, type StoredStudy } from '@/types';
 
 const contextMock = vi.hoisted(() => ({
@@ -51,29 +58,12 @@ import {
 } from '@/lib/aggregateInputs';
 import { DEMO_INTERVIEWS, DEMO_STUDIES } from '@/lib/demoData';
 import { SAMPLE_STUDY_ID } from '@/lib/sampleFixtures';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
 import type { StoreReadiness } from '@/lib/storage/types';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
 import { STUDY_MUTATION_MAX_BYTES } from '@/lib/studyConfigValidation';
 
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID: 'ws_0123456789abcdef0123456789abcdef',
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
+const CLOUDFLARE_ENV = cloudflareEnv(OPENAI_PROVIDER);
 
 const BINDINGS = {
   WORKSPACE_STORE: { idFromName: () => ({}), getByName: () => ({}) },
@@ -91,7 +81,6 @@ const STORE_METHODS = [
 type StoreMethod = (typeof STORE_METHODS)[number];
 type FakeStore = Record<StoreMethod, Mock>;
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
 let store: FakeStore;
 /** A signed researcher session cookie: the researcher AI budget keys its session scope on it. */
 let researcherCookie = '';
@@ -106,19 +95,10 @@ function fakeStore(): FakeStore {
   return fake;
 }
 
-function installInvocation(env: Record<string, unknown>): void {
-  const invocation: WorkerInvocation = {
-    env,
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
-}
-
 function setCloudflareEnv(overrides: Record<string, string> = {}, bindings: Record<string, unknown> = BINDINGS): void {
   const env = { ...CLOUDFLARE_ENV, ...overrides };
-  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
-  installInvocation({ ...env, ...bindings });
+  stubEnv(env);
+  installInvocation({ ...env, ...bindings }, { kind: 'address', address: '203.0.113.7' });
 }
 
 function cloudflareContext(keys: Partial<Record<'geminiApiKey' | 'anthropicApiKey' | 'openaiApiKey' | 'openrouterApiKey', string | null>> & {
@@ -202,7 +182,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
 });
 
 describe('deployment readiness gate on Cloudflare', () => {

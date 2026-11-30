@@ -8,6 +8,7 @@ import { toStudyListItem, type StoredStudy, type StudyConfig, type StudyListItem
 import { logRequestEvent, logRequestFailure } from '../../src/lib/requestLog';
 import { HEX64, MAX_STUDY_REVISION } from '../../src/lib/wire/types';
 import { studyConfigEqual } from '../../src/lib/studyConfigEquality';
+import { utf8Bytes } from '../../src/lib/byteSize';
 import type * as Rpc from './rpcTypes';
 import {
   bumpMutationSeq,
@@ -36,12 +37,6 @@ export const MAX_COLLECTION_BYTES = 12 * 1024 * 1024;
 export const MAX_STUDY_PAGE_ROWS = 1_000;
 /** Page budget allowance per study for its non-config fields and clone framing. */
 export const STUDY_PAGE_OVERHEAD_BYTES = 1_024;
-
-const encoder = new TextEncoder();
-
-export function utf8Bytes(value: string): number {
-  return encoder.encode(value).byteLength;
-}
 
 export function isSafeTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

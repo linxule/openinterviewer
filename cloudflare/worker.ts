@@ -29,7 +29,7 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const workerEnv = env as unknown as Record<string, unknown>;
     const identity = cloudflareAdmissionIdentity(request.headers);
-    const invocation: WorkerInvocation = { env: workerEnv, identity, source: 'fetch' };
+    const invocation: WorkerInvocation = { env: workerEnv, identity };
     return invocations.run(invocation, () =>
       (openNext as OpenNextHandler).fetch(withoutInternalHeaders(request), env, ctx),
     );
@@ -37,7 +37,7 @@ const worker = {
 
   async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext): Promise<void> {
     const workerEnv = env as unknown as Record<string, unknown>;
-    const invocation: WorkerInvocation = { env: workerEnv, identity: null, source: 'queue' };
+    const invocation: WorkerInvocation = { env: workerEnv, identity: null };
     await invocations.run(invocation, () =>
       handleAnalysisBatch(batch, env as unknown as ConsumerEnv, ctx),
     );

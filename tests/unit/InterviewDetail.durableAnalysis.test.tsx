@@ -234,21 +234,6 @@ describe('InterviewDetail — durable analysis states', () => {
     expect(analyzeCalls('POST')).toHaveLength(0);
     expect(screen.getAllByText(stillPending)).toHaveLength(2);
   });
-
-  it('an old client is told to reload before starting analysis', async () => {
-    storageMock.getInterview.mockResolvedValue(record(undefined));
-    postReplies = [json({ code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED', error: 'Private server text' }, 409)];
-    await renderDetail();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-    await flush();
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Reload required');
-    expect(alert).toHaveTextContent('Reload this page to analyze interviews.');
-    expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
-    expect(screen.queryByText('Private server text')).not.toBeInTheDocument();
-    expect(screen.getByText('Analysis pending')).toBeInTheDocument();
-  });
 });
 
 describe('InterviewDetail — durable analysis actions and polling', () => {
@@ -265,7 +250,6 @@ describe('InterviewDetail — durable analysis actions and polling', () => {
     await flush();
     const [post] = analyzeCalls('POST');
     expect(post.url).toBe(`/api/interviews/${INTERVIEW_ID}/analyze?studyId=${STUDY_ID}`);
-    expect(post.headers['X-OpenInterviewer-Analysis-Version']).toBe('2');
     expect(post.headers['Idempotency-Key']).toMatch(UUID);
     expect(post.body).toEqual({ expectedGeneration: 0 });
     expect(screen.getByText('Analysis queued')).toBeInTheDocument();

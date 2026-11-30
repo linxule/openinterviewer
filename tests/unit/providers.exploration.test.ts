@@ -10,6 +10,7 @@ import { explorationResponseSchema } from '@/lib/providerSchemas';
 import { ProviderTimeoutError } from '@/lib/providerErrors';
 import type { AIProvider } from '@/lib/ai';
 import type { AIProviderType } from '@/types';
+import { directEndpoint } from './directEndpoint';
 import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 
 const request = vi.hoisted(() => vi.fn());
@@ -31,10 +32,10 @@ const payload = {
 
 type Case = { provider: AIProviderType; model: string; make: () => AIProvider };
 const cases: Case[] = [
-  { provider: 'claude', model: 'claude-sonnet-5', make: () => new ClaudeProvider('claude-sonnet-5', 'synthetic-test-key') },
-  { provider: 'gemini', model: 'gemini-3.8-flash', make: () => new GeminiProvider('gemini-3.8-flash', 'synthetic-test-key') },
-  { provider: 'openai', model: 'gpt-6.1-sol', make: () => new OpenAIProvider('gpt-6.1-sol', 'synthetic-test-key') },
-  { provider: 'openrouter', model: 'openai/gpt-6.1-sol', make: () => new OpenRouterProvider('openai/gpt-6.1-sol', 'synthetic-test-key') },
+  { provider: 'claude', model: 'claude-sonnet-5', make: () => new ClaudeProvider('claude-sonnet-5', 'synthetic-test-key', directEndpoint('claude')) },
+  { provider: 'gemini', model: 'gemini-3.8-flash', make: () => new GeminiProvider('gemini-3.8-flash', 'synthetic-test-key', directEndpoint('gemini')) },
+  { provider: 'openai', model: 'gpt-6.1-sol', make: () => new OpenAIProvider('gpt-6.1-sol', 'synthetic-test-key', directEndpoint('openai')) },
+  { provider: 'openrouter', model: 'openai/gpt-6.1-sol', make: () => new OpenRouterProvider('openai/gpt-6.1-sol', 'synthetic-test-key', directEndpoint('openrouter')) },
 ];
 function input(testCase: Case) {
   return {

@@ -22,7 +22,7 @@
 // reports `changed`. Snapshots are export bookkeeping, not research data;
 // they are excluded from the operational backup.
 //
-// Deterministic page scheme (reproduces the Node JSZip entry order):
+// Deterministic page scheme, in the archive's entry order:
 //   1. Interview pages: the captured order, newest first, bounded by pageSize
 //      rows and maxPageBytes (at least one row per page so an oversized
 //      record still makes progress). Aggregates are empty.
@@ -44,6 +44,7 @@ import { CorruptRecordError, projectInterview, type AnalysisRow } from './projec
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import { isDatasetManifest, isExplorationAnswer } from '../../src/lib/exploration/validation';
 import { STUDY_ID } from './studies';
+import { utf8Bytes } from '../../src/lib/byteSize';
 
 /** Upper bounds on caller-supplied page parameters. */
 export const EXPORT_MAX_PAGE_SIZE = 200;
@@ -227,7 +228,7 @@ function captureSnapshot(sql: SqlStorage, sequence: number, studyId?: string): E
       logCorrupt();
       continue;
     }
-    aggregates.push({ studyId, bytes: new TextEncoder().encode(stored).byteLength, sha256: sha256Hex(stored) });
+    aggregates.push({ studyId, bytes: utf8Bytes(stored), sha256: sha256Hex(stored) });
   }
   const explorations: ExportSnapshot['explorations'] = [];
   for (const row of sql.exec<{ id: string; study_id: string; record_json: string }>(
@@ -236,7 +237,7 @@ function captureSnapshot(sql: SqlStorage, sequence: number, studyId?: string): E
   )) {
     const decoded: unknown = JSON.parse(row.record_json);
     if (!isExplorationAnswer(decoded) || decoded.id !== row.id || decoded.studyId !== row.study_id) throw new CorruptRecordError('record');
-    explorations.push({ id: row.id, studyId: row.study_id, bytes: new TextEncoder().encode(row.record_json).byteLength, sha256: sha256Hex(row.record_json) });
+    explorations.push({ id: row.id, studyId: row.study_id, bytes: utf8Bytes(row.record_json), sha256: sha256Hex(row.record_json) });
   }
   return { v: 2, sequence, ...(studyId ? { studyId } : {}), capturedAt: Date.now(), interviews, aggregates, explorations };
 }

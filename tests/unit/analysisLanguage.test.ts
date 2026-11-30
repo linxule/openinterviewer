@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeStudyConfig } from '../fixtures/models';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
+import { clearInvocation, installInvocation } from '../fixtures/workerRuntime';
 import { analysisLanguageSetting, installationAnalysisLanguage, parseAnalysisLanguage } from '@/lib/i18n/analysisLanguage';
 import {
   ANALYSIS_LANGUAGE_INSTRUCTION,
@@ -9,17 +9,16 @@ import {
   buildSynthesisPrompt,
 } from '@/lib/prompts/synthesis';
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
 const behavior = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
 const englishOnly = makeStudyConfig();
 const multilingual = makeStudyConfig({ interviewLanguages: ['en', 'ja'], consentTextTranslations: { ja: '同意文。' } });
 
-function inWorker(env: Record<string, unknown>, source: WorkerInvocation['source'] = 'queue') {
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => ({ env, identity: null, source });
+function inWorker(env: Record<string, unknown>) {
+  installInvocation(env, null);
 }
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
 });
 
@@ -42,9 +41,9 @@ describe('ANALYSIS_LANGUAGE', () => {
 
   it('reads the current Worker invocation, including the queue consumer whose process.env is not filled', () => {
     vi.stubEnv('ANALYSIS_LANGUAGE', 'fr');
-    inWorker({ ANALYSIS_LANGUAGE: 'zh' }, 'queue');
+    inWorker({ ANALYSIS_LANGUAGE: 'zh' });
     expect(installationAnalysisLanguage()).toBe('zh');
-    inWorker({}, 'queue');
+    inWorker({});
     expect(installationAnalysisLanguage()).toBe('en');
   });
 });
@@ -71,7 +70,7 @@ describe('analysis prompts', () => {
   });
 
   it('the queue consumer builds its prompt in the installation language', () => {
-    inWorker({ ANALYSIS_LANGUAGE: 'es' }, 'queue');
+    inWorker({ ANALYSIS_LANGUAGE: 'es' });
     expect(buildSynthesisPrompt([], englishOnly, behavior, null)).toContain('in Spanish, whatever language the participants used');
   });
 });

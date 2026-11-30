@@ -107,7 +107,7 @@ export async function POST(request: Request) {
       // this request, rather than treating duplicated token claims as the
       // final source of study identity or revision.
       studyId: study.id,
-      studyRevision: study.revision ?? 1,
+      studyRevision: study.revision,
       consentText: consentTextFor(study.config, chosen.language),
       ...disclosure,
       now: Date.now(),

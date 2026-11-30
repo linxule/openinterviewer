@@ -31,7 +31,8 @@ import { GET as interviewsGET } from '../../src/app/api/interviews/route';
 import { GET as studiesGET } from '../../src/app/api/studies/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../src/lib/auth';
 import { forEachEligibleAggregateInput, loadAggregateInputs } from '../../src/lib/aggregateInputs';
-import { createDurableWorkspaceStore, hmacSha256Hex, MAX_LIST_INTERVIEWS_BYTES } from '../../src/lib/storage/durableObject';
+import { createDurableWorkspaceStore, MAX_LIST_INTERVIEWS_BYTES } from '../../src/lib/storage/durableObject';
+import { hmacSha256Hex } from '../../src/lib/digest';
 import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
 import type { StoredInterview, StoredStudy } from '../../src/types';
 import { createStudy, DAY, sampleInterview, setMaintenance, sha256Hex, sql, studyConfig, T0, testEnv } from './fixtures';
@@ -81,7 +82,6 @@ function useInvocation(namespace: unknown): void {
   const invocation: WorkerInvocation = {
     env: { ...testEnv, ADMIN_PASSWORD, WORKSPACE_STORE: namespace },
     identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
   };
   runtime[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }

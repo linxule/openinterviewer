@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useStore } from '@/store';
 import { StudyConfig } from '@/types';
 import { Verbatim } from '@/components/ui';
-import type { AITransport } from '@/lib/aiTransport';
+import { isAITransport, type AITransport } from '@/lib/aiTransport';
 import { leaveLinkPage } from '@/lib/participantLinkHandover';
 import { participantLinkCode } from '@/lib/participantLinkPath';
 import { browserMessages } from '@/lib/i18n/useParticipantLanguage';
@@ -13,7 +13,7 @@ import { messagesFor } from '@/lib/i18n/messages';
 
 /** The exchange's transport; anything but the two known values (including none) is null. */
 function participantTransport(value: unknown): AITransport | null {
-  return value === 'direct' || value === 'cloudflare-gateway' ? value : null;
+  return isAITransport(value) ? value : null;
 }
 
 /**

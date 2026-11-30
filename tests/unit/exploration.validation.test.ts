@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { ExplorationAnswer, ExplorationResponse } from '@/lib/exploration/types';
 import { isCompleteExplorationInput, isDatasetSelection, isExplorationAnswer, isExplorationProviderPayload,
   isExplorationReservation, isExplorationResponse, isFailExplorationInput, isProviderExecution,
-  parseDatasetSelection, parseExplorationAnswer, serializedBytes } from '@/lib/exploration/validation';
+  parseDatasetSelection, parseExplorationAnswer } from '@/lib/exploration/validation';
+import { serializedBytes } from '@/lib/byteSize';
 
 const digest = 'a'.repeat(64);
 const response: ExplorationResponse = { answer: 'A provisional interpretation, not a prevalence estimate.',

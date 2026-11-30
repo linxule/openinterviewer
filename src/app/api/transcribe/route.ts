@@ -17,7 +17,7 @@ import {
 } from '@/lib/canonicalStudy';
 import { participantAdmissionRefusal } from '@/lib/rateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
-import { readBoundedBytes } from '@/lib/requestBody';
+import { readBoundedBytes, requestMediaType } from '@/lib/requestBody';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { consentTextFor } from '@/lib/i18n/languages';
@@ -44,8 +44,7 @@ export async function POST(request: Request) {
     const url = new URL(request.url);
     const studyIdParam = url.searchParams.get('studyId') ?? undefined;
     const languageParam = url.searchParams.get('language') ?? undefined;
-    const contentType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    if (contentType !== 'audio/wav') return refusal(415, 'VOICE_FORMAT', 'Voice clips must be 16 kHz mono WAV.');
+    if (requestMediaType(request) !== 'audio/wav') return refusal(415, 'VOICE_FORMAT', 'Voice clips must be 16 kHz mono WAV.');
 
     const body = await readBoundedBytes(request, MAX_VOICE_BYTES);
     if (!body.ok) {
@@ -86,7 +85,7 @@ export async function POST(request: Request) {
       const consent = await context.store.verifyConsent({
         participantSessionId,
         studyId: canonical.study.id,
-        studyRevision: canonical.study.revision ?? 1,
+        studyRevision: canonical.study.revision,
         consentText: consentTextFor(config, chosen.language),
         now: Date.now(),
       });

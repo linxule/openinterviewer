@@ -1,5 +1,5 @@
-// Operator calls into the WorkspaceStore Durable Object (Cloudflare target
-// only). The object is selected exactly as the durable workspace client
+// Operator calls into the WorkspaceStore Durable Object. The object is
+// selected exactly as the durable workspace client
 // selects it: the configured WORKSPACE_ID, under the configured jurisdiction,
 // from the current Worker invocation. Request input never selects an object.
 //

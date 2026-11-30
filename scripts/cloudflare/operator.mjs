@@ -23,6 +23,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rea
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { ROOT, isMain } from './lib.mjs';
+import { RECOVERY_EPOCH_PATTERN } from './installer/model.mjs';
 
 const USAGE = `Usage: node scripts/cloudflare/operator.mjs <command> --origin <https://installation> [options]
 
@@ -50,7 +51,6 @@ export const EXIT_FAILED = 1;
 export const EXIT_REFUSED = 2;
 
 const STATES = ['open', 'draining', 'frozen', 'recovery'];
-const EPOCH = /^ep_[0-9a-f]{32}$/;
 const CREDENTIAL_NAMES = ['ADMIN_PASSWORD', 'OPERATOR_TOKEN'];
 const REQUEST_TIMEOUT_MS = 120_000;
 /** Sign in again before the Worker's 15-minute operator window closes. */
@@ -195,7 +195,7 @@ export function parseCommand(argv) {
     return { command, origin, in: values.in };
   }
   if (command === 'recovery activate') {
-    if (!EPOCH.test(values['expected-epoch'] ?? '')) {
+    if (!RECOVERY_EPOCH_PATTERN.test(values['expected-epoch'] ?? '')) {
       throw refuse('--expected-epoch is required: the activated epoch status reports (ep_ followed by 32 hex digits)');
     }
     return { command, origin, expectedEpoch: values['expected-epoch'] };

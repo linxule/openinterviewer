@@ -44,22 +44,62 @@ export type CollectionLoadResult<T> =
   | { status: 'too-large'; count: number; maximum: number }
   | { status: 'unavailable' };
 
-export type MaintenanceState = 'open' | 'draining' | 'frozen' | 'recovery';
+export const MAINTENANCE_STATES = ['open', 'draining', 'frozen', 'recovery'] as const;
+export type MaintenanceState = (typeof MAINTENANCE_STATES)[number];
 
-/** Why the workspace refuses work. */
-export type WorkspaceHoldReason =
-  | 'maintenance'
-  | 'schema-unsupported'
-  | 'workspace-identity-mismatch'
-  | 'workspace-uninitialized'
-  /**
-   * The running version lacks a valid WORKSPACE_ID or recovery epoch, so a
-   * fresh object cannot initialize yet (for example the version before the
-   * installer's secret upload). Distinct from an identity mismatch: supplying
-   * the configuration resolves it without operator repair.
-   */
-  | 'workspace-unconfigured'
-  | 'recovery-epoch-mismatch';
+export function isMaintenanceState(value: unknown): value is MaintenanceState {
+  return typeof value === 'string' && (MAINTENANCE_STATES as ReadonlyArray<string>).includes(value);
+}
+
+/**
+ * Operation classes of the maintenance matrix, enforced by the store's gate
+ * (cloudflare/workspace/context.ts) and mirrored by route prechecks.
+ * - read: researcher/operator reads; allowed in every state.
+ * - participant-entry: link exchange / new collection starts; open only.
+ * - participant-session: consent, admission, save by an existing session; open or draining.
+ * - researcher-mutation: study/link/aggregate/sample writes and analysis retries; open only.
+ * - researcher-ai: researcher AI budget charges before a paid researcher
+ *   call; open or draining, the states a paid no-write call runs in.
+ * - job-settlement: dispatch, claim, start, finish; open or draining.
+ */
+export type OperationClass =
+  | 'read'
+  | 'participant-entry'
+  | 'participant-session'
+  | 'researcher-mutation'
+  | 'researcher-ai'
+  | 'job-settlement';
+
+/** The maintenance states in which each operation class may proceed. */
+export const OPERATION_STATES: Readonly<Record<OperationClass, ReadonlyArray<MaintenanceState>>> = {
+  read: MAINTENANCE_STATES,
+  'participant-entry': ['open'],
+  'participant-session': ['open', 'draining'],
+  'researcher-mutation': ['open'],
+  'researcher-ai': ['open', 'draining'],
+  'job-settlement': ['open', 'draining'],
+};
+
+/**
+ * Why the workspace refuses work. `workspace-unconfigured`: the running
+ * version lacks a valid WORKSPACE_ID or recovery epoch, so a fresh object
+ * cannot initialize yet (for example the version before the installer's
+ * secret upload). Distinct from an identity mismatch: supplying the
+ * configuration resolves it without operator repair.
+ */
+export const WORKSPACE_HOLD_REASONS = [
+  'maintenance',
+  'schema-unsupported',
+  'workspace-identity-mismatch',
+  'workspace-uninitialized',
+  'workspace-unconfigured',
+  'recovery-epoch-mismatch',
+] as const;
+export type WorkspaceHoldReason = (typeof WORKSPACE_HOLD_REASONS)[number];
+
+export function isWorkspaceHoldReason(value: unknown): value is WorkspaceHoldReason {
+  return typeof value === 'string' && (WORKSPACE_HOLD_REASONS as ReadonlyArray<string>).includes(value);
+}
 
 export type StoreReadiness =
   | { status: 'ready'; maintenance: MaintenanceState }
@@ -246,11 +286,7 @@ export type ResearcherAiOperation = 'greeting' | 'interview' | 'transcribe' | 's
  * One researcher budget scope. Keys start with `researcher-ai:` (never a
  * participant `rate-limit:` key); the store receives them salted and digested.
  */
-export type ResearcherAiCounter = {
-  key: string;
-  maximum: number;
-  windowSeconds: number;
-};
+export type ResearcherAiCounter = ParticipantRateLimitCounter;
 
 export type ResearcherAiAdmissionInput = {
   operation: ResearcherAiOperation;
@@ -425,7 +461,6 @@ export interface WorkspaceStorePort {
    */
   acceptAnalysisRetry(input: Omit<AcceptAnalysisRetryInput, 'requestKeyDigest' | 'requestFingerprint' | 'budget'> & {
     rawIdempotencyKey: string;
-    apiVersion: 2;
     budget: ResearcherAiCounter[];
   }): Promise<AcceptAnalysisRetryOutcome>;
   readAnalysisStatus(input: { studyId: string; interviewId: string }): Promise<ReadAnalysisStatusOutcome>;

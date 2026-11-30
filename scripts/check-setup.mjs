@@ -3,7 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { MAX_LOGIN_BODY_BYTES, loginBodyBytes } from './cloudflare/installer/model.mjs';
+import {
+  MAX_LOGIN_BODY_BYTES,
+  loginBodyBytes,
+  RECOVERY_EPOCH_PATTERN,
+  SECRET_PLACEHOLDERS,
+  WORKSPACE_ID_PATTERN,
+} from './cloudflare/installer/model.mjs';
 import { parseJsonc, isMain } from './cloudflare/lib.mjs';
 
 // One JSONC parser for the checker and the installer, so both read
@@ -11,8 +17,6 @@ import { parseJsonc, isMain } from './cloudflare/lib.mjs';
 export { parseJsonc };
 
 const MIN_NODE = [24, 19, 0];
-const WORKSPACE_ID_PATTERN = /^ws_[a-f0-9]{32}$/;
-const RECOVERY_EPOCH_PATTERN = /^ep_[a-f0-9]{32}$/;
 const WORKSPACE_JURISDICTIONS = new Set(['', 'eu', 'fedramp']);
 // Non-empty only while the installer initializes a fresh workspace object.
 const WORKSPACE_BOOTSTRAP_STATES = new Set(['', 'open', 'recovery']);
@@ -30,7 +34,6 @@ const AI_PROVIDERS = {
   openai: { key: 'OPENAI_API_KEY', label: 'OpenAI' },
   openrouter: { key: 'OPENROUTER_API_KEY', label: 'OpenRouter' },
 };
-const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
 // SDK environment defaults the Worker refuses whatever their value
 // (SDK_ENV_OVERRIDE_NAMES in src/lib/providers/endpoint.ts; a unit test keeps
 // the two lists equal).

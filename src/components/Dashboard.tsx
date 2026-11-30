@@ -50,13 +50,9 @@ export default function Dashboard() {
 
   const loadStudies = async () => {
     try {
-      const { studies: data, warning: storageWarning, outcome } = await getAllStudies();
+      const { studies: data, outcome } = await getAllStudies();
       setStudies(data);
-      setWarning(
-        outcome.status === 'unavailable'
-          ? outcome.error
-          : (storageWarning ?? null),
-      );
+      setWarning(outcome.status !== 'ok' ? outcome.error : null);
     } catch (error) {
       console.error('Error loading studies:', error);
     }

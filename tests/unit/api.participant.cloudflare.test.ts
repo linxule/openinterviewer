@@ -12,14 +12,21 @@
 
 import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import { makeLinkRecord, makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  AI_GATEWAY_ENV,
+  analysisQueue,
+  clearInvocation,
+  CLOUDFLARE_ENV,
+  cookieJar,
+  installInvocation,
+  ORIGIN,
+  scriptedWorkspace,
+  stubEnv,
+  type RpcHandlers,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 const afterMock = vi.hoisted(() => vi.fn());
 vi.mock('next/server', async (importOriginal) => ({
@@ -48,31 +55,10 @@ import {
   SESSION_COOKIE_NAME,
 } from '@/lib/auth';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  type AdmissionIdentity,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import type { AdmissionIdentity } from '@/lib/runtime/workerInvocation';
 import { ANALYSIS_INPUT_SCHEMA_VERSION } from '@/lib/storage/analysisProtocol';
 import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
 import type { StoredStudy } from '@/types';
-
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const ORIGIN = 'https://openinterviewer.example.workers.dev';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'gemini',
-  APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
 
 const STUDY_ID = 'study-cf-participant';
 const REVISION = 3;
@@ -90,41 +76,16 @@ function sha256(text: string): string {
 const LINK_ID = sha256(LINK_CODE);
 const CONSENT_HASH = sha256(CONSENT_TEXT);
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
-
 // Every RPC is recorded; an unscripted one throws, which the client maps to
 // unavailable/ambiguous, and tests assert on the recorded list.
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers, namespace: workspaceNamespace, methods: rpcMethods, inputs: rpcInputs } = workspace;
 
 function installRuntime(
   identity: AdmissionIdentity | null = { kind: 'address', address: ADDRESS },
   bindings: Record<string, unknown> = { WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
 ): void {
-  const invocation: WorkerInvocation = { env: { ...CLOUDFLARE_ENV, ...bindings }, identity, source: 'fetch' };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installInvocation({ ...CLOUDFLARE_ENV, ...bindings }, identity);
 }
 
 function canonicalStudy(overrides: Partial<StoredStudy> = {}): StoredStudy {
@@ -139,15 +100,7 @@ function canonicalStudy(overrides: Partial<StoredStudy> = {}): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: REVISION, ...overrides });
 }
 
-const linkRecord = {
-  id: LINK_ID,
-  version: 1,
-  studyId: STUDY_ID,
-  studyRevision: REVISION,
-  createdAt: 1_760_000_000_000,
-  expiresAt: null,
-  revokedAt: null,
-};
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
 
 const acceptedConsent = {
   status: 'accepted',
@@ -161,7 +114,7 @@ const acceptedConsent = {
   },
 };
 
-function defaultHandlers(): Record<string, Handler> {
+function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study: canonicalStudy() }),
@@ -177,14 +130,6 @@ const provider = {
   generateInterviewResponse: vi.fn(),
   synthesizeInterview: vi.fn(),
 };
-
-function rpcMethods(): string[] {
-  return rpcCalls.map(call => call.method);
-}
-
-function rpcInputs(method: string): Array<Record<string, unknown>> {
-  return rpcCalls.filter(call => call.method === method).map(call => call.input as Record<string, unknown>);
-}
 
 async function participantRequest(path: string, body: unknown): Promise<Request> {
   const token = await createParticipantSessionToken(
@@ -244,9 +189,8 @@ function saveBody() {
 }
 
 beforeEach(() => {
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) vi.stubEnv(name, value);
-  rpcCalls = [];
-  handlers = defaultHandlers();
+  stubEnv(CLOUDFLARE_ENV);
+  workspace.reset(defaultHandlers());
   cookieJar.clear();
   installRuntime();
   provider.getInterviewGreeting.mockResolvedValue('A synthetic greeting.');
@@ -273,7 +217,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  clearInvocation();
   vi.unstubAllEnvs();
 });
 
@@ -1048,22 +992,15 @@ describe('researcher AI budget on preview routes', () => {
 // discloses, what consent records, and that a transcript is frozen with the
 // disclosure it was consented under.
 describe('Cloudflare AI Gateway disclosure on participant routes', () => {
-  const GATEWAY = {
-    AI_TRANSPORT: 'cloudflare-gateway',
-    CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-    CF_AI_GATEWAY_ID: 'oi-unit-test',
-    CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
-  };
+  const GATEWAY = AI_GATEWAY_ENV;
   const gatewayConsent = { status: 'accepted', consent: { ...acceptedConsent.consent, disclosedTransport: 'cloudflare-gateway' } };
 
   function useGateway(): void {
-    for (const [name, value] of Object.entries(GATEWAY)) vi.stubEnv(name, value);
-    const invocation: WorkerInvocation = {
-      env: { ...CLOUDFLARE_ENV, ...GATEWAY, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
-      identity: { kind: 'address', address: ADDRESS },
-      source: 'fetch',
-    };
-    runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+    stubEnv(GATEWAY);
+    installInvocation(
+      { ...CLOUDFLARE_ENV, ...GATEWAY, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
+      { kind: 'address', address: ADDRESS },
+    );
   }
 
   it('records the gateway disclosure the page echoed, and refuses an echo of any other transport', async () => {
@@ -1128,7 +1065,7 @@ describe('Cloudflare AI Gateway disclosure on participant routes', () => {
     expect(direct.interview).not.toHaveProperty('consentTransport');
     expect(direct.initialAnalysis).not.toHaveProperty('disclosedTransport');
 
-    rpcCalls = [];
+    rpcCalls.length = 0;
     handlers.verifyConsent = () => gatewayConsent;
     expect((await savePOST(await participantRequest('/api/interviews/save', saveBody()))).status).toBe(200);
     const [gateway] = rpcInputs('persistCompletedInterview');
@@ -1141,7 +1078,6 @@ describe('Cloudflare AI Gateway disclosure on participant routes', () => {
 
   it('the link exchange discloses the gateway on a gateway installation', async () => {
     useGateway();
-    handlers.resolveParticipantLinkByCode = () => ({ status: 'found', link: linkRecord });
     const response = await exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`));
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ valid: true, data: { aiTransport: 'cloudflare-gateway' } });
@@ -1248,7 +1184,7 @@ describe('what a save records comes from the server, never from the body', () =>
   });
 
   async function save(body: unknown) {
-    rpcCalls = [];
+    rpcCalls.length = 0;
     const response = await savePOST(await participantRequest('/api/interviews/save', body));
     const [input] = rpcInputs('persistCompletedInterview');
     return { response, input, interview: input?.interview as Record<string, unknown> | undefined };

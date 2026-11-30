@@ -20,7 +20,6 @@ import {
   type AggregateSynthesisResult,
   type AIInterviewResponse,
   type BehaviorData,
-  DEFAULT_OPENAI_MODEL,
   type InterviewMessage,
   type ParticipantProfile,
   type QuestionProgress,
@@ -83,31 +82,24 @@ export class OpenAIProvider implements AIProvider {
   private readonly transport: EffectiveTransport;
 
   /**
-   * `endpoint` (Cloudflare target): an explicit base URL and headers and no
-   * organization or project, so no SDK environment default is ever read.
-   * Gateway headers are made exact on every request (gatewayFetch). Without
-   * it, construction is unchanged.
+   * An explicit base URL and headers and no organization or project, so no
+   * SDK environment default is ever read. Gateway headers are made exact on
+   * every request (gatewayFetch).
    */
-  constructor(model?: string, apiKey?: string | null, endpoint?: ProviderEndpoint) {
-    const key = apiKey !== undefined ? (apiKey || undefined) : process.env.OPENAI_API_KEY;
-    if (!key) throw new Error('OPENAI_API_KEY is required for OpenAI provider');
+  constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
+    if (!apiKey) throw new Error('OPENAI_API_KEY is required for OpenAI provider');
 
-    this.transport = endpoint?.transport ?? 'direct';
-    this.client = endpoint
-      ? new OpenAI({
-        apiKey: key,
-        organization: null,
-        project: null,
-        baseURL: endpoint.baseURL,
-        ...(Object.keys(endpoint.headers).length > 0
-          ? { defaultHeaders: { ...endpoint.headers }, fetch: gatewayFetch(endpoint.headers) }
-          : {}),
-      })
-      : new OpenAI({ apiKey: key });
-    this.model = model
-      || process.env.OPENAI_MODEL
-      || process.env.AI_MODEL
-      || DEFAULT_OPENAI_MODEL;
+    this.transport = endpoint.transport;
+    this.client = new OpenAI({
+      apiKey,
+      organization: null,
+      project: null,
+      baseURL: endpoint.baseURL,
+      ...(Object.keys(endpoint.headers).length > 0
+        ? { defaultHeaders: { ...endpoint.headers }, fetch: gatewayFetch(endpoint.headers) }
+        : {}),
+    });
+    this.model = model;
     if (!isKnownProviderModel('openai', this.model)) {
       throw new Error(`Unsupported OpenAI model: ${this.model}`);
     }

@@ -5,38 +5,25 @@
 // none).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AI_GATEWAY_ENV,
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  cookieJar,
+  installInvocation as installWorkerInvocation,
+  OPENAI_PROVIDER,
+  stubEnv,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 import { GET as statusGET } from '@/app/api/config/status/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const OPENAI_KEY = 'synthetic-openai-provider-key';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  OPENAI_API_KEY: OPENAI_KEY,
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
-const MANAGED_ENV = [...Object.keys(CLOUDFLARE_ENV), 'ANTHROPIC_API_KEY', 'NODE_ENV'];
+const OPENAI_KEY = OPENAI_PROVIDER.OPENAI_API_KEY;
+const CLOUDFLARE_ENV = cloudflareEnv(OPENAI_PROVIDER);
 
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
 let rpcCalls: string[] = [];
 
 const workspaceStub = new Proxy({}, {
@@ -51,18 +38,15 @@ const workspaceStub = new Proxy({}, {
 const workspaceNamespace = { idFromName: () => ({}), getByName: () => workspaceStub };
 
 function installInvocation(env: Record<string, unknown> = {}): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: { send: async () => undefined }, ...env },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installWorkerInvocation(
+    { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue, ...env },
+    { kind: 'address', address: '203.0.113.7' },
+  );
 }
 
 beforeEach(async () => {
-  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
-  Reflect.deleteProperty(process.env, 'NODE_ENV');
+  // ANTHROPIC_API_KEY is stubbed unchanged so a test that sets it is undone.
+  stubEnv({ ...CLOUDFLARE_ENV, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, NODE_ENV: undefined });
   installInvocation();
   rpcCalls = [];
   cookieJar.clear();
@@ -70,11 +54,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  for (const name of MANAGED_ENV) {
-    if (savedEnv[name] === undefined) delete process.env[name];
-    else process.env[name] = savedEnv[name];
-  }
+  clearInvocation();
+  vi.unstubAllEnvs();
   expect(rpcCalls).toEqual([]);
 });
 
@@ -97,12 +78,7 @@ describe('GET /api/config/status', () => {
 
   it('reports Cloudflare AI Gateway, with availability still decided by the bound keys', async () => {
     process.env.AI_TRANSPORT = 'cloudflare-gateway';
-    installInvocation({
-      AI_TRANSPORT: 'cloudflare-gateway',
-      CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-      CF_AI_GATEWAY_ID: 'oi-unit-test',
-      CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
-    });
+    installInvocation(AI_GATEWAY_ENV);
     const body = await (await statusGET()).json();
     expect(body).toEqual({
       aiTransport: 'cloudflare-gateway',

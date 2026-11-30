@@ -10,82 +10,43 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredStudy, makeStudyConfig } from '../fixtures/models';
+import {
+  AI_GATEWAY_ENV,
+  analysisQueue,
+  clearInvocation,
+  cloudflareEnv,
+  cookieJar,
+  installInvocation as installWorkerInvocation,
+  OPENAI_PROVIDER,
+  scriptedWorkspace,
+  stubEnv,
+  WORKSPACE_ID,
+} from '../fixtures/workerRuntime';
 
-const cookieJar = vi.hoisted(() => new Map<string, string>());
-vi.mock('next/headers', () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  })),
-}));
+vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 import { GET, POST } from '@/app/api/interviews/[id]/analyze/route';
 import { createParticipantSessionToken, createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { AcceptAnalysisRetryInput } from '@/lib/storage/analysisProtocol';
 import { analysisRequestFingerprint, analysisRequestKeyDigest } from '@/lib/storage/durableObject';
 import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
 import type { StoredStudy } from '@/types';
 
-const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
-const CLOUDFLARE_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
-  AI_PROVIDER: 'openai',
-  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
-  OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
-  OPENAI_API_KEY: 'synthetic-openai-provider-key',
-  WORKSPACE_ID,
-  WORKSPACE_JURISDICTION: '',
-  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-};
-const MANAGED_ENV = [...Object.keys(CLOUDFLARE_ENV), 'NODE_ENV'];
+const CLOUDFLARE_ENV = cloudflareEnv(OPENAI_PROVIDER);
 
 const STUDY_ID = 'study-durable-a';
 const INTERVIEW_ID = 'session-3f0c9a52-7c1e-4b8e-9a51-1d2e3f4a5b6c';
 const KEY = '6f1d8a8e-2d7c-4c1e-9d55-3a2f5b6c7d8e';
 const OTHER_KEY = '0b7e4c2a-9f13-4d6e-8a21-5c4b3a2f1e0d';
 
-type RpcCall = { method: string; input: unknown };
-type Handler = (input: never) => unknown;
-
-const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
-let savedEnv: Record<string, string | undefined> = {};
-let rpcCalls: RpcCall[] = [];
-let handlers: Record<string, Handler> = {};
-
 // Every RPC the route makes is recorded; an unscripted one throws, which the
 // client maps to unavailable, and tests assert on the recorded list.
-const workspaceStub = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property !== 'string' || property === 'then') return undefined;
-    return async (input?: unknown) => {
-      rpcCalls.push({ method: property, input });
-      const handler = handlers[property];
-      if (!handler) throw new Error(`unscripted RPC ${property}`);
-      return handler(input as never);
-    };
-  },
-});
-const workspaceNamespace = {
-  idFromName: () => ({}),
-  getByName(name: string) {
-    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
-    return workspaceStub;
-  },
-};
-const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
+const workspace = scriptedWorkspace();
+const { calls: rpcCalls, handlers, namespace: workspaceNamespace } = workspace;
 
 function installInvocation(bindings: Record<string, unknown>): void {
-  const invocation: WorkerInvocation = {
-    env: { ...CLOUDFLARE_ENV, ...bindings },
-    identity: { kind: 'address', address: '203.0.113.7' },
-    source: 'fetch',
-  };
-  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  installWorkerInvocation({ ...CLOUDFLARE_ENV, ...bindings }, { kind: 'address', address: '203.0.113.7' });
 }
 
 function canonicalStudy(overrides: Partial<StoredStudy> = {}): StoredStudy {
@@ -117,7 +78,6 @@ function post(options: {
   const session = cookieJar.get(SESSION_COOKIE_NAME);
   const merged: Record<string, string | undefined> = {
     ...(session ? { Cookie: `${SESSION_COOKIE_NAME}=${session}` } : {}),
-    'X-OpenInterviewer-Analysis-Version': '2',
     'Idempotency-Key': KEY,
     'Content-Type': 'application/json',
     ...options.headers,
@@ -138,29 +98,23 @@ function get(studyId = STUDY_ID, interviewId = INTERVIEW_ID) {
   return GET(new Request(analyzeUrl(studyId, interviewId)), { params: Promise.resolve({ id: interviewId }) });
 }
 
-const methods = () => rpcCalls.map((call) => call.method);
+const methods = workspace.methods;
 const acceptInputs = () =>
   rpcCalls.filter((call) => call.method === 'acceptAnalysisRetry').map((call) => call.input as AcceptAnalysisRetryInput);
 
 beforeEach(async () => {
-  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
-  for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
-  Reflect.deleteProperty(process.env, 'NODE_ENV');
+  stubEnv({ ...CLOUDFLARE_ENV, NODE_ENV: undefined });
   installInvocation({ WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue });
   cookieJar.clear();
-  rpcCalls = [];
-  handlers = {
+  workspace.reset({
     getStudy: () => ({ status: 'found', study: canonicalStudy() }),
-  };
+  });
   await signIn();
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  for (const name of MANAGED_ENV) {
-    if (savedEnv[name] === undefined) delete process.env[name];
-    else process.env[name] = savedEnv[name];
-  }
+  clearInvocation();
+  vi.unstubAllEnvs();
 });
 
 describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order', () => {
@@ -176,10 +130,10 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order', 
     expect(rpcCalls).toEqual([]);
   });
 
-  it('authentication runs before the version check, so an anonymous old client sees 401', async () => {
+  it('an anonymous request is 401 before any workspace call', async () => {
     cookieJar.clear();
 
-    const response = await post({ headers: { 'X-OpenInterviewer-Analysis-Version': undefined } });
+    const response = await post();
 
     expect(response.status).toBe(401);
     expect(response.headers.get('cache-control')).toBe('no-store');
@@ -202,21 +156,6 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order', 
     cookieJar.set(SESSION_COOKIE_NAME, participantToken);
     expect((await post()).status).toBe(401);
     expect((await get()).status).toBe(401);
-    expect(rpcCalls).toEqual([]);
-  });
-
-  it.each([
-    ['missing', undefined],
-    ['unsupported', '1'],
-  ])('a %s version header is 409 ANALYSIS_CLIENT_UPDATE_REQUIRED before any workspace call', async (_label, version) => {
-    const response = await post({ headers: { 'X-OpenInterviewer-Analysis-Version': version } });
-
-    expect(response.status).toBe(409);
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await response.json()).toEqual({
-      code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED',
-      error: 'Reload this page to analyze interviews.',
-    });
     expect(rpcCalls).toEqual([]);
   });
 
@@ -364,12 +303,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
   it('states the transport the request would use (only for the gateway), never a disclosure of its own', async () => {
     handlers.acceptAnalysisRetry = () => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } });
     expect((await post()).status).toBe(202);
-    const gateway = {
-      AI_TRANSPORT: 'cloudflare-gateway',
-      CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-      CF_AI_GATEWAY_ID: 'oi-unit-test',
-      CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
-    };
+    const gateway = AI_GATEWAY_ENV;
     for (const [name, value] of Object.entries(gateway)) process.env[name] = value;
     try {
       installInvocation({ ...gateway, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue });

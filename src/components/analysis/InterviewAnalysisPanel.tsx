@@ -116,16 +116,6 @@ function RequestErrorNotice({ error, controller }: {
   error: AnalysisRequestError;
   controller: InterviewAnalysisController;
 }) {
-  if (error.kind === 'update-required') {
-    return (
-      <Notice tone="error" eyebrow="Reload required" role="alert" className="mb-6">
-        <p className="mt-1 text-[13px] text-ink-700">{error.message}</p>
-        <Button variant="quiet" className="mt-3 min-h-11" onClick={() => window.location.reload()}>
-          Reload page
-        </Button>
-      </Notice>
-    );
-  }
   if (error.uncertain) {
     // Uncertainty is never shown as a failure: a read settles it.
     return (
