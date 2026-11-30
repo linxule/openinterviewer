@@ -13,13 +13,14 @@ const preview = () => within(consent()).getByRole('region', { name: 'What a part
 const versionHref = (version: number | null) => (version === null ? '/protocol' : `/protocol?version=${version}`);
 
 /** The place as the shell renders it, with its frame, for one person in one tab. */
-function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start }: {
+function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start, refresh }: {
   who?: Person;
   role?: ProjectRole;
   study?: ReturnType<typeof sharedStudy>;
   drafts?: Storage;
   viewing?: number | null;
   start?: StudyRevision;
+  refresh?: () => void;
 } = {}) {
   const utils = render(
     <ProtocolPlace
@@ -27,6 +28,7 @@ function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabSt
       projectId={PROJECT_ID}
       person={who}
       start={study.start(start)}
+      refresh={refresh}
       port={study.portFor(who)}
       versionHref={versionHref}
       viewing={viewing}
@@ -299,6 +301,22 @@ describe('the Protocol place', () => {
     rewriteFirstQuestion('Ana’s question.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('region', { name: 'b.okafor@uni.edu saved version 2 while you were editing; your draft is still here.' })).toBeInTheDocument();
+  });
+
+  it('asks the shell to refresh its frame after a save, and not after a refused one', async () => {
+    const refresh = vi.fn();
+    open({ refresh });
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    rewriteConsentBlock(/Cette étude demande/, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Add French text for 1 part/);
+    expect(refresh).not.toHaveBeenCalled();
+    fireEvent.change(within(consent()).getByRole('textbox', { name: 'Block text (French)' }), { target: { value: 'Une phrase.' } });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), { target: { value: 'Classroom AI, autumn' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/^Saved as version 2\./);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('says so in place when a version cannot be found', async () => {

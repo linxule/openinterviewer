@@ -2,7 +2,8 @@
 // real study, person or participant. Imported only by page.dev.tsx, which is a
 // route under `next dev` alone (next.config.js), so a build never includes it.
 
-import { heldInBrowser, heldInMemory, memoryPort, peopleNamedBy, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
+import { heldInBrowser, heldInMemory, memoryPort, studyFound, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
+import type { StudyFound } from '@/components/protocol/store';
 import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { Person, ProjectRole } from '@/lib/people/types';
@@ -220,7 +221,7 @@ export interface DevStudy {
   role: ProjectRole;
   port: ProtocolPort;
   /** The current version when the page opened with the people `readStudy` names, or the new study's words. */
-  start: { kind: 'saved'; revision: StudyRevision; people: Person[] } | { kind: 'new'; protocol: Protocol };
+  start: StudyFound | { status: 'new'; protocol: Protocol };
 }
 
 /**
@@ -232,13 +233,12 @@ export function devStudy(fixture: Fixture, viewer: Viewer, options: { run: strin
   const holder = options.run ? heldInBrowser(`oi-dev-protocol:${options.run}:${fixture}`, () => study(fixture)) : heldInMemory(study(fixture));
   const { person, role } = VIEWER[viewer];
   const port = memoryPort(holder, person.id);
-  const latest = holder.get().revisions.at(-1);
   return {
     studyId: holder.get().studyId,
     project: PROJECT,
     person,
     role,
     port: options.someoneFirst ? savingFirst(holder, port) : port,
-    start: latest ? { kind: 'saved', revision: latest, people: peopleNamedBy(holder.get().people, [latest]) } : { kind: 'new', protocol: pilot() },
+    start: studyFound(holder.get()) ?? { status: 'new', protocol: pilot() },
   };
 }

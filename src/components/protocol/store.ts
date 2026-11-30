@@ -22,3 +22,6 @@ export interface ProtocolPort {
 }
 
 export type SaveReply = MethodReply<'saveRevision'>;
+
+/** The shell's one `readStudy` reply, when it found the study: the study, its current version, the people it names. */
+export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;

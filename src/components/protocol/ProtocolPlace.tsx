@@ -11,7 +11,7 @@ import { PracticeInterview } from './PracticeInterview';
 import { requestPracticeTurn, type RequestPracticeTurn } from './practiceApi';
 import { ProtocolDocument, useDocumentState, type DocumentState, type Folded } from './ProtocolDocument';
 import type { Change } from './sections';
-import type { ProtocolPort, SaveReply } from './store';
+import type { ProtocolPort, SaveReply, StudyFound } from './store';
 import { S } from './strings';
 import { nameOf, savedBy } from './versions/people';
 import { SavedElsewhere } from './versions/SavedElsewhere';
@@ -29,7 +29,9 @@ export interface ProtocolPlaceProps {
   /** The signed-in person, from `whoAmI`. */
   person: Person;
   /** The study's current version with the reply's `people`, or a new study's starting words before its first save. */
-  start: { kind: 'saved'; revision: StudyRevision; people: Person[] } | { kind: 'new'; protocol: Protocol };
+  start: StudyFound | { status: 'new'; protocol: Protocol };
+  /** The shell's, called after a save: the frame shows the study's name, which a save may change. */
+  refresh?: () => void;
   port: ProtocolPort;
   /** The address of a version of this protocol, or of the current one for null. */
   versionHref: (version: number | null) => string;
@@ -113,14 +115,14 @@ export function ProtocolPlace(props: ProtocolPlaceProps) {
   );
 }
 
-function Place({ frame: { studyId, role }, projectId, person, start, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
+function Place({ frame: { studyId, role }, projectId, person, start, refresh, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
   const canEdit = role !== 'read';
   const announce = useAnnounce();
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
   // `by` is who saved the base version, named by the reply that carried it.
   const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null; by: string | null }>(() =>
-    start.kind === 'saved'
-      ? { number: start.revision.revision, protocol: start.revision.protocol, revision: start.revision, by: savedBy(start.revision.createdBy, start.people) }
+    start.status === 'found'
+      ? { number: start.current.revision, protocol: start.current.protocol, revision: start.current, by: savedBy(start.current.createdBy, start.people) }
       : { number: 0, protocol: start.protocol, revision: null, by: null });
   const [draft, setDraft] = useState<Protocol>(base.protocol);
   const documentState = useDocumentState(base.protocol.languages);
@@ -197,6 +199,7 @@ function Place({ frame: { studyId, role }, projectId, person, start, port, versi
     setNotice(null);
     setKept(null);
     setSavedMessage(S.save.saved(number));
+    refresh?.();
   };
 
   const save = async (expectedRevision: number) => {
@@ -239,6 +242,7 @@ function Place({ frame: { studyId, role }, projectId, person, start, port, versi
     setDraft(current.protocol);
     setNotice(null);
     documentState.setActive(null);
+    refresh?.();
   };
 
   const tryIt = () => {

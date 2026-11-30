@@ -1,4 +1,5 @@
-import { heldInMemory, memoryPort, peopleNamedBy, type MemoryStudy, type SaveRecord } from '@/components/protocol/memoryPort';
+import { heldInMemory, memoryPort, peopleNamedBy, studyFound, type MemoryStudy, type SaveRecord } from '@/components/protocol/memoryPort';
+import type { StudyFound } from '@/components/protocol/store';
 import type { Person } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import { upgradeProtocol } from '@/lib/protocol/upgrade';
@@ -46,8 +47,14 @@ export function sharedStudy(revisions: StudyRevision[] = [upgradedRevision()], i
     portFor: (who: Person) => memoryPort(holder, who.id, saves),
     saves,
     current: () => holder.get().revisions.at(-1)!,
-    /** What a page passes as `start` from `readStudy`: the current version and the people it names. */
-    start: (revision = holder.get().revisions.at(-1)!) => ({ kind: 'saved' as const, revision, people: peopleNamedBy(holder.get().people, [revision]) }),
+    /**
+     * What the shell passes as `start`: its `readStudy` reply, as read when the page opened. With a
+     * revision, the reply as it was when that was current (a tab opened before a later save).
+     */
+    start: (revision?: StudyRevision): StudyFound => {
+      const found = studyFound(holder.get())!;
+      return revision ? { ...found, current: revision, people: peopleNamedBy(holder.get().people, [revision]) } : found;
+    },
   };
 }
 

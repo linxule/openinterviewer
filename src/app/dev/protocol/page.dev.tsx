@@ -33,8 +33,8 @@ function DevProtocol() {
     else next.set('version', String(n));
     return `?${next.toString()}`;
   };
-  const current = study.start.kind === 'saved' ? study.start.revision.revision : 0;
-  const name = study.start.kind === 'saved' ? study.start.revision.protocol.name : study.start.protocol.name;
+  const current = study.start.status === 'found' ? study.start.current.revision : 0;
+  const name = study.start.status === 'found' ? study.start.current.protocol.name : study.start.protocol.name;
 
   return (
     <ResearcherScope>

@@ -6,6 +6,7 @@
 import type { Person } from '@/lib/people/types';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import type { RevisionSummary } from '@/lib/storage/methods';
+import type { StudyFound } from './store';
 import type { ProtocolPort } from './store';
 
 export interface MemoryStudy {
@@ -60,6 +61,25 @@ export function peopleNamedBy(people: readonly Person[], revisions: readonly Pic
   return people.filter((person) => ids.has(person.id));
 }
 
+/** `readStudy`'s found reply for a study held here, or null before its first version. */
+export function studyFound(study: MemoryStudy): StudyFound | null {
+  const now = study.revisions.at(-1);
+  if (!now) return null;
+  return {
+    status: 'found',
+    study: {
+      id: study.studyId,
+      projectId: study.projectId,
+      revision: now.revision,
+      collecting: 'open',
+      createdAt: study.revisions[0].createdAt,
+      updatedAt: now.createdAt,
+    },
+    current: now,
+    people: peopleNamedBy(study.people, [now]),
+  };
+}
+
 export interface SaveRecord {
   by: string;
   expectedRevision: number;
@@ -98,22 +118,7 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
     },
 
     async readStudy({ studyId }) {
-      const now = current();
-      if (!known(studyId) || !now) return { status: 'not-found' };
-      const study = holder.get();
-      return {
-        status: 'found',
-        study: {
-          id: study.studyId,
-          projectId: study.projectId,
-          revision: now.revision,
-          collecting: 'open',
-          createdAt: study.revisions[0].createdAt,
-          updatedAt: now.createdAt,
-        },
-        current: now,
-        people: peopleFor([now]),
-      };
+      return (known(studyId) && studyFound(holder.get())) || { status: 'not-found' };
     },
 
     async listRevisions({ studyId }) {
