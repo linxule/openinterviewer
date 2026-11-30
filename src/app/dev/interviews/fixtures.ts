@@ -17,7 +17,8 @@ import type { MemoryReading, MemoryStudy } from './memoryPort';
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 export const NOW = Date.UTC(2026, 11, 2, 15, 20);
-export const STUDY_ID = 'study-dev-classroom';
+// The same study as the Overview and Protocol fixtures, so it stands on the same colour.
+export const STUDY_ID = 'study-classroom';
 
 export const ANA: Person = { id: 'person-ana', email: 'ana.silva@uni.example', name: 'Ana Silva', installationOwner: true };
 export const BEN: Person = { id: 'person-ben', email: 'ben.okafor@uni.example', name: 'Ben Okafor', installationOwner: false };

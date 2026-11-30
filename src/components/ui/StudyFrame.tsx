@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
-import { groundOf, type Ground } from './grounds'
+import { studyGround, type Ground } from './grounds'
 import { Verbatim } from './Verbatim'
 import { PLACES, STUDY_STATE_WORDS, type Place } from './words'
 
@@ -51,7 +51,7 @@ export interface StudyFrameProps {
   actions?: ReactNode
   /** A new study not stored yet: the Protocol is its only place, and the frame says "Not saved yet". */
   unsaved?: boolean
-  /** The study's colour, when the study holds one. Without it the study gets `groundOf(studyId)`. */
+  /** The study's colour, when the study holds one. Without it the study gets `studyGround(studyId)`. */
   ground?: Ground
   children: ReactNode
 }
@@ -104,7 +104,7 @@ export function StudyFrame({
     </p>
   ) : null
   return (
-    <div data-study="" data-ground={ground ?? groundOf(studyId)} className="font-sans">
+    <div data-study="" data-ground={studyGround(studyId, ground)} className="font-sans">
       <header ref={head} data-surface="field" className={cn('bleed bg-paper-0 pt-2 text-ink-900', cover ? 'pb-5 sm:pb-7' : 'pb-4')}>
         <Link href={project.href} className="inline-flex min-h-11 items-center text-meta font-semibold text-action md:min-h-8">
           {project.name}

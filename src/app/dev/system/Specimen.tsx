@@ -53,6 +53,7 @@ import {
   VersionLine,
   Wordmark,
   GroundChoice,
+  studyGround,
   type GroundName,
 } from '@/components/ui'
 
@@ -100,13 +101,15 @@ export function Specimen() {
   )
 }
 
+// Each study's colour comes from studyGround, as the frames below take it, so a study is one colour on every example.
 const STUDIES = [
-  { name: 'Classroom AI, spring', ground: 'vermilion', facts: ['Taking participants', '41 interviews', 'version 5'] },
-  { name: 'Marking with machines', ground: 'forest', facts: ['Taking participants', '12 interviews', 'version 2'] },
-  { name: 'Staffroom talk', ground: 'marigold', facts: ['Paused', '63 interviews', 'version 9'] },
-  { name: 'What the head of department said', ground: 'cobalt', facts: ['No participant link yet', 'version 1'] },
-  { name: 'Homework, after', ground: 'pink', facts: ['Not saved yet'] },
+  { ...STUDY, ground: undefined, facts: ['Taking participants', '41 interviews', 'version 5'] },
+  { ...MARKING, facts: ['Taking participants', '12 interviews', 'version 2'] },
+  { ...STAFFROOM, facts: ['Paused', '63 interviews', 'version 9'] },
+  { studyId: 'study-head', studyName: 'What the head of department said', ground: 'cobalt', facts: ['No participant link yet', 'version 1'] },
+  { studyId: 'study-homework', studyName: 'Homework, after', ground: 'pink', facts: ['Not saved yet'] },
 ] as const
+const CLASSROOM = studyGround(STUDY.studyId)
 
 function StudiesExample() {
   return (
@@ -115,7 +118,7 @@ function StudiesExample() {
       <p className="mt-3"><Facts items={['5 studies', 'You own this project', '3 people']} /></p>
       <Register label="Studies" className="mt-8">
         {STUDIES.map((study) => (
-          <StudyRow key={study.name} href="#" name={study.name} ground={study.ground} facts={study.facts} />
+          <StudyRow key={study.studyId} href="#" name={study.studyName} ground={studyGround(study.studyId, study.ground)} facts={study.facts} />
         ))}
       </Register>
     </div>
@@ -125,7 +128,7 @@ function StudiesExample() {
 function ParticipantExample() {
   return (
     <div className="grid gap-10 sm:grid-cols-2 lg:max-w-[52rem]">
-      <ParticipantPage ground="vermilion" className="min-h-0 sm:px-0 sm:pt-10">
+      <ParticipantPage ground={CLASSROOM} className="min-h-0 sm:px-0 sm:pt-10">
         <div className="space-y-6">
           <div className="space-y-2">
             <Label>Research consent</Label>
@@ -136,7 +139,7 @@ function ParticipantExample() {
           <Button variant="primary" className="w-full whitespace-normal">I consent — begin the interview</Button>
         </div>
       </ParticipantPage>
-      <ParticipantPage ground="vermilion" className="min-h-0 sm:px-0 sm:pt-10">
+      <ParticipantPage ground={CLASSROOM} className="min-h-0 sm:px-0 sm:pt-10">
         <div className="space-y-7">
           <Turn speaker="interviewer">How did you first come to use an AI tool in a lesson?</Turn>
           <Turn speaker="participant">It was for marking essays, honestly. I hadn’t planned it at all. My colleague showed me on a Friday afternoon.</Turn>
@@ -202,7 +205,7 @@ const SHELF = [
 ] as const
 
 function GroundChoiceDemo() {
-  const [ground, setGround] = useState<GroundName>('vermilion')
+  const [ground, setGround] = useState<GroundName>(CLASSROOM)
   return <GroundChoice legend="Colour" value={ground} onChange={setGround} className="mt-6" />
 }
 
@@ -472,7 +475,7 @@ function Parts() {
         </Part>
 
         <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said inside a heavy dashed outline: nobody stands behind it yet.">
-          <div data-ground="vermilion" className="max-w-[28rem] space-y-4">
+          <div data-ground={CLASSROOM} className="max-w-[28rem] space-y-4">
             <Disclosure>This is a practice interview. It uses the study’s model and won’t appear in Interviews.</Disclosure>
             <PaperFrame label="What a participant reads" aside="English">
               <Verbatim size="prose" className="text-ink-900">Thank you for your time. If you want to add anything later, write to a.silva@uni.example.</Verbatim>

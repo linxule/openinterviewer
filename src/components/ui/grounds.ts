@@ -63,6 +63,14 @@ export function groundOf(studyId: string): Ground {
 }
 
 /**
+ * A study's colour: the one it holds, or the one its id gives it. Every part
+ * and every page asks this one function, so a study is one colour everywhere.
+ */
+export function studyGround(studyId: string, stored?: Ground | null): Ground {
+  return stored ?? groundOf(studyId)
+}
+
+/**
  * The colour a new study starts on: the first in the palette's order that no
  * other study in the project stands on, so twelve studies are twelve colours.
  * After twelve, the one used least, earliest in the order.

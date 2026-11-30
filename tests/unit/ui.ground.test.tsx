@@ -16,6 +16,7 @@ import {
   StudyRow,
   groundOf,
   nextGround,
+  studyGround,
 } from '@/components/ui';
 import { GROUND_COLOURS, MARK_LUMINANCE, contrast, groundFrom, luminance, markOf, parseHex } from '@/components/ui/grounds';
 
@@ -59,6 +60,19 @@ describe('a study’s colour', () => {
     expect(heading).not.toHaveClass('font-serif');
     expect(heading.closest('[data-surface]')).toHaveAttribute('data-surface', 'sheet');
     expect(screen.getByText('Body').closest('[data-surface]')).toHaveAttribute('data-surface', 'sheet');
+  });
+
+  it('is one colour for one study in every part: the frame and its row in a list both ask studyGround', () => {
+    expect(studyGround('study-classroom')).toBe(groundOf('study-classroom'));
+    expect(studyGround('study-classroom', 'plum')).toBe('plum');
+    const { container } = render(
+      <>
+        {frame()}
+        <ul><StudyRow href="#" name="Classroom AI, spring" ground={studyGround('study-classroom')} /></ul>
+      </>
+    );
+    const grounds = [...container.querySelectorAll('[data-ground]')].map((element) => element.getAttribute('data-ground'));
+    expect(new Set(grounds).size).toBe(1);
   });
 
   it('is a study’s row in a list of studies: one link, on that study’s colour', () => {

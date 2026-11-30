@@ -6,7 +6,7 @@ import { positionsOf } from '@/lib/reading/positions';
 import { ANA, BEN, ROLES, shellFor, STUDIES, type As, type StudyName } from '@/app/dev/interviews/fixtures';
 import { memoryPort, type MemoryStudy } from '@/app/dev/interviews/memoryPort';
 
-const HREF = '/studies/study-dev-classroom/interviews';
+const HREF = '/studies/study-classroom/interviews';
 
 /** How often the page asked the shell to read the study again. */
 let refreshed = 0;

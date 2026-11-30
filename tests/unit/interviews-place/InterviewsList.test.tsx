@@ -5,7 +5,7 @@ import type { InterviewsPort } from '@/components/interviews/port';
 import { ROLES, shellFor, STUDIES, type StudyName } from '@/app/dev/interviews/fixtures';
 import { memoryPort } from '@/app/dev/interviews/memoryPort';
 
-const HREF = '/studies/study-dev-classroom/interviews';
+const HREF = '/studies/study-classroom/interviews';
 
 function open(studyName: StudyName, wrap: (port: InterviewsPort) => InterviewsPort = (port) => port) {
   const study = STUDIES[studyName]();

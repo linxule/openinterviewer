@@ -14,7 +14,7 @@ export { Field, type FieldProps } from './Field'
 export { StudyFrame, PageHeading, type StudyFrameProps, type PageHeadingProps } from './StudyFrame'
 export { ResearcherScope, NightToggle, PaperFrame, ParticipantPage, type PaperFrameProps, type ParticipantPageProps } from './Theme'
 export { Ground, type GroundProps } from './Ground'
-export { GROUNDS, GROUND_COLOURS, GROUND_WORDS, groundOf, nextGround, isGround, type Ground as GroundName } from './grounds'
+export { GROUNDS, GROUND_COLOURS, GROUND_WORDS, groundOf, studyGround, nextGround, isGround, type Ground as GroundName } from './grounds'
 export { GroundChoice, type GroundChoiceProps } from './GroundChoice'
 export { Wordmark } from './Wordmark'
 
