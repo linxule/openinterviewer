@@ -85,6 +85,14 @@ describe('saving a version', () => {
     });
     expect(reply).toEqual({ status: 'not-found' });
     expect(await sql('SELECT project_id, revision FROM studies WHERE id = ?', studyId)).toEqual([{ project_id: NIGHT, revision: 1 }]);
+    // Nor to someone who created a study that has since moved, repeating that save under its key.
+    const moved = crypto.randomUUID();
+    const create = () => workspaceStub().saveRevision({
+      actor: OUTSIDER, studyId: moved, projectId: OTHER, expectedRevision: 0, protocol: protocol(), idempotencyKey: 'key-0000000000000009', now: T0,
+    });
+    expect(await create()).toEqual({ status: 'saved', revision: 1 });
+    await sql('UPDATE studies SET project_id = ? WHERE id = ?', NIGHT, moved);
+    expect(await create()).toEqual({ status: 'not-found' });
   });
 
   it('answers a repeated save from its record, and refuses its key for anything else', async () => {

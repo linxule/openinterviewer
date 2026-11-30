@@ -145,6 +145,9 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   const { sql } = ws;
   const protocolJson = JSON.stringify(validated.protocol);
   const revision = expectedRevision + 1;
+  const found = readStudyWithCurrent(ws, studyId);
+  // An id already used in another project says nothing of the study there, a repeated save included.
+  if (found && projectId !== null && found.study.projectId !== projectId) return notFound;
 
   const receipt = sql
     .exec<{ fingerprint: string; target_id: string | null; disposition: string; expires_at: number }>(
@@ -160,9 +163,6 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
     return written?.protocol_json === protocolJson ? { status: 'saved', revision } : { status: 'key-reused' };
   }
 
-  const found = readStudyWithCurrent(ws, studyId);
-  // An id already used in another project says nothing of the study there.
-  if (found && projectId !== null && found.study.projectId !== projectId) return notFound;
   if (found && found.study.revision !== expectedRevision) {
     return { status: 'stale', current: found.current, people: authorsOf(ws, [found.current]) };
   }
