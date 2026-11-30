@@ -6,7 +6,8 @@ import { addPassage, setDecision } from '../../cloudflare/workspace/passages';
 import { MAX_MEMO_CHARS, type CrossCaseReading, type Memo, type MemoTarget } from '../../src/lib/reading/types';
 import type { Actor } from '../../src/lib/people/types';
 import { T0, mutationSeq, sql } from './fixtures';
-import { ADA, BEN, CODE, STUDY, act, inObject, personFor, seedInterview, seedStudy, seedWorkspace } from './marksFixtures';
+import { ADA, BEN, personFor } from '../fixtures/workerRuntime';
+import { CODE, STUDY, act, inObject, seedInterview, seedStudy, seedWorkspace } from './marksFixtures';
 
 type PersonActor = Extract<Actor, { kind: 'person' }>;
 

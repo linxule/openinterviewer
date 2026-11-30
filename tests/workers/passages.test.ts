@@ -6,7 +6,8 @@ import { positionsOf, transcriptOf } from '../../cloudflare/workspace/transcript
 import { locateQuote } from '../../src/lib/reading/locate';
 import { targetKey, type CrossCaseReading, type Passage } from '../../src/lib/reading/types';
 import { T0, count, mutationSeq, sql } from './fixtures';
-import { ADA, BEN, CODE, STUDY, act, inObject, personFor, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { ADA, BEN, personFor } from '../fixtures/workerRuntime';
+import { CODE, STUDY, act, inObject, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
 
 const ANSWER = 'I let it go. Then I let it go again, and nobody noticed 🙂.';
 const INTERVIEW = 'session-a';

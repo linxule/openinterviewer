@@ -6,26 +6,19 @@ import { reset, runInDurableObject } from 'cloudflare:test';
 import type { Granted } from '../../cloudflare/workspace/access';
 import type { WorkspaceContext } from '../../cloudflare/workspace/context';
 import type { Turn } from '../../src/lib/conversation/types';
-import type { Actor, Person } from '../../src/lib/people/types';
+import type { Actor } from '../../src/lib/people/types';
 import type { Code } from '../../src/lib/protocol/types';
 import type { InterviewMessage, StoredInterview } from '../../src/types';
 import { makeProtocol } from '../fixtures/protocol';
+import { ADA, BEN, personFor } from '../fixtures/workerRuntime';
 import { T0, sql } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
 
 type PersonActor = Extract<Actor, { kind: 'person' }>;
 
-export const ADA: PersonActor = { kind: 'person', email: 'ada@example.test' };
-export const BEN: PersonActor = { kind: 'person', email: 'ben@example.test' };
-
-export function personFor(actor: PersonActor): Person {
-  const local = actor.email.split('@')[0];
-  return { id: `person-${local}`, email: actor.email, name: local[0].toUpperCase() + local.slice(1), installationOwner: false };
-}
-
 export const STUDY = 'study-1';
 export const CODE: Code = { id: 'code-letting-go', label: 'Letting go', addedBy: personFor(ADA).id };
-export const EXECUTION = { release: '6.0.0+synthetic', model: 'synthetic-model', routedProvider: null };
+const EXECUTION = { release: '6.0.0+synthetic', model: 'synthetic-model', routedProvider: null };
 
 /** An empty workspace with Ada and Ben as people and one study whose codebook holds `CODE`. */
 export async function seedWorkspace(): Promise<void> {
