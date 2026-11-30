@@ -67,6 +67,7 @@ import {
 } from './shared';
 import { isKnownProviderModel } from '../providerRegistry';
 import { toGeminiResponseSchema } from './gemini';
+import { claudeOutputSchema } from './claude';
 import { resolveSynthesisModel } from './synthesisModel';
 
 const ROUTING_POLICY = {
@@ -94,9 +95,10 @@ type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & 
  * @openrouter/sdk 1.2.117 types `attempts` as optional). None, or more than
  * one selected endpoint, identifies nothing.
  */
-/** Google's models reject the same JSON Schema keywords behind OpenRouter as they do natively. */
+/** A model behind OpenRouter rejects the same JSON Schema forms as it does natively. */
 function wireSchema(model: string, schema: ProviderJsonSchema): ProviderJsonSchema {
   if (model.startsWith('google/')) return toGeminiResponseSchema(schema);
+  if (model.startsWith('anthropic/')) return claudeOutputSchema(schema);
   return schema;
 }
 

@@ -136,6 +136,28 @@ describe('OpenRouterProvider', () => {
     expect(wire).toContain('"additionalProperties":false');
   });
 
+  it.each([
+    ['anthropic/claude-haiku-5.5', false],
+    ['openai/gpt-6-luna', true],
+  ])('%s: a conversation turn keeps the nullable enum Claude rejects = %s', async (model, keepsNullableEnum) => {
+    sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson()), { model, provider: 'Upstream' }));
+
+    await new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter')).generateInterviewResponse(
+      [],
+      makeStudyConfig({ aiProvider: 'openrouter', aiModel: model }),
+      null,
+      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
+      '',
+    );
+
+    const nullableEnums: unknown[] = [];
+    JSON.stringify(sendMock.mock.calls[0][0].chatRequest.responseFormat.jsonSchema.schema, (_key, node) => {
+      if (node && Array.isArray(node.type) && node.type.includes('null') && Array.isArray(node.enum)) nullableEnums.push(node);
+      return node;
+    });
+    expect(nullableEnums.length > 0).toBe(keepsNullableEnum);
+  });
+
   it('sends the study\'s own configured model and records requested/resolved model and upstream provider', async () => {
     sendMock.mockResolvedValue(completion(JSON.stringify({
       statedPreferences: [],
