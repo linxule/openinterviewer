@@ -12,19 +12,6 @@ vi.mock('next/navigation', () => ({
   useRouter: () => routerMock,
 }));
 
-vi.mock('framer-motion', () => ({
-  AnimatePresence: ({ children }: React.PropsWithChildren) => children,
-  motion: new Proxy({}, {
-    get: (_target, tag: string) => ({
-      children,
-      initial: _initial,
-      animate: _animate,
-      exit: _exit,
-      ...props
-    }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement(tag, props, children),
-  }),
-}));
-
 import { metadata } from '@/app/layout';
 import Onboarding from '@/components/Onboarding';
 import Settings from '@/components/Settings';
