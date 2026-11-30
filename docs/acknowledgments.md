@@ -64,5 +64,5 @@ capabilities against the project's current storage, revision and consent
 contracts. The exploration assistant is a new implementation inspired by the
 researcher's proposal, not a chat implementation imported from the fork.
 
-See the [v5.0.0 release notes](docs/releases/v5.0.0.md) and
-[contribution guidance](CONTRIBUTING.md#credit-and-provenance).
+See the [v5.0.0 release notes](releases/v5.0.0.md) and
+[contribution guidance](../.github/CONTRIBUTING.md#credit-and-provenance).

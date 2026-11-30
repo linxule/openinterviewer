@@ -18,7 +18,7 @@
 //
 // Usage (one provider, one credential):
 //   SMOKE_PROVIDER=openai OPENAI_API_KEY=<injected-in-environment> \
-//     npx vitest run --config vitest.smoke.config.mts
+//     npx vitest run --config tests/smoke/vitest.config.mts
 // Optional: SMOKE_MODEL to override the provider's default model.
 
 import { describe, expect, it } from 'vitest';

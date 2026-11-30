@@ -87,7 +87,7 @@ Do not place real credentials in issues, logs, screenshots, chat transcripts or 
 
 ## Contribute
 
-Contributing or working with a coding agent? Start with [`CONTRIBUTING.md`](CONTRIBUTING.md) and the repository map in [`AGENTS.md`](AGENTS.md). The [development guide](docs/development.md) lists the verification commands, test lanes and release steps.
+Contributing or working with a coding agent? Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) and the repository map in [`AGENTS.md`](AGENTS.md). The [development guide](docs/development.md) lists the verification commands, test lanes and release steps.
 
 ## Documentation
 
@@ -104,7 +104,7 @@ For people running an instance:
 For contributors:
 
 - [Development and verification](docs/development.md): checks, test lanes, live-provider smoke test, releases, provider API and model contract, and project structure
-- [Contributing guide](CONTRIBUTING.md) and [agent and architecture guide](AGENTS.md)
+- [Contributing guide](.github/CONTRIBUTING.md) and [agent and architecture guide](AGENTS.md)
 - [Release notes](docs/releases/), latest [5.4.6](docs/releases/v5.4.6.md)
 - [Translation review, October 2026](docs/translations/REVIEW-2026-10.md)
 
@@ -115,7 +115,7 @@ Thank you to [@8888oukaouka-spec](https://github.com/8888oukaouka-spec) for the
 its study-deletion prototype and historical-analysis change, and the research
 workflow proposal that helped shape v5's evidence exploration, and for the ideas
 behind interview languages, voice input, Markdown export (5.1) and projects (5.3). See
-[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) for the contributions and source commits.
+[the acknowledgments](docs/acknowledgments.md) for the contributions and source commits.
 
 ## License
 

@@ -1,4 +1,4 @@
-// Test-only configuration (vitest.workers.config.mts). Synthetic values only;
+// Test-only configuration (tests/workers/vitest.config.mts). Synthetic values only;
 // never deployed. Jurisdiction stays empty: workerd does not implement DO
 // jurisdictions locally. The compatibility flags match production
 // (wrangler.jsonc), including global_fetch_strictly_public.

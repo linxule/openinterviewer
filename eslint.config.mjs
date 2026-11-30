@@ -90,11 +90,8 @@ export default defineConfig([
   },
   globalIgnores([
     '.next/**',
-    'out/**',
-    'build/**',
     'dist/**',
     'next-env.d.ts',
-    'coverage/**',
     'playwright-report*/**',
     'test-results/**',
     '**/.open-next/**',

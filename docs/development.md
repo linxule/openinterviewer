@@ -1,6 +1,6 @@
 # Development and verification
 
-This guide is for contributors. It covers the verification commands, the test lanes, the paid live-provider smoke test, releases, the provider contract and the project structure. Read [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`AGENTS.md`](../AGENTS.md) first: `AGENTS.md` holds the architecture map, trust boundaries and focused test gates.
+This guide is for contributors. It covers the verification commands, the test lanes, the paid live-provider smoke test, releases, the provider contract and the project structure. Read [`CONTRIBUTING.md`](../.github/CONTRIBUTING.md) and [`AGENTS.md`](../AGENTS.md) first: `AGENTS.md` holds the architecture map, trust boundaries and focused test gates.
 
 ## Run the checks
 
@@ -62,7 +62,7 @@ Live-provider compatibility is a separate, paid check that the fixture suites ca
 Set `SMOKE_EXPLORATION=1` to add one exploration call; authorize 2 paid calls for that opt-in. Each test allows one HTTP attempt, disables automatic retries and uses synthetic interviews only:
 
 ```bash
-SMOKE_PROVIDER=gemini GEMINI_API_KEY=... npx vitest run --config vitest.smoke.config.mts
+SMOKE_PROVIDER=gemini GEMINI_API_KEY=... npx vitest run --config tests/smoke/vitest.config.mts
 ```
 
 It refuses to run with more than one provider credential present, writes nothing, and prints only provider, requested and served model, and a failure class.

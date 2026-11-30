@@ -2,7 +2,7 @@
 
 Thanks for improving OpenInterviewer. This application handles research consent, participant transcripts, researcher credentials, and provider-backed analysis, so small-looking changes can cross important trust boundaries.
 
-Read [`AGENTS.md`](AGENTS.md) first for the architecture map, security invariants, and area-specific tests. Use [`README.md`](README.md) and the guides it links for product behavior and setup.
+Read [`AGENTS.md`](../AGENTS.md) first for the architecture map, security invariants, and area-specific tests. Use [`README.md`](../README.md) and the guides it links for product behavior and setup.
 
 ## Local development
 
@@ -75,7 +75,7 @@ Do not include secrets, provider responses containing participant data, or produ
 
 When a change builds on a contributor's fork, prototype or feedback, name and
 link the contributor and original work in the pull request, release notes and
-[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md). Distinguish reused code from interaction
+[the acknowledgments](../docs/acknowledgments.md). Distinguish reused code from interaction
 design or product ideas.
 
 When importing code, preserve its authorship and license notices, and retain
