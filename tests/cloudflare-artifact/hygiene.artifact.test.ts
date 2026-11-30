@@ -208,7 +208,11 @@ export async function unstable_startWorker(options) {
     }
 
     it('the Cloudflare browser server scrubs, then loads wrangler and starts with synthetic secrets only', async () => {
-      const box = sandbox(['tests/e2e-cloudflare/server.mjs', 'tests/e2e-cloudflare/fixtureData.mjs']);
+      const box = sandbox([
+        'tests/e2e-cloudflare/server.mjs',
+        'tests/e2e-cloudflare/fixtureData.mjs',
+        'tests/cloudflare-restart/synthetic.mjs',
+      ]);
       try {
         const result = await runUntilReady(box.dir, [path.join(box.dir, 'tests/e2e-cloudflare/server.mjs'), '0'], 'ready on');
         expect(result.output).toContain('cloudflare artifact e2e server ready on');
