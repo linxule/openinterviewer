@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
-import { upgradeProtocol, type V5Transport } from '@/lib/protocol/upgrade';
+import { storedModelOf, upgradeProtocol, type V5Transport } from '@/lib/protocol/upgrade';
 import { V5_MODEL_NAMES, V5_PROVIDER_NAMES } from '@/lib/protocol/v5Words';
 import type { AIProviderType } from '@/types';
 import released from './v548/consentPages.json';
@@ -28,6 +28,13 @@ describe('an upgraded 5.x study', () => {
       expect(collapse([page.label, page.name, ...page.blocks, page.acceptLabel].join(' '))).toBe(text);
     },
   );
+
+  it('counts a model as stored only when it names a 5.x provider and a model id', () => {
+    expect(storedModelOf({ aiProvider: 'openrouter', aiModel: 'openai/gpt-6-luna' })).toEqual({ provider: 'openrouter', model: 'openai/gpt-6-luna' });
+    expect(storedModelOf({ aiProvider: 'mistral', aiModel: 'large' })).toBeNull();
+    expect(storedModelOf({ aiProvider: 'claude', aiModel: ' ' })).toBeNull();
+    expect(storedModelOf({ aiModel: 'claude-sonnet-5' })).toBeNull();
+  });
 
   it('makes no promise about a model the study never stored: it runs on the default, with no disclosure or commitment', () => {
     const page = released.pages.find((candidate) => candidate.study === 'allLanguages' && candidate.setting.commitment === 'fixed' && candidate.language === 'en')!;

@@ -55,6 +55,18 @@ const present = (value: unknown): string | undefined => (typeof value === 'strin
 const translations = (value: unknown): Partial<Record<InterviewLanguage, string>> =>
   isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([language, words]) => isInterviewLanguage(language) && typeof words === 'string')) : {};
 
+/**
+ * The model a stored 5.x study named: a 5.x provider and a model id. A study
+ * without one runs on the installation's default, discloses no provider and
+ * is converted paused.
+ */
+export function storedModelOf(stored: object): ModelChoice | null {
+  const { aiProvider, aiModel } = stored as Record<string, unknown>;
+  return typeof aiProvider === 'string' && Object.hasOwn(V5_PROVIDER_NAMES, aiProvider) && present(aiModel)
+    ? { provider: aiProvider as AIProviderType, model: aiModel as string }
+    : null;
+}
+
 /** A stored 5.x record of any shape, read as the upgrade's input: a missing list is empty and a missing text absent. */
 function projectV5(stored: object): V5Study {
   const c = stored as Record<string, unknown>;
@@ -85,9 +97,7 @@ function projectV5(stored: object): V5Study {
     parentStudyId: present(c.parentStudyId),
     aiProviderCommitment: c.aiProviderCommitment === 'fixed' || c.aiProviderCommitment === 'may-change' ? c.aiProviderCommitment : undefined,
     voiceInput: (VOICE_INPUT_MODES as readonly unknown[]).includes(c.voiceInput) ? c.voiceInput as VoiceInputMode : 'off',
-    model: typeof c.aiProvider === 'string' && Object.hasOwn(V5_PROVIDER_NAMES, c.aiProvider) && present(c.aiModel)
-      ? { provider: c.aiProvider as AIProviderType, model: c.aiModel as string }
-      : null,
+    model: storedModelOf(stored),
   };
 }
 
