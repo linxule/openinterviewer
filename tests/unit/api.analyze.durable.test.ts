@@ -11,7 +11,6 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredStudy, makeStudyConfig } from '../fixtures/models';
 import {
-  AI_GATEWAY_ENV,
   analysisQueue,
   clearInvocation,
   cloudflareEnv,
@@ -303,24 +302,6 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
     expect(json).toMatchObject(body);
     if (status === 202 || status === 200) expect(json).toEqual(body);
     expect(JSON.stringify(json)).not.toMatch(/epoch|uninitialized|corrupt/);
-  });
-
-  it('sends the object the same acceptance input on either route', async () => {
-    handlers.acceptAnalysisRetry = () => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } });
-    expect((await post()).status).toBe(202);
-    const gateway = AI_GATEWAY_ENV;
-    for (const [name, value] of Object.entries(gateway)) process.env[name] = value;
-    try {
-      installInvocation({ ...gateway, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue });
-      expect((await post({ headers: { 'Idempotency-Key': OTHER_KEY } })).status).toBe(202);
-    } finally {
-      for (const name of Object.keys(gateway)) delete process.env[name];
-      process.env.AI_TRANSPORT = 'direct';
-    }
-    const [direct, viaGateway] = acceptInputs();
-    expect(Object.keys(viaGateway).sort()).toEqual(Object.keys(direct).sort());
-    expect(viaGateway.input).toEqual(direct.input);
-    expect(JSON.stringify(rpcCalls)).not.toContain(gateway.CF_AI_GATEWAY_TOKEN);
   });
 
   it('a thrown allocation RPC is 503 retryable, never success or failure', async () => {

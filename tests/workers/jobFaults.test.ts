@@ -1,5 +1,6 @@
-// Each direct adapter in workerd, built by the Workers bundler (so
-// @google/genai resolves to its web build), under the queued-synthesis policy.
+// Each adapter in workerd, through the test installation's gateway, built by
+// the Workers bundler (so @google/genai resolves to its web build), under the
+// queued-synthesis policy.
 // A request-counting fetch fixture proves exactly one outbound synthesis
 // request per fault, and the job settles as the FAULTS table below says.
 // Error statuses carry `retry-after-ms: 1`, so an enabled SDK retry would
@@ -7,17 +8,13 @@
 // deterministically.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIProviderType } from '../../src/types';
-import { ProviderTimeoutError } from '../../src/lib/providerErrors';
-import { ClaudeProvider } from '../../src/lib/providers/claude';
-import { GeminiProvider } from '../../src/lib/providers/gemini';
-import { OpenAIProvider } from '../../src/lib/providers/openai';
-import { OpenRouterProvider } from '../../src/lib/providers/openrouter';
 import { providerEndpoint } from '../../src/lib/providers/endpoint';
 import { workspaceStub } from './helpers';
 import {
   analysisRow,
   captureQueue,
   deliver,
+  GATEWAY_ENV,
   installProviderFixture,
   jobRow,
   PROVIDER_MODELS,
@@ -123,32 +120,6 @@ describe('provenance is mandatory', () => {
   });
 });
 
-describe('control: the default policy keeps SDK retries for synchronous paths', () => {
-  it.each([
-    ['openai', () => new OpenAIProvider(PROVIDER_MODELS.openai.requested, 'sk-synthetic', providerEndpoint('openai', { transport: 'direct' })), 3],
-    ['claude', () => new ClaudeProvider(PROVIDER_MODELS.claude.requested, 'sk-ant-synthetic', providerEndpoint('claude', { transport: 'direct' })), 3],
-    ['gemini', () => new GeminiProvider(PROVIDER_MODELS.gemini.requested, 'synthetic-gemini', providerEndpoint('gemini', { transport: 'direct' })), 5],
-    ['openrouter', () => new OpenRouterProvider(PROVIDER_MODELS.openrouter.requested, 'synthetic-openrouter', providerEndpoint('openrouter', { transport: 'direct' })), 3],
-  ] as const)('%s retries a 500 under the default policy but not under queued-synthesis', async (provider, make, defaultRequests) => {
-    // OpenRouter's default backoff has no retry count, only a one-hour budget,
-    // so its fixture recovers after two failures; the others exhaust maxRetries.
-    const recovers = provider === 'openrouter';
-    const fixture = installProviderFixture({ kind: 'status', status: 500, ...(recovers ? { failures: defaultRequests - 1 } : {}) });
-    const config = studyConfig('study-control', provider);
-    const defaultCall = make().synthesizeInterview(HISTORY, config, BEHAVIOR, null);
-    if (recovers) await expect(defaultCall).resolves.toMatchObject({ execution: { provider } });
-    else await expect(defaultCall).rejects.not.toBeInstanceOf(ProviderTimeoutError);
-    expect(fixture.requests).toHaveLength(defaultRequests);
-    // Every retry honoured retry-after-ms: all of them fit inside the queued
-    // test deadline. OpenRouter's own second retry would wait at least 500 ms.
-    expect(fixture.requests[defaultRequests - 1].at - fixture.requests[0].at).toBeLessThan(TEST_DEADLINE_MS);
-    fixture.requests.length = 0;
-    await expect(make().synthesizeInterview(HISTORY, config, BEHAVIOR, null, { kind: 'queued-synthesis', deadlineMs: 5_000 }))
-      .rejects.toThrow();
-    expect(fixture.requests).toHaveLength(1);
-  }, 30_000);
-});
-
 describe('an adapter and its SDK load only when a queued job executes', () => {
   const ADAPTER_MODULES = ['claude', 'openai', 'gemini', 'openrouter'].map((name) => `../../src/lib/providers/${name}`);
 
@@ -171,7 +142,9 @@ describe('an adapter and its SDK load only when a queued job executes', () => {
       'openrouter',
       PROVIDER_MODELS.openrouter.requested,
       'synthetic-openrouter',
-      providerEndpoint('openrouter', { transport: 'direct' }),
+      providerEndpoint('openrouter', {
+        accountId: GATEWAY_ENV.CF_AI_GATEWAY_ACCOUNT_ID, gatewayId: GATEWAY_ENV.CF_AI_GATEWAY_ID, token: GATEWAY_ENV.CF_AI_GATEWAY_TOKEN,
+      }),
     );
     const failure = await provider
       .synthesizeInterview(HISTORY, studyConfig('study-r2', 'openrouter'), BEHAVIOR, null, { kind: 'queued-synthesis', deadlineMs: TEST_DEADLINE_MS })

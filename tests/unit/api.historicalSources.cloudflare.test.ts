@@ -15,7 +15,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
 import {
-  AI_GATEWAY_ENV,
   analysisQueue,
   clearInvocation,
   cloudflareEnv,
@@ -42,7 +41,6 @@ import { buildDatasetDescription } from '@/lib/exploration/dataset';
 import type { StoredAggregateSynthesis, StoredInterview, StoredStudy, StudyConfig } from '@/types';
 
 const CLOUDFLARE_ENV = cloudflareEnv({ OPENAI_API_KEY: 'synthetic-openai-provider-key' });
-const GATEWAY = AI_GATEWAY_ENV;
 
 const STUDY_ID = 'study-cf-historical';
 const CURRENT_REVISION = 3;
@@ -223,7 +221,7 @@ afterEach(() => {
 
 describe('sources collected under another provider, model and transport', () => {
   it.each(routeNames)('%s: runs once on the current study\'s provider, model and gateway route', async (route) => {
-    installRuntime(GATEWAY);
+    installRuntime();
     sources = [
       historical('interview-a', otherProvider),
       historical('interview-b', earlierModel, { providerCommitment: 'may-change', consentTransport: 'cloudflare-gateway' }),
@@ -234,6 +232,6 @@ describe('sources collected under another provider, model and transport', () => 
     expect(response.status).toBe(200);
     expect(providerCall[route]).toHaveBeenCalledOnce();
     expect(providerFactory.mock.calls[0][0]).toMatchObject({ aiProvider: 'gemini', aiModel: CURRENT_MODEL });
-    expect(providerFactory.mock.calls[0][1]).toMatchObject({ route: { transport: 'cloudflare-gateway' } });
+    expect(providerFactory.mock.calls[0][1]).toMatchObject({ route: { gatewayId: 'oi-unit-test' } });
   });
 });

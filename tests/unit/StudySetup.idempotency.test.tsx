@@ -112,7 +112,6 @@ describe('StudySetup create idempotency', () => {
       }
       if (path === '/api/config/status') {
         return jsonResponse(200, {
-          aiTransport: 'direct',
           hasAnthropicKey: true,
           hasGeminiKey: true,
           hasOpenAiKey: true,

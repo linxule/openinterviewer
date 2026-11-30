@@ -27,8 +27,7 @@ describe('provider credential availability on Cloudflare AI Gateway', () => {
     vi.unstubAllEnvs();
   });
 
-  it('decides by the bound provider key, as on direct (the gateway forwards the provider\'s own key)', () => {
-    vi.stubEnv('AI_TRANSPORT', 'cloudflare-gateway');
+  it('decides by the bound provider key (the gateway forwards the provider\'s own key)', () => {
     expect(missingProviderCredential(context, makeStudyConfig({ aiProvider: 'openai', aiModel: 'gpt-5.6-terra' }))).toBeNull();
     expect(missingProviderCredential(context, makeStudyConfig({ aiProvider: 'claude', aiModel: 'claude-sonnet-5' }))).toBe('claude');
     expect(missingProviderCredential(

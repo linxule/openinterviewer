@@ -32,7 +32,6 @@ import {
 
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
 const PROCESS_ENV: Record<string, string> = {
-  AI_TRANSPORT: 'direct',
   SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
   PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
 };

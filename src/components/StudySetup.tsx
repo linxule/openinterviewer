@@ -45,7 +45,6 @@ import { ThankYouSection } from '@/components/studySetup/ThankYouSection';
 import { InterviewLanguagesSection } from '@/components/studySetup/InterviewLanguagesSection';
 import { isInterviewLanguage } from '@/lib/i18n/languages';
 import { VoiceInputSection } from '@/components/studySetup/VoiceInputSection';
-import { isAITransport } from '@/lib/aiTransport';
 
 const sectionsForExample = ['study-details', 'profile-fields', 'core-questions', 'topic-areas', 'ai-provider', 'interview-structure', 'interviewer-manner', 'interview-languages', 'voice-input', 'link-settings', 'consent-text', 'thank-you-text'];
 
@@ -163,7 +162,6 @@ const StudySetupForm: React.FC = () => {
         const data = await res.json().catch(() => ({}));
         if (
           !res.ok ||
-          !isAITransport(data.aiTransport) ||
           typeof data.hasAnthropicKey !== 'boolean' ||
           typeof data.hasGeminiKey !== 'boolean' ||
           (data.hasOpenAiKey !== undefined && typeof data.hasOpenAiKey !== 'boolean') ||
@@ -173,7 +171,6 @@ const StudySetupForm: React.FC = () => {
         }
         if (!cancelled) {
           setConfigStatus({
-            aiTransport: data.aiTransport,
             hasAnthropicKey: data.hasAnthropicKey,
             hasGeminiKey: data.hasGeminiKey,
             // An absent value is not configured; a malformed one fails closed above.

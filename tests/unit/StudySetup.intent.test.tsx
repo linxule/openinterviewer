@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/auth') return json({ authenticated: true });
-    if (url === '/api/config/status') return json({ aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true });
+    if (url === '/api/config/status') return json({ hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true });
     if (init?.method === 'POST' || init?.method === 'PUT') {
       const body = JSON.parse(String(init.body));
       const key = new Headers(init.headers).get('Idempotency-Key');

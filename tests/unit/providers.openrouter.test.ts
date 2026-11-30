@@ -10,6 +10,7 @@ const sendMock = vi.hoisted(() => vi.fn());
 const clientCtorMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@openrouter/sdk', () => ({
+  HTTPClient: class { addHook() { return this; } },
   OpenRouter: class MockOpenRouter {
     chat = { send: sendMock };
     constructor(...args: unknown[]) {
@@ -62,6 +63,7 @@ describe('OpenRouterProvider', () => {
       apiKey: 'or-test',
       appTitle: 'OpenInterviewer',
       serverURL: 'https://openrouter.ai/api/v1',
+      httpClient: expect.anything(),
     });
   });
 
@@ -192,6 +194,7 @@ describe('OpenRouterProvider', () => {
 
     expect(sendMock.mock.calls[0][0].chatRequest.model).toBe(studyModel);
     expect(result.execution).toEqual({
+      aiTransport: 'cloudflare-gateway',
       provider: 'openrouter',
       requestedModel: studyModel,
       model: 'openai/gpt-5.6-sol-2026-08-01',

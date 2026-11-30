@@ -32,6 +32,7 @@ vi.mock('@google/genai', () => ({
   },
 }));
 vi.mock('@openrouter/sdk', () => ({
+  HTTPClient: class { addHook() { return this; } },
   OpenRouter: class MockOpenRouter {
     chat = { send: openrouterSend };
   },
@@ -57,8 +58,8 @@ type Case = {
   mock: ReturnType<typeof vi.fn>;
   /** Index of the per-call request options argument. */
   optionsArg: number;
-  defaultOptions: (deadline: number) => Record<string, unknown>;
-  queuedOptions: (deadline: number) => Record<string, unknown>;
+  /** The per-call options: the deadline, and no SDK retry. */
+  options: (deadline: number) => Record<string, unknown>;
   respond: () => void;
 };
 
@@ -69,8 +70,7 @@ const cases: Case[] = [
     make: () => new ClaudeProvider('claude-sonnet-5', 'sk-ant-test', directEndpoint('claude')),
     mock: claudeCreate,
     optionsArg: 1,
-    defaultOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline }),
-    queuedOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline, maxRetries: 0 }),
+    options: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline, maxRetries: 0 }),
     respond: () => claudeCreate.mockResolvedValue({ model: 'claude-sonnet-5-20260901', content: [{ type: 'text', text }] }),
   },
   {
@@ -79,8 +79,7 @@ const cases: Case[] = [
     make: () => new OpenAIProvider('gpt-6.1-sol', 'sk-test', directEndpoint('openai')),
     mock: openaiCreate,
     optionsArg: 1,
-    defaultOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline }),
-    queuedOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline, maxRetries: 0 }),
+    options: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline, maxRetries: 0 }),
     respond: () => openaiCreate.mockResolvedValue({ model: 'gpt-6.1-sol-2026-09-01', output_text: text }),
   },
   {
@@ -89,8 +88,7 @@ const cases: Case[] = [
     make: () => new GeminiProvider('gemini-3.8-flash', 'gemini-test', directEndpoint('gemini')),
     mock: geminiCreate,
     optionsArg: 1,
-    defaultOptions: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) } }),
-    queuedOptions: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) }, maxRetries: 0 }),
+    options: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) }, maxRetries: 0 }),
     respond: () => geminiCreate.mockResolvedValue({ model: 'gemini-3.8-flash-001', output_text: text }),
   },
   {
@@ -99,8 +97,7 @@ const cases: Case[] = [
     make: () => new OpenRouterProvider('openai/gpt-6.1-sol', 'or-test', directEndpoint('openrouter')),
     mock: openrouterSend,
     optionsArg: 1,
-    defaultOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeoutMs: deadline }),
-    queuedOptions: (deadline) => ({ signal: expect.any(AbortSignal), timeoutMs: deadline, retries: { strategy: 'none' } }),
+    options: (deadline) => ({ signal: expect.any(AbortSignal), timeoutMs: deadline, retries: { strategy: 'none' } }),
     respond: () => openrouterSend.mockResolvedValue({
       model: 'openai/gpt-6.1-sol',
       choices: [{ message: { content: text, model: 'openai/gpt-6.1-sol-2026-09-01' } }],
@@ -116,25 +113,22 @@ beforeEach(() => {
 describe.each(cases)('$provider per-call execution policy', (testCase) => {
   const study = () => makeStudyConfig({ aiProvider: testCase.provider, aiModel: testCase.model });
 
-  it('keeps the default synthesis request options byte-identical when no policy is passed', async () => {
+  it('sends synthesis once at the synthesis deadline when no policy is passed, as with an explicit default policy', async () => {
     testCase.respond();
     await testCase.make().synthesizeInterview(history, study(), behavior, null);
-    expect(testCase.mock).toHaveBeenCalledTimes(1);
-    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.defaultOptions(SYNTHESIS_DEADLINE_MS));
-  });
-
-  it('treats an explicit default policy exactly like no policy', async () => {
-    testCase.respond();
     await testCase.make().synthesizeInterview(history, study(), behavior, null, { kind: 'default' });
-    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.defaultOptions(SYNTHESIS_DEADLINE_MS));
+    expect(testCase.mock).toHaveBeenCalledTimes(2);
+    for (const call of testCase.mock.mock.calls) {
+      expect(call[testCase.optionsArg]).toStrictEqual(testCase.options(SYNTHESIS_DEADLINE_MS));
+    }
   });
 
-  it('disables SDK retries per call and applies the explicit deadline under queued-synthesis', async () => {
+  it('applies the explicit deadline under queued-synthesis', async () => {
     testCase.respond();
     const policy: ProviderExecutionPolicy = { kind: 'queued-synthesis', deadlineMs: 45_000 };
     const result = await testCase.make().synthesizeInterview(history, study(), behavior, null, policy);
     expect(testCase.mock).toHaveBeenCalledTimes(1);
-    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.queuedOptions(45_000));
+    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.options(45_000));
     expect(result.execution.requestedModel).toBe(testCase.model);
   });
 
@@ -144,7 +138,7 @@ describe.each(cases)('$provider per-call execution policy', (testCase) => {
       kind: 'queued-synthesis',
       deadlineMs: SYNTHESIS_DEADLINE_MS * 5,
     });
-    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.queuedOptions(SYNTHESIS_DEADLINE_MS));
+    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.options(SYNTHESIS_DEADLINE_MS));
     await expect(testCase.make().synthesizeInterview(history, study(), behavior, null, {
       kind: 'queued-synthesis',
       deadlineMs: 0,
@@ -152,7 +146,7 @@ describe.each(cases)('$provider per-call execution policy', (testCase) => {
     expect(testCase.mock).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves participant greeting and interview calls on the default policy', async () => {
+  it('sends participant greeting and interview calls once, with no SDK retry', async () => {
     const provider = testCase.make();
     const config = study();
     const turn = JSON.stringify({ message: 'Tell me more.', questionAddressed: null, phaseTransition: null, profileUpdates: [], shouldConclude: false });
@@ -166,10 +160,11 @@ describe.each(cases)('$provider per-call execution policy', (testCase) => {
     await provider.getInterviewGreeting(config);
     reply(turn);
     await provider.generateInterviewResponse(history, config, null, progress, '');
+    expect(testCase.mock).toHaveBeenCalledTimes(2);
     for (const call of testCase.mock.mock.calls) {
       const options = call[testCase.optionsArg] as Record<string, unknown>;
-      expect(options).not.toHaveProperty('maxRetries');
-      expect(options).not.toHaveProperty('retries');
+      if (testCase.provider === 'openrouter') expect(options.retries).toEqual({ strategy: 'none' });
+      else expect(options.maxRetries).toBe(0);
     }
   });
 });

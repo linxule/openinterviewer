@@ -76,7 +76,7 @@ The sample-workspace seed is not the public demo. `/demo` is component-memory-on
 - Operator credential and routes: `src/lib/operatorAuth.ts`, `src/app/api/operator/`
 - Researcher sign-in: `src/app/api/auth/route.ts` bounds the body to 1 KiB and admits each attempt against a failed-attempt budget before comparing the password, failing closed (503) when the budget is unavailable. The client subject (IPv4 address, IPv6 /64, or the shared `unknown`/`subrequest` scope) is `signInBudgetSubject` in `src/lib/runtime/clientAddress.ts`; the budget is `cloudflare/workspace/login.ts`
 
-There is one deployment shape. An installation is one Cloudflare Worker with one administrator session, one SQLite-backed Durable Object holding every research record, a Queue for analysis, and the installation's own provider keys, sent directly or through the installation's Cloudflare AI Gateway (`AI_TRANSPORT=cloudflare-gateway`). Configuration validation is always strict: it never depends on `NODE_ENV`.
+There is one deployment shape. An installation is one Cloudflare Worker with one administrator session, one SQLite-backed Durable Object holding every research record, a Queue for analysis, and the installation's own provider keys, sent through the installation's own Cloudflare AI Gateway. Configuration validation is always strict: it never depends on `NODE_ENV`.
 
 ### Storage
 
@@ -106,8 +106,7 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 - Server-generated synthesis provenance: `src/lib/synthesisProvenance.ts`
 - Bounded request parsing: `src/lib/requestBody.ts`
 - Providers and prompts: `src/lib/providers/`, `src/lib/prompts/`, `src/lib/ai.ts`, `src/lib/interviewerManner.ts`
-- Transport value: `src/lib/aiTransport.ts`
-- Provider endpoints (explicit per-adapter endpoints, direct or Cloudflare AI Gateway routes with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides): `src/lib/providers/endpoint.ts`
+- Provider endpoints (explicit per-adapter endpoints on the installation's Cloudflare AI Gateway with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides): `src/lib/providers/endpoint.ts`
 - Provider result validation/errors: `src/lib/providerValidation.ts`, `src/lib/providerErrors.ts`
 - Evidence citation matching (render-time classification; verdicts never stored): `src/lib/evidence.ts`
 - Explicit study datasets, immutable source manifests and saved question protocol: `src/lib/exploration/`; API entry points `src/app/api/studies/[id]/{dataset,exploration}`; researcher UI `StudyDatasetSelector.tsx`, `StudyExploration.tsx`
@@ -129,7 +128,7 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 - In a study with interview languages, the consent hash is of the chosen language's consent text. Greeting, interview and save name that language and are verified against the same hash, so a switched language fails consent; the saved record's `interviewLanguage` must match it (rechecked by the Durable Object completion). A study without the setting sends and records no language.
 - Researcher preview may call the real provider but must not persist or increment study results.
 - Study revision, link status, ownership, consent, rate limits, and storage uncertainty fail closed.
-- Cloudflare AI Gateway requests go only to the installation's gateway on each provider's native path, carry exactly the six `cf-aig-*` headers, never fall back to direct on a malformed configuration, and record `aiTransport`.
+- Provider requests go only to the installation's Cloudflare AI Gateway on each provider's native path, carry exactly the six `cf-aig-*` headers, and record `aiTransport: 'cloudflare-gateway'`. Without valid gateway settings the Worker is not ready and sends nothing; a stored record without `aiTransport` ran direct (5.x).
 - AI/provider failure is an error. Never substitute a plausible research response, synthesis, or greeting.
 - Completion persistence and study mutation remain atomic and idempotent under retries and concurrency.
 - Project membership is organization metadata, never study configuration or participant authority. Assignment does not advance study revision/timestamps; deleting a project only ungroups studies. Project export requires its distinct final marker, not an inner study marker.
@@ -145,7 +144,7 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 | Public demo | `DemoSimulation.tsx`, `app/demo`, demo tests | accessibility unit test + `npm run test:e2e:cloudflare` |
 | Configuration/setup | `deploymentConfig.ts`, `scripts/check-setup.mjs`, docs | config and setup tests + `npm run test:setup` |
 | Auth/participant authority | `auth.ts`, `proxy.ts`, `researcherContext.ts`, `cloudflare/workspace/participants.ts` | matching auth/consent/link tests + `npm run test:cloudflare` + `npm run check` |
-| Providers/provenance | `aiTransport.ts`, `providers/`, `prompts/`, interview/synthesis routes | transport/provider/provenance tests + `npm run check` |
+| Providers/provenance | `providers/`, `prompts/`, interview/synthesis routes | provider/endpoint/provenance tests + `npm run check` |
 | Completion and export | `Synthesis.tsx`, save/analyze/export routes, `cloudflare/workspace/completion.ts`, `storageService.ts` | lifecycle/save/analysis tests + `npm run test:cloudflare` + `npm run test:e2e:cloudflare` |
 | Structured request logs | `src/lib/requestLog.ts`, `providerErrors.ts`, API catch sites | `requestLog.test.ts` + `providerErrors.test.ts` + health/config contract tests |
 | Participant/preview headers | `src/services/participantHeaders.ts`, `interviewApi.ts`, `storageService.ts`, `Consent.tsx` | `participantHeaders.test.ts` + `participantSessionHeaders.test.ts` + consent/isolation suites |
@@ -160,7 +159,7 @@ Every test tier is credential-free except the smoke tier.
 
 `tests/workers/` runs inside workerd through `@cloudflare/vitest-plugin` (`vitest.workers.config.mts`, `cloudflare/test/`) with the same wrangler and workerd pins as production; it owns the Durable Object, scheduler, fault-cut and provider-request-count claims, and `tests/workers/contract.durable.test.ts` runs the store scenarios in `tests/contract/`. `tests/cloudflare-artifact/`, `tests/cloudflare-restart/` and `tests/e2e-cloudflare/` run the built bundle in `dist/cloudflare/artifact` (never a separate development build) through wrangler's test harness; outbound requests are proxied through Node, where only synthetic provider responses answer and every other destination is refused and recorded. Do not mock internal save/analyze APIs in the browser journeys: they must exercise transcript persistence, queued analysis and researcher recovery across that boundary. The launchers of those lanes (`tests/cloudflare-artifact/harness.ts`, `tests/e2e-cloudflare/server.mjs`, `tests/cloudflare-restart/runner.mjs`) remove credential-like environment variables from their own process before wrangler is loaded and print the removed names, never values; the restart runner is also spawned with an allowlisted environment. `npm run check:cloudflare` removes them from every lane's environment and the build's, and prints the names once. The Worker under test receives only the synthetic bindings its launcher passes. One rule defines "credential-like" for all of them: `CREDENTIAL_NAME` in `scripts/cloudflare/credential-env.mjs`. `tests/setup-cloudflare/` exercises the installer against fake wrangler and Cloudflare API boundaries. `npm run check:cloudflare` runs every lane against a clean commit (untracked files that are not ignored count as dirty) and writes the receipt that `npm run deploy:cloudflare` verifies.
 
-`tests/smoke/` is the paid tier and is excluded from `npm run check`: `vitest.smoke.config.mts` runs one live `synthesizeInterview` through the real direct adapter to confirm the served response names a model. It is gated on `SMOKE_PROVIDER`, refuses if any other provider credential is present, forces direct transport, constructs no store client, and reports metadata or a failure class only. Run it when a provider adapter, SDK, or the provenance requirement changes; fixtures cannot establish live-provider compatibility.
+`tests/smoke/` is the paid tier and is excluded from `npm run check`: `vitest.smoke.config.mts` runs one live `synthesizeInterview` through the real adapter, built in test code on the provider's own API, to confirm the served response names a model. It is gated on `SMOKE_PROVIDER`, refuses if any other provider credential is present, reads no gateway setting, constructs no store client, and reports metadata or a failure class only. Run it when a provider adapter, SDK, or the provenance requirement changes; fixtures cannot establish live-provider compatibility.
 
 ## Canonical commands
 

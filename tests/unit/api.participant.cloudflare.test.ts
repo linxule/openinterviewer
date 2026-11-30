@@ -14,7 +14,6 @@ import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeLinkRecord, makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
 import {
-  AI_GATEWAY_ENV,
   analysisQueue,
   clearInvocation,
   CLOUDFLARE_ENV,
@@ -962,39 +961,15 @@ describe('researcher AI budget on preview routes', () => {
   });
 });
 
-// At the route boundary with a scripted object, on the gateway: consent,
-// turns and save carry no route and record none.
+// At the route boundary with a scripted object: consent records no route.
 describe('the route a participant\'s responses take is not part of consent', () => {
-  function useGateway(): void {
-    stubEnv(AI_GATEWAY_ENV);
-    installInvocation(
-      { ...CLOUDFLARE_ENV, ...AI_GATEWAY_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
-      { kind: 'address', address: ADDRESS },
-    );
-  }
-
-  it('records consent on a gateway installation with no transport in the request or the record', async () => {
-    useGateway();
+  it('records consent with no transport in the request', async () => {
     handlers.recordConsent = () => acceptedConsent;
 
     const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID }));
 
     expect(response.status).toBe(200);
     expect(rpcInputs('recordConsent')[0]).not.toHaveProperty('disclosedTransport');
-  });
-
-  it('a turn and a save succeed after the installation moved to the gateway mid-interview', async () => {
-    useGateway();
-    handlers.persistCompletedInterview = () => ({ status: 'created' });
-
-    expect((await greetingPOST(await participantRequest('/api/greeting', {}))).status).toBe(200);
-    expect((await interviewPOST(await participantRequest('/api/interview', interviewBody))).status).toBe(200);
-    expect(providerFactory.mock.calls[1][1]).toMatchObject({ route: { transport: 'cloudflare-gateway' } });
-    expect((await savePOST(await participantRequest('/api/interviews/save', saveBody()))).status).toBe(200);
-    const [persisted] = rpcInputs('persistCompletedInterview');
-    expect(persisted.interview).not.toHaveProperty('consentTransport');
-    expect(persisted.interview).not.toHaveProperty('providerCommitment');
-    expect(persisted.initialAnalysis).not.toHaveProperty('disclosedTransport');
   });
 });
 

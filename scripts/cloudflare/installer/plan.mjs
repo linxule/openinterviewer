@@ -5,7 +5,6 @@
 import { artifactStatus } from './artifact.mjs';
 import { assertOwnWorkersDevOrigin, checkToolEnvironment, gatewayApiFor, resolveAccount, wranglerFor } from './context.mjs';
 import {
-  AI_TRANSPORT,
   EPOCH_SECRET,
   GATEWAY_ADMIN_TOKEN_ENV,
   GATEWAY_TOKEN_SECRET,
@@ -171,7 +170,6 @@ export async function planCommand(ctx) {
   ];
   const bootstrap = receipt?.bootstrap ?? (options['import-target'] ? 'recovery' : 'open');
   const vars = {
-    AI_TRANSPORT,
     AI_PROVIDER: provider ?? '<--provider>',
     CF_AI_GATEWAY_ACCOUNT_ID: account.id,
     CF_AI_GATEWAY_ID: names.worker,

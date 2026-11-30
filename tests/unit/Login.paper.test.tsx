@@ -20,13 +20,6 @@ afterEach(() => {
 
 describe('Login paper styling', () => {
   it('routes the password control through Field and enables Login only once filled', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      json: vi.fn().mockResolvedValue({
-        aiTransport: 'direct',
-        ready: true,
-      }),
-    }));
-
     render(<Login />);
 
     const input = await screen.findByLabelText('Password');
@@ -39,13 +32,6 @@ describe('Login paper styling', () => {
   });
 
   it('carries no svg', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      json: vi.fn().mockResolvedValue({
-        aiTransport: 'direct',
-        ready: true,
-      }),
-    }));
-
     const { container } = render(<Login />);
     await screen.findByLabelText('Password');
 
@@ -53,13 +39,6 @@ describe('Login paper styling', () => {
   });
 
   it('carries no legacy classes', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      json: vi.fn().mockResolvedValue({
-        aiTransport: 'direct',
-        ready: true,
-      }),
-    }));
-
     const { container } = render(<Login />);
     await screen.findByLabelText('Password');
 

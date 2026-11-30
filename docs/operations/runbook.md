@@ -83,7 +83,7 @@ Every researcher-initiated provider call (preview greeting, turn and analysis, a
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `provider_sdk_env_override` | A var or secret bears an SDK override name (base URL, auth token, custom headers, logging, Vertex selection). | Remove it; `npm run setup:check` names it. |
-| `invalid_cf_ai_gateway_account_id` | `AI_TRANSPORT=cloudflare-gateway` without a 32-character lowercase hex `CF_AI_GATEWAY_ACCOUNT_ID`. | Set it to the installation's account ID (exact value, no spaces). |
+| `invalid_cf_ai_gateway_account_id` | `CF_AI_GATEWAY_ACCOUNT_ID` is missing or not 32 lowercase hex characters. | Set it to the installation's account ID (exact value, no spaces). |
 | `invalid_cf_ai_gateway_id` | `CF_AI_GATEWAY_ID` is missing, malformed or `default`. | Name the installation's own gateway. |
 | `missing_cf_ai_gateway_token` / `weak_cf_ai_gateway_token` | The AI Gateway Run token secret is missing, shorter than 32 characters or contains whitespace. | Bind `CF_AI_GATEWAY_TOKEN` as a secret. |
 
@@ -383,7 +383,7 @@ Concurrency:
 | Outcome | What it means | Next |
 | --- | --- | --- |
 | Job succeeds | Deployed, and `verify --config` found `APP_BASE_URL` ready | Record the deployed commit. |
-| Succeeds with the warning "held in a maintenance state" (verify exit 3) | Deployed; the workspace is held, for example because you drained it. A held Worker that reports an AI transport other than `cloudflare-gateway` fails the verify step instead | Reopen it (`maintenance open …`), then `npm run setup:cloudflare -- verify --config <file with the variable's JSON> --wait-seconds 180`. |
+| Succeeds with the warning "held in a maintenance state" (verify exit 3) | Deployed; the workspace is held, for example because you drained it. A held Worker without valid gateway settings fails the verify step instead | Reopen it (`maintenance open …`), then `npm run setup:cloudflare -- verify --config <file with the variable's JSON> --wait-seconds 180`. |
 | Fails in the config check or the release check | Nothing was uploaded | Fix the cause and dispatch again. |
 | The deploy step fails, the run is cancelled or times out, or the verify step fails | The live version is unknown | See below. |
 

@@ -156,12 +156,7 @@ export function ProviderSection({
       label="AI Provider"
       editing={editing}
       onEdit={onEdit}
-      description={
-        <>
-          Choose which AI model powers your interviews
-          {configStatus?.aiTransport === 'cloudflare-gateway' ? ' through Cloudflare AI Gateway.' : '.'}
-        </>
-      }
+      description="Choose which AI model powers your interviews through Cloudflare AI Gateway."
       read={
         <div className="space-y-2">
           <Coordinate className="block">{selectedProviderName} · {draft.aiModel}</Coordinate>

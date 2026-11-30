@@ -8,12 +8,9 @@
 // Worker serves it.
 
 import { setTimeout as sleep } from 'node:timers/promises';
-import { bootstrapProblems, missingInstallationVars } from '../deploy.mjs';
+import { bootstrapProblems, gatewayVarProblems, missingInstallationVars } from '../deploy.mjs';
 import {
-  ACCOUNT_ID_PATTERN,
-  AI_TRANSPORT,
   GATEWAY_ADMIN_TOKEN_ENV,
-  GATEWAY_ID_PATTERN,
   InstallerError,
   JURISDICTIONS,
   PROVIDER_KEYS,
@@ -130,9 +127,6 @@ export function evaluateProbe(probe) {
   add('health.analysisQueue', hc.analysisQueue === true, `analysisQueue=${hc.analysisQueue} (binding presence only)`);
   add('readiness.response', readiness.status === 200 && readiness.body, responseDetail(readiness));
   add('readiness.ready', r.ready === true, `ready=${r.ready}${errors.length ? `, errors ${errors.join(', ')}` : ''}`);
-  // Required whether or not the workspace is held.
-  const transportMatches = readiness.status === 200 && r.aiTransport === AI_TRANSPORT;
-  add('readiness.aiTransport', transportMatches, `aiTransport=${r.aiTransport}`);
 
   let status;
   if (health.status === 0 && readiness.status === 0) status = 'unreachable';
@@ -140,7 +134,6 @@ export function evaluateProbe(probe) {
   else if (
     errors.length === 1 && errors[0] === 'workspace_maintenance'
     && hc.configuration === true && hc.analysisQueue === true
-    && transportMatches
   ) status = 'held-maintenance';
   else status = 'not-ready';
   const terminal = errors.find((code) => TERMINAL_WORKSPACE_ERRORS.includes(code)) ?? null;
@@ -172,7 +165,7 @@ export function checkInstallationConfig({ template, receipt, configPath }) {
   if (!actual) return { ok: false, diffs: [`installation config ${configPath} is missing`], templateDrift: [] };
   const bootstrap = receipt.phases?.['workspace-init'] ? '' : receipt.bootstrap;
   const expected = buildInstallationConfig(template, receipt, { bootstrap });
-  const owned = ['AI_TRANSPORT', 'AI_PROVIDER', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID', 'APP_BASE_URL', 'WORKSPACE_ID', 'WORKSPACE_JURISDICTION', 'WORKSPACE_BOOTSTRAP', 'ANALYSIS_LANGUAGE'];
+  const owned = ['AI_PROVIDER', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID', 'APP_BASE_URL', 'WORKSPACE_ID', 'WORKSPACE_JURISDICTION', 'WORKSPACE_BOOTSTRAP', 'ANALYSIS_LANGUAGE'];
   // update's drift check ignores ANALYSIS_LANGUAGE (update itself changes it), so verify is
   // where a receipt/config mismatch shows. A config written before the var existed is English.
   const value = (identity, name) => (name === 'ANALYSIS_LANGUAGE' ? identity.vars[name] ?? '' : identity.vars[name]);
@@ -263,36 +256,12 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
   };
 }
 
-/** The AI_TRANSPORT values the Worker's route rules accept. */
-const WORKER_TRANSPORTS = ['direct', AI_TRANSPORT];
-
-/**
- * The transport rules as the Worker enforces them (src/lib/providers/endpoint.ts): direct with
- * both gateway identifiers empty, or cloudflare-gateway with a 32-hex account
- * ID and a gateway ID other than `default`. A config the installer writes is
- * always cloudflare-gateway; the readiness probe expects it.
- */
-export function transportProblems(vars = {}) {
-  const transport = vars.AI_TRANSPORT;
-  if (!WORKER_TRANSPORTS.includes(transport)) {
-    return [`vars.AI_TRANSPORT: expected ${WORKER_TRANSPORTS.map((value) => `"${value}"`).join(' or ')}, found ${JSON.stringify(transport)}`];
-  }
-  const account = vars.CF_AI_GATEWAY_ACCOUNT_ID ?? '';
-  const gateway = vars.CF_AI_GATEWAY_ID ?? '';
-  if (transport !== AI_TRANSPORT) {
-    return (account !== '' || gateway !== '') ? ['vars.CF_AI_GATEWAY_ACCOUNT_ID and CF_AI_GATEWAY_ID must be empty with AI_TRANSPORT "direct"'] : [];
-  }
-  const problems = [];
-  if (!ACCOUNT_ID_PATTERN.test(account)) problems.push('vars.CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character lowercase hexadecimal account ID');
-  if (!GATEWAY_ID_PATTERN.test(gateway) || gateway === 'default') problems.push('vars.CF_AI_GATEWAY_ID is not a gateway id other than default');
-  return problems;
-}
-
 /**
  * Receipt-less local check of an installation config about to be (or just)
  * deployed by another owner, such as the CI promotion job: the deploy.mjs
  * preconditions a finished installation must meet (template, required vars,
- * WORKSPACE_BOOTSTRAP empty) plus well-formed transport and identity values.
+ * WORKSPACE_BOOTSTRAP empty, well-formed gateway identifiers) plus
+ * well-formed identity values.
  * Returns { ok, diffs, templateDrift, origin }.
  */
 export function checkDeployedConfig({ template, config }) {
@@ -300,9 +269,7 @@ export function checkDeployedConfig({ template, config }) {
   const diffs = [];
   for (const name of missingInstallationVars(vars)) diffs.push(`vars.${name} is empty`);
   diffs.push(...bootstrapProblems(vars));
-  diffs.push(...transportProblems(vars));
-  // The Worker still accepts direct; an installation config never carries it.
-  if (vars.AI_TRANSPORT === 'direct') diffs.push(`vars.AI_TRANSPORT is "direct"; an installation sends provider requests through its Cloudflare AI Gateway (${AI_TRANSPORT})`);
+  diffs.push(...gatewayVarProblems(vars));
   if (vars.AI_PROVIDER && !Object.hasOwn(PROVIDER_KEYS, vars.AI_PROVIDER)) diffs.push(`vars.AI_PROVIDER ${JSON.stringify(vars.AI_PROVIDER)} is not a supported provider`);
   if (vars.WORKSPACE_ID && !WORKSPACE_ID_PATTERN.test(vars.WORKSPACE_ID)) diffs.push('vars.WORKSPACE_ID is not ws_ followed by 32 hex characters');
   if (!Object.values(JURISDICTIONS).includes(vars.WORKSPACE_JURISDICTION ?? '')) diffs.push(`vars.WORKSPACE_JURISDICTION ${JSON.stringify(vars.WORKSPACE_JURISDICTION)} is not eu, fedramp or empty`);

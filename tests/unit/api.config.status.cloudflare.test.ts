@@ -6,7 +6,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  AI_GATEWAY_ENV,
   analysisQueue,
   clearInvocation,
   cloudflareEnv,
@@ -60,12 +59,11 @@ afterEach(() => {
 });
 
 describe('GET /api/config/status', () => {
-  it('reports the transport and key availability, keys as booleans only', async () => {
+  it('reports key availability as booleans only, never the gateway token', async () => {
     const response = await statusGET();
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toEqual({
-      aiTransport: 'direct',
       hasAnthropicKey: false,
       hasGeminiKey: false,
       hasOpenAiKey: true,
@@ -74,22 +72,7 @@ describe('GET /api/config/status', () => {
       analysisLanguage: 'en',
     });
     expect(JSON.stringify(body)).not.toContain(OPENAI_KEY);
-  });
-
-  it('reports Cloudflare AI Gateway, with availability still decided by the bound keys', async () => {
-    process.env.AI_TRANSPORT = 'cloudflare-gateway';
-    installInvocation(AI_GATEWAY_ENV);
-    const body = await (await statusGET()).json();
-    expect(body).toEqual({
-      aiTransport: 'cloudflare-gateway',
-      hasAnthropicKey: false,
-      hasGeminiKey: false,
-      hasOpenAiKey: true,
-      hasOpenRouterKey: false,
-      hasVoiceTranscription: false,
-      analysisLanguage: 'en',
-    });
-    expect(JSON.stringify(body)).not.toContain('synthetic-ai-gateway-run-token');
+    expect(JSON.stringify(body)).not.toContain(CLOUDFLARE_ENV.CF_AI_GATEWAY_TOKEN);
   });
 
   it('provider key availability comes from the Worker invocation env', async () => {
@@ -109,10 +92,5 @@ describe('GET /api/config/status', () => {
     installInvocation({ WORKSPACE_STORE: undefined });
     const response = await statusGET();
     expect(response.status).toBe(503);
-  });
-
-  it('an unsupported AI_TRANSPORT is 503, never a signed-out 401', async () => {
-    process.env.AI_TRANSPORT = 'gateway';
-    expect((await statusGET()).status).toBe(503);
   });
 });

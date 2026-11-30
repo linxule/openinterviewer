@@ -17,7 +17,8 @@ const request = vi.hoisted(() => vi.fn());
 vi.mock('@anthropic-ai/sdk', () => ({ default: class { messages = { create: request }; } }));
 vi.mock('@google/genai', () => ({ GoogleGenAI: class { interactions = { create: request }; } }));
 vi.mock('openai', () => ({ default: class { responses = { create: request }; } }));
-vi.mock('@openrouter/sdk', () => ({ OpenRouter: class { chat = { send: request }; } }));
+vi.mock('@openrouter/sdk', () => ({
+  HTTPClient: class { addHook() { return this; } }, OpenRouter: class { chat = { send: request }; } }));
 
 const payload = {
   answer: 'One tentative pattern, with contrary evidence.',
@@ -63,6 +64,7 @@ describe.each(cases)('$provider exploration', (testCase) => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(result.value).toEqual(payload);
     expect(result.execution).toEqual({
+      aiTransport: 'cloudflare-gateway',
       provider: testCase.provider, requestedModel: testCase.model, model: `${testCase.model}-snapshot`,
       ...(testCase.provider === 'openrouter' ? { routedProvider: 'OpenAI' } : {}),
     });

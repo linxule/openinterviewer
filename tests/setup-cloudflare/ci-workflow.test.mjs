@@ -2,7 +2,7 @@
 // run-level concurrency (GitHub applies the cancel-in-progress value of the
 // run that arrives to every in-progress run in the same group, and a
 // cancelled run takes its jobs with it), the order of the promotion steps, and
-// the deployment contract steps (one per transport, each passing setup:check).
+// the deployment contract step (it passes setup:check).
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -122,15 +122,13 @@ test('the workflow has the quality and cloudflare jobs, and promotion only after
   assert.deepEqual(Object.keys(workflow.jobs), ['quality', 'cloudflare', 'promote-cloudflare']);
 });
 
-test('CI validates the deployment contract on both transports, and each fixture environment passes setup:check', () => {
+test('CI validates the deployment contract once, and its fixture environment passes setup:check', () => {
   const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? [])
     .filter((step) => /^npm run setup:check\b/.test(String(step.run ?? '')));
-  const transports = [];
   const dir = mkdtempSync(path.join(tmpdir(), 'oi-ci-setup-check-'));
   try {
     steps.forEach((step, index) => {
       const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([name, value]) => [name, String(value ?? '')]));
-      transports.push(env.AI_TRANSPORT);
       // --env-file makes the checker read only this file, never the caller's environment or local .env files.
       const envFile = path.join(dir, `step-${index}.env`);
       writeFileSync(envFile, Object.entries(env).map(([name, value]) => `${name}=${value}`).join('\n'));
@@ -146,5 +144,5 @@ test('CI validates the deployment contract on both transports, and each fixture 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  assert.deepEqual(transports.sort(), ['cloudflare-gateway', 'direct']);
+  assert.equal(steps.length, 1);
 });

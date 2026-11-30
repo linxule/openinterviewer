@@ -49,7 +49,7 @@ import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { scrubCredentials, scrubNotice } from '../../scripts/cloudflare/credential-env.mjs';
 import { GREETING, SYNTHESIS } from '../e2e-cloudflare/fixtureData.mjs';
-import { FAILED_PREFIX, HELD_PREFIX, READY_PREFIX, SECRETS, SERVED_MODEL } from './synthetic.mjs';
+import { FAILED_PREFIX, HELD_PREFIX, OPENAI_GATEWAY_URL, READY_PREFIX, SECRETS, SERVED_MODEL } from './synthetic.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ARTIFACT_WORKER_DIR = path.join(ROOT, 'dist/cloudflare/artifact/worker');
@@ -152,7 +152,7 @@ async function openAiResponse(request) {
 
 async function outboundService(request) {
   const url = new URL(request.url);
-  if (workerKind === 'artifact' && request.method === 'POST' && url.origin === 'https://api.openai.com' && url.pathname === '/v1/responses') {
+  if (workerKind === 'artifact' && request.method === 'POST' && `${url.origin}${url.pathname}` === OPENAI_GATEWAY_URL) {
     return openAiResponse(request);
   }
   if (workerKind === 'txprobe' && url.origin === 'https://restart-probe.invalid' && url.pathname === '/hold') {

@@ -1,7 +1,6 @@
 import type { ProviderExecution, ProviderExecutionPolicy, ProviderResult } from '../ai';
 import type { AIProviderType, AggregateSynthesisProviderPayload, AggregateSynthesisResult, StudyConfig } from '@/types';
 import type { FollowupStudy } from '../providerValidation';
-import type { EffectiveTransport } from './endpoint';
 import { ProviderFailure } from '../providerErrors';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
 
@@ -29,18 +28,6 @@ export function isQueuedSynthesis(
   policy: ProviderExecutionPolicy | undefined,
 ): policy is Extract<ProviderExecutionPolicy, { kind: 'queued-synthesis' }> {
   return policy?.kind === 'queued-synthesis';
-}
-
-/**
- * Whether a provider call must be one HTTP attempt with no SDK retry: queued
- * synthesis, study exploration and every call on the Cloudflare AI Gateway
- * transport. Direct interactive calls keep the SDK defaults.
- */
-export function singleAttempt(
-  transport: EffectiveTransport,
-  policy?: ProviderExecutionPolicy,
-): boolean {
-  return transport === 'cloudflare-gateway' || isQueuedSynthesis(policy) || policy?.kind === 'exploration';
 }
 
 /** Exploration always has one attempt, even if callers omit the policy. */
@@ -76,15 +63,14 @@ export function providerResult<T>(
 }
 
 /**
- * `transport` is the endpoint the adapter actually used; only the Cloudflare
- * AI Gateway is recorded (`aiTransport`), so direct provenance is unchanged.
+ * Every adapter call goes through the installation's Cloudflare AI Gateway,
+ * which `aiTransport` records; a stored execution without it ran direct (5.x).
  */
 export function execution(
   provider: AIProviderType,
   requestedModel: string,
   responseModel?: string | null,
   routedProvider?: string | null,
-  transport: 'direct' | 'cloudflare-gateway' = 'direct',
 ): ProviderExecution {
   const model = typeof responseModel === 'string' ? responseModel.trim() : '';
   if (!model) {
@@ -95,7 +81,7 @@ export function execution(
     requestedModel,
     model,
     ...(routedProvider?.trim() ? { routedProvider: routedProvider.trim() } : {}),
-    ...(transport === 'cloudflare-gateway' ? { aiTransport: 'cloudflare-gateway' as const } : {}),
+    aiTransport: 'cloudflare-gateway',
   };
 }
 

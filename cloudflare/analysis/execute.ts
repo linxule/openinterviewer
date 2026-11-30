@@ -27,7 +27,7 @@ import type {
   StudyConfig,
 } from '../../src/types';
 import { serializedBytes } from '../../src/lib/byteSize';
-import type { EffectiveTransport, ProviderEndpoint } from '../../src/lib/providers/endpoint';
+import type { ProviderEndpoint } from '../../src/lib/providers/endpoint';
 
 export type JobOutcome = FinishAnalysisJobInput['outcome'];
 export type ClassifiedOutcome = { outcome: JobOutcome; reason?: RequestLogReason };
@@ -149,15 +149,12 @@ export function classifyProviderException(error: unknown): ClassifiedOutcome {
 /**
  * Run one synthesis for the claimed generation. Never throws. The deadline
  * bounds the provider request; the consumer loads the adapter before the
- * start marker (loadQueuedSynthesisProvider). `transport` is the endpoint the
- * adapter was built for: a result whose execution reports another transport
- * is invalid output, never attached.
+ * start marker (loadQueuedSynthesisProvider).
  */
 export async function executeQueuedSynthesis(
   provider: Synthesizer,
   inputs: ClaimedAnalysisInputs,
   deadlineMs: number,
-  transport: EffectiveTransport = 'direct',
 ): Promise<ClassifiedOutcome> {
   const { frozen, interview } = inputs;
   const studyConfig: StudyConfig = {
@@ -178,10 +175,7 @@ export async function executeQueuedSynthesis(
     return classifyProviderException(error);
   }
   const provenance = executionProvenance(result.execution);
-  if (
-    !provenance
-    || (provenance.aiTransport ?? 'direct') !== transport
-  ) {
+  if (!provenance) {
     return { outcome: { kind: 'failed', failureKind: 'invalid-output' }, reason: 'invalid' };
   }
   let synthesis;

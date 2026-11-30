@@ -1,6 +1,6 @@
 // GET /api/config/readiness — public deployment readiness (always 200):
-// the resolved AI transport (null while AI_TRANSPORT is unsupported), whether
-// the configuration and the workspace are ready, and safe error identifiers.
+// whether the configuration and the workspace are ready, and safe error
+// identifiers.
 // Never secret or URL values. It never writes, dispatches work or calls a
 // provider.
 
@@ -32,7 +32,6 @@ export async function GET() {
   const error = config.ready ? await workspaceError() : null;
   return NextResponse.json(
     {
-      aiTransport: config.aiTransport,
       ready: config.ready && !error,
       errors: error ? [...config.errors, error] : config.errors,
     },

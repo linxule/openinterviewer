@@ -4,19 +4,16 @@
 //
 // Scope, deliberately narrow:
 // - Skipped entirely unless SMOKE_PROVIDER names one provider.
-// - The direct route is passed explicitly, exactly as a request on a direct
-//   installation resolves it; nothing is read from or written to any store.
+// - The adapter is built on the provider's own API (tests/unit/directEndpoint.ts),
+//   not a gateway; nothing is read from or written to any store.
 // - Synthetic study and transcript only. Output: provider, requested model,
 //   served model, routed provider, and a failure class. Never the synthesis
 //   body, never a raw response, never a key.
 // - Every test refuses to start unless exactly one provider credential is set.
-// - The synthesis and exploration calls are one HTTP attempt each: their
-//   execution policy disables SDK retries. SMOKE_EXPLORATION=1 adds the
-//   exploration call. SMOKE_TURN=low|medium adds a greeting (always low) and
-//   one conversation turn at that effort (synthesis always runs at medium).
-//   Those two are not single-attempt: on the direct route they keep each
-//   SDK's default retries, so a retryable failure can make more than one
-//   attempt per call, and the adapter API offers no way to turn that off.
+// - Every call is one HTTP attempt: the adapters disable SDK retries.
+//   SMOKE_EXPLORATION=1 adds the exploration call. SMOKE_TURN=low|medium adds
+//   a greeting (always low) and one conversation turn at that effort
+//   (synthesis always runs at medium).
 // - On failure the original error is never rethrown: see smokeFailure.ts.
 //
 // Usage (one provider, one credential):
@@ -25,13 +22,16 @@
 // Optional: SMOKE_MODEL to override the provider's default model.
 
 import { describe, expect, it } from 'vitest';
-import { getInterviewProvider, isProviderType, type AIProviderKeys } from '@/lib/providers';
+import type { AIProvider } from '@/lib/ai';
+import { ClaudeProvider, GeminiProvider, OpenAIProvider, OpenRouterProvider, isProviderType } from '@/lib/providers';
+import { directEndpoint } from '../unit/directEndpoint';
 import { classifySmokeFailure, sanitizedSmokeError } from './smokeFailure';
 import {
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
+  type AIProviderType,
   type BehaviorData,
   type InterviewMessage,
   type StudyConfig,
@@ -104,16 +104,19 @@ function requireOneCredential(name: keyof typeof KEY_ENV): void {
   }
 }
 
-/** The one injected credential on the direct route; a gateway configuration in the shell is never inherited. */
-function directKeys(name: keyof typeof KEY_ENV): AIProviderKeys {
+/** The study's adapter on the provider's own API, with the one injected credential; a gateway configuration in the shell is never read. */
+function directAdapter(study: StudyConfig): AIProvider {
+  const name = study.aiProvider as AIProviderType;
   const key = process.env[KEY_ENV[name]] ?? '';
-  return {
-    geminiApiKey: name === 'gemini' ? key : null,
-    anthropicApiKey: name === 'claude' ? key : null,
-    openaiApiKey: name === 'openai' ? key : null,
-    openrouterApiKey: name === 'openrouter' ? key : null,
-    route: { transport: 'direct' },
-  };
+  const model = study.aiModel as string;
+  const endpoint = directEndpoint(name);
+  switch (name) {
+    case 'gemini': return new GeminiProvider(model, key, endpoint);
+    case 'claude': return new ClaudeProvider(model, key, endpoint);
+    case 'openai': return new OpenAIProvider(model, key, endpoint);
+    case 'openrouter': return new OpenRouterProvider(model, key, endpoint);
+    default: throw new Error(`unknown provider ${name}`);
+  }
 }
 
 describe.skipIf(!provider)('live provider provenance smoke', () => {
@@ -123,7 +126,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
 
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
     const study = syntheticStudy(provider, model);
-    const adapter = getInterviewProvider(study, directKeys(provider));
+    const adapter = directAdapter(study);
 
     try {
       const result = await adapter.synthesizeInterview(TRANSCRIPT, study, BEHAVIOR, null, {
@@ -157,7 +160,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
     requireOneCredential(provider);
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
     const study = syntheticStudy(provider, model);
-    const adapter = getInterviewProvider(study, directKeys(provider));
+    const adapter = directAdapter(study);
     try {
       const greeting = await adapter.getInterviewGreeting(study);
       const turn = await adapter.generateInterviewResponse(
@@ -191,7 +194,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
       status: 'completed', studyRevision: 1, collectionConfig: study,
     };
     try {
-      const result = await getInterviewProvider(study, directKeys(provider)).exploreStudy({
+      const result = await directAdapter(study).exploreStudy({
         question: 'What replacement triggers does this participant describe? Cite the interview and explain the limits of this one-person dataset.',
         studyConfig: study, interviews: [interview],
       }, { kind: 'exploration', deadlineMs: 120_000 });

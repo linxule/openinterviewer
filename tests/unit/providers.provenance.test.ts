@@ -31,6 +31,7 @@ vi.mock('openai', () => ({
   },
 }));
 vi.mock('@openrouter/sdk', () => ({
+  HTTPClient: class { addHook() { return this; } },
   OpenRouter: class {
     chat = { send: providerRequest };
   },
@@ -111,6 +112,7 @@ describe.each([
     const result = await adapter.synthesizeInterview([], config, behavior, null);
 
     expect(result.execution).toEqual({
+      aiTransport: 'cloudflare-gateway',
       provider,
       requestedModel,
       model: servedModel,

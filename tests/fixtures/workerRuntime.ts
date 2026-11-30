@@ -21,8 +21,10 @@ export const ORIGIN = 'https://openinterviewer.example.workers.dev';
 
 /** Every value a ready installation needs, all synthetic; Gemini is the provider. */
 export const CLOUDFLARE_ENV: Readonly<Record<string, string>> = {
-  AI_TRANSPORT: 'direct',
   AI_PROVIDER: 'gemini',
+  CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+  CF_AI_GATEWAY_ID: 'oi-unit-test',
+  CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
   APP_BASE_URL: ORIGIN,
   ADMIN_PASSWORD: 'synthetic-admin-password-1',
   SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
@@ -40,14 +42,6 @@ export const OPENAI_PROVIDER = {
   AI_PROVIDER: 'openai',
   GEMINI_API_KEY: undefined,
   OPENAI_API_KEY: 'synthetic-openai-provider-key',
-} as const;
-
-/** Overrides that send provider calls through the installation's AI Gateway. */
-export const AI_GATEWAY_ENV = {
-  AI_TRANSPORT: 'cloudflare-gateway',
-  CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-  CF_AI_GATEWAY_ID: 'oi-unit-test',
-  CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
 } as const;
 
 /** CLOUDFLARE_ENV with single values replaced or added; `undefined` removes one. */

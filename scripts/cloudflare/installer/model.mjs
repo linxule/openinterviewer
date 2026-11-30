@@ -82,12 +82,6 @@ export const PHASES = [
 export const RECEIPT_FORMAT_VERSION = 2;
 export const SUPPORTED_RECEIPT_FORMATS = [1, 2];
 
-/**
- * The AI_TRANSPORT var of every installation config, and the `aiTransport`
- * the Worker's readiness endpoint must report: provider requests go through
- * the installation's own Cloudflare AI Gateway.
- */
-export const AI_TRANSPORT = 'cloudflare-gateway';
 /** The AI Gateway Run token: a Worker secret, supplied on protected input. */
 export const GATEWAY_TOKEN_SECRET = 'CF_AI_GATEWAY_TOKEN';
 /**

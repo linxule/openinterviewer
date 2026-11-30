@@ -17,9 +17,6 @@ type AuthReply = { status: number; body: Record<string, unknown> };
 
 function stubServer(auth: AuthReply) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-    if (String(input) === '/api/config/readiness') {
-      return new Response(JSON.stringify({ aiTransport: 'direct', ready: true, errors: [] }));
-    }
     if (String(input) === '/api/auth') return new Response(JSON.stringify(auth.body), { status: auth.status });
     throw new Error(`Unexpected fetch: ${String(input)}`);
   });

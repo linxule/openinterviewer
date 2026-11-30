@@ -63,7 +63,7 @@ describe('end-to-end durable analysis', () => {
     expect(result.explicitAcks).toHaveLength(1);
     expect(result.retryMessages).toEqual([]);
     expect(provider.requests).toHaveLength(1);
-    expect(provider.requests[0]).toMatchObject({ provider: 'claude', url: 'https://api.anthropic.com/v1/messages' });
+    expect(provider.requests[0]).toMatchObject({ provider: 'claude', url: `${GATEWAY_BASE}/anthropic/v1/messages` });
     expect(provider.requests[0].body).toMatchObject({ model: PROVIDER_MODELS.claude.requested });
     expect(provider.unexpected).toEqual([]);
     const row = await analysisRow(job.interviewId);
@@ -72,6 +72,7 @@ describe('end-to-end durable analysis', () => {
       aiProvider: 'claude',
       aiModel: PROVIDER_MODELS.claude.served,
       requestedAiModel: PROVIDER_MODELS.claude.requested,
+      aiTransport: 'cloudflare-gateway',
     });
     expect(JSON.parse(row?.synthesis_json ?? 'null')).toEqual(SYNTHESIS);
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'complete', next_due_at: null });
@@ -156,7 +157,6 @@ describe('end-to-end durable analysis', () => {
   it.each([
     ['an SDK base-URL override', { ANTHROPIC_BASE_URL: 'https://attacker.invalid' }],
     ['an SDK custom-header override', { ANTHROPIC_CUSTOM_HEADERS: 'x-synthetic: 1' }],
-    ['an unsupported transport', { AI_TRANSPORT: 'gateway' }],
   ])('refuses %s before the start marker, without any provider request', async (_label, env) => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
@@ -206,6 +206,7 @@ describe('end-to-end durable analysis', () => {
       aiProvider: 'openai',
       aiModel: 'gpt-retired-2026-01-01',
       requestedAiModel: 'gpt-retired',
+      aiTransport: 'cloudflare-gateway',
     });
   });
 
@@ -518,7 +519,7 @@ describe('deletion and restore fences', () => {
 // through the real consumer: the gateway route from this
 // invocation's env, the exact header set, the consent coverage check before
 // the start marker, and the one-request outcome classes.
-describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
+describe('Cloudflare AI Gateway in the Queue consumer', () => {
   const GATEWAY_URL = {
     claude: `${GATEWAY_BASE}/anthropic/v1/messages`,
     openai: `${GATEWAY_BASE}/openai/responses`,
@@ -542,7 +543,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
       const job = await seedJob({ provider: providerName });
       const provider = installProviderFixture({ kind: 'success' });
       const output = captureConsole();
-      const result = await deliver([job.message], { env: GATEWAY_ENV });
+      const result = await deliver([job.message]);
       expect(result.explicitAcks).toHaveLength(1);
       expect(provider.unexpected).toEqual([]);
       expect(provider.requests).toHaveLength(1);
@@ -558,53 +559,46 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
       });
       const read = await workspaceStub().getInterview({ interviewId: job.interviewId });
       expect(read).toMatchObject({ status: 'found', interview: { aiTransport: 'cloudflare-gateway' } });
-      expect(output.text()).toContain('"transport":"cloudflare-gateway"');
       expect(output.text()).not.toContain(GATEWAY_ENV.CF_AI_GATEWAY_TOKEN);
     },
   );
 
-  it('routes through the gateway from the invocation env even when process.env says direct', async () => {
+  it('ignores a 5.x AI_TRANSPORT in the invocation env', async () => {
     const job = await seedJob({ provider: 'claude' });
-    vi.stubEnv('AI_TRANSPORT', 'direct');
-    try {
-      const provider = installProviderFixture({ kind: 'success' });
-      await deliver([job.message], { env: GATEWAY_ENV });
-      expect(provider.requests.map((request) => request.url)).toEqual([GATEWAY_URL.claude]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const provider = installProviderFixture({ kind: 'success' });
+    await deliver([job.message], { env: { AI_TRANSPORT: 'direct' } as never });
+    expect(provider.requests.map((request) => request.url)).toEqual([GATEWAY_URL.claude]);
   });
 
   it('runs a job whose interview consented under direct through the gateway', async () => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
-    const result = await deliver([job.message], { env: GATEWAY_ENV });
+    const result = await deliver([job.message]);
     expect(result.explicitAcks).toHaveLength(1);
     expect(provider.requests.map((request) => request.url)).toEqual([GATEWAY_URL.claude]);
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete' });
   });
 
-  it('runs direct a job a 5.x object froze with the gateway disclosure', async () => {
+  it('runs through the gateway a job a 5.x object froze with the gateway disclosure', async () => {
     const job = await seedJob({ provider: 'openai', disclosedTransport: 'cloudflare-gateway' });
     const provider = installProviderFixture({ kind: 'success' });
     await deliver([job.message]);
-    expect(provider.requests.map((request) => request.url)).toEqual(['https://api.openai.com/v1/responses']);
-    expect(Object.keys(provider.requests[0].headers).filter((name) => name.startsWith('cf-aig-'))).toEqual([]);
+    expect(provider.requests.map((request) => request.url)).toEqual([GATEWAY_URL.openai]);
     const row = await analysisRow(job.interviewId);
     expect(row).toMatchObject({ status: 'complete' });
-    expect(JSON.parse(row?.provenance_json ?? 'null')).not.toHaveProperty('aiTransport');
+    expect(JSON.parse(row?.provenance_json ?? 'null')).toMatchObject({ aiTransport: 'cloudflare-gateway' });
   });
 
   it.each([
     ['the default gateway', { CF_AI_GATEWAY_ID: 'default' }],
     ['a malformed account ID', { CF_AI_GATEWAY_ACCOUNT_ID: 'acct' }],
     ['a missing Run token', { CF_AI_GATEWAY_TOKEN: '' }],
-    ['gateway identifiers on direct', { AI_TRANSPORT: 'direct' }],
-  ])('refuses %s before the start marker with zero requests, never falling back to direct', async (_label, override) => {
+    ['a 5.x direct env with no gateway settings', { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: '' }],
+  ])('refuses %s before the start marker with zero requests', async (_label, override) => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
     const output = captureConsole();
-    const result = await deliver([job.message], { env: { ...GATEWAY_ENV, ...override } });
+    const result = await deliver([job.message], { env: override as never });
     expect(result.explicitAcks).toHaveLength(1);
     expect(provider.requests).toHaveLength(0);
     expect(provider.unexpected).toEqual([]);
@@ -620,7 +614,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
       body: { success: false, name: 'AiGatewayError', httpCode: 401, internalCode: 2009, message: 'Unauthorized' },
     });
     const output = captureConsole();
-    const result = await deliver([job.message], { env: GATEWAY_ENV });
+    const result = await deliver([job.message]);
     expect(result.explicitAcks).toHaveLength(1);
     expect(provider.requests).toHaveLength(1);
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'provider' });
@@ -636,7 +630,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
   ])('%s after the start marker is recovery-required with exactly one request', async (_label, behavior) => {
     const job = await seedJob({ provider: 'openai' });
     const provider = installProviderFixture(behavior);
-    const result = await deliver([job.message], { env: GATEWAY_ENV });
+    const result = await deliver([job.message]);
     expect(result.explicitAcks).toHaveLength(1);
     expect(result.retryMessages).toEqual([]);
     expect(provider.requests).toHaveLength(1);

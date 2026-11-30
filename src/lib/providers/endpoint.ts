@@ -5,39 +5,24 @@
 //
 // resolveProviderRoute() is shared by the fetch path, the Queue consumer and
 // readiness, so the three cannot drift; providerEndpoint(provider, route) is
-// the only place that turns a route into a destination. Two routes exist:
-// `direct` (each provider's own API) and `cloudflare-gateway` (the
-// installation's Cloudflare AI Gateway, on each provider's native gateway
-// path, with a fixed header set).
+// the only place that turns a route into a destination. Every provider
+// request goes through the installation's Cloudflare AI Gateway, on each
+// provider's native gateway path, with a fixed header set.
 
 import type { AIProviderType } from '@/types';
-import type { AITransport } from '../aiTransport';
 
-export type EffectiveTransport = AITransport;
-
-export type ProviderRoute =
-  | { readonly transport: 'direct' }
-  | {
-    readonly transport: 'cloudflare-gateway';
-    readonly accountId: string;
-    readonly gatewayId: string;
-    /** AI Gateway Run token. Never logged, returned or persisted. */
-    readonly token: string;
-  };
-
-export type ProviderEndpoint = {
-  readonly transport: EffectiveTransport;
-  readonly baseURL: string;
-  /** Extra request headers: none on the direct route, exactly the cf-aig-* set on the gateway. */
-  readonly headers: Readonly<Record<string, string>>;
+/** The installation's Cloudflare AI Gateway. */
+export type ProviderRoute = {
+  readonly accountId: string;
+  readonly gatewayId: string;
+  /** AI Gateway Run token. Never logged, returned or persisted. */
+  readonly token: string;
 };
 
-/** Each SDK's own default, pinned so an environment variable cannot move it. */
-export const DIRECT_BASE_URL: Readonly<Record<AIProviderType, string>> = {
-  gemini: 'https://generativelanguage.googleapis.com',
-  claude: 'https://api.anthropic.com',
-  openai: 'https://api.openai.com/v1',
-  openrouter: 'https://openrouter.ai/api/v1',
+export type ProviderEndpoint = {
+  readonly baseURL: string;
+  /** Extra request headers: exactly the cf-aig-* set. */
+  readonly headers: Readonly<Record<string, string>>;
 };
 
 /** The only AI Gateway host. There is no configurable gateway URL. */
@@ -126,13 +111,11 @@ export const CF_AI_GATEWAY_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 export const MIN_CF_AI_GATEWAY_TOKEN_LENGTH = 32;
 
 export type ProviderRouteError =
-  | 'invalid_ai_transport'
   | 'provider_sdk_env_override'
   | 'invalid_cf_ai_gateway_account_id'
   | 'invalid_cf_ai_gateway_id'
   | 'missing_cf_ai_gateway_token'
-  | 'weak_cf_ai_gateway_token'
-  | 'cf_ai_gateway_config_without_transport';
+  | 'weak_cf_ai_gateway_token';
 
 export type ProviderRouteResolution =
   | { ok: true; route: ProviderRoute }
@@ -151,70 +134,48 @@ export function isWellFormedGatewayToken(token: string): boolean {
  * Every route error of a Cloudflare Worker env, in a fixed order. Readiness
  * reports them all; resolveProviderRoute refuses on the first.
  *
- * - AI_TRANSPORT: empty or `direct`, or `cloudflare-gateway`; anything else is refused.
  * - Any SDK override name is refused.
- * - `cloudflare-gateway` needs a 32-hex account ID, a gateway ID other than
- *   `default`, and a well-formed Run token. The identifiers are used exactly
- *   as bound (never trimmed).
- * - On `direct` the two gateway identifiers must be empty. A Run token may
- *   stay bound (it is never sent on the direct route), so switching back to
- *   direct needs no secret deletion.
+ * - The gateway needs a 32-hex account ID, a gateway ID other than `default`,
+ *   and a well-formed Run token. The identifiers are used exactly as bound
+ *   (never trimmed).
  */
 export function providerRouteErrors(env: RouteEnv): ProviderRouteError[] {
   const errors: ProviderRouteError[] = [];
-  const raw = env.AI_TRANSPORT;
-  const transport = typeof raw === 'string' ? raw.trim() : raw;
-  const gateway = transport === 'cloudflare-gateway';
-  if (transport !== undefined && transport !== '' && transport !== 'direct' && !gateway) {
-    errors.push('invalid_ai_transport');
-  }
   if (sdkEnvOverrides(env).length > 0) errors.push('provider_sdk_env_override');
   const accountId = text(env.CF_AI_GATEWAY_ACCOUNT_ID);
   const gatewayId = text(env.CF_AI_GATEWAY_ID);
-  if (gateway) {
-    if (!CF_AI_GATEWAY_ACCOUNT_ID_PATTERN.test(accountId)) errors.push('invalid_cf_ai_gateway_account_id');
-    if (!CF_AI_GATEWAY_ID_PATTERN.test(gatewayId) || gatewayId === 'default') errors.push('invalid_cf_ai_gateway_id');
-    const token = text(env.CF_AI_GATEWAY_TOKEN);
-    if (!token) errors.push('missing_cf_ai_gateway_token');
-    else if (!isWellFormedGatewayToken(token)) errors.push('weak_cf_ai_gateway_token');
-  } else if (accountId !== '' || gatewayId !== '') {
-    errors.push('cf_ai_gateway_config_without_transport');
-  }
+  if (!CF_AI_GATEWAY_ACCOUNT_ID_PATTERN.test(accountId)) errors.push('invalid_cf_ai_gateway_account_id');
+  if (!CF_AI_GATEWAY_ID_PATTERN.test(gatewayId) || gatewayId === 'default') errors.push('invalid_cf_ai_gateway_id');
+  const token = text(env.CF_AI_GATEWAY_TOKEN);
+  if (!token) errors.push('missing_cf_ai_gateway_token');
+  else if (!isWellFormedGatewayToken(token)) errors.push('weak_cf_ai_gateway_token');
   return errors;
 }
 
 /**
- * The provider route of a Cloudflare Worker env. There is no fallback route:
- * a malformed gateway configuration never degrades to direct.
+ * The provider route of a Cloudflare Worker env. There is no fallback: an
+ * env without a well-formed gateway configuration has no route, and no
+ * provider request is made.
  */
 export function resolveProviderRoute(env: RouteEnv): ProviderRouteResolution {
   const errors = providerRouteErrors(env);
   if (errors.length > 0) return { ok: false, error: errors[0] };
-  const transport = typeof env.AI_TRANSPORT === 'string' ? env.AI_TRANSPORT.trim() : '';
-  if (transport === 'cloudflare-gateway') {
-    return {
-      ok: true,
-      route: {
-        transport: 'cloudflare-gateway',
-        accountId: text(env.CF_AI_GATEWAY_ACCOUNT_ID),
-        gatewayId: text(env.CF_AI_GATEWAY_ID),
-        token: text(env.CF_AI_GATEWAY_TOKEN),
-      },
-    };
-  }
-  return { ok: true, route: { transport: 'direct' } };
+  return {
+    ok: true,
+    route: {
+      accountId: text(env.CF_AI_GATEWAY_ACCOUNT_ID),
+      gatewayId: text(env.CF_AI_GATEWAY_ID),
+      token: text(env.CF_AI_GATEWAY_TOKEN),
+    },
+  };
 }
 
 export function providerEndpoint(provider: AIProviderType, route: ProviderRoute): ProviderEndpoint {
-  if (route.transport === 'cloudflare-gateway') {
-    const suffix = provider === 'openrouter' ? OPENROUTER_GATEWAY_SUFFIX : '';
-    return {
-      transport: route.transport,
-      baseURL: `${CF_AI_GATEWAY_ORIGIN}/v1/${route.accountId}/${route.gatewayId}/${GATEWAY_SLUG[provider]}${suffix}`,
-      headers: cfAigRequestHeaders(route.token),
-    };
-  }
-  return { transport: 'direct', baseURL: DIRECT_BASE_URL[provider], headers: {} };
+  const suffix = provider === 'openrouter' ? OPENROUTER_GATEWAY_SUFFIX : '';
+  return {
+    baseURL: `${CF_AI_GATEWAY_ORIGIN}/v1/${route.accountId}/${route.gatewayId}/${GATEWAY_SLUG[provider]}${suffix}`,
+    headers: cfAigRequestHeaders(route.token),
+  };
 }
 
 /**

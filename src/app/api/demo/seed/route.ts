@@ -73,8 +73,8 @@ function isProvider(value: string): value is AIProviderType {
 /**
  * The sample studies' provider: the installation's AI_PROVIDER from the
  * current Worker invocation (default gemini, as the readiness validator
- * treats it), and only when that provider's key is present. Both transports
- * send the provider's own key, so no other provider is substituted.
+ * treats it), and only when that provider's key is present. The gateway
+ * sends the provider's own key, so no other provider is substituted.
  */
 function sampleProvider(context: ProviderKeys): AIProviderType | null {
   const configured = currentWorkerInvocation()?.env.AI_PROVIDER;
@@ -106,7 +106,7 @@ export async function POST() {
     if (!aiProvider) {
       if (await sampleStudyPresent(store)) return sampleAlreadyLoadedResponse();
       return NextResponse.json(
-        { error: 'AI provider not configured. Configure the active AI transport before loading sample workspace data.' },
+        { error: 'AI provider not configured. Bind the default provider\'s key before loading sample workspace data.' },
         { status: 503 }
       );
     }

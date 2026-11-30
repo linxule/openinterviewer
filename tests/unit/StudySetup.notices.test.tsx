@@ -83,7 +83,6 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
           ok: true,
           status: 200,
           json: async () => ({
-            aiTransport: 'direct',
             hasAnthropicKey: false,
             hasGeminiKey: false,
             hasOpenAiKey: false,
@@ -115,7 +114,6 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
           ok: true,
           status: 200,
           json: async () => ({
-            aiTransport: 'direct',
             hasAnthropicKey: true,
             hasGeminiKey: true,
           }),

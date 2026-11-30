@@ -16,8 +16,7 @@ import {
   GATEWAY_ID_PATTERN,
   MIN_GATEWAY_TOKEN_LENGTH,
 } from '../../scripts/cloudflare/installer/model.mjs';
-import { transportProblems } from '../../scripts/cloudflare/installer/verify.mjs';
-import { missingInstallationVars, transportVarProblems } from '../../scripts/cloudflare/deploy.mjs';
+import { gatewayVarProblems, missingInstallationVars } from '../../scripts/cloudflare/deploy.mjs';
 import {
   CF_AI_GATEWAY_ACCOUNT_ID_PATTERN,
   CF_AI_GATEWAY_ID_PATTERN,
@@ -44,56 +43,32 @@ describe('installer and Worker agree on the Cloudflare AI Gateway contract', () 
     expect(MIN_GATEWAY_TOKEN_LENGTH).toBe(MIN_CF_AI_GATEWAY_TOKEN_LENGTH);
   });
 
-  it('refuses in verify --config exactly the var sets whose route the Worker refuses', () => {
-    const account = 'a'.repeat(32);
-    const cases: Record<string, string>[] = [
-      { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' },
-      { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: '' },
-      { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'default' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account.toUpperCase(), CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'Oi-Acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: `oi-${'a'.repeat(62)}` },
-      { AI_TRANSPORT: 'gateway', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' },
-    ];
-    for (const vars of cases) {
-      // The Run token is a secret the installer binds; the config holds only vars.
-      const workerRefuses = providerRouteErrors({ ...vars, CF_AI_GATEWAY_TOKEN: TOKEN }).length > 0;
-      expect(transportProblems(vars).length > 0, JSON.stringify(vars)).toBe(workerRefuses);
-    }
-  });
-
-  it('refuses in deploy.mjs exactly the var sets whose route the Worker refuses, before upload', () => {
+  it('refuses before upload exactly the gateway vars whose route the Worker refuses', () => {
     const account = 'a'.repeat(32);
     const base = { APP_BASE_URL: 'https://interviews.example.org', WORKSPACE_ID: `ws_${'b'.repeat(32)}`, AI_PROVIDER: 'gemini' };
     // JSON wrangler vars may also hold numbers and booleans.
     const cases: Record<string, unknown>[] = [
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 12345 },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: true },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: 123, CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: 0, CF_AI_GATEWAY_ID: false },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme', AI_TRANSPORT: 'direct' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 12345 },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: true },
+      { CF_AI_GATEWAY_ACCOUNT_ID: 123, CF_AI_GATEWAY_ID: 'oi-acme' },
       {},
-      { AI_TRANSPORT: '' },
-      { AI_TRANSPORT: '', CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: '' },
-      { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: ' direct ', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: ' cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' },
-      { AI_TRANSPORT: ' cloudflare-gateway ', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: '' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'default' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: ` ${account}`, CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme ' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account.toUpperCase(), CF_AI_GATEWAY_ID: 'oi-acme' },
-      { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: `oi-${'a'.repeat(62)}` },
-      { AI_TRANSPORT: 'gateway', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: '' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: 'oi-acme' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'default' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: ` ${account}`, CF_AI_GATEWAY_ID: 'oi-acme' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme ' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account.toUpperCase(), CF_AI_GATEWAY_ID: 'oi-acme' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'Oi-Acme' },
+      { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: `oi-${'a'.repeat(62)}` },
     ];
     for (const vars of cases) {
+      // The Run token is a secret the installer binds; the config holds only vars.
       const workerRefuses = providerRouteErrors({ ...vars, CF_AI_GATEWAY_TOKEN: TOKEN } as Record<string, string>).length > 0;
       const all = { ...base, ...vars };
-      const deployRefuses = missingInstallationVars(all).length > 0 || transportVarProblems(all).length > 0;
+      const deployRefuses = missingInstallationVars(all).length > 0 || gatewayVarProblems(all).length > 0;
       expect(deployRefuses, JSON.stringify(vars)).toBe(workerRefuses);
     }
   });

@@ -9,10 +9,9 @@
   "compatibility_date": "2026-09-15",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": {
-    "AI_TRANSPORT": "direct",
     "AI_PROVIDER": "openai",
-    "CF_AI_GATEWAY_ACCOUNT_ID": "",
-    "CF_AI_GATEWAY_ID": "",
+    "CF_AI_GATEWAY_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+    "CF_AI_GATEWAY_ID": "oi-workers-test",
     "APP_BASE_URL": "https://workflow.example.test",
     "WORKSPACE_ID": "ws_00000000000000000000000000000001",
     "WORKSPACE_JURISDICTION": "",
@@ -25,7 +24,8 @@
     "OPENAI_API_KEY": "sk-synthetic-openai-test-key",
     "ANTHROPIC_API_KEY": "sk-ant-synthetic-test-key",
     "GEMINI_API_KEY": "synthetic-gemini-test-key",
-    "OPENROUTER_API_KEY": "sk-or-synthetic-test-key"
+    "OPENROUTER_API_KEY": "sk-or-synthetic-test-key",
+    "CF_AI_GATEWAY_TOKEN": "synthetic-ai-gateway-run-token-0123456789"
   },
   "durable_objects": { "bindings": [{ "name": "WORKSPACE_STORE", "class_name": "WorkspaceStore" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorkspaceStore"] }],

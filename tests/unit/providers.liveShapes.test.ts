@@ -28,6 +28,7 @@ vi.mock('@anthropic-ai/sdk', () => ({
   },
 }));
 vi.mock('@openrouter/sdk', () => ({
+  HTTPClient: class { addHook() { return this; } },
   OpenRouter: class {
     chat = { send: providerRequest };
   },

@@ -225,6 +225,7 @@ describe('OpenAIProvider', () => {
 
     expect(result.value.keyInsights).toEqual(['Insight']);
     expect(result.execution).toEqual({
+      aiTransport: 'cloudflare-gateway',
       provider: 'openai',
       requestedModel: studyModel,
       model: 'gpt-5.6-sol',

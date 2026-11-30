@@ -11,7 +11,7 @@ npm run test:setup                  # the setup checker
 git diff --check
 ```
 
-The other lanes need no Cloudflare account or credentials. Everything runs in local workerd with synthetic fixtures:
+The other lanes need no Cloudflare account or credentials. Everything runs in local workerd with synthetic fixtures. Every provider request goes through the installation's Cloudflare AI Gateway, so each lane configures a fake account ID, gateway ID and Run token and answers requests to the gateway host itself; nothing reaches a provider:
 
 ```bash
 npx playwright install chromium
@@ -33,7 +33,9 @@ npm run build:cloudflare
 npm run preview:cloudflare          # http://127.0.0.1:8787; add -- --port <port> to change it
 ```
 
-The preview runs the built Worker in local workerd, through the same harness as the browser lane. Provider calls get synthetic responses, every other outbound request is refused, and storage is discarded on exit. It prints the synthetic researcher password.
+The preview runs the built Worker in local workerd, through the same harness as the browser lane, with synthetic gateway settings. Provider calls to the gateway get synthetic responses, every other outbound request is refused, and storage is discarded on exit. It prints the synthetic researcher password.
+
+A Worker without its gateway settings is not ready and sends no provider request. Its configuration needs `CF_AI_GATEWAY_ACCOUNT_ID` and `CF_AI_GATEWAY_ID` as vars and the gateway's Run token as the `CF_AI_GATEWAY_TOKEN` secret, besides the provider keys; `npm run setup:check -- --env-file .dev.vars` reports what is missing. The installer sets all three on every installation.
 
 There is no hot-reload server for the full application: the preview serves the last build, and warns when that build does not match the current commit. `npm run dev` starts Next's development server without the Worker's bindings, so API routes that need configuration or storage refuse. It is useful only for screens that call no API, such as `/` and `/demo`.
 
@@ -55,7 +57,7 @@ Production logs are allowlisted JSON and never contain prompts, keys or bodies. 
 
 ## Run the paid live-provider smoke test
 
-Live-provider compatibility is a separate, paid check that the fixture suites cannot make. `tests/smoke/provider-provenance.smoke.test.ts` runs one real synthesis call through the direct adapter for a single provider and confirms the served response names a model.
+Live-provider compatibility is a separate, paid check that the fixture suites cannot make. `tests/smoke/provider-provenance.smoke.test.ts` runs one real synthesis call for a single provider and confirms the served response names a model. It builds the adapter on the provider's own API in test code, not through a gateway.
 
 Set `SMOKE_EXPLORATION=1` to add one exploration call; authorize 2 paid calls for that opt-in. Each test allows one HTTP attempt, disables automatic retries and uses synthetic interviews only:
 
@@ -77,7 +79,7 @@ Release notes are in [`docs/releases/`](releases/). The [operator runbook](opera
 
 ## Provider API and model contract
 
-Each provider has a first-class native adapter, called directly or through the installation's own Cloudflare AI Gateway on the provider's native path:
+Each provider has a first-class native adapter, called through the installation's own Cloudflare AI Gateway on the provider's native path:
 
 - Google Gemini uses [`@google/genai`](https://ai.google.dev/gemini-api/docs/libraries) and the Interactions API with `store: false` and a JSON response schema.
 - Anthropic Claude uses [`@anthropic-ai/sdk`](https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/typescript), the Messages API, and native structured output through `output_config.format`.

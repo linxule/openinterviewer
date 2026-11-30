@@ -19,10 +19,14 @@ const SALT = 'synthetic-rate-limit-salt-0123456789abcdef';
 const OPERATOR = 'synthetic-operator-token-0123456789abcdefg';
 const GEMINI = 'synthetic-gemini-provider-key';
 const BINDINGS: WorkerBindingPresence = { workspaceStore: true, analysisQueue: true };
+const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
+const RUN_TOKEN = 'synthetic-ai-gateway-run-token-0123456789';
 
 function installationEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const env: Record<string, string | undefined> = {
-    AI_TRANSPORT: 'direct',
+    CF_AI_GATEWAY_ACCOUNT_ID: ACCOUNT_ID,
+    CF_AI_GATEWAY_ID: 'oi-example',
+    CF_AI_GATEWAY_TOKEN: RUN_TOKEN,
     APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
     ADMIN_PASSWORD: ADMIN,
     SESSION_SECRET: SESSION,
@@ -53,11 +57,16 @@ afterEach(() => {
 describe('deployment configuration validation', () => {
   it('accepts a complete configuration', () => {
     expect(validateDeploymentConfig(installationEnv(), BINDINGS)).toEqual([]);
-    expect(getPublicConfig(installationEnv(), BINDINGS)).toEqual({ aiTransport: 'direct', ready: true, errors: [] });
+    const view = getPublicConfig(installationEnv(), BINDINGS);
+    expect(view).toEqual({ ready: true, errors: [] });
+    expect(JSON.stringify(view)).not.toContain(RUN_TOKEN);
+    expect(JSON.stringify(view)).not.toContain(ACCOUNT_ID);
   });
 
-  it('accepts absent transport, eu and fedramp jurisdictions and extra provider keys', () => {
-    expect(getPublicConfig(installationEnv({ AI_TRANSPORT: undefined }), BINDINGS).ready).toBe(true);
+  it('ignores a 5.x AI_TRANSPORT, and accepts eu and fedramp jurisdictions and extra provider keys', () => {
+    for (const value of ['direct', 'cloudflare-gateway', 'gateway']) {
+      expect(getPublicConfig(installationEnv({ AI_TRANSPORT: value }), BINDINGS)).toEqual({ ready: true, errors: [] });
+    }
     expect(getPublicConfig(installationEnv({ WORKSPACE_JURISDICTION: 'eu' }), BINDINGS).ready).toBe(true);
     expect(getPublicConfig(installationEnv({ WORKSPACE_JURISDICTION: 'fedramp' }), BINDINGS).ready).toBe(true);
     expect(getPublicConfig(installationEnv({ WORKSPACE_JURISDICTION: undefined }), BINDINGS).ready).toBe(true);
@@ -65,12 +74,6 @@ describe('deployment configuration validation', () => {
       OPENAI_API_KEY: 'synthetic-openai-key',
       ANTHROPIC_API_KEY: 'synthetic-anthropic-key',
     }), BINDINGS).ready).toBe(true);
-  });
-
-  it.each(['gateway', 'grpc', 'Direct'])('refuses AI_TRANSPORT=%j before validating anything else', (value) => {
-    // Invalid secrets too: only the transport error is reported.
-    const view = getPublicConfig(installationEnv({ AI_TRANSPORT: value, SESSION_SECRET: 'short' }), BINDINGS);
-    expect(view).toEqual({ aiTransport: null, ready: false, errors: ['invalid_ai_transport'] });
   });
 
   it.each([
@@ -217,19 +220,15 @@ describe('deployment configuration validation', () => {
     }
   });
 
-  describe('Cloudflare AI Gateway transport', () => {
-    const GATEWAY = {
-      AI_TRANSPORT: 'cloudflare-gateway',
-      CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-      CF_AI_GATEWAY_ID: 'oi-example',
-      CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
-    };
-
-    it('is ready with valid identifiers and an independent Run token, and reports the transport', () => {
-      const view = getPublicConfig(installationEnv(GATEWAY), BINDINGS);
-      expect(view).toMatchObject({ ready: true, errors: [], aiTransport: 'cloudflare-gateway' });
-      expect(JSON.stringify(view)).not.toContain(GATEWAY.CF_AI_GATEWAY_TOKEN);
-      expect(JSON.stringify(view)).not.toContain(GATEWAY.CF_AI_GATEWAY_ACCOUNT_ID);
+  describe('Cloudflare AI Gateway settings', () => {
+    it('reports missing gateway settings, as a 5.x direct installation has them, and sends nothing', () => {
+      const direct = installationEnv({
+        AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: undefined,
+      });
+      expect(getPublicConfig(direct, BINDINGS)).toEqual({
+        ready: false,
+        errors: ['invalid_cf_ai_gateway_account_id', 'invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token'],
+      });
     });
 
     it.each<[string, Record<string, string | undefined>, string]>([
@@ -238,16 +237,7 @@ describe('deployment configuration validation', () => {
       ['a missing Run token', { CF_AI_GATEWAY_TOKEN: undefined }, 'missing_cf_ai_gateway_token'],
       ['a short Run token', { CF_AI_GATEWAY_TOKEN: 'short-token' }, 'weak_cf_ai_gateway_token'],
     ])('refuses %s', (_label, override, error) => {
-      const view = getPublicConfig(installationEnv({ ...GATEWAY, ...override }), BINDINGS);
-      expect(view).toMatchObject({ ready: false, errors: [error], aiTransport: 'cloudflare-gateway' });
-    });
-
-    it('refuses gateway identifiers on direct transport, but allows a bound token there', () => {
-      expect(validateDeploymentConfig(installationEnv({ CF_AI_GATEWAY_ID: 'oi-example' }), BINDINGS))
-        .toEqual(['cf_ai_gateway_config_without_transport']);
-      expect(validateDeploymentConfig(installationEnv({ CF_AI_GATEWAY_ACCOUNT_ID: GATEWAY.CF_AI_GATEWAY_ACCOUNT_ID }), BINDINGS))
-        .toEqual(['cf_ai_gateway_config_without_transport']);
-      expect(validateDeploymentConfig(installationEnv({ CF_AI_GATEWAY_TOKEN: GATEWAY.CF_AI_GATEWAY_TOKEN }), BINDINGS)).toEqual([]);
+      expect(getPublicConfig(installationEnv(override), BINDINGS)).toEqual({ ready: false, errors: [error] });
     });
 
     it.each([
@@ -256,7 +246,7 @@ describe('deployment configuration validation', () => {
       ['the operator token', OPERATOR],
       ['the default provider key', GEMINI],
     ])('requires a Run token independent of %s', (_label, value) => {
-      const env = installationEnv({ ...GATEWAY, CF_AI_GATEWAY_TOKEN: value });
+      const env = installationEnv({ CF_AI_GATEWAY_TOKEN: value });
       const errors = validateDeploymentConfig(env, BINDINGS);
       expect(errors).toContain('secrets_not_independent');
       expect(JSON.stringify(getPublicConfig(env, BINDINGS))).not.toContain(value);
@@ -264,18 +254,13 @@ describe('deployment configuration validation', () => {
 
     it('requires a Run token independent of a bound non-default provider key', () => {
       const key = 'synthetic-openrouter-provider-key-0123';
-      expect(validateDeploymentConfig(installationEnv({ ...GATEWAY, OPENROUTER_API_KEY: key, CF_AI_GATEWAY_TOKEN: key }), BINDINGS))
+      expect(validateDeploymentConfig(installationEnv({ OPENROUTER_API_KEY: key, CF_AI_GATEWAY_TOKEN: key }), BINDINGS))
         .toEqual(['secrets_not_independent']);
     });
 
     it('holds the Run token to the placeholder rule', () => {
-      const view = getPublicConfig(installationEnv({ ...GATEWAY, CF_AI_GATEWAY_TOKEN: 'your-ai-gateway-run-token-goes-here' }), BINDINGS);
+      const view = getPublicConfig(installationEnv({ CF_AI_GATEWAY_TOKEN: 'your-ai-gateway-run-token-goes-here' }), BINDINGS);
       expect(view).toMatchObject({ ready: false, errors: ['placeholder_secret'] });
-    });
-
-    it('refuses the Vercel AI Gateway value like any other unsupported transport', () => {
-      expect(getPublicConfig(installationEnv({ AI_TRANSPORT: 'gateway' }), BINDINGS))
-        .toEqual({ ready: false, errors: ['invalid_ai_transport'], aiTransport: null });
     });
   });
 
@@ -330,7 +315,6 @@ describe('deployment configuration validation', () => {
   it('reports every configuration error together', () => {
     const view = getPublicConfig(installationEnv({ SESSION_SECRET: 'short' }), { workspaceStore: false, analysisQueue: false });
     expect(view).toEqual({
-      aiTransport: 'direct',
       ready: false,
       errors: ['weak_session_secret', 'missing_workspace_store_binding', 'missing_analysis_queue_binding'],
     });

@@ -38,6 +38,9 @@ function validEnv() {
     RATE_LIMIT_SALT: secret('d'),
     OPERATOR_TOKEN: secret('o'),
     GEMINI_API_KEY: secret('f'),
+    CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
+    CF_AI_GATEWAY_ID: 'oi-example',
+    CF_AI_GATEWAY_TOKEN: secret('g'),
     WORKSPACE_ID: 'ws_0123456789abcdef0123456789abcdef',
     WORKSPACE_JURISDICTION: '',
     ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
@@ -49,7 +52,7 @@ function validWranglerConfig() {
     name: 'openinterviewer-synthetic',
     main: 'cloudflare/worker.ts',
     observability: { enabled: true, logs: { enabled: true, invocation_logs: false }, traces: { enabled: false } },
-    vars: { AI_TRANSPORT: 'direct' },
+    vars: {},
     durable_objects: { bindings: [{ name: 'WORKSPACE_STORE', class_name: 'WorkspaceStore' }] },
     migrations: [{ tag: 'v1', new_sqlite_classes: ['WorkspaceStore'] }],
     queues: {
@@ -189,30 +192,23 @@ test('the CLI without --env-file ignores the shell for SDK overrides and names i
   }
 });
 
-test('AI_TRANSPORT accepts only direct and cloudflare-gateway', () => {
-  for (const value of ['gateway', 'grpc']) {
-    const report = setupReport({ env: { ...validEnv(), AI_TRANSPORT: value } });
-    assert.deepEqual(errorCodes(report), ['env.AI_TRANSPORT.invalid'], value);
-    assert.equal(JSON.stringify(report).includes(value === 'grpc' ? 'grpc' : '"gateway"'), false);
+test('the gateway settings are accepted, and a 5.x AI_TRANSPORT is ignored', () => {
+  for (const value of [undefined, 'direct', 'cloudflare-gateway', 'gateway']) {
+    const report = setupReport({ env: { ...validEnv(), ...(value ? { AI_TRANSPORT: value } : {}) } });
+    assert.equal(report.ok, true, JSON.stringify(report.checks));
+    assert.equal(codes(report).includes('env.cloudflare.gateway.valid'), true);
+    assert.equal(JSON.stringify(report).includes(validEnv().CF_AI_GATEWAY_TOKEN), false);
   }
 });
 
-const CF_GATEWAY = {
-  AI_TRANSPORT: 'cloudflare-gateway',
-  CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
-  CF_AI_GATEWAY_ID: 'oi-example',
-  CF_AI_GATEWAY_TOKEN: secret('g'),
-};
-
-test('the AI Gateway transport is accepted with valid identifiers and a Run token', () => {
-  const report = setupReport({ env: { ...validEnv(), ...CF_GATEWAY } });
-  assert.equal(report.ok, true, JSON.stringify(report.checks));
-  assert.equal(codes(report).includes('env.cloudflare.gateway.valid'), true);
-  assert.match(report.checks.find((item) => item.code === 'env.AI_TRANSPORT.valid').message, /cloudflare-gateway/);
-  assert.equal(JSON.stringify(report).includes(CF_GATEWAY.CF_AI_GATEWAY_TOKEN), false);
+test('a 5.x direct configuration, with no gateway settings, is refused', () => {
+  const env = { ...validEnv(), AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
+  delete env.CF_AI_GATEWAY_TOKEN;
+  const report = setupReport({ env });
+  assert.deepEqual(errorCodes(report).sort(), ['env.CF_AI_GATEWAY_ACCOUNT_ID.invalid', 'env.CF_AI_GATEWAY_ID.invalid', 'env.CF_AI_GATEWAY_TOKEN.missing']);
 });
 
-test('the AI Gateway transport refuses malformed identifiers, a missing or weak token and a shared token', () => {
+test('the gateway settings refuse malformed identifiers, a missing or weak token and a shared token', () => {
   const cases = [
     [{ CF_AI_GATEWAY_ACCOUNT_ID: 'acct' }, 'env.CF_AI_GATEWAY_ACCOUNT_ID.invalid'],
     [{ CF_AI_GATEWAY_ID: 'default' }, 'env.CF_AI_GATEWAY_ID.invalid'],
@@ -222,19 +218,12 @@ test('the AI Gateway transport refuses malformed identifiers, a missing or weak 
     [{ CF_AI_GATEWAY_TOKEN: 'your-ai-gateway-run-token-placeholder-value' }, 'env.CF_AI_GATEWAY_TOKEN.placeholder'],
   ];
   for (const [override, code] of cases) {
-    const env = { ...validEnv(), ...CF_GATEWAY, ...override };
+    const env = { ...validEnv(), ...override };
     for (const [name, value] of Object.entries(override)) if (value === undefined) delete env[name];
     assert.deepEqual(errorCodes(setupReport({ env })), [code], code);
   }
-  const shared = setupReport({ env: { ...validEnv(), ...CF_GATEWAY, CF_AI_GATEWAY_TOKEN: secret('f') } });
+  const shared = setupReport({ env: { ...validEnv(), CF_AI_GATEWAY_TOKEN: secret('f') } });
   assert.deepEqual(errorCodes(shared), ['env.CF_AI_GATEWAY_TOKEN.independent']);
-});
-
-test('gateway identifiers without the gateway transport are refused; a bound token on direct is allowed', () => {
-  const identifiers = setupReport({ env: { ...validEnv(), CF_AI_GATEWAY_ID: 'oi-example' } });
-  assert.deepEqual(errorCodes(identifiers), ['env.cloudflare.gatewayWithoutTransport']);
-  const token = setupReport({ env: { ...validEnv(), CF_AI_GATEWAY_TOKEN: secret('g') } });
-  assert.equal(token.ok, true, JSON.stringify(token.checks));
 });
 
 test('the Run token must be a secret, never a wrangler var', () => {

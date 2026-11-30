@@ -19,7 +19,7 @@ import { makeStudyConfig, makeStoredInterview } from '../fixtures/models';
 const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const GATEWAY_ID = 'oi-example';
 const RUN_TOKEN = 'synthetic-ai-gateway-run-token-0123456789';
-const ROUTE: ProviderRoute = { transport: 'cloudflare-gateway', accountId: ACCOUNT_ID, gatewayId: GATEWAY_ID, token: RUN_TOKEN };
+const ROUTE: ProviderRoute = { accountId: ACCOUNT_ID, gatewayId: GATEWAY_ID, token: RUN_TOKEN };
 const BASE = `https://gateway.ai.cloudflare.com/v1/${ACCOUNT_ID}/${GATEWAY_ID}`;
 
 const REQUEST_URL = {
@@ -85,7 +85,7 @@ let nextStatus = 200;
 let nextErrorBody: unknown = null;
 let nextServedModel: string | undefined;
 const saved: Record<string, string | undefined> = {};
-const TOUCHED = ['AI_TRANSPORT', 'ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_CUSTOM_HEADERS'];
+const TOUCHED = ['ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_CUSTOM_HEADERS'];
 
 function providerOf(url: string): AIProviderType {
   const slug = new URL(url).pathname.split('/')[4];
@@ -145,7 +145,6 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  process.env.AI_TRANSPORT = 'cloudflare-gateway';
   captured = [];
   nextText = PAYLOADS.synthesis;
   nextStatus = 200;
@@ -376,32 +375,6 @@ describe('header set is exact whatever the SDK environment says', () => {
   });
 });
 
-describe('the direct route carries no cf-aig header and records no transport', () => {
-  it.each(PROVIDERS)('%s', async (provider) => {
-    process.env.AI_TRANSPORT = 'direct';
-    const keys = {
-      anthropicApiKey: KEYS.claude, openaiApiKey: KEYS.openai, geminiApiKey: KEYS.gemini, openrouterApiKey: KEYS.openrouter,
-      route: { transport: 'direct' } as const,
-    };
-    nextText = PAYLOADS.synthesis;
-    // The stub answers by gateway slug; answer direct hosts by provider. The
-    // Stainless SDKs capture fetch when constructed, so stub first.
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      captured.push({ url: request.url, method: request.method, headers: Object.fromEntries(request.headers.entries()), body: JSON.parse(await request.text()) });
-      return Response.json(successBody(provider, nextText));
-    }));
-    const p = getInterviewProvider(config(provider), keys);
-
-    const result = await p.synthesizeInterview(history, config(provider), behavior, null, { kind: 'queued-synthesis', deadlineMs: 5_000 });
-
-    expect(captured).toHaveLength(1);
-    expect(captured[0].url).not.toContain('gateway.ai.cloudflare.com');
-    expect(Object.keys(captured[0].headers).filter((name) => name.startsWith('cf-aig-'))).toEqual([]);
-    expect(result.execution).not.toHaveProperty('aiTransport');
-  });
-});
-
 // a gateway request is never retried by the SDK, whatever the call
 // site. The Cloudflare AI Gateway already sends each request at most once
 // (cf-aig-max-attempts: 1); an SDK retry would be a second paid, logged
@@ -427,7 +400,7 @@ function failFirstRequest(failure: FirstFailure, answer: (url: string) => AIProv
 
 const ALL_OPERATIONS: Operation[] = ['greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'];
 
-describe.each(PROVIDERS)('%s: no SDK retry on the Cloudflare AI Gateway transport', (provider) => {
+describe.each(PROVIDERS)('%s: no SDK retry through the Cloudflare AI Gateway', (provider) => {
   it.each(ALL_OPERATIONS.flatMap((operation) => (['503', 'connection'] as const).map((failure) => [operation, failure] as const)))(
     '%s after a %s failure: exactly one request and a failure, never a second attempt',
     async (operation, failure) => {
@@ -439,58 +412,4 @@ describe.each(PROVIDERS)('%s: no SDK retry on the Cloudflare AI Gateway transpor
       expectGatewayRequest(provider, captured[0]);
     },
   );
-});
-
-describe.each(PROVIDERS)('control: %s on the direct transport keeps the SDK retry policy', (provider) => {
-  function directAdapter(): AIProvider {
-    process.env.AI_TRANSPORT = 'direct';
-    return getInterviewProvider(config(provider), {
-      anthropicApiKey: KEYS.claude, openaiApiKey: KEYS.openai, geminiApiKey: KEYS.gemini, openrouterApiKey: KEYS.openrouter,
-      route: { transport: 'direct' },
-    });
-  }
-
-  it.each(['greeting', 'interview'] as const)('%s: a 503 is retried by the SDK and the retry answers', async (operation) => {
-    failFirstRequest('503', () => provider);
-    const p = directAdapter();
-    if (operation === 'greeting') {
-      nextText = PAYLOADS.greeting;
-      await expect(p.getInterviewGreeting(config(provider))).resolves.toBe(PAYLOADS.greeting);
-    } else {
-      nextText = PAYLOADS.interview;
-      await expect(p.generateInterviewResponse(history, config(provider), null, progress, '')).resolves.toMatchObject({
-        message: 'Tell me more about your first week.',
-      });
-    }
-    expect(captured).toHaveLength(2);
-    expect(captured[1].url).toBe(captured[0].url);
-    expect(captured[0].url).not.toContain('gateway.ai.cloudflare.com');
-  });
-
-  it('queued synthesis stays a single attempt', async () => {
-    failFirstRequest('503', () => provider);
-    nextText = PAYLOADS.synthesis;
-    const outcome = directAdapter().synthesizeInterview(
-      history, config(provider), behavior, null, { kind: 'queued-synthesis', deadlineMs: 5_000 },
-    );
-    await expect(outcome).rejects.toBeInstanceOf(ProviderFailure);
-    expect(captured).toHaveLength(1);
-  });
-});
-
-
-describe.each(PROVIDERS)('exploration %s: direct transport still has one paid attempt', (provider) => {
-  it.each(['503', 'connection'] as const)('does not retry a %s failure without an explicit new question', async (failure) => {
-    process.env.AI_TRANSPORT = 'direct';
-    failFirstRequest(failure, () => provider);
-    const p = getInterviewProvider(config(provider), {
-      anthropicApiKey: KEYS.claude, openaiApiKey: KEYS.openai, geminiApiKey: KEYS.gemini, openrouterApiKey: KEYS.openrouter,
-      route: { transport: 'direct' },
-    });
-    nextText = PAYLOADS.exploration;
-    await expect(p.exploreStudy({ question: 'What matters?', studyConfig: config(provider), interviews: [makeStoredInterview({ transcript: history })] })).rejects.toBeInstanceOf(ProviderFailure);
-    expect(captured).toHaveLength(1);
-    expect(captured[0].url).not.toContain('gateway.ai.cloudflare.com');
-    expect(Object.keys(captured[0].headers).filter((name) => name.startsWith('cf-aig-'))).toEqual([]);
-  });
 });

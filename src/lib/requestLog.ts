@@ -2,7 +2,6 @@
 // Stdout JSON only. Never print prompts, bodies, cookies, tokens, handles,
 // keys, error messages, stacks, or provider payloads.
 
-import { isAITransport } from './aiTransport';
 import { UUID_V4 } from './uuid';
 
 export const REQUEST_LOG_ALLOWLIST = [
@@ -21,7 +20,6 @@ export const REQUEST_LOG_ALLOWLIST = [
   'durationMs',
   'refsOffered',
   'refsLocated',
-  'transport',
   'origin',
 ] as const;
 
@@ -125,9 +123,6 @@ function sanitizeField(field: string, value: unknown): string | number | boolean
   }
   if (field === 'status' || field === 'durationMs' || field === 'ts') {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-  }
-  if (field === 'transport') {
-    return isAITransport(value) ? value : undefined;
   }
   if (field === 'origin') {
     // Only the gateway tag: a provider failure answered by AI Gateway itself.

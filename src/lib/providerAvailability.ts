@@ -5,7 +5,7 @@ import { resolveProviderType } from './providers';
 
 /**
  * The study's provider when the installation holds no key for it, else null.
- * Both transports send the provider's own key, so availability is key presence.
+ * The gateway sends the provider's own key, so availability is key presence.
  */
 export function missingProviderCredential(
   context: Pick<

@@ -173,8 +173,8 @@ describe('/api/health/ready', () => {
     });
   });
 
-  it('an unsupported AI_TRANSPORT is not ready and the workspace is not probed', async () => {
-    process.env.AI_TRANSPORT = 'gateway';
+  it('without the gateway settings it is not ready and the workspace is not probed', async () => {
+    process.env.CF_AI_GATEWAY_ID = '';
     const response = await healthGET();
 
     expect(response.status).toBe(503);
@@ -187,13 +187,12 @@ describe('/api/health/ready', () => {
 });
 
 describe('/api/config/readiness', () => {
-  it('keeps the 200 contract and reports the transport when ready', async () => {
+  it('keeps the 200 contract when ready', async () => {
     const response = await readinessGET();
 
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({
-      aiTransport: 'direct',
       ready: true,
       errors: [],
     });
@@ -216,7 +215,6 @@ describe('/api/config/readiness', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       ready: false,
-      aiTransport: 'direct',
       errors: [error],
     });
   });
@@ -239,19 +237,17 @@ describe('/api/config/readiness', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      aiTransport: 'direct',
       ready: false,
       errors: ['invalid_workspace_id', 'missing_analysis_queue_binding'],
     });
     expect(rpcCalls).toEqual([]);
   });
 
-  it('an unsupported AI_TRANSPORT reports no transport', async () => {
-    process.env.AI_TRANSPORT = 'gateway';
+  it('reports missing gateway settings, and ignores a 5.x AI_TRANSPORT', async () => {
+    stubEnv({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: undefined });
     expect(await (await readinessGET()).json()).toEqual({
-      aiTransport: null,
       ready: false,
-      errors: ['invalid_ai_transport'],
+      errors: ['invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token'],
     });
     expect(rpcCalls).toEqual([]);
   });

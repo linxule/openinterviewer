@@ -31,7 +31,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     ]);
     assert.deepEqual(plan.resources.map((resource) => resource.kind), ['worker', 'queue', 'dead-letter-queue', 'ai-gateway']);
     assert.deepEqual(plan.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
-    assert.deepEqual(plan.vars.AI_TRANSPORT, 'cloudflare-gateway');
+    assert.equal('AI_TRANSPORT' in plan.vars, false);
     assert.equal(plan.artifact.ready, true);
     assert.equal(plan.jurisdiction.value, null);
     assert.match(plan.billing.join(' '), /10 ms/);

@@ -6,7 +6,6 @@ import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdi
 import path from 'node:path';
 import { parseJsonc } from '../lib.mjs';
 import {
-  AI_TRANSPORT,
   ANALYSIS_LANGUAGES,
   GATEWAY_ADMIN_TOKEN_ENV,
   GATEWAY_TOKEN_SECRET,
@@ -411,7 +410,6 @@ export function acquireLock(file) {
 export { configDrift };
 
 const REQUIRED_TEMPLATE_VARS = [
-  'AI_TRANSPORT',
   'AI_PROVIDER',
   'CF_AI_GATEWAY_ACCOUNT_ID',
   'CF_AI_GATEWAY_ID',
@@ -459,7 +457,6 @@ export function buildInstallationConfig(template, receipt, { bootstrap, provider
   config.account_id = receipt.accountId;
   config.vars = {
     ...template.vars,
-    AI_TRANSPORT,
     AI_PROVIDER: provider,
     CF_AI_GATEWAY_ACCOUNT_ID: receipt.accountId,
     CF_AI_GATEWAY_ID: gatewayIdFor(receipt.names),

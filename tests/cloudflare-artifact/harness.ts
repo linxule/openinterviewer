@@ -20,6 +20,7 @@ export const SYNTHETIC_SECRETS = {
   PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-000000000000000001',
   RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-00000000000000000001',
   OPENAI_API_KEY: 'sk-synthetic-artifact-openai',
+  CF_AI_GATEWAY_TOKEN: 'synthetic-artifact-ai-gateway-run-token-0001',
 };
 
 // one rule for every launcher (scripts/cloudflare/credential-env.mjs).

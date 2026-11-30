@@ -3,7 +3,6 @@
 // booleans and stable error identifiers only — never secret or URL values.
 
 import { isLocalHostname, parseAppBaseUrl } from './appBaseUrl';
-import { resolveAITransport, type AITransport } from './aiTransport';
 import { workerBinding } from './runtime/workerInvocation';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from './storage/analysisProtocol';
 import { loginBodyBytes, MAX_CLOUDFLARE_LOGIN_BODY_BYTES } from './loginBody';
@@ -29,7 +28,6 @@ export type DeploymentConfigError =
   | 'admin_password_too_long'
   | 'missing_ai_provider_key'
   | 'invalid_ai_provider'
-  | 'invalid_ai_transport'
   | 'missing_workspace_store_binding'
   | 'missing_analysis_queue_binding'
   | 'invalid_workspace_id'
@@ -43,7 +41,6 @@ export type DeploymentConfigError =
   | 'invalid_cf_ai_gateway_id'
   | 'missing_cf_ai_gateway_token'
   | 'weak_cf_ai_gateway_token'
-  | 'cf_ai_gateway_config_without_transport'
   | WorkspaceReadinessError;
 
 /** What the workspace store's readiness check can report. */
@@ -57,7 +54,6 @@ export type WorkspaceReadinessError =
   | 'workspace_maintenance';
 
 export type PublicConfigView = {
-  aiTransport: AITransport | null;
   ready: boolean;
   errors: DeploymentConfigError[];
 };
@@ -132,7 +128,7 @@ function validateAppBaseUrl(env: ConfigEnv, errors: DeploymentConfigError[]): vo
 
 /**
  * The installation contract: secrets, provider keys and route, workspace
- * identity and bindings. getPublicConfig resolves the transport value first.
+ * identity and bindings.
  */
 export function validateDeploymentConfig(
   env: ConfigEnv,
@@ -183,8 +179,7 @@ export function validateDeploymentConfig(
     else operatorToken = rawOperatorToken;
   }
   // The AI Gateway Run token is held to the placeholder rule and must
-  // differ from every other secret and every provider key. It may stay bound
-  // on direct transport, where it is never sent.
+  // differ from every other secret and every provider key.
   const rawGatewayToken = present(env.CF_AI_GATEWAY_TOKEN);
   const gatewayToken = rawGatewayToken && !isPlaceholder(rawGatewayToken) ? rawGatewayToken : null;
   const independent = [adminPassword || null, sessionSecret, participantSecret, rateLimitSalt, operatorToken, gatewayToken]
@@ -213,10 +208,8 @@ export function validateDeploymentConfig(
   // token, custom headers, logging, Vertex selection) is refused rather than
   // trusted to be ignored. The route resolver also owns the gateway
   // identifiers and token shape, so readiness, the fetch path and the Queue
-  // consumer agree. getPublicConfig reports the transport value itself.
-  for (const error of providerRouteErrors(env)) {
-    if (error !== 'invalid_ai_transport') errors.push(error);
-  }
+  // consumer agree.
+  errors.push(...providerRouteErrors(env));
 
   if (placeholder) errors.push('placeholder_secret');
 
@@ -268,8 +261,6 @@ export function getPublicConfig(
   env: ConfigEnv = process.env,
   bindings?: WorkerBindingPresence,
 ): PublicConfigView {
-  const transport = resolveAITransport(env);
-  if (!transport.ok) return { aiTransport: null, ready: false, errors: [transport.error] };
   const errors = validateDeploymentConfig(env, bindings ?? workerBindingPresence());
-  return { aiTransport: transport.transport, ready: errors.length === 0, errors };
+  return { ready: errors.length === 0, errors };
 }

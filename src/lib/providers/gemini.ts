@@ -8,7 +8,7 @@ import {
   type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
-import type { EffectiveTransport, ProviderEndpoint } from './endpoint';
+import type { ProviderEndpoint } from './endpoint';
 import {
   buildAggregateSynthesisPrompt,
   buildExplorationPrompt,
@@ -57,7 +57,6 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
-  singleAttempt,
   SYNTHESIS_DEADLINE_MS,
   ANALYSIS_EFFORT,
   conversationEffort,
@@ -100,7 +99,6 @@ export function toGeminiResponseSchema(schema: ProviderJsonSchema): ProviderJson
 export class GeminiProvider implements AIProvider {
   private readonly ai: GoogleGenAI;
   private readonly model: string;
-  private readonly transport: EffectiveTransport;
 
   /**
    * The Gemini API (never Vertex), a fixed API version and an explicit base
@@ -109,14 +107,13 @@ export class GeminiProvider implements AIProvider {
   constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
     if (!apiKey) throw new Error('GEMINI_API_KEY is required');
 
-    this.transport = endpoint.transport;
     this.ai = new GoogleGenAI({
       apiKey,
       vertexai: false,
       apiVersion: 'v1beta',
       httpOptions: {
         baseUrl: endpoint.baseURL,
-        ...(Object.keys(endpoint.headers).length > 0 ? { headers: { ...endpoint.headers } } : {}),
+        headers: { ...endpoint.headers },
       },
     });
     this.model = model;
@@ -160,7 +157,7 @@ export class GeminiProvider implements AIProvider {
           fetchOptions: { signal },
           // @google/genai 2.22.0 Interactions per-call maxRetries: the bridge maps
           // it to retries.maxRetries, and 0 permits a single attempt.
-          ...(singleAttempt(this.transport, options.policy) ? { maxRetries: 0 } : {}),
+          maxRetries: 0,
         })
       );
     } catch (error) {
@@ -226,7 +223,7 @@ export class GeminiProvider implements AIProvider {
       policy,
     });
     const value = this.parseStructured(response.output_text, 'synthesis', validateSynthesisResult);
-    return providerResult(value, execution('gemini', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('gemini', requestedModel, response.model));
   }
 
   async synthesizeAggregate(
@@ -248,7 +245,7 @@ export class GeminiProvider implements AIProvider {
       'aggregate-synthesis',
       validateAggregateSynthesisPayload,
     );
-    return providerResult(value, execution('gemini', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('gemini', requestedModel, response.model));
   }
 
   async exploreStudy(
@@ -269,7 +266,7 @@ export class GeminiProvider implements AIProvider {
       policy: attemptPolicy,
     });
     const value = this.parseStructured(response.output_text, 'exploration', validateExplorationPayload);
-    return providerResult(value, execution('gemini', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('gemini', requestedModel, response.model));
   }
 
   async generateFollowupStudy(
@@ -286,7 +283,7 @@ export class GeminiProvider implements AIProvider {
       operation: 'follow-up',
     });
     const value = this.parseStructured(response.output_text, 'follow-up', validateFollowupStudy);
-    return providerResult(value, execution('gemini', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('gemini', requestedModel, response.model));
   }
 
   private parseStructured<T>(

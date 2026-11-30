@@ -179,12 +179,11 @@ async function processJob(
   );
 
   // The route comes from this invocation's env: the Queue path has no
-  // readiness gate, so the route (transport, gateway identifiers and token,
-  // SDK override variables) is checked here, before any key or adapter.
+  // readiness gate, so the route (gateway identifiers and token, SDK override
+  // variables) is checked here, before any key or adapter.
   // Every refusal below is a known failure recorded without any provider
   // request.
   const route = resolveProviderRoute(env);
-  const transport = route.ok ? route.route.transport : null;
   const key = providerKeyFromEnv(env, frozen.requestedProvider);
   let provider: Synthesizer | null = null;
   if (route.ok && key) {
@@ -200,14 +199,13 @@ async function processJob(
       provider = null;
     }
   }
-  if (!provider || !route.ok || transport === null) {
+  if (!provider || !route.ok) {
     logJobEvent({
       operation: 'execute',
       reason: !route.ok
         ? 'provider-route-invalid'
         : key ? 'provider-failure' : 'provider-key-missing',
       provider: frozen.requestedProvider,
-      ...(transport ? { transport } : {}),
     });
     const recorded = await finish({ kind: 'failed', failureKind: 'provider' });
     if (!recorded.ok) logJobEvent({ operation: 'finish', reason: 'unknown-outcome' });
@@ -247,12 +245,11 @@ async function processJob(
 
   progress.providerStarted = true;
   const startedAt = Date.now();
-  const classified = await executeQueuedSynthesis(provider, claimed.inputs, deadlineMs, transport);
+  const classified = await executeQueuedSynthesis(provider, claimed.inputs, deadlineMs);
   logJobEvent({
     operation: 'execute',
     ...(classified.reason ? { reason: classified.reason } : {}),
     provider: frozen.requestedProvider,
-    transport,
     durationMs: Date.now() - startedAt,
   });
 

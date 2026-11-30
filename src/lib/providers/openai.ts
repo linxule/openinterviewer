@@ -8,7 +8,7 @@ import {
   type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
-import { gatewayFetch, type EffectiveTransport, type ProviderEndpoint } from './endpoint';
+import { gatewayFetch, type ProviderEndpoint } from './endpoint';
 import {
   buildAggregateSynthesisPrompt,
   buildExplorationPrompt,
@@ -57,7 +57,6 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
-  singleAttempt,
   SYNTHESIS_DEADLINE_MS,
   ANALYSIS_EFFORT,
   conversationEffort,
@@ -70,7 +69,6 @@ import { resolveSynthesisModel } from './synthesisModel';
 export class OpenAIProvider implements AIProvider {
   private readonly client: OpenAI;
   private readonly model: string;
-  private readonly transport: EffectiveTransport;
 
   /**
    * An explicit base URL and headers and no organization or project, so no
@@ -80,15 +78,13 @@ export class OpenAIProvider implements AIProvider {
   constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
     if (!apiKey) throw new Error('OPENAI_API_KEY is required for OpenAI provider');
 
-    this.transport = endpoint.transport;
     this.client = new OpenAI({
       apiKey,
       organization: null,
       project: null,
       baseURL: endpoint.baseURL,
-      ...(Object.keys(endpoint.headers).length > 0
-        ? { defaultHeaders: { ...endpoint.headers }, fetch: gatewayFetch(endpoint.headers) }
-        : {}),
+      defaultHeaders: { ...endpoint.headers },
+      fetch: gatewayFetch(endpoint.headers),
     });
     this.model = model;
   }
@@ -130,7 +126,7 @@ export class OpenAIProvider implements AIProvider {
           signal,
           timeout: options.deadlineMs,
           // OpenAI SDK 7.15.0 per-call RequestOptions.maxRetries (client.js makeRequest).
-          ...(singleAttempt(this.transport, options.policy) ? { maxRetries: 0 } : {}),
+          maxRetries: 0,
         })
       );
     } catch (error) {
@@ -200,7 +196,7 @@ export class OpenAIProvider implements AIProvider {
       policy,
     });
     const value = this.parseStructured(response.output_text, 'synthesis', validateSynthesisResult);
-    return providerResult(value, execution('openai', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('openai', requestedModel, response.model));
   }
 
   async synthesizeAggregate(
@@ -224,7 +220,7 @@ export class OpenAIProvider implements AIProvider {
       'aggregate-synthesis',
       validateAggregateSynthesisPayload,
     );
-    return providerResult(value, execution('openai', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('openai', requestedModel, response.model));
   }
 
   async exploreStudy(
@@ -246,7 +242,7 @@ export class OpenAIProvider implements AIProvider {
       policy: attemptPolicy,
     });
     const value = this.parseStructured(response.output_text, 'exploration', validateExplorationPayload);
-    return providerResult(value, execution('openai', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('openai', requestedModel, response.model));
   }
 
   async generateFollowupStudy(
@@ -265,7 +261,7 @@ export class OpenAIProvider implements AIProvider {
       operation: 'follow-up',
     });
     const value = this.parseStructured(response.output_text, 'follow-up', validateFollowupStudy);
-    return providerResult(value, execution('openai', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('openai', requestedModel, response.model));
   }
 
   private parseStructured<T>(

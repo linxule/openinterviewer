@@ -290,7 +290,7 @@ describe('AI Gateway policy, client and probes (pure)', () => {
     assert.equal(Object.hasOwn(receipt, 'aiTransport'), false);
     assert.equal(receipt.aiGateway.id, 'oi-acme');
     const gateway = buildInstallationConfig(template, receipt, { bootstrap: '' });
-    assert.equal(gateway.vars.AI_TRANSPORT, 'cloudflare-gateway');
+    assert.equal(Object.hasOwn(gateway.vars, 'AI_TRANSPORT'), false);
     assert.equal(gateway.vars.CF_AI_GATEWAY_ACCOUNT_ID, ACCOUNT.id);
     assert.equal(gateway.vars.CF_AI_GATEWAY_ID, 'oi-acme');
     assert.deepEqual(realConfigDrift(template, gateway), []);
@@ -302,9 +302,12 @@ describe('AI Gateway policy, client and probes (pure)', () => {
     for (const [vars, pattern] of [
       [{ ...gateway.vars, CF_AI_GATEWAY_ID: 'default' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
       [{ ...gateway.vars, CF_AI_GATEWAY_ACCOUNT_ID: 'A'.repeat(32) }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
-      [{ ...gateway.vars, AI_TRANSPORT: 'gateway' }, /vars.AI_TRANSPORT: expected .*found "gateway"/],
     ]) {
       assert.match(checkDeployedConfig({ template, config: { ...gateway, vars } }).diffs.join('\n'), pattern);
+    }
+    // A 5.4.6 config still setting AI_TRANSPORT: the Worker ignores it, and so does verify.
+    for (const value of ['cloudflare-gateway', 'direct']) {
+      assert.deepEqual(checkDeployedConfig({ template, config: { ...gateway, vars: { ...gateway.vars, AI_TRANSPORT: value } } }).diffs, []);
     }
   });
 });
@@ -338,7 +341,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assert.equal(state.workers['oi-acme'].secrets.CF_AI_GATEWAY_TOKEN, digest(RUN_TOKEN));
     assert.equal(Object.hasOwn(state.workers['oi-acme'].secrets, 'CF_AI_GATEWAY_ADMIN_TOKEN'), false, 'the management token is never bound');
     for (const deploy of state.deploys) {
-      assert.deepEqual([deploy.vars.AI_TRANSPORT, deploy.vars.CF_AI_GATEWAY_ACCOUNT_ID, deploy.vars.CF_AI_GATEWAY_ID], ['cloudflare-gateway', ACCOUNT.id, 'oi-acme']);
+      assert.deepEqual([deploy.vars.CF_AI_GATEWAY_ACCOUNT_ID, deploy.vars.CF_AI_GATEWAY_ID], [ACCOUNT.id, 'oi-acme']);
     }
 
     const receipt = sandbox.receipt();
@@ -717,7 +720,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     const planArgs = ['--install', 'acme', '--env', 'production', '--provider', 'gemini', '--json'];
     const withToken = JSON.parse((await sandbox.run('plan', planArgs)).stdout);
     assert.deepEqual(withToken.resources.at(-1), { kind: 'ai-gateway', name: 'oi-acme', exists: false, owned: false, reason: null, created: false, action: 'create' });
-    assert.deepEqual([withToken.vars.AI_TRANSPORT, withToken.vars.CF_AI_GATEWAY_ACCOUNT_ID, withToken.vars.CF_AI_GATEWAY_ID], ['cloudflare-gateway', ACCOUNT.id, 'oi-acme']);
+    assert.deepEqual([withToken.vars.CF_AI_GATEWAY_ACCOUNT_ID, withToken.vars.CF_AI_GATEWAY_ID], [ACCOUNT.id, 'oi-acme']);
     assert.deepEqual(withToken.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
     assert.match(withToken.aiGateway.join('\n'), /not covered by --jurisdiction/);
     const without = JSON.parse((await sandbox.run('plan', planArgs, { env: NO_ADMIN })).stdout);

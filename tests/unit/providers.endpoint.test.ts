@@ -12,7 +12,6 @@ import { ClaudeProvider } from '@/lib/providers/claude';
 import {
   CF_AIG_HEADER_NAMES,
   cfAigRequestHeaders,
-  DIRECT_BASE_URL,
   GATEWAY_SLUG,
   providerEndpoint,
   providerRouteErrors,
@@ -56,11 +55,12 @@ const MODELS = {
   openrouter: 'openai/gpt-6.1-sol',
 } satisfies Record<AIProviderType, string>;
 
-const DIRECT_REQUEST_URL = {
-  claude: 'https://api.anthropic.com/v1/messages',
-  openai: 'https://api.openai.com/v1/responses',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta/interactions',
-  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+/** The request path each SDK appends to its base URL. */
+const REQUEST_PATH = {
+  claude: '/v1/messages',
+  openai: '/responses',
+  gemini: '/v1beta/interactions',
+  openrouter: '/chat/completions',
 } satisfies Record<AIProviderType, string>;
 
 const ADAPTERS = {
@@ -70,7 +70,6 @@ const ADAPTERS = {
   openrouter: OpenRouterProvider,
 } satisfies Record<AIProviderType, unknown>;
 
-const DIRECT = { transport: 'direct' } as const;
 const behavior = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
 const history = [{ id: 'm1', role: 'user' as const, content: 'Hello', timestamp: 1 }];
 
@@ -81,7 +80,6 @@ const saved: Record<string, string | undefined> = {};
 beforeAll(() => {
   const touched = [
     ...Object.keys(OVERRIDES),
-    'AI_TRANSPORT',
     'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY',
   ];
   for (const name of touched) saved[name] = process.env[name];
@@ -109,7 +107,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete process.env.AI_TRANSPORT;
 });
 
 async function firstRequest(provider: AIProvider, type: AIProviderType): Promise<Captured> {
@@ -124,30 +121,33 @@ const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const GATEWAY_ID = 'oi-example-staging';
 const RUN_TOKEN = 'synthetic-ai-gateway-run-token-0123456789';
 const GATEWAY_ENV = {
-  AI_TRANSPORT: 'cloudflare-gateway',
   CF_AI_GATEWAY_ACCOUNT_ID: ACCOUNT_ID,
   CF_AI_GATEWAY_ID: GATEWAY_ID,
   CF_AI_GATEWAY_TOKEN: RUN_TOKEN,
 };
-const GATEWAY_ROUTE = { transport: 'cloudflare-gateway', accountId: ACCOUNT_ID, gatewayId: GATEWAY_ID, token: RUN_TOKEN } as const;
+const GATEWAY_ROUTE = { accountId: ACCOUNT_ID, gatewayId: GATEWAY_ID, token: RUN_TOKEN } as const;
+const gatewayRequestUrl = (type: AIProviderType) => `${providerEndpoint(type, GATEWAY_ROUTE).baseURL}${REQUEST_PATH[type]}`;
 
 describe('provider endpoint seams', () => {
-  it('resolves the direct route, and refuses any other transport or an SDK override name', () => {
-    expect(resolveProviderRoute({})).toEqual({ ok: true, route: DIRECT });
-    expect(resolveProviderRoute({ AI_TRANSPORT: ' direct ' })).toEqual({ ok: true, route: DIRECT });
-    expect(resolveProviderRoute({ AI_TRANSPORT: 'gateway' })).toEqual({ ok: false, error: 'invalid_ai_transport' });
-    expect(resolveProviderRoute({ AI_TRANSPORT: 'cloudflare' })).toEqual({ ok: false, error: 'invalid_ai_transport' });
+  it('refuses an SDK override name', () => {
     for (const name of SDK_ENV_OVERRIDE_NAMES) {
-      expect(resolveProviderRoute({ AI_TRANSPORT: 'direct', [name]: '' })).toEqual({ ok: false, error: 'provider_sdk_env_override' });
       expect(resolveProviderRoute({ ...GATEWAY_ENV, [name]: '' })).toEqual({ ok: false, error: 'provider_sdk_env_override' });
     }
     expect(sdkEnvOverrides({ OPENAI_LOG: 'debug', GEMINI_API_KEY: 'k', OTHER: 'x' })).toEqual(['OPENAI_LOG']);
   });
 
-  it('resolves the Cloudflare AI Gateway route from exact, validated identifiers and a Run token', () => {
+  it('resolves the Cloudflare AI Gateway route from exact, validated identifiers and a Run token, and ignores a 5.x AI_TRANSPORT', () => {
     expect(resolveProviderRoute(GATEWAY_ENV)).toEqual({ ok: true, route: GATEWAY_ROUTE });
-    // A token may stay bound on direct: it is never sent there.
-    expect(resolveProviderRoute({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_TOKEN: RUN_TOKEN })).toEqual({ ok: true, route: DIRECT });
+    for (const value of ['direct', 'cloudflare-gateway', 'anything']) {
+      expect(resolveProviderRoute({ ...GATEWAY_ENV, AI_TRANSPORT: value })).toEqual({ ok: true, route: GATEWAY_ROUTE });
+    }
+  });
+
+  it('has no route without the gateway settings: a 5.x direct env reports every gateway error', () => {
+    const direct = { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
+    expect(resolveProviderRoute(direct)).toEqual({ ok: false, error: 'invalid_cf_ai_gateway_account_id' });
+    expect(providerRouteErrors(direct)).toEqual(['invalid_cf_ai_gateway_account_id', 'invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token']);
+    expect(providerRouteErrors({})).toEqual(['invalid_cf_ai_gateway_account_id', 'invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token']);
   });
 
   it.each<[string, Record<string, string | undefined>, string]>([
@@ -165,25 +165,15 @@ describe('provider endpoint seams', () => {
     ['an empty token', { CF_AI_GATEWAY_TOKEN: '' }, 'missing_cf_ai_gateway_token'],
     ['a short token', { CF_AI_GATEWAY_TOKEN: 'x'.repeat(31) }, 'weak_cf_ai_gateway_token'],
     ['a token with whitespace', { CF_AI_GATEWAY_TOKEN: `${RUN_TOKEN} ` }, 'weak_cf_ai_gateway_token'],
-  ])('refuses %s, with no fallback to direct', (_label, override, error) => {
+  ])('refuses %s', (_label, override, error) => {
     const env: Record<string, string | undefined> = { ...GATEWAY_ENV, ...override };
     for (const [name, value] of Object.entries(override)) if (value === undefined) delete env[name];
     expect(resolveProviderRoute(env)).toEqual({ ok: false, error });
     expect(providerRouteErrors(env)).toEqual([error]);
   });
 
-  it('gateway identifiers without the gateway transport are refused', () => {
-    expect(resolveProviderRoute({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: ACCOUNT_ID }))
-      .toEqual({ ok: false, error: 'cf_ai_gateway_config_without_transport' });
-    expect(resolveProviderRoute({ CF_AI_GATEWAY_ID: GATEWAY_ID })).toEqual({ ok: false, error: 'cf_ai_gateway_config_without_transport' });
-    // Empty template values are the direct installation's normal state.
-    expect(resolveProviderRoute({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }))
-      .toEqual({ ok: true, route: DIRECT });
-  });
-
-  it.each(Object.keys(DIRECT_BASE_URL) as AIProviderType[])('sends %s to its native gateway path with exactly six cf-aig headers', (type) => {
+  it.each(Object.keys(GATEWAY_SLUG) as AIProviderType[])('sends %s to its native gateway path with exactly six cf-aig headers', (type) => {
     const endpoint = providerEndpoint(type, GATEWAY_ROUTE);
-    expect(endpoint.transport).toBe('cloudflare-gateway');
     expect(endpoint.baseURL).toBe(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT_ID}/${GATEWAY_ID}/${GATEWAY_SLUG[type]}`);
     expect(endpoint.headers).toEqual({
       'cf-aig-authorization': `Bearer ${RUN_TOKEN}`,
@@ -213,39 +203,30 @@ describe('provider endpoint seams', () => {
   it('refuses the same SDK override names as setup:check', () => {
     expect([...SDK_ENV_OVERRIDE_NAMES]).toEqual(CLOUDFLARE_SDK_OVERRIDE_NAMES);
   });
-
-  it.each(Object.keys(DIRECT_BASE_URL) as AIProviderType[])('gives %s its pinned direct endpoint with no extra headers', (type) => {
-    expect(providerEndpoint(type, DIRECT)).toEqual({ transport: 'direct', baseURL: DIRECT_BASE_URL[type], headers: {} });
-  });
 });
 
 describe.each(Object.keys(ADAPTERS) as AIProviderType[])('%s adapter with an explicit endpoint', (type) => {
-  it('sends to the provider\'s own host whatever the SDK environment variables say', async () => {
+  it('sends to the installation\'s gateway whatever the SDK environment variables say', async () => {
     const Adapter = ADAPTERS[type];
-    const request = await firstRequest(new Adapter(MODELS[type], KEYS[type], providerEndpoint(type, DIRECT)), type);
-    expect(request.url).toBe(DIRECT_REQUEST_URL[type]);
+    const request = await firstRequest(new Adapter(MODELS[type], KEYS[type], providerEndpoint(type, GATEWAY_ROUTE)), type);
+    expect(request.url).toBe(gatewayRequestUrl(type));
     expect(request.headers).not.toHaveProperty('openai-organization');
     expect(request.headers).not.toHaveProperty('openai-project');
     if (type !== 'openai' && type !== 'openrouter') expect(request.headers).not.toHaveProperty('authorization');
-    expect(Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-'))).toEqual([]);
+    expect(new Set(Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-')))).toEqual(new Set(CF_AIG_HEADER_NAMES));
   });
 });
 
 describe('Cloudflare provider factory', () => {
-  const cloudflare = () => {
-    process.env.AI_TRANSPORT = 'direct';
-  };
-
   it.each([
     ['claude', 'ANTHROPIC_API_KEY'],
     ['openai', 'OPENAI_API_KEY'],
     ['gemini', 'GEMINI_API_KEY'],
     ['openrouter', 'OPENROUTER_API_KEY'],
   ] as const)('refuses a missing %s key instead of reading %s from process.env', (type, envName) => {
-    cloudflare();
     process.env[envName] = `synthetic-process-env-${type}-key`;
     try {
-      expect(() => getInterviewProvider(makeStudyConfig({ aiProvider: type, aiModel: MODELS[type] }), { route: DIRECT }))
+      expect(() => getInterviewProvider(makeStudyConfig({ aiProvider: type, aiModel: MODELS[type] }), { route: GATEWAY_ROUTE }))
         .toThrow(`${envName} is required`);
     } finally {
       delete process.env[envName];
@@ -253,19 +234,17 @@ describe('Cloudflare provider factory', () => {
   });
 
   it('refuses to construct any adapter without a resolved route', () => {
-    cloudflare();
     expect(() => getInterviewProvider(makeStudyConfig({ aiProvider: 'claude', aiModel: MODELS.claude }), { anthropicApiKey: KEYS.claude }))
       .toThrow('The provider route is not configured for this deployment');
   });
 
-  it('builds the adapter on the explicit direct endpoint', async () => {
-    cloudflare();
+  it('builds the adapter on the route\'s gateway endpoint', async () => {
     const provider = getInterviewProvider(
       makeStudyConfig({ aiProvider: 'claude', aiModel: MODELS.claude }),
-      { anthropicApiKey: KEYS.claude, route: DIRECT },
+      { anthropicApiKey: KEYS.claude, route: GATEWAY_ROUTE },
     );
     const request = await firstRequest(provider, 'claude');
-    expect(request.url).toBe(DIRECT_REQUEST_URL.claude);
+    expect(request.url).toBe(gatewayRequestUrl('claude'));
     expect(request.headers['x-api-key']).toBe(KEYS.claude);
     expect(request.headers).not.toHaveProperty('authorization');
   });

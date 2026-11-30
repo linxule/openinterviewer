@@ -24,7 +24,6 @@ import {
   getSessionCookieOptions,
   SESSION_COOKIE_NAME
 } from '@/lib/auth';
-import { resolveAITransport } from '@/lib/aiTransport';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { currentWorkerInvocation, type AdmissionIdentity } from '@/lib/runtime/workerInvocation';
 import { createDurableLoginBudget } from '@/lib/storage/durableObject';
@@ -33,7 +32,7 @@ import type { LoginAttemptBudgetPort } from '@/lib/storage/types';
 import { MAX_CLOUDFLARE_LOGIN_BODY_BYTES } from '@/lib/loginBody';
 import { noStoreJson } from '@/lib/noStoreJson';
 
-function signInUnavailable(reason: 'unavailable' | 'binding-missing' | 'not-configured') {
+function signInUnavailable(reason: 'unavailable' | 'binding-missing') {
   logRequestEvent({ event: 'workspace.store', route: '/api/auth', method: 'POST', operation: 'login', status: 503, reason });
   return noStoreJson(
     { error: 'Sign-in is temporarily unavailable. Please try again later.', retryable: true },
@@ -150,9 +149,6 @@ async function budgetedSignIn(
 }
 
 async function signIn(request: Request) {
-  // An unsupported AI_TRANSPORT is an unusable installation: refuse before reading the body.
-  if (!resolveAITransport().ok) return signInUnavailable('not-configured');
-
   const read = await readPassword(request);
   if (!read.ok) return read.response;
 

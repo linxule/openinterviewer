@@ -33,13 +33,6 @@ export const PROVIDER_MODELS: Readonly<Record<AIProviderType, { requested: strin
   openrouter: { requested: 'openai/gpt-6.1-sol', served: 'openai/gpt-6.1-sol-2026-09-01' },
 };
 
-export const PROVIDER_HOSTS: Readonly<Record<AIProviderType, string>> = {
-  openai: 'api.openai.com',
-  claude: 'api.anthropic.com',
-  gemini: 'generativelanguage.googleapis.com',
-  openrouter: 'openrouter.ai',
-};
-
 export const SYNTHESIS: SynthesisResult = {
   statedPreferences: ['Clear onboarding'],
   revealedPreferences: ['Prefers written guidance'],
@@ -98,9 +91,8 @@ export function frozenInput(
   };
 }
 
-/** The Worker env of an installation routed through Cloudflare AI Gateway. */
+/** The test Worker's gateway settings (cloudflare/test/wrangler.test.jsonc); fake ids and token. */
 export const GATEWAY_ENV = {
-  AI_TRANSPORT: 'cloudflare-gateway',
   CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
   CF_AI_GATEWAY_ID: 'oi-workers-test',
   CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
@@ -452,11 +444,8 @@ const GATEWAY_SLUGS: Readonly<Record<string, AIProviderType>> = {
   openrouter: 'openrouter',
 };
 
-/** A direct provider host, or the fixture installation's own gateway path. */
+/** The provider behind the fixture installation's own gateway path. */
 function providerFor(url: URL): AIProviderType | null {
-  for (const [provider, host] of Object.entries(PROVIDER_HOSTS) as Array<[AIProviderType, string]>) {
-    if (url.host === host) return provider;
-  }
   if (url.origin === 'https://gateway.ai.cloudflare.com') {
     const [, version, account, gateway, slug] = url.pathname.split('/');
     if (version === 'v1' && account === GATEWAY_ENV.CF_AI_GATEWAY_ACCOUNT_ID && gateway === GATEWAY_ENV.CF_AI_GATEWAY_ID) {

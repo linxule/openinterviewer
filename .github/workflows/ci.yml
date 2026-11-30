@@ -60,24 +60,9 @@ jobs:
       - run: npm ci
       - name: Installer and operator tooling
         run: npm run test:setup:cloudflare
-      - name: Validate the deployment contract (direct transport)
+      - name: Validate the deployment contract
         run: npm run setup:check
         env:
-          AI_TRANSPORT: direct
-          AI_PROVIDER: openai
-          APP_BASE_URL: https://cloudflare-build.example.org
-          ADMIN_PASSWORD: cloudflare-build-admin-password
-          SESSION_SECRET: cloudflare-build-session-secret-1234567890
-          PARTICIPANT_TOKEN_SECRET: cloudflare-build-participant-secret-1234567890
-          RATE_LIMIT_SALT: cloudflare-build-rate-limit-salt-1234567890
-          OPENAI_API_KEY: cloudflare-build-openai-key
-          WORKSPACE_ID: ws_0123456789abcdef0123456789abcdef
-          WORKSPACE_JURISDICTION: ''
-          ANALYSIS_RECOVERY_EPOCH: ep_0123456789abcdef0123456789abcdef
-      - name: Validate the deployment contract (Cloudflare AI Gateway transport)
-        run: npm run setup:check
-        env:
-          AI_TRANSPORT: cloudflare-gateway
           AI_PROVIDER: openai
           APP_BASE_URL: https://cloudflare-build.example.org
           ADMIN_PASSWORD: cloudflare-build-admin-password

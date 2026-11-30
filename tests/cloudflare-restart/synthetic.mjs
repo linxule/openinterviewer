@@ -7,7 +7,11 @@ export const SECRETS = Object.freeze({
   RATE_LIMIT_SALT: 'restart-lane-rate-limit-salt-000000000001',
   OPERATOR_TOKEN: 'restart-lane-operator-token-0000000000000001',
   OPENAI_API_KEY: 'sk-restart-lane-synthetic',
+  CF_AI_GATEWAY_TOKEN: 'restart-lane-ai-gateway-run-token-000000001',
 });
+
+/** The gateway path of OpenAI Responses under cloudflare/test/wrangler.artifact.jsonc's synthetic gateway. */
+export const OPENAI_GATEWAY_URL = 'https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/oi-artifact-test/openai/responses';
 
 /** The study's explicit OpenAI model; the fixture reports serving this snapshot. */
 export const STUDY_MODEL = 'gpt-6.2-sol';

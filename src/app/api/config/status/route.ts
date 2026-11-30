@@ -1,12 +1,11 @@
 // GET /api/config/status - Which providers this installation can use, for a
-// signed-in researcher. Non-secret booleans and transport identity only,
-// never key values. Provider keys come from the Worker invocation env.
+// signed-in researcher. Non-secret booleans only, never key values. Provider
+// keys come from the Worker invocation env.
 
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getRequestContext } from '@/lib/researcherContext';
-import { resolveAITransport } from '@/lib/aiTransport';
 import { logRequestFailure } from '@/lib/requestLog';
 import { voiceTranscriptionAvailable } from '@/lib/transcription/workersAi';
 import { analysisLanguageSetting } from '@/lib/i18n/analysisLanguage';
@@ -26,8 +25,6 @@ function notConfigured(error?: string) {
 
 export async function GET() {
   try {
-    const transport = resolveAITransport();
-    if (!transport.ok) return notConfigured();
     const { authorized, context, error, statusCode } = await getRequestContext();
     if (!authorized) {
       return NextResponse.json({ error: error || 'Authentication required' }, { status: 401 });
@@ -40,7 +37,6 @@ export async function GET() {
     // Key availability is booleans only; an installation binds any subset of
     // the four provider keys.
     return NextResponse.json({
-      aiTransport: transport.transport,
       hasAnthropicKey: !!context.anthropicApiKey,
       hasGeminiKey: !!context.geminiApiKey,
       hasOpenAiKey: !!context.openaiApiKey,

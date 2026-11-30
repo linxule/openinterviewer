@@ -315,7 +315,6 @@ describe('StudySetup Thank-You Screen section', () => {
         return {
           ok: true, status: 200,
           json: async () => ({
-            aiTransport: 'direct',
             hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
           }),
         };
@@ -455,7 +454,7 @@ it('sends empty strings when clearing saved text and disables Preview until save
     const path = new URL(url, 'http://localhost').pathname;
     if (path === '/api/auth') return new Response(JSON.stringify({ authenticated: true }));
     if (path === '/api/config/status') return new Response(JSON.stringify({
-      aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
+      hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
     }));
     if (path === `/api/studies/${config.id}`) {
       if (init?.method === 'PUT') sentConfig = JSON.parse(String(init.body)).config;
@@ -484,7 +483,7 @@ it.each([false, true])('a preview lookup cannot duplicate navigation or reopen a
     const path = new URL(url, 'http://localhost').pathname;
     if (path === '/api/auth') return new Response(JSON.stringify({ authenticated: true }));
     if (path === '/api/config/status') return new Response(JSON.stringify({
-      aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
+      hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
     }));
     if (path === `/api/studies/${config.id}`) {
       studyReads += 1;

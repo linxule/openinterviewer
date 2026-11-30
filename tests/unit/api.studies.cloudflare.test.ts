@@ -92,6 +92,12 @@ function setCloudflareEnv(overrides: Record<string, string> = {}, bindings: Reco
   installInvocation({ ...env, ...bindings }, { kind: 'address', address: '203.0.113.7' });
 }
 
+const GATEWAY_ROUTE: ProviderRoute = {
+  accountId: '0123456789abcdef0123456789abcdef',
+  gatewayId: 'oi-unit-test',
+  token: 'synthetic-ai-gateway-run-token-0123456789',
+};
+
 function cloudflareContext(keys: Partial<Record<'geminiApiKey' | 'anthropicApiKey' | 'openaiApiKey' | 'openrouterApiKey', string | null>> & {
   providerRoute?: ProviderRoute | null;
 } = {}) {
@@ -101,7 +107,7 @@ function cloudflareContext(keys: Partial<Record<'geminiApiKey' | 'anthropicApiKe
     anthropicApiKey: null,
     openaiApiKey: CLOUDFLARE_ENV.OPENAI_API_KEY,
     openrouterApiKey: null,
-    providerRoute: { transport: 'direct' } as ProviderRoute | null,
+    providerRoute: GATEWAY_ROUTE as ProviderRoute | null,
     ...keys,
   };
 }
@@ -993,17 +999,11 @@ describe('/api/demo/seed on Cloudflare', () => {
 });
 
 describe('aggregate synthesis on Cloudflare AI Gateway', () => {
-  const GATEWAY_ROUTE: ProviderRoute = {
-    transport: 'cloudflare-gateway',
-    accountId: '0123456789abcdef0123456789abcdef',
-    gatewayId: 'oi-unit-test',
-    token: 'synthetic-ai-gateway-run-token-0123456789',
-  };
   const aggregateRequest = (studyId: string) =>
     jsonRequest('http://localhost/api/synthesis/aggregate', 'POST', { studyId });
 
-  it('runs over interviews collected on either route and records aiTransport', async () => {
-    authorize(cloudflareContext({ providerRoute: GATEWAY_ROUTE }));
+  it('runs over interviews collected direct (5.x) or through the gateway and records aiTransport', async () => {
+    authorize();
     const study = studyAt(2);
     store.readiness.mockResolvedValue(ready());
     store.getStudy.mockResolvedValue({ status: 'found', study });

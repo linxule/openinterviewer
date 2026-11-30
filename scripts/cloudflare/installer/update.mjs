@@ -163,9 +163,9 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
       const pick = (identity) => ({ ...identity, vars: Object.fromEntries(vars.map((name) => [name, identity.vars[name]])) });
       // Not identity: ANALYSIS_LANGUAGE is a reading preference update itself
       // changes, and the gateway vars follow from name and account_id, which
-      // are compared. Each deploy rewrites all four from the receipt.
+      // are compared. Each deploy rewrites all three from the receipt.
       return identityDiff(pick(installationIdentity(expected)), pick(installationIdentity(onDisk)), {
-        ignoreVars: ['ANALYSIS_LANGUAGE', 'AI_TRANSPORT', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID'],
+        ignoreVars: ['ANALYSIS_LANGUAGE', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID'],
       });
     });
     if (!sides.some((diffs) => diffs.length === 0)) {

@@ -8,7 +8,7 @@ import {
   type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
-import { gatewayFetch, type EffectiveTransport, type ProviderEndpoint } from './endpoint';
+import { gatewayFetch, type ProviderEndpoint } from './endpoint';
 import {
   buildAggregateSynthesisPrompt,
   buildExplorationPrompt,
@@ -56,7 +56,6 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
-  singleAttempt,
   SYNTHESIS_DEADLINE_MS,
   ANALYSIS_EFFORT,
   conversationEffort,
@@ -135,7 +134,6 @@ function reasoningMembers(model: string, effort: ReasoningEffort) {
 export class ClaudeProvider implements AIProvider {
   private readonly client: Anthropic;
   private readonly model: string;
-  private readonly transport: EffectiveTransport;
 
   /**
    * An explicit base URL and headers, and no bearer token, so no SDK
@@ -145,14 +143,12 @@ export class ClaudeProvider implements AIProvider {
   constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
     if (!apiKey) throw new Error('ANTHROPIC_API_KEY is required for Claude provider');
 
-    this.transport = endpoint.transport;
     this.client = new Anthropic({
       apiKey,
       authToken: null,
       baseURL: endpoint.baseURL,
-      ...(Object.keys(endpoint.headers).length > 0
-        ? { defaultHeaders: { ...endpoint.headers }, fetch: gatewayFetch(endpoint.headers) }
-        : {}),
+      defaultHeaders: { ...endpoint.headers },
+      fetch: gatewayFetch(endpoint.headers),
     });
     this.model = model;
   }
@@ -188,7 +184,7 @@ export class ClaudeProvider implements AIProvider {
           signal,
           timeout: options.deadlineMs,
           // Anthropic SDK 0.125.0 per-call RequestOptions.maxRetries (client.js makeRequest).
-          ...(singleAttempt(this.transport, options.policy) ? { maxRetries: 0 } : {}),
+          maxRetries: 0,
         })
       );
     } catch (error) {
@@ -234,7 +230,7 @@ export class ClaudeProvider implements AIProvider {
         }, {
           signal,
           timeout: GREETING_DEADLINE_MS,
-          ...(singleAttempt(this.transport) ? { maxRetries: 0 } : {}),
+          maxRetries: 0,
         })
       );
     } catch (error) {
@@ -269,7 +265,7 @@ export class ClaudeProvider implements AIProvider {
       policy,
     });
     const value = this.parseStructured(response, 'synthesis', validateSynthesisResult);
-    return providerResult(value, execution('claude', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('claude', requestedModel, response.model));
   }
 
   async synthesizeAggregate(
@@ -295,7 +291,7 @@ export class ClaudeProvider implements AIProvider {
       'aggregate-synthesis',
       validateAggregateSynthesisPayload,
     );
-    return providerResult(value, execution('claude', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('claude', requestedModel, response.model));
   }
 
   async exploreStudy(
@@ -316,7 +312,7 @@ export class ClaudeProvider implements AIProvider {
       policy: attemptPolicy,
     });
     const value = this.parseStructured(response, 'exploration', validateExplorationPayload);
-    return providerResult(value, execution('claude', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('claude', requestedModel, response.model));
   }
 
   async generateFollowupStudy(
@@ -334,7 +330,7 @@ export class ClaudeProvider implements AIProvider {
       operation: 'follow-up',
     });
     const value = this.parseStructured(response, 'follow-up', validateFollowupStudy);
-    return providerResult(value, execution('claude', requestedModel, response.model, undefined, this.transport));
+    return providerResult(value, execution('claude', requestedModel, response.model));
   }
 
   private toMessages(history: InterviewMessage[]): Anthropic.MessageParam[] {

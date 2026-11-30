@@ -8,7 +8,7 @@ import {
   type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
-import { withExactGatewayHeaders, type EffectiveTransport, type ProviderEndpoint } from './endpoint';
+import { withExactGatewayHeaders, type ProviderEndpoint } from './endpoint';
 import {
   buildAggregateSynthesisPrompt,
   buildExplorationPrompt,
@@ -58,7 +58,6 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
-  singleAttempt,
   SYNTHESIS_DEADLINE_MS,
   ANALYSIS_EFFORT,
   conversationEffort,
@@ -124,7 +123,6 @@ export function upstreamProvider(metadata: OpenRouterChatResponse['openrouterMet
 export class OpenRouterProvider implements AIProvider {
   private readonly client: OpenRouter;
   private readonly model: string;
-  private readonly transport: EffectiveTransport;
 
   /**
    * An explicit server URL, so the SDK never reads OPENROUTER_BASE_URL. The
@@ -134,18 +132,15 @@ export class OpenRouterProvider implements AIProvider {
   constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
     if (!apiKey) throw new Error('OPENROUTER_API_KEY is required for OpenRouter provider');
 
-    this.transport = endpoint.transport;
     const gatewayHeaders = endpoint.headers;
-    const httpClient = Object.keys(gatewayHeaders).length > 0
-      ? new HTTPClient().addHook('beforeRequest', (request) => {
-        withExactGatewayHeaders(request.headers, gatewayHeaders);
-      })
-      : undefined;
+    const httpClient = new HTTPClient().addHook('beforeRequest', (request) => {
+      withExactGatewayHeaders(request.headers, gatewayHeaders);
+    });
     this.client = new OpenRouter({
       apiKey,
       appTitle: 'OpenInterviewer',
       serverURL: endpoint.baseURL,
-      ...(httpClient ? { httpClient } : {}),
+      httpClient,
     });
     this.model = model;
   }
@@ -195,7 +190,7 @@ export class OpenRouterProvider implements AIProvider {
           signal,
           timeoutMs: options.deadlineMs,
           // @openrouter/sdk 1.2.117 per-call RequestOptions.retries (lib/retries RetryConfig).
-          ...(singleAttempt(this.transport, options.policy) ? { retries: { strategy: 'none' as const } } : {}),
+          retries: { strategy: 'none' as const },
         })
       );
       if (!('choices' in response)) {
@@ -350,7 +345,7 @@ export class OpenRouterProvider implements AIProvider {
         'OpenRouter response did not identify the upstream provider',
       );
     }
-    return execution('openrouter', requestedModel, resolvedModel, upstream, this.transport);
+    return execution('openrouter', requestedModel, resolvedModel, upstream);
   }
 
   private parseStructured<T>(

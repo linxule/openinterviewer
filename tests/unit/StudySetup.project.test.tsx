@@ -17,7 +17,7 @@ beforeEach(() => {
   routing.params = new URLSearchParams({ projectId });
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth') return Response.json({ authenticated: true });
-    if (url === '/api/config/status') return Response.json({ aiTransport: 'direct', hasAnthropicKey: true, hasGeminiKey: true, hasOpenAiKey: true, hasOpenRouterKey: true });
+    if (url === '/api/config/status') return Response.json({ hasAnthropicKey: true, hasGeminiKey: true, hasOpenAiKey: true, hasOpenRouterKey: true });
     if (url === '/api/projects') return Response.json({ projects: [{ id: projectId, name: 'Project One', createdAt: 1, updatedAt: 1 }], memberships: [], studyIds: [studyId] });
     if (init?.method && init.method !== 'GET') writes.push({ url, body: JSON.parse(String(init.body)), method: init.method });
     if (url === `/api/studies/${studyId}/project`) return assignmentFails ? Response.json({ reason: 'ambiguous' }, { status: 503 }) : Response.json({ studyId, projectId });

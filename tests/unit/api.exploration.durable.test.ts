@@ -124,7 +124,7 @@ beforeEach(() => {
   context = {
     store: { readiness, getStudy, listInterviews, exploration: { lookup, reserve, get: readAnswer, list, complete, fail } } as unknown as WorkspaceStorePort,
     geminiApiKey: 'synthetic-fixture-key', anthropicApiKey: null, openaiApiKey: null, openrouterApiKey: null,
-    providerRoute: { transport: 'direct' },
+    providerRoute: { accountId: '0123456789abcdef0123456789abcdef', gatewayId: 'fixture', token: 'synthetic-run-token' },
   };
   authorized.mockResolvedValue({ authorized: true, context });
   getInterviewProvider.mockReturnValue({ exploreStudy });
@@ -281,11 +281,10 @@ describe('preflight fails closed before paid admission', () => {
     expect(readiness).not.toHaveBeenCalled(); expect(getStudy).not.toHaveBeenCalled(); expect(listInterviews).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
 
-  it('explores sources collected under another provider, model and transport on the current configuration', async () => {
+  it('explores sources collected under another provider and model on the current configuration', async () => {
     // A 5.x snapshot also carries a field this version no longer has.
     const collectionConfig = { ...interviews[0].collectionConfig!, aiProviderCommitment: 'fixed' } as typeof study.config;
     interviews[0] = { ...interviews[0], collectionConfig, providerCommitment: 'fixed', conductedByProvider: 'openai', conductedByModel: 'gpt-6.1-sol' };
-    context.providerRoute = { transport: 'cloudflare-gateway', accountId: '0123456789abcdef0123456789abcdef', gatewayId: 'fixture', token: 'synthetic-run-token' };
     const response = await ask();
     expect(response.status).toBe(200);
     expect(exploreStudy).toHaveBeenCalledOnce();

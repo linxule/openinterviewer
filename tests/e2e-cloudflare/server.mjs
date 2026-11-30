@@ -6,7 +6,7 @@
 // WorkspaceStore SQLite, real alarms and a real local Queue consumer — and
 // exposes it on a fixed port for Playwright. Outbound Worker requests are
 // proxied through this Node process: only the synthetic OpenAI Responses
-// fixture answers; everything else (including any *.upstash.io request) is
+// fixture, at the artifact config's synthetic gateway, answers; everything else (including any *.upstash.io request) is
 // recorded and refused. Test-only control endpoints live under /__fixture/ on
 // this proxy, never in the deployable Worker. Inbound, the proxy records each
 // browser request to /api/* and each researcher analysis request with its
@@ -26,6 +26,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PORT = Number(process.argv[2] || 3200);
 const ARTIFACT_WORKER_DIR = path.join(ROOT, 'dist/cloudflare/artifact/worker');
 const CONFIG = path.join(ROOT, 'cloudflare/test/wrangler.artifact.jsonc');
+/** OpenAI Responses under the config's synthetic gateway (fake account and gateway ids). */
+const OPENAI_GATEWAY_URL = 'https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/oi-artifact-test/openai/responses';
 
 // no inherited provider or cloud credential reaches wrangler, the
 // runtime or a fixture. They are removed from this process's environment
@@ -131,7 +133,7 @@ globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
   if (harnessOrigin && url.origin === harnessOrigin) return realFetch(request);
-  if (url.origin === 'https://api.openai.com' && url.pathname === '/v1/responses') return openAiResponse(request);
+  if (`${url.origin}${url.pathname}` === OPENAI_GATEWAY_URL) return openAiResponse(request);
   fixture.refused.push(`${request.method} ${url.origin}${url.pathname}`);
   return new Response('refused by e2e outbound guard', { status: 599 });
 };
@@ -147,6 +149,7 @@ const harness = await createTestHarness({
       RATE_LIMIT_SALT: 'e2e-cloudflare-rate-limit-salt-000000000001',
       OPERATOR_TOKEN: 'e2e-cloudflare-operator-token-00000000000001',
       OPENAI_API_KEY: 'sk-e2e-cloudflare-synthetic',
+      CF_AI_GATEWAY_TOKEN: 'e2e-cloudflare-ai-gateway-run-token-0000001',
     },
   }],
 });

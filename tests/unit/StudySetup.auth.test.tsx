@@ -38,14 +38,12 @@ const fetchMock = vi.hoisted(() => ({
   calls: [] as Array<{ url: string; method: string }>,
   authenticated: false,
   configStatus: {
-    aiTransport: 'direct',
     hasAnthropicKey: true,
     hasGeminiKey: true,
     hasOpenAiKey: true,
     hasOpenRouterKey: true,
   } as {
-    // Typed loosely: the fail-closed cases send values the server never would.
-    aiTransport?: string;
+    // Typed loosely: an absent key boolean reads as not configured.
     hasAnthropicKey: boolean;
     hasGeminiKey: boolean;
     hasOpenAiKey?: boolean;
@@ -60,7 +58,6 @@ beforeEach(() => {
   fetchMock.calls.length = 0;
   fetchMock.authenticated = false;
   fetchMock.configStatus = {
-    aiTransport: 'direct',
     hasAnthropicKey: true,
     hasGeminiKey: true,
     hasOpenAiKey: true,
@@ -205,7 +202,6 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
   it('offers only the providers a Cloudflare installation binds and names the key operation for the rest', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      aiTransport: 'direct',
       hasAnthropicKey: false,
       hasGeminiKey: true,
       hasOpenAiKey: false,
@@ -235,10 +231,9 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.queryByRole('radio', { name: /^OpenAI/ })).not.toBeInTheDocument();
   });
 
-  it('names Cloudflare AI Gateway and keeps every bound provider and the reasoning control', async () => {
+  it('states that requests go through Cloudflare AI Gateway and keeps every bound provider and the reasoning control', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      aiTransport: 'cloudflare-gateway',
       hasAnthropicKey: true,
       hasGeminiKey: true,
       hasOpenAiKey: true,
@@ -256,21 +251,9 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.getByLabelText('Interviewer reasoning')).toBeInTheDocument();
   });
 
-  it.each(['gateway', 'carrier-pigeon', undefined])('reads the unsupported transport %j in the provider status as unverified', async (aiTransport) => {
-    fetchMock.authenticated = true;
-    fetchMock.configStatus = { ...fetchMock.configStatus, aiTransport };
-
-    render(<StudySetup />);
-    fillRequiredFields();
-
-    expect(await screen.findByText('Provider availability could not be verified')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Study' })).toBeEnabled();
-  });
-
   it('hides unconfigured provider choices and reads an absent key boolean as not configured', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      aiTransport: 'direct',
       hasAnthropicKey: true,
       hasGeminiKey: false,
     };

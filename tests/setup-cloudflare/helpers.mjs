@@ -80,13 +80,9 @@ function simulate(state, origin, pathname) {
   const key = PROVIDER_KEYS[vars.AI_PROVIDER];
   if (!key || !worker.secrets[key]) errors.push('missing_ai_provider_key');
   // The route rules of src/lib/providers/endpoint.ts (providerRouteErrors).
-  const transport = vars.AI_TRANSPORT || 'direct';
-  if (transport === 'cloudflare-gateway') {
-    if (!/^[a-f0-9]{32}$/.test(vars.CF_AI_GATEWAY_ACCOUNT_ID ?? '')) errors.push('invalid_cf_ai_gateway_account_id');
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(vars.CF_AI_GATEWAY_ID ?? '') || vars.CF_AI_GATEWAY_ID === 'default') errors.push('invalid_cf_ai_gateway_id');
-    if (!worker.secrets.CF_AI_GATEWAY_TOKEN) errors.push('missing_cf_ai_gateway_token');
-  } else if (transport !== 'direct') errors.push('invalid_ai_transport');
-  else if (vars.CF_AI_GATEWAY_ACCOUNT_ID || vars.CF_AI_GATEWAY_ID) errors.push('cf_ai_gateway_config_without_transport');
+  if (!/^[a-f0-9]{32}$/.test(vars.CF_AI_GATEWAY_ACCOUNT_ID ?? '')) errors.push('invalid_cf_ai_gateway_account_id');
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(vars.CF_AI_GATEWAY_ID ?? '') || vars.CF_AI_GATEWAY_ID === 'default') errors.push('invalid_cf_ai_gateway_id');
+  if (!worker.secrets.CF_AI_GATEWAY_TOKEN) errors.push('missing_cf_ai_gateway_token');
   if (!/^ws_[a-f0-9]{32}$/.test(vars.WORKSPACE_ID ?? '')) errors.push('invalid_workspace_id');
   if (!worker.secrets.ANALYSIS_RECOVERY_EPOCH) errors.push('invalid_analysis_recovery_epoch');
   errors.push(...(state.http.extraErrors ?? []));
@@ -111,8 +107,6 @@ function simulate(state, origin, pathname) {
   }
   const ready = configuration && !workspaceError;
   const publicErrors = configuration ? (workspaceError ? [workspaceError] : []) : errors;
-  // As the Worker answers: the transport is null while AI_TRANSPORT is unsupported.
-  const resolved = transport === 'direct' || transport === 'cloudflare-gateway';
   if (pathname === '/api/health/ready') {
     return {
       status: ready ? 200 : 503,
@@ -120,7 +114,7 @@ function simulate(state, origin, pathname) {
     };
   }
   if (pathname === '/api/config/readiness') {
-    return { status: 200, body: { aiTransport: resolved ? transport : null, ready, errors: publicErrors } };
+    return { status: 200, body: { ready, errors: publicErrors } };
   }
   return { status: 404, body: { error: 'not found' } };
 }

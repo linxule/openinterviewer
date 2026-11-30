@@ -415,10 +415,9 @@ function validateWranglerConfig(checks, wrangler) {
   }
 }
 
-// With cloudflare-gateway, the installation's AI Gateway identifiers (exact
-// values) and an independent Run token; on direct, no identifiers. A bound
-// token is allowed on direct, where it is never sent.
-function validateAiGateway(checks, env, aiTransport) {
+// The installation's AI Gateway identifiers (exact values) and an independent
+// Run token: every provider request goes through the gateway.
+function validateAiGateway(checks, env) {
   const accountId = typeof env.CF_AI_GATEWAY_ACCOUNT_ID === 'string' ? env.CF_AI_GATEWAY_ACCOUNT_ID : '';
   const gatewayId = typeof env.CF_AI_GATEWAY_ID === 'string' ? env.CF_AI_GATEWAY_ID : '';
   const token = typeof env.CF_AI_GATEWAY_TOKEN === 'string' ? env.CF_AI_GATEWAY_TOKEN : '';
@@ -432,16 +431,6 @@ function validateAiGateway(checks, env, aiTransport) {
       checks.push(check('error', 'env.CF_AI_GATEWAY_TOKEN.independent', 'CF_AI_GATEWAY_TOKEN must differ from every other secret and provider key.'));
     }
   }
-  if (aiTransport !== 'cloudflare-gateway') {
-    if (accountId || gatewayId) {
-      checks.push(check(
-        'error',
-        'env.cloudflare.gatewayWithoutTransport',
-        'CF_AI_GATEWAY_ACCOUNT_ID and CF_AI_GATEWAY_ID must be empty unless AI_TRANSPORT is cloudflare-gateway.',
-      ));
-    }
-    return;
-  }
   if (!CF_AI_GATEWAY_ACCOUNT_ID_PATTERN.test(accountId)) {
     checks.push(check('error', 'env.CF_AI_GATEWAY_ACCOUNT_ID.invalid', 'CF_AI_GATEWAY_ACCOUNT_ID must be the 32-character lowercase hex Cloudflare account ID.'));
   }
@@ -449,7 +438,7 @@ function validateAiGateway(checks, env, aiTransport) {
     checks.push(check('error', 'env.CF_AI_GATEWAY_ID.invalid', 'CF_AI_GATEWAY_ID must name this installation\'s own gateway (lowercase letters, digits and hyphens; not default).'));
   }
   if (!token) {
-    checks.push(check('error', 'env.CF_AI_GATEWAY_TOKEN.missing', 'CF_AI_GATEWAY_TOKEN (the AI Gateway Run token) is required with cloudflare-gateway.'));
+    checks.push(check('error', 'env.CF_AI_GATEWAY_TOKEN.missing', 'CF_AI_GATEWAY_TOKEN (the AI Gateway Run token) is required.'));
   } else if (token.length < MIN_CF_AI_GATEWAY_TOKEN_LENGTH || /\s/.test(token)) {
     checks.push(check('error', 'env.CF_AI_GATEWAY_TOKEN.weak', `CF_AI_GATEWAY_TOKEN must be at least ${MIN_CF_AI_GATEWAY_TOKEN_LENGTH} characters with no whitespace.`));
   }
@@ -497,13 +486,7 @@ export function validateSetup({
   validateAppBaseUrl(checks, env);
   validateAnalysisLanguage(checks, env);
 
-  const aiTransport = isPresent(env, 'AI_TRANSPORT') ? env.AI_TRANSPORT.trim() : 'direct';
-  if (aiTransport !== 'direct' && aiTransport !== 'cloudflare-gateway') {
-    checks.push(check('error', 'env.AI_TRANSPORT.invalid', 'AI_TRANSPORT must be direct or cloudflare-gateway.'));
-  } else {
-    checks.push(check('pass', 'env.AI_TRANSPORT.valid', `AI transport is ${aiTransport}.`));
-  }
-  validateAiGateway(checks, env, aiTransport);
+  validateAiGateway(checks, env);
 
   const selectedProvider = isPresent(env, 'AI_PROVIDER') ? env.AI_PROVIDER.trim() : 'gemini';
   const providerConfig = Object.prototype.hasOwnProperty.call(AI_PROVIDERS, selectedProvider)

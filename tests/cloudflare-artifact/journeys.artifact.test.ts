@@ -6,8 +6,8 @@
 // with no client action. Outbound Worker requests reach this Node process,
 // where synthetic fixtures answer in each provider's wire format and every
 // other destination is refused and recorded (harness.ts). Every provider runs
-// once direct and once through the Cloudflare AI Gateway route, selected only
-// by runtime bindings: the artifact is built with AI_TRANSPORT=direct.
+// through the installation's Cloudflare AI Gateway, whose synthetic ids come
+// from the artifact config and whose synthetic Run token from the harness.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -28,7 +28,6 @@ import {
 } from '../../src/types';
 
 type Provider = 'openai' | 'claude' | 'gemini' | 'openrouter';
-type Transport = 'direct' | 'cloudflare-gateway';
 type Operation = 'greeting' | 'interview' | 'synthesis' | 'unclassified';
 type ProviderCall = {
   operation: Operation;
@@ -42,8 +41,6 @@ type ProviderCall = {
 };
 
 type ProviderSpec = {
-  host: string;
-  path: string;
   /** The native path below the gateway's per-provider slug. */
   gatewayPath: string;
   keyName: 'OPENAI_API_KEY' | 'ANTHROPIC_API_KEY' | 'GEMINI_API_KEY' | 'OPENROUTER_API_KEY';
@@ -60,8 +57,6 @@ type ProviderSpec = {
 // Anthropic Messages, Gemini Interactions, OpenRouter chat completions.
 const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
   openai: {
-    host: 'api.openai.com',
-    path: '/v1/responses',
     gatewayPath: '/openai/responses',
     keyName: 'OPENAI_API_KEY',
     key: SYNTHETIC_SECRETS.OPENAI_API_KEY,
@@ -70,8 +65,6 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     servedModel: 'gpt-6.1-sol-2026-09-01',
   },
   claude: {
-    host: 'api.anthropic.com',
-    path: '/v1/messages',
     gatewayPath: '/anthropic/v1/messages',
     keyName: 'ANTHROPIC_API_KEY',
     key: 'sk-ant-synthetic-artifact-claude-0001',
@@ -80,8 +73,6 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     servedModel: 'claude-opus-5-20260901',
   },
   gemini: {
-    host: 'generativelanguage.googleapis.com',
-    path: '/v1beta/interactions',
     gatewayPath: '/google-ai-studio/v1beta/interactions',
     keyName: 'GEMINI_API_KEY',
     key: 'synthetic-artifact-gemini-key-0001',
@@ -90,8 +81,6 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     servedModel: 'gemini-4-neon-002',
   },
   openrouter: {
-    host: 'openrouter.ai',
-    path: '/api/v1/chat/completions',
     gatewayPath: '/openrouter/chat/completions',
     keyName: 'OPENROUTER_API_KEY',
     key: 'sk-or-synthetic-artifact-openrouter-0001',
@@ -102,12 +91,10 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
   },
 };
 
-// synthetic gateway bindings. The account ID matches the credential-like
-// name rule, so launchers strip it from their own environment; the Worker
-// receives it only as the var passed here.
+// The synthetic gateway settings of cloudflare/test/wrangler.artifact.jsonc and harness.ts.
 const GATEWAY_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
-const GATEWAY_ID = 'oi-artifact-journey';
-const GATEWAY_TOKEN = 'synthetic-artifact-ai-gateway-run-token-0001';
+const GATEWAY_ID = 'oi-artifact-test';
+const GATEWAY_TOKEN = SYNTHETIC_SECRETS.CF_AI_GATEWAY_TOKEN;
 const GATEWAY_HOST = 'gateway.ai.cloudflare.com';
 
 /** Written out here, not imported, so the test does not share the Worker's constant. */
@@ -120,20 +107,8 @@ const EXPECTED_CF_AIG_HEADERS = {
   'cf-aig-no-wholesale': 'true',
 };
 
-function providerRoute(provider: Provider, transport: Transport): { host: string; path: string } {
-  const spec = PROVIDERS[provider];
-  return transport === 'direct'
-    ? { host: spec.host, path: spec.path }
-    : { host: GATEWAY_HOST, path: `/v1/${GATEWAY_ACCOUNT_ID}/${GATEWAY_ID}${spec.gatewayPath}` };
-}
-
-function transportBindings(transport: Transport): { vars: Record<string, string>; secrets: Record<string, string> } {
-  return transport === 'direct'
-    ? { vars: {}, secrets: {} }
-    : {
-      vars: { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: GATEWAY_ACCOUNT_ID, CF_AI_GATEWAY_ID: GATEWAY_ID },
-      secrets: { CF_AI_GATEWAY_TOKEN: GATEWAY_TOKEN },
-    };
+function providerRoute(provider: Provider): { host: string; path: string } {
+  return { host: GATEWAY_HOST, path: `/v1/${GATEWAY_ACCOUNT_ID}/${GATEWAY_ID}${PROVIDERS[provider].gatewayPath}` };
 }
 
 // ---------- Synthetic research content ----------
@@ -232,12 +207,12 @@ function responseBody(provider: Provider, text: string): unknown {
 }
 
 /**
- * Answers greeting, interview turn and synthesis in the provider's shape at the
- * transport's route; records every call.
+ * Answers greeting, interview turn and synthesis in the provider's shape at
+ * its gateway path; records every call.
  */
-function installProviderFixture(app: ArtifactHarness, provider: Provider, transport: Transport): ProviderCall[] {
+function installProviderFixture(app: ArtifactHarness, provider: Provider): ProviderCall[] {
   const spec = PROVIDERS[provider];
-  const route = providerRoute(provider, transport);
+  const route = providerRoute(provider);
   const calls: ProviderCall[] = [];
   app.setFixture(route.host, async (request) => {
     const url = new URL(request.url);
@@ -421,16 +396,11 @@ function logText(app: ArtifactHarness): string {
   return app.harness.getLogs().map((log) => log.message).join('\n');
 }
 
-// ---------- 1. One full journey per provider and transport ----------
+// ---------- 1. One full journey per provider ----------
 
-const JOURNEYS: ReadonlyArray<[Provider, Transport]> = (['direct', 'cloudflare-gateway'] as const)
-  .flatMap((transport) => (Object.keys(PROVIDERS) as Provider[]).map((provider): [Provider, Transport] => [provider, transport]));
-
-describe.each(JOURNEYS)('%s journey, %s transport, through the production artifact', (provider, transport) => {
+describe.each(Object.keys(PROVIDERS) as Provider[])('%s journey through the production artifact', (provider) => {
   const spec = PROVIDERS[provider];
-  const route = providerRoute(provider, transport);
-  const bindings = transportBindings(transport);
-  const viaGateway = transport === 'cloudflare-gateway';
+  const route = providerRoute(provider);
   let app: ArtifactHarness;
   let calls: ProviderCall[];
   let researcher: string;
@@ -440,11 +410,11 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
 
   beforeAll(async () => {
     app = await startArtifact({
-      vars: { AI_PROVIDER: provider, ...bindings.vars },
+      vars: { AI_PROVIDER: provider },
       omitSecrets: ['OPENAI_API_KEY'],
-      secrets: { [spec.keyName]: spec.key, ...bindings.secrets },
+      secrets: { [spec.keyName]: spec.key },
     });
-    calls = installProviderFixture(app, provider, transport);
+    calls = installProviderFixture(app, provider);
     outboundStart = app.outbound.length;
   });
 
@@ -453,18 +423,16 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     await app?.close();
   });
 
-  it(`${provider} (${transport}): a participant saves and analysis completes in the background with exactly one synthesis request`, async () => {
+  it(`${provider}: a participant saves and analysis completes in the background with exactly one synthesis request`, async () => {
     expect(spec.studyModel).not.toBe(spec.defaultModel);
     const readiness = await readJson(await send(app, '/api/config/readiness'));
-    // the transport comes from the runtime bindings, not from the build environment.
-    expect(readiness).toEqual({ aiTransport: transport, ready: true, errors: [] });
+    expect(readiness).toEqual({ ready: true, errors: [] });
 
     researcher = await signIn(app);
     // the Worker holds only this provider's key.
     const status = await send(app, '/api/config/status', { headers: { Cookie: researcher } });
     expect(status.status).toBe(200);
     expect(await readJson(status)).toMatchObject({
-      aiTransport: transport,
       hasOpenAiKey: provider === 'openai',
       hasAnthropicKey: provider === 'claude',
       hasGeminiKey: provider === 'gemini',
@@ -502,14 +470,13 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
 
     expect(await awaitAnalysis(app, researcher, studyId, interviewId)).toEqual({ status: 'complete', generation: 1 });
 
-    // Exactly one call per operation, each at the transport's route for this
-    // provider with the study's explicit model and the Worker's key for this
-    // provider. On the gateway every call carries exactly the six cf-aig-*
-    // headers; direct calls carry none.
+    // Exactly one call per operation, each at this provider's gateway path
+    // with the study's explicit model, the Worker's key for this provider and
+    // exactly the six cf-aig-* headers.
     expect(calls.map((call) => call.operation).sort()).toEqual(['greeting', 'interview', 'synthesis']);
     for (const call of calls) {
       expect(call).toMatchObject({ method: 'POST', path: route.path, model: spec.studyModel, keyPresented: true });
-      expect(call.cfAig).toEqual(viaGateway ? EXPECTED_CF_AIG_HEADERS : {});
+      expect(call.cfAig).toEqual(EXPECTED_CF_AIG_HEADERS);
     }
     const synthesisCall = calls.find((call) => call.operation === 'synthesis')!;
     expect(synthesisCall.body).toContain(ANSWER);
@@ -526,7 +493,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     expect(countOf(calls, 'synthesis')).toBe(1);
   });
 
-  it(`the stored ${provider} (${transport}) interview names the provider, the served model and the transport; no key, token or participant answer reaches the logs`, async () => {
+  it(`the stored ${provider} interview names the provider, the served model and the gateway; no key, token or participant answer reaches the logs`, async () => {
     const response = await send(app, `/api/interviews/${encodeURIComponent(interviewId)}?studyId=${encodeURIComponent(studyId)}`, {
       headers: { Cookie: researcher },
     });
@@ -545,8 +512,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     });
     if (spec.routedProvider) expect(interview.routedProvider).toBe(spec.routedProvider);
     else expect(interview).not.toHaveProperty('routedProvider');
-    if (viaGateway) expect(interview.aiTransport).toBe('cloudflare-gateway');
-    else expect(interview).not.toHaveProperty('aiTransport');
+    expect(interview.aiTransport).toBe('cloudflare-gateway');
     expect(interview.analysis).not.toHaveProperty('recoveryRequired', true);
 
     const logs = logText(app);
@@ -556,7 +522,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     expect(logs).not.toContain(ANSWER);
   });
 
-  it(`the researcher export of the ${provider} (${transport}) workspace is a complete archive`, async () => {
+  it(`the researcher export of the ${provider} workspace is a complete archive`, async () => {
     const { zip } = await exportZip(app, researcher);
     const entries = interviewEntries(zip);
     expect(entries).toHaveLength(1);
@@ -570,7 +536,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     expect(summary[1].endsWith(',"complete"')).toBe(true);
   });
 
-  it(`the ${provider} (${transport}) journey made no outbound request beyond its route`, () => {
+  it(`the ${provider} journey made no outbound request beyond its route`, () => {
     expect(app.refused).toEqual([]);
     const journeyOutbound = app.outbound.slice(outboundStart);
     expect(journeyOutbound.map((call) => `${call.method} ${call.url}`)).toEqual(
@@ -658,11 +624,11 @@ describe('operator status and an abandoned export on one workspace', () => {
 
   beforeAll(async () => {
     app = await startArtifact({ secrets: { OPERATOR_TOKEN } });
-    calls = installProviderFixture(app, 'openai', 'direct');
+    calls = installProviderFixture(app, 'openai');
   });
 
   afterAll(async () => {
-    app?.setFixture(spec.host, null);
+    app?.setFixture(GATEWAY_HOST, null);
     await app?.close();
   });
 

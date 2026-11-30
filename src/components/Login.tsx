@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button, Field, Label, Notice, Rule } from '@/components/ui';
 
@@ -10,18 +10,6 @@ const Login: React.FC = () => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // False while the installation's configuration cannot be resolved (the
-  // readiness view then reports no transport); the sign-in route refuses then too.
-  const [available, setAvailable] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/config/readiness')
-      .then(res => res.json())
-      .then(data => setAvailable(typeof data.aiTransport === 'string'))
-      .catch(() => setAvailable(false))
-      .finally(() => setLoaded(true));
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,14 +43,6 @@ const Login: React.FC = () => {
     }
   };
 
-  if (!loaded) {
-    return (
-      <main className="flex min-h-dvh items-center justify-center bg-paper-0">
-        <p className="font-sans text-[15px] text-ink-500">Loading…</p>
-      </main>
-    );
-  }
-
   return (
     <main className="flex min-h-dvh items-center justify-center bg-paper-0 px-4 py-12">
       <div className="w-full max-w-sm">
@@ -70,9 +50,7 @@ const Login: React.FC = () => {
           <Label>Researcher access</Label>
           <h1 className="font-sans text-[24px] font-semibold leading-[32px] text-ink-900">Researcher Login</h1>
           <p className="mt-1 font-sans text-[13px] text-ink-500">
-            {available
-              ? 'Enter your admin password to access the dashboard'
-              : 'Sign-in is unavailable because this server is not configured.'}
+            Enter your admin password to access the dashboard
           </p>
         </div>
         <Rule className="my-6" />
@@ -85,24 +63,22 @@ const Login: React.FC = () => {
           </Notice>
         )}
 
-        {available ? (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Field label="Password" htmlFor="password">
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter admin password"
-                autoFocus
-                className="w-full"
-              />
-            </Field>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Field label="Password" htmlFor="password">
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter admin password"
+              autoFocus
+              className="w-full"
+            />
+          </Field>
 
-            <Button type="submit" variant="primary" disabled={!password.trim() || loading} className="w-full">
-              {loading ? 'Logging in...' : 'Login'}
-            </Button>
-          </form>
-        ) : null}
+          <Button type="submit" variant="primary" disabled={!password.trim() || loading} className="w-full">
+            {loading ? 'Logging in...' : 'Login'}
+          </Button>
+        </form>
 
         <Rule className="mt-6" />
         <button

@@ -12,10 +12,9 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {
-    "AI_TRANSPORT": "direct",
     "AI_PROVIDER": "openai",
-    "CF_AI_GATEWAY_ACCOUNT_ID": "",
-    "CF_AI_GATEWAY_ID": "",
+    "CF_AI_GATEWAY_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+    "CF_AI_GATEWAY_ID": "oi-artifact-test",
     "APP_BASE_URL": "https://workflow.example.test",
     "WORKSPACE_ID": "ws_0000000000000000000000000000a001",
     "WORKSPACE_JURISDICTION": "",

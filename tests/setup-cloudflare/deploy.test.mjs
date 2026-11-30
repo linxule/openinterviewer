@@ -155,8 +155,9 @@ test('WORKSPACE_BOOTSTRAP is accepted only empty, or open|recovery with --bootst
     assert.match(bootstrapProblems({ WORKSPACE_BOOTSTRAP: value }, { bootstrap: true }).join('\n'), /must be empty/, value);
   }
   // APP_BASE_URL may be empty only while bootstrapping.
-  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: 'open' }), []);
-  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: '' }), ['APP_BASE_URL']);
+  const gateway = { CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' };
+  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: 'open', ...gateway }), []);
+  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: '', ...gateway }), ['APP_BASE_URL']);
 });
 
 test('installationConfigProblems combines template drift, required vars and the bootstrap guard', () => {
@@ -170,19 +171,17 @@ test('installationConfigProblems combines template drift, required vars and the 
 
 // Gateway vars the Worker's route rules refuse (src/lib/providers/endpoint.ts
 // providerRouteErrors; tests/unit/installerGatewayContract.test.ts keeps the two equal).
-const TRANSPORT_REFUSALS = [
+const GATEWAY_REFUSALS = [
   ['the gateway without identifiers', { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }, /installation var CF_AI_GATEWAY_ACCOUNT_ID is empty[\s\S]*installation var CF_AI_GATEWAY_ID is empty/],
-  ['the gateway with a padded transport and no gateway id', { AI_TRANSPORT: ' cloudflare-gateway ', CF_AI_GATEWAY_ID: '' }, /installation var CF_AI_GATEWAY_ID is empty/],
   ['the default gateway', { CF_AI_GATEWAY_ID: 'default' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
   ['a malformed gateway id', { CF_AI_GATEWAY_ID: 'Oi_Acme' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
   ['an uppercase account id', { CF_AI_GATEWAY_ACCOUNT_ID: 'A'.repeat(32) }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character lowercase hexadecimal account ID/],
   ['a padded account id (used unmodified)', { CF_AI_GATEWAY_ACCOUNT_ID: ` ${'a'.repeat(32)}` }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
-  ['an unsupported transport', { AI_TRANSPORT: 'gateway' }, /installation var AI_TRANSPORT is "gateway"/],
 ];
 
 test('installationConfigProblems accepts the installer\'s gateway config and refuses gateway vars the Worker would refuse', () => {
   assert.deepEqual(installationConfigProblems(template, installationConfig('')), []);
-  for (const [label, overrides, pattern] of TRANSPORT_REFUSALS) {
+  for (const [label, overrides, pattern] of GATEWAY_REFUSALS) {
     assert.match(installationConfigProblems(template, installationConfig('', overrides)).join('\n'), pattern, label);
   }
 });
@@ -191,14 +190,14 @@ test('deploy.mjs --check-config and a full deploy refuse malformed gateway vars 
   const fixture = artifactFixture(t);
   const gateway = await runDeploy(['--install', writeConfig(fixture.root, 'gateway.jsonc', installationConfig('')), '--check-config']);
   assert.equal(gateway.code, 0, gateway.stderr);
-  for (const [label, overrides, pattern] of TRANSPORT_REFUSALS) {
+  for (const [label, overrides, pattern] of GATEWAY_REFUSALS) {
     const file = writeConfig(fixture.root, 'mismatch.jsonc', installationConfig('', overrides));
     const checked = await runDeploy(['--install', file, '--check-config']);
     assert.equal(checked.code, 1, label);
     assert.match(checked.stderr, pattern, label);
     assert.match(checked.stderr, /deploy preconditions failed; nothing was uploaded/, label);
   }
-  const [, overrides, pattern] = TRANSPORT_REFUSALS[0];
+  const [, overrides, pattern] = GATEWAY_REFUSALS[0];
   const full = await runDeploy(['--install', writeConfig(fixture.root, 'mismatch.jsonc', installationConfig('', overrides)), '--artifact', fixture.artifactDir, '--confirm']);
   assert.equal(full.code, 1);
   assert.match(full.stderr, pattern);

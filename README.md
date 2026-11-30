@@ -44,7 +44,7 @@ An installation has one researcher login (`ADMIN_PASSWORD`) and its own provider
 | --- | --- |
 | Runtime | The Next.js app via OpenNext, a SQLite Durable Object workspace, and a Queue for background analysis |
 | Storage | The Durable Object in your Cloudflare account, with a chosen jurisdiction (`eu` recommended) |
-| Provider transport | Direct, or your installation's own Cloudflare AI Gateway |
+| Provider requests | Through your installation's own Cloudflare AI Gateway |
 | Install and update | `npm run setup:cloudflare` (guided installer: plan, apply, resume, update, verify) |
 | Operations | Maintenance modes, backup/import and point-in-time restore via `npm run operator:cloudflare` |
 

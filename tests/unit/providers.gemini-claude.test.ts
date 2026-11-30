@@ -124,6 +124,7 @@ describe('GeminiProvider Interactions API', () => {
 
     expect(geminiCreateMock.mock.calls[0][0].model).toBe(studyModel);
     expect(result.execution).toEqual({
+      aiTransport: 'cloudflare-gateway',
       provider: 'gemini',
       requestedModel: studyModel,
       model: 'gemini-4-argon-2026-07-15',
@@ -281,6 +282,7 @@ describe('ClaudeProvider native structured output', () => {
 
     expect(claudeCreateMock.mock.calls[0][0].model).toBe(studyModel);
     expect(result.execution).toEqual({
+      aiTransport: 'cloudflare-gateway',
       provider: 'claude',
       requestedModel: studyModel,
       model: 'claude-opus-5-20260801',
