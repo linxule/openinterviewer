@@ -8,6 +8,7 @@ import type { LinkListItem } from '../../src/lib/storage/methods';
 import { defaultLinkLabel, MAX_LINK_LABEL_CHARS } from '../../src/lib/storage/types';
 import { renderConsentPage } from '../../src/lib/protocol/consentPage';
 import { studyGround } from '../../src/lib/protocol/ground';
+import { typedName } from '../../src/lib/projects/validation';
 import type * as Rpc from './rpcTypes';
 import { gate, type OperationClass, type WorkspaceContext } from './context';
 import {
@@ -446,12 +447,14 @@ const MAX_PRESENTED_SESSIONS = 32;
 export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rpc.CreateLinkRpcReply> = (ws, _grant, input) => {
   const { linkId, studyId, expiresAt, now } = input;
   if (
-    !isHex64(linkId) || !isSafeTime(now) || typeof input.label !== 'string'
+    !isHex64(linkId) || !isSafeTime(now)
     || (expiresAt !== null && (!isSafeTime(expiresAt) || expiresAt <= now))
   ) {
     return invalid;
   }
-  const label = input.label.trim() || defaultLinkLabel(now);
+  const typed = typedName(input.label);
+  if (typed === null) return invalid;
+  const label = typed || defaultLinkLabel(now);
   if (label.length > MAX_LINK_LABEL_CHARS) return invalid;
   if (!readStudyWithCurrent(ws, studyId)) return notFound;
   const active = ws.sql
@@ -468,7 +471,8 @@ export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rp
 
 /**
  * Every link of the study, newest first, each with the kept interviews that
- * came through it: an expired or revoked one stays listed until cleanup removes it.
+ * came through it: an expired or revoked one stays listed until cleanup removes it,
+ * which waits while an interview that came through it is kept.
  */
 export const listLinks: ResearcherStep<'listLinks'> = (ws, _grant, input) => {
   const links: LinkListItem[] = [];

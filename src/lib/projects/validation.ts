@@ -11,13 +11,19 @@ export function isProjectId(value: unknown): value is string {
 export function isStudyId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(value);
 }
-export function normalizeProjectName(value: unknown): string | null {
-  // Reject controls before trimming so leading newlines are not silently accepted.
-  // Lone UTF-16 surrogates cannot be stored as UTF-8 unchanged, so they are refused here.
+/**
+ * A name a person typed, trimmed; null when it cannot be stored and shown as
+ * typed. Controls are refused before trimming so leading newlines are not
+ * silently accepted; lone UTF-16 surrogates cannot be stored as UTF-8 unchanged.
+ */
+export function typedName(value: unknown): string | null {
   if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f]/.test(value)
     || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value)) return null;
-  const name = value.trim();
-  return name.length > 0 && name.length <= 200 ? name : null;
+  return value.trim();
+}
+export function normalizeProjectName(value: unknown): string | null {
+  const name = typedName(value);
+  return name !== null && name.length > 0 && name.length <= 200 ? name : null;
 }
 export function isProject(value: unknown): value is Project {
   return closed(value, ['id', 'name', 'createdAt', 'updatedAt']) && isProjectId(value.id)

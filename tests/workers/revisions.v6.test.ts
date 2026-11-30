@@ -214,6 +214,9 @@ describe('links', () => {
         { id: spring, studyId, label: 'Spring cohort', createdAt: T0, expiresAt: null, revokedAt: null, interviews: 1 },
       ],
     });
+    // A name that cannot be shown as typed is refused, not stored in part.
+    expect(await workspaceStub().createLink({ actor: EDITOR, studyId, label: '\u0000Autumn', expiresAt: null, now: T0, linkId: randomHex64() }))
+      .toEqual({ status: 'invalid' });
   });
 
   it('offers the current version\'s page in each language, and says why a link does not open', async () => {
