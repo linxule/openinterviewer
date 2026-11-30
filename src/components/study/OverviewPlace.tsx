@@ -29,7 +29,7 @@ export interface OverviewPlaceProps {
   /** The study's frame, from the shell; a role of `read` shows the place as text, with no action. */
   frame: Omit<StudyFrameProps, 'actions' | 'children'>;
   /** The study as the shell read it; the place does not read it again. */
-  study: StudyFound;
+  found: StudyFound;
   /** Has the shell read the study again, after the place changed whether it takes participants. */
   refresh: () => void;
   port: OverviewPort;
@@ -79,7 +79,7 @@ function Place(props: OverviewPlaceProps) {
   return <Shown {...props} data={data} setData={setData} reread={read} notice={notice} />;
 }
 
-function Shown({ frame, study: found, refresh, port, memos, data, setData, reread, notice }: OverviewPlaceProps & {
+function Shown({ frame, found, refresh, port, memos, data, setData, reread, notice }: OverviewPlaceProps & {
   /** Null until the counts, the interviews and the links are read. */
   data: OverviewData | null;
   setData: (update: (now: OverviewData | null) => OverviewData | null) => void;

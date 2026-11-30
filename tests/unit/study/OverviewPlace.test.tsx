@@ -17,7 +17,7 @@ function Opened({ study, as }: { study: Study; as: FixtureRole }) {
   return (
     <OverviewPlace
       frame={{ ...FRAME, role: PROJECT_ROLE[as] }}
-      study={found}
+      found={found}
       refresh={() => { shellRefreshed(); refresh(); }}
       port={port}
       memos={<p>Memos go here</p>}

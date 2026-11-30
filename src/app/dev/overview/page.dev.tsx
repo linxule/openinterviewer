@@ -41,9 +41,8 @@ function StudyMemos({ memos, canEdit }: { memos: StudyMemo[]; canEdit: boolean }
 }
 
 /** The place as the shell renders it: the study read once, handed down, read again on refresh. */
-function Opened({ study, ...place }: { study: MemoryStudy } & Omit<OverviewPlaceProps, 'study' | 'refresh'>) {
-  const { found, refresh } = useShell(study);
-  return <OverviewPlace {...place} study={found} refresh={refresh} />;
+function Opened({ study, ...place }: { study: MemoryStudy } & Omit<OverviewPlaceProps, 'found' | 'refresh'>) {
+  return <OverviewPlace {...place} {...useShell(study)} />;
 }
 
 function DevOverview() {
