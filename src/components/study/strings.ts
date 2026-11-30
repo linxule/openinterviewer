@@ -32,6 +32,7 @@ const REFUSED = {
   'not-found': 'There is no study at this address. It may have been deleted.',
   held: 'The installation is not taking changes at the moment. Nothing was changed. Try again in a few minutes.',
   unavailable: 'That didn’t go through. Nothing was changed.',
+  invalid: 'The installation did not accept that as it was entered. Nothing was changed.',
   ambiguous: 'We couldn’t confirm whether that went through, so this page read the study again. It shows the study as it is now.',
 } as const;
 
@@ -137,6 +138,7 @@ export const S = {
     'not-found': REFUSED['not-found'],
     held: 'The installation is not answering at the moment. Try again in a few minutes.',
     unavailable: 'The study could not be read just now.',
+    invalid: 'The study could not be read at this address.',
     stale: 'What is below is from the last time it could be read.',
     retry: 'Try again',
   },
