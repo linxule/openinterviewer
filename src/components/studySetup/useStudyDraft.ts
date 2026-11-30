@@ -308,7 +308,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     aiProvider,
     aiModel,
     aiProviderCommitment,
-    enableReasoning: enableReasoning ? true : undefined,
+    enableReasoning,
     linkExpiration,
     linksEnabled: mode === 'update' ? baseConfig?.linksEnabled ?? true : true,
     consentText: consentText.trim() || defaultConsentText(researchQuestion, interviewLanguages[0]),

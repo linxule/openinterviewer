@@ -14,6 +14,7 @@ export function studyConfigEqual(current: StudyConfig, next: StudyConfig): boole
   const normalize = (config: StudyConfig) => ordered({
     ...config,
     linksEnabled: config.linksEnabled ?? true,
+    enableReasoning: config.enableReasoning === true,
   });
   return JSON.stringify(normalize(current)) === JSON.stringify(normalize(next));
 }

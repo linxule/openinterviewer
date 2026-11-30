@@ -173,7 +173,7 @@ describe('ClaudeProvider native structured output', () => {
     ['claude-opus-5-5', undefined, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-haiku-5-5', undefined, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-fable-5', true, { type: 'adaptive', display: 'omitted' }, 'medium'],
-    // The one catalog model with neither adaptive thinking nor an effort setting.
+    // A stored study's model with neither adaptive thinking nor an effort setting.
     ['claude-haiku-4-5', true, undefined, undefined],
   ])('%s with the study switch %s sends thinking %j at effort %s, without forced tools or sampling', async (model, enableReasoning, thinking, effort) => {
     claudeCreateMock.mockResolvedValue({
@@ -201,6 +201,18 @@ describe('ClaudeProvider native structured output', () => {
     for (const name of ['tools', 'tool_choice', 'temperature', 'top_p', 'top_k']) {
       expect(request).not.toHaveProperty(name);
     }
+  });
+
+  it('asks for the greeting with the turn\'s reasoning members at low, within a bound that leaves room to reason', async () => {
+    claudeCreateMock.mockResolvedValue({ content: [{ type: 'text', text: 'Welcome.' }], model: 'claude-sonnet-5-5' });
+
+    await new ClaudeProvider('claude-sonnet-5-5', 'claude-test', directEndpoint('claude'))
+      .getInterviewGreeting(makeStudyConfig({ aiProvider: 'claude', aiModel: 'claude-sonnet-5-5', enableReasoning: true }));
+
+    const request = claudeCreateMock.mock.calls[0][0];
+    expect(request.thinking).toEqual({ type: 'adaptive', display: 'omitted' });
+    expect(request.output_config).toEqual({ effort: 'low' });
+    expect(request.max_tokens).toBe(1500);
   });
 
   it.each([false, true])('fails closed on a Sonnet 5.5 refusal even with schema-valid text (%s)', async (hasText) => {

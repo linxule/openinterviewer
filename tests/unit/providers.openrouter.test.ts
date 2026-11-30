@@ -100,6 +100,20 @@ describe('OpenRouterProvider', () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
   });
 
+  it('sends reasoning only to a model the picker offers; a custom slug runs at its own default', async () => {
+    const custom = 'mistralai/ministral-8b-2512';
+    sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson()), { model: custom }));
+    const progress = { questionsAsked: [], total: 1, currentPhase: 'background' as const, isComplete: false };
+    const turn = (model: string) => new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter'))
+      .generateInterviewResponse([], makeStudyConfig({ aiProvider: 'openrouter', aiModel: model, enableReasoning: true }), null, progress, '');
+
+    await turn(custom);
+    await turn(DEFAULT_OPENROUTER_MODEL);
+
+    expect(sendMock.mock.calls[0][0].chatRequest).not.toHaveProperty('reasoning');
+    expect(sendMock.mock.calls[1][0].chatRequest.reasoning).toEqual({ effort: 'medium' });
+  });
+
   it('applies the same privacy policy to plain-text greetings', async () => {
     sendMock.mockResolvedValue(completion('Welcome!'));
     const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));

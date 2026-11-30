@@ -3,10 +3,13 @@
 // Saving a study checks the model's shape only: a supported provider and a
 // well-formed model id. Whether the provider still serves the model is the
 // provider's answer at request time, so a model missing from this release's
-// picker list saves. Real configuration, readiness gate, authentication,
+// picker list saves. A save from the form also replaces the stored reasoning
+// setting, including back to Low. Real configuration, readiness gate, authentication,
 // request context and Durable Object client; only the WorkspaceStore object
 // behind WORKSPACE_STORE is scripted.
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredStudy, makeStudyConfig } from '../fixtures/models';
 import {
@@ -25,7 +28,9 @@ vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).
 import { POST as createPOST } from '@/app/api/studies/route';
 import { PUT as updatePUT } from '@/app/api/studies/[id]/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
-import type { StoredStudy } from '@/types';
+import { useStudyDraft } from '@/components/studySetup/useStudyDraft';
+import { conversationEffort } from '@/lib/providers/shared';
+import type { StoredStudy, StudyConfig } from '@/types';
 
 const STUDY_ID = '33333333-3333-4333-8333-333333333333';
 // Not in this release's Gemini list; CLOUDFLARE_ENV holds a Gemini key.
@@ -36,7 +41,7 @@ const { handlers, inputs, methods } = workspace;
 
 function storedStudy(): StoredStudy {
   const config = makeStudyConfig({ id: STUDY_ID, aiProvider: 'gemini', aiModel: UNLISTED_MODEL, createdAt: 1_760_000_000_000 });
-  return makeStoredStudy({ id: STUDY_ID, config, revision: 2, interviewCount: 0 });
+  return makeStoredStudy({ id: STUDY_ID, config, revision: 2, interviewCount: 0, createdAt: config.createdAt });
 }
 
 async function researcherRequest(url: string, method: 'POST' | 'PUT', body: unknown): Promise<Request> {
@@ -111,5 +116,33 @@ describe('study save checks the model shape, not this release\'s list', () => {
     expect(response.status).toBe(200);
     const [replaced] = inputs('replaceStudyConfig');
     expect(replaced.config).toMatchObject({ name: 'Renamed study', aiProvider: 'gemini', aiModel: UNLISTED_MODEL });
+  });
+});
+
+describe('reasoning set back to Low from the form', () => {
+  // The body the study form sends on Update for a draft whose reasoning is Low.
+  function formUpdateBody(stored: StudyConfig): unknown {
+    let built: StudyConfig | undefined;
+    function Capture() {
+      built = useStudyDraft({ ...stored, enableReasoning: false }).buildConfig('update');
+      return null;
+    }
+    renderToStaticMarkup(createElement(Capture));
+    return JSON.parse(JSON.stringify({ config: built, expectedRevision: 2 }));
+  }
+
+  it('replaces a stored Medium, so turns run at low', async () => {
+    const stored = storedStudy();
+    stored.config.enableReasoning = true;
+    handlers.getStudy = () => ({ status: 'found', study: stored });
+
+    const response = await updatePUT(
+      await researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}`, 'PUT', formUpdateBody(stored.config)),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+
+    expect(response.status).toBe(200);
+    const [replaced] = inputs('replaceStudyConfig');
+    expect(conversationEffort(replaced.config as StudyConfig)).toBe('low');
   });
 });

@@ -169,7 +169,7 @@ export class OpenAIProvider implements AIProvider {
     const response = await this.createResponse({
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
-      maxOutputTokens: 500,
+      maxOutputTokens: 1500,
       effort: 'low',
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',

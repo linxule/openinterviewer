@@ -9,10 +9,14 @@
 // - Synthetic study and transcript only. Output: provider, requested model,
 //   served model, routed provider, and a failure class. Never the synthesis
 //   body, never a raw response, never a key.
-// - Exactly one HTTP attempt per test: explicit single-attempt execution
-//   disables SDK retries. SMOKE_EXPLORATION=1 adds one separate exploration
-//   call. SMOKE_TURN=low|medium adds a greeting and one conversation turn at
-//   that reasoning effort (synthesis always runs at medium): two more calls.
+// - Every test refuses to start unless exactly one provider credential is set.
+// - The synthesis and exploration calls are one HTTP attempt each: their
+//   execution policy disables SDK retries. SMOKE_EXPLORATION=1 adds the
+//   exploration call. SMOKE_TURN=low|medium adds a greeting (always low) and
+//   one conversation turn at that effort (synthesis always runs at medium).
+//   Those two are not single-attempt: on the direct route they keep each
+//   SDK's default retries, so a retryable failure can make more than one
+//   attempt per call, and the adapter API offers no way to turn that off.
 // - On failure the original error is never rethrown: see smokeFailure.ts.
 //
 // Usage (one provider, one credential):
@@ -89,6 +93,17 @@ const BEHAVIOR: BehaviorData = {
   contradictions: [],
 };
 
+/** Refuses to run a paid call unless this provider's credential, and no other, is set. */
+function requireOneCredential(name: keyof typeof KEY_ENV): void {
+  const keyEnv = KEY_ENV[name];
+  if (!process.env[keyEnv]?.trim()) throw new Error(`${keyEnv} is not set; inject only this provider's credential`);
+  for (const [other, env] of Object.entries(KEY_ENV)) {
+    if (other !== name && process.env[env]?.trim()) {
+      throw new Error(`${env} is also set; run with exactly one provider credential`);
+    }
+  }
+}
+
 /** The one injected credential on the direct route; a gateway configuration in the shell is never inherited. */
 function directKeys(name: keyof typeof KEY_ENV): AIProviderKeys {
   const key = process.env[KEY_ENV[name]] ?? '';
@@ -104,15 +119,7 @@ function directKeys(name: keyof typeof KEY_ENV): AIProviderKeys {
 describe.skipIf(!provider)('live provider provenance smoke', () => {
   it(`${provider ?? '(none)'}: synthesizeInterview returns a served model`, async () => {
     if (!provider) return;
-    const keyEnv = KEY_ENV[provider];
-    if (!process.env[keyEnv]?.trim()) {
-      throw new Error(`${keyEnv} is not set; inject only this provider's credential`);
-    }
-    for (const [other, env] of Object.entries(KEY_ENV)) {
-      if (other !== provider && process.env[env]?.trim()) {
-        throw new Error(`${env} is also set; run with exactly one provider credential`);
-      }
-    }
+    requireOneCredential(provider);
 
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
     const study = syntheticStudy(provider, model);
@@ -145,8 +152,9 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
     }
   });
 
-  it.skipIf(!['low', 'medium'].includes(process.env.SMOKE_TURN ?? ''))(`${provider ?? '(none)'}: a greeting and a conversation turn are accepted at the study's reasoning effort`, async () => {
+  it.skipIf(!['low', 'medium'].includes(process.env.SMOKE_TURN ?? ''))(`${provider ?? '(none)'}: a greeting at low and a conversation turn at the study's reasoning effort are accepted`, async () => {
     if (!provider) return;
+    requireOneCredential(provider);
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
     const study = syntheticStudy(provider, model);
     const adapter = getInterviewProvider(study, directKeys(provider));
@@ -158,7 +166,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
         '',
       );
       console.log(JSON.stringify({
-        smoke: 'conversation-turn', provider, requestedModel: model, effort: process.env.SMOKE_TURN,
+        smoke: 'conversation-turn', provider, requestedModel: model, greetingEffort: 'low', turnEffort: process.env.SMOKE_TURN,
         greeted: greeting.trim().length > 0, replied: turn.message.trim().length > 0,
       }));
       expect(greeting.trim().length).toBeGreaterThan(0);
@@ -172,13 +180,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
 
   it.skipIf(process.env.SMOKE_EXPLORATION !== '1')(`${provider ?? '(none)'}: exploreStudy returns a served model`, async () => {
     if (!provider) return;
-    const keyEnv = KEY_ENV[provider];
-    if (!process.env[keyEnv]?.trim()) throw new Error(`${keyEnv} is not set; inject only this provider's credential`);
-    for (const [other, env] of Object.entries(KEY_ENV)) {
-      if (other !== provider && process.env[env]?.trim()) {
-        throw new Error(`${env} is also set; run with exactly one provider credential`);
-      }
-    }
+    requireOneCredential(provider);
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
     const study = syntheticStudy(provider, model);
     const interview: StoredInterview = {

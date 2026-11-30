@@ -255,7 +255,7 @@ describe('OpenAIProvider', () => {
 
     const body = createMock.mock.calls[0][0];
     expect(body.text).toBeUndefined();
-    expect(body.max_output_tokens).toBe(500);
+    expect(body.max_output_tokens).toBe(1500);
   });
 
   it('rejects malformed structured output as invalid-response', async () => {

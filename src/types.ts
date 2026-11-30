@@ -82,7 +82,6 @@ export const CLAUDE_MODELS: AIModelOption[] = [
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', desc: 'Fastest and lowest cost' },
   { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Previous Sonnet' },
   { id: 'claude-opus-5', label: 'Claude Opus 5', desc: 'Previous Opus' },
-  { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', desc: 'Previous Haiku' },
   { id: 'claude-fable-5', label: 'Claude Fable 5', desc: 'Creative and expressive' },
 ];
 
@@ -196,8 +195,9 @@ export interface StudyConfig {
   linkExpiration?: LinkExpirationOption;  // When links expire (default: 'never')
   /**
    * true: conversation turns reason at medium instead of low. Absent and
-   * false mean the same. Analysis always runs at medium
-   * (lib/providers/shared.ts).
+   * false mean the same, including to study equality. The form always sends
+   * it, because an update merges onto the stored config. Analysis always runs
+   * at medium (lib/providers/shared.ts).
    */
   enableReasoning?: boolean;
 }

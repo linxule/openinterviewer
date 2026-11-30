@@ -90,7 +90,7 @@ No adapter sends sampling parameters (`temperature`, `top_p`, `top_k`), repairs 
 
 ### Reasoning effort
 
-The operation and the study decide how much a model reasons, never the model. A greeting and a conversation turn run at `low`, because a participant is waiting; a study's "Interviewer reasoning" setting raises its turns to `medium`. Analysis (synthesis, aggregate, exploration, follow-up studies) is queued and always runs at `medium`. Each adapter sends that one value in its provider's field. Claude Haiku 4.5 has no effort setting and runs without thinking.
+The operation and the study decide how much a model reasons, never the model. A greeting and a conversation turn run at `low`, because a participant is waiting; a study's "Interviewer reasoning" setting raises its turns to `medium`. Analysis (synthesis, aggregate, exploration, follow-up studies) is queued and always runs at `medium`. Each adapter sends that one value in its provider's field. OpenRouter gets it only for the models study setup offers: OpenRouter refuses a request with a parameter the model's endpoints do not take, so a custom slug runs at the model's own default. Claude Haiku 4.5 is no longer offered; a study saved with it runs without thinking, because the model takes no effort setting.
 
 ### Default models
 

@@ -167,6 +167,16 @@ describe('study reads', () => {
   });
 });
 
+describe('reasoning setting absent or false', () => {
+  it('an unchanged save that states false on a study stored without the setting keeps the revision', async () => {
+    const study = await createStudy();
+    expect(study.config).not.toHaveProperty('enableReasoning');
+    expect(await workspaceStub().replaceStudyConfig({
+      studyId: study.id, expectedRevision: 1, config: { ...study.config, enableReasoning: false }, now: T0 + 1,
+    })).toEqual({ status: 'updated', study });
+  });
+});
+
 describe('stored configuration fields this version does not know', () => {
   it('are dropped on read, never a reason to refuse the study, and an unchanged save keeps the revision', async () => {
     const study = await createStudy({ profileSchema: [{ id: 'role', label: 'Role', extractionHint: 'Their role', required: false }] });

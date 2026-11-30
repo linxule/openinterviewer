@@ -119,10 +119,17 @@ function convertForClaude(node: unknown): unknown {
   return out;
 }
 
-// Haiku 4.5 is the one catalog model with neither adaptive thinking nor an
-// effort setting; it runs without thinking.
+// Haiku 4.5 has neither adaptive thinking nor an effort setting; a study
+// saved with it runs without thinking.
 function takesEffort(model: string): boolean {
   return !/^claude-haiku-4-5(?:$|-)/.test(model);
+}
+
+/** The reasoning members of a Messages request: adaptive thinking, its text omitted, at `effort`. */
+function reasoningMembers(model: string, effort: ReasoningEffort) {
+  return takesEffort(model)
+    ? { thinking: { type: 'adaptive' as const, display: 'omitted' as const }, output_config: { effort } }
+    : {};
 }
 
 export class ClaudeProvider implements AIProvider {
@@ -161,7 +168,7 @@ export class ClaudeProvider implements AIProvider {
     operation: string;
     policy?: ProviderExecutionPolicy;
   }) {
-    const reasons = takesEffort(options.model);
+    const reasoning = reasoningMembers(options.model, options.effort);
     try {
       return await withProviderDeadline(options.deadlineMs, (signal) =>
         this.client.messages.create({
@@ -169,9 +176,9 @@ export class ClaudeProvider implements AIProvider {
           max_tokens: options.maxTokens,
           messages: options.messages,
           ...(options.system ? { system: options.system } : {}),
-          ...(reasons ? { thinking: { type: 'adaptive' as const, display: 'omitted' as const } } : {}),
+          ...reasoning,
           output_config: {
-            ...(reasons ? { effort: options.effort } : {}),
+            ...reasoning.output_config,
             format: {
               type: 'json_schema',
               schema: claudeOutputSchema(options.schema),
@@ -221,9 +228,9 @@ export class ClaudeProvider implements AIProvider {
       response = await withProviderDeadline(GREETING_DEADLINE_MS, (signal) =>
         this.client.messages.create({
           model: this.model,
-          max_tokens: 300,
+          max_tokens: 1500,
           messages: [{ role: 'user', content: buildGreetingPrompt(studyConfig) }],
-          ...(takesEffort(this.model) ? { output_config: { effort: 'low' as const } } : {}),
+          ...reasoningMembers(this.model, 'low'),
         }, {
           signal,
           timeout: GREETING_DEADLINE_MS,

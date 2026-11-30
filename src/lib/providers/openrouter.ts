@@ -17,6 +17,7 @@ import {
   buildSynthesisPrompt,
 } from '../prompts';
 import {
+  OPENROUTER_MODELS,
   type AggregateSynthesisResult,
   type AIInterviewResponse,
   type BehaviorData,
@@ -75,6 +76,15 @@ const ROUTING_POLICY = {
   zdr: true,
   allowFallbacks: false,
 };
+
+// With requireParameters, OpenRouter refuses (404) a model with no endpoint
+// that takes every parameter sent, and many models take no reasoning setting.
+// Every model the picker offers takes low and medium; any other slug gets no
+// `reasoning` member and runs at its own default. The model listing's
+// `supported_parameters` replaces this once the catalog is read live.
+function reasoningMember(model: string, effort: ReasoningEffort): { reasoning?: { effort: ReasoningEffort } } {
+  return OPENROUTER_MODELS.some((option) => option.id === model) ? { reasoning: { effort } } : {};
+}
 
 type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & {
   choices: Array<{ message: { content?: unknown; model?: string } }>;
@@ -167,7 +177,7 @@ export class OpenRouterProvider implements AIProvider {
             stream: false,
             maxCompletionTokens: options.maxCompletionTokens,
             provider: ROUTING_POLICY,
-            reasoning: { effort: options.effort },
+            ...reasoningMember(options.model, options.effort),
             ...(options.schema
               ? {
                   responseFormat: {
@@ -228,7 +238,7 @@ export class OpenRouterProvider implements AIProvider {
     const response = await this.send({
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
-      maxCompletionTokens: 500,
+      maxCompletionTokens: 1500,
       effort: 'low',
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',

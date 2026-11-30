@@ -317,7 +317,7 @@ export function ProviderSection({
       <Field
         label="Interviewer reasoning"
         htmlFor="study-reasoning-mode"
-        hint="How much the AI reasons before each reply to a participant. Low keeps replies quick; medium can improve follow-up questions and makes each reply slower and costlier. Analysis always runs at medium."
+        hint={`How much the AI reasons before each reply to a participant. Low keeps replies quick; medium can improve follow-up questions and makes each reply slower and costlier. Analysis always runs at medium.${isCustomOpenRouterModel ? ' This setting does not apply to a custom OpenRouter model, which runs at its own default.' : ''}`}
       >
         <select
           value={draft.enableReasoning ? 'medium' : 'low'}

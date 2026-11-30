@@ -88,7 +88,7 @@ beforeEach(() => {
       return { ok: true, status: 200, json: async () => ({ study: { id: config.id, config, revision: 1 } }) };
     }
     if (path === '/api/studies') {
-      return { ok: true, status: 201, json: async () => ({ study: { id: 's-1', config: {} } }) };
+      return { ok: true, status: 200, json: async () => ({ study: { id: 's-1', config: {} } }) };
     }
     return { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
   });
@@ -310,6 +310,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
 
     fireEvent.change(customModel, { target: { value: 'x-ai/grok-4.6' } });
     expect(screen.queryByText(/Enter a valid OpenRouter provider\/model slug/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/does not apply to a custom OpenRouter model/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save Study' })).toBeEnabled());
   });
 
