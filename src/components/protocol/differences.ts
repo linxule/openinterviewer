@@ -1,0 +1,125 @@
+// What a saved version and a draft say differently, as text, for the screen a
+// researcher sees when someone else saved first. Computed for display only,
+// by position and text: there is no block id, so a block that was moved, or
+// moved and edited, shows as removed from one place and added at another.
+// Nothing here merges.
+
+import { LANGUAGE_ENGLISH_NAMES } from '@/lib/i18n/languages';
+import type { GuideItem, LocalizedText, Protocol } from '@/lib/protocol/types';
+import { S } from './strings';
+
+export interface DifferenceLine {
+  /** 1-based position in its list, or null for a setting. */
+  position: number | null;
+  text: string;
+}
+
+export interface Difference {
+  section: string;
+  saved: DifferenceLine[];
+  draft: DifferenceLine[];
+}
+
+const words = (text: LocalizedText, language: keyof LocalizedText) => text[language]?.trim() || '';
+
+export function guideItemText(item: GuideItem): string {
+  if (item.kind === 'profile') return `${S.guide.kind.profile}: ${item.field.label}${item.field.extractionHint ? ` (${item.field.extractionHint})` : ''}`;
+  const probes = item.probes.filter((probe) => probe.trim() !== '');
+  return `${S.guide.kind[item.kind]}: ${item.text}${probes.length > 0 ? `\n${S.guide.probes}: ${probes.join(' · ')}` : ''}`;
+}
+
+const listed = (at: number) => at + 1;
+const unlisted = () => null;
+
+/** The protocol as named lists of text, in the order the place shows them. */
+function sections(protocol: Protocol, languages: Protocol['languages']): { section: string; lines: string[]; position: (at: number) => number | null }[] {
+  const consent = languages.map((language) => ({
+    section: `${S.consent.title} (${LANGUAGE_ENGLISH_NAMES[language]})`,
+    lines: [
+      `${S.consent.label}: ${words(protocol.consent.label, language)}`,
+      ...protocol.consent.blocks.map((block) => words(block.text, language)),
+      `${S.consent.accept}: ${words(protocol.consent.acceptLabel, language)}`,
+    ],
+    // The label and the accept button are not numbered blocks.
+    position: (at: number) => (at === 0 || at === protocol.consent.blocks.length + 1 ? null : at),
+  }));
+  const thankYou = languages.map((language) => ({
+    section: `${S.thankYou.title} (${LANGUAGE_ENGLISH_NAMES[language]})`,
+    lines: [words(protocol.thankYou, language)],
+    position: unlisted,
+  }));
+  const s = S.settings;
+  return [
+    {
+      section: S.about.title,
+      lines: [
+        `${S.about.name}: ${protocol.name}`,
+        `${S.about.researchQuestion}: ${protocol.researchQuestion}`,
+        `${S.about.description}: ${protocol.description}`,
+        `${S.about.topics}: ${protocol.topicAreas.join(' · ')}`,
+      ],
+      position: unlisted,
+    },
+    ...consent,
+    { section: S.guide.title, lines: protocol.guide.map(guideItemText), position: listed },
+    { section: S.instructions.title, lines: protocol.instructions.map((block) => `${block.title}\n${block.text}`), position: listed },
+    ...thankYou,
+    {
+      section: S.codebook.title,
+      lines: protocol.reading.codebook.map((code) => `${code.label}${code.definition ? `: ${code.definition}` : ''}`),
+      position: listed,
+    },
+    {
+      section: s.title,
+      lines: [
+        `${s.languages}: ${protocol.languages.map((language) => LANGUAGE_ENGLISH_NAMES[language]).join(', ')}`,
+        ...Object.entries(protocol.models).map(([job, choice]) => `${s.job[job as keyof typeof s.job]}: ${choice.provider} · ${choice.model}`),
+        `${s.reasoning}: ${s.reasoningLevel[protocol.conversationReasoning]}`,
+        `${s.voice}: ${s.voiceMode[protocol.voice]}`,
+        `${s.unfinished}: ${s.unfinishedMode[protocol.unfinished]}`,
+        `${S.thankYou.contact}: ${protocol.researcherContact ?? ''}`,
+        `${s.focus}: ${protocol.reading.focus}`,
+        `${s.readingLanguage}: ${LANGUAGE_ENGLISH_NAMES[protocol.reading.language]}`,
+      ],
+      position: unlisted,
+    },
+  ];
+}
+
+/** Lines of `a` and `b` that are not in their longest common subsequence. */
+function unmatched(a: string[], b: string[]): { a: number[]; b: number[] } {
+  const table = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+    }
+  }
+  const left: number[] = [];
+  const right: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; }
+    else if (table[i + 1][j] >= table[i][j + 1]) left.push(i++);
+    else right.push(j++);
+  }
+  while (i < a.length) left.push(i++);
+  while (j < b.length) right.push(j++);
+  return { a: left, b: right };
+}
+
+/** Each section where the saved version and the draft differ, with the lines that differ on each side. */
+export function protocolDifferences(saved: Protocol, draft: Protocol): Difference[] {
+  const languages = [...new Set([...saved.languages, ...draft.languages])] as Protocol['languages'];
+  const before = sections(saved, languages);
+  const after = sections(draft, languages);
+  return before.flatMap((section, index) => {
+    const { a, b } = unmatched(section.lines, after[index].lines);
+    if (a.length === 0 && b.length === 0) return [];
+    return [{
+      section: section.section,
+      saved: a.map((at) => ({ position: section.position(at), text: section.lines[at] })),
+      draft: b.map((at) => ({ position: after[index].position(at), text: after[index].lines[at] })),
+    }];
+  });
+}

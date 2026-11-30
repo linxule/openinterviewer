@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { participantLinkCode } from '@/lib/participantLinkPath';
-import nextConfig from '../../next.config.js';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
+import nextConfigFor from '../../next.config.js';
+
+const nextConfig = nextConfigFor(PHASE_PRODUCTION_BUILD);
 
 describe('participant link path', () => {
   it('reads the code of /p/<code> and nothing else', () => {
