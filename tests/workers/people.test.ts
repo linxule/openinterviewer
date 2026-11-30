@@ -47,7 +47,7 @@ describe('the first owner', () => {
   });
 
   it('an address that is not an email bootstraps nobody', async () => {
-    expect(await stub().bootstrapOwner({ email: 'not an email', now: T0 })).toEqual({ status: 'unavailable' });
+    expect(await stub().bootstrapOwner({ email: 'not an email', now: T0 })).toEqual({ status: 'invalid' });
     expect(await count('people')).toBe(0);
   });
 
@@ -63,7 +63,7 @@ describe('the first owner', () => {
 
     expect(await stub().createProject({ actor: OWNER, name: 'Mine', now: T0 })).toEqual(FORBIDDEN);
     expect(await stub().createProject({ actor: NOBODY, name: 'Mine', now: T0 })).toEqual(NOT_FOUND);
-    expect(await stub().createProject({ actor: ROOT, name: '   ', now: T0 })).toEqual({ status: 'unavailable' });
+    expect(await stub().createProject({ actor: ROOT, name: '   ', now: T0 })).toEqual({ status: 'invalid' });
     expect(await count('projects')).toBe(3);
   });
 });
@@ -89,8 +89,8 @@ describe('who is asking', () => {
       ],
     });
     expect(await stub().setName({ actor: EDITOR, name: '  Edie Ncube ', now: T0 })).toEqual({ status: 'saved' });
-    expect(await stub().setName({ actor: EDITOR, name: '   ', now: T0 })).toEqual({ status: 'unavailable' });
-    expect(await stub().setName({ actor: EDITOR, name: 'x'.repeat(201), now: T0 })).toEqual({ status: 'unavailable' });
+    expect(await stub().setName({ actor: EDITOR, name: '   ', now: T0 })).toEqual({ status: 'invalid' });
+    expect(await stub().setName({ actor: EDITOR, name: 'x'.repeat(201), now: T0 })).toEqual({ status: 'invalid' });
     const reply = await stub().whoAmI({ actor: EDITOR });
     expect(reply.status === 'person' && reply.person.name).toBe('Edie Ncube');
   });
@@ -108,8 +108,8 @@ describe('members of a project', () => {
 
     expect(await stub().addMember({ actor: OWNER, projectId: NIGHT, email: OUTSIDER.email, role: 'write', now: T0 }))
       .toEqual({ status: 'added', person: asPerson(OUTSIDER) });
-    expect(await stub().addMember({ actor: OWNER, projectId: NIGHT, email: 'dana', role: 'read', now: T0 })).toEqual({ status: 'unavailable' });
-    expect(await stub().addMember({ actor: OWNER, projectId: NIGHT, email: 'eve@uni.test', role: 'owner' as never, now: T0 })).toEqual({ status: 'unavailable' });
+    expect(await stub().addMember({ actor: OWNER, projectId: NIGHT, email: 'dana', role: 'read', now: T0 })).toEqual({ status: 'invalid' });
+    expect(await stub().addMember({ actor: OWNER, projectId: NIGHT, email: 'eve@uni.test', role: 'owner' as never, now: T0 })).toEqual({ status: 'invalid' });
     expect(await count('people')).toBe(6);
   });
 
@@ -140,7 +140,7 @@ describe('members of a project', () => {
     expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(EDITOR), role: 'read' })).toEqual({ status: 'saved' });
     expect(await membersOf(NIGHT)).toEqual({ [OWNER.email]: 'owner', [EDITOR.email]: 'read', [READER.email]: 'read' });
     expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(OUTSIDER), role: 'write' })).toEqual({ status: 'not-member' });
-    expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(EDITOR), role: 'owner' as never })).toEqual({ status: 'unavailable' });
+    expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(EDITOR), role: 'owner' as never })).toEqual({ status: 'invalid' });
   });
 
   it('the owner cannot leave, be removed or be given a lesser role; anyone else leaves', async () => {
@@ -233,7 +233,7 @@ describe('projects', () => {
     expect(await stub().renameProject({ actor: OWNER, projectId: NIGHT, name: ' Night shifts, 2031 ', now: T0 + 9 })).toEqual({
       status: 'renamed', project: { ...night('owner'), name: 'Night shifts, 2031', updatedAt: T0 + 9 },
     });
-    expect(await stub().renameProject({ actor: OWNER, projectId: NIGHT, name: '', now: T0 + 9 })).toEqual({ status: 'unavailable' });
+    expect(await stub().renameProject({ actor: OWNER, projectId: NIGHT, name: '', now: T0 + 9 })).toEqual({ status: 'invalid' });
   });
 
   it('moving a study takes the owner here and an editor there, and changes nothing else about the study', async () => {

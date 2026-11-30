@@ -359,6 +359,7 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
         'not-found': S.save.notFound,
         held: S.save.held,
         unavailable: S.save.unavailable,
+        invalid: S.save.invalid,
         ambiguous: S.save.ambiguous,
       }[notice.status];
       const action = notice.status === 'ambiguous'

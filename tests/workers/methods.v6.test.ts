@@ -49,7 +49,9 @@ describe('the 6.0 methods on the object', () => {
   it('a researcher method refuses a person the installation does not know before its step runs; the rest reply unavailable until built', async () => {
     const stub = workspaceStub();
     for (const method of METHODS) {
-      const reply = method in METHOD_ACTIONS ? toSomeoneUnknown(method) : { status: 'unavailable' };
+      // bootstrapOwner is built: the loose input names no email.
+      const open = method === 'bootstrapOwner' ? { status: 'invalid' } : { status: 'unavailable' };
+      const reply = method in METHOD_ACTIONS ? toSomeoneUnknown(method) : open;
       expect({ method, reply: await call(stub, method) }).toEqual({ method, reply });
     }
   });

@@ -1,6 +1,6 @@
 // The 6.0 Worker-to-object methods: each one's input and its closed reply.
 // Portable: routes, the storage client and the object read the same shapes.
-// Every reply also has `held` and `unavailable`; every researcher method also
+// Every reply also has `held`, `unavailable` and `invalid` (malformed input); every researcher method also
 // has `forbidden` (a member without the role) and `not-found` (no membership,
 // or nothing there: the project's existence is not revealed). A shape only the
 // object sees, such as a link's digested id, lives in cloudflare/workspace/rpcTypes.ts.
@@ -34,10 +34,12 @@ export type Held = { status: 'held'; reason: WorkspaceHoldReason };
 export type Unavailable = { status: 'unavailable' };
 export type Forbidden = { status: 'forbidden' };
 export type NotFound = { status: 'not-found' };
-/** A participant method's reply. */
-export type Reply<T extends { status: string }> = T | Held | Unavailable;
+/** The input is not what the method takes (an address that is not an email, a blank name). Nothing was done. */
+export type Invalid = { status: 'invalid' };
+/** A participant, consumer or operator method's reply. */
+export type Reply<T extends { status: string }> = T | Held | Unavailable | Invalid;
 /** A researcher method's reply: authorization may refuse before the method runs. */
-export type ResearcherReply<T extends { status: string }> = T | Forbidden | NotFound | Held | Unavailable;
+export type ResearcherReply<T extends { status: string }> = T | Forbidden | NotFound | Held | Unavailable | Invalid;
 /** A participant budget charged in the same transaction as the step it admits; the client digests each key. */
 export type Budget = { counters: ParticipantRateLimitCounter[] };
 type Limited = { status: 'limited'; retryAfterSeconds: number };
@@ -82,7 +84,7 @@ export type BootstrapOwnerReply = Reply<{ status: 'created'; person: Person } | 
 export type ProjectView = {
   id: string;
   name: string;
-  /** Null only between an owner leaving and an installation owner assigning another. */
+  /** Null only on an upgraded installation before its first owner is bootstrapped: an owner cannot leave. */
   owner: Person | null;
   /** The actor's role; null for an installation owner who is not a member (they see the name and owner only). */
   role: ProjectRole | null;

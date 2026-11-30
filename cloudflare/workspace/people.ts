@@ -70,7 +70,7 @@ export const whoAmI: ResearcherStep<'whoAmI'> = (ws, { person }) => {
 export const setName: ResearcherStep<'setName'> = (ws, { person }, input) => {
   if (!person) return { status: 'not-found' };
   const name = typeof input.name === 'string' ? input.name.trim() : '';
-  if (name.length < 1 || name.length > MAX_PERSON_NAME_CHARS) return { status: 'unavailable' };
+  if (name.length < 1 || name.length > MAX_PERSON_NAME_CHARS) return { status: 'invalid' };
   ws.sql.exec(`UPDATE people SET name = ? WHERE id = ?`, name, person.id);
   bumpMutationSeq(ws.sql, input.now);
   return { status: 'saved' };
@@ -78,7 +78,7 @@ export const setName: ResearcherStep<'setName'> = (ws, { person }, input) => {
 
 export const addMember: ResearcherStep<'addMember'> = (ws, _grant, input) => {
   const email = emailOf(input.email);
-  if (email === null || !isMemberRole(input.role)) return { status: 'unavailable' };
+  if (email === null || !isMemberRole(input.role)) return { status: 'invalid' };
   const person = personAt(ws, email, input.now);
   const added = ws.sql.exec(
     `INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, ?) ON CONFLICT (project_id, person_id) DO NOTHING`,
@@ -90,7 +90,7 @@ export const addMember: ResearcherStep<'addMember'> = (ws, _grant, input) => {
 };
 
 export const setRole: ResearcherStep<'setRole'> = (ws, _grant, { projectId, personId, role }) => {
-  if (!isMemberRole(role)) return { status: 'unavailable' };
+  if (!isMemberRole(role)) return { status: 'invalid' };
   const refused = unchangeable(ws, projectId, personId);
   if (refused) return refused;
   ws.sql.exec(`UPDATE project_members SET role = ? WHERE project_id = ? AND person_id = ?`, role, projectId, personId);
@@ -123,7 +123,7 @@ export const leaveProject: ResearcherStep<'leaveProject'> = (ws, grant, { projec
 /** The successor need not be a member, and the installation owner who names them does not become one. */
 export const assignOwner: ResearcherStep<'assignOwner'> = (ws, _grant, input) => {
   const email = emailOf(input.email);
-  if (email === null) return { status: 'unavailable' };
+  if (email === null) return { status: 'invalid' };
   const person = personAt(ws, email, input.now);
   setOwner(ws, input.projectId, person.id);
   bumpMutationSeq(ws.sql, input.now);
@@ -132,7 +132,7 @@ export const assignOwner: ResearcherStep<'assignOwner'> = (ws, _grant, input) =>
 
 export const setInstallationOwner: ResearcherStep<'setInstallationOwner'> = (ws, _grant, input) => {
   const email = emailOf(input.email);
-  if (email === null) return { status: 'unavailable' };
+  if (email === null) return { status: 'invalid' };
   if (input.value) {
     installationOwnerAt(ws, email, input.now);
   } else {
@@ -165,7 +165,7 @@ export const listMembers: ResearcherStep<'listMembers'> = (ws, _grant, { project
  */
 export const bootstrapOwner: OpenStep<'bootstrapOwner'> = async (ws, input) => {
   const email = emailOf(input.email);
-  if (email === null) return { status: 'unavailable' };
+  if (email === null) return { status: 'invalid' };
   return ws.storage.transactionSync((): ObjectReply<'bootstrapOwner'> => {
     const checked = gate(ws, 'read');
     if (!checked.ok) return { status: 'held', reason: checked.reason };

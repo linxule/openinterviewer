@@ -805,17 +805,17 @@ export function createDurableLoginBudget(config: DurableWorkspaceConfig): LoginA
 
 // ---------- 6.0 methods ----------
 
-type SharedStatus = 'held' | 'unavailable';
+type SharedStatus = 'held' | 'unavailable' | 'invalid';
 type ResearcherShared = SharedStatus | 'forbidden' | 'not-found';
 
 /** A researcher reply's table: its own statuses, plus authorization's and the hold's. */
 function researcherReplies<R extends { status: string }>(own: { readonly [S in Exclude<R['status'], ResearcherShared>]: true }): StatusTable<R> {
-  return { ...own, held: true, unavailable: true, forbidden: true, 'not-found': true } as StatusTable<R>;
+  return { ...own, held: true, unavailable: true, invalid: true, forbidden: true, 'not-found': true } as StatusTable<R>;
 }
 
 /** A participant, consumer or operator reply's table: its own statuses, plus the hold's. */
 function openReplies<R extends { status: string }>(own: { readonly [S in Exclude<R['status'], SharedStatus>]: true }): StatusTable<R> {
-  return { ...own, held: true, unavailable: true } as StatusTable<R>;
+  return { ...own, held: true, unavailable: true, invalid: true } as StatusTable<R>;
 }
 
 /** Each method's closed reply union, as the object gives it. */

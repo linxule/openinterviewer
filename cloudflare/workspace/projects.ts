@@ -157,7 +157,7 @@ export const listProjects: ResearcherStep<'listProjects'> = (ws, { person }) => 
 
 export const createProject: ResearcherStep<'createProject'> = (ws, grant, input) => {
   const name = normalizeProjectName(input.name);
-  if (name === null) return { status: 'unavailable' };
+  if (name === null) return { status: 'invalid' };
   const owner = grantee(grant), id = crypto.randomUUID();
   ws.sql.exec('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', id, name, input.now, input.now);
   ws.sql.exec(`INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'owner')`, id, owner.id);
@@ -167,7 +167,7 @@ export const createProject: ResearcherStep<'createProject'> = (ws, grant, input)
 
 export const renameProject: ResearcherStep<'renameProject'> = (ws, grant, input) => {
   const name = normalizeProjectName(input.name);
-  if (name === null) return { status: 'unavailable' };
+  if (name === null) return { status: 'invalid' };
   ws.sql.exec('UPDATE projects SET name = ?, updated_at = MAX(updated_at, ?) WHERE id = ?', name, input.now, input.projectId);
   bumpMutationSeq(ws.sql, input.now);
   return { status: 'renamed', project: view(ws.sql.exec<ViewRow>(`${VIEW} WHERE p.id = ?`, grantee(grant).id, input.projectId).one()) };

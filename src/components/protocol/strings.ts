@@ -235,6 +235,7 @@ export const S = {
     notFound: 'There is no study at this address. It may have been deleted.',
     held: 'The installation is not taking changes at the moment. Nothing was saved. Try again in a few minutes.',
     unavailable: 'That didn’t go through. Nothing was saved.',
+    invalid: 'The installation did not accept this version as it is written. Nothing was saved.',
     ambiguous: 'We couldn’t confirm whether that was saved.',
     notSavedAfterCheck: 'It was not saved. Your changes are still here.',
     restored: (when: string) => `Restored your unsaved changes from ${when}.`,
