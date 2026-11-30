@@ -10,6 +10,10 @@ import { HEX64, MAX_STUDY_REVISION } from '../../src/lib/wire/types';
 import { studyConfigEqual } from '../../src/lib/studyConfigEquality';
 import { projectStudyConfig } from '../../src/lib/studyConfigFields';
 import { utf8Bytes } from '../../src/lib/byteSize';
+import type * as Methods from '../../src/lib/storage/methods';
+import type { StudyRevision } from '../../src/lib/protocol/types';
+import { projectRevision } from '../../src/lib/protocol/project';
+import { deletePassages } from './passages';
 import type * as Rpc from './rpcTypes';
 import {
   bumpMutationSeq,
@@ -17,6 +21,7 @@ import {
   DELETION_FENCE_TTL_MS,
   gate,
   RECEIPT_TTL_MS,
+  type OperationClass,
   type WorkspaceContext,
 } from './context';
 
@@ -596,4 +601,122 @@ export async function deleteStudy(ws: WorkspaceContext, input: Rpc.DeleteStudyIn
     logStorageFailure('deleteStudy', error);
     return { status: 'unavailable', success: false, error: 'Failed to delete study' };
   }
+}
+
+// ---------- 6.0 studies: a row and its insert-only revisions ----------
+
+/** The hold a step replies when the workspace does not admit its operation class. */
+export function holdFor(ws: WorkspaceContext, operation: OperationClass): { status: 'held'; reason: Port.WorkspaceHoldReason } | null {
+  const checked = gate(ws, operation);
+  return checked.ok ? null : { status: 'held', reason: checked.reason };
+}
+
+type RevisionRow = { study_id: string; revision: number; created_at: number; created_by: string | null; protocol_json: string };
+
+const REVISION_COLUMNS = 'r.study_id, r.revision, r.created_at, r.created_by, r.protocol_json';
+
+function decodeRevision(row: RevisionRow): StudyRevision {
+  return projectRevision({
+    studyId: row.study_id,
+    revision: row.revision,
+    createdAt: row.created_at,
+    createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
+    protocol: JSON.parse(row.protocol_json),
+  });
+}
+
+/** One stored version of a study, as it was saved. */
+export function readStoredRevision(ws: WorkspaceContext, studyId: string, revision: number): StudyRevision | null {
+  const row = ws.sql
+    .exec<RevisionRow>(`SELECT ${REVISION_COLUMNS} FROM study_revisions r WHERE r.study_id = ? AND r.revision = ?`, studyId, revision)
+    .toArray()[0];
+  return row ? decodeRevision(row) : null;
+}
+
+type StudyWithCurrentRow = RevisionRow & {
+  project_id: string;
+  collecting: Methods.Collecting;
+  study_created_at: number;
+  study_updated_at: number;
+};
+
+/** A study with its current version. A study row whose current version is not stored is a 5.x one, and is not found here. */
+export function readStudyWithCurrent(ws: WorkspaceContext, studyId: string): { study: Methods.StudyView; current: StudyRevision } | null {
+  const row = ws.sql
+    .exec<StudyWithCurrentRow>(
+      `SELECT ${REVISION_COLUMNS}, s.project_id, s.collecting, s.created_at AS study_created_at, s.updated_at AS study_updated_at
+         FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
+        WHERE s.id = ?`,
+      studyId,
+    )
+    .toArray()[0];
+  if (!row) return null;
+  return {
+    study: {
+      id: row.study_id,
+      projectId: row.project_id,
+      revision: row.revision,
+      collecting: row.collecting,
+      createdAt: row.study_created_at,
+      updatedAt: row.study_updated_at,
+    },
+    current: decodeRevision(row),
+  };
+}
+
+/** Appends the study's next version; `study_revisions` refuses any other write to a version. */
+export function insertRevision(ws: WorkspaceContext, revision: StudyRevision): void {
+  ws.sql.exec(
+    `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, ?, ?, ?, ?)`,
+    revision.studyId,
+    revision.revision,
+    revision.createdAt,
+    revision.createdBy === 'upgrade' ? null : revision.createdBy.by,
+    JSON.stringify(revision.protocol),
+  );
+}
+
+/**
+ * Removes a study and everything collected or made under it, and fences its
+ * id and its interviews' ids so a late reply, a queued run or an import
+ * cannot bring any of it back. Runs inside the caller's transaction.
+ */
+export function removeStudy(ws: WorkspaceContext, studyId: string, now: number): void {
+  const { sql } = ws;
+  const interviews = `SELECT id FROM interviews WHERE study_id = ?`;
+  const sessions = `SELECT id_digest FROM sessions WHERE study_id = ?`;
+  sql.exec(
+    `INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at, sample_fixture)
+     SELECT 'interview', id, ?, ?, 0 FROM interviews WHERE study_id = ?
+     ON CONFLICT (kind, target_id) DO UPDATE SET
+       deleted_at = excluded.deleted_at, expires_at = excluded.expires_at, sample_fixture = 0`,
+    now, now + DELETION_FENCE_TTL_MS, studyId,
+  );
+  for (const { id } of sql.exec<{ id: string }>(interviews, studyId).toArray()) deletePassages(sql, id);
+  // The decisions on a comparison's patterns go with the comparison.
+  sql.exec(
+    `DELETE FROM researcher_decisions WHERE json_extract(target_json, '$.crossCaseId') IN (SELECT id FROM cross_case_readings WHERE study_id = ?)`,
+    studyId,
+  );
+  sql.exec(`DELETE FROM memos WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM readings WHERE interview_id IN (${interviews})`, studyId);
+  sql.exec(`DELETE FROM cross_case_readings WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM run_sources WHERE run_id IN (SELECT id FROM analysis_runs WHERE study_id = ?)`, studyId);
+  sql.exec(`DELETE FROM analysis_runs WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM analysis_jobs WHERE interview_id IN (${interviews})`, studyId);
+  sql.exec(`DELETE FROM analysis WHERE interview_id IN (${interviews})`, studyId);
+  sql.exec(`DELETE FROM budget_members WHERE member IN (${interviews})`, studyId);
+  sql.exec(`UPDATE idempotency_receipts SET disposition = 'deleted', result_json = NULL
+    WHERE target_id = ? OR target_id IN (${interviews})`, studyId, studyId);
+  sql.exec(`DELETE FROM turn_attempts WHERE session_digest IN (${sessions})`, studyId);
+  sql.exec(`DELETE FROM turns WHERE session_digest IN (${sessions})`, studyId);
+  sql.exec(`DELETE FROM sessions WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM interviews WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM exploration_answers WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM aggregates WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM participant_links WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM study_revisions WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM studies WHERE id = ?`, studyId);
+  writeFence(ws, 'study', studyId, now, false);
+  bumpMutationSeq(sql, now);
 }

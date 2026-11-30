@@ -32,6 +32,7 @@ import {
 } from './context';
 import { lastConsumerContactAt, liveParent, readAnalysisRow, readJob, settleJob, type JobRow } from './analysis';
 import { CorruptRecordError } from './projection';
+import { lapseSessions, nextLapseAt } from './conversation';
 
 /** Expired links stay listable as expired for this long before cleanup removes them. */
 export const LINK_CLEANUP_GRACE_MS = RECEIPT_TTL_MS;
@@ -353,6 +354,11 @@ async function dispatch(ws: WorkspaceContext, send: PendingSend): Promise<'ok' |
 
 type CleanupStep = { sql: string; bindings: unknown[] };
 
+/** Sessions ended per alarm. */
+const SESSION_SWEEP_BATCH = 100;
+
+const SESSION_LEFT_NO_INTERVIEW = 'NOT EXISTS (SELECT 1 FROM interviews i WHERE i.session_digest = sessions.id_digest)';
+
 function cleanupSteps(now: number): CleanupStep[] {
   const bounded = (table: string, predicate: string, ...bindings: unknown[]): CleanupStep => ({
     sql: `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${predicate} LIMIT ?)`,
@@ -365,6 +371,8 @@ function cleanupSteps(now: number): CleanupStep[] {
     bounded('budget_windows', 'expires_at <= ?', now),
     bounded('budget_members', 'expires_at <= ?', now),
     bounded('deletion_fences', 'expires_at <= ?', now),
+    // An ended session that left no interview, once its cookie has expired: nothing can ask about it again.
+    bounded('sessions', `ended_at IS NOT NULL AND ends_by <= ? AND ${SESSION_LEFT_NO_INTERVIEW}`, now),
     // Terminal detail only; the current generation of every interview is kept
     // for the interview's lifetime and nonterminal jobs never expire.
     bounded(
@@ -379,13 +387,13 @@ function cleanupSteps(now: number): CleanupStep[] {
   ];
 }
 
-/** Delete one bounded batch per family; `remains` when a batch was full. */
+/** End the sessions whose time has passed, then delete one bounded batch per family; `remains` when a batch was full. */
 function cleanup(ws: WorkspaceContext): { ok: true; remains: boolean } | { ok: false; reason: WorkspaceHoldReason } {
   const now = Date.now();
   return ws.storage.transactionSync(() => {
     const gated = gate(ws, 'job-settlement');
     if (!gated.ok) return { ok: false as const, reason: gated.reason };
-    let remains = false;
+    let remains = lapseSessions(ws, now, SESSION_SWEEP_BATCH);
     for (const step of cleanupSteps(now)) {
       const cursor = ws.sql.exec(step.sql, ...step.bindings);
       cursor.toArray();
@@ -419,6 +427,7 @@ function nextCleanupAt(sql: SqlStorage, now: number): number | null {
     earliest(`SELECT MIN(expires_at) AS at FROM budget_windows`),
     earliest(`SELECT MIN(expires_at) AS at FROM budget_members`),
     earliest(`SELECT MIN(expires_at) AS at FROM deletion_fences`),
+    earliest(`SELECT MIN(ends_by) AS at FROM sessions WHERE ended_at IS NOT NULL AND ${SESSION_LEFT_NO_INTERVIEW}`),
     jobs === null ? null : jobs + ANALYSIS_TERMINAL_JOB_RETENTION_MS,
   ]);
   return next === null ? null : Math.max(next, now + CLEANUP_INTERVAL_MS);
@@ -462,6 +471,7 @@ async function rearm(
     const next = minimum([
       jobsRemain ? now : nextJobWakeAt(ws.sql, quarantine, now),
       cleanupRemains ? now : nextCleanupAt(ws.sql, now),
+      nextLapseAt(ws.sql),
     ]);
     if (next !== null) await armAlarmNoLaterThan(ws.storage, next);
   });

@@ -1,0 +1,400 @@
+// A 6.0 study in the object: versions that are only ever added, collecting,
+// links, the interviews in progress and the kept ones, as the members of a
+// synthetic installation's project reach them through the object's methods.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reset, runDurableObjectAlarm } from 'cloudflare:test';
+import { defaultLinkLabel } from '../../src/lib/storage/types';
+import { targetKey } from '../../src/lib/reading/types';
+import { alarmAt, count, DAY, HOUR, randomHex64, setMaintenance, sql, T0 } from './fixtures';
+import { workspaceStub } from './helpers';
+import {
+  answer,
+  budget,
+  finished,
+  installProvider,
+  makeLink,
+  MINUTE,
+  opened,
+  protocol,
+  saveNext,
+  saveStudy,
+  sit,
+  state,
+  type Provider,
+} from './conversationFixtures';
+import { asPerson, EDITOR, idOf, NIGHT, OTHER, OUTSIDER, OWNER, READER, seedInstallation } from './peopleFixtures';
+
+let provider: Provider;
+
+beforeEach(async () => {
+  await reset();
+  await seedInstallation();
+  provider = installProvider();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('saving a version', () => {
+  it('creates the study with its first version, and adds each later one beside it', async () => {
+    const studyId = await saveStudy({ name: 'First words' });
+    expect(await saveNext(studyId, 1, { name: 'Second words' }, OWNER, T0 + HOUR)).toEqual({ status: 'saved', revision: 2 });
+
+    const read = await workspaceStub().readStudy({ actor: EDITOR, studyId });
+    expect(read).toMatchObject({
+      status: 'found',
+      study: { id: studyId, projectId: NIGHT, revision: 2, collecting: 'open', createdAt: T0, updatedAt: T0 + HOUR },
+      current: { studyId, revision: 2, createdAt: T0 + HOUR, createdBy: { by: idOf(OWNER) }, protocol: { name: 'Second words' } },
+      people: [asPerson(OWNER)],
+    });
+    expect(await workspaceStub().readRevision({ actor: EDITOR, studyId, revision: 1 }))
+      .toMatchObject({ status: 'found', revision: { revision: 1, createdBy: { by: idOf(EDITOR) }, protocol: { name: 'First words' } }, people: [asPerson(EDITOR)] });
+    expect(await workspaceStub().readRevision({ actor: EDITOR, studyId, revision: 3 })).toEqual({ status: 'not-found' });
+  });
+
+  it('tells a second editor who saved first, and stores nothing of theirs', async () => {
+    const studyId = await saveStudy();
+    expect(await saveNext(studyId, 1, { name: 'The editor\'s words' }, EDITOR)).toEqual({ status: 'saved', revision: 2 });
+
+    const late = await saveNext(studyId, 1, { name: 'The owner\'s words' }, OWNER);
+
+    expect(late).toMatchObject({
+      status: 'stale',
+      current: { revision: 2, createdBy: { by: idOf(EDITOR) }, protocol: { name: 'The editor\'s words' } },
+      people: [asPerson(EDITOR)],
+    });
+    expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(2);
+    // A new study under an id that is taken is the same collision.
+    const again = await workspaceStub().saveRevision({
+      actor: OWNER, studyId, projectId: NIGHT, expectedRevision: 0, protocol: protocol(), idempotencyKey: crypto.randomUUID(), now: T0,
+    });
+    expect(again).toMatchObject({ status: 'stale', current: { revision: 2 } });
+  });
+
+  it('says nothing of a study to someone outside its project who names its id in their own', async () => {
+    const studyId = await saveStudy({ name: 'Night shifts, in confidence' });
+    // The outsider owns the other project and is no member of this study's.
+    const reply = await workspaceStub().saveRevision({
+      actor: OUTSIDER, studyId, projectId: OTHER, expectedRevision: 0, protocol: protocol(), idempotencyKey: crypto.randomUUID(), now: T0,
+    });
+    expect(reply).toEqual({ status: 'not-found' });
+    expect(await sql('SELECT project_id, revision FROM studies WHERE id = ?', studyId)).toEqual([{ project_id: NIGHT, revision: 1 }]);
+  });
+
+  it('answers a repeated save from its record, and refuses its key for anything else', async () => {
+    const studyId = await saveStudy();
+    const save = (name: string, idempotencyKey: string) => workspaceStub().saveRevision({
+      actor: EDITOR, studyId, expectedRevision: 1, protocol: protocol({ name }), idempotencyKey, now: T0,
+    });
+
+    expect(await save('Edited', 'key-0000000000000001')).toEqual({ status: 'saved', revision: 2 });
+    expect(await save('Edited', 'key-0000000000000001')).toEqual({ status: 'saved', revision: 2 });
+    expect(await save('Edited again', 'key-0000000000000001')).toEqual({ status: 'key-reused' });
+    expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(2);
+  });
+
+  it('stores no version of a protocol a participant could not read', async () => {
+    const studyId = crypto.randomUUID();
+    const reply = await workspaceStub().saveRevision({
+      actor: EDITOR, studyId, projectId: NIGHT, expectedRevision: 0, idempotencyKey: crypto.randomUUID(), now: T0,
+      protocol: protocol({ thankYou: { en: 'Thank you.' } }),
+    });
+    expect(reply).toEqual({ status: 'invalid' });
+    expect(await count('studies', 'id = ?', studyId)).toBe(0);
+  });
+
+  it('is held while the workspace is frozen, and still reads', async () => {
+    const studyId = await saveStudy();
+    await setMaintenance('frozen');
+    expect(await saveNext(studyId, 1)).toEqual({ status: 'held', reason: 'maintenance' });
+    expect(await workspaceStub().readStudy({ actor: EDITOR, studyId })).toMatchObject({ status: 'found' });
+  });
+});
+
+describe('adding a code', () => {
+  it('keeps both codes when two people add one from the same version', async () => {
+    const studyId = await saveStudy();
+    const add = (actor: typeof EDITOR, label: string, definition?: string) =>
+      workspaceStub().addCode({ actor, studyId, label, definition, now: T0 + MINUTE });
+
+    const first = await add(EDITOR, 'Letting go', 'Deciding what not to do');
+    const second = await add(OWNER, 'Asking for help');
+
+    expect(first).toMatchObject({ status: 'added', revision: 2, code: { label: 'Letting go', definition: 'Deciding what not to do', addedBy: idOf(EDITOR) } });
+    expect(second).toMatchObject({ status: 'added', revision: 3, code: { label: 'Asking for help', addedBy: idOf(OWNER) } });
+    const read = await workspaceStub().readStudy({ actor: EDITOR, studyId });
+    if (read.status !== 'found') throw new Error(read.status);
+    expect(read.current.createdBy).toEqual({ by: idOf(OWNER) });
+    expect(read.current.protocol.reading.codebook.map((code) => code.label)).toEqual(['Letting go', 'Asking for help']);
+    expect(read.current.protocol.name).toBe(protocol().name);
+
+    // The same label again is the code that exists; no version is written for it.
+    expect(await add(OWNER, ' Letting go ')).toEqual({ status: 'exists', code: (first as { code: unknown }).code });
+    expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(3);
+  });
+});
+
+describe('links', () => {
+  it('names a link as the researcher did, or by its date, and lists them newest first with the interviews each brought', async () => {
+    const studyId = await saveStudy();
+    const spring = await makeLink(studyId, { label: '  Spring cohort ', now: T0 });
+    const unnamed = await makeLink(studyId, { now: T0 + DAY, expiresAt: T0 + 3 * DAY });
+    await finished(provider, studyId, { linkId: spring });
+    await opened(provider, studyId, { linkId: spring });
+
+    const listed = await workspaceStub().listLinks({ actor: EDITOR, studyId, now: T0 + DAY });
+
+    expect(listed).toEqual({
+      status: 'links',
+      links: [
+        { id: unnamed, studyId, label: defaultLinkLabel(T0 + DAY), createdAt: T0 + DAY, expiresAt: T0 + 3 * DAY, revokedAt: null, interviews: 0 },
+        { id: spring, studyId, label: 'Spring cohort', createdAt: T0, expiresAt: null, revokedAt: null, interviews: 1 },
+      ],
+    });
+  });
+
+  it('offers the current version\'s page in each language, and says why a link does not open', async () => {
+    const studyId = await saveStudy();
+    await saveNext(studyId, 1, { name: 'Renamed' });
+    const live = await makeLink(studyId);
+    const expiring = await makeLink(studyId, { expiresAt: T0 + HOUR });
+    const stub = workspaceStub();
+    const enter = (linkId: string, now = T0) => stub.enterLink({ linkId, now, presentedSessions: [] });
+
+    expect(await enter(live)).toEqual({
+      status: 'offered', linkId: live, studyId, revision: 2, languages: ['en', 'fr'],
+      page: [
+        { language: 'en', label: 'Research consent', name: 'Renamed', blocks: ['You can stop at any time.'], acceptLabel: 'I agree' },
+        { language: 'fr', label: 'Consentement', name: 'Renamed', blocks: ['Vous pouvez arrêter à tout moment.'], acceptLabel: "J'accepte" },
+      ],
+    });
+    expect(await enter(randomHex64())).toEqual({ status: 'not-found' });
+    expect(await enter(expiring, T0 + HOUR)).toEqual({ status: 'expired' });
+  });
+
+  it('pauses new participants and leaves the one in progress to finish', async () => {
+    const studyId = await saveStudy();
+    const sitting = await opened(provider, studyId);
+    const stub = workspaceStub();
+
+    expect(await workspaceStub().setCollecting({ actor: EDITOR, studyId, collecting: 'paused', now: T0 + HOUR }))
+      .toEqual({ status: 'set' });
+
+    expect(await stub.enterLink({ linkId: sitting.linkId, now: T0 + HOUR, presentedSessions: [] })).toEqual({ status: 'paused' });
+    // Someone who opened the consent page before the pause is told the same at consent.
+    expect(await stub.startSession({
+      sessionDigest: randomHex64(), linkId: sitting.linkId, studyId, revision: 1, language: 'en', budget: budget(), now: T0 + HOUR,
+    })).toEqual({ status: 'paused' });
+    // A link made during the pause opens when the study does.
+    const later = await makeLink(studyId, { label: 'Later', now: T0 + HOUR });
+    expect(await stub.enterLink({ linkId: later, now: T0 + HOUR, presentedSessions: [] })).toEqual({ status: 'paused' });
+    await stub.setCollecting({ actor: EDITOR, studyId, collecting: 'open', now: T0 + 2 * HOUR });
+    expect(await stub.enterLink({ linkId: later, now: T0 + 2 * HOUR, presentedSessions: [] })).toMatchObject({ status: 'offered' });
+    await stub.setCollecting({ actor: EDITOR, studyId, collecting: 'paused', now: T0 + 2 * HOUR });
+    provider.say('And then?');
+    expect((await answer(sitting, 'The reporting.', 'message-1', T0 + HOUR)).status).toBe('recorded');
+    // Pausing is not an edit: the version is the same one.
+    expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(1);
+  });
+
+  it('offers the interview a returning browser has open on the link, through a pause and past the link\'s expiry', async () => {
+    const studyId = await saveStudy();
+    const linkId = await makeLink(studyId, { expiresAt: T0 + DAY });
+    const sitting = await opened(provider, studyId, { linkId });
+    const stub = workspaceStub();
+    const enter = (now = T0 + HOUR) => stub.enterLink({ linkId, now, presentedSessions: [randomHex64(), sitting.sessionDigest] });
+    const resumable = { sessionDigest: sitting.sessionDigest, startedAt: T0 };
+
+    const offered = await enter();
+    expect(offered).toMatchObject({ status: 'offered', resumable });
+    expect(offered).not.toHaveProperty('closed');
+
+    await stub.setCollecting({ actor: EDITOR, studyId, collecting: 'paused', now: T0 + HOUR });
+    expect(await enter()).toMatchObject({ status: 'offered', resumable, closed: 'paused' });
+    await stub.setCollecting({ actor: EDITOR, studyId, collecting: 'open', now: T0 + HOUR });
+    provider.say('And then?');
+    expect((await answer(sitting, 'The reporting.', 'message-1', T0 + 20 * HOUR)).status).toBe('recorded');
+    expect(await enter(T0 + DAY + HOUR)).toMatchObject({ status: 'offered', resumable, closed: 'expired' });
+
+    await stub.finishSession({ sessionDigest: sitting.sessionDigest, now: T0 + DAY + HOUR });
+    expect(await enter(T0 + DAY + HOUR)).toEqual({ status: 'expired' });
+  });
+
+  it('revoking a link ends the interviews that came through it, each kept or not as its version says', async () => {
+    const studyId = await saveStudy({ unfinished: 'discard' });
+    await saveNext(studyId, 1, { unfinished: 'keep' });
+    const linkId = await makeLink(studyId);
+    const discarded = await opened(provider, studyId, { linkId, revision: 1 });
+    const kept = await opened(provider, studyId, { linkId, revision: 2 });
+    const elsewhere = await opened(provider, studyId, { revision: 2 });
+    const revoke = () => workspaceStub().revokeLink({ actor: EDITOR, linkId, now: T0 + HOUR });
+
+    expect(await revoke()).toEqual({ status: 'revoked', ended: 2, kept: 1 });
+
+    expect(await state(discarded)).toMatchObject({ status: 'ended', how: 'link-revoked', interviewId: null });
+    expect(await state(kept)).toMatchObject({ status: 'ended', how: 'link-revoked', interviewId: `session-${kept.sessionDigest}` });
+    expect(await state(elsewhere)).toMatchObject({ status: 'open' });
+    expect(await workspaceStub().enterLink({ linkId, now: T0 + HOUR, presentedSessions: [] })).toEqual({ status: 'revoked' });
+    expect(await revoke()).toEqual({ status: 'revoked', ended: 0, kept: 0 });
+  });
+});
+
+describe('interviews in progress', () => {
+  it('counts them by version, and ends them all with a report of what was kept', async () => {
+    const studyId = await saveStudy({ unfinished: 'discard' });
+    await saveNext(studyId, 1, { unfinished: 'keep' });
+    const first = await opened(provider, studyId, { revision: 1 });
+    const second = await opened(provider, studyId, { revision: 2 });
+    const third = await opened(provider, studyId, { revision: 2 });
+    await finished(provider, studyId, { revision: 2 });
+
+    expect(await workspaceStub().countInProgress({ actor: EDITOR, studyId, now: T0 + HOUR }))
+      .toEqual({
+        status: 'counted', open: 3,
+        byRevision: [{ revision: 2, open: 2, unfinished: 'keep' }, { revision: 1, open: 1, unfinished: 'discard' }],
+      });
+    expect(await workspaceStub().listRevisions({ actor: EDITOR, studyId })).toEqual({
+      status: 'revisions',
+      revisions: [
+        { revision: 2, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 1, inProgress: 2 },
+        { revision: 1, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 0, inProgress: 1 },
+      ],
+      people: [asPerson(EDITOR)],
+    });
+    // The project's list says the same of the study, to a member who only reads.
+    expect(await workspaceStub().listStudies({ actor: READER, projectId: NIGHT })).toEqual({
+      status: 'studies',
+      studies: [{
+        id: studyId, projectId: NIGHT, revision: 2, collecting: 'open', createdAt: T0, updatedAt: T0,
+        name: protocol().name, interviews: 1, inProgress: 3,
+      }],
+    });
+    expect(await workspaceStub().listStudies({ actor: READER, projectId: OTHER })).toEqual({ status: 'studies', studies: [] });
+
+    const ended = await workspaceStub().endInProgress({ actor: EDITOR, studyId, now: T0 + HOUR });
+
+    expect(ended).toEqual({ status: 'ended', ended: 3, kept: 2, deleted: 1 });
+    expect(await state(first)).toMatchObject({ status: 'ended', how: 'ended-by-researcher', interviewId: null });
+    expect(await state(second)).toMatchObject({ status: 'ended', how: 'ended-by-researcher', interviewId: `session-${second.sessionDigest}` });
+    expect(await count('turns', 'session_digest = ?', first.sessionDigest)).toBe(0);
+    expect(await count('turns', 'session_digest = ?', third.sessionDigest)).toBe(1);
+    expect(await sql('SELECT number, ending FROM interviews WHERE study_id = ? ORDER BY number', studyId)).toEqual([
+      { number: 1, ending: 'finished' }, { number: 2, ending: 'ended-by-researcher' }, { number: 3, ending: 'ended-by-researcher' },
+    ]);
+    // An unfinished interview is read only when the researcher asks.
+    expect(await count('analysis_runs')).toBe(1);
+    expect(await workspaceStub().endInProgress({ actor: EDITOR, studyId, now: T0 + HOUR }))
+      .toEqual({ status: 'ended', ended: 0, kept: 0, deleted: 0 });
+  });
+
+  it('reads one left for a day as lapsed before any sweep, and records it at the hour it lapsed', async () => {
+    const studyId = await saveStudy({ unfinished: 'keep' });
+    const idle = await opened(provider, studyId);
+    const stub = workspaceStub();
+    const [{ last_turn_at: lastTurnAt }] = await sql<{ last_turn_at: number }>('SELECT last_turn_at FROM sessions');
+
+    expect(await state(idle, lastTurnAt + DAY - 1)).toMatchObject({ status: 'open', endsBy: lastTurnAt + DAY });
+    // The reference the page shows for a lapse not yet recorded is the one the interview gets.
+    expect(await state(idle, lastTurnAt + DAY)).toMatchObject({ status: 'ended', how: 'lapsed', interviewId: `session-${idle.sessionDigest}` });
+    expect(await workspaceStub().countInProgress({ actor: EDITOR, studyId, now: lastTurnAt + DAY }))
+      .toEqual({ status: 'counted', open: 0, byRevision: [] });
+    expect(await count('sessions', 'ended_at IS NULL')).toBe(1);
+
+    // The first write after its time records the lapse, and does not move it.
+    expect(await stub.finishSession({ sessionDigest: idle.sessionDigest, now: lastTurnAt + 3 * DAY })).toEqual({ status: 'already-ended', how: 'lapsed', kept: true });
+    expect(await sql('SELECT id, number, ending, completed_at FROM interviews WHERE study_id = ?', studyId))
+      .toEqual([{ id: `session-${idle.sessionDigest}`, number: 1, ending: 'lapsed', completed_at: lastTurnAt + DAY }]);
+  });
+
+  it('lapses them when the alarm runs, and wakes again for the next one due', async () => {
+    const now = Date.now();
+    const studyId = await saveStudy({}, now);
+    const idle = await opened(provider, studyId, { now });
+    const active = await opened(provider, studyId, { now });
+    // A day and more goes by for one of them.
+    await sql('UPDATE sessions SET last_turn_at = ? WHERE id_digest = ?', now - 30 * HOUR, idle.sessionDigest);
+
+    await runDurableObjectAlarm(workspaceStub());
+
+    expect(await sql('SELECT ended_how, ended_at FROM sessions WHERE id_digest = ?', idle.sessionDigest))
+      .toEqual([{ ended_how: 'lapsed', ended_at: now - 6 * HOUR }]);
+    // Its version discards an unfinished interview: the turns went with the lapse.
+    expect(await count('turns', 'session_digest = ?', idle.sessionDigest)).toBe(0);
+    expect(await state(active, Date.now())).toMatchObject({ status: 'open' });
+    const [{ last_turn_at: next }] = await sql<{ last_turn_at: number }>('SELECT last_turn_at FROM sessions WHERE id_digest = ?', active.sessionDigest);
+    // Never later than that; sooner when cleanup is due first.
+    expect(await alarmAt()).toBeLessThanOrEqual(next + DAY);
+  });
+});
+
+describe('kept interviews', () => {
+  it('lists and opens them by number, and a deleted number is never given again', async () => {
+    const studyId = await saveStudy();
+    const sittings = [];
+    for (let index = 0; index < 4; index += 1) sittings.push(await finished(provider, studyId, { now: T0 + index * HOUR }));
+    const third = `session-${sittings[2].sessionDigest}`;
+    await sql(`INSERT INTO passages (id, interview_id, added_by, span_turn, span_start, span_end, text) VALUES ('passage-1', ?, ?, 2, 0, 7, 'It grew')`, third, idOf(EDITOR));
+    await sql(`INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text) VALUES ('memo-1', ?, ?, ?, ?, ?, 'Follow up')`,
+      studyId, targetKey({ kind: 'passage', passageId: 'passage-1' }), JSON.stringify({ kind: 'passage', passageId: 'passage-1' }), idOf(EDITOR), T0);
+    await sql(`INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text) VALUES ('memo-2', ?, ?, ?, ?, ?, 'On the study')`,
+      studyId, targetKey({ kind: 'study' }), JSON.stringify({ kind: 'study' }), idOf(EDITOR), T0);
+    await sql(`INSERT INTO researcher_decisions (target_key, target_json, change_json, version, author_id, at) VALUES (?, ?, ?, 1, ?, ?)`,
+      targetKey({ kind: 'passage', passageId: 'passage-1' }), JSON.stringify({ kind: 'passage', passageId: 'passage-1' }), JSON.stringify({ kind: 'exclude' }), idOf(EDITOR), T0);
+
+    const opened3 = await workspaceStub().readInterview({ actor: EDITOR, studyId, number: 3 });
+    expect(opened3).toMatchObject({
+      status: 'found',
+      interview: { id: third, studyId, number: 3, completedAt: T0 + 2 * HOUR, ended: { sessionDigest: sittings[2].sessionDigest, how: 'finished', at: T0 + 2 * HOUR } },
+      transcript: { kind: 'turns', revision: 1, language: 'en', turns: [{ seq: 1, role: 'interviewer' }, { seq: 2, role: 'participant' }, { seq: 3, role: 'interviewer' }] },
+    });
+
+    expect(await workspaceStub().deleteInterview({ actor: EDITOR, interviewId: third, now: T0 + DAY }))
+      .toEqual({ status: 'deleted' });
+
+    const fifth = await finished(provider, studyId, { now: T0 + DAY });
+    const listed = await workspaceStub().listInterviews({ actor: EDITOR, studyId });
+    if (listed.status !== 'interviews') throw new Error(listed.status);
+    expect(listed.interviews.map((interview) => [interview.number, interview.id])).toEqual([
+      [1, `session-${sittings[0].sessionDigest}`], [2, `session-${sittings[1].sessionDigest}`],
+      [4, `session-${sittings[3].sessionDigest}`], [5, `session-${fifth.sessionDigest}`],
+    ]);
+    expect(await workspaceStub().readInterview({ actor: EDITOR, studyId, number: 3 })).toEqual({ status: 'not-found' });
+
+    // Its words, marks and notes are gone; its queued reading is cancelled; the study's own memo stays.
+    expect(await count('turns', 'session_digest = ?', sittings[2].sessionDigest)).toBe(0);
+    expect(await count('passages')).toBe(0);
+    expect(await count('researcher_decisions')).toBe(0);
+    expect(await sql('SELECT id FROM memos')).toEqual([{ id: 'memo-2' }]);
+    expect(await sql('SELECT state FROM analysis_runs WHERE interview_id = ?', third)).toEqual([{ state: 'cancelled' }]);
+    expect(await count('deletion_fences', `kind = 'interview' AND target_id = ?`, third)).toBe(1);
+    expect(await state(sittings[2])).toMatchObject({ status: 'ended', how: 'finished', interviewId: null });
+  });
+});
+
+describe('deleting a study', () => {
+  it('removes everything collected and made under it, and leaves another study whole', async () => {
+    const studyId = await saveStudy({ unfinished: 'keep' });
+    const other = await saveStudy();
+    await finished(provider, studyId);
+    const inProgress = await opened(provider, studyId);
+    const elsewhere = await finished(provider, other);
+
+    // Deleting a study is its project owner's to do.
+    expect(await workspaceStub().deleteStudy({ actor: EDITOR, studyId, now: T0 + DAY })).toEqual({ status: 'forbidden' });
+    expect(await workspaceStub().deleteStudy({ actor: OWNER, studyId, now: T0 + DAY })).toEqual({ status: 'deleted' });
+
+    for (const table of ['studies', 'study_revisions', 'participant_links', 'sessions', 'interviews', 'analysis_runs']) {
+      expect({ table, rows: await count(table, table === 'studies' ? 'id = ?' : 'study_id = ?', studyId) }).toEqual({ table, rows: 0 });
+    }
+    expect(await count('turns', 'session_digest != ?', elsewhere.sessionDigest)).toBe(0);
+    expect(await count('turns', 'session_digest = ?', elsewhere.sessionDigest)).toBe(3);
+    expect(await count('deletion_fences', `kind = 'study' AND target_id = ?`, studyId)).toBe(1);
+    expect(await state(inProgress)).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().readStudy({ actor: EDITOR, studyId })).toEqual({ status: 'not-found' });
+    // The id stays fenced: a save cannot bring the study back.
+    expect(await workspaceStub().saveRevision({
+      actor: EDITOR, studyId, projectId: NIGHT, expectedRevision: 0, protocol: protocol(), idempotencyKey: crypto.randomUUID(), now: T0 + 2 * DAY,
+    })).toEqual({ status: 'not-found' });
+  });
+});

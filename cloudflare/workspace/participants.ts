@@ -4,11 +4,14 @@
 // access, independent of cleanup.
 
 import type * as Port from '../../src/lib/storage/types';
-import { defaultLinkLabel } from '../../src/lib/storage/types';
+import type { LinkListItem } from '../../src/lib/storage/methods';
+import { defaultLinkLabel, MAX_LINK_LABEL_CHARS } from '../../src/lib/storage/types';
+import { renderConsentPage } from '../../src/lib/protocol/consentPage';
 import type * as Rpc from './rpcTypes';
 import { gate, type OperationClass, type WorkspaceContext } from './context';
 import {
   decodeStudyRow,
+  holdFor,
   isHex64,
   isPlainObject,
   isRevision,
@@ -16,11 +19,13 @@ import {
   logCorruptRecord,
   logStorageFailure,
   readStudyRow,
+  readStudyWithCurrent,
   STUDY_ID,
 } from './studies';
+import { endSession, lapsesAt, OPEN_AT, openAtBindings, openSessions } from './conversation';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
 import { sha256Hex } from '../../src/lib/digest';
-import { notBuilt, type OpenStep, type ResearcherStep } from './access';
+import type { ObjectReply, OpenStep, ResearcherStep } from './access';
 
 /** Unexpired, unrevoked links per workspace. */
 export const MAX_ACTIVE_LINKS = 1_000;
@@ -425,9 +430,137 @@ export async function admitParticipantRequest(ws: WorkspaceContext, input: Port.
   }
 }
 
-// ---------- 6.0 links, by actor, and entering one (reply `unavailable` until built) ----------
+// ---------- 6.0 links, by actor, and entering one ----------
 
-export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rpc.CreateLinkRpcReply> = notBuilt;
-export const listLinks: ResearcherStep<'listLinks'> = notBuilt;
-export const revokeLink: ResearcherStep<'revokeLink'> = notBuilt;
-export const enterLink: OpenStep<'enterLink', Rpc.EnterLinkRpcInput> = notBuilt;
+const unavailable = { status: 'unavailable' } as const;
+const invalid = { status: 'invalid' } as const;
+const notFound = { status: 'not-found' } as const;
+/** Participant cookies one browser presents on entering a link; more than this are not looked at. */
+const MAX_PRESENTED_SESSIONS = 32;
+
+/**
+ * A link named by the researcher, or by its date when they leave the name
+ * blank. It can be made while the study is paused: it opens when the study does.
+ */
+export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rpc.CreateLinkRpcReply> = (ws, _grant, input) => {
+  const { linkId, studyId, expiresAt, now } = input;
+  if (
+    !isHex64(linkId) || !isSafeTime(now) || typeof input.label !== 'string'
+    || (expiresAt !== null && (!isSafeTime(expiresAt) || expiresAt <= now))
+  ) {
+    return invalid;
+  }
+  const label = input.label.trim() || defaultLinkLabel(now);
+  if (label.length > MAX_LINK_LABEL_CHARS) return invalid;
+  if (!readStudyWithCurrent(ws, studyId)) return notFound;
+  const active = ws.sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM participant_links WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, now)
+    .one().n;
+  if (active >= MAX_ACTIVE_LINKS) return { status: 'quota-exceeded' };
+  if (readLinkRow(ws, linkId)) return { status: 'id-collision' };
+  ws.sql.exec(
+    `INSERT INTO participant_links (id, study_id, created_at, expires_at, revoked_at, label) VALUES (?, ?, ?, ?, NULL, ?)`,
+    linkId, studyId, now, expiresAt, label,
+  );
+  return { status: 'created', link: { id: linkId, studyId, label, createdAt: now, expiresAt, revokedAt: null } };
+};
+
+/**
+ * Every link of the study, newest first, each with the kept interviews that
+ * came through it: an expired or revoked one stays listed until cleanup removes it.
+ */
+export const listLinks: ResearcherStep<'listLinks'> = (ws, _grant, input) => {
+  const links: LinkListItem[] = [];
+  const rows = ws.sql.exec<LinkRow & { interviews: number }>(
+    // A 6.0 interview came through its session's link; a 5.x one names its own.
+    `SELECT ${LINK_COLUMNS},
+            (SELECT COUNT(*) FROM interviews i LEFT JOIN sessions s ON s.id_digest = i.session_digest
+              WHERE i.study_id = participant_links.study_id AND COALESCE(s.link_id, i.link_id) = participant_links.id) AS interviews
+       FROM participant_links WHERE study_id = ? ORDER BY created_at DESC, id`,
+    input.studyId,
+  );
+  for (const row of rows) {
+    const link = decodeLinkRow(row);
+    if (link) links.push({ ...link, interviews: row.interviews });
+    else logCorruptRecord('listLinks');
+  }
+  return { status: 'links', links };
+};
+
+/** Revoking a link ends the interviews that came through it; revoking it again ends nothing more. */
+export const revokeLink: ResearcherStep<'revokeLink'> = (ws, _grant, input) => {
+  const { linkId, now } = input;
+  if (!isSafeTime(now)) return invalid;
+  if (!isHex64(linkId) || !readLinkRow(ws, linkId)) return notFound;
+  ws.sql.exec(`UPDATE participant_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, now, linkId);
+  let ended = 0;
+  let kept = 0;
+  for (const session of openSessions(ws, 'link_id', linkId)) {
+    if (now >= lapsesAt(session)) {
+      endSession(ws, session, 'lapsed', lapsesAt(session));
+      continue;
+    }
+    ended += 1;
+    if (endSession(ws, session, 'link-revoked', now).kept) kept += 1;
+  }
+  return { status: 'revoked', ended, kept };
+};
+
+/**
+ * What a participant opening a link is offered: the current version's
+ * consent page in each of its languages. A browser that already has an
+ * interview open on this link is offered that interview as well, also while
+ * the study is paused or after the link expired: an interview in progress
+ * continues through both, and the offer then says nothing new can start.
+ */
+export const enterLink: OpenStep<'enterLink', Rpc.EnterLinkRpcInput> = async (ws, input) => {
+  try {
+    if (
+      typeof input?.linkId !== 'string' || !isSafeTime(input.now)
+      || !Array.isArray(input.presentedSessions) || !input.presentedSessions.every(isHex64)
+    ) {
+      return invalid;
+    }
+    const { linkId, now } = input;
+    return ws.storage.transactionSync((): ObjectReply<'enterLink'> => {
+      const held = holdFor(ws, 'participant-entry');
+      if (held) return held;
+      if (!isHex64(linkId)) return notFound;
+      const presented = input.presentedSessions.slice(0, MAX_PRESENTED_SESSIONS);
+      const open = presented.length === 0 ? undefined : ws.sql
+        .exec<{ id_digest: string; accepted_at: number }>(
+          `SELECT id_digest, accepted_at FROM sessions
+            WHERE link_id = ? AND ${OPEN_AT} AND id_digest IN (${presented.map(() => '?').join(', ')})
+            ORDER BY accepted_at DESC LIMIT 1`,
+          linkId, ...openAtBindings(now), ...presented,
+        )
+        .toArray()[0];
+      const state = resolveLink(ws, linkId, now, open ? 'admitted' : 'entry');
+      if (state.status === 'corrupt') {
+        logCorruptRecord('enterLink');
+        return unavailable;
+      }
+      if (state.status !== 'found') return state;
+      const { link } = state;
+      const found = readStudyWithCurrent(ws, link.studyId);
+      if (!found) return notFound;
+      const paused = found.study.collecting === 'paused';
+      if (!open && paused) return { status: 'paused' };
+      const expired = link.expiresAt !== null && link.expiresAt <= now;
+      const { protocol } = found.current;
+      return {
+        status: 'offered',
+        linkId,
+        studyId: link.studyId,
+        revision: found.study.revision,
+        languages: protocol.languages,
+        page: protocol.languages.map((language) => renderConsentPage(protocol, language)),
+        ...(open ? { resumable: { sessionDigest: open.id_digest, startedAt: open.accepted_at } } : {}),
+        ...(expired ? { closed: 'expired' as const } : paused ? { closed: 'paused' as const } : {}),
+      };
+    });
+  } catch (error) {
+    logStorageFailure('enterLink', error);
+    return unavailable;
+  }
+};

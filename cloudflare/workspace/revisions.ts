@@ -1,16 +1,247 @@
 // A 6.0 study: its versions (insert-only revisions), collecting, the sessions
-// in progress, and the codebook additions that write a new version. Until this
-// module is built, each method replies `unavailable`.
+// in progress, and the codebook additions that write a new version. Every
+// step runs inside the transaction that authorized it; a step that throws
+// rolls that transaction back.
 
-import { notBuilt, type ResearcherStep } from './access';
+import { validateProtocol } from '../../src/lib/protocol/validate';
+import type { Code, Protocol, StudyRevision } from '../../src/lib/protocol/types';
+import type * as Methods from '../../src/lib/storage/methods';
+import { grantee, type ResearcherStep } from './access';
+import { bumpMutationSeq, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
+import { endSession, lapsesAt, openSessions, OPEN_AT, openAtBindings } from './conversation';
+import { peopleByIds } from './names';
+import {
+  insertRevision,
+  isFenced,
+  isRevision,
+  isSafeTime,
+  readStoredRevision,
+  readStudyWithCurrent,
+  removeStudy,
+  STUDY_ID,
+} from './studies';
 
-export const listStudies: ResearcherStep<'listStudies'> = notBuilt;
-export const readStudy: ResearcherStep<'readStudy'> = notBuilt;
-export const readRevision: ResearcherStep<'readRevision'> = notBuilt;
-export const listRevisions: ResearcherStep<'listRevisions'> = notBuilt;
-export const saveRevision: ResearcherStep<'saveRevision'> = notBuilt;
-export const deleteStudy: ResearcherStep<'deleteStudy'> = notBuilt;
-export const setCollecting: ResearcherStep<'setCollecting'> = notBuilt;
-export const countInProgress: ResearcherStep<'countInProgress'> = notBuilt;
-export const endInProgress: ResearcherStep<'endInProgress'> = notBuilt;
-export const addCode: ResearcherStep<'addCode'> = notBuilt;
+const SAVE_FAMILY = 'revision-save';
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
+
+const invalid = { status: 'invalid' } as const;
+const notFound = { status: 'not-found' } as const;
+
+/** The people who saved these versions; a version the upgrade wrote names nobody. */
+function authorsOf(ws: WorkspaceContext, revisions: Pick<StudyRevision, 'createdBy'>[]) {
+  return peopleByIds(ws, revisions.flatMap(({ createdBy }) => (createdBy === 'upgrade' ? [] : [createdBy.by])));
+}
+
+type SummaryRow = {
+  id: string;
+  project_id: string;
+  revision: number;
+  collecting: Methods.Collecting;
+  created_at: number;
+  updated_at: number;
+  name: string;
+  interviews: number;
+  in_progress: number;
+};
+
+/** A project's studies, newest first, each with its current version's name. */
+export const listStudies: ResearcherStep<'listStudies'> = (ws, _grant, input) => {
+  const studies = ws.sql
+    .exec<SummaryRow>(
+      `SELECT s.id, s.project_id, s.revision, s.collecting, s.created_at, s.updated_at,
+              json_extract(r.protocol_json, '$.name') AS name,
+              (SELECT COUNT(*) FROM interviews i WHERE i.study_id = s.id AND i.number IS NOT NULL) AS interviews,
+              (SELECT COUNT(*) FROM sessions o WHERE o.study_id = s.id AND o.ended_at IS NULL) AS in_progress
+         FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
+        WHERE s.project_id = ? ORDER BY s.created_at DESC, s.id`,
+      input.projectId,
+    )
+    .toArray()
+    .map((row): Methods.StudySummary => ({
+      id: row.id,
+      projectId: row.project_id,
+      revision: row.revision,
+      collecting: row.collecting,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      name: row.name,
+      interviews: row.interviews,
+      inProgress: row.in_progress,
+    }));
+  return { status: 'studies', studies };
+};
+
+export const readStudy: ResearcherStep<'readStudy'> = (ws, _grant, input) => {
+  const found = readStudyWithCurrent(ws, input.studyId);
+  return found ? { status: 'found', ...found, people: authorsOf(ws, [found.current]) } : notFound;
+};
+
+export const readRevision: ResearcherStep<'readRevision'> = (ws, _grant, input) => {
+  if (!isRevision(input.revision)) return invalid;
+  const revision = readStoredRevision(ws, input.studyId, input.revision);
+  return revision ? { status: 'found', revision, people: authorsOf(ws, [revision]) } : notFound;
+};
+
+export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input) => {
+  const { sql } = ws;
+  const counted = (query: string): Map<number, number> => new Map(
+    sql.exec<{ revision: number; n: number }>(query, input.studyId).toArray().map((row) => [row.revision, row.n]),
+  );
+  // A 6.0 interview ran under its session's version; a 5.x one under the one its record names.
+  const interviews = counted(
+    `SELECT COALESCE(s.revision, i.study_revision) AS revision, COUNT(*) AS n
+       FROM interviews i LEFT JOIN sessions s ON s.id_digest = i.session_digest
+      WHERE i.study_id = ? GROUP BY 1`,
+  );
+  const inProgress = counted(`SELECT revision, COUNT(*) AS n FROM sessions WHERE study_id = ? AND ended_at IS NULL GROUP BY revision`);
+  const revisions = sql
+    .exec<{ revision: number; created_at: number; created_by: string | null }>(
+      `SELECT revision, created_at, created_by FROM study_revisions WHERE study_id = ? ORDER BY revision DESC`,
+      input.studyId,
+    )
+    .toArray()
+    .map((row): Methods.RevisionSummary => ({
+      revision: row.revision,
+      createdAt: row.created_at,
+      createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
+      interviews: interviews.get(row.revision) ?? 0,
+      inProgress: inProgress.get(row.revision) ?? 0,
+    }));
+  return revisions.length > 0 ? { status: 'revisions', revisions, people: authorsOf(ws, revisions) } : notFound;
+};
+
+/** Writes `revision` as the study's current version. */
+function advance(ws: WorkspaceContext, revision: StudyRevision): void {
+  insertRevision(ws, revision);
+  ws.sql.exec(`UPDATE studies SET revision = ?, updated_at = ? WHERE id = ?`, revision.revision, revision.createdAt, revision.studyId);
+  bumpMutationSeq(ws.sql, revision.createdAt);
+}
+
+/**
+ * A version is saved against the one the editor started from: a save from an
+ * older one stores nothing and gets the current version back, with its author.
+ * A repeat of a save under its key is answered from the version it wrote.
+ */
+export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) => {
+  const { studyId, expectedRevision, idempotencyKey, now } = input;
+  // A first version is authorized in the project it names, so it is written there and nowhere else.
+  const projectId = expectedRevision === 0 && 'projectId' in input ? input.projectId : null;
+  const validated = validateProtocol(input.protocol);
+  if (
+    typeof studyId !== 'string' || !STUDY_ID.test(studyId)
+    || (projectId === null && !isRevision(expectedRevision))
+    || typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(idempotencyKey)
+    || !isSafeTime(now)
+    || !validated.ok
+  ) {
+    return invalid;
+  }
+  const author = grantee(grant).id;
+  const { sql } = ws;
+  const protocolJson = JSON.stringify(validated.protocol);
+  const revision = expectedRevision + 1;
+
+  const receipt = sql
+    .exec<{ fingerprint: string; target_id: string | null; disposition: string; expires_at: number }>(
+      `SELECT fingerprint, target_id, disposition, expires_at FROM idempotency_receipts WHERE operation_family = ? AND key_digest = ?`,
+      SAVE_FAMILY,
+      idempotencyKey,
+    )
+    .toArray()[0];
+  if (receipt && receipt.expires_at > now) {
+    const written = receipt.disposition === 'saved' && receipt.target_id === studyId && receipt.fingerprint === String(revision)
+      ? sql.exec<{ protocol_json: string }>(`SELECT protocol_json FROM study_revisions WHERE study_id = ? AND revision = ?`, studyId, revision).toArray()[0]
+      : undefined;
+    return written?.protocol_json === protocolJson ? { status: 'saved', revision } : { status: 'key-reused' };
+  }
+
+  const found = readStudyWithCurrent(ws, studyId);
+  // An id already used in another project says nothing of the study there.
+  if (found && projectId !== null && found.study.projectId !== projectId) return notFound;
+  if (found && found.study.revision !== expectedRevision) {
+    return { status: 'stale', current: found.current, people: authorsOf(ws, [found.current]) };
+  }
+  if (!found && (projectId === null || isFenced(ws, 'study', studyId, now))) return notFound;
+  if (!isRevision(revision)) return invalid;
+
+  if (projectId !== null) {
+    sql.exec(`INSERT INTO studies (id, revision, created_at, updated_at, project_id) VALUES (?, 1, ?, ?, ?)`, studyId, now, now, projectId);
+  }
+  advance(ws, { studyId, revision, createdAt: now, createdBy: { by: author }, protocol: validated.protocol });
+  sql.exec(
+    `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+     VALUES (?, ?, ?, ?, 'saved', NULL, ?, ?)
+     ON CONFLICT (operation_family, key_digest) DO UPDATE SET
+       fingerprint = excluded.fingerprint, target_id = excluded.target_id, disposition = excluded.disposition,
+       created_at = excluded.created_at, expires_at = excluded.expires_at`,
+    SAVE_FAMILY, idempotencyKey, String(revision), studyId, now, now + RECEIPT_TTL_MS,
+  );
+  return { status: 'saved', revision };
+};
+
+/**
+ * The next version is the current one plus this code, whatever version the
+ * reader's page showed: two people adding a code at once both keep theirs.
+ */
+export const addCode: ResearcherStep<'addCode'> = (ws, grant, input) => {
+  if (typeof input.label !== 'string' || !['string', 'undefined'].includes(typeof input.definition) || !isSafeTime(input.now)) return invalid;
+  const author = grantee(grant).id;
+  const found = readStudyWithCurrent(ws, input.studyId);
+  if (!found) return notFound;
+  const label = input.label.trim();
+  const { protocol } = found.current;
+  const existing = protocol.reading.codebook.find((code) => code.label === label);
+  if (existing) return { status: 'exists', code: existing };
+
+  const definition = input.definition?.trim();
+  const code: Code = { id: crypto.randomUUID(), label, ...(definition ? { definition } : {}), addedBy: author };
+  const next = validateProtocol({ ...protocol, reading: { ...protocol.reading, codebook: [...protocol.reading.codebook, code] } });
+  const revision = found.study.revision + 1;
+  if (label === '' || !next.ok || !isRevision(revision)) return invalid;
+  advance(ws, { studyId: input.studyId, revision, createdAt: input.now, createdBy: { by: author }, protocol: next.protocol });
+  return { status: 'added', code, revision };
+};
+
+export const deleteStudy: ResearcherStep<'deleteStudy'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return invalid;
+  if (!readStudyWithCurrent(ws, input.studyId)) return notFound;
+  removeStudy(ws, input.studyId, input.now);
+  return { status: 'deleted' };
+};
+
+/** Pausing changes who may start, never the version. */
+export const setCollecting: ResearcherStep<'setCollecting'> = (ws, _grant, input) => {
+  if ((input.collecting !== 'open' && input.collecting !== 'paused') || !isSafeTime(input.now)) return invalid;
+  const cursor = ws.sql.exec(
+    `UPDATE studies SET collecting = ?, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM study_revisions r WHERE r.study_id = studies.id)`,
+    input.collecting, input.now, input.studyId,
+  );
+  return cursor.rowsWritten > 0 ? { status: 'set' } : notFound;
+};
+
+/** The interviews open at `now`, by version, with what each version does with one ended unfinished. */
+export const countInProgress: ResearcherStep<'countInProgress'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return invalid;
+  const byRevision = ws.sql
+    .exec<{ revision: number; open: number; unfinished: Protocol['unfinished'] }>(
+      `SELECT o.revision, COUNT(*) AS open, json_extract(r.protocol_json, '$.unfinished') AS unfinished
+         FROM sessions o JOIN study_revisions r ON r.study_id = o.study_id AND r.revision = o.revision
+        WHERE o.study_id = ? AND ${OPEN_AT} GROUP BY o.revision ORDER BY o.revision DESC`,
+      input.studyId, ...openAtBindings(input.now),
+    )
+    .toArray();
+  return { status: 'counted', open: byRevision.reduce((sum, row) => sum + row.open, 0), byRevision };
+};
+
+/** Ends every interview open when it runs; one already past its time ends as lapsed and is not counted. */
+export const endInProgress: ResearcherStep<'endInProgress'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return invalid;
+  let kept = 0;
+  let deleted = 0;
+  for (const session of openSessions(ws, 'study_id', input.studyId)) {
+    if (input.now >= lapsesAt(session)) endSession(ws, session, 'lapsed', lapsesAt(session));
+    else if (endSession(ws, session, 'ended-by-researcher', input.now).kept) kept += 1;
+    else deleted += 1;
+  }
+  return { status: 'ended', ended: kept + deleted, kept, deleted };
+};
