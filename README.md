@@ -2,7 +2,7 @@
 
 OpenInterviewer is an open-source platform for adaptive, AI-assisted qualitative interviews. Researchers configure a study, share an opaque participant link, and review transcripts and synthesis in a dashboard. An AI interviewer conducts each interview, and the transcript is saved before any analysis runs.
 
-The latest release is [5.4.7](docs/releases/v5.4.7.md). It fixes a fault that stopped interviews once a participant had written about 1,700 words. [5.4.6](docs/releases/v5.4.6.md) refreshed the study model picker; read the [upgrade guide](docs/releases/v5.4.6.md#upgrade-an-existing-study) if a saved study uses a removed choice, or browse [all release notes](docs/releases/).
+The latest release is [5.4.8](docs/releases/v5.4.8.md). It makes Gemini work again through Cloudflare AI Gateway. [5.4.7](docs/releases/v5.4.7.md) fixed interviews that stopped once a participant had written about 1,700 words, and [5.4.6](docs/releases/v5.4.6.md) refreshed the study model picker; read its [upgrade guide](docs/releases/v5.4.6.md#upgrade-an-existing-study) if a saved study uses a removed choice, or browse [all release notes](docs/releases/).
 
 The project's own instance is [open-interview.linxule.com](https://open-interview.linxule.com). It is a standalone installation on Cloudflare, with an EU-jurisdiction workspace and provider calls through its own Cloudflare AI Gateway. The former address, `openinterviewer.vercel.app`, redirects there.
 
@@ -133,7 +133,7 @@ For contributors:
 
 - [Development and verification](docs/development.md): checks, test lanes, live-provider smoke test, releases, provider API and model contract, and project structure
 - [Contributing guide](CONTRIBUTING.md) and [agent and architecture guide](AGENTS.md)
-- [Release notes](docs/releases/), latest [5.4.7](docs/releases/v5.4.7.md)
+- [Release notes](docs/releases/), latest [5.4.8](docs/releases/v5.4.8.md)
 - [Translation review, October 2026](docs/translations/REVIEW-2026-10.md)
 
 ## Acknowledgments
