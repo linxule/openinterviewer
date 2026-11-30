@@ -14,11 +14,12 @@
 // build's own highest migration. That is what lets an N−1 build keep serving
 // an N database (and N's pending jobs) during a rollback window; any other
 // newer schema refuses readiness and every mutation. A step migration this
-// build does not know that is part-way applied always refuses.
+// build does not know that is part-way applied always refuses, and so does one
+// whose steps' SQL or inputs differ from the ones that wrote its position.
 
 import { MIGRATIONS, migrationChecksum, type Migration } from './schema';
 
-export type SchemaRefusal = 'newer-incompatible' | 'checksum-mismatch' | 'ledger-gap';
+export type SchemaRefusal = 'newer-incompatible' | 'checksum-mismatch' | 'ledger-gap' | 'progress-invalid';
 
 export type SchemaOutcome =
   | { status: 'ready'; storedVersion: number; applied: number[] }
@@ -118,6 +119,10 @@ export function applyMigrations(
     if (!known) return { status: 'schema-unsupported', storedVersion, reason: 'newer-incompatible' };
     if (row.version !== storedVersion + 1 || migrationChecksum(known) !== row.checksum) {
       return { status: 'schema-unsupported', storedVersion, reason: 'checksum-mismatch' };
+    }
+    // A finished step migration leaves no progress row, so a stored position must name one of its steps.
+    if (!('steps' in known) || row.step >= known.steps.length) {
+      return { status: 'schema-unsupported', storedVersion, reason: 'progress-invalid' };
     }
   }
 

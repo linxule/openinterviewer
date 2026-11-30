@@ -25,7 +25,7 @@ function fixture(migrations = MIGRATIONS) {
   const sql = { exec(query: string, ...bindings: SQLInputValue[]) {
     const rows = db.prepare(query).all(...bindings);
     const changes = db.prepare('SELECT changes() AS n').get()!.n;
-    return { toArray: () => rows, one: () => {
+    return { [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows, one: () => {
       if (rows.length !== 1) throw new Error('Expected one row');
       return rows[0];
     }, rowsWritten: Number(changes) };

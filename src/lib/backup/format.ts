@@ -28,6 +28,8 @@ export type BackupColumn = {
   nullable: boolean;
   /** The format that added the column; a row of an older format has no such member. */
   since?: number;
+  /** The format from which a column required before it may be NULL. */
+  nullableSince?: number;
 };
 export type BackupFamily = {
   name: string;
@@ -36,12 +38,21 @@ export type BackupFamily = {
   columns: ReadonlyArray<BackupColumn>;
 };
 
+function column(name: string, type: BackupColumnType, nullable: boolean, since?: number): BackupColumn {
+  return since === undefined ? { name, type, nullable } : { name, type, nullable, since };
+}
+
 function text(name: string, nullable = false, since?: number): BackupColumn {
-  return since === undefined ? { name, type: 'text', nullable } : { name, type: 'text', nullable, since };
+  return column(name, 'text', nullable, since);
 }
 
 function integer(name: string, nullable = false, since?: number): BackupColumn {
-  return since === undefined ? { name, type: 'integer', nullable } : { name, type: 'integer', nullable, since };
+  return column(name, 'integer', nullable, since);
+}
+
+/** A column every older format required, which `version` and later formats may leave NULL. */
+function nullableFrom(base: BackupColumn, version: number): BackupColumn {
+  return { ...base, nullable: true, nullableSince: version };
 }
 
 /**
@@ -63,7 +74,7 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'studies',
     key: ['id'],
     columns: [
-      text('id'), text('config_json', true), integer('revision'), integer('created_at'), integer('updated_at'),
+      text('id'), nullableFrom(text('config_json'), 5), integer('revision'), integer('created_at'), integer('updated_at'),
       integer('interview_count'), integer('is_locked'), integer('sample_fixture'),
       text('project_id', true, 5), text('collecting', false, 5), integer('next_interview_number', false, 5),
     ],
@@ -72,7 +83,7 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'interviews',
     key: ['id'],
     columns: [
-      text('id'), text('study_id'), text('record_json', true), text('fingerprint', true), integer('created_at'),
+      text('id'), text('study_id'), nullableFrom(text('record_json'), 5), nullableFrom(text('fingerprint'), 5), integer('created_at'),
       integer('completed_at'), text('participant_session_id', true), text('link_id', true), integer('sample_fixture'),
       integer('study_revision', true),
       integer('number', true, 5), text('session_digest', true, 5), text('ending', true, 5),
@@ -108,7 +119,7 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'participant_links',
     key: ['id'],
     columns: [
-      text('id'), text('study_id'), integer('study_revision', true), integer('created_at'),
+      text('id'), text('study_id'), nullableFrom(integer('study_revision'), 5), integer('created_at'),
       integer('expires_at', true), integer('revoked_at', true), text('label', false, 5),
     ],
   },
@@ -188,7 +199,7 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     key: ['id'],
     columns: [
       text('id'), text('kind'), text('study_id'), text('interview_id', true), integer('generation', true),
-      integer('spec_revision'), text('recovery_epoch'), text('state'), integer('allocated_at'), integer('updated_at'),
+      integer('spec_revision'), integer('collection_revision', true), text('model_json'), text('recovery_epoch'), text('state'), integer('allocated_at'), integer('updated_at'),
       text('dispatch_state'), integer('dispatch_attempts'), integer('next_due_at', true), text('claim_nonce', true),
       integer('claimed_at', true), integer('claim_expires_at', true), integer('started_at', true),
       integer('terminal_at', true), text('failure_kind', true), text('terminal_receipt_json', true),
@@ -197,7 +208,10 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
   {
     name: 'run_sources',
     key: ['run_id', 'ord'],
-    columns: [text('run_id'), integer('ord'), text('interview_id'), text('passage_id', true), text('code_id', true), text('code_proposed', true)],
+    columns: [
+      text('run_id'), integer('ord'), text('interview_id'), text('passage_id', true), text('text', true),
+      text('code_id', true), text('code_proposed', true),
+    ],
   },
   { name: 'readings', key: ['id'], columns: [text('id'), text('interview_id'), text('run_id'), text('summary', true)] },
   {
@@ -248,9 +262,11 @@ export function backupFamiliesForVersion(version: unknown): readonly string[] | 
   return null;
 }
 
-/** A family's columns as a backup of `version` carries them. */
+/** The columns a row of format `version` has, each as nullable as that format allowed. */
 export function backupColumnsFor(family: BackupFamily, version: number): ReadonlyArray<BackupColumn> {
-  return family.columns.filter((column) => (column.since ?? 1) <= version);
+  return family.columns
+    .filter((column) => (column.since ?? 1) <= version)
+    .map((column) => (column.nullableSince !== undefined && version < column.nullableSince ? { ...column, nullable: false } : column));
 }
 
 export const BACKUP_FAMILY_NAMES: ReadonlyArray<string> = Object.freeze(BACKUP_FAMILIES.map((family) => family.name));

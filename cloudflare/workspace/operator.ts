@@ -32,6 +32,7 @@ import {
   BACKUP_FAMILIES,
   BACKUP_FAMILY_NAMES,
   BACKUP_MAX_CHUNK_ROWS,
+  backupColumnsFor,
   backupFamiliesForVersion,
   backupFamily,
   backupManifestDigest,
@@ -59,7 +60,10 @@ import { CorruptRecordError, parseRecord } from './projection';
 import { isExplorationAnswer } from '../../src/lib/exploration/validation';
 import { decodeAnswerRow } from './exploration';
 import { utf8Bytes } from '../../src/lib/byteSize';
+import { projectProtocol } from '../../src/lib/protocol/project';
+import { targetKey, type DecisionTarget, type MemoTarget } from '../../src/lib/reading/types';
 import { readJob, settleJob, type JobRow } from './analysis';
+import { CONVERSION_VERSION } from './conversion';
 
 /** Bounded, write-free readiness: schema, identity, epoch and maintenance state. */
 export async function readiness(ws: WorkspaceContext): Promise<Port.StoreReadiness> {
@@ -297,6 +301,10 @@ function classifyInFlight(sql: SqlStorage, now: number, dueAt: number): InFlight
   return counts;
 }
 
+// A 5.x workspace has no people; once converted, nobody could sign in to it without an installation owner.
+const CONVERTED_WITHOUT_OWNER = `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)
+  AND NOT EXISTS (SELECT 1 FROM people WHERE installation_owner = 1) AS n`;
+
 export async function transitionMaintenance(ws: WorkspaceContext, input: Rpc.MaintenanceTransitionInput): Promise<Rpc.MaintenanceTransitionOutcome> {
   try {
     if (
@@ -329,6 +337,9 @@ export async function transitionMaintenance(ws: WorkspaceContext, input: Rpc.Mai
     }
     if (expectedState === 'recovery' && importProgress(ws.sql).status === 'in-progress') {
       return { status: 'invalid-transition' };
+    }
+    if (nextState === 'open' && ws.sql.exec<{ n: number }>(CONVERTED_WITHOUT_OWNER, CONVERSION_VERSION).one().n === 1) {
+      return { status: 'no-installation-owner' };
     }
     if (nextState === 'frozen' && !input.classifyInFlight) {
       const inFlight = inFlightCounts(ws.sql);
@@ -546,11 +557,13 @@ function workspaceIsEmpty(sql: SqlStorage): boolean {
 /**
  * Per-row byte ceilings shared with the writers: every assembled row within
  * the measured SQLite row ceiling, and the attached synthesis and stored
- * aggregate within their write limits. Integers count as 8 bytes.
+ * aggregate within their write limits. Integers count as 8 bytes. A row is
+ * charged for its own format's columns only, so a row its format's build
+ * accepted is accepted here.
  */
-function rowWithinLimits(family: BackupFamily, row: Record<string, string | number | null>): boolean {
+function rowWithinLimits(family: BackupFamily, row: Record<string, string | number | null>, formatVersion: number): boolean {
   let total = 0;
-  for (const column of family.columns) {
+  for (const column of backupColumnsFor(family, formatVersion)) {
     const value = row[column.name];
     total += typeof value === 'string' ? utf8Bytes(value) : 8;
   }
@@ -628,9 +641,66 @@ const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
   { name: 'passages.interview_id', query: `SELECT COUNT(*) AS n FROM passages c WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id)` },
   { name: 'passages.reading_id', query: `SELECT COUNT(*) AS n FROM passages c WHERE c.reading_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM readings p WHERE p.id = c.reading_id)` },
   { name: 'memos.study_id', query: `SELECT COUNT(*) AS n FROM memos c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  // What makes a 6.0 record readable: each name it holds points at the record it means.
+  { name: 'studies.project_id', query: `SELECT COUNT(*) AS n FROM studies c WHERE (c.config_json IS NULL OR c.project_id IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id)` },
+  { name: 'studies.revision', query: `SELECT COUNT(*) AS n FROM studies c WHERE c.config_json IS NULL
+      AND NOT EXISTS (SELECT 1 FROM study_revisions r WHERE r.study_id = c.id AND r.revision = c.revision)` },
+  { name: 'studies.next_interview_number', query: `SELECT COUNT(*) AS n FROM studies c
+      WHERE c.next_interview_number <= (SELECT MAX(i.number) FROM interviews i WHERE i.study_id = c.id)` },
+  { name: 'study_revisions.created_by', query: `SELECT COUNT(*) AS n FROM study_revisions c WHERE c.created_by IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.created_by)` },
+  { name: 'sessions.link_id', query: `SELECT COUNT(*) AS n FROM sessions c
+      WHERE NOT EXISTS (SELECT 1 FROM participant_links l WHERE l.id = c.link_id AND l.study_id = c.study_id)` },
+  { name: 'sessions.revision', query: `SELECT COUNT(*) AS n FROM sessions c
+      WHERE NOT EXISTS (SELECT 1 FROM study_revisions r WHERE r.study_id = c.study_id AND r.revision = c.revision)` },
+  { name: 'interviews.session_digest', query: `SELECT COUNT(*) AS n FROM interviews c WHERE c.session_digest IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id_digest = c.session_digest AND s.study_id = c.study_id AND s.ended_at IS NOT NULL)` },
+  { name: 'analysis_runs.interview_id', query: `SELECT COUNT(*) AS n FROM analysis_runs c WHERE c.interview_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM interviews i WHERE i.id = c.interview_id AND i.study_id = c.study_id)` },
+  { name: 'run_sources.interview_id', query: `SELECT COUNT(*) AS n FROM run_sources c WHERE NOT EXISTS
+      (SELECT 1 FROM analysis_runs r JOIN interviews i ON i.study_id = r.study_id WHERE r.id = c.run_id AND i.id = c.interview_id)` },
+  { name: 'run_sources.passage_id', query: `SELECT COUNT(*) AS n FROM run_sources c WHERE c.passage_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM passages p WHERE p.id = c.passage_id AND p.interview_id = c.interview_id)` },
+  { name: 'readings.run_id', query: `SELECT COUNT(*) AS n FROM readings c WHERE NOT EXISTS
+      (SELECT 1 FROM analysis_runs r WHERE r.id = c.run_id AND r.kind = 'reading' AND r.interview_id = c.interview_id)` },
+  { name: 'cross_case_readings.run_id', query: `SELECT COUNT(*) AS n FROM cross_case_readings c WHERE NOT EXISTS
+      (SELECT 1 FROM analysis_runs r WHERE r.id = c.run_id AND r.kind = 'crossCase' AND r.study_id = c.study_id)` },
+  { name: 'passages.reading_interview', query: `SELECT COUNT(*) AS n FROM passages c WHERE c.reading_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM readings r WHERE r.id = c.reading_id AND r.interview_id = c.interview_id)` },
+  { name: 'passages.added_by', query: `SELECT COUNT(*) AS n FROM passages c WHERE c.added_by IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.added_by)` },
+  { name: 'researcher_decisions.author_id', query: `SELECT COUNT(*) AS n FROM researcher_decisions c
+      WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.author_id)` },
+  { name: 'memos.author_id', query: `SELECT COUNT(*) AS n FROM memos c WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.author_id)` },
   { name: 'exploration_answers.parent', query: `SELECT COUNT(*) AS n FROM exploration_answers a WHERE json_extract(a.record_json, '$.parentAnswerId') IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM exploration_answers p WHERE p.id = json_extract(a.record_json, '$.parentAnswerId') AND p.study_id = a.study_id)` },
 ];
+
+/** Records whose stored JSON a reader cannot use: a version whose protocol does not project, a key that is not its target's. */
+function unreadableRecords(sql: SqlStorage): Record<string, number> {
+  const failing = (rows: Iterable<Record<string, unknown>>, readable: (row: Record<string, unknown>) => boolean) => {
+    let count = 0;
+    for (const row of rows) {
+      try {
+        if (!readable(row)) count += 1;
+      } catch {
+        count += 1;
+      }
+    }
+    return count;
+  };
+  const keyed = (row: Record<string, unknown>) =>
+    targetKey(JSON.parse(row.target_json as string) as MemoTarget | DecisionTarget) === row.target_key;
+  return {
+    'study_revisions.protocol_json': failing(sql.exec('SELECT protocol_json FROM study_revisions'), (row) => {
+      const stored: unknown = JSON.parse(row.protocol_json as string);
+      return !!stored && typeof stored === 'object' && !!projectProtocol(stored);
+    }),
+    'researcher_decisions.target_key': failing(sql.exec('SELECT target_key, target_json FROM researcher_decisions'), keyed),
+    'memos.target_key': failing(sql.exec('SELECT target_key, target_json FROM memos'), keyed),
+  };
+}
 
 function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifestDigest: string, now: number): Rpc.BackupImportOutcome {
   const accepted = acceptedChunks(ws.sql);
@@ -652,6 +722,7 @@ function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifest
     const count = ws.sql.exec<{ n: number }>(check.query).one().n;
     if (count > 0) dangling[check.name] = count;
   }
+  for (const [name, count] of Object.entries(unreadableRecords(ws.sql))) if (count > 0) dangling[name] = count;
   if (Object.keys(dangling).length > 0) return reject('reference-invalid', dangling);
   const revokedLinks = manifest.schemaVersion < LINK_REVOCATION_SCHEMA ? ws.sql.exec(REVOKE_REPLACED_LINKS).rowsWritten : 0;
   const counts = Object.fromEntries(manifest.families.map((family) => [family.name, family.count]));
@@ -728,7 +799,7 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
         .filter((row) => !isValidBackupRow(family, row, manifest.formatVersion) || !rowIdentityValid(family, row)).length;
       if (invalidRows > 0) return reject('row-invalid', { rows: chunk.rows.length, invalid: invalidRows });
       const rows = chunk.rows as Array<Record<string, string | number | null>>;
-      const oversized = rows.filter((row) => !rowWithinLimits(family, row)).length;
+      const oversized = rows.filter((row) => !rowWithinLimits(family, row, manifest.formatVersion)).length;
       if (oversized > 0) {
         logOperator('backup.import', 'too-large');
         return { status: 'rejected', errorClass: 'row-too-large', counts: { rows: rows.length, oversized } };

@@ -226,6 +226,7 @@ describe('POST /api/operator/maintenance', () => {
     [{ status: 'conflict', state: 'frozen', version: 9 }, { code: 'MAINTENANCE_CONFLICT', state: 'frozen', version: 9 }],
     [{ status: 'in-flight', claimed: 1, started: 2 }, { code: 'ANALYSIS_IN_FLIGHT', claimed: 1, started: 2 }],
     [{ status: 'invalid-transition' }, { code: 'INVALID_TRANSITION' }],
+    [{ status: 'no-installation-owner' }, { code: 'NO_INSTALLATION_OWNER' }],
   ])('maps %j to 409', async (reply, expected) => {
     handlers.transitionMaintenance = () => reply;
     const { status, body } = await read(await maintenancePOST(post('/api/operator/maintenance', transition)));

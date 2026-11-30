@@ -1,5 +1,5 @@
 // SQLite behaviour of the Durable Object that the workspace schema relies on:
-// an insert-only table enforced by a trigger, and ALTER TABLE ... DROP COLUMN
+// an insert-only table enforced by a trigger (and what it does not stop), and ALTER TABLE ... DROP COLUMN
 // on the populated studies table.
 import { describe, expect, it } from 'vitest';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
@@ -34,6 +34,12 @@ describe('Durable Object SQLite', () => {
       })).toThrow(/revisions are insert-only/);
       expect(sql.exec('SELECT revision, protocol_json FROM revisions').toArray())
         .toEqual([{ revision: 1, protocol_json: '{"v":1}' }]);
+
+      // The trigger stops UPDATE only. A plain INSERT of a stored revision fails on the
+      // key; INSERT OR REPLACE deletes and re-inserts it unseen, so the writers never use it.
+      expect(() => sql.exec(`INSERT INTO revisions VALUES ('s', 1, '{"v":"again"}')`)).toThrow(/UNIQUE constraint failed/);
+      sql.exec(`INSERT OR REPLACE INTO revisions VALUES ('s', 1, '{"v":"replaced"}')`);
+      expect(sql.exec('SELECT protocol_json FROM revisions').one()).toEqual({ protocol_json: '{"v":"replaced"}' });
 
       sql.exec(`INSERT INTO revisions VALUES ('s', 2, '{"v":2}')`);
       sql.exec(`DELETE FROM revisions WHERE study_id = 's'`);

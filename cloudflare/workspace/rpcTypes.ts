@@ -161,6 +161,8 @@ export type MaintenanceTransitionOutcome =
   | { status: 'conflict'; state: MaintenanceState; version: number }
   | { status: 'in-flight'; claimed: number; started: number; explorations?: number }
   | { status: 'invalid-transition' }
+  /** A converted workspace opens only once someone is an installation owner. */
+  | { status: 'no-installation-owner' }
   | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' };
 

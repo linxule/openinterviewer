@@ -122,6 +122,16 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
     }
   });
 
+  it('a column that may be NULL from format 5 stays required in a format 4 row', () => {
+    const studies = BACKUP_FAMILIES.find((family) => family.name === 'studies')!;
+    const links = BACKUP_FAMILIES.find((family) => family.name === 'participant_links')!;
+    const link = { id: 'l'.repeat(64), study_id: 'study-1', study_revision: null, created_at: 1, expires_at: null, revoked_at: null };
+    expect(isValidBackupRow(studies, { ...legacyStudyRow('s'), config_json: null }, 4)).toBe(false);
+    expect(isValidBackupRow(studies, { ...studyRow('s'), config_json: null }, 5)).toBe(true);
+    expect(isValidBackupRow(links, link, 4)).toBe(false);
+    expect(isValidBackupRow(links, { ...link, label: 'Printemps' }, 5)).toBe(true);
+  });
+
   it('accepts only truthful released format/schema pairs, and only the current pair for writers', async () => {
     const { records } = await buildBackup();
     const current = records.find(r => r.kind === 'manifest');

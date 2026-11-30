@@ -17,7 +17,11 @@ import {
   type BackupRecord,
 } from '../../src/lib/backup/format';
 import { EXPORT_SNAPSHOT_PREFIX } from '../../cloudflare/workspace/exports';
+import { CURRENT_SCHEMA_VERSION } from '../../cloudflare/workspace/schema';
+import { MAX_ROW_BYTES } from '../../cloudflare/workspace/studies';
+import { utf8Bytes } from '../../src/lib/byteSize';
 import { testEnv, workspaceStub } from './helpers';
+import { makeProtocol } from '../fixtures/protocol';
 
 const NOW = Date.now();
 const DAY = 24 * 60 * 60 * 1000;
@@ -108,9 +112,11 @@ function seedSource(sql: Sql): void {
   insert(sql, 'project_members', { project_id: project, person_id: 'person-2', role: 'write' });
   insert(sql, 'studies', { id: 's-3', config_json: null, revision: 1, created_at: NOW, updated_at: NOW, sample_fixture: 0,
     project_id: project, collecting: 'paused', next_interview_number: 2 });
-  insert(sql, 'study_revisions', { study_id: 's-3', revision: 1, created_at: NOW, created_by: 'person-1', protocol_json: '{"name":"Étude 6 — 研究"}' });
+  insert(sql, 'study_revisions', { study_id: 's-3', revision: 1, created_at: NOW, created_by: 'person-1',
+    protocol_json: JSON.stringify(makeProtocol({ name: 'Étude 6 — 研究' })) });
+  insert(sql, 'participant_links', { id: '4'.repeat(64), study_id: 's-3', study_revision: null, created_at: NOW, expires_at: null, revoked_at: null, label: 'Printemps' });
   const session = '6'.repeat(64);
-  insert(sql, 'sessions', { id_digest: session, study_id: 's-3', link_id: '3'.repeat(64), revision: 1, language: 'fr', accepted_at: NOW,
+  insert(sql, 'sessions', { id_digest: session, study_id: 's-3', link_id: '4'.repeat(64), revision: 1, language: 'fr', accepted_at: NOW,
     last_turn_at: NOW + 2, ends_by: FUTURE, ended_at: NOW + 3, ended_how: 'concluded' });
   insert(sql, 'turns', { session_digest: session, seq: 1, at: NOW + 1, role: 'interviewer', text: 'Bonjour 🙂', message_id: null,
     reply_json: '{"covered":[],"concludes":false}' });
@@ -119,18 +125,19 @@ function seedSource(sql: Sql): void {
   insert(sql, 'turn_attempts', { session_digest: session, for_seq: 2, attempt: 2, claimed_at: NOW + 2, outcome: 'failed', request_id: 'ask-again-1' });
   insert(sql, 'interviews', { id: 'iv-4', study_id: 's-3', record_json: null, fingerprint: null, created_at: NOW, completed_at: NOW + 3,
     participant_session_id: null, link_id: null, sample_fixture: 0, study_revision: null, number: 1, session_digest: session, ending: 'concluded' });
-  const run = { study_id: 's-3', spec_revision: 1, recovery_epoch: OLD_EPOCH, allocated_at: NOW, updated_at: NOW, dispatch_attempts: 1,
+  const run = { study_id: 's-3', spec_revision: 1, model_json: '{"provider":"openai","model":"gpt-fixture"}', recovery_epoch: OLD_EPOCH, allocated_at: NOW, updated_at: NOW, dispatch_attempts: 1,
     next_due_at: null, claim_nonce: 'n-r', claimed_at: NOW, claim_expires_at: NOW + 180_000, started_at: NOW, terminal_at: NOW,
     failure_kind: null, terminal_receipt_json: null };
-  insert(sql, 'analysis_runs', { ...run, id: 'run-1', kind: 'reading', interview_id: 'iv-4', generation: 1, state: 'complete', dispatch_state: 'none' });
-  insert(sql, 'analysis_runs', { ...run, id: 'run-2', kind: 'crossCase', interview_id: null, generation: null, state: 'complete', dispatch_state: 'none' });
+  insert(sql, 'analysis_runs', { ...run, id: 'run-1', kind: 'reading', interview_id: 'iv-4', generation: 1, collection_revision: 1, state: 'complete', dispatch_state: 'none' });
+  insert(sql, 'analysis_runs', { ...run, id: 'run-2', kind: 'crossCase', interview_id: null, generation: null, collection_revision: null, state: 'complete', dispatch_state: 'none' });
+  insert(sql, 'run_sources', { run_id: 'run-1', ord: 0, interview_id: 'iv-4', passage_id: null, text: null, code_id: null, code_proposed: null });
   insert(sql, 'readings', { id: 'reading-1', interview_id: 'iv-4', run_id: 'run-1', summary: 'Résumé.' });
   insert(sql, 'passages', { id: 'passage-1', interview_id: 'iv-4', reading_id: 'reading-1', added_by: null, span_turn: null, span_start: null,
     span_end: null, text: 'quote not found', code_id: null, code_proposed: 'Météo', model_reason: 'Why.' });
   insert(sql, 'passages', { id: 'passage-2', interview_id: 'iv-4', reading_id: null, added_by: 'person-2', span_turn: 2, span_start: 0,
     span_end: 9, text: CONTENT_MARKER.slice(0, 9), code_id: 'code-1', code_proposed: null, model_reason: null });
-  insert(sql, 'run_sources', { run_id: 'run-2', ord: 0, interview_id: 'iv-4', passage_id: 'passage-2', code_id: 'code-1', code_proposed: null });
-  insert(sql, 'run_sources', { run_id: 'run-2', ord: 1, interview_id: 'iv-4', passage_id: null, code_id: null, code_proposed: null });
+  insert(sql, 'run_sources', { run_id: 'run-2', ord: 0, interview_id: 'iv-4', passage_id: 'passage-2', text: CONTENT_MARKER.slice(0, 9), code_id: 'code-1', code_proposed: null });
+  insert(sql, 'run_sources', { run_id: 'run-2', ord: 1, interview_id: 'iv-4', passage_id: null, text: null, code_id: null, code_proposed: null });
   insert(sql, 'cross_case_readings', { id: 'cross-1', study_id: 's-3', run_id: 'run-2', reading_json: '{"patterns":[],"divergences":[],"limitations":[]}' });
   insert(sql, 'researcher_decisions', { target_key: '["passage","passage-1"]', target_json: '{"kind":"passage","passageId":"passage-1"}',
     change_json: '{"kind":"exclude"}', version: 2, author_id: 'person-2', at: NOW });
@@ -275,7 +282,7 @@ describe('operational backup export', () => {
     expect(validation.manifest).toMatchObject({ formatVersion: 5, schemaVersion: 5, sourceWorkspaceId: testEnv.WORKSPACE_ID, watermark: { maintenanceVersion: 5, mutationSeq: 12 } });
     expect(manifestOf(backup.records).families.find((family) => family.name === 'budget_members')!.chunks).toHaveLength(2);
     const links = chunksOf(backup.records).filter((chunk) => chunk.family === 'participant_links').flatMap((chunk) => chunk.rows);
-    expect(links.map((row) => row.expires_at)).toEqual([PAST, FUTURE, null]);
+    expect(links.map((row) => row.expires_at)).toEqual([PAST, FUTURE, null, null]);
     const text = backup.lines.join('\n');
     expect(text).not.toMatch(/SESSION_SECRET|ADMIN_PASSWORD|sk-synthetic|synthetic-session-secret|synthetic-rate-limit-salt/);
   });
@@ -376,7 +383,7 @@ describe('operational backup import', () => {
     }
     // Lifetimes are copied, never renewed: the expired consent and link stay expired.
     expect(restored.consents.map((row) => row.expires_at)).toEqual([PAST, FUTURE]);
-    expect(restored.participant_links.map((row) => row.expires_at)).toEqual([PAST, FUTURE, null]);
+    expect(restored.participant_links.map((row) => row.expires_at)).toEqual([PAST, FUTURE, null, null]);
     const meta = restored.workspace_meta[0];
     expect(meta).toMatchObject({ workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH, maintenance_state: 'recovery' });
     expect(meta.mutation_seq as number).toBeGreaterThan(12);
@@ -521,6 +528,34 @@ describe('operational backup import', () => {
     expect(await withSql((sql) => sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews`).one().n)).toBe(0);
   });
 
+  it('a format 4 row is held to format 4: its size counts its own columns, and what it required may not be NULL', async () => {
+    await reset();
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    const watermark = { maintenanceVersion: 1, mutationSeq: 1 };
+    const writer = new BackupWriter({ schemaVersion: 4, formatVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const meta = await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
+      maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 1, created_at: NOW, updated_at: NOW }], watermark);
+    // Exactly at the ceiling: two bytes of id, six integers at eight bytes, and the configuration.
+    const shell = JSON.stringify({ id: 'sb', name: '' });
+    const room = MAX_ROW_BYTES - 2 - 48 - utf8Bytes(shell);
+    const config = JSON.stringify({ id: 'sb', name: 'é'.repeat(Math.floor(room / 2)) + 'a'.repeat(room % 2) });
+    expect(2 + 48 + utf8Bytes(config)).toBe(MAX_ROW_BYTES);
+    const atCeiling = await writer.chunk('studies', [{ id: 'sb', config_json: config, revision: 1, created_at: NOW, updated_at: NOW,
+      interview_count: 0, is_locked: 0, sample_fixture: 0 }], watermark);
+    // The writer refuses a NULL record in format 4, so the file is written by hand.
+    const unrecorded = [{ id: 'iv-null', study_id: 'sb', record_json: null, fingerprint: null, created_at: NOW, completed_at: NOW,
+      participant_session_id: null, link_id: null, sample_fixture: 0, study_revision: null }];
+    const manifest = (await writer.finish()).manifest.manifest;
+    const interviews = manifest.families.find((family) => family.name === 'interviews')!;
+    interviews.count = 1;
+    interviews.chunks = [{ index: 0, rows: 1, sha256: await chunkChecksum(unrecorded) }];
+    expect(await importChunk(manifest, meta)).toMatchObject({ status: 'accepted' });
+    expect(await importChunk(manifest, atCeiling)).toMatchObject({ status: 'accepted' });
+    expect(await importChunk(manifest, { family: 'interviews', index: 0, rows: unrecorded, sha256: interviews.chunks[0].sha256 } as unknown as BackupChunkRecord))
+      .toMatchObject({ status: 'rejected', errorClass: 'row-invalid' });
+    expect(await withSql((sql) => sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews`).one().n)).toBe(0);
+  });
+
   it.each([3, 4] as const)('format%s import: links an edit had replaced before 6.0 are revoked only in a pre-6.0 backup', async version => {
     await reset();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
@@ -591,6 +626,31 @@ describe('operational backup import', () => {
     expect(await withSql(sql => sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM study_projects').one().n)).toBe(0);
 
   });
+  it.each([
+    ['a session whose link belongs to another study', 'sessions.link_id',
+      (rows: Record<string, Row[]>) => { rows.sessions[0].link_id = '3'.repeat(64); }],
+    ['an interview numbered at its study\'s next number', 'studies.next_interview_number',
+      (rows: Record<string, Row[]>) => { rows.studies.find((row) => row.id === 's-3')!.next_interview_number = 1; }],
+    ['a version whose protocol a reader cannot project', 'study_revisions.protocol_json',
+      (rows: Record<string, Row[]>) => { rows.study_revisions[0].protocol_json = '{"name":"no guide"}'; }],
+    ['a decision filed under another target\'s key', 'researcher_decisions.target_key',
+      (rows: Record<string, Row[]>) => { rows.researcher_decisions[0].target_key = '["passage","passage-2"]'; }],
+  ] as const)('finalize refuses a restore holding %s, and the workspace stays in recovery', async (_case, check, damage) => {
+    await reset();
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    const rows = structuredClone(sourceRows);
+    damage(rows);
+    const meta = rows.workspace_meta[0];
+    const watermark = { maintenanceVersion: meta.maintenance_version as number, mutationSeq: meta.mutation_seq as number };
+    const writer = new BackupWriter({ schemaVersion: CURRENT_SCHEMA_VERSION, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const chunks: BackupChunkRecord[] = [];
+    for (const family of BACKUP_FAMILY_NAMES) if (rows[family].length > 0) chunks.push(await writer.chunk(family, rows[family], watermark));
+    const manifest = (await writer.finish()).manifest.manifest;
+    for (const chunk of chunks) expect(await importChunk(manifest, chunk)).toMatchObject({ status: 'accepted' });
+    expect(await importChunk(manifest, null, true)).toEqual({ status: 'rejected', errorClass: 'reference-invalid', counts: { [check]: 1 } });
+    expect((await metaRow()).maintenance_state).toBe('recovery');
+  });
+
   it.each(['missing-study', 'missing-project', 'fenced-study', 'duplicate', 'invalid-project'] as const)(
     'rejects %s project import and remains in recovery', async fault => {
       await reset();

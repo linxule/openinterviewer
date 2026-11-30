@@ -6,6 +6,7 @@
 //   409 MAINTENANCE_CONFLICT with the current { state, version }
 //   409 ANALYSIS_IN_FLIGHT with { claimed, started } (pass classifyInFlight)
 //   409 INVALID_TRANSITION
+//   409 NO_INSTALLATION_OWNER (a converted workspace, opening with nobody to sign in)
 //   503 WORKSPACE_HELD | OUTCOME_UNKNOWN (read status before retrying)
 //
 // A transition that enables more work passes the deployment-readiness gate
@@ -99,6 +100,11 @@ export async function POST(request: Request) {
         return conflict(LABEL, {
           error: 'This transition is not allowed from the current state.',
           code: 'INVALID_TRANSITION',
+        });
+      case 'no-installation-owner':
+        return conflict(LABEL, {
+          error: 'Nobody is an installation owner yet. Make the administrator one, then open the workspace.',
+          code: 'NO_INSTALLATION_OWNER',
         });
       case 'held':
         return heldResponse(LABEL, reply.reason);

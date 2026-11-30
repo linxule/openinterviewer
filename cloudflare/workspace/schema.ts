@@ -17,8 +17,13 @@ export interface MigrationSql {
 
 /** One bounded unit of a step migration (migrate.ts runs it in a transaction with the position it reaches). */
 export type MigrationStep = {
-  /** Part of the migration's checksum. */
   name: string;
+  /**
+   * What the step does, as text: its SQL and any inputs it was built with. Part
+   * of the migration's checksum with its name, so a build or inputs that would
+   * do something else refuse to resume a half-done step.
+   */
+  fingerprint: string;
   /** Does one bounded unit of work; returns the cursor to continue from, or null once the step is done. */
   run(sql: MigrationSql, cursor: string | null, now: number): string | null;
 };
@@ -32,7 +37,7 @@ export type Migration = {
    * own version, so older builds refuse it. Declare a lower value only for a
    * change older builds can ignore: new nullable or defaulted columns, or new
    * tables they never read. An N−1 build must keep serving N's pending jobs.
-   * Not part of the checksum, which covers the statements or step names only.
+   * Not part of the checksum, which covers the statements or the steps.
    */
   minReaderVersion?: number;
 } & (
@@ -45,6 +50,7 @@ export type Migration = {
 export function statementsStep(name: string, statements: ReadonlyArray<string>): MigrationStep {
   return {
     name,
+    fingerprint: statements.join('\u0000'),
     run(sql) {
       for (const statement of statements) sql.exec(statement);
       return null;
@@ -52,16 +58,19 @@ export function statementsStep(name: string, statements: ReadonlyArray<string>):
   };
 }
 
+/** The label of a link made before labels whose time SQLite cannot write as a date (past year 9999). */
+export const UNDATED_LINK_LABEL = 'Link made before 6.0';
+
 /**
  * The label of a link made before labels, from its `created_at`: the text
  * defaultLinkLabel (src/lib/storage/types.ts) gives, "Link made 2 Dec 2026"
- * in UTC. A test holds the two to the same text.
+ * in UTC, or UNDATED_LINK_LABEL; never NULL. A test holds the two to the same text.
  */
-export const LINK_LABEL_SQL = `'Link made ' || CAST(strftime('%d', created_at / 1000, 'unixepoch') AS INTEGER) || ' '
+export const LINK_LABEL_SQL = `COALESCE('Link made ' || CAST(strftime('%d', created_at / 1000, 'unixepoch') AS INTEGER) || ' '
   || substr('JanFebMarAprMayJunJulAugSepOctNovDec', 3 * CAST(strftime('%m', created_at / 1000, 'unixepoch') AS INTEGER) - 2, 3)
-  || ' ' || strftime('%Y', created_at / 1000, 'unixepoch')`;
+  || ' ' || strftime('%Y', created_at / 1000, 'unixepoch'), '${UNDATED_LINK_LABEL}')`;
 
-/** Rows copied per unit, at most; a unit also stops before it passes COPY_UNIT_BYTES of text. */
+/** Rows copied per unit, at most; a unit also stops before it passes COPY_UNIT_BYTES of stored text, in bytes. */
 export const COPY_UNIT_ROWS = 200;
 export const COPY_UNIT_BYTES = 8 * 1024 * 1024;
 
@@ -69,19 +78,18 @@ export const COPY_UNIT_BYTES = 8 * 1024 * 1024;
  * Copies `from` into `to` in id order, a bounded unit at a time. Each unit
  * copies the rows after the cursor up to the last one that fits, so a unit
  * committed before a cut is never copied twice. `bytes` is an SQL expression
- * for a row's stored text size; `values` the SQL that gives `columns`, when it
- * is not the same columns of `from`.
+ * for a row's stored text size in bytes; `values` the SQL that gives
+ * `columns`, when it is not the same columns of `from`. A row with no id is
+ * never copied: the count check before the swap stops the migration on it.
  */
 export function copyStep(name: string, from: string, to: string, columns: string, bytes: string, values = columns): MigrationStep {
+  const select = `SELECT id, ${bytes} AS bytes FROM ${from} WHERE ? IS NULL OR id > ? ORDER BY id LIMIT ?`;
+  const insert = `INSERT INTO ${to} (${columns}) SELECT ${values} FROM ${from} WHERE (? IS NULL OR id > ?) AND id <= ? ORDER BY id`;
   return {
     name,
+    fingerprint: `${select}\u0000${insert}\u0000${COPY_UNIT_ROWS}\u0000${COPY_UNIT_BYTES}`,
     run(sql, cursor) {
-      const rows = sql
-        .exec<{ id: string; bytes: number }>(
-          `SELECT id, ${bytes} AS bytes FROM ${from} WHERE ? IS NULL OR id > ? ORDER BY id LIMIT ?`,
-          cursor, cursor, COPY_UNIT_ROWS,
-        )
-        .toArray();
+      const rows = sql.exec<{ id: string; bytes: number }>(select, cursor, cursor, COPY_UNIT_ROWS).toArray();
       if (rows.length === 0) return null;
       let last = rows[0].id;
       let total = 0;
@@ -90,11 +98,45 @@ export function copyStep(name: string, from: string, to: string, columns: string
         total += row.bytes;
         last = row.id;
       }
-      sql.exec(
-        `INSERT INTO ${to} (${columns}) SELECT ${values} FROM ${from} WHERE (? IS NULL OR id > ?) AND id <= ? ORDER BY id`,
-        cursor, cursor, last,
-      );
+      sql.exec(insert, cursor, cursor, last);
       return last;
+    },
+  };
+}
+
+/** Raised when a copy holds fewer or more rows than its source; the originals are untouched. */
+export class CopyCountMismatch extends Error {
+  // Plain fields: scripts/cloudflare/build.mjs loads this file in Node with type stripping only.
+  readonly table: string;
+  readonly source: number;
+  readonly copied: number;
+  constructor(table: string, source: number, copied: number) {
+    super(`migration stopped before replacing ${table}: it holds ${source} rows and its copy ${copied}`);
+    this.name = 'CopyCountMismatch';
+    this.table = table;
+    this.source = source;
+    this.copied = copied;
+  }
+}
+
+/**
+ * Replaces each table by its copy, in one unit: first every copy's row count
+ * is compared with its source's, and on any difference the migration stops
+ * with CopyCountMismatch before anything is dropped.
+ */
+export function replaceStep(name: string, pairs: ReadonlyArray<readonly [string, string]>, statements: ReadonlyArray<string>): MigrationStep {
+  const count = (table: string) => `SELECT COUNT(*) AS n FROM ${table}`;
+  return {
+    name,
+    fingerprint: [...pairs.flatMap(([from, to]) => [count(from), count(to)]), ...statements].join('\u0000'),
+    run(sql) {
+      for (const [from, to] of pairs) {
+        const source = sql.exec<{ n: number }>(count(from)).one().n;
+        const copied = sql.exec<{ n: number }>(count(to)).one().n;
+        if (source !== copied) throw new CopyCountMismatch(from, source, copied);
+      }
+      for (const statement of statements) sql.exec(statement);
+      return null;
     },
   };
 }
@@ -455,8 +497,12 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
         `CREATE UNIQUE INDEX turn_attempts_by_request ON turn_attempts (session_digest, request_id) WHERE request_id IS NOT NULL`,
 
         // ---- Readings. A run is a reading of one interview (with its
-        // generation) or a reading across interviews; its codebook, focus and
-        // model are those of spec_revision. The job columns are analysis_jobs'.
+        // generation) or a reading across interviews. Its codebook and focus
+        // are those of spec_revision; model_json is the model choice it was
+        // sent with, kept here so a later version cannot change it.
+        // collection_revision is the version the read interview ran under
+        // (NULL for a comparison, or a 5.x interview that recorded none). The
+        // job columns are analysis_jobs'.
         `CREATE TABLE analysis_runs (
           id TEXT PRIMARY KEY,
           kind TEXT NOT NULL CHECK (kind IN ('reading', 'crossCase')),
@@ -464,6 +510,8 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
           interview_id TEXT,
           generation INTEGER CHECK (generation >= 1),
           spec_revision INTEGER NOT NULL CHECK (spec_revision >= 1),
+          collection_revision INTEGER CHECK (collection_revision >= 1),
+          model_json TEXT NOT NULL,
           recovery_epoch TEXT NOT NULL,
           state TEXT NOT NULL CHECK (state IN ('pending','claimed','started','complete','failed','recovery-required','cancelled')),
           allocated_at INTEGER NOT NULL,
@@ -487,17 +535,20 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
         `CREATE INDEX analysis_runs_by_study ON analysis_runs (study_id, kind, allocated_at)`,
         `CREATE INDEX analysis_runs_due ON analysis_runs (next_due_at) WHERE next_due_at IS NOT NULL`,
         `CREATE INDEX analysis_runs_terminal ON analysis_runs (terminal_at) WHERE terminal_at IS NOT NULL`,
-        // What a reading across interviews read: each passage with its code at
-        // submission, and one row with no passage for an interview it read
-        // that had none. A passage's words never change, so they are not copied.
+        // What a run read, as it stood when the run was sent: for a reading,
+        // its interview; for a comparison, each passage with its words and
+        // effective code, and one row with no passage for an interview it read
+        // that had none.
         `CREATE TABLE run_sources (
           run_id TEXT NOT NULL,
           ord INTEGER NOT NULL CHECK (ord >= 0),
           interview_id TEXT NOT NULL,
           passage_id TEXT,
+          text TEXT,
           code_id TEXT,
           code_proposed TEXT,
           PRIMARY KEY (run_id, ord),
+          CHECK ((passage_id IS NULL) = (text IS NULL)),
           CHECK (code_id IS NULL OR code_proposed IS NULL),
           CHECK (passage_id IS NOT NULL OR (code_id IS NULL AND code_proposed IS NULL))
         )`,
@@ -563,14 +614,16 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
       ]),
       copyStep('copy studies', 'studies', 'studies_next',
         'id, config_json, revision, created_at, updated_at, interview_count, is_locked, sample_fixture',
-        'length(config_json)'),
+        'COALESCE(octet_length(config_json), 0)'),
       copyStep('copy interviews', 'interviews', 'interviews_next',
         'id, study_id, record_json, fingerprint, created_at, completed_at, participant_session_id, link_id, sample_fixture, study_revision',
-        'length(record_json)'),
+        'COALESCE(octet_length(record_json), 0)'),
       copyStep('copy participant links with a label', 'participant_links', 'participant_links_next',
         'id, study_id, study_revision, created_at, expires_at, revoked_at, label', '0',
         `id, study_id, study_revision, created_at, expires_at, revoked_at, ${LINK_LABEL_SQL}`),
-      statementsStep('replace the copied tables', [
+      replaceStep('replace the copied tables', [
+        ['studies', 'studies_next'], ['interviews', 'interviews_next'], ['participant_links', 'participant_links_next'],
+      ], [
         // Each index goes before its table.
         'DROP INDEX studies_by_created',
         'DROP TABLE studies',
@@ -601,12 +654,12 @@ export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 /** Oldest stored schema version this build still reads (N−1 compatibility). */
 export const MIN_READABLE_SCHEMA_VERSION = 1;
 
-/** Stable checksum of a migration's statements or step names (FNV-1a). */
+/** Stable checksum of a migration's statements, or of its steps' names and fingerprints (FNV-1a). */
 export function migrationChecksum(migration: Migration): string {
   let hash = 0x811c9dc5;
   const text = 'statements' in migration
     ? migration.statements.join('\u0000')
-    : `steps\u0000${migration.steps.map((step) => step.name).join('\u0000')}`;
+    : `steps\u0000${migration.steps.map((step) => `${step.name}\u0000${step.fingerprint}`).join('\u0000')}`;
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index);
     hash = Math.imul(hash, 0x01000193) >>> 0;
