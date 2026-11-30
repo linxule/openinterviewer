@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { Label } from './Label'
 
@@ -66,17 +66,41 @@ export function Gap({ children, lang }: { children: ReactNode; lang?: string }) 
   )
 }
 
+export interface ActionBarProps {
+  /** Where the draft stands ("Changes to 1 block, not saved"), spoken politely as it changes. */
+  status: ReactNode
+  /**
+   * What the last action did ("Saved as version 2."). When it changes, focus
+   * lands on it and the live status stays quiet, so it is heard once. Clear it
+   * (null) when the person changes something again.
+   */
+  outcome?: string | null
+  children: ReactNode
+}
+
 /**
  * The bar that stays at the bottom of a long document while there is
- * something to do with it: one sentence of state, then the actions.
+ * something to do with it: one sentence of state, then the actions. After an
+ * action, focus lands on the sentence that says what happened.
  */
-export function ActionBar({ status, children }: { status: ReactNode; children: ReactNode }) {
+export function ActionBar({ status, outcome = null, children }: ActionBarProps) {
+  const outcomeRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (outcome) outcomeRef.current?.focus()
+  }, [outcome])
   return (
     <div className="sticky bottom-0 z-10 border-t border-ink-300 bg-paper-0">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
-        <p role="status" className="font-sans text-meta text-ink-500">
-          {status}
-        </p>
+        <div className="font-sans text-meta">
+          <p role="status" className={outcome ? 'sr-only' : 'text-ink-500'}>
+            {outcome ? null : status}
+          </p>
+          {outcome ? (
+            <p ref={outcomeRef} tabIndex={-1} className="text-ink-900 outline-none focus-visible:outline-2">
+              {outcome}
+            </p>
+          ) : null}
+        </div>
         <div className="flex flex-wrap gap-2">{children}</div>
       </div>
     </div>

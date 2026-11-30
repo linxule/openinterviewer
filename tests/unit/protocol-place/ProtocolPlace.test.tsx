@@ -331,9 +331,8 @@ describe('the Protocol place', () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent(
       'Saved as version 2. Anyone opening the participant link now will see this version.',
     ));
-    // Heard once: the focus reads it, so the bar's live region does not say it again.
-    expect(document.activeElement).toHaveAttribute('aria-live', 'off');
-    expect(document.activeElement?.closest('[role="status"]')).not.toBeNull();
+    // Heard once: the focus reads it, and no live region says it again.
+    expect(document.activeElement?.closest('[role="status"], [aria-live]')).toBeNull();
     ana.unmount();
 
     open({ study, start, who: BEN, role: 'write' });

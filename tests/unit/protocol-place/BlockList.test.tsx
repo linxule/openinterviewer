@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { BlockList } from '@/components/protocol/BlockList';
-import { Announcer } from '@/components/protocol/Announcer';
+import { Announcer } from '@/components/ui';
 
 function Harness({ initial, canEdit = true }: { initial: string[]; canEdit?: boolean }) {
   const [items, setItems] = useState(initial);

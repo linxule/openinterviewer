@@ -4,7 +4,10 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 
 const AnnounceContext = createContext<(message: string) => void>(() => {});
 
-/** The place's one polite live region: moves, removals and saves are spoken without moving focus. */
+/**
+ * A place's one polite live region: moves, removals and saves are spoken
+ * without moving focus. Wrap the place once; `useAnnounce()` speaks.
+ */
 export function Announcer({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState('');
   // The same words twice in a row are still spoken: a zero-width space changes the text.

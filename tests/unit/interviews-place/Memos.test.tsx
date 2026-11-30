@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Memos } from '@/components/memos/Memos';
 import type { MemosPort } from '@/components/interviews/port';
-import { Announcer } from '@/components/protocol/Announcer';
+import { Announcer } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import { MAX_MEMO_CHARS, type MemoTarget } from '@/lib/reading/types';
 import { ANA, BEN, DANA, STUDIES, STUDY_ID } from '@/app/dev/interviews/fixtures';

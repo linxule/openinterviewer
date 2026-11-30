@@ -11,7 +11,7 @@ import { ReadingSection, type ShownReading } from '@/components/passages/Reading
 import { segments, shownPassages, type PassageDecision } from '@/components/passages/shown';
 import { S as P } from '@/components/passages/strings';
 import { nearestUnits, units, type Chosen } from '@/components/passages/words';
-import { Announcer, useAnnounce } from '@/components/protocol/Announcer';
+import { Announcer, useAnnounce } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import type { TranscriptTurn } from '@/lib/reading/locate';
 import type { Person } from '@/lib/people/types';

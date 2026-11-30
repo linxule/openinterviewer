@@ -1,4 +1,5 @@
-import { forwardRef, type ButtonHTMLAttributes } from 'react'
+import Link from 'next/link'
+import { forwardRef, type ButtonHTMLAttributes, type ComponentProps } from 'react'
 import { cn } from '@/lib/cn'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -10,10 +11,14 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'quiet' | 'text' | 'destructive'
 }
 
+/** The look of a text action, shared by a text Button and a TextLink. */
+export const TEXT_ACTION = '-mx-1 rounded-xs px-1 text-meta text-action underline-offset-4 hover:underline'
+
 const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary: 'rounded-sm border border-action bg-action px-4 text-body text-paper-1 hover:bg-action/90',
   quiet: 'rounded-sm border border-ink-400 px-4 text-body text-ink-900 hover:bg-paper-2',
-  text: 'rounded-xs px-1 text-meta text-action underline-offset-4 hover:underline',
+  // The padding widens the target; the negative margin keeps the words on the column's edge.
+  text: TEXT_ACTION,
   destructive: 'rounded-sm border border-error bg-error px-4 text-body text-paper-1 hover:bg-error/90',
 }
 
@@ -38,3 +43,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     />
   )
 })
+
+/** Where a row or a section heading leads ("All interviews"): a link that looks like a text action. */
+export function TextLink({ className, ...props }: ComponentProps<typeof Link>) {
+  return (
+    <Link
+      className={cn('inline-flex min-h-11 items-center font-sans font-medium md:min-h-9', TEXT_ACTION, className)}
+      {...props}
+    />
+  )
+}

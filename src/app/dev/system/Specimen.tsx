@@ -37,11 +37,13 @@ import {
   PaperFrame,
   PersonLine,
   Register,
+  TextLink,
   RegisterRow,
   ResearcherScope,
   Section,
   Rule,
   StudyFrame,
+  STUDY_STATE_WORDS,
   Transcript,
   Turn,
   Verbatim,
@@ -467,7 +469,7 @@ function ProtocolExample() {
       place="protocol"
       heading="Protocol"
       role="write"
-      state="Taking participants"
+      state={STUDY_STATE_WORDS.open}
     >
       <VersionLine version={5} by="Ana Silva" at={NOW - 3 * DAY}>3 in progress on version 4</VersionLine>
 
@@ -560,7 +562,7 @@ function InterviewExample() {
       place="interviews"
       heading="Interview 12"
       role="write"
-      state="Taking participants"
+      state={STUDY_STATE_WORDS.open}
       actions={<><Button>Previous</Button><Button>Next</Button></>}
     >
       <div className="space-y-1">
@@ -665,7 +667,7 @@ function OverviewExample() {
       place="overview"
       heading="Overview"
       role="write"
-      state="Taking participants"
+      state={STUDY_STATE_WORDS.open}
       actions={<Button>Pause new interviews</Button>}
     >
       <div className="max-w-[44rem] space-y-12">
@@ -689,7 +691,7 @@ function OverviewExample() {
         <section aria-labelledby="ex-latest">
           <div className="flex items-baseline justify-between gap-4">
             <h2 id="ex-latest" className="font-sans text-heading text-ink-900">Latest interviews</h2>
-            <Button variant="text">All interviews</Button>
+            <TextLink href="#">All interviews</TextLink>
           </div>
           <Register label="Latest interviews" className="mt-3">
             <RegisterRow href="#" title="Interview 41" facts={['Dec 2, 2026', ENDING_WORDS.concluded]} />
@@ -705,7 +707,7 @@ function OverviewExample() {
             <Button variant="text">Make a link</Button>
           </div>
           <div className="mt-3">
-            <LinkMade name="Panel B" url="https://interviews.uni.example/p/7Qx2-kd81-Lm4w" />
+            <LinkMade name="Panel B" url="https://interviews.uni.example/p/7Qx2-kd81-Lm4w" onDismiss={noop} />
           </div>
           <ul aria-label="Participant links" className="mt-6 border-t border-ink-300">
             <LinkLine

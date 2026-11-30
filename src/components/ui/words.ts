@@ -18,6 +18,13 @@ export const ROLE_WORDS: Record<ProjectRole, string> = {
   owner: 'Owner',
 };
 
+/** Where a study stands, as its frame says it. */
+export const STUDY_STATE_WORDS = {
+  open: 'Taking participants',
+  paused: 'Paused',
+  unsaved: 'Not saved yet',
+} as const;
+
 /** How an interview ended, in words that claim no intent. */
 export const ENDING_WORDS: Record<Ending, string> = {
   concluded: 'Complete',

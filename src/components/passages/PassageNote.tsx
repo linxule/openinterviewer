@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Code as CodePart, MarkNote } from '@/components/ui';
 import { personName, withPeople, type MemosPort, type PassagesPort } from '@/components/interviews/port';
 import { Memos, WHEN_ACTIVE, type MemosHandle } from '@/components/memos/Memos';
-import { useAnnounce } from '@/components/protocol/Announcer';
+import { useAnnounce } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { inLanguages } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
-import { useAnnounce } from './Announcer';
+import { useAnnounce } from '@/components/ui';
 import type { SectionFold } from '@/components/ui';
 import type { SentenceOffer } from './draftStore';
 import {

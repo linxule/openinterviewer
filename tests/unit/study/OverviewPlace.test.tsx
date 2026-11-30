@@ -151,7 +151,7 @@ describe('the Overview place', () => {
     await open('day10');
     const row = () => within(links()).getAllByRole('listitem').find((item) => item.textContent?.startsWith('Panel A'))!;
     expect(row()).toHaveTextContent(/no expiry · 31 interviews/);
-    fireEvent.click(within(row()).getByRole('button', { name: 'Revoke' }));
+    fireEvent.click(within(row()).getByRole('button', { name: 'Revoke Panel A' }));
     const question = within(row()).getByRole('group', { name: 'Revoke Panel A?' });
     expect(question).toHaveTextContent('Anyone opening it from now on is turned away.');
     fireEvent.click(within(question).getByRole('button', { name: 'Revoke Panel A' }));

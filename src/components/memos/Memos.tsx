@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button, ConfirmInPlace, Empty, Field, Memo as MemoPart, Section } from '@/components/ui';
 import { personName, withPeople, type MemosPort } from '@/components/interviews/port';
-import { useAnnounce } from '@/components/protocol/Announcer';
+import { useAnnounce } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '@/lib/reading/types';
 import { S } from './strings';

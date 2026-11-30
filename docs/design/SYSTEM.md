@@ -148,7 +148,7 @@ size.
 
 ## The parts
 
-All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). Twenty-nine parts in
+All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). Thirty parts in
 five families, on ten atoms. Before drawing anything inline, find it here; if it is not here, it is
 added here, small, and the place uses it. A place may compose parts (a sentence, a `Verbatim`, a
 `Button`); it may not draw a new look.
@@ -156,7 +156,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | Part | Use it for | Not for |
 |---|---|---|
 | **Frame** | | |
-| `StudyFrame` | Every place in a study: the five place links (they wrap at 375 px), the study's name and state, "You can read this project" for a reader, the place's `PageHeading`. `placeTitle()` gives the browser title. | Pages outside a study. |
+| `StudyFrame` | Every place in a study: the five place links (they wrap at 375 px), the study's name and state, "You can read this project" for a reader, the place's `PageHeading`. `unsaved` for a new study not stored yet: the Protocol is its only place and the frame says "Not saved yet". `placeTitle()` gives the browser title. | Pages outside a study. |
 | `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
 | `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
 | `PaperFrame` | The participant's page inside a researcher's screen, always Paper, named for a screen reader. | Framing anything else: rules, not boxes. |
@@ -168,7 +168,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `ChoiceList` | One of many, or options that need a sentence: a vertical radio list, grouped, each option with a description. A model, a speech setting. | Two to six short options (`Choice`). |
 | `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
 | `Gap` | Words that are missing: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
-| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state, then the actions. | A short page: its buttons sit after its last field. |
+| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state (`status`, spoken as it changes), then the actions. After an action its `outcome` ("Saved as version 2.") takes focus (law 14). | A short page: its buttons sit after its last field. |
 | **Reading** | | |
 | `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
 | `Mark` | A passage inside a turn: by a person (solid), suggested by the model (dotted), kept or changed by a person (solid), removed (no mark). | Emphasis of any other kind. |
@@ -181,20 +181,22 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `Facts` | Short facts joined by a middle dot, in meta type: "Complete · 2 Dec 2026 · 34 minutes". Every facts line, including the ones inside other parts. | A sentence (write it). |
 | `VersionLine` | "Version 5 · saved by Ana Silva, 2 Dec 2026, 16:20", or written by the upgrade. | |
 | `PersonLine` | A person, their address and role ("Owner", "Can edit", "Can read"), and the owner's controls. | |
-| `LinkLine` | A participant link by its name, its facts and Revoke. | Showing the address (`LinkMade`). |
-| `LinkMade` | The moment a link is made: its address shown once, Copy, and "Copied." announced. It is the screen's notice. | Any later view of the link. |
+| `LinkLine` | A participant link by its name, its facts and Revoke. A `ConfirmInPlace` in its controls is named with the link for a screen reader ("Revoke Panel A"); so is one in a `PersonLine` ("Remove Ben Okafor"). A place's own row buttons use `useRowName()`. | Showing the address (`LinkMade`). |
+| `LinkMade` | The moment a link is made, said in place where it was asked for: its address shown once, Copy, "Copied." announced, and Done (`onDismiss`). It takes focus. It is never a `Notice`, so it never competes with the screen's one notice. | Any later view of the link. |
 | `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". Everything else is inside the row's page. | Rows with buttons in them (`PersonLine`, `LinkLine`). |
 | `Empty` | Nothing here yet, as one sentence and at most one action: "No participant link yet." Also a whole empty place, under its `PageHeading`. | Explaining the feature. |
 | **Speaking up** | | |
 | `Notice` | The one thing that stops the person, with what they can do about it. One per screen. `tone="error"` only when something failed; what is missing or in conflict is neutral. | Success ("Saved" is a sentence in place), or a second notice. |
-| `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. | Anything reversible: just do it and offer Undo. |
+| `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. After confirming, law 14: a sentence returned from `onConfirm` is said there and takes focus; otherwise focus returns to the trigger, or to its row if the action took the trigger away. | Anything reversible: just do it and offer Undo. |
+| `Announcer`, `useAnnounce` | A place's one polite live region: wrap the place once; `useAnnounce()("Moved to position 2 of 6.")` speaks without moving focus. | What the person must see (a sentence in place). |
 | `Disclosure` | What a participant is told about the interview itself, as a filled band that cannot be missed. | Researcher-only warnings (`Notice`). |
 
 **Atoms**: `Button` (primary: the one thing the screen is for; quiet: the rest; text: inside a row;
-destructive: the confirm of a `ConfirmInPlace`), `Label`, `Rule`, `Coordinate`, `Verbatim`, `Time`
+destructive: the confirm of a `ConfirmInPlace`; a text action's words sit on the column's edge), `TextLink`
+(where a heading or row leads, "All interviews", in the look of a text action), `Label`, `Rule`, `Coordinate`, `Verbatim`, `Time`
 (a `<time>` in the reader's locale), `Icon` (Lucide, 16 to 18 px, for an action only, never decoration),
 `ExternalLink`, `Page`, `Measure`. Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
-`ENDING_WORDS`, `READING_WORDS`.
+`ENDING_WORDS`, `READING_WORDS`, `STUDY_STATE_WORDS`.
 
 The specimen shows each part and three composed screens: run `npm run dev` and open `/dev/system`.
 `node scripts/dev/system-screenshots.mjs <dir>` saves it at 1280 and 375 px in both themes. The page is
@@ -257,6 +259,7 @@ Removing an entry is the fix.
 11. Only say what is known.
 12. A participant's page is Paper.
 13. A label names a field in one to four words ("Unfinished interviews"). A question or a sentence is the section's intro, not a label in capitals.
+14. After an action, focus lands on the sentence that says what happened, and that sentence is not also in a live region, so it is heard once. `ActionBar` (its `outcome`) and `ConfirmInPlace` (a sentence returned from `onConfirm`) do this; a place that says an outcome elsewhere moves focus to it the same way. When no sentence follows, focus returns to what was acted on, or to its row if that is gone.
 
 ## Keep and kill
 

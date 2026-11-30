@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Label, Turn, Verbatim } from '@/components/ui';
 import type { PassagesPort } from '@/components/interviews/port';
-import { useAnnounce } from '@/components/protocol/Announcer';
+import { useAnnounce } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import type { PersonPassage } from '@/lib/reading/passages';

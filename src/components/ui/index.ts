@@ -1,5 +1,5 @@
 // Atoms
-export { Button, type ButtonProps } from './Button'
+export { Button, TextLink, type ButtonProps } from './Button'
 export { Label } from './Label'
 export { Rule, type RuleProps } from './Rule'
 export { Coordinate } from './Coordinate'
@@ -16,7 +16,7 @@ export { ResearcherScope, NightToggle, PaperFrame, type PaperFrameProps } from '
 
 // Writing
 export { BlockList, Block, type BlockListProps, type BlockProps } from './Block'
-export { Choice, ChoiceList, Gap, ActionBar, type ChoiceProps, type ChoiceListProps, type ChoiceListOption } from './Choice'
+export { Choice, ChoiceList, Gap, ActionBar, type ActionBarProps, type ChoiceProps, type ChoiceListProps, type ChoiceListOption } from './Choice'
 export { Section, type SectionProps, type SectionFold } from './Section'
 export { Changes, compareWords, type ChangesProps } from './Changes'
 export { SearchField, type SearchFieldProps } from './Search'
@@ -50,11 +50,12 @@ export {
 
 // Speaking up
 export { Notice, type NoticeProps } from './Notice'
-export { ConfirmInPlace, type ConfirmInPlaceProps } from './ConfirmInPlace'
+export { ConfirmInPlace, RowName, useRowName, type ConfirmInPlaceProps } from './ConfirmInPlace'
+export { Announcer, useAnnounce } from './Announcer'
 export { Disclosure, type DisclosureProps } from './Disclosure'
 
 // Words
-export { PLACES, ROLE_WORDS, ENDING_WORDS, READING_WORDS, placeTitle, type Place } from './words'
+export { PLACES, ROLE_WORDS, ENDING_WORDS, READING_WORDS, STUDY_STATE_WORDS, placeTitle, type Place } from './words'
 
 // Retiring with the 5.x screens that use it (StudyDetail, InterviewDetail): places are links, not tabs.
 export { Tabs, type TabItem, type TabsProps } from './Tabs'

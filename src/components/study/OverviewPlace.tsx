@@ -15,7 +15,7 @@ import {
   VersionLine,
   type StudyFrameProps,
 } from '@/components/ui';
-import { Announcer, useAnnounce } from '@/components/protocol/Announcer';
+import { Announcer, useAnnounce } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { COMPLETE_ENDINGS } from '@/lib/conversation/types';
 import { UNFINISHED_RETENTION } from '@/lib/protocol/types';

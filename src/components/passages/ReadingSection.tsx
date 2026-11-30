@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button, Coordinate, Empty, Facts, Field, Label, READING_WORDS, Section, Time } from '@/components/ui';
 import type { PassagesPort } from '@/components/interviews/port';
-import { useAnnounce } from '@/components/protocol/Announcer';
+import { useAnnounce } from '@/components/ui';
 import type { MethodReply } from '@/lib/storage/methods';
 import { S } from './strings';
 

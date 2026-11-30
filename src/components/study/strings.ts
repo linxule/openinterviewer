@@ -4,6 +4,7 @@
 // an outcome is the outcome reported, never the one that was expected.
 
 import type { Protocol } from '@/lib/protocol/types';
+import { STUDY_STATE_WORDS } from '@/components/ui/words';
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -37,7 +38,7 @@ const REFUSED = {
 } as const;
 
 export const S = {
-  state: { open: 'Taking participants', paused: 'Paused' },
+  state: STUDY_STATE_WORDS,
 
   collecting: {
     pause: 'Pause new interviews',

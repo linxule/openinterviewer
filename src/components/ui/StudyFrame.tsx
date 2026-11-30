@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
-import { PLACES, type Place } from './words'
+import { PLACES, STUDY_STATE_WORDS, type Place } from './words'
 
 export interface PageHeadingProps {
   /** The page's one h1: "Studies", "Interview 12". It takes focus when it arrives or changes. */
@@ -47,12 +47,15 @@ export interface StudyFrameProps {
   state?: ReactNode
   /** The place's own actions, beside its heading. */
   actions?: ReactNode
+  /** A new study not stored yet: the Protocol is its only place, and the frame says "Not saved yet". */
+  unsaved?: boolean
   children: ReactNode
 }
 
 /**
  * The frame of a study's five places, like a running head over a document:
- * the project, the study, the places as links (they wrap at 375 pixels), then
+ * the project, the study, the places as links (they wrap at 375 pixels; a
+ * study not saved yet has only the Protocol), then
  * the place's PageHeading. The browser title is
  * `placeTitle(heading, studyName)`, set by the place's page file.
  */
@@ -65,8 +68,11 @@ export function StudyFrame({
   role,
   state,
   actions,
+  unsaved = false,
   children,
 }: StudyFrameProps) {
+  const places = unsaved ? PLACES.filter((item) => item.id === 'protocol') : PLACES
+  const standing = unsaved ? (state ?? STUDY_STATE_WORDS.unsaved) : state
   return (
     <div className="font-sans">
       <header>
@@ -75,17 +81,17 @@ export function StudyFrame({
         </Link>
         <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
           <p className="text-heading text-ink-900">{studyName}</p>
-          {state || role === 'read' ? (
+          {standing || role === 'read' ? (
             <p className="text-meta text-ink-500">
-              {state}
-              {state && role === 'read' ? ' · ' : null}
+              {standing}
+              {standing && role === 'read' ? ' · ' : null}
               {role === 'read' ? 'You can read this project' : null}
             </p>
           ) : null}
         </div>
         <nav aria-label="Study" className="mt-2">
           <ul className="flex flex-wrap gap-x-6">
-            {PLACES.map((item) => {
+            {places.map((item) => {
               const current = item.id === place
               return (
                 <li key={item.id}>

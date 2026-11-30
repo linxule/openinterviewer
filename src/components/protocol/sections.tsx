@@ -16,7 +16,7 @@ import { GUIDE_PROMPT_KINDS, type Code, type GuideItem, type LocalizedText, type
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
 import { VOICE_INPUT_MODES } from '@/types';
 import { BlockList } from './BlockList';
-import { useAnnounce } from './Announcer';
+import { useAnnounce } from '@/components/ui';
 import { AddMenu, LanguageSwitch, PasteTarget, Select, TextArea, TextField } from './controls';
 import type { SentenceOffer } from './draftStore';
 import { modelName, Models, oneModel } from './Models';

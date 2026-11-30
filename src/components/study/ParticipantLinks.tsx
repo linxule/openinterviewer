@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Section, Time } from '@/components/ui';
-import { useAnnounce } from '@/components/protocol/Announcer';
+import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Section, Time, useAnnounce } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { LinkListItem } from '@/lib/storage/methods';
 import { MAX_LINK_LABEL_CHARS, defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';

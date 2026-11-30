@@ -1,11 +1,11 @@
 'use client'
 
 import Link from 'next/link'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
 import { Button } from './Button'
-import { Notice } from './Notice'
+import { RowName } from './ConfirmInPlace'
 import { Time } from './Time'
 import { ROLE_WORDS } from './words'
 
@@ -70,7 +70,7 @@ export function PersonLine({ name, email, role, controls }: PersonLineProps) {
         {name ? <span className="block truncate text-meta text-ink-500">{email}</span> : null}
       </span>
       <span className="text-meta text-ink-700">{ROLE_WORDS[role]}</span>
-      {controls ? <span className="col-span-2 flex flex-wrap gap-x-3 sm:col-span-1 sm:justify-end has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start">{controls}</span> : null}
+      {controls ? <span className="col-span-2 flex flex-wrap gap-x-3 sm:col-span-1 sm:-my-3 sm:justify-end sm:has-[[role=group]]:my-0 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start"><RowName.Provider value={name ?? email}>{controls}</RowName.Provider></span> : null}
     </li>
   )
 }
@@ -104,7 +104,7 @@ export function RegisterRow({ href, title, facts = [] }: RegisterRowProps) {
     <li className="border-b border-ink-200">
       <Link
         href={href}
-        className="group flex flex-col gap-0.5 py-3 font-sans outline-offset-[-2px] hover:bg-paper-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6 sm:px-2"
+        className="group flex flex-col gap-0.5 py-3 font-sans outline-offset-[-2px] hover:bg-paper-1 sm:-mx-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6 sm:px-2"
       >
         <span className="text-body font-medium text-ink-900 group-hover:text-action">{title}</span>
         <Facts items={facts} />
@@ -145,7 +145,7 @@ export function LinkLine({ name, facts, controls }: LinkLineProps) {
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3 font-sans sm:grid-cols-[10rem_minmax(0,1fr)_auto]">
       <span className="text-body font-medium text-ink-900">{name}</span>
       <Facts items={facts} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto" />
-      {controls ? <span className="col-start-2 row-start-1 flex justify-end gap-x-3 sm:col-start-3 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start">{controls}</span> : null}
+      {controls ? <span className="col-start-2 row-start-1 -my-3 flex justify-end gap-x-3 sm:col-start-3 has-[[role=group]]:my-0 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start"><RowName.Provider value={name}>{controls}</RowName.Provider></span> : null}
     </li>
   )
 }
@@ -154,15 +154,24 @@ export interface LinkMadeProps {
   name: string
   /** The address, shown this once. */
   url: string
+  /** Puts it away ("Done"); the place then moves focus, usually to "Make a link". */
+  onDismiss?: () => void
 }
 
 /**
- * The moment a participant link is made: the screen's one notice, with the
- * address in a read-only field and a Copy button that says when it copied.
+ * The moment a participant link is made, said in place where it was asked
+ * for: the address in a read-only field, Copy, and "Copied." announced. It is
+ * never a Notice, so it never competes with the screen's one notice. It takes
+ * focus when it appears.
  */
-export function LinkMade({ name, url }: LinkMadeProps) {
+export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
   const id = useId()
+  const sentenceId = useId()
+  const ref = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('')
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(url)
@@ -172,19 +181,16 @@ export function LinkMade({ name, url }: LinkMadeProps) {
     }
   }
   return (
-    <Notice
-      actions={
-        <>
-          <Button variant="primary" type="button" onClick={copy}>
-            Copy link
-          </Button>
-          <span role="status" className="font-sans text-meta text-ink-500">
-            {status}
-          </span>
-        </>
-      }
+    <div
+      ref={ref}
+      role="group"
+      aria-labelledby={sentenceId}
+      tabIndex={-1}
+      className="max-w-measure border-l-2 border-ink-900 py-1 pl-4 font-sans outline-none focus-visible:outline-2 motion-safe:animate-settle"
     >
-      <p>Copy this participant link now; its address won’t be shown again.</p>
+      <p id={sentenceId} className="text-body font-medium text-ink-900">
+        Copy this participant link now; its address won’t be shown again.
+      </p>
       <label htmlFor={id} className="sr-only">
         Address of {name}
       </label>
@@ -193,8 +199,21 @@ export function LinkMade({ name, url }: LinkMadeProps) {
         readOnly
         value={url}
         onFocus={(event) => event.currentTarget.select()}
-        className="mt-3 w-full rounded-sm border border-ink-400 bg-paper-0 px-3 py-2 font-mono text-coord text-ink-900"
+        className="mt-3 w-full rounded-sm border border-ink-400 bg-paper-1 px-3 py-2 font-mono text-coord text-ink-900"
       />
-    </Notice>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button variant="primary" type="button" onClick={copy}>
+          Copy link
+        </Button>
+        {onDismiss ? (
+          <Button type="button" onClick={onDismiss}>
+            Done
+          </Button>
+        ) : null}
+        <span role="status" className="text-meta text-ink-500">
+          {status}
+        </span>
+      </div>
+    </div>
   )
 }

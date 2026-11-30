@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Block, BlockList as BlockChrome, Button } from '@/components/ui';
 import { S } from './strings';
-import { useAnnounce } from './Announcer';
+import { useAnnounce } from '@/components/ui';
 
 export interface BlockListProps<T> {
   /** Unique on the page; names the list's elements. */

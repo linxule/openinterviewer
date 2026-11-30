@@ -19,6 +19,13 @@ function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
 }
 
 describe('StudyFrame', () => {
+  it('offers only the Protocol for a study not saved yet, and says so', () => {
+    render(frame({ place: 'protocol', heading: 'Protocol', unsaved: true }));
+    const nav = screen.getByRole('navigation', { name: 'Study' });
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Protocol']);
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+  });
+
   it('links the five places, marks the current one, and lands focus on the heading', () => {
     render(frame());
     const nav = screen.getByRole('navigation', { name: 'Study' });
