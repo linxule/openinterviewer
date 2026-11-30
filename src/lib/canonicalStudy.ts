@@ -64,19 +64,9 @@ export async function loadCanonicalStudy(opts: {
     return { ok: false, response: NextResponse.json({ error: 'Study not found or no longer active' }, { status: 404 }) };
   }
 
-  // A stored configuration was validated when it was saved and is trusted
-  // here; only its identity is checked, never this version's save rules.
-  const study = loaded.study;
-  if (
-    study.id !== studyId
-    || study.config.id !== studyId
-    || !Number.isSafeInteger(study.revision)
-    || study.revision < 1
-  ) {
-    logRequestEvent({ event: 'route.failure', route: 'canonical-study', errorType: 'MalformedStudy' });
-    return { ok: false, response: malformedStudyResponse() };
-  }
-  return { ok: true, study };
+  // The object looks the study up by this id and decodes only a row whose
+  // config names it with a valid revision; the record it saved is trusted.
+  return { ok: true, study: loaded.study };
 }
 
 /**

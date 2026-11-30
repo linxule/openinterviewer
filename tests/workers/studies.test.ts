@@ -159,6 +159,11 @@ describe('study reads', () => {
     expect(await workspaceStub().replaceStudyConfig({ studyId: bad.id, expectedRevision: 1, config: bad.config, now: T0 }))
       .toEqual({ status: 'unavailable' });
     expect(await sql(`SELECT config_json, revision FROM studies WHERE id = ?`, bad.id)).toEqual([{ config_json: '{"id":', revision: 1 }]);
+
+    // Callers trust a found study's identity: a config naming another study never decodes.
+    const misnamed = await createStudy();
+    await sql(`UPDATE studies SET config_json = json_set(config_json, '$.id', ?) WHERE id = ?`, good.id, misnamed.id);
+    expect(await workspaceStub().getStudy({ studyId: misnamed.id })).toEqual({ status: 'not-found' });
   });
 });
 

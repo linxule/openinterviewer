@@ -53,17 +53,6 @@ describe('canonical study validation', () => {
 
     expect(result).toMatchObject({ ok: true, study: { config: { aiModel: 'gemini-2.0-flash' } } });
   });
-
-  it('fails closed on a stored configuration whose identity does not match', async () => {
-    const study = makeStoredStudy({ id: 'study-identity' });
-    study.config.id = 'another-study';
-    getStudy.mockResolvedValue(found(study));
-
-    const result = await loadCanonicalStudy({ store, tokenStudyId: study.id });
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.response.status).toBe(503);
-  });
 });
 
 describe('canonical study store outcomes', () => {
