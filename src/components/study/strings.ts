@@ -110,7 +110,6 @@ export const S = {
     cancel: 'Cancel',
     /** Names the new link's notice, which holds its address this once. */
     made: (label: string) => `Link “${label}” made`,
-    whilePaused: 'New interviews are paused, and a link cannot be made while they are. Take participants again, then make the link.',
     quota: 'This installation has as many open participant links as it allows. Revoke one that is no longer needed, then make this one.',
     lostReply: (label: string) =>
       `We couldn’t confirm whether the link was made, so this page read the study again. If “${label}” is listed, it exists but its address cannot be shown: revoke it and make another.`,

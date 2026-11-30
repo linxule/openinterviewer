@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Time } from '@/components/ui';
 import { useAnnounce } from '@/components/protocol/Announcer';
 import { cn } from '@/lib/cn';
-import type { Collecting } from '@/lib/storage/methods';
 import { MAX_LINK_LABEL_CHARS, defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';
 import type { OverviewPort } from './port';
 import { S } from './strings';
@@ -19,7 +18,6 @@ export interface ParticipantLinksProps {
   links: ParticipantLink[];
   /** When the links were read: expiry is told against it. */
   readAt: number;
-  collecting: Collecting;
   canEdit: boolean;
   port: OverviewPort;
   onMade: (link: ParticipantLink) => void;
@@ -32,7 +30,7 @@ export interface ParticipantLinksProps {
  * which is shown once when the link is made. Someone who can edit makes a
  * link and revokes one where it is listed; a reader sees the list.
  */
-export function ParticipantLinks({ studyId, links, readAt, collecting, canEdit, port, onMade, reread }: ParticipantLinksProps) {
+export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade, reread }: ParticipantLinksProps) {
   const announce = useAnnounce();
   const titleId = useId();
   /** The open form; `fallback` is the name the link gets if the field is left empty. */
@@ -57,11 +55,6 @@ export function ParticipantLinks({ studyId, links, readAt, collecting, canEdit, 
   });
 
   const start = () => {
-    if (collecting === 'paused') {
-      setSaid({ words: S.links.whilePaused, failed: true });
-      announce(S.links.whilePaused);
-      return;
-    }
     setSaid(null);
     focusNext.current = 'name';
     setForm({ fallback: defaultLinkLabel(Date.now()) });
@@ -86,14 +79,13 @@ export function ParticipantLinks({ studyId, links, readAt, collecting, canEdit, 
       setMade({ link: reply.link, url: reply.url });
       return;
     }
-    const words = reply.status === 'paused' ? S.links.whilePaused
-      : reply.status === 'quota-exceeded' ? S.links.quota
+    const words = reply.status === 'quota-exceeded' ? S.links.quota
       : reply.status === 'ambiguous' ? S.links.lostReply(label)
       : S.refused[reply.status];
     setSaid({ words, failed: true });
     announce(words);
-    // Nothing the person can change in the form makes these two go through.
-    if (reply.status === 'paused' || reply.status === 'ambiguous') {
+    // The link may exist already: the list, read again, is where to look.
+    if (reply.status === 'ambiguous') {
       focusNext.current = 'make';
       setForm(null);
     }

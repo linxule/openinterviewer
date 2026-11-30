@@ -128,6 +128,16 @@ describe('the Overview place', () => {
     expect(await within(links()).findByRole('listitem')).toHaveTextContent(/^Link made \d+ \w+ \d{4}/);
   });
 
+  it('makes a link while new interviews are paused', async () => {
+    await open('paused');
+    fireEvent.click(within(links()).getByRole('button', { name: 'Make a link' }));
+    fireEvent.change(within(links()).getByRole('textbox', { name: 'Name' }), { target: { value: 'Second wave' } });
+    fireEvent.click(within(links()).getByRole('button', { name: 'Make link' }));
+    expect(await within(links()).findByRole('group', { name: 'Link “Second wave” made' })).toBeInTheDocument();
+    expect(within(links()).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+  });
+
   it('revokes a link where it is listed and reports the interviews that ended with it', async () => {
     await open('day10');
     const row = () => within(links()).getAllByRole('listitem').find((item) => item.textContent?.startsWith('Panel A'))!;
@@ -181,24 +191,6 @@ describe('the Overview place', () => {
       expect(await screen.findByText(/We couldn’t confirm whether that went through/)).toBeInTheDocument();
       expect(screen.getByText('4 in progress (3 on version 5, 1 on version 4).')).toBeInTheDocument();
       expect(screen.queryByText(/^Ended/)).not.toBeInTheDocument();
-    });
-
-    it('says a link cannot be made while new interviews are paused', async () => {
-      await open('paused');
-      fireEvent.click(within(links()).getByRole('button', { name: 'Make a link' }));
-      expect(await within(links()).findByText(/New interviews are paused, and a link cannot be made while they are\./)).toBeInTheDocument();
-      expect(within(links()).queryByRole('textbox')).not.toBeInTheDocument();
-      expect(within(links()).getAllByRole('listitem')).toHaveLength(1);
-    });
-
-    it('says so when a teammate paused the study while the link was being named, and makes no link', async () => {
-      const study = await open('day1');
-      fireEvent.click(within(links()).getByRole('button', { name: 'Make a link' }));
-      await study.port('write').setCollecting({ studyId: STUDY_ID, collecting: 'paused' });
-      fireEvent.click(within(links()).getByRole('button', { name: 'Make link' }));
-      expect(await within(links()).findByText(/New interviews are paused, and a link cannot be made while they are\./)).toBeInTheDocument();
-      expect(within(links()).queryByRole('textbox')).not.toBeInTheDocument();
-      expect(within(links()).getByText('No participant link yet.')).toBeInTheDocument();
     });
 
     it('says the setting of a version that could not be read is not known, before ending', async () => {

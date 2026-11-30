@@ -222,7 +222,6 @@ function Study({ frame, port, memos, onCollectingChanged, data, setData, reread,
           studyId={studyId}
           links={data.links}
           readAt={data.readAt}
-          collecting={study.collecting}
           canEdit={canEdit}
           port={port}
           onMade={(link) => setData((now) => now && { ...now, links: [...now.links, link] })}

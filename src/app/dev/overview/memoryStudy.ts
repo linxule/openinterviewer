@@ -103,7 +103,6 @@ export function memoryStudy(start: MemoryStudyStart) {
         return { status: 'ended', ended, kept, deleted: ended - kept };
       }),
       createLink: ({ label, expiresAt }) => answer<CreateLinkReply>('createLink', true, () => {
-        if (collecting === 'paused') return { status: 'paused' };
         minted += 1;
         const link: ParticipantLink = { id: `link-memory-${minted}`, studyId, label, createdAt: now(), expiresAt, revokedAt: null };
         links.push(link);
