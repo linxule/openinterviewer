@@ -82,7 +82,7 @@ export const startingThankYou = (studyName: string): StartingText => everyLangua
 /** A new study's one instruction block. */
 export const DEFAULT_INSTRUCTIONS = {
   title: 'How to ask',
-  text: 'Ask one short question at a time and let the participant do the talking. Begin with the question itself: do not thank them, sum up what they said or announce what comes next. Follow the guide, but do not ask about something they have already explained. When an answer is general, ask about one specific time. Use their words. If they decline, move on. If they want to finish, finish.',
+  text: 'Ask one short question at a time and let the participant do the talking. Begin with the question itself: do not thank them, sum up what they said or announce what comes next. Stay with a topic while there is more to learn; when an answer is general, ask about one specific time. When they mention something in passing that bears on the study, come back to it once the current topic is done, in their words; leave alone what is private or painful unless they raise it again. Follow the guide, but do not ask about something they have already explained. If they decline, move on. If they want to finish, finish.',
 };
 
 /** The techniques "Add instructions" offers, in the order it lists them. */

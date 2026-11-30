@@ -63,6 +63,7 @@ export function syntheticBody(provider: AIProviderType, text: string, served: Sy
 }
 
 /** A valid interviewer reply, as a model returns it. */
-export function interviewerReplyText(message: string, fields: { covered?: string[]; concludes?: boolean } = {}): string {
-  return JSON.stringify({ message, covered: fields.covered ?? [], revisit: [], profile: [], concludes: fields.concludes ?? false });
+/** An interviewer reply as a model writes it: a message the participant answers, or a farewell that ends the interview. */
+export function interviewerReplyText(message: string | null, fields: { covered?: string[]; farewell?: string | null } = {}): string {
+  return JSON.stringify({ message, covered: fields.covered ?? [], revisit: [], profile: [], farewell: fields.farewell ?? null });
 }

@@ -151,9 +151,40 @@ describe('what a turn records about the model that made it', () => {
   });
 
   it('a reply that breaks the format is an invalid response, after one request', async () => {
-    replyText = JSON.stringify({ message: 'Hello', covered: [], revisit: [0], profile: [], concludes: false });
+    replyText = JSON.stringify({ message: 'Hello', covered: [], revisit: [0], profile: [], farewell: null });
 
     await expect(turn({ provider: 'openai', model: 'gpt-6.2-sol' })).rejects.toMatchObject({ kind: 'invalid-response' });
     expect(bodies).toHaveLength(1);
+  });
+});
+
+describe('how a turn ends the interview', () => {
+  const CHOICE: ModelChoice = { provider: 'claude', model: 'claude-sonnet-5-5' };
+  const LAST_QUESTION = "Is there anything else you'd like to add?";
+  const FAREWELL = 'Thank you for talking with me. Goodbye.';
+
+  it('a farewell with no message ends it, and the farewell is what the participant reads', async () => {
+    replyText = interviewerReplyText(null, { farewell: FAREWELL });
+
+    const { value } = await turn(CHOICE);
+
+    expect(value).toMatchObject({ text: FAREWELL, concludes: true });
+  });
+
+  it('a message never ends it, even beside a farewell: the participant can answer the question it asks', async () => {
+    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
+
+    const { value } = await turn(CHOICE);
+
+    expect(value).toMatchObject({ text: LAST_QUESTION, concludes: false });
+  });
+
+  it.each([
+    ['neither', null, null],
+    ['only blanks', '', ' '],
+  ])('a reply with %s is an invalid response', async (_name, message, farewell) => {
+    replyText = interviewerReplyText(message, { farewell });
+
+    await expect(turn(CHOICE)).rejects.toMatchObject({ kind: 'invalid-response' });
   });
 });

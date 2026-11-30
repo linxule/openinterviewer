@@ -246,14 +246,14 @@ export function foldGuideState(guide: readonly GuideItem[], turns: readonly Prom
 
 const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
 Reply with one JSON object:
-- message: what you say to the participant next. They see it as plain text.
+- message: what you say to the participant next, which they answer. They see it as plain text. Null when you write a farewell.
 - covered: the ids of the guide items the participant's latest answer covered. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
-- concludes: true only when your message closes the interview. The interview ends after it.`;
+- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. If you write both a message and a farewell, the message is sent and the interview goes on.`;
 
 const OPENING_STATE = 'Nothing yet. Your message opens the interview.';
-export const CLOSE_STATE = 'The conversation is near its length limit. Bring the interview to a close within your next two messages.';
+export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then write your farewell.';
 
 function guideLine(item: GuideItem): string {
   if (item.kind === 'profile') {
@@ -316,7 +316,7 @@ export function buildInterviewerPrompt({ protocol, language, turns, minutesSince
   const system = [
     ...instructions,
     studyBlock(protocol),
-    ['THE GUIDE', 'In the researcher\'s order. Each item starts with its id.', ...protocol.guide.map(guideLine)].join('\n'),
+    ['THE GUIDE', 'In the researcher\'s order. Each item starts with its id. Closing items are your last questions, each a message the participant answers; the farewell comes after them.', ...protocol.guide.map(guideLine)].join('\n'),
     languageLine(language),
     INTERVIEWER_REPLY_FORMAT,
   ].join('\n\n');
