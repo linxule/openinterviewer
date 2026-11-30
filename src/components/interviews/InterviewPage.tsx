@@ -14,6 +14,7 @@ import { nearestUnits, units, type Chosen } from '@/components/passages/words';
 import { Announcer, useAnnounce } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import type { TranscriptTurn } from '@/lib/reading/locate';
+import { positionsOf } from '@/lib/reading/positions';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import { targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
@@ -21,7 +22,6 @@ import type { InterviewListItem, Transcript as StoredTranscript } from '@/lib/st
 import { InterviewFacts } from './InterviewFacts';
 import { withPeople, type InterviewsPort, type StudyFound } from './port';
 import { S } from './strings';
-import { positions } from './transcript';
 import { V5Synthesis } from './V5Synthesis';
 
 export interface InterviewPageProps {
@@ -133,7 +133,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     const [found, list] = await Promise.all([port.readInterview({ studyId, number }), port.listInterviews({ studyId })]);
     if (list.status === 'interviews') setNumbers(list.interviews.map((entry) => entry.number).sort((a, b) => a - b));
     if (found.status !== 'found') return setPage({ status: found.status });
-    setPage({ status: 'found', interview: found.interview, transcript: found.transcript, all: positions(found.transcript) });
+    setPage({ status: 'found', interview: found.interview, transcript: found.transcript, all: positionsOf(found.transcript) });
     await Promise.all([loadMarks(found.interview.id), loadMemos(found.interview.id)]);
   }, [port, studyId, number, loadMarks, loadMemos]);
 
@@ -147,6 +147,15 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     target?.scrollIntoView({ block: 'center' });
     target?.focus({ preventScroll: true });
   }, []);
+
+  /** What makes a turn a place an address or a citation can lead to: it takes focus there and draws the trace once. */
+  const place = (turn: number) => ({
+    id: `turn-${turn}`,
+    tabIndex: -1,
+    onBlur: () => setTraced((current) => (current === turn ? null : current)),
+    traced: traced === turn,
+    className: 'outline-offset-4',
+  });
 
   // An address that names a turn opens on it.
   const found = page.status === 'found';
@@ -326,7 +335,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                 if (entry.role === 'system') return null;
                 if (entry.role === 'interviewer') {
                   return (
-                    <Turn key={turn} speaker="interviewer" turnIndex={turn} showCoordinate notes={null}>
+                    <Turn key={turn} {...place(turn)} speaker="interviewer" turnIndex={turn} showCoordinate notes={null}>
                       <span lang={lang} className="whitespace-pre-wrap">{entry.text}</span>
                     </Turn>
                   );
@@ -361,14 +370,10 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                 return (
                   <Turn
                     key={turn}
-                    id={`turn-${turn}`}
-                    tabIndex={-1}
-                    onBlur={() => setTraced((current) => (current === turn ? null : current))}
+                    {...place(turn)}
                     speaker="participant"
                     turnIndex={turn}
                     showCoordinate
-                    traced={traced === turn}
-                    className="outline-offset-4"
                     notes={notes.length > 0 || canMark ? (
                       <>
                         {notes}

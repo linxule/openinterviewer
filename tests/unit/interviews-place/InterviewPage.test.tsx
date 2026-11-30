@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { InterviewPage } from '@/components/interviews/InterviewPage';
 import type { InterviewsPort } from '@/components/interviews/port';
-import { positions } from '@/components/interviews/transcript';
+import { positionsOf } from '@/lib/reading/positions';
 import { ANA, BEN, ROLES, shellFor, STUDIES, type As, type StudyName } from '@/app/dev/interviews/fixtures';
 import { memoryPort, type MemoryStudy } from '@/app/dev/interviews/memoryPort';
 
@@ -30,7 +30,7 @@ const word = (turn: number, text: string, occurrence = 1) => within(words(turn))
 const chosen = (turn: number) => within(words(turn)).getAllByRole('option', { selected: true }).map((option) => option.textContent!.trim()).join(' ');
 const note = (name: RegExp) => screen.getByRole('group', { name });
 const turnText = (study: MemoryStudy, number: number, turn: number) =>
-  positions(study.interviews.find((entry) => entry.item.number === number)!.transcript)[turn - 1].text;
+  positionsOf(study.interviews.find((entry) => entry.item.number === number)!.transcript)[turn - 1].text;
 
 function press(turn: number, key: string, shiftKey = false, times = 1) {
   for (let count = 0; count < times; count += 1) fireEvent.keyDown(words(turn), { key, shiftKey });
@@ -223,6 +223,17 @@ describe('the interview page', () => {
     const turn = document.getElementById('turn-4')!;
     expect(document.activeElement).toBe(turn);
     expect(turn.querySelector('.trace-draw')).not.toBeNull();
+  });
+
+  it('opens on the turn its address names, a question as well as an answer', async () => {
+    // A search match in what the interviewer asked leads here.
+    window.location.hash = '#turn-3';
+    await open('day60', 12);
+    const question = document.getElementById('turn-3')!;
+    expect(question).toHaveTextContent('How did you first come to use an AI tool in a lesson?');
+    expect(document.activeElement).toBe(question);
+    expect(question.querySelector('.trace-draw')).not.toBeNull();
+    window.location.hash = '';
   });
 
   it('shows a 5.x interview as recorded, says unknown where nothing was stored, and marks a passage at its own turn', async () => {

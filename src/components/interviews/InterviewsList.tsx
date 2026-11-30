@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Coordinate, Empty, ENDING_WORDS, Facts, Register, RegisterRow, SearchField, StudyFrame, Time, Verbatim, type StudyFrameProps } from '@/components/ui';
 import type { InterviewListItem, SearchMatch } from '@/lib/storage/methods';
+import { MAX_SEARCH_CHARS } from '@/lib/reading/locate';
 import type { InterviewsPort } from './port';
 import { searchInterviews, searchesWords, type Match } from './search';
 import { S } from './strings';
@@ -18,7 +19,7 @@ export interface InterviewsListProps {
 
 type Loaded = { status: 'loading' } | { status: 'interviews'; interviews: InterviewListItem[] } | { status: keyof typeof S.load };
 /** What the store found for the words searched for: every place they were said. */
-type Words = { status: 'none' | 'searching' | 'failed' } | { status: 'found'; said: SearchMatch[] };
+type Words = { status: 'none' | 'searching' | 'failed' | 'invalid' } | { status: 'found'; said: SearchMatch[] };
 
 /** How an interview ended, in the agreed words; a 5.x record does not say. */
 export function endingWords(interview: InterviewListItem): string {
@@ -61,7 +62,7 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
     do {
       const reply = await port.searchInterviews({ studyId, words: asked, ...(afterNumber === undefined ? {} : { afterNumber }) });
       if (request !== latest.current) return;
-      if (reply.status !== 'matches') return setWords({ status: 'failed' });
+      if (reply.status !== 'matches') return setWords({ status: reply.status === 'invalid' ? 'invalid' : 'failed' });
       said.push(...reply.matches);
       afterNumber = reply.next;
     } while (afterNumber !== undefined);
@@ -106,6 +107,8 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
             <p className="mt-2 font-sans text-meta text-ink-900">
               {S.list.wordsFailed} <Button variant="text" onClick={() => void search(query)}>{S.tryAgain}</Button>
             </p>
+          ) : words.status === 'invalid' ? (
+            <p className="mt-2 font-sans text-meta text-ink-900">{S.list.wordsTooLong(MAX_SEARCH_CHARS)}</p>
           ) : null}
           {matches ? (
             <>

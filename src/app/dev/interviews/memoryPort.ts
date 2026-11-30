@@ -5,7 +5,8 @@
 // a reply that carries a person's id carries that person.
 
 import type { InterviewsPort } from '@/components/interviews/port';
-import { positions } from '@/components/interviews/transcript';
+import { MAX_SEARCH_CHARS, phrasePattern } from '@/lib/reading/locate';
+import { positionsOf } from '@/lib/reading/positions';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import { MAX_MEMO_CHARS, targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
@@ -90,13 +91,13 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
     },
 
     async searchInterviews({ words, afterNumber = 0 }) {
-      const parts = words.split(/\s+/).filter(Boolean);
+      if (words.length > MAX_SEARCH_CHARS) return { status: 'invalid' };
       const matches: SearchMatch[] = [];
-      if (parts.length === 0) return { status: 'matches', matches };
-      const phrase = new RegExp(parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'giu');
+      const phrase = phrasePattern(words, 'giu');
+      if (!phrase) return { status: 'matches', matches };
       const ordered = study.interviews.filter((entry) => entry.item.number > afterNumber).sort((a, b) => a.item.number - b.item.number);
       for (const entry of ordered.slice(0, SEARCHED_PER_CALL)) {
-        positions(entry.transcript).forEach((said, position) => {
+        positionsOf(entry.transcript).forEach((said, position) => {
           if (said.role === 'system') return;
           for (const found of said.text.matchAll(phrase)) {
             const end = found.index + found[0].length;
@@ -154,7 +155,7 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
       if (reader) return { status: 'forbidden' };
       const found = interview(interviewId);
       if (!found) return { status: 'not-found' };
-      const turn = positions(found.transcript)[span.turn - 1];
+      const turn = positionsOf(found.transcript)[span.turn - 1];
       if (!turn || turn.role !== 'participant' || span.start < 0 || span.start >= span.end || span.end > turn.text.length) {
         return { status: 'bad-span' };
       }

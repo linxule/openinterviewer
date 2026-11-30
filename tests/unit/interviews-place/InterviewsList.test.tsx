@@ -101,6 +101,14 @@ describe('the Interviews list', () => {
     expect(rows('Matching interviews').map((link) => link.getAttribute('href'))).toEqual([`${HREF}/31`, `${HREF}/12`]);
   });
 
+  it('says how long a search for words can be, with nothing to try again', async () => {
+    open('day60');
+    await screen.findByRole('list', { name: 'Interviews' });
+    search('rubric '.repeat(40));
+    expect(await screen.findByText('Words to search for can be at most 200 characters. Matches by number and reference are shown.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
   it('says in place when the interviews cannot be shown', async () => {
     open('day60', (port) => ({ ...port, listInterviews: async () => ({ status: 'held', reason: 'maintenance' }) }));
     expect(await screen.findByText(/^The installation is not showing interviews at the moment\./)).toBeInTheDocument();

@@ -39,6 +39,7 @@ export const S = {
     more: (count: number) => `and ${plural(count, 'more time', 'more times')}`,
     searching: 'Searching what was said…',
     wordsFailed: 'What was said could not be searched. Matches by number and reference are shown.',
+    wordsTooLong: (most: number) => `Words to search for can be at most ${most} characters. Matches by number and reference are shown.`,
     clear: 'Show all interviews',
   },
 
