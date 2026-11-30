@@ -91,6 +91,15 @@ type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & 
  * @openrouter/sdk 1.2.117 types `attempts` as optional). None, or more than
  * one selected endpoint, identifies nothing.
  */
+// These models require reasoning: OpenRouter lists no `none` among their
+// supported efforts, so "off" asks for the lowest one they accept.
+const REASONING_REQUIRED = /^(?:openai\/gpt-6\.[12]-sol|anthropic\/claude-sonnet-5\.5|google\/gemini-3\.8-flash)(?:$|[-:])/;
+
+export function openRouterReasoningEffort(model: string, enableReasoning: boolean): 'medium' | 'low' | 'none' {
+  if (enableReasoning) return 'medium';
+  return REASONING_REQUIRED.test(model) ? 'low' : 'none';
+}
+
 export function upstreamProvider(metadata: OpenRouterChatResponse['openrouterMetadata']): string | null {
   if (metadata?.attempts?.length) {
     const attempt = metadata.attempts.findLast((entry) => entry.status >= 200 && entry.status < 300);
@@ -170,7 +179,7 @@ export class OpenRouterProvider implements AIProvider {
             maxCompletionTokens: options.maxCompletionTokens,
             provider: ROUTING_POLICY,
             ...(options.enableReasoning !== undefined
-              ? { reasoning: { effort: options.enableReasoning ? 'medium' as const : 'none' as const } }
+              ? { reasoning: { effort: openRouterReasoningEffort(options.model, options.enableReasoning) } }
               : {}),
             ...(options.schema
               ? {

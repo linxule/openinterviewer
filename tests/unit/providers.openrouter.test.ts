@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OpenRouterProvider } from '@/lib/providers/openrouter';
+import { OpenRouterProvider, openRouterReasoningEffort } from '@/lib/providers/openrouter';
 import { DEFAULT_OPENROUTER_MODEL } from '@/types';
 import { makeStudyConfig } from '../fixtures/models';
 
@@ -49,6 +49,21 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe('openRouterReasoningEffort', () => {
+  it.each([
+    ['openai/gpt-6.2-sol', 'low'],
+    ['openai/gpt-6.1-sol', 'low'],
+    ['anthropic/claude-sonnet-5.5', 'low'],
+    ['google/gemini-3.8-flash', 'low'],
+    ['openai/gpt-6-luna', 'none'],
+    ['anthropic/claude-sonnet-5', 'none'],
+    ['anthropic/claude-opus-5', 'none'],
+  ])('%s with reasoning off asks for %s', (model, effort) => {
+    expect(openRouterReasoningEffort(model, false)).toBe(effort);
+    expect(openRouterReasoningEffort(model, true)).toBe('medium');
+  });
 });
 
 describe('OpenRouterProvider', () => {

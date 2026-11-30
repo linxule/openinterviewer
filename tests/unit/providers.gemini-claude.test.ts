@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeminiProvider } from '@/lib/providers/gemini';
-import { ClaudeProvider } from '@/lib/providers/claude';
+import { ClaudeProvider, getClaudeThinkingConfig } from '@/lib/providers/claude';
 import {
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
@@ -165,12 +165,29 @@ describe('GeminiProvider Interactions API', () => {
   });
 });
 
+describe('getClaudeThinkingConfig', () => {
+  it.each([
+    'claude-opus-5-5',
+    'claude-fable-5',
+    'claude-fable-5-2',
+    'claude-mythos-5-1',
+  ])('%s keeps adaptive thinking when reasoning is off, because it cannot be turned off', (model) => {
+    expect(getClaudeThinkingConfig(model, false)).toEqual({ type: 'adaptive', display: 'omitted' });
+  });
+
+  it('still turns thinking off on a dated Opus 5 snapshot', () => {
+    expect(getClaudeThinkingConfig('claude-opus-5-20260801', false)).toEqual({ type: 'disabled' });
+  });
+});
+
 describe('ClaudeProvider native structured output', () => {
   it.each([
-    ['claude-sonnet-5-5', 'between_tools'],
-    ['claude-sonnet-5', 'disabled'],
-    ['claude-haiku-4-5', 'disabled'],
-  ])('%s uses compatible reasoning-off semantics without forced tools or sampling', async (model, thinkingType) => {
+    ['claude-sonnet-5-5', { type: 'between_tools' }],
+    ['claude-sonnet-5', { type: 'disabled' }],
+    ['claude-haiku-4-5', { type: 'disabled' }],
+    // Thinking cannot be turned off on these models.
+    ['claude-fable-5', { type: 'adaptive', display: 'omitted' }],
+  ])('%s uses compatible reasoning-off semantics without forced tools or sampling', async (model, thinking) => {
     claudeCreateMock.mockResolvedValue({
       content: [
         { type: 'redacted_thinking', data: 'opaque synthetic block' },
@@ -188,7 +205,7 @@ describe('ClaudeProvider native structured output', () => {
     expect(result).toEqual(interview);
     expect(claudeCreateMock).toHaveBeenCalledTimes(1);
     const request = claudeCreateMock.mock.calls[0][0];
-    expect(request.thinking).toEqual({ type: thinkingType });
+    expect(request.thinking).toEqual(thinking);
     expect(request.output_config.format.type).toBe('json_schema');
     expect(request.output_config.format.schema.additionalProperties).toBe(false);
     expect(request.messages).toEqual([{ role: 'user', content: 'Hello' }]);

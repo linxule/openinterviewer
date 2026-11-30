@@ -127,6 +127,12 @@ function usesBetweenToolsThinking(model: string): boolean {
   return /^claude-sonnet-5-5(?:$|-)/.test(model);
 }
 
+// Opus 5.5 and every Fable and Mythos 5 model reject both `disabled` and
+// `between_tools`: their thinking cannot be turned off.
+function thinkingAlwaysOn(model: string): boolean {
+  return /^claude-(?:opus-5-5|(?:fable|mythos)-5)(?:$|-)/.test(model);
+}
+
 // SDK 0.127.0 has not yet added Sonnet 5.5's documented wire variant. Keep
 // the extension local to request construction; old models retain their types.
 type ClaudeThinkingConfig = Anthropic.ThinkingConfigParam | { type: 'between_tools' };
@@ -135,7 +141,9 @@ export function getClaudeThinkingConfig(
   model: string,
   enableReasoning?: boolean,
 ): ClaudeThinkingConfig | undefined {
-  if (enableReasoning === false) return { type: usesBetweenToolsThinking(model) ? 'between_tools' : 'disabled' };
+  if (enableReasoning === false && !thinkingAlwaysOn(model)) {
+    return { type: usesBetweenToolsThinking(model) ? 'between_tools' : 'disabled' };
+  }
   if (supportsAdaptiveThinking(model)) return { type: 'adaptive', display: 'omitted' };
   return undefined;
 }
