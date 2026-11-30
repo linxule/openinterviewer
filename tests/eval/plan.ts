@@ -22,13 +22,14 @@ export interface Plan {
   participantOutputTokens: number;
 }
 
-/** An upper bound: every persona runs to the turn cap. */
-export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas'>): Plan {
+/** An upper bound: every conversation runs to the turn cap. */
+export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'>): Plan {
   const study = evalStudy(setup.interviewer, setup.instructions);
   const opening = buildInterviewerPrompt(new InterviewState(study, 0).input());
   const prompt = opening.system.length + opening.input.length + JSON.stringify(interviewerReplySchema).length;
   const turns = setup.maxTurns;
   const personas = setup.personas.length;
+  const repeats = setup.repeats;
   let interviewerChars = 0;
   let participantChars = 0;
   for (const persona of setup.personas) {
@@ -38,20 +39,20 @@ export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 
     for (let k = 1; k <= turns; k += 1) participantChars += participant + k * ASSUMED_QUESTION_CHARS + (k - 1) * ASSUMED_ANSWER_CHARS;
   }
   return {
-    interviewerCalls: personas * (turns + 1),
-    participantCalls: personas * turns,
-    interviewerInputTokens: Math.ceil(interviewerChars / CHARS_PER_TOKEN),
-    interviewerOutputTokens: personas * (turns + 1) * ASSUMED_INTERVIEWER_OUTPUT_TOKENS,
-    participantInputTokens: Math.ceil(participantChars / CHARS_PER_TOKEN),
-    participantOutputTokens: personas * turns * ASSUMED_PARTICIPANT_OUTPUT_TOKENS,
+    interviewerCalls: repeats * personas * (turns + 1),
+    participantCalls: repeats * personas * turns,
+    interviewerInputTokens: repeats * Math.ceil(interviewerChars / CHARS_PER_TOKEN),
+    interviewerOutputTokens: repeats * personas * (turns + 1) * ASSUMED_INTERVIEWER_OUTPUT_TOKENS,
+    participantInputTokens: repeats * Math.ceil(participantChars / CHARS_PER_TOKEN),
+    participantOutputTokens: repeats * personas * turns * ASSUMED_PARTICIPANT_OUTPUT_TOKENS,
   };
 }
 
-export function describePlan(setup: Pick<EvalSetup, 'interviewer' | 'participant' | 'instructions' | 'maxTurns' | 'personas'>): string {
+export function describePlan(setup: Pick<EvalSetup, 'interviewer' | 'participant' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'>): string {
   const plan = planRun(setup);
   const n = (value: number) => value.toLocaleString('en-GB');
   return [
-    `Interview evaluation plan: ${setup.personas.length} personas, turn cap ${setup.maxTurns}, upper bound (every persona runs to the cap).`,
+    `Interview evaluation plan: ${setup.personas.length} personas, ${setup.repeats} conversation${setup.repeats === 1 ? '' : 's'} each, turn cap ${setup.maxTurns}, upper bound (every conversation runs to the cap).`,
     `  interviewer ${setup.interviewer.provider}:${setup.interviewer.model}: at most ${plan.interviewerCalls} calls, about ${n(plan.interviewerInputTokens)} input and ${n(plan.interviewerOutputTokens)} output tokens`,
     `  participant ${setup.participant.provider}:${setup.participant.model}: at most ${plan.participantCalls} calls, about ${n(plan.participantInputTokens)} input and ${n(plan.participantOutputTokens)} output tokens`,
     `  total: at most ${plan.interviewerCalls + plan.participantCalls} calls`,

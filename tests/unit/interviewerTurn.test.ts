@@ -244,7 +244,7 @@ describe('how a turn ends the interview', () => {
     const prompts: string[] = [];
     respond = (prompt) => {
       prompts.push(prompt);
-      const next = /Not yet asked: \[([^\]]+)\]/.exec(prompt)?.[1];
+      const next = /^\[([^\]]+)\] not asked$/m.exec(prompt)?.[1];
       return next ? interviewerReplyText(`Question for ${next}?`, { asks: next }) : interviewerReplyText(null, { farewell: FAREWELL });
     };
     const session: Turn[] = [];
@@ -260,7 +260,7 @@ describe('how a turn ends the interview', () => {
     const asked = session.filter((t) => t.role === 'interviewer' && !t.concludes).map((t) => t.text);
     expect(asked).toEqual(['Question for opening?', 'Question for set-aside?', 'Question for closing?']);
     expect(session.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
-    expect(prompts.at(-1)).toContain(`Not yet asked: none. ${ALL_ASKED}`);
+    expect(prompts.at(-1)).toContain(`[closing] asked or answered by turn 5\n${ALL_ASKED}`);
   });
 
   it.each([

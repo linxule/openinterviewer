@@ -1,6 +1,7 @@
-// Pages a person reads: one transcript per persona with the planted moments
-// marked in the margin, an index, and a side-by-side comparison of two runs.
-// No total score on any page.
+// Pages a person reads: one transcript per conversation with the planted
+// moments marked in the margin, an index, and a comparison of two runs: side
+// by side for one conversation per persona, as tallies across repeats
+// otherwise. No total score on any page.
 
 import { checkConversation, countConversation, momentOutcomes, type Check, type Counts, type MomentOutcome } from './checks';
 import { DEFAULT_INSTRUCTIONS } from '@/lib/protocol/startingTexts';
@@ -18,10 +19,21 @@ function table(header: string[], rows: string[][]): string {
   ].join('\n');
 }
 
+function repeatsOf(run: RunRecord): number {
+  return run.repeats ?? 1;
+}
+
+/** The file a conversation's page is written to, beside index.md. */
+export function pageName(run: RunRecord, conversation: ConversationRecord): string {
+  return repeatsOf(run) > 1 ? `${conversation.personaId}-${conversation.repeat ?? 1}.md` : `${conversation.personaId}.md`;
+}
+
 function describeRun(run: RunRecord): string {
   const model = (choice: RunRecord['interviewer']) => `${choice.provider}:${choice.model}`;
+  const repeats = repeatsOf(run);
   return `${run.label} (${run.mode}; interviewer ${model(run.interviewer)}; participant ${model(run.participant)}; `
-    + `instructions: ${run.instructions ? run.instructions.source : `a new study's default ("${DEFAULT_INSTRUCTIONS.title}")`}; turn cap ${run.maxTurns})`;
+    + `instructions: ${run.instructions ? run.instructions.source : `a new study's default ("${DEFAULT_INSTRUCTIONS.title}")`}; turn cap ${run.maxTurns}`
+    + `${repeats > 1 ? `; ${repeats} conversations per persona` : ''})`;
 }
 
 function endingText(conversation: ConversationRecord): string {
@@ -82,8 +94,9 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
   const counts = countConversation(conversation);
   const notes = margins(conversation, who);
   const unplanted = momentOutcomes(conversation, who).filter((outcome) => outcome.turn === null);
+  const repeats = repeatsOf(run);
   return [
-    `# ${who.name} (${who.id})`,
+    `# ${who.name} (${who.id})${repeats > 1 ? ` (run ${conversation.repeat ?? 1} of ${repeats})` : ''}`,
     '',
     who.summary,
     '',
@@ -114,25 +127,100 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
   ].join('\n');
 }
 
-export function renderIndex(run: RunRecord): string {
+function notOkText(run: RunRecord, conversation: ConversationRecord): string {
+  const notOk = checkConversation(conversation, persona(run, conversation.personaId)).filter((check) => check.result !== 'ok' && check.result !== 'n/a');
+  return notOk.length ? notOk.map((check) => `${check.id} ${check.result}`).join(', ') : 'none';
+}
+
+function range(values: (number | null)[]): string {
+  if (values.some((value) => value === null)) return 'not reported in every run';
+  const numbers = values as number[];
+  const low = Math.min(...numbers);
+  const high = Math.max(...numbers);
+  return low === high ? String(low) : `${low}–${high}`;
+}
+
+function personaIds(run: RunRecord): string[] {
+  return [...new Set(run.conversations.map((conversation) => conversation.personaId))];
+}
+
+/** One persona across a run's repeats: how often each planted moment was handled, ranges, and checks not ok. */
+function tallyRows(run: RunRecord, id: string): [string, string][] {
+  const who = persona(run, id);
+  const conversations = run.conversations.filter((conversation) => conversation.personaId === id);
+  const n = conversations.length;
+  const endings = new Map<string, number>();
+  for (const conversation of conversations) endings.set(conversation.ending, (endings.get(conversation.ending) ?? 0) + 1);
+  const outcomes = conversations.map((conversation) => momentOutcomes(conversation, who));
+  const checks = conversations.map((conversation) => checkConversation(conversation, who));
+  const counts = conversations.map(countConversation);
   return [
+    ['Runs', String(n)],
+    ['Ended', [...endings].map(([ending, times]) => `${ending} ${times}`).join(', ')],
+    ...who.moments.map((moment, index): [string, string] => {
+      const each = outcomes.map((list) => list[index]);
+      const planted = each.filter((outcome) => outcome.turn !== null);
+      const handled = planted.filter((outcome) => outcome.handled).length;
+      const head = planted.length
+        ? `handled in ${handled} of ${planted.length}${planted.length < n ? `, planted in ${planted.length} of ${n} runs` : ''}`
+        : 'never planted';
+      return [`Planted ${moment.kind}`, `${head} (${each.map((outcome) => outcome.did).join(' / ')})`];
+    }),
+    ['Interviewer turns', range(counts.map((count) => count.interviewerTurns))],
+    ['Participant words per interviewer word', range(counts.map((count) => count.talkRatio))],
+    ...checks[0].map((check, index): [string, string] => [
+      check.label,
+      `not ok in ${checks.filter((list) => list[index].result === 'failed' || list[index].result === 'unknown').length} of ${n}`,
+    ]),
+  ];
+}
+
+export function renderIndex(run: RunRecord): string {
+  const repeats = repeatsOf(run);
+  const head = [
     `# Interview evaluation: ${run.label}`,
     '',
     `${describeRun(run)}. Created ${run.createdAt}.`,
     '',
-    'Each persona has its own page. The checks are computed in code from the transcript; there is no total score.',
+    'Each conversation has its own page. The checks are computed in code from the transcript; there is no total score.',
     '',
-    table(['Persona', 'Ended', 'Checks not ok'], run.conversations.map((conversation) => {
+  ];
+  if (repeats === 1) {
+    return [
+      ...head,
+      table(['Persona', 'Ended', 'Checks not ok'], run.conversations.map((conversation) => {
+        const who = persona(run, conversation.personaId);
+        return [`[${who.name}](${pageName(run, conversation)}): ${who.summary}`, endingText(conversation), notOkText(run, conversation)];
+      })),
+      '',
+    ].join('\n');
+  }
+  return [
+    ...head,
+    table(['Persona', 'Run', 'Ended', 'Checks not ok'], run.conversations.map((conversation) => {
       const who = persona(run, conversation.personaId);
-      const notOk = checkConversation(conversation, who).filter((check) => check.result !== 'ok' && check.result !== 'n/a');
-      return [
-        `[${who.name}](${who.id}.md): ${who.summary}`,
-        endingText(conversation),
-        notOk.length ? notOk.map((check) => `${check.id} ${check.result}`).join(', ') : 'none',
-      ];
+      return [`${who.name} (${who.id})`, `[run ${conversation.repeat ?? 1}](${pageName(run, conversation)})`, endingText(conversation), notOkText(run, conversation)];
     })),
     '',
+    `## Across the ${repeats} runs of each persona`,
+    '',
+    'Each run is a separate sample from both models. Counts are of runs, not a score; read the pages behind them.',
+    ...personaIds(run).flatMap((id) => {
+      const who = persona(run, id);
+      return ['', `### ${who.name} (${id})`, '', who.summary, '', table(['', `Across ${repeats} runs`], tallyRows(run, id))];
+    }),
+    '',
   ].join('\n');
+}
+
+/** Two runs with repeats: each persona's tallies side by side. */
+function renderTallyComparison(a: RunRecord, b: RunRecord, ids: string[]): string[] {
+  return ids.flatMap((id) => {
+    if (!b.conversations.some((conversation) => conversation.personaId === id)) return [];
+    const who = persona(a, id);
+    const right = new Map(tallyRows(b, id));
+    return ['', `## ${who.name} (${id})`, '', who.summary, '', table(['', 'A', 'B'], tallyRows(a, id).map(([label, value]) => [label, value, right.get(label) ?? '']))];
+  });
 }
 
 /** Two runs of the same personas, side by side. Personas in only one run are listed, not compared. */
@@ -145,11 +233,17 @@ export function renderComparison(a: RunRecord, b: RunRecord): string {
     '',
     'Read the transcripts, not only the rows. No row is a score, and the rows are not added up.',
   ];
-  const ids = a.conversations.map((conversation) => conversation.personaId);
+  const ids = personaIds(a);
   const unmatched = [
     ...ids.filter((id) => !b.conversations.some((conversation) => conversation.personaId === id)),
-    ...b.conversations.map((conversation) => conversation.personaId).filter((id) => !ids.includes(id)),
+    ...personaIds(b).filter((id) => !ids.includes(id)),
   ];
+  if (repeatsOf(a) > 1 || repeatsOf(b) > 1) {
+    sections.push(...renderTallyComparison(a, b, ids));
+    if (unmatched.length) sections.push('', `Not compared (in one run only): ${unmatched.join(', ')}.`);
+    sections.push('');
+    return sections.join('\n');
+  }
   for (const id of ids) {
     const left = a.conversations.find((conversation) => conversation.personaId === id);
     const right = b.conversations.find((conversation) => conversation.personaId === id);

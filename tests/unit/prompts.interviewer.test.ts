@@ -82,7 +82,7 @@ describe('foldGuideState', () => {
 
     const state = foldGuideState(makeProtocol().guide, turns);
 
-    expect([...state.covered]).toEqual(['opening', 'set-aside']);
+    expect([...state.covered]).toEqual([['opening', 3], ['set-aside', 5]]);
     expect([...state.profile.values()]).toEqual([{ fieldId: 'role', value: null, status: 'refused' }]);
     expect(state.revisit).toEqual([4]);
   });

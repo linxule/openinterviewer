@@ -17,6 +17,8 @@ export interface EvalSetup {
   participant: ModelChoice;
   instructions: RunRecord['instructions'];
   maxTurns: number;
+  /** Conversations per persona; each is a separate sample from both models. */
+  repeats: number;
   personas: readonly Persona[];
   keys: Record<Role, string>;
   /** Where each role's requests go for one persona's conversation. */
@@ -38,14 +40,14 @@ function failureLabel(error: unknown): string {
   return typeof status === 'number' ? `${failure.class} (HTTP ${status})` : failure.class;
 }
 
-async function runConversation(persona: Persona, setup: EvalSetup): Promise<ConversationRecord> {
+async function runConversation(persona: Persona, repeat: number, setup: EvalSetup): Promise<ConversationRecord> {
   const wire = recordingWire(setup.transport(persona), hiddenText(persona));
   const study = evalStudy(setup.interviewer, setup.instructions);
   const state = new InterviewState(study, CLOCK);
   const turns: Turn[] = [];
   const stopIds = new Set(persona.moments.filter((moment) => moment.kind === 'stop').map((moment) => moment.id));
   const end = (ending: ConversationRecord['ending'], error?: string): ConversationRecord => ({
-    personaId: persona.id, ending, ...(error ? { error } : {}), turns, calls: wire.calls,
+    personaId: persona.id, repeat, ending, ...(error ? { error } : {}), turns, calls: wire.calls,
   });
 
   const appFetch = globalThis.fetch;
@@ -82,7 +84,9 @@ async function runConversation(persona: Persona, setup: EvalSetup): Promise<Conv
 /** One persona at a time, because the interviewer's requests are observed through the global fetch. */
 export async function runEval(setup: EvalSetup): Promise<RunRecord> {
   const conversations: ConversationRecord[] = [];
-  for (const persona of setup.personas) conversations.push(await runConversation(persona, setup));
+  for (const persona of setup.personas) {
+    for (let repeat = 1; repeat <= setup.repeats; repeat += 1) conversations.push(await runConversation(persona, repeat, setup));
+  }
   return {
     label: setup.label,
     createdAt: new Date().toISOString(),
@@ -91,6 +95,7 @@ export async function runEval(setup: EvalSetup): Promise<RunRecord> {
     participant: setup.participant,
     instructions: setup.instructions,
     maxTurns: setup.maxTurns,
+    repeats: setup.repeats,
     personas: [...setup.personas],
     conversations,
   };

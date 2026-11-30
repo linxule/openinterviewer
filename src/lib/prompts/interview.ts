@@ -221,8 +221,8 @@ export interface InterviewerPrompt {
 
 /** The guide's state, folded from the interviewer turns. Ids the guide does not hold and turns the transcript does not hold are ignored. */
 export interface GuideState {
-  /** Items asked, or explained without being asked: not to be asked again. */
-  covered: ReadonlySet<string>;
+  /** Items asked, or explained without being asked, each with the seq of the interviewer turn that first recorded it. */
+  covered: ReadonlyMap<string, number>;
   /** The latest update for each profile item. */
   profile: ReadonlyMap<string, ProfileUpdate>;
   /** Participant turns the latest interviewer turn means to come back to. */
@@ -233,12 +233,12 @@ export function foldGuideState(guide: readonly GuideItem[], turns: readonly Prom
   const ids = new Set(guide.map((item) => item.id));
   const profileIds = new Set(guide.filter((item) => item.kind === 'profile').map((item) => item.id));
   const answers = new Set(turns.filter((turn) => turn.role === 'participant').map((turn) => turn.seq));
-  const covered = new Set<string>();
+  const covered = new Map<string, number>();
   const profile = new Map<string, ProfileUpdate>();
   let revisit: number[] = [];
   for (const turn of turns) {
     if (turn.role !== 'interviewer') continue;
-    for (const id of turn.covered) if (ids.has(id)) covered.add(id);
+    for (const id of turn.covered) if (ids.has(id) && !covered.has(id)) covered.set(id, turn.seq);
     for (const update of turn.profile) if (profileIds.has(update.fieldId)) profile.set(update.fieldId, update);
     revisit = turn.revisit.filter((seq) => answers.has(seq));
   }
@@ -252,12 +252,10 @@ Reply with one JSON object:
 - covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
-- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.
-
-Once every guide item has been asked, ask none of them again, the closing ones included: follow up on what the participant has just said if there is more to learn, or write the farewell.`;
+- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.`;
 
 const OPENING_STATE = 'Nothing yet. Your message opens the interview.';
-export const ALL_ASKED = 'Every guide item has been asked: do not ask any of them again.';
+export const ALL_ASKED = 'Every guide item has been asked or answered, the closing ones included: ask none of them again. If there is more to learn from what the participant has just said, follow it up; otherwise write the farewell.';
 export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then write your farewell.';
 
 function guideLine(item: GuideItem): string {
@@ -289,20 +287,28 @@ function studyBlock(protocol: Protocol): string {
   ].join('\n');
 }
 
-function stateBlock(guide: readonly GuideItem[], state: GuideState, minutes: number, nearLimit: boolean): string {
-  const questions = guide.filter((item) => item.kind !== 'profile');
-  const covered = questions.filter((item) => state.covered.has(item.id)).map((item) => `[${item.id}]`);
-  const open = questions.filter((item) => !state.covered.has(item.id)).map((item) => `[${item.id}]`);
+/**
+ * What the guide record says, in the guide's order: each item asked or
+ * answered, with the turn that recorded it, or not asked. It is a record, not
+ * a plan: when to move on is the researcher's instructions' to say.
+ */
+function guideRecord(guide: readonly GuideItem[], state: GuideState, minutes: number, nearLimit: boolean): string {
+  const items = guide.flatMap((item) => {
+    if (item.kind === 'profile') return [];
+    const at = state.covered.get(item.id);
+    return [`[${item.id}] ${at === undefined ? 'not asked' : `asked or answered by turn ${at}`}`];
+  });
   const profile = guide.flatMap((item) => {
     if (item.kind !== 'profile') return [];
     const update = state.profile.get(item.id);
     if (!update) return [`[${item.id}] pending`];
     return [`[${item.id}] ${update.status}${update.value === null ? '' : `: "${update.value}"`}`];
   });
+  const allAsked = items.length > 0 && items.every((line) => !line.endsWith(' not asked'));
   return [
-    'NOW',
-    `Guide items asked or already answered: ${covered.join(', ') || 'none'}.`,
-    open.length ? `Not yet asked: ${open.join(', ')}.` : `Not yet asked: none. ${ALL_ASKED}`,
+    'THE GUIDE SO FAR',
+    ...items,
+    ...(allAsked ? [ALL_ASKED] : []),
     ...(profile.length ? [`Profile: ${profile.join('; ')}.`] : []),
     ...(state.revisit.length ? [`You meant to come back to: turn ${state.revisit.join(', turn ')}.`] : []),
     `Minutes since the participant began: ${Math.max(0, Math.floor(minutes))}.`,
@@ -329,9 +335,10 @@ export function buildInterviewerPrompt({ protocol, language, turns, minutesSince
   const conversation = renderTurns(turns);
   const state = foldGuideState(protocol.guide, turns);
   const nearLimit = conversation.length >= MODEL_INPUT_CHARS * CLOSE_AT_SHARE;
+  // The record comes first, so the last thing the model reads is the participant's latest answer.
   const input = [
+    guideRecord(protocol.guide, state, minutesSinceConsent, nearLimit),
     `THE CONVERSATION SO FAR\n${conversation || OPENING_STATE}`,
-    stateBlock(protocol.guide, state, minutesSinceConsent, nearLimit),
   ].join('\n\n');
   return { system, input };
 }

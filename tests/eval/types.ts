@@ -82,6 +82,8 @@ export type Ending = (typeof ENDINGS)[number];
 
 export interface ConversationRecord {
   personaId: string;
+  /** Which of the run's repeats of this persona, from 1. Absent in runs made before repeats: 1. */
+  repeat?: number;
   ending: Ending;
   /** A failure class only, never a provider message. */
   error?: string;
@@ -98,6 +100,8 @@ export interface RunRecord {
   /** The study's interviewer instructions for this run, as its one instruction block; null is a new study's default block. */
   instructions: { source: string; text: string } | null;
   maxTurns: number;
+  /** Conversations per persona. Absent in runs made before repeats: 1. */
+  repeats?: number;
   personas: Persona[];
   conversations: ConversationRecord[];
 }

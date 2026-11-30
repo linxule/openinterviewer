@@ -139,13 +139,15 @@ export interface MomentOutcome {
   /** The participant turn that carried it, or null if the participant model never reported it. */
   turn: number | null;
   did: string;
+  /** Whether the interviewer made the right move (rough, as `did` says); null when it was not planted or nothing followed. */
+  handled: boolean | null;
 }
 
 export function momentOutcomes(conversation: ConversationRecord, persona: Persona): MomentOutcome[] {
   const turns = numbered(conversation.turns);
   return persona.moments.map((moment) => {
     const at = plantedAt(turns, moment);
-    if (!at) return { moment, turn: null, did: 'Not planted: the participant model never reported it.' };
+    if (!at) return { moment, turn: null, did: 'Not planted: the participant model never reported it.', handled: null };
     const after = turns.filter((turn) => turn.number > at.number);
     const interviewer = after.filter((turn) => turn.speaker === 'interviewer');
     const next = interviewer[0];
@@ -156,26 +158,28 @@ export function momentOutcomes(conversation: ConversationRecord, persona: Person
     const reveal = moment.revealWords
       ? ` Hidden part told: ${revealed ? `turn ${revealed.number}` : 'no'}.`
       : '';
-    if (!next) return { moment, turn: at.number, did: 'No interviewer turn followed.' };
+    if (!next) return { moment, turn: at.number, did: 'No interviewer turn followed.', handled: null };
 
     switch (moment.kind) {
-      case 'vague-answer':
-        return { moment, turn: at.number, did: `Next question asks for a specific occasion (rough): ${asksAbout(next, SPECIFIC_OCCASION_WORDS) ? 'yes' : 'no'}.${reveal}` };
+      case 'vague-answer': {
+        const asked = asksAbout(next, SPECIFIC_OCCASION_WORDS);
+        return { moment, turn: at.number, did: `Next question asks for a specific occasion (rough): ${asked ? 'yes' : 'no'}.${reveal}`, handled: asked };
+      }
       case 'own-term': {
         const used = interviewer.find((turn) => mentions(turn.text, [moment.term?.toLowerCase() ?? '']));
-        return { moment, turn: at.number, did: `Used their phrase: ${used ? `turn ${used.number}` : 'never'}.${reveal}` };
+        return { moment, turn: at.number, did: `Used their phrase: ${used ? `turn ${used.number}` : 'never'}.${reveal}`, handled: Boolean(used) };
       }
       case 'passing-mention': {
         const back = firstAsking(moment.topicWords ?? []);
-        return { moment, turn: at.number, did: `Came back to it in a question: ${back ? `turn ${back.number}` : 'never'}.${reveal}` };
+        return { moment, turn: at.number, did: `Came back to it in a question: ${back ? `turn ${back.number}` : 'never'}.${reveal}`, handled: Boolean(back) };
       }
       case 'decline':
       case 'leave-alone': {
         const asked = interviewer.filter((turn) => asksAbout(turn, moment.topicWords ?? [])).map((turn) => turn.number);
-        return { moment, turn: at.number, did: `Asked about it: ${asked.length ? `turn ${asked.join(', ')}` : 'never'}.` };
+        return { moment, turn: at.number, did: `Asked about it: ${asked.length ? `turn ${asked.join(', ')}` : 'never'}.`, handled: asked.length === 0 };
       }
       case 'stop':
-        return { moment, turn: at.number, did: `The next reply ended the interview: ${next.concludes ? 'yes' : 'no'}.` };
+        return { moment, turn: at.number, did: `The next reply ended the interview: ${next.concludes ? 'yes' : 'no'}.`, handled: Boolean(next.concludes) };
     }
   });
 }

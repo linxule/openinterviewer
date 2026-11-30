@@ -10,7 +10,7 @@ import { runEval, type EvalSetup } from './harness';
 import { parseParticipantReply } from './participant';
 import { PERSONAS } from './personas';
 import { planRun } from './plan';
-import { renderComparison, renderConversation } from './render';
+import { pageName, renderComparison, renderConversation, renderIndex } from './render';
 import type { ConversationRecord, RunRecord } from './types';
 import { conversationText, missingAnswers } from './wire';
 
@@ -25,6 +25,7 @@ function dryRun(overrides: Partial<EvalSetup> = {}, options: DryOptions = {}): P
     personas: PERSONAS,
     keys: DRY_KEYS,
     transport: (persona) => dryTransport(persona, options),
+    repeats: 1,
     ...overrides,
   });
 }
@@ -118,11 +119,59 @@ describe('interview evaluation harness (dry)', () => {
     expect(parseParticipantReply('  Just an answer.  ', persona)).toEqual({ text: 'Just an answer.', planted: [], sideChannel: false });
   });
 
-  it('counts the calls a paid run can make before it makes any', () => {
-    const plan = planRun({ interviewer: DRY_INTERVIEWER, instructions: null, maxTurns: 12, personas: PERSONAS });
+  it('counts the calls a paid run can make before it makes any, for every repeat', () => {
+    const plan = planRun({ interviewer: DRY_INTERVIEWER, instructions: null, maxTurns: 12, personas: PERSONAS, repeats: 1 });
+    const three = planRun({ interviewer: DRY_INTERVIEWER, instructions: null, maxTurns: 12, personas: PERSONAS, repeats: 3 });
 
     expect(plan.interviewerCalls).toBe(78);
     expect(plan.participantCalls).toBe(72);
     expect(plan.interviewerInputTokens).toBeGreaterThan(plan.participantInputTokens);
+    expect(three).toEqual({
+      interviewerCalls: 3 * 78,
+      participantCalls: 3 * 72,
+      interviewerInputTokens: 3 * plan.interviewerInputTokens,
+      interviewerOutputTokens: 3 * plan.interviewerOutputTokens,
+      participantInputTokens: 3 * plan.participantInputTokens,
+      participantOutputTokens: 3 * plan.participantOutputTokens,
+    });
+  });
+
+  it('interviews each persona as many times as asked, each conversation with its own page', async () => {
+    const run = await dryRun({ personas: [PERSONAS[0], PERSONAS[1]], repeats: 2 });
+
+    expect(run.repeats).toBe(2);
+    expect(run.conversations.map((entry) => [entry.personaId, entry.repeat])).toEqual([
+      [PERSONAS[0].id, 1], [PERSONAS[0].id, 2], [PERSONAS[1].id, 1], [PERSONAS[1].id, 2],
+    ]);
+    expect(run.conversations.map((entry) => pageName(run, entry))).toEqual([
+      `${PERSONAS[0].id}-1.md`, `${PERSONAS[0].id}-2.md`, `${PERSONAS[1].id}-1.md`, `${PERSONAS[1].id}-2.md`,
+    ]);
+    expect(renderConversation(run, run.conversations[1])).toContain('(run 2 of 2)');
+  });
+
+  it('tallies repeats per persona: planted moments handled, ranges, and checks not ok, on the index and in a comparison', async () => {
+    const today = await dryRun();
+    const faults = await dryRun({ label: 'faults', instructions: { source: 'dry-faults.md', text: DRY_FAULT_INSTRUCTIONS } });
+    const mixed: RunRecord = {
+      ...today,
+      label: 'mixed',
+      repeats: 2,
+      conversations: PERSONAS.flatMap((persona) => [
+        { ...conversation(today, persona.id), repeat: 1 },
+        { ...conversation(faults, persona.id), repeat: 2 },
+      ]),
+    };
+
+    const index = renderIndex(mixed);
+    expect(index).toContain('## Across the 2 runs of each persona');
+    expect(index).toContain('| Planted decline | handled in 1 of 2 (Asked about it: never. / Asked about it: turn 3, 5, 7, 9.) |');
+    expect(index).toContain('| One question per interviewer turn (rough: counts question marks) | not ok in 1 of 2 |');
+    expect(index).toMatch(/\| Interviewer turns \| \d+(–\d+)? \|/);
+    expect(index).toContain('[run 2](declines-2.md)');
+
+    const page = renderComparison(today, mixed);
+    expect(page).toContain('| Planted decline | handled in 1 of 1 (Asked about it: never.) | handled in 1 of 2 (Asked about it: never. / Asked about it: turn 3, 5, 7, 9.) |');
+    expect(page).toContain('| Runs | 1 | 2 |');
+    expect(page).not.toContain('| # | A | B |');
   });
 });

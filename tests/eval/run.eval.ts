@@ -16,6 +16,7 @@
 //   EVAL_BASELINE=<run.json>              an earlier run to compare this one with
 //   EVAL_PERSONAS=<id>,<id>               a subset (default: all six)
 //   EVAL_MAX_TURNS=<n>                    participant answers per conversation at most (default 12)
+//   EVAL_REPEATS=<n>                      conversations per persona (default 1); the index and comparison tally them
 //   EVAL_LABEL, EVAL_OUT                  the run's name and output directory (default under $TMPDIR/oi-eval)
 // Keys come from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY,
 // whichever the two providers need. They are never printed or written.
@@ -31,7 +32,7 @@ import { runEval, type EvalSetup } from './harness';
 import { KEY_ENV } from './interviewer';
 import { PERSONAS } from './personas';
 import { describePlan } from './plan';
-import { renderComparison, renderConversation, renderIndex } from './render';
+import { pageName, renderComparison, renderConversation, renderIndex } from './render';
 import type { ModelChoice, RunRecord } from './types';
 
 const env = process.env;
@@ -59,6 +60,8 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   const personas = wanted ? PERSONAS.filter((persona) => wanted.includes(persona.id)) : PERSONAS;
   const maxTurns = Number(env.EVAL_MAX_TURNS ?? 12);
   if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error('EVAL_MAX_TURNS must be a positive integer');
+  const repeats = Number(env.EVAL_REPEATS ?? 1);
+  if (!Number.isInteger(repeats) || repeats < 1) throw new Error('EVAL_REPEATS must be a positive integer');
   const file = env.EVAL_INSTRUCTIONS?.trim();
   const instructions = file ? { source: basename(file), text: readFileSync(file, 'utf8').trim() } : null;
   const label = env.EVAL_LABEL?.trim() || `${instructions ? basename(file as string).replace(/\.[^.]+$/, '') : 'default'}${dry ? '-dry' : ''}`;
@@ -66,7 +69,7 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   if (dry) {
     return {
       setup: {
-        label, mode: 'dry', interviewer: DRY_INTERVIEWER, participant: DRY_PARTICIPANT, instructions, maxTurns, personas,
+        label, mode: 'dry', interviewer: DRY_INTERVIEWER, participant: DRY_PARTICIPANT, instructions, maxTurns, repeats, personas,
         transport: (persona) => dryTransport(persona),
       },
       keys: () => DRY_KEYS,
@@ -76,7 +79,7 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   const participant = choice('EVAL_PARTICIPANT');
   return {
     setup: {
-      label, mode: 'paid', interviewer, participant, instructions, maxTurns, personas,
+      label, mode: 'paid', interviewer, participant, instructions, maxTurns, repeats, personas,
       transport: () => ({ interviewer: appFetch, participant: appFetch }),
     },
     keys: () => ({ interviewer: key(interviewer), participant: key(participant) }),
@@ -89,7 +92,7 @@ function write(run: RunRecord, out: string): string[] {
   writeFileSync(written[0], `${JSON.stringify(run, null, 2)}\n`);
   writeFileSync(written[1], renderIndex(run));
   for (const conversation of run.conversations) {
-    const page = join(out, `${conversation.personaId}.md`);
+    const page = join(out, pageName(run, conversation));
     writeFileSync(page, renderConversation(run, conversation));
     written.push(page);
   }
@@ -107,7 +110,7 @@ function summary(run: RunRecord): string {
     const persona = run.personas.find((candidate) => candidate.id === conversation.personaId);
     const notOk = persona ? checkConversation(conversation, persona).filter((check) => check.result === 'failed' || check.result === 'unknown') : [];
     const counts = countConversation(conversation);
-    return `  ${conversation.personaId}: ${conversation.ending}${conversation.error ? ` (${conversation.error})` : ''}, `
+    return `  ${conversation.personaId}${(run.repeats ?? 1) > 1 ? ` run ${conversation.repeat ?? 1}` : ''}: ${conversation.ending}${conversation.error ? ` (${conversation.error})` : ''}, `
       + `${counts.interviewerCalls} interviewer and ${counts.participantCalls} participant calls; `
       + `checks not ok: ${notOk.length ? notOk.map((check) => `${check.id} ${check.result}`).join(', ') : 'none'}`;
   });
