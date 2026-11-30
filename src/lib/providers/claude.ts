@@ -119,7 +119,7 @@ function convertForClaude(node: unknown): unknown {
 }
 
 function supportsAdaptiveThinking(model: string): boolean {
-  return /^claude-(?:sonnet|opus|fable|mythos)-5(?:$|-)/.test(model)
+  return /^claude-(?:sonnet|opus|haiku|fable|mythos)-5(?:$|-)/.test(model)
     || /^claude-(?:sonnet|opus)-4-[678](?:$|-)/.test(model);
 }
 

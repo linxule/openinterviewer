@@ -68,19 +68,21 @@ export interface AIModelOption {
 
 // Available Gemini models
 export const GEMINI_MODELS: AIModelOption[] = [
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: 'Balanced speed and cost' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', desc: 'Fastest Gemini 4 model' },
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon', desc: 'Balanced Gemini 4 capability and speed' },
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', desc: 'Higher capability Gemini 4 model' },
   { id: 'gemini-4-argon', label: 'Gemini 4 Argon', desc: 'Highest capability Gemini 4 model' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: 'Previous generation; balanced speed and cost' },
 ];
 
 // Available Claude models
 export const CLAUDE_MODELS: AIModelOption[] = [
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', desc: 'Latest balanced capability and speed' },
-  { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', desc: 'Optimized for speed' },
-  { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Balanced capability and speed' },
-  { id: 'claude-opus-5', label: 'Claude Opus 5', desc: 'Highest capability' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', desc: 'Balanced capability and speed' },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', desc: 'Highest capability' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', desc: 'Fastest and lowest cost' },
+  { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Previous Sonnet' },
+  { id: 'claude-opus-5', label: 'Claude Opus 5', desc: 'Previous Opus' },
+  { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', desc: 'Previous Haiku' },
   { id: 'claude-fable-5', label: 'Claude Fable 5', desc: 'Creative and expressive' },
 ];
 
@@ -98,17 +100,19 @@ export const OPENROUTER_MODELS: AIModelOption[] = [
   { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', desc: 'Newest balanced quality and cost' },
   { id: 'openai/gpt-6.1-sol', label: 'GPT-6.1 Sol', desc: 'Balanced quality and cost' },
   { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', desc: 'Cost-efficient' },
-  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', desc: 'Latest balanced capability and speed' },
-  { id: 'anthropic/claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Balanced capability and speed' },
-  { id: 'anthropic/claude-opus-5', label: 'Claude Opus 5', desc: 'Highest capability' },
-  { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: 'Fast multimodal model' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', desc: 'Balanced capability and speed' },
+  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', desc: 'Fastest and lowest cost' },
+  { id: 'google/gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', desc: 'Fastest Gemini 4 model' },
+  { id: 'anthropic/claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Previous Sonnet' },
+  { id: 'anthropic/claude-opus-5', label: 'Claude Opus 5', desc: 'Previous Opus' },
+  { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: 'Previous generation' },
 ];
 
 // Default models for each provider
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
-export const DEFAULT_OPENAI_MODEL = 'gpt-6.1-sol';
-export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-6.1-sol';
+export const DEFAULT_OPENAI_MODEL = 'gpt-6.2-sol';
+export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-6.2-sol';
 
 // Link expiration options
 export type LinkExpirationOption = 'never' | '7days' | '30days' | '90days';

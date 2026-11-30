@@ -4,11 +4,11 @@ import { validateStudyConfig, validateStudyConfigUpdate } from '@/lib/studyConfi
 import { makeStudyConfig } from '../fixtures/models';
 
 describe('current model defaults and retired catalog enforcement', () => {
-  it('starts newly selected providers on balanced, explicitly named active models', () => {
-    expect(DEFAULT_MODEL_BY_PROVIDER.gemini).toBe('gemini-3.8-flash');
+  it('starts newly selected providers on current, explicitly named active models', () => {
+    expect(DEFAULT_MODEL_BY_PROVIDER.gemini).toBe('gemini-4-hydrogen');
     expect(DEFAULT_MODEL_BY_PROVIDER.claude).toBe('claude-sonnet-5-5');
-    expect(DEFAULT_MODEL_BY_PROVIDER.openai).toBe('gpt-6.1-sol');
-    expect(DEFAULT_MODEL_BY_PROVIDER.openrouter).toBe('openai/gpt-6.1-sol');
+    expect(DEFAULT_MODEL_BY_PROVIDER.openai).toBe('gpt-6.2-sol');
+    expect(DEFAULT_MODEL_BY_PROVIDER.openrouter).toBe('openai/gpt-6.2-sol');
   });
 
   it.each([
@@ -22,6 +22,8 @@ describe('current model defaults and retired catalog enforcement', () => {
     ['openai', 'gpt-6-sol'],
     ['openai', 'gpt-6-luna'],
     ['claude', 'claude-sonnet-5-5'],
+    ['claude', 'claude-opus-5-5'],
+    ['claude', 'claude-haiku-5-5'],
     ['claude', 'claude-sonnet-5'],
     ['claude', 'claude-opus-5'],
     ['claude', 'claude-fable-5'],

@@ -57,6 +57,8 @@ describe('openRouterReasoningEffort', () => {
     ['openai/gpt-6.1-sol', 'low'],
     ['anthropic/claude-sonnet-5.5', 'low'],
     ['google/gemini-3.8-flash', 'low'],
+    ['google/gemini-4-hydrogen', 'low'],
+    ['anthropic/claude-haiku-5.5', 'none'],
     ['openai/gpt-6-luna', 'none'],
     ['anthropic/claude-sonnet-5', 'none'],
     ['anthropic/claude-opus-5', 'none'],
@@ -128,6 +130,27 @@ describe('OpenRouterProvider', () => {
       allowFallbacks: false,
     });
     expect(sendMock.mock.calls[0][0].chatRequest.responseFormat).toBeUndefined();
+  });
+
+  it.each([
+    ['google/gemini-4-hydrogen', false],
+    ['openai/gpt-6-luna', true],
+  ])('%s: the wire schema keeps the bound keywords Google rejects = %s', async (model, keepsBounds) => {
+    sendMock.mockResolvedValue(completion(JSON.stringify({
+      statedPreferences: [], revealedPreferences: [], themes: [], contradictions: [],
+      keyInsights: ['Insight'], bottomLine: 'Bottom line.',
+    }), { model, provider: 'Upstream' }));
+
+    await new OpenRouterProvider(undefined, 'or-test').synthesizeInterview(
+      [],
+      makeStudyConfig({ aiProvider: 'openrouter', aiModel: model }),
+      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
+      null,
+    );
+
+    const wire = JSON.stringify(sendMock.mock.calls[0][0].chatRequest.responseFormat.jsonSchema.schema);
+    expect(/"(?:maxItems|minItems|maxLength|minimum|maximum)":/.test(wire)).toBe(keepsBounds);
+    expect(wire).toContain('"additionalProperties":false');
   });
 
   it('sends the study\'s own configured model and records requested/resolved model and upstream provider', async () => {

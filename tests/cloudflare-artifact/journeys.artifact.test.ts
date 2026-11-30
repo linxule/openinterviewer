@@ -66,8 +66,8 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     keyName: 'OPENAI_API_KEY',
     key: SYNTHETIC_SECRETS.OPENAI_API_KEY,
     defaultModel: DEFAULT_OPENAI_MODEL,
-    studyModel: 'gpt-6.2-sol',
-    servedModel: 'gpt-6.2-sol-2026-09-01',
+    studyModel: 'gpt-6.1-sol',
+    servedModel: 'gpt-6.1-sol-2026-09-01',
   },
   claude: {
     host: 'api.anthropic.com',
@@ -614,7 +614,7 @@ describe('fresh workspace object without WORKSPACE_BOOTSTRAP', () => {
     await expectUninitialized();
     // Sign-in is deliberately available on a held workspace (operators need it).
     const researcher = await signIn(app);
-    const create = await sendJson(app, '/api/studies', 'POST', { config: studyConfig('openai', 'gpt-6.2-sol') }, {
+    const create = await sendJson(app, '/api/studies', 'POST', { config: studyConfig('openai', 'gpt-6.1-sol') }, {
       Cookie: researcher,
       'Idempotency-Key': randomUUID(),
     });

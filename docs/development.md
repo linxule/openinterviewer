@@ -90,7 +90,7 @@ No adapter sends sampling parameters (`temperature`, `top_p`, `top_k`), repairs 
 
 ### Default models
 
-The defaults shown in study setup are `gemini-3.8-flash`, `claude-sonnet-5-5`, `gpt-6.1-sol`, and `openai/gpt-6.1-sol`. A saved study's explicit model takes precedence over environment defaults. For callers without a study, adapters can fall back to the provider-specific `*_MODEL` variable, then `AI_MODEL`, then their built-in default. See the [5.4.6 release notes](releases/v5.4.6.md) for removed picker options and how to migrate a saved study.
+The defaults shown in study setup are `gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol`, and `openai/gpt-6.2-sol`. A saved study's explicit model takes precedence over environment defaults. For callers without a study, adapters can fall back to the provider-specific `*_MODEL` variable, then `AI_MODEL`, then their built-in default. See the [5.4.6 release notes](releases/v5.4.6.md) for removed picker options and how to migrate a saved study.
 
 - GPT-6 Luna is available as a lower-cost OpenAI choice.
 - GPT-6.1 Sol and GPT-6.2 Sol require reasoning: turning extra reasoning off selects `low`, not the unsupported `none`.

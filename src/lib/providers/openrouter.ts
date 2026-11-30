@@ -64,6 +64,7 @@ import {
   type AggregateSynthesisPayload,
 } from './shared';
 import { isKnownProviderModel } from '../providerRegistry';
+import { toGeminiResponseSchema } from './gemini';
 import { resolveSynthesisModel } from './synthesisModel';
 
 const ROUTING_POLICY = {
@@ -93,7 +94,12 @@ type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & 
  */
 // These models require reasoning: OpenRouter lists no `none` among their
 // supported efforts, so "off" asks for the lowest one they accept.
-const REASONING_REQUIRED = /^(?:openai\/gpt-6\.[12]-sol|anthropic\/claude-sonnet-5\.5|google\/gemini-3\.8-flash)(?:$|[-:])/;
+const REASONING_REQUIRED = /^(?:openai\/gpt-6\.[12]-sol|anthropic\/claude-sonnet-5\.5|google\/gemini-(?:3\.8-flash|4-[a-z]+))(?:$|[-:])/;
+
+/** Google's models reject the same JSON Schema keywords behind OpenRouter as they do natively. */
+function wireSchema(model: string, schema: ProviderJsonSchema): ProviderJsonSchema {
+  return model.startsWith('google/') ? toGeminiResponseSchema(schema) : schema;
+}
 
 export function openRouterReasoningEffort(model: string, enableReasoning: boolean): 'medium' | 'low' | 'none' {
   if (enableReasoning) return 'medium';
@@ -187,7 +193,7 @@ export class OpenRouterProvider implements AIProvider {
                     type: 'json_schema' as const,
                     jsonSchema: {
                       name: options.schemaName || 'openinterviewer_response',
-                      schema: options.schema,
+                      schema: wireSchema(options.model, options.schema),
                       strict: true,
                     },
                   },

@@ -175,6 +175,13 @@ describe('getClaudeThinkingConfig', () => {
     expect(getClaudeThinkingConfig(model, false)).toEqual({ type: 'adaptive', display: 'omitted' });
   });
 
+  it('Haiku 5.5 thinks adaptively when reasoning is on or unset, and accepts off', () => {
+    expect(getClaudeThinkingConfig('claude-haiku-5-5', true)).toEqual({ type: 'adaptive', display: 'omitted' });
+    expect(getClaudeThinkingConfig('claude-haiku-5-5')).toEqual({ type: 'adaptive', display: 'omitted' });
+    expect(getClaudeThinkingConfig('claude-haiku-5-5', false)).toEqual({ type: 'disabled' });
+    expect(getClaudeThinkingConfig('claude-haiku-4-5', true)).toBeUndefined();
+  });
+
   it('still turns thinking off on a dated Opus 5 snapshot', () => {
     expect(getClaudeThinkingConfig('claude-opus-5-20260801', false)).toEqual({ type: 'disabled' });
   });
