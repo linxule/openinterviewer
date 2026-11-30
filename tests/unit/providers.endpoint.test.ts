@@ -126,7 +126,10 @@ const GATEWAY_ENV = {
   CF_AI_GATEWAY_TOKEN: RUN_TOKEN,
 };
 const GATEWAY_ROUTE = { accountId: ACCOUNT_ID, gatewayId: GATEWAY_ID, token: RUN_TOKEN } as const;
-const gatewayRequestUrl = (type: AIProviderType) => `${providerEndpoint(type, GATEWAY_ROUTE).baseURL}${REQUEST_PATH[type]}`;
+// Gemini's key also travels as `?key=`: a gateway that requires provider credentials does not
+// count the `x-goog-api-key` header as one.
+const gatewayRequestUrl = (type: AIProviderType) =>
+  `${providerEndpoint(type, GATEWAY_ROUTE).baseURL}${REQUEST_PATH[type]}${type === 'gemini' ? `?key=${KEYS.gemini}` : ''}`;
 
 describe('provider endpoint seams', () => {
   it('refuses an SDK override name', () => {

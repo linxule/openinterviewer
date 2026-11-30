@@ -132,7 +132,7 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 - AI/provider failure is an error. Never substitute a plausible research response, synthesis, or greeting.
 - Completion persistence and study mutation remain atomic and idempotent under retries and concurrency.
 - Project membership is organization metadata, never study configuration or participant authority. Assignment does not advance study revision/timestamps; deleting a project only ungroups studies. Project export requires its distinct final marker, not an inner study marker.
-- Editing a study advances its revision and invalidates older participant authority.
+- Editing a study advances its revision. Links keep working; an interview in progress has to start again.
 - Synthesis (per-interview synthesis, aggregate synthesis, follow-up generation) uses the study's own configured provider and model — never a fixed override. Synthesis provenance must record the provider and model actually used, which may differ from the requested model when the provider serves a specific dated snapshot.
 - Exploration uses the exact selected raw corpus, never a sampled or summary-only substitute. Reserve a durable attempt before admission/provider execution; lookup/replay and the save-only route, which saves the completed answer the browser kept, must never make another provider request. Located quotes are not semantic-entailment verdicts.
 - Pausing collection changes access, not configuration revision. Only real configuration changes advance revision. Study deletion fences all late content writes and removes live derived artifacts.

@@ -50,8 +50,8 @@ export default function SelfHostPage() {
           <p className="max-w-measure font-sans text-[13px] text-ink-500">
             The plan is read-only. Apply creates only the named Worker (with its Durable Object), Queue and
             dead-letter queue, sends secrets through stdin, and records a non-secret receipt. Choose the storage
-            jurisdiction before the first install; changing it later is a migration. Workers Paid is recommended:
-            the Free plan allows 10 ms of CPU time per request.
+            jurisdiction before the first install; changing it later is a migration. Workers Paid is the supported plan:
+            the Free plan allows 10 ms of CPU time per request, too little for this application.
           </p>
         </section>
 

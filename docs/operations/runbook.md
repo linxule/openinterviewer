@@ -467,7 +467,12 @@ Researchers also have limits on the AI requests they start. The limits clear on 
 
 ## If the gateway stored logs or its settings changed
 
-Stored logs (`verify`: `gateway.logs` is not 0) are a participant data incident. Every request asks the gateway not to log, so a log means the gateway or a request header was changed.
+Stored logs (`verify`: `gateway.logs` is not 0) need a look before anything else. Every request asks the gateway not to log, and the gateway honors that for requests it forwards. A request the gateway itself refuses (for example with "Customer-provided provider credentials are required") still leaves an entry, with no request or response text. Open the entries in the Cloudflare dashboard (AI Gateway, your gateway, Logs):
+
+- If every entry is a refused request with empty request and response, no participant text was stored. Delete the entries, fix what the gateway refused ([If AI requests fail](#if-ai-requests-fail)) and run `verify` again.
+- If any entry holds request or response text, treat it as a participant data incident: the gateway's settings or a request header were changed.
+
+For an incident:
 
 1. Stop collection: move to `draining` or `frozen`.
 2. Delete the logs in the Cloudflare dashboard.

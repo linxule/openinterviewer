@@ -94,6 +94,7 @@ export function toGeminiResponseSchema(schema: ProviderJsonSchema): ProviderJson
 
 export class GeminiProvider implements AIProvider {
   private readonly ai: GoogleGenAI;
+  private readonly apiKey: string;
   private readonly model: string;
 
   /**
@@ -113,6 +114,7 @@ export class GeminiProvider implements AIProvider {
       },
     });
     this.model = model;
+    this.apiKey = apiKey;
   }
 
   private async createInteraction(options: {
@@ -150,6 +152,9 @@ export class GeminiProvider implements AIProvider {
         }, {
           timeout: options.deadlineMs,
           fetchOptions: { signal },
+          // A gateway that requires provider credentials does not count the
+          // `x-goog-api-key` header as one and refuses the request; it reads `?key=`.
+          query: { key: this.apiKey },
           // @google/genai 2.22.0 Interactions per-call maxRetries: the bridge maps
           // it to retries.maxRetries, and 0 permits a single attempt.
           maxRetries: 0,

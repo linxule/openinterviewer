@@ -88,7 +88,7 @@ const cases: Case[] = [
     make: () => new GeminiProvider('gemini-3.8-flash', 'gemini-test', directEndpoint('gemini')),
     mock: geminiCreate,
     optionsArg: 1,
-    options: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) }, maxRetries: 0 }),
+    options: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) }, query: { key: 'gemini-test' }, maxRetries: 0 }),
     respond: () => geminiCreate.mockResolvedValue({ model: 'gemini-3.8-flash-001', output_text: text }),
   },
   {
