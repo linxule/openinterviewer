@@ -102,7 +102,7 @@ export class ScriptedSession implements Pick<ParticipantApi, 'turn' | 'state' | 
   steps: Step[];
   pending: { since: number } | null = null;
   uncertain: { forSeq: number } | null = null;
-  ended: { how: SessionEnd; reference: string | null } | null = null;
+  ended: { how: SessionEnd; reference: string | null; closing?: string } | null = null;
   /** `gone`: this browser holds no cookie for the session. `down`: the store cannot be reached. */
   reach: 'ok' | 'gone' | 'down' = 'ok';
   /** Every turn request, as the route would receive it. */
@@ -177,7 +177,7 @@ export class ScriptedSession implements Pick<ParticipantApi, 'turn' | 'state' | 
     });
     if (step === 'drop') return UNREACHABLE;
     const said = await done;
-    if (step === 'conclude') this.ended = { how: 'concluded', reference: REFERENCE };
+    if (step === 'conclude') this.ended = { how: 'concluded', reference: REFERENCE, closing: said.text };
     return { status: 'recorded', turns: answer ? [answer, said] : [said], ...(step === 'conclude' ? { ended: { how: 'concluded' } } : {}) };
   }
 

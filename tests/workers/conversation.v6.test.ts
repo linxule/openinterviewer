@@ -303,8 +303,9 @@ describe('an ending', () => {
     expect(await answer(sitting, 'Nothing more.', 'message-1')).toMatchObject({
       status: 'recorded', ended: { how: 'concluded' }, turns: [{ seq: 2 }, { seq: 3, text: 'Thank you for your time.', concludes: true }],
     });
+    // A page that lost the reply reads the interviewer's last words from the state.
     expect(await state(sitting)).toEqual({
-      status: 'ended', how: 'concluded', interviewId: `session-${sitting.sessionDigest}`,
+      status: 'ended', how: 'concluded', interviewId: `session-${sitting.sessionDigest}`, closing: 'Thank you for your time.',
       page: { name: protocol().name, ground: studyGround(studyId), language: 'en', voice: 'off', thankYou: 'Thank you.' },
     });
     expect(await answer(sitting, 'One more thing.', 'message-2')).toEqual({ status: 'ended', how: 'concluded', kept: true });

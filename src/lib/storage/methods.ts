@@ -555,8 +555,11 @@ export type SessionPage = {
 export type SessionStateInput = { sessionDigest: string; now: number };
 export type SessionStateReply = Reply<
   | { status: 'open'; page: SessionPage; turns: Turn[]; pending?: { since: number }; uncertain?: { forSeq: number }; endsBy: number }
-  /** `interviewId` is the kept interview, whose short form is the participant's reference; null when nothing was kept. */
-  | { status: 'ended'; page: SessionPage; how: SessionEnd; interviewId: string | null }
+  /**
+   * `interviewId` is the kept interview, whose short form is the participant's reference; null when nothing was kept.
+   * `closing` is the interviewer's last words when the interview ended on them.
+   */
+  | { status: 'ended'; page: SessionPage; how: SessionEnd; interviewId: string | null; closing?: string }
   | NotFound
 >;
 

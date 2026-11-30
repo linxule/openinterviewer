@@ -628,7 +628,13 @@ export const sessionState: OpenStep<'sessionState'> = async (ws, input) => {
       const page = pageOf(protocol, session.language, session.study_id);
       const interviewId = interviewIdOf(session.id_digest);
       if (session.ended_how !== null) {
-        return { status: 'ended', page, how: session.ended_how, interviewId: wasKept(ws, session.id_digest) ? interviewId : null };
+        const kept = wasKept(ws, session.id_digest);
+        // The farewell is the last turn of an interview that ended on it, while the interview is kept.
+        const closing = session.ended_how === 'concluded' && kept ? ws.sql
+          .exec<{ text: string }>(`SELECT text FROM turns WHERE session_digest = ? ORDER BY seq DESC LIMIT 1`, session.id_digest)
+          .toArray()[0]?.text
+          : undefined;
+        return { status: 'ended', page, how: session.ended_how, interviewId: kept ? interviewId : null, ...(closing ? { closing } : {}) };
       }
       const lapses = lapsesAt(session);
       // The interview a lapse keeps has this id once the lapse is recorded.

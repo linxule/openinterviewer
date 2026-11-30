@@ -38,7 +38,7 @@ export type Conversation =
     outgoing: (Answer & { delivery: 'sending' | 'retrying' | 'not-sent' }) | null;
     notice: 'limited' | 'too-long' | 'finish-failed' | 'leave-failed' | null;
   }
-  /** `closing`: the interviewer's last words, when this tab received the turn that ended the interview. */
+  /** `closing`: the interviewer's last words, when the interview ended on them. */
   | { phase: 'ended'; page: SessionPage; how: SessionEnd; reference: string | null; closing?: string };
 
 type Open = Extract<Conversation, { phase: 'open' }>;
@@ -105,7 +105,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
       if (redelivery.current) clearTimeout(redelivery.current);
       keepOutgoing(handle, null);
       keepDraft(handle, '');
-      return show({ phase: 'ended', page: state.page, how: state.how, reference: state.reference, closing: closing.current });
+      return show({ phase: 'ended', page: state.page, how: state.how, reference: state.reference, closing: state.closing ?? closing.current });
     }
 
     const was = before.phase === 'open' ? before : null;

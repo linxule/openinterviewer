@@ -262,6 +262,19 @@ describe('the interview page', () => {
     expect(session.requests).toHaveLength(1);
   });
 
+  it('shows the interviewer\'s last words again on a reload after the interview ended on them', async () => {
+    const session = underway(['conclude']);
+    const first = await open(session);
+    await say(ANSWER);
+    first.unmount();
+
+    await open(session);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toBeInTheDocument();
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument();
+  });
+
   it('tells a participant whose interview the researcher ended that it ended and was not kept, with no reference', async () => {
     const session = underway(['ended-by-researcher']);
     await open(session);
