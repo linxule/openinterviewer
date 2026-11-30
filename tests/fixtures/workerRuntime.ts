@@ -14,6 +14,11 @@ import {
 } from '@/lib/runtime/workerInvocation';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import type { WorkspaceRpc } from './workspaceRpc';
+import type { MethodInput, MethodName, MethodTypes } from '@/lib/storage/methods';
+import type { Actor, Person } from '@/lib/people/types';
+import type { StudyRevision } from '@/lib/protocol/types';
+import type { DecisionTarget, Memo, Passage, PassageChange, ResearcherDecision } from '@/lib/reading/types';
+import { makeProtocol } from './protocol';
 
 export type { WorkspaceRpc } from './workspaceRpc';
 
@@ -174,3 +179,55 @@ export function scriptedWorkspace(options: { onCall?: (method: string) => void }
 }
 
 export type ScriptedWorkspace = ReturnType<typeof scriptedWorkspace>;
+
+// ---------- 6.0 methods: actors, typed scripts, attributed records ----------
+
+export const ADA: PersonActor = { kind: 'person', email: 'ada@example.test' };
+export const BEN: PersonActor = { kind: 'person', email: 'ben@example.test' };
+export const OPERATOR: Actor = { kind: 'operator' };
+type PersonActor = Extract<Actor, { kind: 'person' }>;
+
+/** The person a scripted object resolves an actor to: the same id for the same email, every time. */
+export function personFor(actor: PersonActor, overrides: Partial<Person> = {}): Person {
+  const local = actor.email.split('@')[0];
+  return { id: `person-${local}`, email: actor.email, name: local[0].toUpperCase() + local.slice(1), installationOwner: false, ...overrides };
+}
+
+/** Answers `method` with its own input and reply types; the client still checks the reply against its table. */
+export function scriptMethod<M extends MethodName>(
+  workspace: ScriptedWorkspace,
+  method: M,
+  handler: (input: MethodInput<M>) => MethodTypes[M]['reply'],
+): void {
+  workspace.handlers[method] = handler as unknown as RpcHandler;
+}
+
+export function revisionBy(actor: PersonActor, overrides: Partial<StudyRevision> = {}): StudyRevision {
+  return { studyId: 'study-1', revision: 1, createdAt: 1_790_000_000_000, createdBy: { by: personFor(actor).id }, protocol: makeProtocol(), ...overrides };
+}
+
+export function memoBy(actor: PersonActor, overrides: Partial<Memo> = {}): Memo {
+  return {
+    id: 'memo-1', studyId: 'study-1', target: { kind: 'study' }, by: personFor(actor).id,
+    at: 1_790_000_000_000, editedAt: null, text: 'A synthetic memo.', ...overrides,
+  };
+}
+
+export function personPassageBy(
+  actor: PersonActor,
+  overrides: Partial<Omit<Extract<Passage, { source: 'person' }>, 'source' | 'by'>> = {},
+): Extract<Passage, { source: 'person' }> {
+  return {
+    id: 'passage-1', interviewId: 'interview-1', text: 'synthetic words', source: 'person', by: personFor(actor).id,
+    span: { turn: 1, start: 0, end: 15 }, code: null, ...overrides,
+  };
+}
+
+export function decisionBy(
+  actor: PersonActor,
+  target: Extract<DecisionTarget, { kind: 'passage' }>,
+  change: PassageChange | null,
+  overrides: { version?: number; at?: number } = {},
+): ResearcherDecision {
+  return { version: 1, at: 1_790_000_000_000, ...overrides, by: personFor(actor).id, target, change };
+}
