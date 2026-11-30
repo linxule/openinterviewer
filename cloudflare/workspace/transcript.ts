@@ -15,9 +15,6 @@ import { readAnalysisRow } from './analysis';
 import { CorruptRecordError, projectInterview } from './projection';
 import { isPlainObject, logCorruptRecord } from './studies';
 
-/** A kept 5.x interview whose stored record is not a record: its words cannot be shown. */
-export type Unreadable = { kind: 'unreadable' };
-
 /** What says where an interview's words are: a 5.x row has its record, a 6.0 row its session. */
 type InterviewRow = { id: string; record_json: string | null; session_digest: string | null };
 
@@ -59,7 +56,7 @@ function storedRecord(sql: SqlStorage, id: string, recordJson: string): StoredIn
   }
 }
 
-function stored(sql: SqlStorage, interview: InterviewRow): Transcript | Unreadable {
+function stored(sql: SqlStorage, interview: InterviewRow): Transcript {
   if (interview.record_json !== null) {
     const record = storedRecord(sql, interview.id, interview.record_json);
     return record ? { kind: 'v5', record } : { kind: 'unreadable' };
@@ -75,7 +72,7 @@ function stored(sql: SqlStorage, interview: InterviewRow): Transcript | Unreadab
 }
 
 /** Null when no interview with this id is kept. */
-export function transcriptOf(ws: { sql: SqlStorage }, interviewId: string): Transcript | Unreadable | null {
+export function transcriptOf(ws: { sql: SqlStorage }, interviewId: string): Transcript | null {
   const interview = ws.sql
     .exec<InterviewRow>('SELECT id, record_json, session_digest FROM interviews WHERE id = ?', interviewId)
     .toArray()[0];
@@ -97,7 +94,7 @@ function v5Position(message: Partial<InterviewMessage> | null): TranscriptTurn {
  * `turn` n is entry n - 1. A 5.x system message keeps its position, and an
  * unreadable record has none.
  */
-export function positionsOf(transcript: Transcript | Unreadable): TranscriptTurn[] {
+export function positionsOf(transcript: Transcript): TranscriptTurn[] {
   if (transcript.kind === 'turns') return transcript.turns.map(({ role, text }) => ({ role, text }));
   const messages: unknown = transcript.kind === 'v5' ? transcript.record.transcript : [];
   return Array.isArray(messages) ? messages.map(v5Position) : [];

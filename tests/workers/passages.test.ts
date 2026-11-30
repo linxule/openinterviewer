@@ -1,13 +1,13 @@
 // A person's passages and the decisions on passages and patterns, against the
-// real WorkspaceStore SQLite.
+// real WorkspaceStore SQLite and its real authorization.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addPassage, setDecision } from '../../cloudflare/workspace/passages';
 import { positionsOf, transcriptOf } from '../../cloudflare/workspace/transcript';
 import { locateQuote } from '../../src/lib/reading/locate';
-import { targetKey, type CrossCaseReading, type Passage } from '../../src/lib/reading/types';
+import { targetKey, type Passage, type Span } from '../../src/lib/reading/types';
 import { T0, count, mutationSeq, sql } from './fixtures';
-import { ADA, BEN, personFor } from '../fixtures/workerRuntime';
-import { CODE, STUDY, act, inObject, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { workspaceStub } from './helpers';
+import { CODE, OTHER_CODE, OTHER_STUDY, STUDY, decide, inObject, seedComparison, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { EDITOR, OUTSIDER, OWNER, READER, asPerson, idOf } from './peopleFixtures';
 
 const ANSWER = 'I let it go. Then I let it go again, and nobody noticed 🙂.';
 const INTERVIEW = 'session-a';
@@ -19,8 +19,8 @@ beforeEach(async () => {
 
 const spanOf = (phrase: string, start = ANSWER.indexOf(phrase)) => ({ turn: 2, start, end: start + phrase.length });
 
-async function mark(span: { turn: number; start: number; end: number }, code: { codeId: string } | null = null, interviewId = INTERVIEW) {
-  return act(addPassage, { actor: ADA, interviewId, span, code, now: T0 });
+function mark(span: Span, code: { codeId: string } | null = null, interviewId = INTERVIEW, actor = EDITOR) {
+  return workspaceStub().addPassage({ actor, interviewId, span, code, now: T0 });
 }
 
 async function marked(phrase: string): Promise<Passage> {
@@ -38,10 +38,10 @@ describe('marking a passage', () => {
 
     expect(reply).toEqual({
       status: 'added',
-      passage: { id: expect.any(String), interviewId: INTERVIEW, text: 'nobody noticed', source: 'person', by: personFor(ADA).id, span, code: null },
+      passage: { id: expect.any(String), interviewId: INTERVIEW, text: 'nobody noticed', source: 'person', by: idOf(EDITOR), span, code: null },
     });
     expect(await sql('SELECT * FROM passages')).toEqual([{
-      id: (reply as { passage: Passage }).passage.id, interview_id: INTERVIEW, reading_id: null, added_by: personFor(ADA).id,
+      id: (reply as { passage: Passage }).passage.id, interview_id: INTERVIEW, reading_id: null, added_by: idOf(EDITOR),
       span_turn: 2, span_start: span.start, span_end: span.end, text: 'nobody noticed', code_id: null, code_proposed: null, model_reason: null,
     }]);
     expect(await count('readings')).toBe(0);
@@ -92,11 +92,24 @@ describe('marking a passage', () => {
     expect(await mark({ turn: 2, start: emoji - 8, end: emoji + 2 })).toMatchObject({ status: 'added', passage: { text: 'noticed 🙂' } });
   });
 
-  it('codes a passage only from the study\'s codebook, and finds nothing on an interview that is not kept', async () => {
-    expect(await mark(spanOf('nobody noticed'), { codeId: CODE.id })).toMatchObject({ status: 'added', passage: { code: { codeId: CODE.id } } });
-    expect(await mark(spanOf('nobody noticed'), { codeId: 'code-of-another-study' })).toEqual({ status: 'not-found' });
+  it('is for people who can edit, on an interview that is kept', async () => {
+    expect(await mark(spanOf('nobody noticed'), null, INTERVIEW, READER)).toEqual({ status: 'forbidden' });
+    expect(await mark(spanOf('nobody noticed'), null, INTERVIEW, OUTSIDER)).toEqual({ status: 'not-found' });
     expect(await mark(spanOf('nobody noticed'), null, 'session-gone')).toEqual({ status: 'not-found' });
-    expect(await sql('SELECT code_id FROM passages')).toEqual([{ code_id: CODE.id }]);
+    expect(await count('passages')).toBe(0);
+  });
+
+  it('codes a passage only from its own study\'s codebook, whoever asks', async () => {
+    await seedInterview('session-other', [{ i: 'And you?' }, { p: 'I stay late and finish it.' }], { studyId: OTHER_STUDY });
+    const theirs = { turn: 2, start: 2, end: 11 };
+
+    expect(await mark(spanOf('nobody noticed'), { codeId: CODE.id })).toMatchObject({ status: 'added', passage: { code: { codeId: CODE.id } } });
+    // An editor of both projects cannot carry a code across them.
+    expect(await mark(spanOf('nobody noticed'), { codeId: OTHER_CODE.id })).toEqual({ status: 'not-found' });
+    // Someone outside this project cannot reach its codebook through their own interview.
+    expect(await mark(theirs, { codeId: CODE.id }, 'session-other', OUTSIDER)).toEqual({ status: 'not-found' });
+    expect(await mark(theirs, { codeId: OTHER_CODE.id }, 'session-other', OUTSIDER)).toMatchObject({ status: 'added', passage: { text: 'stay late' } });
+    expect(await sql('SELECT code_id FROM passages ORDER BY code_id')).toEqual([{ code_id: CODE.id }, { code_id: OTHER_CODE.id }]);
   });
 });
 
@@ -108,53 +121,63 @@ describe('a decision', () => {
     const coded = { kind: 'set-code', code: { codeId: CODE.id } } as const;
     const before = await mutationSeq();
 
-    expect(await act(setDecision, { actor: ADA, target, change: coded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
-    expect(await act(setDecision, { actor: BEN, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
+    expect(await decide({ actor: EDITOR, target, change: coded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
+    expect(await decide({ actor: OWNER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
       status: 'conflict',
-      current: { version: 1, by: personFor(ADA).id, at: T0 + 1, target, change: coded },
-      people: [personFor(ADA)],
+      current: { version: 1, by: idOf(EDITOR), at: T0 + 1, target, change: coded },
+      people: [asPerson(EDITOR)],
     });
     expect(await mutationSeq()).toBe(before + 1);
-    expect(await act(setDecision, { actor: BEN, target, change: { kind: 'exclude' }, expectedVersion: 1, now: T0 + 3 })).toEqual({ status: 'saved', version: 2 });
+    expect(await decide({ actor: OWNER, target, change: { kind: 'exclude' }, expectedVersion: 1, now: T0 + 3 })).toEqual({ status: 'saved', version: 2 });
     // A null change withdraws the decision; its row stays as the version to compare.
-    expect(await act(setDecision, { actor: ADA, target, change: null, expectedVersion: 2, now: T0 + 4 })).toEqual({ status: 'saved', version: 3 });
+    expect(await decide({ actor: EDITOR, target, change: null, expectedVersion: 2, now: T0 + 4 })).toEqual({ status: 'saved', version: 3 });
 
     expect(await sql('SELECT * FROM researcher_decisions')).toEqual([{
-      target_key: targetKey(target), target_json: JSON.stringify(target), change_json: null, version: 3, author_id: personFor(ADA).id, at: T0 + 4,
+      target_key: targetKey(target), target_json: JSON.stringify(target), change_json: null, version: 3, author_id: idOf(EDITOR), at: T0 + 4,
     }]);
     expect(await sql('SELECT * FROM passages')).toEqual(stored);
   });
 
-  it('stores nothing for a passage that is not there, a code outside the codebook, a version nobody made, or a change a passage does not take', async () => {
+  it('stores nothing for a passage that is not there, a version nobody made, or a change a passage does not take', async () => {
     const passage = await marked('nobody noticed');
     const target = { kind: 'passage', passageId: passage.id } as const;
 
-    expect(await act(setDecision, { actor: ADA, target: { kind: 'passage', passageId: 'passage-gone' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 }))
+    expect(await decide({ actor: EDITOR, target: { kind: 'passage', passageId: 'passage-gone' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 }))
       .toEqual({ status: 'not-found' });
-    expect(await act(setDecision, { actor: ADA, target, change: { kind: 'set-code', code: { codeId: 'code-of-another-study' } }, expectedVersion: 0, now: T0 }))
-      .toEqual({ status: 'not-found' });
-    expect(await act(setDecision, { actor: ADA, target, change: { kind: 'exclude' }, expectedVersion: 2, now: T0 })).toEqual({ status: 'not-found' });
-    expect(await act(setDecision, { actor: ADA, target, change: { kind: 'accept' } as never, expectedVersion: 0, now: T0 })).toEqual({ status: 'unavailable' });
+    expect(await decide({ actor: EDITOR, target, change: { kind: 'exclude' }, expectedVersion: 2, now: T0 })).toEqual({ status: 'not-found' });
+    expect(await decide({ actor: EDITOR, target, change: { kind: 'accept' } as never, expectedVersion: 0, now: T0 })).toEqual({ status: 'invalid' });
+    expect(await decide({ actor: READER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 })).toEqual({ status: 'forbidden' });
     expect(await count('researcher_decisions')).toBe(0);
   });
 
   it('on a pattern of a comparison is the same compare-and-set', async () => {
-    const reading: CrossCaseReading = {
-      id: 'comparison-1', studyId: STUDY, runId: 'run-1',
-      patterns: [{ id: 'pattern-1', heading: 'Quiet dropping', centralIdea: 'Work is set aside without telling anyone.', supporting: [], challenging: [] }],
-      divergences: [], limitations: [],
-    };
-    await sql('INSERT INTO cross_case_readings (id, study_id, run_id, reading_json) VALUES (?, ?, ?, ?)', reading.id, STUDY, reading.runId, JSON.stringify(reading));
-    const target = { kind: 'pattern', crossCaseId: reading.id, patternId: 'pattern-1' } as const;
+    await seedComparison('comparison-1', STUDY, 'pattern-1');
+    const target = { kind: 'pattern', crossCaseId: 'comparison-1', patternId: 'pattern-1' } as const;
     const reworded = { kind: 'edit', text: 'People set work aside quietly.' } as const;
 
-    expect(await act(setDecision, { actor: ADA, target, change: reworded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
-    expect(await act(setDecision, { actor: BEN, target, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
+    expect(await decide({ actor: EDITOR, target, change: reworded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
+    expect(await decide({ actor: OWNER, target, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
       status: 'conflict',
-      current: { version: 1, by: personFor(ADA).id, at: T0 + 1, target, change: reworded },
-      people: [personFor(ADA)],
+      current: { version: 1, by: idOf(EDITOR), at: T0 + 1, target, change: reworded },
+      people: [asPerson(EDITOR)],
     });
-    expect(await act(setDecision, { actor: BEN, target: { ...target, patternId: 'pattern-9' }, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 }))
+    expect(await decide({ actor: OWNER, target: { ...target, patternId: 'pattern-9' }, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 }))
       .toEqual({ status: 'not-found' });
+  });
+
+  it('reaches nothing in a project its person is not in, by a code or a pattern paired with what is theirs', async () => {
+    await seedInterview('session-other', [{ i: 'And you?' }, { p: 'I stay late and finish it.' }], { studyId: OTHER_STUDY });
+    const theirs = await mark({ turn: 2, start: 2, end: 11 }, null, 'session-other', OUTSIDER);
+    if (theirs.status !== 'added') throw new Error(`addPassage ${theirs.status}`);
+    await seedComparison('comparison-1', STUDY, 'pattern-night');
+    await seedComparison('comparison-other', OTHER_STUDY, 'pattern-other');
+
+    expect(await decide({
+      actor: OUTSIDER, target: { kind: 'passage', passageId: theirs.passage.id }, change: { kind: 'set-code', code: { codeId: CODE.id } }, expectedVersion: 0, now: T0,
+    })).toEqual({ status: 'not-found' });
+    expect(await decide({
+      actor: OUTSIDER, target: { kind: 'pattern', crossCaseId: 'comparison-other', patternId: 'pattern-night' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0,
+    })).toEqual({ status: 'not-found' });
+    expect(await count('researcher_decisions')).toBe(0);
   });
 });

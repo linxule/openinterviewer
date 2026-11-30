@@ -1,11 +1,11 @@
 // The one projection of a kept interview's stored words, and the positions
 // spans and model quotes number in it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addPassage } from '../../cloudflare/workspace/passages';
 import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, positionsOf, searchInterviews, transcriptOf } from '../../cloudflare/workspace/transcript';
-import { ADA } from '../fixtures/workerRuntime';
 import { T0, captureStoreEvents } from './fixtures';
-import { STUDY, act, inObject, seedInterview, seedRecord, seedStudy, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { workspaceStub } from './helpers';
+import { OTHER_STUDY, STUDY, afterAuthorize, inObject, seedInterview, seedRecord, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { EDITOR, OUTSIDER } from './peopleFixtures';
 
 beforeEach(seedWorkspace);
 afterEach(() => vi.restoreAllMocks());
@@ -46,8 +46,14 @@ describe('a kept interview\'s transcript', () => {
   });
 });
 
+/** The search as the object will call it: for anyone who can see the study. */
+async function search(words: string, afterNumber?: number, actor = EDITOR) {
+  const reply = await afterAuthorize('see', { kind: 'study', studyId: STUDY }, searchInterviews, { actor, studyId: STUDY, words, afterNumber });
+  if (reply.status !== 'matches') throw new Error(`searchInterviews ${reply.status}`);
+  return reply;
+}
+
 describe('searching a study\'s interviews for words', () => {
-  const search = (words: string, afterNumber?: number) => act(searchInterviews, { actor: ADA, studyId: STUDY, words, afterNumber });
 
   it('finds the phrase in what both sides said, in either release, whatever its case and spacing, and nowhere else', async () => {
     const answer = 'I LET  it go. Nobody noticed, so I let\nit go again.';
@@ -57,8 +63,7 @@ describe('searching a study\'s interviews for words', () => {
       { role: 'system', content: 'The participant let it go idle.' },
       { role: 'user', content: 'We never let it go.' },
     ], 2);
-    await seedStudy('study-2', []);
-    await seedInterview('session-elsewhere', [{ i: 'Hello.' }, { p: 'They let it go.' }], { studyId: 'study-2' });
+    await seedInterview('session-elsewhere', [{ i: 'Hello.' }, { p: 'They let it go.' }], { studyId: OTHER_STUDY });
     const second = answer.indexOf('let\nit go');
 
     expect(await search('  Let it  go ')).toEqual({
@@ -71,6 +76,7 @@ describe('searching a study\'s interviews for words', () => {
       ],
     });
     expect(await search('nothing anybody said')).toEqual({ status: 'matches', matches: [] });
+    await expect(search('let it go', undefined, OUTSIDER)).rejects.toThrow('searchInterviews not-found');
     expect(await search('   ')).toEqual({ status: 'matches', matches: [] });
   });
 
@@ -121,7 +127,7 @@ describe('a 5.x record that cannot be read', () => {
 
     expect(await inObject((ws) => transcriptOf(ws, 'session-torn'))).toEqual({ kind: 'unreadable' });
     expect(events()).toEqual([expect.objectContaining({ reason: 'corrupt-record', operation: 'transcriptOf' })]);
-    expect(await act(addPassage, { actor: ADA, interviewId: 'session-torn', span: { turn: 1, start: 0, end: 2 }, code: null, now: T0 }))
+    expect(await workspaceStub().addPassage({ actor: EDITOR, interviewId: 'session-torn', span: { turn: 1, start: 0, end: 2 }, code: null, now: T0 }))
       .toEqual({ status: 'bad-span' });
 
     const partial = await inObject((ws) => transcriptOf(ws, 'session-partial'));
@@ -131,7 +137,7 @@ describe('a 5.x record that cannot be read', () => {
       { role: 'system', text: '' },
     ]);
 
-    expect((await act(searchInterviews, { actor: ADA, studyId: STUDY, words: 'let it go' })).matches.map(({ number, turn }) => ({ number, turn })))
+    expect((await search('let it go')).matches.map(({ number, turn }) => ({ number, turn })))
       .toEqual([{ number: 1, turn: 2 }, { number: 3, turn: 2 }, { number: 4, turn: 1 }]);
   });
 });

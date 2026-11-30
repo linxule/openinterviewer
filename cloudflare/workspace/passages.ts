@@ -14,7 +14,7 @@ import {
   type Passage,
   type ResearcherDecision,
 } from '../../src/lib/reading/types';
-import type { ResearcherStep } from './access';
+import { grantee, type ResearcherStep } from './access';
 import { bumpMutationSeq } from './context';
 import { peopleByIds } from './names';
 import { positionsOf, splitsCharacter, transcriptOf } from './transcript';
@@ -54,7 +54,6 @@ export function inCodebook(sql: SqlStorage, studyId: string, codeId: string): bo
 }
 
 export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
-  if (!grant.person) return { status: 'forbidden' };
   const transcript = transcriptOf(ws, input.interviewId);
   const studyId = studyOf(ws.sql, { kind: 'interview', interviewId: input.interviewId });
   if (!transcript || studyId === null) return { status: 'not-found' };
@@ -74,7 +73,7 @@ export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
     interviewId: input.interviewId,
     text: said.text.slice(start, end),
     source: 'person',
-    by: grant.person.id,
+    by: grantee(grant).id,
     span: { turn, start, end },
     code,
   };
@@ -114,12 +113,11 @@ function changeFor(kind: DecisionTarget['kind'], change: Change | null): Change 
  * version goes on counting.
  */
 export const setDecision: ResearcherStep<'setDecision'> = (ws, grant, input) => {
-  if (!grant.person) return { status: 'forbidden' };
   const target: DecisionTarget = input.target.kind === 'passage'
     ? { kind: 'passage', passageId: input.target.passageId }
     : { kind: 'pattern', crossCaseId: input.target.crossCaseId, patternId: input.target.patternId };
   const change = changeFor(target.kind, input.change);
-  if (change === undefined) return { status: 'unavailable' };
+  if (change === undefined) return { status: 'invalid' };
   const studyId = studyOf(ws.sql, target);
   if (studyId === null) return { status: 'not-found' };
   if (change?.kind === 'set-code' && change.code && !inCodebook(ws.sql, studyId, change.code.codeId)) return { status: 'not-found' };
@@ -138,7 +136,7 @@ export const setDecision: ResearcherStep<'setDecision'> = (ws, grant, input) => 
     `INSERT INTO researcher_decisions (target_key, target_json, change_json, version, author_id, at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (target_key) DO UPDATE SET
          change_json = excluded.change_json, version = excluded.version, author_id = excluded.author_id, at = excluded.at`,
-    key, JSON.stringify(target), change === null ? null : JSON.stringify(change), version, grant.person.id, input.now,
+    key, JSON.stringify(target), change === null ? null : JSON.stringify(change), version, grantee(grant).id, input.now,
   );
   bumpMutationSeq(ws.sql, input.now);
   return { status: 'saved', version };

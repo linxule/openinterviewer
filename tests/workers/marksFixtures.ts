@@ -1,41 +1,43 @@
-// Synthetic rows for the passage, decision, memo and transcript tests: two
-// people, a study with a codebook, and kept interviews of both releases.
-// Authorization is not exercised here: each step receives the grant
-// `authorize` gives a person who can edit.
+// Synthetic rows for the passage, decision, memo and transcript tests, on the
+// people fixtures' installation: a study with a codebook in the project where
+// EDITOR edits, OWNER owns and READER reads, a second study in the project
+// only OUTSIDER of them is not shut out of, and kept interviews of both releases.
 import { reset, runInDurableObject } from 'cloudflare:test';
-import type { Granted } from '../../cloudflare/workspace/access';
+import { METHOD_ACTIONS, authorize, type AccessTarget, type Action, type Grant, type Granted } from '../../cloudflare/workspace/access';
 import type { WorkspaceContext } from '../../cloudflare/workspace/context';
+import { setDecision } from '../../cloudflare/workspace/passages';
 import type { Turn } from '../../src/lib/conversation/types';
 import type { Actor } from '../../src/lib/people/types';
 import type { Code } from '../../src/lib/protocol/types';
+import type { CrossCaseReading } from '../../src/lib/reading/types';
+import type { SetDecisionInput } from '../../src/lib/storage/methods';
 import type { InterviewMessage, StoredInterview } from '../../src/types';
 import { makeProtocol } from '../fixtures/protocol';
-import { ADA, BEN, personFor } from '../fixtures/workerRuntime';
 import { T0, sql } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
-
-type PersonActor = Extract<Actor, { kind: 'person' }>;
+import { EDITOR, NIGHT, OTHER, OUTSIDER, idOf, seedInstallation } from './peopleFixtures';
 
 export const STUDY = 'study-1';
-export const CODE: Code = { id: 'code-letting-go', label: 'Letting go', addedBy: personFor(ADA).id };
+export const CODE: Code = { id: 'code-letting-go', label: 'Letting go', addedBy: idOf(EDITOR) };
+/** In the other project, which OUTSIDER owns. */
+export const OTHER_STUDY = 'study-other';
+export const OTHER_CODE: Code = { id: 'code-staying-late', label: 'Staying late', addedBy: idOf(OUTSIDER) };
 const EXECUTION = { release: '6.0.0+synthetic', model: 'synthetic-model', routedProvider: null };
 
-/** An empty workspace with Ada and Ben as people and one study whose codebook holds `CODE`. */
+/** The people fixtures' installation, with one study and its codebook in each of its two projects. */
 export async function seedWorkspace(): Promise<void> {
   await reset();
   await workspaceStub().readiness();
-  for (const actor of [ADA, BEN]) {
-    const person = personFor(actor);
-    await sql('INSERT INTO people (id, email, name, installation_owner, created_at) VALUES (?, ?, ?, 0, ?)', person.id, person.email, person.name, T0);
-  }
-  await seedStudy(STUDY, [CODE]);
+  await seedInstallation();
+  await seedStudy(STUDY, NIGHT, [CODE]);
+  await seedStudy(OTHER_STUDY, OTHER, [OTHER_CODE]);
 }
 
-export async function seedStudy(studyId: string, codebook: Code[]): Promise<void> {
-  await sql('INSERT INTO studies (id, revision, created_at, updated_at) VALUES (?, 1, ?, ?)', studyId, T0, T0);
+async function seedStudy(studyId: string, projectId: string, codebook: Code[]): Promise<void> {
+  await sql('INSERT INTO studies (id, revision, created_at, updated_at, project_id) VALUES (?, 1, ?, ?, ?)', studyId, T0, T0, projectId);
   await sql(
     'INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, 1, ?, ?, ?)',
-    studyId, T0, personFor(ADA).id,
+    studyId, T0, codebook[0].addedBy,
     JSON.stringify(makeProtocol({ reading: { focus: 'Read for how they decide.', codebook, language: 'en' } })),
   );
 }
@@ -95,6 +97,17 @@ export async function seedRecord(id: string, recordJson: string, number: number)
   );
 }
 
+/** A stored comparison with one pattern. */
+export async function seedComparison(id: string, studyId: string, patternId: string): Promise<CrossCaseReading> {
+  const reading: CrossCaseReading = {
+    id, studyId, runId: `run-of-${id}`,
+    patterns: [{ id: patternId, heading: 'Quiet dropping', centralIdea: 'Work is set aside without telling anyone.', supporting: [], challenging: [] }],
+    divergences: [], limitations: [],
+  };
+  await sql('INSERT INTO cross_case_readings (id, study_id, run_id, reading_json) VALUES (?, ?, ?, ?)', id, studyId, reading.runId, JSON.stringify(reading));
+  return reading;
+}
+
 /** Something inside the object, with the context every domain function receives. */
 export function inObject<R>(read: (ws: WorkspaceContext) => R | Promise<R>): Promise<R> {
   return runInDurableObject(workspaceStub(), (_instance, state) => read({
@@ -105,10 +118,25 @@ export function inObject<R>(read: (ws: WorkspaceContext) => R | Promise<R>): Pro
   }));
 }
 
-/** One researcher step as the object runs it: in one transaction, for the person its actor is, who can edit. */
-export function act<I extends { actor: Actor }, R>(
-  step: (ws: WorkspaceContext, grant: Granted, input: I) => R | Promise<R>,
-  input: I & { actor: PersonActor },
-): Promise<R> {
-  return inObject((ws) => ws.storage.transaction(async () => step(ws, { status: 'granted', person: personFor(input.actor), role: 'write' }, input)));
+/**
+ * A step the object does not call yet, run as it will be: in one transaction,
+ * after the real `authorize` for its action on the target the input names.
+ */
+export function afterAuthorize<I extends { actor: Actor }, R>(
+  action: Action,
+  target: AccessTarget,
+  step: (ws: WorkspaceContext, grant: Granted, input: I) => R,
+  input: I,
+): Promise<R | Exclude<Grant, Granted>> {
+  return inObject((ws) => ws.storage.transaction(async () => {
+    const grant = authorize(ws, input.actor, action, target);
+    return grant.status === 'granted' ? step(ws, grant, input) : grant;
+  }));
+}
+
+export function decide(input: SetDecisionInput) {
+  const target: AccessTarget = input.target.kind === 'passage'
+    ? { kind: 'passage', passageId: input.target.passageId }
+    : { kind: 'cross-case', crossCaseId: input.target.crossCaseId };
+  return afterAuthorize(METHOD_ACTIONS.setDecision, target, setDecision, input);
 }

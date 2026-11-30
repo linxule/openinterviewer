@@ -4,7 +4,7 @@
 // memo's text is stored as written.
 
 import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '../../src/lib/reading/types';
-import type { ResearcherStep } from './access';
+import { grantee, type ResearcherStep } from './access';
 import { bumpMutationSeq } from './context';
 import { peopleByIds } from './names';
 import { deletePassages, inCodebook, passageIdsOf, studyOf } from './passages';
@@ -31,34 +31,33 @@ function readMemo(sql: SqlStorage, memoId: string): Memo | null {
 }
 
 /**
- * The target as stored, when it is in the study: an interview or a passage
- * that has been deleted takes no new memo, so none outlives it.
+ * Whether an interview, a passage or a pattern is in the study. A study's own
+ * memos and a code's name no row of their own.
+ */
+function inStudy(sql: SqlStorage, studyId: string, target: MemoTarget): boolean {
+  return target.kind === 'study' || target.kind === 'code' || studyOf(sql, target) === studyId;
+}
+
+/**
+ * The target as stored, when a memo can be written on it: it is in the study,
+ * so an interview or a passage that has been deleted takes no memo that would
+ * outlive it, and a code is one the codebook holds.
  */
 function targetIn(sql: SqlStorage, studyId: string, target: MemoTarget): MemoTarget | null {
+  if (!inStudy(sql, studyId, target)) return null;
   switch (target.kind) {
-    case 'study':
-      return { kind: 'study' };
-    case 'code':
-      return inCodebook(sql, studyId, target.codeId) ? { kind: 'code', codeId: target.codeId } : null;
-    case 'interview': {
-      const stored = { kind: 'interview', interviewId: target.interviewId } as const;
-      return studyOf(sql, stored) === studyId ? stored : null;
-    }
-    case 'passage': {
-      const stored = { kind: 'passage', passageId: target.passageId } as const;
-      return studyOf(sql, stored) === studyId ? stored : null;
-    }
-    case 'pattern': {
-      const stored = { kind: 'pattern', crossCaseId: target.crossCaseId, patternId: target.patternId } as const;
-      return studyOf(sql, stored) === studyId ? stored : null;
-    }
+    case 'study': return { kind: 'study' };
+    case 'code': return inCodebook(sql, studyId, target.codeId) ? { kind: 'code', codeId: target.codeId } : null;
+    case 'interview': return { kind: 'interview', interviewId: target.interviewId };
+    case 'passage': return { kind: 'passage', passageId: target.passageId };
+    case 'pattern': return { kind: 'pattern', crossCaseId: target.crossCaseId, patternId: target.patternId };
   }
 }
 
 /** The reply for a text outside 1 to MAX_MEMO_CHARS, which the table refuses. */
-function outOfBounds(text: string): { status: 'too-long' } | { status: 'unavailable' } | null {
+function outOfBounds(text: string): { status: 'too-long' } | { status: 'invalid' } | null {
   if (text.length > MAX_MEMO_CHARS) return { status: 'too-long' };
-  return text.length === 0 ? { status: 'unavailable' } : null;
+  return text.length === 0 ? { status: 'invalid' } : null;
 }
 
 /** An interview and its passages, as what memos attach to. */
@@ -68,6 +67,7 @@ function withPassageTargets(interviewId: string, passageIds: string[]): MemoTarg
 
 /** A target's memos, oldest first; with `withPassages`, an interview's come with those on its passages. */
 export const listMemos: ResearcherStep<'listMemos'> = (ws, _grant, input) => {
+  if (!inStudy(ws.sql, input.studyId, input.target)) return { status: 'not-found' };
   const targets = input.withPassages && input.target.kind === 'interview'
     ? withPassageTargets(input.target.interviewId, passageIdsOf(ws.sql, input.target.interviewId))
     : [input.target];
@@ -82,12 +82,11 @@ export const listMemos: ResearcherStep<'listMemos'> = (ws, _grant, input) => {
 };
 
 export const addMemo: ResearcherStep<'addMemo'> = (ws, grant, input) => {
-  if (!grant.person) return { status: 'forbidden' };
   const refused = outOfBounds(input.text);
   if (refused) return refused;
   const target = targetIn(ws.sql, input.studyId, input.target);
   if (!target) return { status: 'not-found' };
-  const memo: Memo = { id: crypto.randomUUID(), studyId: input.studyId, target, by: grant.person.id, at: input.now, editedAt: null, text: input.text };
+  const memo: Memo = { id: crypto.randomUUID(), studyId: input.studyId, target, by: grantee(grant).id, at: input.now, editedAt: null, text: input.text };
   ws.sql.exec(
     'INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text) VALUES (?, ?, ?, ?, ?, ?, ?)',
     memo.id, memo.studyId, targetKey(target), JSON.stringify(target), memo.by, memo.at, memo.text,
@@ -99,7 +98,7 @@ export const addMemo: ResearcherStep<'addMemo'> = (ws, grant, input) => {
 export const editMemo: ResearcherStep<'editMemo'> = (ws, grant, input) => {
   const memo = readMemo(ws.sql, input.memoId);
   if (!memo) return { status: 'not-found' };
-  if (memo.by !== grant.person?.id) return { status: 'not-yours' };
+  if (memo.by !== grantee(grant).id) return { status: 'not-yours' };
   const refused = outOfBounds(input.text);
   if (refused) return refused;
   const shown = memo.editedAt ?? memo.at;
@@ -114,7 +113,7 @@ export const editMemo: ResearcherStep<'editMemo'> = (ws, grant, input) => {
 export const deleteMemo: ResearcherStep<'deleteMemo'> = (ws, grant, input) => {
   const memo = readMemo(ws.sql, input.memoId);
   if (!memo) return { status: 'not-found' };
-  if (memo.by !== grant.person?.id) return { status: 'not-yours' };
+  if (memo.by !== grantee(grant).id) return { status: 'not-yours' };
   ws.sql.exec('DELETE FROM memos WHERE id = ?', memo.id);
   bumpMutationSeq(ws.sql, Date.now());
   return { status: 'deleted' };
