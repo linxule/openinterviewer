@@ -366,13 +366,18 @@ function cleanupSteps(now: number): CleanupStep[] {
   });
   return [
     bounded('consents', 'expires_at <= ?', now),
-    bounded('participant_links', 'expires_at IS NOT NULL AND expires_at <= ?', now - LINK_CLEANUP_GRACE_MS),
+    // An ended session that left no interview, once its cookie has expired: nothing can ask about it again.
+    bounded('sessions', `ended_at IS NOT NULL AND ends_by <= ? AND ${SESSION_LEFT_NO_INTERVIEW}`, now),
+    // An expired link stays while a session it started remains: a kept interview names it through that session.
+    bounded(
+      'participant_links',
+      'expires_at IS NOT NULL AND expires_at <= ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.link_id = participant_links.id)',
+      now - LINK_CLEANUP_GRACE_MS,
+    ),
     bounded('idempotency_receipts', 'expires_at <= ?', now),
     bounded('budget_windows', 'expires_at <= ?', now),
     bounded('budget_members', 'expires_at <= ?', now),
     bounded('deletion_fences', 'expires_at <= ?', now),
-    // An ended session that left no interview, once its cookie has expired: nothing can ask about it again.
-    bounded('sessions', `ended_at IS NOT NULL AND ends_by <= ? AND ${SESSION_LEFT_NO_INTERVIEW}`, now),
     // Terminal detail only; the current generation of every interview is kept
     // for the interview's lifetime and nonterminal jobs never expire.
     bounded(

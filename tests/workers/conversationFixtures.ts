@@ -3,6 +3,8 @@
 // provider that answers the object's own interviewer call with scripted
 // synthetic replies. Everything goes through the object's methods.
 import { expect, vi } from 'vitest';
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
+import { danglingReferences } from '../../cloudflare/workspace/operator';
 import type { WorkspaceContext } from '../../cloudflare/workspace/context';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
 import type { Actor } from '../../src/lib/people/types';
@@ -176,4 +178,18 @@ export async function finished(provider: Provider, studyId: string, options: Par
   const sitting = await answered(provider, studyId, options);
   expect(await workspaceStub().finishSession({ sessionDigest: sitting.sessionDigest, now: options.now ?? T0 })).toEqual({ status: 'finished' });
   return sitting;
+}
+
+/** What a restore of the store as it stands would refuse (the importer's own check); empty when it would restore. */
+export function restoreRefuses(): Promise<Record<string, number>> {
+  return runInDurableObject(workspaceStub(), (_instance, state) => danglingReferences(state.storage.sql));
+}
+
+/** Runs the object's alarm now: lapses and bounded cleanup. */
+export async function sweep(): Promise<void> {
+  const stub = workspaceStub();
+  await runInDurableObject(stub, async (_instance, state) => {
+    if ((await state.storage.getAlarm()) === null) await state.storage.setAlarm(Date.now() + 60 * MINUTE);
+  });
+  expect(await runDurableObjectAlarm(stub)).toBe(true);
 }

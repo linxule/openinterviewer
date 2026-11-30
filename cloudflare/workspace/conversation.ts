@@ -712,9 +712,10 @@ export const readInterview: ResearcherStep<'readInterview'> = (ws, _grant, input
 };
 
 /**
- * Removes one interview: its words, what people and models marked on it, its
- * readings and what comparisons read of it. Its queued readings are
- * cancelled, its id is fenced, and its number is not given again.
+ * Removes one interview and every row that names it: its words, what people
+ * and models marked on it, its readings and their runs (a call still running
+ * finds no run to record into), and what comparisons read of it. Its id is
+ * fenced, and its number is not given again.
  */
 export const deleteInterview: ResearcherStep<'deleteInterview'> = (ws, _grant, input) => {
   if (!isSafeTime(input.now)) return invalid;
@@ -725,11 +726,7 @@ export const deleteInterview: ResearcherStep<'deleteInterview'> = (ws, _grant, i
   deleteInterviewMarks(ws, row.study_id, interviewId);
   sql.exec(`DELETE FROM readings WHERE interview_id = ?`, interviewId);
   sql.exec(`DELETE FROM run_sources WHERE interview_id = ?`, interviewId);
-  sql.exec(
-    `UPDATE analysis_runs SET state = 'cancelled', dispatch_state = 'none', next_due_at = NULL, terminal_at = ?, updated_at = ?
-      WHERE interview_id = ? AND state IN ('pending', 'claimed', 'started')`,
-    now, now, interviewId,
-  );
+  sql.exec(`DELETE FROM analysis_runs WHERE interview_id = ?`, interviewId);
   // A 5.x interview's synthesis and what was queued or charged for it.
   sql.exec(`DELETE FROM analysis_jobs WHERE interview_id = ?`, interviewId);
   sql.exec(`DELETE FROM analysis WHERE interview_id = ?`, interviewId);

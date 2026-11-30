@@ -702,6 +702,17 @@ function unreadableRecords(sql: SqlStorage): Record<string, number> {
   };
 }
 
+/** What a restore of this store would refuse: each reference that names nothing, and each record no reader can use, by count. */
+export function danglingReferences(sql: SqlStorage): Record<string, number> {
+  const dangling: Record<string, number> = {};
+  for (const check of REFERENCE_CHECKS) {
+    const count = sql.exec<{ n: number }>(check.query).one().n;
+    if (count > 0) dangling[check.name] = count;
+  }
+  for (const [name, count] of Object.entries(unreadableRecords(sql))) if (count > 0) dangling[name] = count;
+  return dangling;
+}
+
 function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifestDigest: string, now: number): Rpc.BackupImportOutcome {
   const accepted = acceptedChunks(ws.sql);
   for (const family of BACKUP_FAMILIES) {
@@ -717,12 +728,7 @@ function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifest
     const stored = family.name === 'workspace_meta' ? imported : countRows(ws.sql, family.name);
     if (stored !== expected) return reject('count-mismatch', { [`${family.name}.expected`]: expected, [`${family.name}.stored`]: stored });
   }
-  const dangling: Record<string, number> = {};
-  for (const check of REFERENCE_CHECKS) {
-    const count = ws.sql.exec<{ n: number }>(check.query).one().n;
-    if (count > 0) dangling[check.name] = count;
-  }
-  for (const [name, count] of Object.entries(unreadableRecords(ws.sql))) if (count > 0) dangling[name] = count;
+  const dangling = danglingReferences(ws.sql);
   if (Object.keys(dangling).length > 0) return reject('reference-invalid', dangling);
   const revokedLinks = manifest.schemaVersion < LINK_REVOCATION_SCHEMA ? ws.sql.exec(REVOKE_REPLACED_LINKS).rowsWritten : 0;
   const counts = Object.fromEntries(manifest.families.map((family) => [family.name, family.count]));

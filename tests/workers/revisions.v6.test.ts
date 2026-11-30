@@ -8,6 +8,7 @@ import { studyGround } from '../../src/lib/protocol/ground';
 import { targetKey } from '../../src/lib/reading/types';
 import { alarmAt, count, DAY, HOUR, randomHex64, setMaintenance, sql, T0 } from './fixtures';
 import { workspaceStub } from './helpers';
+import { LINK_CLEANUP_GRACE_MS } from '../../cloudflare/workspace/scheduler';
 import {
   answer,
   answered,
@@ -18,10 +19,12 @@ import {
   MINUTE,
   opened,
   protocol,
+  restoreRefuses,
   saveNext,
   saveStudy,
   sit,
   state,
+  sweep,
   type Provider,
 } from './conversationFixtures';
 import { asPerson, EDITOR, idOf, NIGHT, OTHER, OUTSIDER, OWNER, READER, seedInstallation } from './peopleFixtures';
@@ -384,8 +387,9 @@ describe('kept interviews', () => {
     const studyId = await saveStudy();
     const sittings = [];
     for (let index = 0; index < 4; index += 1) sittings.push(await finished(provider, studyId, { now: T0 + index * HOUR }));
-    const third = `session-${sittings[2].sessionDigest}`;
-    await sql(`INSERT INTO passages (id, interview_id, added_by, span_turn, span_start, span_end, text) VALUES ('passage-1', ?, ?, 2, 0, 7, 'It grew')`, third, idOf(EDITOR));
+    // The highest number: a next number taken from those that remain would give it again.
+    const last = `session-${sittings[3].sessionDigest}`;
+    await sql(`INSERT INTO passages (id, interview_id, added_by, span_turn, span_start, span_end, text) VALUES ('passage-1', ?, ?, 2, 0, 7, 'It grew')`, last, idOf(EDITOR));
     await sql(`INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text) VALUES ('memo-1', ?, ?, ?, ?, ?, 'Follow up')`,
       studyId, targetKey({ kind: 'passage', passageId: 'passage-1' }), JSON.stringify({ kind: 'passage', passageId: 'passage-1' }), idOf(EDITOR), T0);
     await sql(`INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text) VALUES ('memo-2', ?, ?, ?, ?, ?, 'On the study')`,
@@ -393,14 +397,14 @@ describe('kept interviews', () => {
     await sql(`INSERT INTO researcher_decisions (target_key, target_json, change_json, version, author_id, at) VALUES (?, ?, ?, 1, ?, ?)`,
       targetKey({ kind: 'passage', passageId: 'passage-1' }), JSON.stringify({ kind: 'passage', passageId: 'passage-1' }), JSON.stringify({ kind: 'exclude' }), idOf(EDITOR), T0);
 
-    const opened3 = await workspaceStub().readInterview({ actor: EDITOR, studyId, number: 3 });
-    expect(opened3).toMatchObject({
+    const opened4 = await workspaceStub().readInterview({ actor: EDITOR, studyId, number: 4 });
+    expect(opened4).toMatchObject({
       status: 'found',
-      interview: { id: third, studyId, number: 3, completedAt: T0 + 2 * HOUR, ended: { sessionDigest: sittings[2].sessionDigest, how: 'finished', at: T0 + 2 * HOUR } },
+      interview: { id: last, studyId, number: 4, completedAt: T0 + 3 * HOUR, ended: { sessionDigest: sittings[3].sessionDigest, how: 'finished', at: T0 + 3 * HOUR } },
       transcript: { kind: 'turns', revision: 1, language: 'en', turns: [{ seq: 1, role: 'interviewer' }, { seq: 2, role: 'participant' }, { seq: 3, role: 'interviewer' }] },
     });
 
-    expect(await workspaceStub().deleteInterview({ actor: EDITOR, interviewId: third, now: T0 + DAY }))
+    expect(await workspaceStub().deleteInterview({ actor: EDITOR, interviewId: last, now: T0 + DAY }))
       .toEqual({ status: 'deleted' });
 
     const fifth = await finished(provider, studyId, { now: T0 + DAY });
@@ -408,18 +412,46 @@ describe('kept interviews', () => {
     if (listed.status !== 'interviews') throw new Error(listed.status);
     expect(listed.interviews.map((interview) => [interview.number, interview.id])).toEqual([
       [1, `session-${sittings[0].sessionDigest}`], [2, `session-${sittings[1].sessionDigest}`],
-      [4, `session-${sittings[3].sessionDigest}`], [5, `session-${fifth.sessionDigest}`],
+      [3, `session-${sittings[2].sessionDigest}`], [5, `session-${fifth.sessionDigest}`],
     ]);
-    expect(await workspaceStub().readInterview({ actor: EDITOR, studyId, number: 3 })).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().readInterview({ actor: EDITOR, studyId, number: 4 })).toEqual({ status: 'not-found' });
 
-    // Its words, marks and notes are gone; its queued reading is cancelled; the study's own memo stays.
-    expect(await count('turns', 'session_digest = ?', sittings[2].sessionDigest)).toBe(0);
+    // Its words, marks, notes and queued reading are gone; the study's own memo stays.
+    expect(await count('turns', 'session_digest = ?', sittings[3].sessionDigest)).toBe(0);
     expect(await count('passages')).toBe(0);
     expect(await count('researcher_decisions')).toBe(0);
     expect(await sql('SELECT id FROM memos')).toEqual([{ id: 'memo-2' }]);
-    expect(await sql('SELECT state FROM analysis_runs WHERE interview_id = ?', third)).toEqual([{ state: 'cancelled' }]);
-    expect(await count('deletion_fences', `kind = 'interview' AND target_id = ?`, third)).toBe(1);
-    expect(await state(sittings[2])).toMatchObject({ status: 'ended', how: 'finished', interviewId: null });
+    expect(await count('analysis_runs', 'interview_id = ?', last)).toBe(0);
+    expect(await count('deletion_fences', `kind = 'interview' AND target_id = ?`, last)).toBe(1);
+    expect(await state(sittings[3])).toMatchObject({ status: 'ended', how: 'finished', interviewId: null });
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('keeps the link an interview came through while that interview is kept, so the store always restores', async () => {
+    const now = Date.now();
+    const studyId = await saveStudy({}, now);
+    const linkId = await makeLink(studyId, { expiresAt: now + HOUR, now });
+    const kept = await finished(provider, studyId, { linkId, now });
+    const removed = await finished(provider, studyId, { linkId, now });
+    expect(await workspaceStub().deleteInterview({ actor: EDITOR, interviewId: `session-${removed.sessionDigest}`, now }))
+      .toEqual({ status: 'deleted' });
+    // The link expired long ago, and both participants' cookies have run out.
+    await sql('UPDATE participant_links SET expires_at = ? WHERE id = ?', now - LINK_CLEANUP_GRACE_MS - 1, linkId);
+    await sql('UPDATE sessions SET ends_by = ?', now - 1);
+
+    await sweep();
+
+    expect(await restoreRefuses()).toEqual({});
+    expect(await sql('SELECT id_digest FROM sessions')).toEqual([{ id_digest: kept.sessionDigest }]);
+    expect(await count('participant_links', 'id = ?', linkId)).toBe(1);
+
+    // Once nothing came through it, the expired link goes.
+    expect(await workspaceStub().deleteInterview({ actor: EDITOR, interviewId: `session-${kept.sessionDigest}`, now }))
+      .toEqual({ status: 'deleted' });
+    await sweep();
+    expect(await restoreRefuses()).toEqual({});
+    expect(await count('sessions')).toBe(0);
+    expect(await count('participant_links', 'id = ?', linkId)).toBe(0);
   });
 });
 
