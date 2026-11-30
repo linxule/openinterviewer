@@ -162,6 +162,42 @@ describe('InterviewChat greeting lifecycle', () => {
     );
   });
 
+  it('keeps going after a participant has written more than the reply route accepts as extra context', async () => {
+    // The route refuses extra context above 10,000 characters. Earlier answers already travel
+    // in the history, so a long interview must not send them a second time.
+    const longAnswer = 'x'.repeat(6000);
+    interviewApiMock.generateInterviewResponse.mockResolvedValue({
+      message: 'Go on.',
+      questionAddressed: null,
+      phaseTransition: null,
+      profileUpdates: [],
+      shouldConclude: false,
+    });
+    useStore.setState({
+      interviewHistory: [
+        { id: 'm-1', role: 'ai', content: 'Tell me about it.', timestamp: 1000 },
+        { id: 'm-2', role: 'user', content: longAnswer, timestamp: 2000 },
+        { id: 'm-3', role: 'ai', content: 'And then?', timestamp: 3000 },
+        { id: 'm-4', role: 'user', content: longAnswer, timestamp: 4000 },
+        { id: 'm-5', role: 'ai', content: 'What happened next?', timestamp: 5000 },
+      ],
+      // A tab that began its interview on an earlier release still holds these.
+      contextEntries: [
+        { id: 'c-1', text: longAnswer, timestamp: 2000, source: 'text' },
+        { id: 'c-2', text: longAnswer, timestamp: 4000, source: 'text' },
+      ],
+    });
+
+    render(<InterviewChat />);
+    fireEvent.change(input(), { target: { value: 'One more answer' } });
+    fireEvent.keyDown(input(), { key: 'Enter', ctrlKey: true });
+    await screen.findByText('Go on.');
+
+    const [history, , , , extraContext] = interviewApiMock.generateInterviewResponse.mock.calls[0];
+    expect(extraContext).toBe('');
+    expect(history).toHaveLength(6);
+  });
+
   it('sends a user message and re-enables the input after the reply settles', async () => {
     interviewApiMock.getInterviewGreeting.mockResolvedValue('Welcome!');
     interviewApiMock.generateInterviewResponse.mockResolvedValue({

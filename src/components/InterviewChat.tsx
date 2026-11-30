@@ -39,8 +39,6 @@ const InterviewChat: React.FC = () => {
     setStep,
     isAiThinking,
     setAiThinking,
-    contextEntries,
-    appendContext,
     setInterviewPhase,
     markQuestionAsked,
     completeInterview,
@@ -196,14 +194,10 @@ const InterviewChat: React.FC = () => {
     setInput('');
     setSendError(null);
 
-    // Also save to context
-    appendContext(text, 'text');
-
     // Generate AI response
     setAiThinking(true);
 
     try {
-      const currentContext = contextEntries.map(e => e.text).join('\n');
       const updatedHistory = [...interviewHistory, userMsg];
 
       const response = await generateInterviewResponse(
@@ -211,7 +205,8 @@ const InterviewChat: React.FC = () => {
         studyConfig,
         participantProfile,
         questionProgress,
-        currentContext,
+        // Earlier answers travel in the history; the route caps this extra text.
+        '',
         viewMode === 'preview',
         participantSessionHandle,
         ...(language ? [language] : [])
