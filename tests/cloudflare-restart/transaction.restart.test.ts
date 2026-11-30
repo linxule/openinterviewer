@@ -1,6 +1,5 @@
 // restart lane: SIGKILL inside an uncommitted storage transaction.
-// This is the M0 `inside-tx` cut of tests/workers/faultManifest.ts,
-// made repeatable. No production WorkspaceStore transaction can be held open
+// No production WorkspaceStore transaction can be held open
 // from outside, so the cut runs on a probe object (txProbe.worker.js) that
 // uses the same `ctx.storage.transaction(async () => { SQL; await setAlarm() })`
 // shape the production object relies on for every job-and-alarm change.

@@ -1,7 +1,7 @@
-// Fault cuts from tests/workers/faultManifest.ts that no other workers test
-// covered: the M0 throw-after-alarm rollback on the production object's own
-// storage, the bootstrap metadata write that follows the migrations, and the
-// watchdog's per-job epoch fence. Real workerd SQLite and alarms.
+// Fault cuts no other workers test covers: the throw-after-alarm rollback on
+// the production object's own storage, the bootstrap metadata write that
+// follows the migrations, and the watchdog's per-job epoch fence. Real workerd
+// SQLite and alarms.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { testEnv, workspaceStub } from './helpers';
