@@ -6,6 +6,34 @@ import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
 import { PLACES, type Place } from './words'
 
+export interface PageHeadingProps {
+  /** The page's one h1: "Studies", "Interview 12". It takes focus when it arrives or changes. */
+  title: string
+  /** The page's own actions, beside its title; they wrap below it on a narrow screen. */
+  actions?: ReactNode
+}
+
+/**
+ * A page's title row: its one h1, focused when the page arrives so a screen
+ * reader hears where it is, and the page's actions beside it. StudyFrame uses
+ * it for every place; pages outside a study (Studies, a project, Installation)
+ * use it directly.
+ */
+export function PageHeading({ title, actions }: PageHeadingProps) {
+  const ref = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true })
+  }, [title])
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-3 font-sans">
+      <h1 ref={ref} tabIndex={-1} className="text-title text-ink-900 outline-none focus-visible:outline-2">
+        {title}
+      </h1>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+    </div>
+  )
+}
+
 export interface StudyFrameProps {
   studyId: string
   studyName: string
@@ -25,8 +53,7 @@ export interface StudyFrameProps {
 /**
  * The frame of a study's five places, like a running head over a document:
  * the project, the study, the places as links (they wrap at 375 pixels), then
- * the place's own heading. Focus lands on that heading whenever it changes,
- * so a screen reader hears where it arrived. The browser title is
+ * the place's PageHeading. The browser title is
  * `placeTitle(heading, studyName)`, set by the place's page file.
  */
 export function StudyFrame({
@@ -40,11 +67,6 @@ export function StudyFrame({
   actions,
   children,
 }: StudyFrameProps) {
-  const headingRef = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    headingRef.current?.focus({ preventScroll: true })
-  }, [heading])
-
   return (
     <div className="font-sans">
       <header>
@@ -86,12 +108,7 @@ export function StudyFrame({
         </nav>
       </header>
       <div className="border-t border-ink-300 pt-7">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-3">
-          <h1 ref={headingRef} tabIndex={-1} className="text-title text-ink-900 outline-none focus-visible:outline-2">
-            {heading}
-          </h1>
-          {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
-        </div>
+        <PageHeading title={heading} actions={actions} />
         <div className="mt-7">{children}</div>
       </div>
     </div>

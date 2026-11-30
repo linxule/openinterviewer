@@ -1,9 +1,35 @@
+'use client'
+
 import Link from 'next/link'
-import type { ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
+import { Button } from './Button'
+import { Notice } from './Notice'
 import { Time } from './Time'
 import { ROLE_WORDS } from './words'
+
+export interface FactsProps {
+  /** Short facts in reading order; empty ones are skipped. */
+  items: readonly ReactNode[]
+  className?: string
+}
+
+/** "Dec 2, 2026 · 34 minutes · English": facts joined by a middle dot, in meta type. */
+export function Facts({ items, className }: FactsProps) {
+  const present = items.filter((item) => item !== null && item !== undefined && item !== false && item !== '')
+  if (present.length === 0) return null
+  return (
+    <span className={cn('font-sans text-meta text-ink-500', className)}>
+      {present.map((item, index) => (
+        <span key={index}>
+          {index > 0 ? ' · ' : null}
+          {item}
+        </span>
+      ))}
+    </span>
+  )
+}
 
 export interface VersionLineProps {
   version: number
@@ -38,13 +64,13 @@ export interface PersonLineProps {
 /** One member of a project: name, address, and what their role lets them do. A list item. */
 export function PersonLine({ name, email, role, controls }: PersonLineProps) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3 font-sans sm:grid-cols-[minmax(0,1fr)_7rem_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3 font-sans sm:grid-cols-[minmax(0,18rem)_7rem_minmax(0,1fr)]">
       <span className="min-w-0">
         <span className="block truncate text-body font-medium text-ink-900">{name ?? email}</span>
         {name ? <span className="block truncate text-meta text-ink-500">{email}</span> : null}
       </span>
       <span className="text-meta text-ink-700">{ROLE_WORDS[role]}</span>
-      {controls ? <span className="col-span-2 flex flex-wrap gap-x-3 sm:col-span-1 sm:justify-end">{controls}</span> : null}
+      {controls ? <span className="col-span-2 flex flex-wrap gap-x-3 sm:col-span-1 sm:justify-end has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start">{controls}</span> : null}
     </li>
   )
 }
@@ -81,16 +107,7 @@ export function RegisterRow({ href, title, facts = [] }: RegisterRowProps) {
         className="group flex flex-col gap-0.5 py-3 font-sans outline-offset-[-2px] hover:bg-paper-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6 sm:px-2"
       >
         <span className="text-body font-medium text-ink-900 group-hover:text-action">{title}</span>
-        {facts.length > 0 ? (
-          <span className="text-meta text-ink-500">
-            {facts.map((fact, index) => (
-              <span key={index}>
-                {index > 0 ? ' · ' : null}
-                {fact}
-              </span>
-            ))}
-          </span>
-        ) : null}
+        <Facts items={facts} />
       </Link>
     </li>
   )
@@ -110,5 +127,74 @@ export function Empty({ children, action }: EmptyProps) {
       <p>{children}</p>
       {action}
     </div>
+  )
+}
+
+export interface LinkLineProps {
+  /** The name the researcher gave the link: "Panel A". */
+  name: string
+  /** "Made 20 Nov", "expires 1 Jan" or "no expiry", "31 interviews". */
+  facts: readonly ReactNode[]
+  /** Revoke, for a person who can edit: a ConfirmInPlace with a text trigger, which takes the row's width when open. Absent for a reader. */
+  controls?: ReactNode
+}
+
+/** One participant link, by its name. Its address is never shown again after it was made. A list item. */
+export function LinkLine({ name, facts, controls }: LinkLineProps) {
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3 font-sans sm:grid-cols-[10rem_minmax(0,1fr)_auto]">
+      <span className="text-body font-medium text-ink-900">{name}</span>
+      <Facts items={facts} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto" />
+      {controls ? <span className="col-start-2 row-start-1 flex justify-end gap-x-3 sm:col-start-3 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start">{controls}</span> : null}
+    </li>
+  )
+}
+
+export interface LinkMadeProps {
+  name: string
+  /** The address, shown this once. */
+  url: string
+}
+
+/**
+ * The moment a participant link is made: the screen's one notice, with the
+ * address in a read-only field and a Copy button that says when it copied.
+ */
+export function LinkMade({ name, url }: LinkMadeProps) {
+  const id = useId()
+  const [status, setStatus] = useState('')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setStatus('Copied.')
+    } catch {
+      setStatus('This browser would not copy. Select the address and copy it.')
+    }
+  }
+  return (
+    <Notice
+      actions={
+        <>
+          <Button variant="primary" type="button" onClick={copy}>
+            Copy link
+          </Button>
+          <span role="status" className="font-sans text-meta text-ink-500">
+            {status}
+          </span>
+        </>
+      }
+    >
+      <p>Copy this participant link now; its address won’t be shown again.</p>
+      <label htmlFor={id} className="sr-only">
+        Address of {name}
+      </label>
+      <input
+        id={id}
+        readOnly
+        value={url}
+        onFocus={(event) => event.currentTarget.select()}
+        className="mt-3 w-full rounded-sm border border-ink-400 bg-paper-0 px-3 py-2 font-mono text-coord text-ink-900"
+      />
+    </Notice>
   )
 }

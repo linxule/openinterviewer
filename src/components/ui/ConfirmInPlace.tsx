@@ -19,6 +19,8 @@ export interface ConfirmInPlaceProps {
   defaultOpen?: boolean
   /** The consequence, in words: what will happen, to whom, and whether it can be undone. */
   children: ReactNode
+  /** `text` for a trigger inside a row (Revoke, Remove); quiet elsewhere. */
+  triggerVariant?: 'quiet' | 'text'
 }
 
 /**
@@ -35,6 +37,7 @@ export function ConfirmInPlace({
   tone = 'destructive',
   onConfirm,
   defaultOpen = false,
+  triggerVariant = 'quiet',
   children,
 }: ConfirmInPlaceProps) {
   const [open, setOpen] = useState(defaultOpen)
@@ -70,7 +73,7 @@ export function ConfirmInPlace({
       <Button
         ref={triggerRef}
         type="button"
-        variant="quiet"
+        variant={triggerVariant}
         onClick={() => {
           focusNext.current = 'question'
           setOpen(true)

@@ -3,7 +3,7 @@
 ## The philosophy, on one page
 
 **People's words are the text; everything else is apparatus that stays out of their way.** A study reads
-as its protocol, an interview as its transcript, an analysis as notes in the margin of what was said,
+as its protocol, an interview as its transcript, the researcher's analysis as notes in the margin of what was said,
 and files are what you take away. Nothing looks like a dashboard or a form builder. A researcher should
 feel they are reading and writing, not operating.
 
@@ -11,7 +11,7 @@ feel they are reading and writing, not operating.
 - *Serif is people writing for people*: a participant's answers, the consent and thank-you pages a
   participant reads, a researcher's memo.
 - *Sans is the interface and the model, in either direction*: the interviewer's questions, the guide
-  and instructions written for the interviewer, the model's analysis and reasons, every name, label and
+  and instructions written for the interviewer, the model's readings and reasons, every name, label and
   button.
 - *Mono is a machine fact*: a model identifier, a turn coordinate.
 
@@ -119,7 +119,7 @@ size.
 | `text-words` | 18/29, 19/31 from 768 px | Serif | A participant's answer |
 | `text-prose` | 17/28 | Serif | Consent and thank-you text; a memo |
 | `text-question` | 16/26, 500 | Sans, `ink-500` | The interviewer's question |
-| `text-body` | 15/24 | Sans | The interface; the model's analysis |
+| `text-body` | 15/24 | Sans | The interface; the model's reading |
 | `text-meta` | 13/20 | Sans | Facts, bylines, text buttons |
 | `text-label` | 11/16, 600, 0.08em, capitals | Sans | A field's name |
 | `text-coord` | 12/16 | Mono | A model identifier, a turn |
@@ -148,54 +148,49 @@ size.
 
 ## The parts
 
-`src/components/ui/`, imported from `@/components/ui`. Eighteen parts in five families, on ten atoms.
-If a screen needs something that is not here, it is added here, not drawn inline in the screen.
+All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). Twenty-six parts in
+five families, on ten atoms. Before drawing anything inline, find it here; if it is not here, it is
+added here, small, and the place uses it.
 
-**Frame**
-| Part | Use it for |
-|---|---|
-| `StudyFrame` | Every place in a study. The five place links (they wrap at 375 px), the study's name and state, "You can read this project" for a reader, the place's `h1`, which takes focus when the place changes. Use `placeTitle()` for the document title. |
-| `ResearcherScope`, `NightToggle` | Once, in the researcher layout. The scope is the only element Night reaches; the toggle is a pressed button labelled "Night". Never on a participant page. |
-| `PaperFrame` | The participant's page inside a researcher's screen. Always Paper, named for a screen reader ("What a participant reads"). |
-
-**Writing**
-| Part | Use it for |
-|---|---|
-| `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls, the announced move. The place owns behaviour; the `data-focus` hooks are the place's. |
-| `Field` | A labelled control. `voice="words"` for text a participant will read: it stays serif while edited and grows with its text. |
-| `Choice` | One of two to six, as segments. Radio buttons underneath. |
-| `Gap` | Words that are missing ("No French text for this block"). Researcher screens only. |
-| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state, then the actions. |
-
-**Reading**
-| Part | Use it for |
-|---|---|
-| `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. |
-| `Mark` | A passage inside a turn: by a person (solid), suggested by the model (dotted), kept or changed by a person (solid), removed (no mark). |
-| `MarkNote` | The note for a mark: the code, then the byline (a name, "Suggested", or "Kept by Ben Okafor"), the model's reason, actions, memos. `unlocated` for a quote not found in the transcript. |
-| `Citation` | From a claim to the exact words and the question that drew them out, opening in place. |
-| `Code` | A code's name. `proposed` when the model proposes one the study does not have yet. |
-| `Memo` | A person's note, with their name and when. |
-
-**Lines**
-| Part | Use it for |
-|---|---|
-| `VersionLine` | "Version 5 · saved by Ana Silva, 2 Dec 2026, 16:20", or written by the upgrade. |
-| `PersonLine` | A person, their address and role ("Owner", "Can edit", "Can read"), and the owner's controls. |
-| `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". |
-| `Empty` | An empty state, as one sentence and at most one action: "No participant link yet." |
-
-**Speaking up**
-| Part | Use it for |
-|---|---|
-| `Notice` | The one thing that stops the person, with what they can do about it. One per screen. |
-| `ConfirmInPlace` | A consequential action, asked where it was requested: the question, the consequence in words, two buttons. Escape and Cancel return focus to the trigger. |
-| `Disclosure` | What a participant is told about the interview itself, as a filled band that cannot be missed. |
+| Part | Use it for | Not for |
+|---|---|---|
+| **Frame** | | |
+| `StudyFrame` | Every place in a study: the five place links (they wrap at 375 px), the study's name and state, "You can read this project" for a reader, the place's `PageHeading`. `placeTitle()` gives the browser title. | Pages outside a study. |
+| `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
+| `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
+| `PaperFrame` | The participant's page inside a researcher's screen, always Paper, named for a screen reader. | Framing anything else: rules, not boxes. |
+| **Writing** | | |
+| `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls. The place owns the behaviour and the `data-focus` hooks. | A list of records (`Register`). |
+| `Field` | A labelled control. `voice="words"` for text a participant will read: serif while edited, grows with its text. | Search (`SearchField`). |
+| `Choice` | One of two to six, as segments, radio buttons underneath. | More than six choices (a `select` in a `Field`). |
+| `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
+| `Gap` | Words that are missing: "No French text for this block". Researcher screens only. | A whole empty place (`Empty`). |
+| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state, then the actions. | A short page: its buttons sit after its last field. |
+| **Reading** | | |
+| `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
+| `Mark` | A passage inside a turn: by a person (solid), suggested by the model (dotted), kept or changed by a person (solid), removed (no mark). | Emphasis of any other kind. |
+| `MarkNote` | A mark's note: the code, the byline (a name, "Suggested", "Kept by Ben Okafor"), the model's reason, actions, memos. `unlocated` for a quote not found in the transcript. | A memo with no passage (`Memo`). |
+| `Citation` | From a claim to the exact words and the question that drew them out, opening in place. | A link to a whole interview (`RegisterRow`). |
+| `Code` | A code's name. `proposed` when the model proposes one the study does not have yet. | A status or a category of a study. |
+| `Memo` | A person's note, with their name and when. | Anything the model wrote. |
+| **Lines** | | |
+| `Facts` | Short facts joined by a middle dot, in meta type: "Complete · 2 Dec 2026 · 34 minutes". Every facts line, including the ones inside other parts. | A sentence (write it). |
+| `VersionLine` | "Version 5 · saved by Ana Silva, 2 Dec 2026, 16:20", or written by the upgrade. | |
+| `PersonLine` | A person, their address and role ("Owner", "Can edit", "Can read"), and the owner's controls. | |
+| `LinkLine` | A participant link by its name, its facts and Revoke. | Showing the address (`LinkMade`). |
+| `LinkMade` | The moment a link is made: its address shown once, Copy, and "Copied." announced. It is the screen's notice. | Any later view of the link. |
+| `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". Everything else is inside the row's page. | Rows with buttons in them (`PersonLine`, `LinkLine`). |
+| `Empty` | Nothing here yet, as one sentence and at most one action: "No participant link yet." Also a whole empty place, under its `PageHeading`. | Explaining the feature. |
+| **Speaking up** | | |
+| `Notice` | The one thing that stops the person, with what they can do about it. One per screen. | Success ("Saved" is a sentence in place), or a second notice. |
+| `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. | Anything reversible: just do it and offer Undo. |
+| `Disclosure` | What a participant is told about the interview itself, as a filled band that cannot be missed. | Researcher-only warnings (`Notice`). |
 
 **Atoms**: `Button` (primary: the one thing the screen is for; quiet: the rest; text: inside a row;
 destructive: the confirm of a `ConfirmInPlace`), `Label`, `Rule`, `Coordinate`, `Verbatim`, `Time`
 (a `<time>` in the reader's locale), `Icon` (Lucide, 16 to 18 px, for an action only, never decoration),
-`ExternalLink`, `Page`, `Measure`.
+`ExternalLink`, `Page`, `Measure`. Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
+`ENDING_WORDS`, `READING_WORDS`.
 
 The specimen shows each part and three composed screens: run `npm run dev` and open `/dev/system`.
 `node scripts/dev/system-screenshots.mjs <dir>` saves it at 1280 and 375 px in both themes. The page is
@@ -217,7 +212,8 @@ The words on screen, in files and in the agent's tools are the same nouns.
 | Interview 12, turn 4 | session, #12, P12, response |
 | passage, code, memo, "Mark a passage" | highlight, tag, annotation, comment |
 | Suggested (a model's mark), proposed (a model's new code) | AI-generated, auto-coded, confidence |
-| analysis, "Get a new analysis", "Open transcript" | synthesis, reading, insight, "Read it", "Read again" |
+| reading (what a model gives for one interview): "Reading by <model>, 2 Dec", "Get a new reading", "No reading yet"; comparison (across interviews); "Open transcript" | synthesis, insight, "Read it", "Read again"; "analysis" for anything a model produced |
+| Analysis: the place, and the researcher's work | reading as a place name |
 | Owner, Can edit, Can read, people | admin, editor, viewer, member, collaborator |
 | Complete, Participant chose Finish, Time limit reached, Ended from the study page, Link revoked | finished early, stopped replying, abandoned, dropped |
 | the interviewer (the model in the conversation), the study's model | the AI, the bot, the assistant |

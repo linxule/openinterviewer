@@ -17,6 +17,12 @@ import {
   Disclosure,
   Empty,
   ENDING_WORDS,
+  Facts,
+  LinkLine,
+  LinkMade,
+  PageHeading,
+  READING_WORDS,
+  SearchField,
   Field,
   Gap,
   Label,
@@ -243,8 +249,24 @@ function Parts() {
           </Memo>
         </Part>
 
-        <Part name="Lines" use="A version, a person and their role, a register row that is a link, an empty state.">
+        <Part name="PageHeading" use="A page’s one h1, focused on arrival, with its actions. StudyFrame uses it; pages outside a study use it directly.">
+          <PageHeadingDemo />
+        </Part>
+
+        <Part name="SearchField" use="A search a person submits. It says what matched and never picks one match.">
+          <SearchField
+            label="Search interviews"
+            hint="A number, a participant’s reference, or words"
+            defaultValue="P-7Q4"
+            onSearch={noop}
+            status="2 interviews match P-7Q4: interview 12 and interview 31."
+            className="max-w-measure"
+          />
+        </Part>
+
+        <Part name="Lines" use="Facts, a version, a person and their role, a participant link, a register row that is a link, an empty state.">
           <div className="space-y-6">
+            <p><Facts items={[ENDING_WORDS.lapsed, 'Dec 1, 2026', '21 minutes', 'French']} /></p>
             <VersionLine version={5} by="Ana Silva" at={NOW - 3 * DAY}>3 in progress on version 4</VersionLine>
             <VersionLine version={1} by="upgrade" at={NOW - 30 * DAY} />
             <ul className="border-t border-ink-300">
@@ -256,7 +278,19 @@ function Parts() {
               <RegisterRow href="#" title="Interview 41" facts={['Dec 2, 2026', ENDING_WORDS.concluded]} />
               <RegisterRow href="#" title="Interview 40" facts={['Dec 1, 2026', ENDING_WORDS.finished]} />
             </Register>
+            <ul aria-label="Participant links (specimen)" className="border-t border-ink-300">
+              <LinkLine
+                name="Panel A"
+                facts={['Made Nov 20', 'no expiry', '31 interviews']}
+                controls={
+                  <ConfirmInPlace trigger="Revoke" triggerVariant="text" question="Revoke Panel A?" confirm="Revoke Panel A" cancel="Keep it" onConfirm={noop} defaultOpen>
+                    Anyone opening it from now on is turned away. Interviews already started end as “Link revoked”.
+                  </ConfirmInPlace>
+                }
+              />
+            </ul>
             <Empty action={<Button variant="text">Make a link</Button>}>No participant link yet.</Empty>
+            <Empty action={<Button variant="text">{READING_WORDS.get}</Button>}>{READING_WORDS.none}.</Empty>
           </div>
         </Part>
 
@@ -317,6 +351,15 @@ function Parts() {
         </Part>
       </div>
       </Page>
+    </section>
+  )
+}
+
+function PageHeadingDemo() {
+  // The specimen already has its h1; this one sits in its own labelled region.
+  return (
+    <section aria-label="PageHeading (specimen)" className="border border-dashed border-ink-300 p-4">
+      <PageHeading title="Studies" actions={<Button variant="primary">New study</Button>} />
     </section>
   )
 }
@@ -454,11 +497,16 @@ function InterviewExample() {
       state="Taking participants"
       actions={<><Button>Previous</Button><Button>Next</Button></>}
     >
-      <div className="space-y-1 font-sans text-meta text-ink-500">
-        <p>{ENDING_WORDS.concluded} · Dec 2, 2026 · 34 minutes · English · version 5</p>
+      <div className="space-y-1">
+        <p><Facts items={[ENDING_WORDS.concluded, 'Dec 2, 2026', '34 minutes', 'English', 'version 5']} /></p>
         <p>
-          Interviewer <Coordinate>claude-haiku-5-5-20261001</Coordinate> · Analysis by{' '}
-          <Coordinate>claude-sonnet-5-5-20261015</Coordinate>, Dec 2, 2026
+          <Facts
+            items={[
+              <>Interviewer <Coordinate>claude-haiku-5-5-20261001</Coordinate></>,
+              <>{READING_WORDS.by} <Coordinate>claude-sonnet-5-5-20261015</Coordinate>, Dec 2, 2026</>,
+            ]}
+          />
+          <Button variant="text" className="ml-2">{READING_WORDS.get}</Button>
         </p>
       </div>
 
@@ -590,17 +638,27 @@ function OverviewExample() {
             <h2 id="ex-links" className="font-sans text-heading text-ink-900">Participant links</h2>
             <Button variant="text">Make a link</Button>
           </div>
-          <ul className="mt-3 border-t border-ink-300 font-sans">
-            {[
-              ['Panel A', 'Made Nov 20 · no expiry · 31 interviews', true],
-              ['Pilot', 'Made Nov 12 · expired Nov 19 · 10 interviews', false],
-            ].map(([name, facts, live]) => (
-              <li key={String(name)} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3">
-                <span className="min-w-40 text-body font-medium text-ink-900">{name}</span>
-                <span className="text-meta text-ink-500">{facts}</span>
-                {live ? <Button variant="text" className="ml-auto">Revoke</Button> : null}
-              </li>
-            ))}
+          <div className="mt-3">
+            <LinkMade name="Panel B" url="https://interviews.uni.example/p/7Qx2-kd81-Lm4w" />
+          </div>
+          <ul aria-label="Participant links" className="mt-6 border-t border-ink-300">
+            <LinkLine
+              name="Panel A"
+              facts={['Made Nov 20', 'no expiry', '31 interviews']}
+              controls={
+                <ConfirmInPlace
+                  trigger="Revoke"
+                  triggerVariant="text"
+                  question="Revoke Panel A?"
+                  confirm="Revoke Panel A"
+                  cancel="Keep it"
+                  onConfirm={noop}
+                >
+                  Anyone opening it from now on is turned away. Interviews already started end as “Link revoked”.
+                </ConfirmInPlace>
+              }
+            />
+            <LinkLine name="Pilot" facts={['Made Nov 12', 'expired Nov 19', '10 interviews']} />
           </ul>
         </section>
 

@@ -27,6 +27,19 @@ export const ENDING_WORDS: Record<Ending, string> = {
   'link-revoked': 'Link revoked',
 };
 
+/**
+ * A model reads; the researcher analyses. A model's output for one interview
+ * is a reading, across interviews a comparison. "Analysis" names only the
+ * place and the researcher's work.
+ */
+export const READING_WORDS = {
+  by: 'Reading by',
+  get: 'Get a new reading',
+  none: 'No reading yet',
+  openTranscript: 'Open transcript',
+  comparison: 'Comparison',
+} as const;
+
 /** The browser tab's title for a place: "Interviews · Classroom AI, spring". */
 export function placeTitle(heading: string, studyName: string): string {
   return `${heading} · ${studyName}`;

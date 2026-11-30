@@ -11,12 +11,13 @@ export { Page, Measure } from './Page'
 export { Field, type FieldProps } from './Field'
 
 // Frame
-export { StudyFrame, type StudyFrameProps } from './StudyFrame'
+export { StudyFrame, PageHeading, type StudyFrameProps, type PageHeadingProps } from './StudyFrame'
 export { ResearcherScope, NightToggle, PaperFrame, type PaperFrameProps } from './Theme'
 
 // Writing
 export { BlockList, Block, type BlockListProps, type BlockProps } from './Block'
 export { Choice, Gap, ActionBar, type ChoiceProps } from './Choice'
+export { SearchField, type SearchFieldProps } from './Search'
 
 // Reading
 export { Transcript, Turn, type TurnProps } from './Turn'
@@ -27,16 +28,22 @@ export { Memo, type MemoProps } from './Memo'
 
 // Lines
 export {
+  Facts,
   VersionLine,
   PersonLine,
   Register,
   RegisterRow,
   Empty,
+  LinkLine,
+  LinkMade,
+  type FactsProps,
   type VersionLineProps,
   type PersonLineProps,
   type RegisterProps,
   type RegisterRowProps,
   type EmptyProps,
+  type LinkLineProps,
+  type LinkMadeProps,
 } from './Lines'
 
 // Speaking up
@@ -45,7 +52,7 @@ export { ConfirmInPlace, type ConfirmInPlaceProps } from './ConfirmInPlace'
 export { Disclosure, type DisclosureProps } from './Disclosure'
 
 // Words
-export { PLACES, ROLE_WORDS, ENDING_WORDS, placeTitle, type Place } from './words'
+export { PLACES, ROLE_WORDS, ENDING_WORDS, READING_WORDS, placeTitle, type Place } from './words'
 
 // Retiring with the 5.x screens that use it (StudyDetail, InterviewDetail): places are links, not tabs.
 export { Tabs, type TabItem, type TabsProps } from './Tabs'
