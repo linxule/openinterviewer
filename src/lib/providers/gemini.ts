@@ -109,6 +109,7 @@ export class GeminiProvider implements AIProvider {
   private readonly ai: GoogleGenAI;
   private readonly model: string;
   private readonly transport: EffectiveTransport;
+  private readonly gatewayQuery: { key: string } | undefined;
 
   /**
    * `endpoint` (Cloudflare target): the Gemini API (never Vertex), a fixed
@@ -120,6 +121,9 @@ export class GeminiProvider implements AIProvider {
     if (!key) throw new Error('GEMINI_API_KEY is required');
 
     this.transport = endpoint?.transport ?? 'direct';
+    // Cloudflare AI Gateway, set to require provider credentials, does not count the
+    // `x-goog-api-key` header as one and refuses the request; it does read `?key=`.
+    this.gatewayQuery = this.transport === 'cloudflare-gateway' ? { key } : undefined;
     this.ai = endpoint
       ? new GoogleGenAI({
         apiKey: key,
@@ -180,6 +184,7 @@ export class GeminiProvider implements AIProvider {
         }, {
           timeout: options.deadlineMs,
           fetchOptions: { signal },
+          ...(this.gatewayQuery ? { query: this.gatewayQuery } : {}),
           // @google/genai 2.22.0 Interactions per-call maxRetries: the bridge maps
           // it to retries.maxRetries, and 0 permits a single attempt.
           ...(singleAttempt(this.transport, options.policy) ? { maxRetries: 0 } : {}),
