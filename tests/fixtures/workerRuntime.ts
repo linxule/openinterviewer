@@ -12,6 +12,7 @@ import {
   type WorkerEnv,
   type WorkerInvocation,
 } from '@/lib/runtime/workerInvocation';
+import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import type { WorkspaceRpc } from './workspaceRpc';
 
 export type { WorkspaceRpc } from './workspaceRpc';
@@ -75,6 +76,29 @@ export const analysisQueue = { send: async () => undefined, sendBatch: async () 
 
 /** Cookies `cookies()` from next/headers returns, for files that mock it with `nextHeadersMock`. */
 export const cookieJar = new Map<string, string>();
+
+/**
+ * A signed-in researcher's JSON request to `url` (a path is resolved against
+ * ORIGIN); the session cookie is also set in `cookieJar`. A string body is
+ * sent as given, any other body as JSON.
+ */
+export async function researcherRequest(
+  url: string,
+  init: { method?: string; body?: unknown; preview?: boolean; headers?: Record<string, string> } = {},
+): Promise<Request> {
+  const token = await createSessionToken();
+  cookieJar.set(SESSION_COOKIE_NAME, token);
+  return new Request(new URL(url, ORIGIN), {
+    method: init.method ?? 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: `${SESSION_COOKIE_NAME}=${token}`,
+      ...(init.preview ? { 'X-OpenInterviewer-Preview': '1' } : {}),
+      ...init.headers,
+    },
+    ...(init.body === undefined ? {} : { body: typeof init.body === 'string' ? init.body : JSON.stringify(init.body) }),
+  });
+}
 
 /** `vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock)` */
 export const nextHeadersMock = {

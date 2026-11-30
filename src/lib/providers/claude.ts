@@ -4,8 +4,6 @@ import {
   AIProvider,
   buildInterviewSystemPrompt,
   cleanJSON,
-  DEFAULT_EXECUTION_POLICY,
-  type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
 import { gatewayFetch, type ProviderEndpoint } from './endpoint';
@@ -52,17 +50,16 @@ import {
 import {
   buildFollowupPrompt,
   execution,
-  explorationPolicy,
+  cappedDeadlineMs,
+  GREETING_MAX_OUTPUT_TOKENS,
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
   SYNTHESIS_DEADLINE_MS,
-  ANALYSIS_EFFORT,
-  conversationEffort,
-  type ReasoningEffort,
-  synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
+import { ANALYSIS_EFFORT, conversationEffort, GREETING_EFFORT, type ReasoningEffort } from './effort';
+import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
 import { resolveSynthesisModel } from './synthesisModel';
 
 // Keywords Claude structured outputs refuses with 400 invalid_request_error
@@ -162,7 +159,6 @@ export class ClaudeProvider implements AIProvider {
     maxTokens: number;
     deadlineMs: number;
     operation: string;
-    policy?: ProviderExecutionPolicy;
   }) {
     const reasoning = reasoningMembers(options.model, options.effort);
     try {
@@ -224,9 +220,9 @@ export class ClaudeProvider implements AIProvider {
       response = await withProviderDeadline(GREETING_DEADLINE_MS, (signal) =>
         this.client.messages.create({
           model: this.model,
-          max_tokens: 1500,
+          max_tokens: GREETING_MAX_OUTPUT_TOKENS,
           messages: [{ role: 'user', content: buildGreetingPrompt(studyConfig) }],
-          ...reasoningMembers(this.model, 'low'),
+          ...reasoningMembers(this.model, GREETING_EFFORT),
         }, {
           signal,
           timeout: GREETING_DEADLINE_MS,
@@ -248,7 +244,7 @@ export class ClaudeProvider implements AIProvider {
     studyConfig: StudyConfig,
     behaviorData: BehaviorData,
     participantProfile: ParticipantProfile | null,
-    policy: ProviderExecutionPolicy = DEFAULT_EXECUTION_POLICY,
+    deadlineMs?: number,
   ): Promise<ProviderResult<SynthesisResult>> {
     const requestedModel = resolveSynthesisModel(studyConfig);
     const response = await this.createStructured({
@@ -260,9 +256,8 @@ export class ClaudeProvider implements AIProvider {
       schema: synthesisResponseSchema,
       effort: ANALYSIS_EFFORT,
       maxTokens: 8192,
-      deadlineMs: synthesisDeadlineMs(policy),
+      deadlineMs: cappedDeadlineMs(deadlineMs, SYNTHESIS_DEADLINE_MS),
       operation: 'synthesis',
-      policy,
     });
     const value = this.parseStructured(response, 'synthesis', validateSynthesisResult);
     return providerResult(value, execution('claude', requestedModel, response.model));
@@ -296,9 +291,8 @@ export class ClaudeProvider implements AIProvider {
 
   async exploreStudy(
     input: ExplorationProviderInput,
-    policy?: ProviderExecutionPolicy,
+    deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>> {
-    const attemptPolicy = explorationPolicy(policy);
     const requestedModel = resolveSynthesisModel(input.studyConfig);
     const response = await this.createStructured({
       model: requestedModel,
@@ -307,9 +301,8 @@ export class ClaudeProvider implements AIProvider {
       schema: explorationResponseSchema,
       effort: ANALYSIS_EFFORT,
       maxTokens: 12_000,
-      deadlineMs: attemptPolicy.deadlineMs,
+      deadlineMs: cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS),
       operation: 'exploration',
-      policy: attemptPolicy,
     });
     const value = this.parseStructured(response, 'exploration', validateExplorationPayload);
     return providerResult(value, execution('claude', requestedModel, response.model));

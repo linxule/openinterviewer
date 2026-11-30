@@ -12,6 +12,7 @@ import {
   IDEMPOTENCY_KEY_REUSE,
 } from '@/lib/studyMutationClassification';
 import {
+  isListedModel,
   isWellFormedModelId,
   PROVIDER_MODELS,
   PROVIDER_OPTIONS,
@@ -400,8 +401,7 @@ const StudySetupForm: React.FC = () => {
   const selectedProvider = PROVIDER_OPTIONS.find(provider => provider.id === draft.aiProvider)!;
   const selectedProviderName = selectedProvider.label;
   const selectedProviderModels = PROVIDER_MODELS[draft.aiProvider];
-  const isCustomOpenRouterModel = draft.aiProvider === 'openrouter'
-    && !PROVIDER_MODELS.openrouter.some(model => model.id === draft.aiModel);
+  const modelListed = isListedModel(draft.aiProvider, draft.aiModel);
   const selectedModelValid = isWellFormedModelId(draft.aiProvider, draft.aiModel);
   const providerUnavailableMessage = configStatusError
     || (configStatus
@@ -833,7 +833,7 @@ const StudySetupForm: React.FC = () => {
             providerOptions={providerOptions}
             selectedProviderName={selectedProviderName}
             selectedProviderModels={selectedProviderModels}
-            isCustomOpenRouterModel={isCustomOpenRouterModel}
+            modelListed={modelListed}
             onOpenSelfHost={() => router.push('/self-host')}
           />
           <Rule />

@@ -10,7 +10,7 @@ export function interviewAnalysisConfig(interview: StoredInterview, current: Stu
   // The snapshot is kept as saved and may carry fields this version no
   // longer has; the analysis input is a current configuration.
   const original: StudyConfig = interview.collectionConfig
-    ? projectStudyConfig({ ...interview.collectionConfig }) as unknown as StudyConfig
+    ? projectStudyConfig(interview.collectionConfig)
     : {
       ...current,
       name: interview.studyName,

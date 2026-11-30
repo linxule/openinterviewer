@@ -1,58 +1,23 @@
-import type { ProviderExecution, ProviderExecutionPolicy, ProviderResult } from '../ai';
+import type { ProviderExecution, ProviderResult } from '../ai';
 import type { AIProviderType, AggregateSynthesisProviderPayload, AggregateSynthesisResult, StudyConfig } from '@/types';
 import type { FollowupStudy } from '../providerValidation';
 import { ProviderFailure } from '../providerErrors';
-import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
-
-/**
- * How much a model reasons before it answers. The operation and the study
- * decide it, never the model: a participant waits on a conversation turn, so
- * it runs low unless the study asks for more; analysis is queued and runs
- * medium. Every catalog model accepts both levels.
- */
-export type ReasoningEffort = 'low' | 'medium';
-
-export const ANALYSIS_EFFORT: ReasoningEffort = 'medium';
-
-export function conversationEffort(study: Pick<StudyConfig, 'enableReasoning'>): ReasoningEffort {
-  return study.enableReasoning === true ? 'medium' : 'low';
-}
+import { validBoundedText } from '../providerRegistry';
 
 export const GREETING_DEADLINE_MS = 30_000;
 export const INTERVIEW_DEADLINE_MS = 60_000;
 export const SYNTHESIS_DEADLINE_MS = 120_000;
+export const GREETING_MAX_OUTPUT_TOKENS = 1500;
 
 export type AggregateSynthesisPayload = AggregateSynthesisProviderPayload;
 
-export function isQueuedSynthesis(
-  policy: ProviderExecutionPolicy | undefined,
-): policy is Extract<ProviderExecutionPolicy, { kind: 'queued-synthesis' }> {
-  return policy?.kind === 'queued-synthesis';
-}
-
-/** Exploration always has one attempt, even if callers omit the policy. */
-export function explorationPolicy(
-  policy?: ProviderExecutionPolicy,
-): Extract<ProviderExecutionPolicy, { kind: 'exploration' }> {
-  if (policy?.kind === 'queued-synthesis') {
-    throw new Error('Exploration requires its own execution policy');
+/** A caller's deadline, never longer than the operation's own. */
+export function cappedDeadlineMs(requested: number | undefined, maximum: number): number {
+  if (requested === undefined) return maximum;
+  if (!Number.isSafeInteger(requested) || requested <= 0) {
+    throw new Error('A provider deadline must be a positive integer');
   }
-  const deadlineMs = policy?.kind === 'exploration'
-    ? policy.deadlineMs
-    : EXPLORATION_ATTEMPT_DEADLINE_MS;
-  if (!Number.isSafeInteger(deadlineMs) || deadlineMs <= 0) {
-    throw new Error('Exploration requires a positive integer deadline');
-  }
-  return { kind: 'exploration', deadlineMs: Math.min(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS) };
-}
-
-/** The synthesis deadline for a policy; a queued deadline never exceeds the default. */
-export function synthesisDeadlineMs(policy: ProviderExecutionPolicy | undefined): number {
-  if (!isQueuedSynthesis(policy)) return SYNTHESIS_DEADLINE_MS;
-  if (!Number.isSafeInteger(policy.deadlineMs) || policy.deadlineMs <= 0) {
-    throw new Error('Queued synthesis requires a positive integer deadline');
-  }
-  return Math.min(policy.deadlineMs, SYNTHESIS_DEADLINE_MS);
+  return Math.min(requested, maximum);
 }
 
 export function providerResult<T>(
@@ -63,8 +28,11 @@ export function providerResult<T>(
 }
 
 /**
- * Every endpoint the application builds is the installation's Cloudflare AI
- * Gateway (`providerEndpoint`), so every execution records it.
+ * The only producer of provenance, so a stored record's provider fields are
+ * valid by construction: the reported model and route are bounded here
+ * (`validBoundedText`, 200 characters). The requested model is the study's,
+ * bounded when it was saved. Every endpoint the application builds is the
+ * installation's Cloudflare AI Gateway (`providerEndpoint`).
  */
 export function execution(
   provider: AIProviderType,
@@ -76,11 +44,15 @@ export function execution(
   if (!model) {
     throw new ProviderFailure('invalid-response', `${provider} response omitted its resolved model`);
   }
+  const routed = routedProvider?.trim();
+  if (!validBoundedText(model) || (routed && !validBoundedText(routed))) {
+    throw new ProviderFailure('invalid-response', `${provider} response named a model or route too long to record`);
+  }
   return {
     provider,
     requestedModel,
     model,
-    ...(routedProvider?.trim() ? { routedProvider: routedProvider.trim() } : {}),
+    ...(routed ? { routedProvider: routed } : {}),
     aiTransport: 'cloudflare-gateway',
   };
 }

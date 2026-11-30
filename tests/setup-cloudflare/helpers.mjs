@@ -25,6 +25,8 @@ export const PROVIDER_KEY = 'AIzaFixtureProviderKey-0123456789';
 /** Synthetic AI Gateway credentials: the management token (process env only) and a Run token. */
 export const ADMIN_TOKEN = 'fixture-cf-admin-token-0123456789abcdefghij';
 export const RUN_TOKEN = 'fixture-aig-run-token-0123456789abcdefghijkl';
+/** The installer's refusal of an installation that does not use a gateway (state.mjs gatewayMissingRefusal). */
+export const GATEWAY_MISSING = /does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6\.0 requires one/;
 
 export function stdinSecrets(overrides = {}) {
   return JSON.stringify({ ADMIN_PASSWORD: PASSWORD, GEMINI_API_KEY: PROVIDER_KEY, CF_AI_GATEWAY_TOKEN: RUN_TOKEN, ...overrides });
@@ -305,8 +307,14 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
       writeState(state, stateFile);
     },
     installDir: (install = 'acme', env = 'production') => path.join(stateDir, `${install}-${env}`),
+    receiptPath: (install = 'acme', env = 'production') => path.join(sandbox.installDir(install, env), 'receipt.json'),
     receipt(install = 'acme', env = 'production') {
-      return JSON.parse(readFileSync(path.join(sandbox.installDir(install, env), 'receipt.json'), 'utf8'));
+      return JSON.parse(readFileSync(sandbox.receiptPath(install, env), 'utf8'));
+    },
+    /** Rewrites the stored receipt with `edit`, which may mutate it or return a replacement. */
+    editReceipt(edit, install = 'acme', env = 'production') {
+      const receipt = sandbox.receipt(install, env);
+      writeFileSync(sandbox.receiptPath(install, env), `${JSON.stringify(edit(receipt) ?? receipt, null, 2)}\n`);
     },
     config(install = 'acme', env = 'production') {
       return parseJsonc(readFileSync(path.join(sandbox.installDir(install, env), 'wrangler.jsonc'), 'utf8'));

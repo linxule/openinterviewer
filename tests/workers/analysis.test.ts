@@ -12,7 +12,6 @@ import {
   ANALYSIS_MAX_PRESTART_AGE_MS,
   ANALYSIS_RETRY_RECEIPT_TTL_MS,
   QUEUED_SYNTHESIS_DEADLINE_MS,
-  type AcceptAnalysisRetryInput,
   type AnalysisStatusBody,
   type ClaimAnalysisJobOutcome,
 } from '../../src/lib/storage/analysisProtocol';
@@ -30,6 +29,7 @@ import {
   mutationSeq,
   PROVIDER_MODELS,
   resetWorkspace,
+  retryInput,
   seedInterview,
   seedJob,
   sqlRows,
@@ -41,19 +41,6 @@ import {
 
 const OTHER_EPOCH = 'ep_ffffffffffffffffffffffffffffffff';
 const REQUIRED_REMAINING = QUEUED_SYNTHESIS_DEADLINE_MS + ANALYSIS_ATTACH_MARGIN_MS;
-
-function retryInput(seeded: SeededInterview, overrides: Partial<AcceptAnalysisRetryInput> = {}): AcceptAnalysisRetryInput {
-  return {
-    studyId: seeded.studyId,
-    interviewId: seeded.interviewId,
-    requestKeyDigest: `digest-${crypto.randomUUID()}`,
-    requestFingerprint: 'fingerprint-v2-expected-0',
-    expectedGeneration: 0,
-    input: frozenInput(seeded.config, 1),
-    now: Date.now(),
-    ...overrides,
-  };
-}
 
 function expectClosedBody(body: AnalysisStatusBody): void {
   const allowed = new Set(['status', 'generation', 'phase', 'pollAfterMs', 'failureKind', 'recoveryRequired']);
@@ -500,17 +487,6 @@ describe('claim, start and finish fences', () => {
       analysis: { status: 'complete', attempts: 1, generation: 1, studyRevision: 1 },
     });
     expect(JSON.parse(projected.recordJson).synthesis).toBeNull();
-  });
-
-  it('attaches a result whose requested model this release does not list, recording that provenance', async () => {
-    const { job, stub, nonce } = await startedJob();
-    const unlisted = { aiProvider: 'openai' as const, aiModel: 'gpt-retired-2026-01-01', requestedAiModel: 'gpt-retired' };
-    expect(await stub.finishAnalysisJob({
-      ...fenceOf(job), claimNonce: nonce, now: Date.now(), outcome: { kind: 'complete', synthesis: SYNTHESIS, provenance: unlisted },
-    })).toEqual({ status: 'written', replayed: false });
-    const row = await analysisRow(job.interviewId);
-    expect(row).toMatchObject({ status: 'complete' });
-    expect(JSON.parse(row?.provenance_json ?? 'null')).toEqual(unlisted);
   });
 
   it('rejects a late result after lease expiry without writing', async () => {

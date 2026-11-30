@@ -1,6 +1,7 @@
 import type { AIProviderType } from '@/types';
 import type { ProviderExecution } from './ai';
 import { isProviderType } from './providers/synthesisModel';
+import { validBoundedText } from './providerRegistry';
 
 /**
  * The shape of server-generated interview, aggregate and follow-up provenance:
@@ -14,15 +15,10 @@ export interface SynthesisProvenance {
   requestedAiModel: string;
   routedProvider?: string;
   /**
-   * Present only when the request went through Cloudflare AI Gateway. It
-   * names the transport, not a provider: the model is still the one the
-   * provider reported and `routedProvider` keeps its meaning.
+   * The transport, not a provider. Every record this version writes carries
+   * it; a record from before the installation used the gateway does not.
    */
   aiTransport?: 'cloudflare-gateway';
-}
-
-export function validBoundedText(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
 }
 
 type ProvenanceFields = {
@@ -54,13 +50,13 @@ export function validateProvenance(value: ProvenanceFields): SynthesisProvenance
   };
 }
 
-/** The provenance a provider execution reports, or null when it is not valid. */
-export function executionProvenance(execution: ProviderExecution): SynthesisProvenance | null {
-  return validateProvenance({
+/** A provider execution under the stored provenance names; `execution()` bounded it. */
+export function executionProvenance(execution: ProviderExecution): SynthesisProvenance {
+  return {
     aiProvider: execution.provider,
     aiModel: execution.model,
     requestedAiModel: execution.requestedModel,
-    routedProvider: execution.routedProvider,
+    ...(execution.routedProvider ? { routedProvider: execution.routedProvider } : {}),
     aiTransport: execution.aiTransport,
-  });
+  };
 }

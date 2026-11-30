@@ -10,7 +10,7 @@ import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SecretRegistry, format1CopyPath, migrateReceipt, readReceipt, writeReceipt } from '../../scripts/cloudflare/installer/state.mjs';
 import { digest } from './fixtures/fake-state.mjs';
-import { PROVIDER_KEY, applyArgs, assertNoSecretLeak, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
+import { PROVIDER_KEY, applyArgs, assertNoSecretLeak, createSandbox, mutations, stdinSecrets, GATEWAY_MISSING } from './helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V1_STAGING = path.join(HERE, 'fixtures', 'receipt-v1-staging.json');
@@ -331,7 +331,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     for (const args of [['--yes'], ['--add-provider-key', 'claude,openai,openrouter', '--secrets-stdin', '--yes']]) {
       const refused = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', ...args], { input: JSON.stringify(KEYS) });
       assert.equal(refused.code, 2, refused.output);
-      assert.match(refused.stderr, /does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6\.0 requires one/);
+      assert.match(refused.stderr, GATEWAY_MISSING);
       assert.match(refused.stderr, /switch it with the 5\.4\.6 installer/);
       assertNoSecretLeak(sandbox, [refused], Object.values(KEYS));
     }

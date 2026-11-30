@@ -12,7 +12,7 @@ import {
   selectedStudyIdFromParticipantBody,
 } from '@/lib/researcherContext';
 import {
-  loadCanonicalStudy,
+  requestStudy,
   PARTICIPANT_INTERVIEW_HELD_COPY,
   participantContextRefusal,
   participantStoreAdmission,
@@ -111,12 +111,7 @@ export async function POST(request: Request) {
 
     // Canonical study authority: the token's studyId wins; the body may carry
     // only a study id for authenticated admin previews.
-    const canonical = await loadCanonicalStudy({
-      store: context.store,
-      tokenStudyId: studyId,
-      legacyBodyStudyId: (body as { studyConfig?: StudyConfig }).studyConfig?.id,
-      isAdmin,
-    });
+    const canonical = await requestStudy(context.store, resolved, (body as { studyConfig?: StudyConfig }).studyConfig?.id);
     if (!canonical.ok) {
       return canonical.response;
     }

@@ -129,9 +129,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
     const adapter = directAdapter(study);
 
     try {
-      const result = await adapter.synthesizeInterview(TRANSCRIPT, study, BEHAVIOR, null, {
-        kind: 'queued-synthesis', deadlineMs: 120_000,
-      });
+      const result = await adapter.synthesizeInterview(TRANSCRIPT, study, BEHAVIOR, null, 120_000);
       const { execution } = result;
       console.log(JSON.stringify({
         smoke: 'provider-provenance',
@@ -197,7 +195,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
       const result = await directAdapter(study).exploreStudy({
         question: 'What replacement triggers does this participant describe? Cite the interview and explain the limits of this one-person dataset.',
         studyConfig: study, interviews: [interview],
-      }, { kind: 'exploration', deadlineMs: 120_000 });
+      }, 120_000);
       const { execution } = result;
       console.log(JSON.stringify({
         smoke: 'study-exploration', provider: execution.provider,

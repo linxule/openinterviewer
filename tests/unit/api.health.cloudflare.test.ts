@@ -243,8 +243,8 @@ describe('/api/config/readiness', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('reports missing gateway settings, and ignores a 5.x AI_TRANSPORT', async () => {
-    stubEnv({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: undefined });
+  it('reports missing gateway settings', async () => {
+    stubEnv({ CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: undefined });
     expect(await (await readinessGET()).json()).toEqual({
       ready: false,
       errors: ['invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token'],

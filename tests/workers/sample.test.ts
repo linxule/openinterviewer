@@ -133,7 +133,7 @@ describe('clearSampleWorkspace', () => {
     expect(await workspaceStub().saveAggregate({
       aggregate: {
         studyId: STUDY_ID, studyRevision: 1, interviewIds: ['interview-demo-one', 'interview-demo-two'], interviewCount: 2,
-        aiProvider: 'openai', aiModel: 'gpt-6.1-sol', commonThemes: [], divergentViews: [], keyFindings: [],
+        aiProvider: 'openai', aiModel: 'gpt-6.1-sol', requestedAiModel: 'gpt-6.1-sol', commonThemes: [], divergentViews: [], keyFindings: [],
         researchImplications: [], bottomLine: 'Synthetic.', generatedAt: T0, savedAt: T0,
       },
       now: T0,

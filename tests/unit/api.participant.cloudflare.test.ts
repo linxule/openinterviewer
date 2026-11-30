@@ -23,6 +23,7 @@ import {
   scriptedWorkspace,
   stubEnv,
   type RpcHandlers,
+  researcherRequest,
 } from '../fixtures/workerRuntime';
 
 vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
@@ -48,10 +49,8 @@ import { POST as savePOST } from '@/app/api/interviews/save/route';
 import { POST as synthesisPOST } from '@/app/api/synthesis/route';
 import {
   createParticipantSessionToken,
-  createSessionToken,
   getParticipantSessionCookieName,
   PARTICIPANT_SESSION_HEADER_NAME,
-  SESSION_COOKIE_NAME,
 } from '@/lib/auth';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
 import type { AdmissionIdentity } from '@/lib/runtime/workerInvocation';
@@ -142,23 +141,6 @@ async function participantRequest(path: string, body: unknown): Promise<Request>
       [PARTICIPANT_SESSION_HEADER_NAME]: HANDLE,
     },
     body: JSON.stringify(body),
-  });
-}
-
-async function researcherRequest(
-  url: string,
-  init: { method: string; body?: string; preview?: boolean },
-): Promise<Request> {
-  const token = await createSessionToken();
-  cookieJar.set(SESSION_COOKIE_NAME, token);
-  return new Request(url, {
-    method: init.method,
-    headers: {
-      'Content-Type': 'application/json',
-      Cookie: `${SESSION_COOKIE_NAME}=${token}`,
-      ...(init.preview ? { 'X-OpenInterviewer-Preview': '1' } : {}),
-    },
-    ...(init.body !== undefined ? { body: init.body } : {}),
   });
 }
 
@@ -973,45 +955,6 @@ describe('the route a participant\'s responses take is not part of consent', () 
   });
 });
 
-describe('a stored study whose model this release does not list', () => {
-  // Which models exist is the provider's fact: a release that drops a model
-  // from the picker must not stop a study already saved with it.
-  const UNLISTED_MODEL = 'gemini-2.5-flash';
-
-  beforeEach(() => {
-    const study = canonicalStudy();
-    handlers.getStudy = () => ({ status: 'found', study: { ...study, config: { ...study.config, aiModel: UNLISTED_MODEL } } });
-  });
-
-  it('builds the real adapter and gets a participant turn through with the stored model', async () => {
-    const { getInterviewProvider } = await vi.importActual<typeof import('@/lib/providers')>('@/lib/providers');
-    providerFactory.mockImplementation((config: Parameters<typeof getInterviewProvider>[0], keys: Parameters<typeof getInterviewProvider>[1]) => {
-      getInterviewProvider(config, keys);
-      return provider;
-    });
-
-    const response = await interviewPOST(await participantRequest('/api/interview', interviewBody));
-
-    expect(response.status).toBe(200);
-    expect(provider.generateInterviewResponse.mock.calls[0][1]).toMatchObject({ aiProvider: 'gemini', aiModel: UNLISTED_MODEL });
-  });
-
-  it('can still mint a participant link', async () => {
-    handlers.createParticipantLink = (input: { linkId: string; expiresAt: number | null; now: number }) => ({
-      status: 'created',
-      link: { ...linkRecord, id: input.linkId, expiresAt: input.expiresAt, createdAt: input.now },
-    });
-
-    const response = await generateLinkPOST(await researcherRequest(`${ORIGIN}/api/generate-link`, {
-      method: 'POST',
-      body: JSON.stringify({ studyConfig: { id: STUDY_ID } }),
-    }));
-
-    expect(response.status).toBe(200);
-    expect(rpcMethods()).toContain('createParticipantLink');
-  });
-});
-
 describe('participant session re-check on every request', () => {
   // The signed session is only a claim: its link, study, revision and access
   // switch are re-read from the store before any consent, budget, provider or
@@ -1062,6 +1005,26 @@ describe('participant session re-check on every request', () => {
     }
     expect(rpcMethods().every(method => method === 'getParticipantLink' || method === 'getStudy')).toBe(true);
     expect(providerFactory).not.toHaveBeenCalled();
+  });
+});
+
+describe('the study a participant request runs under', () => {
+  it('is the one the session was checked against, read once, even if an edit lands meanwhile', async () => {
+    let reads = 0;
+    handlers.getStudy = () => {
+      reads += 1;
+      const edited = canonicalStudy({ revision: REVISION + 1 });
+      return { status: 'found', study: reads === 1 ? canonicalStudy() : { ...edited, config: { ...edited.config, name: 'Edited' } } };
+    };
+    expect((await greetingPOST(await participantRequest('/api/greeting', {}))).status).toBe(200);
+    expect(rpcMethods().filter(method => method === 'getStudy')).toHaveLength(1);
+    expect(provider.getInterviewGreeting.mock.calls[0][0]).toMatchObject({ name: 'Cloudflare participant study' });
+
+    reads = 0;
+    rpcCalls.length = 0;
+    expect((await interviewPOST(await participantRequest('/api/interview', interviewBody))).status).toBe(200);
+    expect(rpcMethods().filter(method => method === 'getStudy')).toHaveLength(1);
+    expect(provider.generateInterviewResponse.mock.calls[0][1]).toMatchObject({ name: 'Cloudflare participant study' });
   });
 });
 

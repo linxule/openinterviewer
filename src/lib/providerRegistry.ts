@@ -44,6 +44,12 @@ export const DEFAULT_MODEL_BY_PROVIDER = {
 } satisfies Record<AIProviderType, string>;
 
 const MAX_MODEL_ID_LENGTH = 200;
+
+/** A model id, or a provider name a route reports: present and at most 200 characters. */
+export function validBoundedText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_MODEL_ID_LENGTH;
+}
+
 const OPENROUTER_MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,63}\/[a-z0-9][a-z0-9._:-]{0,134}$/i;
 
 export function isOpenRouterModelId(value: unknown): value is string {
@@ -59,6 +65,10 @@ export function isOpenRouterModelId(value: unknown): value is string {
  * exists is the provider's answer at request time.
  */
 export function isWellFormedModelId(provider: AIProviderType, model: unknown): model is string {
-  if (provider === 'openrouter') return isOpenRouterModelId(model);
-  return typeof model === 'string' && model.trim().length > 0 && model.length <= MAX_MODEL_ID_LENGTH;
+  return provider === 'openrouter' ? isOpenRouterModelId(model) : validBoundedText(model);
+}
+
+/** Whether the study form offers `model` for `provider`. */
+export function isListedModel(provider: AIProviderType, model: string | undefined): boolean {
+  return PROVIDER_MODELS[provider].some((option) => option.id === model);
 }

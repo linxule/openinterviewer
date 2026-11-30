@@ -24,7 +24,7 @@ import {
 } from '@/lib/researcherContext';
 import {
   frozenAnalysisInput,
-  loadCanonicalStudy,
+  requestStudy,
   PARTICIPANT_SAVE_HELD_COPY,
   participantContextRefusal,
   workspaceHeldResponse,
@@ -120,12 +120,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Participant session authority is incomplete.' }, { status: 401 });
     }
 
-    const canonical = await loadCanonicalStudy({
-      store: context.store,
-      tokenStudyId: studyId,
-      legacyBodyStudyId: clientData.studyId,
-      isAdmin,
-    });
+    const canonical = await requestStudy(context.store, resolved, clientData.studyId);
     if (!canonical.ok) return canonical.response;
 
     // The participant's language: its consent text is the one verified, and

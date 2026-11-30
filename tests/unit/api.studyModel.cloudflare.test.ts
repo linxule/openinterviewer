@@ -18,18 +18,17 @@ import {
   CLOUDFLARE_ENV,
   cookieJar,
   installInvocation,
-  ORIGIN,
   scriptedWorkspace,
   stubEnv,
+  researcherRequest,
 } from '../fixtures/workerRuntime';
 
 vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 import { POST as createPOST } from '@/app/api/studies/route';
 import { PUT as updatePUT } from '@/app/api/studies/[id]/route';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { useStudyDraft } from '@/components/studySetup/useStudyDraft';
-import { conversationEffort } from '@/lib/providers/shared';
+import { conversationEffort } from '@/lib/providers/effort';
 import type { StoredStudy, StudyConfig } from '@/types';
 
 const STUDY_ID = '33333333-3333-4333-8333-333333333333';
@@ -44,23 +43,11 @@ function storedStudy(): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: 2, interviewCount: 0, createdAt: config.createdAt });
 }
 
-async function researcherRequest(url: string, method: 'POST' | 'PUT', body: unknown): Promise<Request> {
-  const token = await createSessionToken();
-  cookieJar.set(SESSION_COOKIE_NAME, token);
-  return new Request(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Cookie: `${SESSION_COOKIE_NAME}=${token}`,
-      'Idempotency-Key': '44444444-4444-4444-8444-444444444444',
-    },
-    body: JSON.stringify(body),
-  });
-}
+const IDEMPOTENCY = { 'Idempotency-Key': '44444444-4444-4444-8444-444444444444' };
 
 function create(aiProvider: string, aiModel: string) {
   const { id: _id, createdAt: _createdAt, ...config } = makeStudyConfig({ aiProvider: aiProvider as 'gemini', aiModel });
-  return researcherRequest(`${ORIGIN}/api/studies`, 'POST', { config }).then(createPOST);
+  return researcherRequest('/api/studies', { body: { config }, headers: IDEMPOTENCY }).then(createPOST);
 }
 
 beforeEach(() => {
@@ -107,16 +94,6 @@ describe('study save checks the model shape, not this release\'s list', () => {
     expect(methods()).not.toContain('createStudy');
   });
 
-  it('updates a stored study that keeps an unlisted model', async () => {
-    const response = await updatePUT(
-      await researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}`, 'PUT', { config: { name: 'Renamed study' }, expectedRevision: 2 }),
-      { params: Promise.resolve({ id: STUDY_ID }) },
-    );
-
-    expect(response.status).toBe(200);
-    const [replaced] = inputs('replaceStudyConfig');
-    expect(replaced.config).toMatchObject({ name: 'Renamed study', aiProvider: 'gemini', aiModel: UNLISTED_MODEL });
-  });
 });
 
 describe('reasoning set back to Low from the form', () => {
@@ -137,7 +114,7 @@ describe('reasoning set back to Low from the form', () => {
     handlers.getStudy = () => ({ status: 'found', study: stored });
 
     const response = await updatePUT(
-      await researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}`, 'PUT', formUpdateBody(stored.config)),
+      await researcherRequest(`/api/studies/${STUDY_ID}`, { method: 'PUT', body: formUpdateBody(stored.config), headers: IDEMPOTENCY }),
       { params: Promise.resolve({ id: STUDY_ID }) },
     );
 

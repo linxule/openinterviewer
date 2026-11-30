@@ -1,6 +1,5 @@
 // Portable closed validators shared by the routes and the Durable Object. No
 // provider/runtime imports: a malformed artifact never authorizes a write.
-import type { ProviderExecution } from '@/lib/ai';
 import type { EvidenceRef } from '@/types';
 import {
   MAX_EXPLORATION_QUESTION_CHARS,
@@ -14,8 +13,10 @@ import {
   type ExplorationReservation,
   type ExplorationResponse,
   type FailExplorationInput,
+  type RecordedExecution,
   type RecordedProfileFilter,
 } from './types';
+import { validateProvenance } from '../synthesisProvenance';
 import { serializedBytes } from '../byteSize';
 import { HEX64 } from '../wire/types';
 
@@ -129,12 +130,11 @@ export function parseDatasetManifest(value: unknown): DatasetManifest | null {
   return isDatasetManifest(value) ? structuredClone(value) : null;
 }
 
-export function isProviderExecution(value: unknown): value is ProviderExecution {
+/** The provenance rule of `validateProvenance`, on an exploration answer's field names. */
+export function isProviderExecution(value: unknown): value is RecordedExecution {
   return record(value) && closed(value, ['provider', 'requestedModel', 'model', 'routedProvider', 'aiTransport'])
-    && ['gemini', 'claude', 'openai', 'openrouter'].includes(value.provider as string)
-    && text(value.requestedModel, 256) && text(value.model, 256)
-    && (value.routedProvider === undefined || text(value.routedProvider, 256))
-    && (value.aiTransport === undefined || value.aiTransport === 'cloudflare-gateway');
+    && validateProvenance({ aiProvider: value.provider, aiModel: value.model, requestedAiModel: value.requestedModel,
+      routedProvider: value.routedProvider, aiTransport: value.aiTransport }) !== null;
 }
 
 function isEvidenceRef(value: unknown): value is EvidenceRef {

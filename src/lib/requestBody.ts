@@ -48,6 +48,8 @@ async function readBodyBytes(request: Request, maximumBytes: number): Promise<Ui
   return bytes;
 }
 
+export const BODY_TOO_LARGE_ERROR = 'Request body is too large';
+
 /** A declared Content-Length over `maximumBytes`: the cut made before any other work. */
 export function declaresMoreThan(request: Request, maximumBytes: number): boolean {
   const declaredLength = Number(request.headers.get('content-length'));

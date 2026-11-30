@@ -142,7 +142,7 @@ export async function planCommand(ctx) {
     } else {
       const verdict = gateway ? gatewayOwnership(gateway, receipt?.aiGateway) : null;
       const resource = { kind: 'ai-gateway', name: names.worker, exists: Boolean(gateway), owned: Boolean(verdict?.owned), reason: verdict?.reason ?? null, created };
-      // This release never adds a gateway to a deployed Worker (see the note).
+      // A deployed Worker without a gateway is refused, not changed (see the note).
       resources.push({ ...resource, action: missingGateway ? 'not added by this release (see notes)' : resourceAction(resource) });
     }
   } else {

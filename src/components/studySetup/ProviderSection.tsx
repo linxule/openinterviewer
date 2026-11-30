@@ -1,6 +1,7 @@
 import { Coordinate, Field, Notice } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { AIModelOption, AIProviderType } from '@/types';
+import { ANALYSIS_EFFORT, conversationEffort } from '@/lib/providers/effort';
 import { Section } from './Section';
 import type { ConfigStatus } from './providerStatus';
 import type { StudyDraft } from './useStudyDraft';
@@ -17,7 +18,8 @@ export interface ProviderSectionProps {
   providerOptions: ReadonlyArray<{ id: AIProviderType; label: string; desc: string }>;
   selectedProviderName: string;
   selectedProviderModels: readonly AIModelOption[];
-  isCustomOpenRouterModel: boolean;
+  /** Whether the study form offers the draft's model (`isListedModel`). */
+  modelListed: boolean;
   onOpenSelfHost: () => void;
 }
 
@@ -115,14 +117,13 @@ export function ProviderSection({
   providerOptions,
   selectedProviderName,
   selectedProviderModels,
-  isCustomOpenRouterModel,
+  modelListed,
   onOpenSelfHost,
 }: ProviderSectionProps) {
+  const isCustomOpenRouterModel = draft.aiProvider === 'openrouter' && !modelListed;
   // A study saved with a model this release does not list keeps it: the
   // provider, not this list, decides whether it is still served.
-  const isUnlistedNativeModel = draft.aiProvider !== 'openrouter'
-    && !!draft.aiModel
-    && !selectedProviderModels.some(model => model.id === draft.aiModel);
+  const isUnlistedNativeModel = draft.aiProvider !== 'openrouter' && !!draft.aiModel && !modelListed;
   // The four fail-closed status blocks are not editing affordances: they
   // render byte-identically in both read and edit mode.
   const statusBlocks = (
@@ -160,7 +161,7 @@ export function ProviderSection({
       read={
         <div className="space-y-2">
           <Coordinate className="block">{selectedProviderName} · {draft.aiModel}</Coordinate>
-          <Coordinate className="block">interviewer reasoning: {draft.enableReasoning ? 'medium' : 'low'}</Coordinate>
+          <Coordinate className="block">interviewer reasoning: {conversationEffort(draft)}</Coordinate>
           {statusBlocks}
         </div>
       }
@@ -260,10 +261,10 @@ export function ProviderSection({
       <Field
         label="Interviewer reasoning"
         htmlFor="study-reasoning-mode"
-        hint={`How much the AI reasons before each reply to a participant. Low keeps replies quick; medium can improve follow-up questions and makes each reply slower and costlier. Analysis always runs at medium.${isCustomOpenRouterModel ? ' This setting does not apply to a custom OpenRouter model, which runs at its own default.' : ''}`}
+        hint={`How much the AI reasons before each reply to a participant. Low keeps replies quick; medium can improve follow-up questions and makes each reply slower and costlier. Analysis always runs at ${ANALYSIS_EFFORT}.${isCustomOpenRouterModel ? ' This setting does not apply to a custom OpenRouter model, which runs at its own default.' : ''}`}
       >
         <select
-          value={draft.enableReasoning ? 'medium' : 'low'}
+          value={conversationEffort(draft)}
           onChange={(e) => draft.setEnableReasoning(e.target.value === 'medium')}
           className="w-full"
         >

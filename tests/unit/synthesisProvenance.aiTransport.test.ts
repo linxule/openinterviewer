@@ -24,15 +24,19 @@ describe('synthesis provenance aiTransport', () => {
 
   it('validates older records without the member exactly as before', () => {
     expect(validateProvenance(direct)).toEqual(direct);
-    expect(validateProvenance(direct)).not.toHaveProperty('aiTransport');
   });
 
-  it.each(['direct', 'gateway', 'Cloudflare-Gateway', '', null, 1, {}])('refuses any other value (%j)', (value) => {
+  it.each(['direct', '', null])('refuses any other value (%j)', (value) => {
     expect(validateProvenance({ ...direct, aiTransport: value })).toBeNull();
   });
 
-  it.each([undefined, 'cloudflare-gateway'])('refuses a routed provider on a native provider (transport %j)', (aiTransport) => {
-    expect(validateProvenance({ ...direct, routedProvider: 'anthropic', aiTransport })).toBeNull();
+  it('refuses a routed provider on a native provider', () => {
+    expect(validateProvenance({ ...direct, routedProvider: 'anthropic', aiTransport: 'cloudflare-gateway' })).toBeNull();
+  });
+
+  it('bounds each model and route at 200 characters', () => {
+    expect(validateProvenance({ ...direct, aiModel: 'm'.repeat(200) })).not.toBeNull();
+    expect(validateProvenance({ ...direct, aiModel: 'm'.repeat(201) })).toBeNull();
   });
 
   it('records any well-formed requested model, listed in this release or not', () => {

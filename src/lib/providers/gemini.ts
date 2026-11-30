@@ -4,8 +4,6 @@ import {
   AIProvider,
   buildInterviewSystemPrompt,
   cleanJSON,
-  DEFAULT_EXECUTION_POLICY,
-  type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
 import type { ProviderEndpoint } from './endpoint';
@@ -52,18 +50,16 @@ import {
 import {
   buildFollowupPrompt,
   execution,
-  explorationPolicy,
+  cappedDeadlineMs,
   formatInterviewHistory,
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
   SYNTHESIS_DEADLINE_MS,
-  ANALYSIS_EFFORT,
-  conversationEffort,
-  type ReasoningEffort,
-  synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
+import { ANALYSIS_EFFORT, conversationEffort, GREETING_EFFORT, type ReasoningEffort } from './effort';
+import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
 import { resolveSynthesisModel } from './synthesisModel';
 
 // Gemini's Interactions API response_format.schema rejects these JSON Schema
@@ -128,7 +124,6 @@ export class GeminiProvider implements AIProvider {
     maxOutputTokens?: number;
     deadlineMs: number;
     operation: string;
-    policy?: ProviderExecutionPolicy;
   }) {
     try {
       return await withProviderDeadline(options.deadlineMs, (signal) =>
@@ -195,7 +190,7 @@ export class GeminiProvider implements AIProvider {
     const response = await this.createInteraction({
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
-      effort: 'low',
+      effort: GREETING_EFFORT,
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',
     });
@@ -210,7 +205,7 @@ export class GeminiProvider implements AIProvider {
     studyConfig: StudyConfig,
     behaviorData: BehaviorData,
     participantProfile: ParticipantProfile | null,
-    policy: ProviderExecutionPolicy = DEFAULT_EXECUTION_POLICY,
+    deadlineMs?: number,
   ): Promise<ProviderResult<SynthesisResult>> {
     const requestedModel = resolveSynthesisModel(studyConfig);
     const response = await this.createInteraction({
@@ -218,9 +213,8 @@ export class GeminiProvider implements AIProvider {
       input: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
       schema: synthesisResponseSchema,
       effort: ANALYSIS_EFFORT,
-      deadlineMs: synthesisDeadlineMs(policy),
+      deadlineMs: cappedDeadlineMs(deadlineMs, SYNTHESIS_DEADLINE_MS),
       operation: 'synthesis',
-      policy,
     });
     const value = this.parseStructured(response.output_text, 'synthesis', validateSynthesisResult);
     return providerResult(value, execution('gemini', requestedModel, response.model));
@@ -250,9 +244,8 @@ export class GeminiProvider implements AIProvider {
 
   async exploreStudy(
     input: ExplorationProviderInput,
-    policy?: ProviderExecutionPolicy,
+    deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>> {
-    const attemptPolicy = explorationPolicy(policy);
     const requestedModel = resolveSynthesisModel(input.studyConfig);
     const response = await this.createInteraction({
       model: requestedModel,
@@ -261,9 +254,8 @@ export class GeminiProvider implements AIProvider {
       schema: explorationResponseSchema,
       effort: ANALYSIS_EFFORT,
       maxOutputTokens: 12_000,
-      deadlineMs: attemptPolicy.deadlineMs,
+      deadlineMs: cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS),
       operation: 'exploration',
-      policy: attemptPolicy,
     });
     const value = this.parseStructured(response.output_text, 'exploration', validateExplorationPayload);
     return providerResult(value, execution('gemini', requestedModel, response.model));

@@ -9,41 +9,22 @@ import {
   workspaceReadinessError,
   type WorkerBindingPresence,
 } from '@/lib/deploymentConfig';
-import { clearInvocation, installInvocation as installWorkerInvocation } from '../fixtures/workerRuntime';
+import { CLOUDFLARE_ENV, clearInvocation, cloudflareEnv, installInvocation as installWorkerInvocation } from '../fixtures/workerRuntime';
 import { SDK_ENV_OVERRIDE_NAMES } from '@/lib/providers/endpoint';
 
-const ADMIN = 'synthetic-admin-password-1';
-const SESSION = 'synthetic-session-secret-0123456789abcdefgh';
-const PARTICIPANT = 'synthetic-participant-secret-0123456789abcd';
-const SALT = 'synthetic-rate-limit-salt-0123456789abcdef';
-const OPERATOR = 'synthetic-operator-token-0123456789abcdefg';
-const GEMINI = 'synthetic-gemini-provider-key';
+const ADMIN = CLOUDFLARE_ENV.ADMIN_PASSWORD;
+const SESSION = CLOUDFLARE_ENV.SESSION_SECRET;
+const PARTICIPANT = CLOUDFLARE_ENV.PARTICIPANT_TOKEN_SECRET;
+const SALT = CLOUDFLARE_ENV.RATE_LIMIT_SALT;
+const OPERATOR = CLOUDFLARE_ENV.OPERATOR_TOKEN;
+const GEMINI = CLOUDFLARE_ENV.GEMINI_API_KEY;
 const BINDINGS: WorkerBindingPresence = { workspaceStore: true, analysisQueue: true };
-const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
-const RUN_TOKEN = 'synthetic-ai-gateway-run-token-0123456789';
+const ACCOUNT_ID = CLOUDFLARE_ENV.CF_AI_GATEWAY_ACCOUNT_ID;
+const RUN_TOKEN = CLOUDFLARE_ENV.CF_AI_GATEWAY_TOKEN;
 
+/** A ready installation with no default-provider setting and no bootstrap state. */
 function installationEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
-  const env: Record<string, string | undefined> = {
-    CF_AI_GATEWAY_ACCOUNT_ID: ACCOUNT_ID,
-    CF_AI_GATEWAY_ID: 'oi-example',
-    CF_AI_GATEWAY_TOKEN: RUN_TOKEN,
-    APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-    ADMIN_PASSWORD: ADMIN,
-    SESSION_SECRET: SESSION,
-    PARTICIPANT_TOKEN_SECRET: PARTICIPANT,
-    RATE_LIMIT_SALT: SALT,
-    OPERATOR_TOKEN: OPERATOR,
-    GEMINI_API_KEY: GEMINI,
-    WORKSPACE_ID: 'ws_0123456789abcdef0123456789abcdef',
-    WORKSPACE_JURISDICTION: '',
-    WORKSPACE_BOOTSTRAP: '',
-    ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
-    ...overrides,
-  };
-  for (const key of Object.keys(env)) {
-    if (env[key] === undefined) delete env[key];
-  }
-  return env as NodeJS.ProcessEnv;
+  return cloudflareEnv({ AI_PROVIDER: undefined, CF_AI_GATEWAY_ID: 'oi-example', WORKSPACE_BOOTSTRAP: '', ...overrides }) as NodeJS.ProcessEnv;
 }
 
 function installInvocation(env: Record<string, unknown>): void {
@@ -63,10 +44,7 @@ describe('deployment configuration validation', () => {
     expect(JSON.stringify(view)).not.toContain(ACCOUNT_ID);
   });
 
-  it('ignores a 5.x AI_TRANSPORT, and accepts eu and fedramp jurisdictions and extra provider keys', () => {
-    for (const value of ['direct', 'cloudflare-gateway', 'gateway']) {
-      expect(getPublicConfig(installationEnv({ AI_TRANSPORT: value }), BINDINGS)).toEqual({ ready: true, errors: [] });
-    }
+  it('accepts eu and fedramp jurisdictions and extra provider keys', () => {
     expect(getPublicConfig(installationEnv({ WORKSPACE_JURISDICTION: 'eu' }), BINDINGS).ready).toBe(true);
     expect(getPublicConfig(installationEnv({ WORKSPACE_JURISDICTION: 'fedramp' }), BINDINGS).ready).toBe(true);
     expect(getPublicConfig(installationEnv({ WORKSPACE_JURISDICTION: undefined }), BINDINGS).ready).toBe(true);
@@ -221,9 +199,9 @@ describe('deployment configuration validation', () => {
   });
 
   describe('Cloudflare AI Gateway settings', () => {
-    it('reports missing gateway settings, as a 5.x direct installation has them, and sends nothing', () => {
+    it('reports missing gateway settings and sends nothing', () => {
       const direct = installationEnv({
-        AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: undefined,
+        CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: undefined,
       });
       expect(getPublicConfig(direct, BINDINGS)).toEqual({
         ready: false,

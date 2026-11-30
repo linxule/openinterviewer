@@ -68,6 +68,17 @@ export type FrozenAnalysisInput = {
   requestedModel: string;
 };
 
+/** A frozen input with exactly its members, at this version's input schema. */
+export function buildFrozenInput(parts: Omit<FrozenAnalysisInput, 'inputSchemaVersion'>): FrozenAnalysisInput {
+  return {
+    inputSchemaVersion: ANALYSIS_INPUT_SCHEMA_VERSION,
+    studyConfig: parts.studyConfig,
+    studyRevision: parts.studyRevision,
+    requestedProvider: parts.requestedProvider,
+    requestedModel: parts.requestedModel,
+  };
+}
+
 // ---------- Queue envelope ----------
 
 export type AnalysisMessageV1 = {

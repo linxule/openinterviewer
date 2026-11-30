@@ -12,7 +12,7 @@ import {
   selectedStudyIdFromParticipantBody,
 } from '@/lib/researcherContext';
 import {
-  loadCanonicalStudy,
+  requestStudy,
   PARTICIPANT_INTERVIEW_HELD_COPY,
   participantContextRefusal,
   participantStoreAdmission,
@@ -66,12 +66,7 @@ export async function POST(request: Request) {
     // The body's studyConfig carries only a study id (admin preview); the
     // canonical saved study record is loaded server-side through the request's
     // workspace store and is the sole source of provider/model config.
-    const canonical = await loadCanonicalStudy({
-      store: context.store,
-      tokenStudyId: studyId,
-      legacyBodyStudyId: (body as { studyConfig?: StudyConfig }).studyConfig?.id,
-      isAdmin,
-    });
+    const canonical = await requestStudy(context.store, resolved, (body as { studyConfig?: StudyConfig }).studyConfig?.id);
     if (!canonical.ok) {
       return canonical.response;
     }

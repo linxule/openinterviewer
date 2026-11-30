@@ -60,7 +60,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.restoreAllMocks(); 
 describe.each(cases)('$provider exploration', (testCase) => {
   it('uses the configured study model, closed schema and served snapshot with exactly one attempt', async () => {
     respond(testCase.provider, `${testCase.model}-snapshot`);
-    const result = await testCase.make().exploreStudy(input(testCase), { kind: 'exploration', deadlineMs: 30_000 });
+    const result = await testCase.make().exploreStudy(input(testCase), 30_000);
     expect(request).toHaveBeenCalledTimes(1);
     expect(result.value).toEqual(payload);
     expect(result.execution).toEqual({
@@ -86,9 +86,9 @@ describe.each(cases)('$provider exploration', (testCase) => {
     }
   });
 
-  it.each([undefined, { kind: 'default' as const }])('cannot enable retries by omitting the policy or supplying default (%j)', async (policy) => {
+  it('sends one attempt when no deadline is passed', async () => {
     respond(testCase.provider, testCase.model);
-    await testCase.make().exploreStudy(input(testCase), policy);
+    await testCase.make().exploreStudy(input(testCase));
     const options = request.mock.calls[0][1];
     expect(testCase.provider === 'openrouter' ? options.retries : options.maxRetries).toEqual(testCase.provider === 'openrouter' ? { strategy: 'none' } : 0);
   });
@@ -108,7 +108,7 @@ describe.each(cases)('$provider exploration', (testCase) => {
 
   it('rejects invalid deadlines and missing configured models before sending data', async () => {
     const adapter = testCase.make();
-    await expect(adapter.exploreStudy(input(testCase), { kind: 'exploration', deadlineMs: 0 })).rejects.toThrow(/positive integer deadline/);
+    await expect(adapter.exploreStudy(input(testCase), 0)).rejects.toThrow(/positive integer/);
     const incomplete = input(testCase);
     delete incomplete.studyConfig.aiModel;
     await expect(adapter.exploreStudy(incomplete)).rejects.toThrow(/explicit AI model/);
@@ -117,7 +117,7 @@ describe.each(cases)('$provider exploration', (testCase) => {
 
   it('never exceeds the exploration attempt deadline even when a larger one is requested', async () => {
     respond(testCase.provider, testCase.model);
-    await testCase.make().exploreStudy(input(testCase), { kind: 'exploration', deadlineMs: 600_000 });
+    await testCase.make().exploreStudy(input(testCase), 600_000);
     const options = request.mock.calls[0][1];
     expect(testCase.provider === 'openrouter' ? options.timeoutMs : options.timeout).toBe(120_000);
   });
@@ -125,7 +125,7 @@ describe.each(cases)('$provider exploration', (testCase) => {
   it('aborts a timed-out attempt without retrying', async () => {
     vi.useFakeTimers();
     request.mockImplementation(() => new Promise(() => {}));
-    const outcome = testCase.make().exploreStudy(input(testCase), { kind: 'exploration', deadlineMs: 25 }).catch((error: unknown) => error);
+    const outcome = testCase.make().exploreStudy(input(testCase), 25).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(25);
     expect(await outcome).toBeInstanceOf(ProviderTimeoutError);
     const options = request.mock.calls[0][1];

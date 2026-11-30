@@ -10,17 +10,24 @@ import { noStoreJson } from '@/lib/noStoreJson';
 
 export const EXPLORATION_ROUTE = '/api/studies/[id]/exploration';
 
-export async function explorationContext(studyId: string, mutation = false): Promise<
-  { ok: true; context: ResearcherContext; study: StoredStudy; notebook: ExplorationStorePort }
-  | { ok: false; response: NextResponse }
-> {
+/** The signed-in researcher's workspace, or the refusal. */
+export async function explorationAccess(): Promise<{ ok: true; context: ResearcherContext } | { ok: false; response: NextResponse }> {
   const notReady = deploymentNotReadyResponse(EXPLORATION_ROUTE);
   if (notReady) return { ok: false, response: notReady };
   const gated = await getRequestContext();
   const denied = workspaceUnavailableResponse(gated);
   if (denied) return { ok: false, response: denied };
   if (!gated.authorized || !gated.context) return { ok: false, response: noStoreJson({ error: gated.error || 'Unauthorized' }, 401) };
-  const context = gated.context;
+  return { ok: true, context: gated.context };
+}
+
+export async function explorationContext(studyId: string, mutation = false): Promise<
+  { ok: true; context: ResearcherContext; study: StoredStudy; notebook: ExplorationStorePort }
+  | { ok: false; response: NextResponse }
+> {
+  const access = await explorationAccess();
+  if (!access.ok) return access;
+  const { context } = access;
   if (mutation) {
     const readiness = await context.store.readiness();
     if (readiness.status === 'unavailable') return { ok: false, response: noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503) };

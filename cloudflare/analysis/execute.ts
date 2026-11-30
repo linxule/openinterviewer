@@ -1,6 +1,6 @@
 // Queued synthesis execution. Constructs the frozen generation's
 // native adapter with an explicit key, model and endpoint, runs exactly one synthesis
-// request under the queued-synthesis policy, and classifies the outcome.
+// request within the queued deadline, and classifies the outcome.
 // Never consults study defaults, deployment model overrides or env fallbacks.
 //
 // Adapters load on first use. Each is reached only through a literal dynamic
@@ -169,14 +169,10 @@ export async function executeQueuedSynthesis(
       studyConfig,
       interview.behaviorData as BehaviorData,
       interview.participantProfile as ParticipantProfile | null,
-      { kind: 'queued-synthesis', deadlineMs },
+      deadlineMs,
     );
   } catch (error) {
     return classifyProviderException(error);
-  }
-  const provenance = executionProvenance(result.execution);
-  if (!provenance) {
-    return { outcome: { kind: 'failed', failureKind: 'invalid-output' }, reason: 'invalid' };
   }
   let synthesis;
   try {
@@ -187,5 +183,5 @@ export async function executeQueuedSynthesis(
   if (serializedBytes(synthesis) > MAX_ATTACHED_SYNTHESIS_BYTES) {
     return { outcome: { kind: 'failed', failureKind: 'too-large' }, reason: 'too-large' };
   }
-  return { outcome: { kind: 'complete', synthesis, provenance } };
+  return { outcome: { kind: 'complete', synthesis, provenance: executionProvenance(result.execution) } };
 }

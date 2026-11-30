@@ -1,8 +1,8 @@
 import type { StudyConfig } from '@/types';
-import { readBoundedJsonObject } from './requestBody';
+import { BODY_TOO_LARGE_ERROR, readBoundedJsonObject } from './requestBody';
 import { isWellFormedModelId } from './providerRegistry';
 import { isProviderType } from './providers/synthesisModel';
-import { PROFILE_FIELD_FIELDS, STUDY_CONFIG_FIELDS } from './studyConfigFields';
+import { isRecord, PROFILE_FIELD_FIELDS, STUDY_CONFIG_FIELDS } from './studyConfigFields';
 
 import { MAX_INTERVIEWER_INSTRUCTIONS_LENGTH } from './interviewerManner';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage } from './i18n/languages';
@@ -40,10 +40,6 @@ export type StudyMutationBody = {
 export type StudyMutationBodyResult =
   | { ok: true; body: StudyMutationBody }
   | { ok: false; status: 400 | 413; error: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
 
 function hasOnlyFields(value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
   return Object.keys(value).every((key) => allowed.has(key));
@@ -199,7 +195,6 @@ export function validateStudyConfig(value: unknown): ValidationResult {
     && !isBoundedString(value.researcherContact, MAX_RESEARCHER_CONTACT_LENGTH, true)) {
     return { ok: false, error: 'Researcher contact must be 200 characters or fewer' };
   }
-  // Optional; the placeholder check is in the create and update wrappers.
   if (value.thankYouText !== undefined
     && !isBoundedString(value.thankYouText, MAX_THANK_YOU_TEXT_LENGTH, true)) {
     return { ok: false, error: 'Thank-you screen must be 4000 characters or fewer' };
@@ -278,7 +273,7 @@ export async function readStudyMutationBody(
     return {
       ok: false,
       status: parsed.status,
-      error: parsed.status === 413 ? 'Request body is too large' : 'Invalid request body',
+      error: parsed.status === 413 ? BODY_TOO_LARGE_ERROR : 'Invalid request body',
     };
   }
 

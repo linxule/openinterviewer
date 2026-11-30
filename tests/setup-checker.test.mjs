@@ -192,17 +192,15 @@ test('the CLI without --env-file ignores the shell for SDK overrides and names i
   }
 });
 
-test('the gateway settings are accepted, and a 5.x AI_TRANSPORT is ignored', () => {
-  for (const value of [undefined, 'direct', 'cloudflare-gateway', 'gateway']) {
-    const report = setupReport({ env: { ...validEnv(), ...(value ? { AI_TRANSPORT: value } : {}) } });
-    assert.equal(report.ok, true, JSON.stringify(report.checks));
-    assert.equal(codes(report).includes('env.cloudflare.gateway.valid'), true);
-    assert.equal(JSON.stringify(report).includes(validEnv().CF_AI_GATEWAY_TOKEN), false);
-  }
+test('the gateway settings are accepted', () => {
+  const report = setupReport({ env: validEnv() });
+  assert.equal(report.ok, true, JSON.stringify(report.checks));
+  assert.equal(codes(report).includes('env.cloudflare.gateway.valid'), true);
+  assert.equal(JSON.stringify(report).includes(validEnv().CF_AI_GATEWAY_TOKEN), false);
 });
 
-test('a 5.x direct configuration, with no gateway settings, is refused', () => {
-  const env = { ...validEnv(), AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
+test('a configuration with no gateway settings is refused', () => {
+  const env = { ...validEnv(), CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
   delete env.CF_AI_GATEWAY_TOKEN;
   const report = setupReport({ env });
   assert.deepEqual(errorCodes(report).sort(), ['env.CF_AI_GATEWAY_ACCOUNT_ID.invalid', 'env.CF_AI_GATEWAY_ID.invalid', 'env.CF_AI_GATEWAY_TOKEN.missing']);

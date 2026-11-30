@@ -161,12 +161,15 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
   const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set());
   const [attempt, setAttempt] = useState<{ key: string; input: { question: string; selection: DatasetSelection; parentAnswerId?: string }; answerId?: string; uncertain: boolean } | null>(null);
   const live = useRef(true);
-  const unsavedIds = useRef(new Set<string>());
   const recoveryCopies = useRef(new Map<string, ExplorationAnswer>());
   const recoveryHydrated = useRef(false);
   const recoveryKey = `oi:study-exploration-unsaved:v1:${study.id}`;
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
+  const syncRecovery = useCallback(() => {
+    setUnsaved(new Set(recoveryCopies.current.keys()));
+    setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current));
+  }, [recoveryKey]);
   const mergeAnswer = useCallback((value: ExplorationAnswer) => setAnswers(previous => [value, ...previous.filter(item => item.id !== value.id)].sort((a, b) => b.createdAt - a.createdAt)), []);
   const load = useCallback(async (cursor?: string) => {
     setLoading(true);
@@ -174,7 +177,7 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
       recoveryHydrated.current = true;
       try {
         const copies = readRecoveryCopies(recoveryKey, study.id);
-        copies.forEach(copy => { recoveryCopies.current.set(copy.id, copy); unsavedIds.current.add(copy.id); });
+        copies.forEach(copy => recoveryCopies.current.set(copy.id, copy));
         setUnsaved(new Set(recoveryCopies.current.keys()));
         setAnswers(copies.sort((a, b) => b.createdAt - a.createdAt));
       } catch { setRecoveryStorageFailed(true); }
@@ -191,28 +194,25 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
             && value.scope.sourceFingerprint === copy.scope.sourceFingerprint
             && JSON.stringify(value.result) === JSON.stringify(copy.result)
             && JSON.stringify(value.execution) === JSON.stringify(copy.execution)) {
-            recoveryCopies.current.delete(value.id); unsavedIds.current.delete(value.id);
+            recoveryCopies.current.delete(value.id);
           }
         }
-        setUnsaved(new Set(recoveryCopies.current.keys()));
-        setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current));
+        syncRecovery();
         setNextCursor(page.nextCursor);
-        setAnswers(previous => [...saved.filter(item => !unsavedIds.current.has(item.id)), ...previous.filter(item => unsavedIds.current.has(item.id) || (!!cursor && !saved.some(value => value.id === item.id)))].sort((a, b) => b.createdAt - a.createdAt));
+        setAnswers(previous => [...saved.filter(item => !recoveryCopies.current.has(item.id)), ...previous.filter(item => recoveryCopies.current.has(item.id) || (!!cursor && !saved.some(value => value.id === item.id)))].sort((a, b) => b.createdAt - a.createdAt));
       }
     }
     catch (reason) { if (live.current) setError(reason instanceof Error ? reason.message : 'Saved exploration could not be read.'); }
     finally { if (live.current) setLoading(false); }
-  }, [study.id, recoveryKey]);
+  }, [study.id, recoveryKey, syncRecovery]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (initialDataset) { setSelection(initialSelection ?? {}); setDataset(initialDataset); } }, [initialSelection, initialDataset]);
 
   const receive = (response: ExplorationSubmission) => {
     mergeAnswer(response.answer);
     if (response.unsaved) {
-      unsavedIds.current.add(response.answer.id);
       recoveryCopies.current.set(response.answer.id, response.answer);
-      setUnsaved(new Set(recoveryCopies.current.keys()));
-      setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current));
+      syncRecovery();
     }
     setAttempt(previous => previous ? { ...previous, answerId: response.answer.id, uncertain: response.answer.status === 'running' } : null);
   };
@@ -236,7 +236,7 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
 
   const retrySave = async (copy: ExplorationAnswer) => {
     setBusy(true); setError(null);
-    try { const saved = await saveStudyExploration(study.id, copy); if (live.current) { mergeAnswer(saved); unsavedIds.current.delete(copy.id); recoveryCopies.current.delete(copy.id); setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current)); setUnsaved(new Set(recoveryCopies.current.keys())); } }
+    try { const saved = await saveStudyExploration(study.id, copy); if (live.current) { mergeAnswer(saved); recoveryCopies.current.delete(copy.id); syncRecovery(); } }
     catch (reason) { if (live.current) setError(reason instanceof Error ? reason.message : 'Saving could not be confirmed.'); }
     finally { if (live.current) setBusy(false); }
   };

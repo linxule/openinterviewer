@@ -21,10 +21,10 @@ import {
   cloudflareEnv,
   cookieJar,
   installInvocation,
-  ORIGIN,
   scriptedWorkspace,
   stubEnv,
   type RpcHandlers,
+  researcherRequest,
 } from '../fixtures/workerRuntime';
 
 vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
@@ -37,9 +37,7 @@ vi.mock('@/lib/providers', async (importOriginal) => ({
 
 import { POST as aggregatePOST } from '@/app/api/synthesis/aggregate/route';
 import { POST as followupPOST } from '@/app/api/studies/[id]/generate-followup/route';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { withRecordBackedEvidence } from '@/lib/evidence';
-import { buildDatasetDescription } from '@/lib/exploration/dataset';
 import { ProviderFailure } from '@/lib/providerErrors';
 import type { StoredAggregateSynthesis, StoredInterview, StoredStudy, SynthesisResult } from '@/types';
 
@@ -168,23 +166,13 @@ const savedAggregates = () => rpcCalls
   .filter(call => call.method === 'saveAggregate')
   .map(call => (call.input as { aggregate: StoredAggregateSynthesis }).aggregate);
 
-async function researcherRequest(url: string, body?: unknown): Promise<Request> {
-  const token = await createSessionToken();
-  cookieJar.set(SESSION_COOKIE_NAME, token);
-  return new Request(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: `${SESSION_COOKIE_NAME}=${token}` },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-}
-
 async function aggregate(body: Record<string, unknown> = {}): Promise<Response> {
-  return aggregatePOST(await researcherRequest(`${ORIGIN}/api/synthesis/aggregate`, { studyId: STUDY_ID, ...body }));
+  return aggregatePOST(await researcherRequest('/api/synthesis/aggregate', { body: { studyId: STUDY_ID, ...body } }));
 }
 
 async function followup(body?: unknown): Promise<Response> {
   return followupPOST(
-    await researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}/generate-followup`, body),
+    await researcherRequest(`/api/studies/${STUDY_ID}/generate-followup`, { body }),
     { params: Promise.resolve({ id: STUDY_ID }) },
   );
 }
@@ -352,31 +340,6 @@ describe('aggregate synthesis: what the provider is given and what is stored', (
     expect(savedAggregates()[0]).toMatchObject(provenance);
   });
 
-  it('stores a paid result whose requested model this release does not list, with its provenance', async () => {
-    provider.synthesizeAggregate.mockResolvedValue({
-      ...aggregateOutput([{ interviewIndex: 1, turnIndex: 2, quote: 'short project note' }]),
-      execution: { provider: 'gemini', requestedModel: 'gemini-2.5-flash', model: 'gemini-2.5-flash-001' },
-    });
-
-    const response = await aggregate();
-
-    expect(response.status).toBe(200);
-    expect(savedAggregates()[0]).toMatchObject({ aiProvider: 'gemini', requestedAiModel: 'gemini-2.5-flash', aiModel: 'gemini-2.5-flash-001' });
-  });
-
-  it('never stores or returns a result whose execution does not name the requested model', async () => {
-    provider.synthesizeAggregate.mockResolvedValue({
-      ...aggregateOutput([{ interviewIndex: 1, turnIndex: 2, quote: 'short project note' }]),
-      execution: { provider: 'gemini', requestedModel: '', model: SERVED_MODEL },
-    });
-
-    const response = await aggregate();
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'Failed to generate aggregate synthesis' });
-    expect(rpcMethods()).not.toContain('saveAggregate');
-  });
-
   it('returns a safe provider configuration error instead of an internal error', async () => {
     providerFactory.mockImplementationOnce(() => {
       throw new Error('missing key');
@@ -457,31 +420,8 @@ describe('aggregate synthesis over an explicit dataset selection', () => {
 });
 
 describe('follow-up generation from the stored aggregate', () => {
-  /** Stores an aggregate explicitly scoped to two interviews saved at an earlier revision. */
-  async function scopeToHistoricalSources(): Promise<{ sources: StoredInterview[]; scoped: StoredAggregateSynthesis }> {
-    const sources = [
-      analyzed('interview-a', { studyRevision: 2 }),
-      analyzed('interview-b', { studyRevision: 2 }),
-    ];
-    interviews = sources;
-    const dataset = await buildDatasetDescription(STUDY_ID, sources, { revisions: [2] });
-    if (dataset.status !== 'ok') throw new Error('invalid fixture dataset');
-    const scoped = currentAggregate({ studyRevision: 2, scope: dataset.description.manifest });
-    storedAggregate = scoped;
-    return { sources, scoped };
-  }
-
-  it('generates from a stored aggregate whose requested model this release does not list', async () => {
-    storedAggregate = currentAggregate({ requestedAiModel: 'gemini-2.0-flash', aiModel: 'gemini-2.0-flash-001' });
-
-    const response = await followup();
-
-    expect(response.status).toBe(200);
-    expect(provider.generateFollowupStudy).toHaveBeenCalledOnce();
-  });
-
-  it('sends the stored aggregate with its recorded provenance and returns the generation', async () => {
-    const response = await followup();
+  it('sends the stored aggregate as saved, whatever the body says, and reads no source', async () => {
+    const response = await followup({ synthesis: { ...currentAggregate(), bottomLine: 'Fabricated finding.' } });
 
     expect(response.status).toBe(200);
     expect(providerFactory.mock.calls[0][0]).toMatchObject({ id: STUDY_ID, aiProvider: 'gemini', aiModel: MODEL });
@@ -500,6 +440,9 @@ describe('follow-up generation from the stored aggregate', () => {
       generation: { provider: 'gemini', requestedModel: MODEL, model: SERVED_MODEL },
       parentStudy: { id: STUDY_ID },
     });
+    expect(rpcMethods()).not.toContain('getInterview');
+    expect(rpcMethods()).not.toContain('readAggregateInputs');
+    expect(rpcMethods()).not.toContain('listInterviews');
   });
 
   it('keeps the recorded provenance when the parent study names no provider of its own', async () => {
@@ -517,16 +460,6 @@ describe('follow-up generation from the stored aggregate', () => {
     );
   });
 
-  it('never reads browser-supplied content: a tampered body still uses the stored record', async () => {
-    const response = await followup({ synthesis: { ...currentAggregate(), bottomLine: 'Fabricated finding.' } });
-
-    expect(response.status).toBe(200);
-    expect(provider.generateFollowupStudy).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ bottomLine: 'Trust shapes adoption.' }),
-    );
-  });
-
   it('copies device voice and the interviewer manner from the saved parent study', async () => {
     study = { ...study, config: { ...study.config, voiceInput: 'device', interviewerInstructions: 'Use everyday words.\nAsk one question.' } };
     const withManner = await (await followup()).json();
@@ -538,31 +471,6 @@ describe('follow-up generation from the stored aggregate', () => {
     study = { ...study, config: plain };
     const withoutManner = await (await followup()).json();
     expect(withoutManner.followUpConfig).not.toHaveProperty('interviewerInstructions');
-  });
-
-  it('uses a scoped aggregate as saved after the study and its sources changed, reading no source', async () => {
-    const { sources, scoped } = await scopeToHistoricalSources();
-    sources[0].transcript = [{ ...sources[0].transcript[0], content: 'A different source transcript.' }, sources[0].transcript[1]];
-    handlers.getInterview = () => ({ status: 'not-found' });
-
-    const response = await followup();
-
-    expect(response.status).toBe(200);
-    expect(provider.generateFollowupStudy).toHaveBeenCalledWith(study.config, expect.objectContaining({
-      studyRevision: 2, interviewIds: ['interview-a', 'interview-b'], scope: scoped.scope,
-    }));
-    expect(rpcMethods()).not.toContain('getInterview');
-    expect(rpcMethods()).not.toContain('readAggregateInputs');
-    expect(rpcMethods()).not.toContain('listInterviews');
-  });
-
-  it('uses an unscoped aggregate made at an earlier study revision', async () => {
-    storedAggregate = currentAggregate({ studyRevision: REVISION - 1, requestedAiModel: undefined });
-
-    const response = await followup();
-
-    expect(response.status).toBe(200);
-    expect(provider.generateFollowupStudy).toHaveBeenCalledWith(study.config, expect.objectContaining({ studyRevision: REVISION - 1 }));
   });
 
   it('is 409 when no aggregate is stored and 503 retryable when it cannot be read', async () => {

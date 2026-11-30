@@ -104,7 +104,7 @@ export function decodeStudyRow(row: StudyRow): StoredStudy | null {
   if (!isPlainObject(config) || config.id !== row.id) return null;
   return {
     id: row.id,
-    config: projectStudyConfig(config) as unknown as StudyConfig,
+    config: projectStudyConfig(config),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     interviewCount: row.interview_count,

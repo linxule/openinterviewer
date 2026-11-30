@@ -1,6 +1,9 @@
 import type { EvidenceRef, ProfileField, StoredInterview, StudyConfig } from '@/types';
 import type { ProviderExecution } from '@/lib/ai';
 
+/** A stored execution: answers recorded before the gateway carry no `aiTransport`. */
+export type RecordedExecution = Omit<ProviderExecution, 'aiTransport'> & { aiTransport?: ProviderExecution['aiTransport'] };
+
 export type RecordedProfileFilter =
   | { fieldId: string; operator: 'equals'; value: string }
   | { fieldId: string; operator: 'one-of'; values: string[] }
@@ -83,7 +86,7 @@ export interface ExplorationAnswer {
   status: ExplorationStatus;
   requestFingerprint: string;
   result?: ExplorationResponse;
-  execution?: ProviderExecution;
+  execution?: RecordedExecution;
   failureKind?: string;
   promptVersion: 1;
 }
@@ -115,7 +118,7 @@ export interface CompleteExplorationInput {
   answerId: string;
   requestFingerprint: string;
   result: ExplorationResponse;
-  execution: ProviderExecution;
+  execution: RecordedExecution;
   now: number;
 }
 

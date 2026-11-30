@@ -4,7 +4,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { readBoundedJsonObject } from '@/lib/requestBody';
+import { BODY_TOO_LARGE_ERROR, readBoundedJsonObject } from '@/lib/requestBody';
 import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import { getRequestContext, type ResearcherContext } from '@/lib/researcherContext';
 import { linkStorageFailureResponse, mapStudyLoad } from '@/lib/storeResponses';
@@ -108,7 +108,7 @@ export async function DELETE(
     const parsed = await readBoundedJsonObject(request, MAX_DELETE_BODY_BYTES);
     if (!parsed.ok) {
       return NextResponse.json(
-        { error: parsed.status === 413 ? 'Request body is too large' : 'Invalid request body' },
+        { error: parsed.status === 413 ? BODY_TOO_LARGE_ERROR : 'Invalid request body' },
         { status: parsed.status }
       );
     }

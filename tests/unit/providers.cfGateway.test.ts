@@ -218,7 +218,7 @@ async function run(provider: AIProviderType, operation: Operation): Promise<Prov
       return (await p.synthesizeInterview(history, config(provider), behavior, null)).execution;
     case 'queued-synthesis':
       nextText = PAYLOADS.synthesis;
-      return (await p.synthesizeInterview(history, config(provider), behavior, null, { kind: 'queued-synthesis', deadlineMs: 5_000 })).execution;
+      return (await p.synthesizeInterview(history, config(provider), behavior, null, 5_000)).execution;
     case 'aggregate':
       nextText = PAYLOADS.aggregate;
       return (await p.synthesizeAggregate(config(provider), [SYNTHESIS, SYNTHESIS], 2)).execution;
@@ -292,7 +292,7 @@ describe.each(PROVIDERS)('%s through Cloudflare AI Gateway', (provider) => {
   it('queued synthesis: a gateway 500 is one request and an uncertain (unavailable) failure, never a retry', async () => {
     nextStatus = 500;
     const outcome = adapter(provider).synthesizeInterview(
-      history, config(provider), behavior, null, { kind: 'queued-synthesis', deadlineMs: 5_000 },
+      history, config(provider), behavior, null, 5_000,
     );
 
     await expect(outcome).rejects.toBeInstanceOf(ProviderFailure);
@@ -316,7 +316,7 @@ describe.each(PROVIDERS)('%s through Cloudflare AI Gateway', (provider) => {
     vi.spyOn(console, 'error').mockImplementation((line: unknown) => { logged.push(String(line)); });
 
     const outcome = adapter(provider).synthesizeInterview(
-      history, config(provider), behavior, null, { kind: 'queued-synthesis', deadlineMs: 5_000 },
+      history, config(provider), behavior, null, 5_000,
     );
 
     await expect(outcome).rejects.toMatchObject({ kind: 'config' });
@@ -336,7 +336,7 @@ describe('new native model parameters through Cloudflare AI Gateway', () => {
     nextServedModel = `${model}-synthetic-snapshot`;
     const studyConfig = makeStudyConfig({ aiProvider: provider, aiModel: model, enableReasoning: false });
     const result = await adapter(provider, model).synthesizeInterview(
-      history, studyConfig, behavior, null, { kind: 'queued-synthesis', deadlineMs: 5_000 },
+      history, studyConfig, behavior, null, 5_000,
     );
 
     expect(captured).toHaveLength(1);

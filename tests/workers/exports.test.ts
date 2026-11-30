@@ -86,7 +86,7 @@ function insertInterview(sql: Sql, interview: StoredInterview, analysis?: { stat
 function aggregate(studyId: string, interviewIds: string[]): StoredAggregateSynthesis {
   return {
     studyId, studyRevision: 1, interviewIds, interviewCount: interviewIds.length, aiProvider: 'openai', aiModel: 'gpt-fixture',
-    commonThemes: [], divergentViews: [], keyFindings: ['研究'], researchImplications: [], bottomLine: 'aggregate', generatedAt: BASE, savedAt: BASE,
+    requestedAiModel: 'gpt-fixture', commonThemes: [], divergentViews: [], keyFindings: ['研究'], researchImplications: [], bottomLine: 'aggregate', generatedAt: BASE, savedAt: BASE,
   };
 }
 

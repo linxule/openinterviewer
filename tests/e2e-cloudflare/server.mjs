@@ -21,13 +21,12 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { scrubCredentials, scrubNotice } from '../../scripts/cloudflare/credential-env.mjs';
 import { AGGREGATE, EXPLORATION, GREETING, SYNTHESIS } from './fixtureData.mjs';
+import { OPENAI_GATEWAY_URL } from '../cloudflare-restart/synthetic.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = Number(process.argv[2] || 3200);
 const ARTIFACT_WORKER_DIR = path.join(ROOT, 'dist/cloudflare/artifact/worker');
 const CONFIG = path.join(ROOT, 'cloudflare/test/wrangler.artifact.jsonc');
-/** OpenAI Responses under the config's synthetic gateway (fake account and gateway ids). */
-const OPENAI_GATEWAY_URL = 'https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/oi-artifact-test/openai/responses';
 
 // no inherited provider or cloud credential reaches wrangler, the
 // runtime or a fixture. They are removed from this process's environment

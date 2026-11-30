@@ -57,6 +57,8 @@ describe('portable closed exploration validators', () => {
     expect(isProviderExecution({ ...execution, aiTransport: 'cloudflare-gateway' })).toBe(true);
     expect(isProviderExecution({ ...execution, aiTransport: 'direct' })).toBe(false);
     expect(isProviderExecution({ ...execution, model: '' })).toBe(false);
+    // The stored check is the provenance check, with its one 200-character bound.
+    expect(isProviderExecution({ ...execution, model: 'm'.repeat(201) })).toBe(false);
     const complete = { studyId: 'study-a', answerId: 'answer-a', requestFingerprint: digest, result: response, execution, now: 2 };
     expect(isCompleteExplorationInput(complete)).toBe(true);
     expect(isCompleteExplorationInput({ ...complete, now: NaN })).toBe(false);

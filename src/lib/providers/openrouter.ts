@@ -4,8 +4,6 @@ import {
   AIProvider,
   buildInterviewSystemPrompt,
   cleanJSON,
-  DEFAULT_EXECUTION_POLICY,
-  type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
 import { withExactGatewayHeaders, type ProviderEndpoint } from './endpoint';
@@ -17,7 +15,6 @@ import {
   buildSynthesisPrompt,
 } from '../prompts';
 import {
-  OPENROUTER_MODELS,
   type AggregateSynthesisResult,
   type AIInterviewResponse,
   type BehaviorData,
@@ -53,18 +50,18 @@ import {
 import {
   buildFollowupPrompt,
   execution,
-  explorationPolicy,
+  cappedDeadlineMs,
+  GREETING_MAX_OUTPUT_TOKENS,
   formatInterviewHistory,
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
   SYNTHESIS_DEADLINE_MS,
-  ANALYSIS_EFFORT,
-  conversationEffort,
-  type ReasoningEffort,
-  synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
+import { ANALYSIS_EFFORT, conversationEffort, GREETING_EFFORT, type ReasoningEffort } from './effort';
+import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
+import { isListedModel } from '../providerRegistry';
 import { toGeminiResponseSchema } from './gemini';
 import { claudeOutputSchema } from './claude';
 import { resolveSynthesisModel } from './synthesisModel';
@@ -79,10 +76,9 @@ const ROUTING_POLICY = {
 // With requireParameters, OpenRouter refuses (404) a model with no endpoint
 // that takes every parameter sent, and many models take no reasoning setting.
 // Every model the picker offers takes low and medium; any other slug gets no
-// `reasoning` member and runs at its own default. The model listing's
-// `supported_parameters` replaces this once the catalog is read live.
+// `reasoning` member and runs at its own default.
 function reasoningMember(model: string, effort: ReasoningEffort): { reasoning?: { effort: ReasoningEffort } } {
-  return OPENROUTER_MODELS.some((option) => option.id === model) ? { reasoning: { effort } } : {};
+  return isListedModel('openrouter', model) ? { reasoning: { effort } } : {};
 }
 
 type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & {
@@ -94,6 +90,13 @@ type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & 
   };
 };
 
+/** A model behind OpenRouter rejects the same JSON Schema forms as it does natively. */
+function wireSchema(model: string, schema: ProviderJsonSchema): ProviderJsonSchema {
+  if (model.startsWith('google/')) return toGeminiResponseSchema(schema);
+  if (model.startsWith('anthropic/')) return claudeOutputSchema(schema);
+  return schema;
+}
+
 /**
  * The upstream provider that served the response. The last successful entry
  * of `attempts` when OpenRouter reports attempts (and nothing if none
@@ -103,13 +106,6 @@ type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & 
  * @openrouter/sdk 1.2.117 types `attempts` as optional). None, or more than
  * one selected endpoint, identifies nothing.
  */
-/** A model behind OpenRouter rejects the same JSON Schema forms as it does natively. */
-function wireSchema(model: string, schema: ProviderJsonSchema): ProviderJsonSchema {
-  if (model.startsWith('google/')) return toGeminiResponseSchema(schema);
-  if (model.startsWith('anthropic/')) return claudeOutputSchema(schema);
-  return schema;
-}
-
 export function upstreamProvider(metadata: OpenRouterChatResponse['openrouterMetadata']): string | null {
   if (metadata?.attempts?.length) {
     const attempt = metadata.attempts.findLast((entry) => entry.status >= 200 && entry.status < 300);
@@ -155,7 +151,6 @@ export class OpenRouterProvider implements AIProvider {
     maxCompletionTokens: number;
     deadlineMs: number;
     operation: string;
-    policy?: ProviderExecutionPolicy;
   }): Promise<OpenRouterChatResponse> {
     const messages = [
       ...(options.system ? [{ role: 'system' as const, content: options.system }] : []),
@@ -233,8 +228,8 @@ export class OpenRouterProvider implements AIProvider {
     const response = await this.send({
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
-      maxCompletionTokens: 1500,
-      effort: 'low',
+      maxCompletionTokens: GREETING_MAX_OUTPUT_TOKENS,
+      effort: GREETING_EFFORT,
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',
     });
@@ -248,7 +243,7 @@ export class OpenRouterProvider implements AIProvider {
     studyConfig: StudyConfig,
     behaviorData: BehaviorData,
     participantProfile: ParticipantProfile | null,
-    policy: ProviderExecutionPolicy = DEFAULT_EXECUTION_POLICY,
+    deadlineMs?: number,
   ): Promise<ProviderResult<SynthesisResult>> {
     const requestedModel = resolveSynthesisModel(studyConfig);
     const response = await this.send({
@@ -258,9 +253,8 @@ export class OpenRouterProvider implements AIProvider {
       schemaName: 'interview_synthesis',
       effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 8192,
-      deadlineMs: synthesisDeadlineMs(policy),
+      deadlineMs: cappedDeadlineMs(deadlineMs, SYNTHESIS_DEADLINE_MS),
       operation: 'synthesis',
-      policy,
     });
     const value = this.parseStructured(response, 'synthesis', validateSynthesisResult);
     return providerResult(value, this.executionFor(response, requestedModel));
@@ -292,9 +286,8 @@ export class OpenRouterProvider implements AIProvider {
 
   async exploreStudy(
     input: ExplorationProviderInput,
-    policy?: ProviderExecutionPolicy,
+    deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>> {
-    const attemptPolicy = explorationPolicy(policy);
     const requestedModel = resolveSynthesisModel(input.studyConfig);
     const response = await this.send({
       model: requestedModel,
@@ -304,9 +297,8 @@ export class OpenRouterProvider implements AIProvider {
       schemaName: 'study_exploration',
       effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 12_000,
-      deadlineMs: attemptPolicy.deadlineMs,
+      deadlineMs: cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS),
       operation: 'exploration',
-      policy: attemptPolicy,
     });
     const value = this.parseStructured(response, 'exploration', validateExplorationPayload);
     return providerResult(value, this.executionFor(response, requestedModel));

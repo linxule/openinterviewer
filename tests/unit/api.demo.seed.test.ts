@@ -64,9 +64,9 @@ describe('authenticated sample-workspace seed', () => {
       message: 'Sample workspace data loaded successfully',
       data: { studiesSeeded: 1, interviewsSeeded: 3, aggregateSynthesisAvailable: true },
     });
-    // One readiness read, then the one seeding operation: no fixture read first.
-    expect(rpcCalls.map((call) => call.method)).toEqual(['readiness', 'seedSampleWorkspace']);
-    const input = rpcCalls[1].input as { studies: StoredStudy[]; interviews: Array<{ id: string; studyRevision: number }> };
+    // The one seeding operation, which reports a hold itself: no readiness or fixture read first.
+    expect(rpcCalls.map((call) => call.method)).toEqual(['seedSampleWorkspace']);
+    const input = rpcCalls[0].input as { studies: StoredStudy[]; interviews: Array<{ id: string; studyRevision: number }> };
     expect(input.studies[0]).not.toBe(DEMO_STUDIES[0]);
     expect(input.studies[0].config).not.toBe(DEMO_STUDIES[0].config);
     expect(input.studies[0].config).toMatchObject({ aiProvider: 'gemini' });

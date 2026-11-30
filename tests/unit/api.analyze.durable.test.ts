@@ -226,17 +226,6 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
     expect(JSON.stringify(rpcCalls)).not.toContain(KEY);
   });
 
-  it('accepts a retry for a study whose stored model this release does not list, freezing that model', async () => {
-    handlers.acceptAnalysisRetry = () => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } });
-    const study = canonicalStudy();
-    handlers.getStudy = () => ({ status: 'found', study: { ...study, config: { ...study.config, aiModel: 'gpt-5.6-sol' } } });
-
-    const response = await post();
-
-    expect(response.status).toBe(202);
-    expect(acceptInputs()[0].input).toMatchObject({ requestedProvider: 'openai', requestedModel: 'gpt-5.6-sol' });
-  });
-
   it('replaying the same key and body reuses its receipt; the same key with another generation conflicts', async () => {
     // A minimal receipt model of the object (the real one is in cloudflare/workspace/analysis.ts).
     const receipts = new Map<string, { fingerprint: string; generation: number }>();

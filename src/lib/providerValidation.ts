@@ -10,11 +10,8 @@ import {
   SynthesisResult,
   SynthesisTheme,
   EvidenceRef,
-  AggregateSynthesisResult,
   AggregateSynthesisProviderPayload,
-  AggregateThemeClaim,
   AggregateQuoteClaim,
-  AggregateTheme,
 } from '@/types';
 import { MAX_AGGREGATE_QUOTE_REFS } from '@/lib/prompts/synthesis';
 import { serializedBytes } from './byteSize';
@@ -267,25 +264,11 @@ export function validateSynthesisResult(input: unknown): SynthesisResult {
 // Aggregate synthesis (cross-interview)
 // ============================================
 
-type AggregateCoreResult<TTheme> = {
-  commonThemes: TTheme[];
-  divergentViews: { topic: string; viewA: string; viewB: string }[];
-  keyFindings: string[];
-  researchImplications: string[];
-  bottomLine: string;
-};
-
 /**
- * Shared body of both aggregate validators. `validateTheme` receives the
- * theme's already-checked `theme` name and `frequency`, plus the raw record,
- * and decides the evidence shape — a provider claim (interviewIndex) or a
- * resolved ref (interviewId). Everything else — divergentViews, keyFindings,
- * researchImplications, bottomLine, and every cap — is identical either way.
+ * What an AIProvider returns for an aggregate: quote claims positioned by
+ * `interviewIndex` into the prompt's catalogue, never named by id.
  */
-function validateAggregateCore<TTheme>(
-  input: unknown,
-  validateTheme: (rawTheme: UnknownRecord, theme: string, frequency: number, i: number) => TTheme,
-): AggregateCoreResult<TTheme> {
+export function validateAggregateSynthesisPayload(input: unknown): AggregateSynthesisProviderPayload {
   if (!isRecord(input)) {
     fail('aggregate synthesis', 'root', 'must be an object');
   }
@@ -305,7 +288,40 @@ function validateAggregateCore<TTheme>(
     if (!isFiniteNonNegativeNumber(rawTheme.frequency)) {
       fail('aggregate synthesis', `commonThemes[${i}].frequency`, 'must be a finite non-negative number');
     }
-    return validateTheme(rawTheme, rawTheme.theme, rawTheme.frequency, i);
+    if (rawTheme.representativeQuotes !== undefined) {
+      fail('aggregate synthesis', `commonThemes[${i}]`, 'must not carry representativeQuotes');
+    }
+    if (!Array.isArray(rawTheme.quoteRefs) || rawTheme.quoteRefs.length > MAX_AGGREGATE_QUOTE_REFS) {
+      fail('aggregate synthesis', `commonThemes[${i}].quoteRefs`, `must be an array of at most ${MAX_AGGREGATE_QUOTE_REFS} items`);
+    }
+    const quoteRefs: AggregateQuoteClaim[] = rawTheme.quoteRefs.map((claim, j) => {
+      if (!isRecord(claim)) {
+        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}]`, 'must be an object');
+      }
+      if (
+        typeof claim.quote !== 'string'
+        || claim.quote.length < 1
+        || claim.quote.length > MAX_EVIDENCE_QUOTE
+      ) {
+        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].quote`, `must be a string with length between 1 and ${MAX_EVIDENCE_QUOTE}`);
+      }
+      if (!isPositiveInteger(claim.turnIndex)) {
+        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].turnIndex`, 'must be an integer of at least 1');
+      }
+      if (!isPositiveInteger(claim.interviewIndex) || claim.interviewIndex > MAX_AGGREGATE_INTERVIEW_INDEX) {
+        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].interviewIndex`, `must be an integer between 1 and ${MAX_AGGREGATE_INTERVIEW_INDEX}`);
+      }
+      const knownKeys = new Set(['quote', 'turnIndex', 'interviewIndex']);
+      if (Object.keys(claim).some((key) => !knownKeys.has(key))) {
+        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}]`, 'must not carry unknown fields');
+      }
+      return {
+        quote: claim.quote,
+        turnIndex: claim.turnIndex,
+        interviewIndex: claim.interviewIndex,
+      };
+    });
+    return { theme: rawTheme.theme, frequency: rawTheme.frequency, quoteRefs };
   });
 
   if (!Array.isArray(input.divergentViews)) {
@@ -346,51 +362,6 @@ function validateAggregateCore<TTheme>(
     researchImplications: input.researchImplications,
     bottomLine: input.bottomLine,
   };
-}
-
-/**
- * Validates what an AIProvider returns for an aggregate: quote *claims*,
- * positioned by `interviewIndex` into the prompt's catalogue, never named by
- * id. Called by the five adapters — keeps its name so no adapter import
- * changes.
- */
-export function validateAggregateSynthesisPayload(input: unknown): AggregateSynthesisProviderPayload {
-  return validateAggregateCore<AggregateThemeClaim>(input, (rawTheme, theme, frequency, i) => {
-    if (rawTheme.representativeQuotes !== undefined) {
-      fail('aggregate synthesis', `commonThemes[${i}]`, 'must not carry representativeQuotes');
-    }
-    if (!Array.isArray(rawTheme.quoteRefs) || rawTheme.quoteRefs.length > MAX_AGGREGATE_QUOTE_REFS) {
-      fail('aggregate synthesis', `commonThemes[${i}].quoteRefs`, `must be an array of at most ${MAX_AGGREGATE_QUOTE_REFS} items`);
-    }
-    const quoteRefs: AggregateQuoteClaim[] = rawTheme.quoteRefs.map((claim, j) => {
-      if (!isRecord(claim)) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}]`, 'must be an object');
-      }
-      if (
-        typeof claim.quote !== 'string'
-        || claim.quote.length < 1
-        || claim.quote.length > MAX_EVIDENCE_QUOTE
-      ) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].quote`, `must be a string with length between 1 and ${MAX_EVIDENCE_QUOTE}`);
-      }
-      if (!isPositiveInteger(claim.turnIndex)) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].turnIndex`, 'must be an integer of at least 1');
-      }
-      if (!isPositiveInteger(claim.interviewIndex) || claim.interviewIndex > MAX_AGGREGATE_INTERVIEW_INDEX) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}].interviewIndex`, `must be an integer between 1 and ${MAX_AGGREGATE_INTERVIEW_INDEX}`);
-      }
-      const knownKeys = new Set(['quote', 'turnIndex', 'interviewIndex']);
-      if (Object.keys(claim).some((key) => !knownKeys.has(key))) {
-        fail('aggregate synthesis', `commonThemes[${i}].quoteRefs[${j}]`, 'must not carry unknown fields');
-      }
-      return {
-        quote: claim.quote,
-        turnIndex: claim.turnIndex,
-        interviewIndex: claim.interviewIndex,
-      };
-    });
-    return { theme, frequency, quoteRefs };
-  });
 }
 
 // ============================================

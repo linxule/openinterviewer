@@ -229,7 +229,7 @@ describe('ClaudeProvider native structured output', () => {
 
     await expect(provider.synthesizeInterview(
       [], makeStudyConfig({ aiProvider: 'claude', aiModel: 'claude-sonnet-5-5' }), behavior, null,
-      { kind: 'queued-synthesis', deadlineMs: 5_000 },
+      5_000,
     )).rejects.toMatchObject({ kind: 'invalid-response' });
     expect(claudeCreateMock).toHaveBeenCalledTimes(1);
     expect(claudeCreateMock.mock.calls[0][1].maxRetries).toBe(0);

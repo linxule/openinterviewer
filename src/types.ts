@@ -360,10 +360,10 @@ export interface StoredInterview {
   aiModel?: string;
   requestedAiModel?: string;
   routedProvider?: string;
-  /** The synthesis request went through Cloudflare AI Gateway; absent otherwise. */
+  /** The synthesis request went through Cloudflare AI Gateway; absent on records from before it was the only route. */
   aiTransport?: 'cloudflare-gateway';
 
-  /** Written by 5.x from its consent notice; not enforced. */
+  /** What the participant's consent notice named, when the record carries it; read-only. */
   readonly consentTransport?: 'cloudflare-gateway';
 
   /**
@@ -382,7 +382,7 @@ export interface StoredInterview {
    */
   conductedByProvider?: AIProviderType;
   conductedByModel?: string;
-  /** Written by 5.x from its consent notice; not enforced. */
+  /** What the participant's consent notice named, when the record carries it; read-only. */
   readonly providerCommitment?: 'fixed' | 'may-change';
   /** Researcher instructions in force at save time; never back-filled. */
   conductedWithInstructions?: string;
@@ -488,7 +488,7 @@ export interface AggregateSynthesisResult {
   aiModel: string;
   requestedAiModel?: string;
   routedProvider?: string;
-  /** The aggregate request went through Cloudflare AI Gateway; absent otherwise. */
+  /** The aggregate request went through Cloudflare AI Gateway; absent on records from before it was the only route. */
   aiTransport?: 'cloudflare-gateway';
   commonThemes: AggregateTheme[];
   divergentViews: { topic: string; viewA: string; viewB: string }[];

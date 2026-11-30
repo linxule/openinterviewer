@@ -35,6 +35,13 @@ import {
 } from './jobFixtures';
 
 const OTHER_EPOCH = 'ep_ffffffffffffffffffffffffffffffff';
+/** Each provider's request URL under the test Worker's gateway. */
+const GATEWAY_URL = {
+  claude: `${GATEWAY_BASE}/anthropic/v1/messages`,
+  openai: `${GATEWAY_BASE}/openai/responses`,
+  gemini: `${GATEWAY_BASE}/google-ai-studio/v1beta/interactions`,
+  openrouter: `${GATEWAY_BASE}/openrouter/chat/completions`,
+} as const;
 
 let queue: QueueCapture;
 
@@ -63,7 +70,7 @@ describe('end-to-end durable analysis', () => {
     expect(result.explicitAcks).toHaveLength(1);
     expect(result.retryMessages).toEqual([]);
     expect(provider.requests).toHaveLength(1);
-    expect(provider.requests[0]).toMatchObject({ provider: 'claude', url: `${GATEWAY_BASE}/anthropic/v1/messages` });
+    expect(provider.requests[0]).toMatchObject({ provider: 'claude', url: GATEWAY_URL.claude });
     expect(provider.requests[0].body).toMatchObject({ model: PROVIDER_MODELS.claude.requested });
     expect(provider.unexpected).toEqual([]);
     const row = await analysisRow(job.interviewId);
@@ -194,20 +201,6 @@ describe('end-to-end durable analysis', () => {
     expect(row).toMatchObject({ state: 'failed', failure_kind: 'provider' });
     expect(row?.started_at).not.toBeNull();
     expect(output.text()).toContain('"reason":"provider-failure"');
-  });
-
-  it('stores the result for a frozen model this release does not list, with the provenance the adapter reported', async () => {
-    const job = await unlistedModelJob();
-    installProviderFixture({ kind: 'success', servedModel: 'gpt-retired-2026-01-01' });
-    await deliver([job.message]);
-    const row = await analysisRow(job.interviewId);
-    expect(row).toMatchObject({ status: 'complete' });
-    expect(JSON.parse(row?.provenance_json ?? 'null')).toEqual({
-      aiProvider: 'openai',
-      aiModel: 'gpt-retired-2026-01-01',
-      requestedAiModel: 'gpt-retired',
-      aiTransport: 'cloudflare-gateway',
-    });
   });
 
   it('records failed/provider before the start marker, without any provider request, when the frozen adapter cannot be loaded', async () => {
@@ -520,12 +513,6 @@ describe('deletion and restore fences', () => {
 // invocation's env, the exact header set, the consent coverage check before
 // the start marker, and the one-request outcome classes.
 describe('Cloudflare AI Gateway in the Queue consumer', () => {
-  const GATEWAY_URL = {
-    claude: `${GATEWAY_BASE}/anthropic/v1/messages`,
-    openai: `${GATEWAY_BASE}/openai/responses`,
-    gemini: `${GATEWAY_BASE}/google-ai-studio/v1beta/interactions`,
-    openrouter: `${GATEWAY_BASE}/openrouter/chat/completions`,
-  } as const;
   const EXACT = {
     'cf-aig-authorization': `Bearer ${GATEWAY_ENV.CF_AI_GATEWAY_TOKEN}`,
     'cf-aig-collect-log': 'false',
@@ -563,13 +550,6 @@ describe('Cloudflare AI Gateway in the Queue consumer', () => {
     },
   );
 
-  it('ignores a 5.x AI_TRANSPORT in the invocation env', async () => {
-    const job = await seedJob({ provider: 'claude' });
-    const provider = installProviderFixture({ kind: 'success' });
-    await deliver([job.message], { env: { AI_TRANSPORT: 'direct' } as never });
-    expect(provider.requests.map((request) => request.url)).toEqual([GATEWAY_URL.claude]);
-  });
-
   it('runs a job whose interview consented under direct through the gateway', async () => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
@@ -593,7 +573,7 @@ describe('Cloudflare AI Gateway in the Queue consumer', () => {
     ['the default gateway', { CF_AI_GATEWAY_ID: 'default' }],
     ['a malformed account ID', { CF_AI_GATEWAY_ACCOUNT_ID: 'acct' }],
     ['a missing Run token', { CF_AI_GATEWAY_TOKEN: '' }],
-    ['a 5.x direct env with no gateway settings', { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: '' }],
+    ['an env with no gateway settings', { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '', CF_AI_GATEWAY_TOKEN: '' }],
   ])('refuses %s before the start marker with zero requests', async (_label, override) => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });

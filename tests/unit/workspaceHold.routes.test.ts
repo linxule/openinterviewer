@@ -26,6 +26,7 @@ import {
   stubEnv,
   type RpcHandlers,
   type WorkspaceRpc,
+  researcherRequest,
 } from '../fixtures/workerRuntime';
 
 vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
@@ -57,10 +58,8 @@ import { POST as aggregatePOST } from '@/app/api/synthesis/aggregate/route';
 import { POST as analyzePOST } from '@/app/api/interviews/[id]/analyze/route';
 import {
   createParticipantSessionToken,
-  createSessionToken,
   getParticipantSessionCookieName,
   PARTICIPANT_SESSION_HEADER_NAME,
-  SESSION_COOKIE_NAME,
 } from '@/lib/auth';
 import type { WorkspaceHoldReason } from '@/lib/storage/types';
 import type { StoredStudy } from '@/types';
@@ -157,24 +156,6 @@ async function participantRequest(path: string, body: unknown): Promise<Request>
       [PARTICIPANT_SESSION_HEADER_NAME]: HANDLE,
     },
     body: JSON.stringify(body),
-  });
-}
-
-async function researcherRequest(
-  path: string,
-  init: { method: string; body?: unknown; preview?: boolean; headers?: Record<string, string> },
-): Promise<Request> {
-  const token = await createSessionToken();
-  cookieJar.set(SESSION_COOKIE_NAME, token);
-  return new Request(`${ORIGIN}${path}`, {
-    method: init.method,
-    headers: {
-      'Content-Type': 'application/json',
-      Cookie: `${SESSION_COOKIE_NAME}=${token}`,
-      ...(init.preview ? { 'X-OpenInterviewer-Preview': '1' } : {}),
-      ...init.headers,
-    },
-    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
   });
 }
 
@@ -499,18 +480,7 @@ const CASES: HeldCase[] = [
     copy: RESEARCHER_COPY,
   },
   {
-    name: 'load sample workspace (readiness)',
-    route: '/api/demo/seed',
-    hold: readinessHold,
-    call: async () => {
-      await researcherRequest('/api/demo/seed', { method: 'POST' });
-      return samplePOST();
-    },
-    heldRpc: 'readiness',
-    copy: RESEARCHER_COPY,
-  },
-  {
-    name: 'load sample workspace (write)',
+    name: 'load sample workspace',
     route: '/api/demo/seed',
     hold: writeHold('seedSampleWorkspace'),
     call: async () => {
@@ -593,7 +563,8 @@ afterEach(() => {
 describe('one held-workspace response on every researcher and participant route', () => {
   it('covers every hold reason on every held branch', () => {
     expect(new Set(TABLE.map(([, reason]) => reason))).toEqual(new Set(HOLD_REASONS));
-    expect(CASES.length).toBeGreaterThanOrEqual(26);
+    // The seed with a provider key has no readiness branch: its write reports the hold.
+    expect(CASES.length).toBeGreaterThanOrEqual(25);
   });
 
   it.each(TABLE)('%s: a %s hold', async (_name, reason, entry) => {

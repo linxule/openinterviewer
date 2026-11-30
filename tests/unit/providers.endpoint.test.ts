@@ -136,15 +136,12 @@ describe('provider endpoint seams', () => {
     expect(sdkEnvOverrides({ OPENAI_LOG: 'debug', GEMINI_API_KEY: 'k', OTHER: 'x' })).toEqual(['OPENAI_LOG']);
   });
 
-  it('resolves the Cloudflare AI Gateway route from exact, validated identifiers and a Run token, and ignores a 5.x AI_TRANSPORT', () => {
+  it('resolves the Cloudflare AI Gateway route from exact, validated identifiers and a Run token', () => {
     expect(resolveProviderRoute(GATEWAY_ENV)).toEqual({ ok: true, route: GATEWAY_ROUTE });
-    for (const value of ['direct', 'cloudflare-gateway', 'anything']) {
-      expect(resolveProviderRoute({ ...GATEWAY_ENV, AI_TRANSPORT: value })).toEqual({ ok: true, route: GATEWAY_ROUTE });
-    }
   });
 
-  it('has no route without the gateway settings: a 5.x direct env reports every gateway error', () => {
-    const direct = { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
+  it('has no route without the gateway settings, and reports every gateway error', () => {
+    const direct = { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
     expect(resolveProviderRoute(direct)).toEqual({ ok: false, error: 'invalid_cf_ai_gateway_account_id' });
     expect(providerRouteErrors(direct)).toEqual(['invalid_cf_ai_gateway_account_id', 'invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token']);
     expect(providerRouteErrors({})).toEqual(['invalid_cf_ai_gateway_account_id', 'invalid_cf_ai_gateway_id', 'missing_cf_ai_gateway_token']);

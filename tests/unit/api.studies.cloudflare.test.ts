@@ -93,9 +93,9 @@ function setCloudflareEnv(overrides: Record<string, string> = {}, bindings: Reco
 }
 
 const GATEWAY_ROUTE: ProviderRoute = {
-  accountId: '0123456789abcdef0123456789abcdef',
-  gatewayId: 'oi-unit-test',
-  token: 'synthetic-ai-gateway-run-token-0123456789',
+  accountId: CLOUDFLARE_ENV.CF_AI_GATEWAY_ACCOUNT_ID,
+  gatewayId: CLOUDFLARE_ENV.CF_AI_GATEWAY_ID,
+  token: CLOUDFLARE_ENV.CF_AI_GATEWAY_TOKEN,
 };
 
 function cloudflareContext(keys: Partial<Record<'geminiApiKey' | 'anthropicApiKey' | 'openaiApiKey' | 'openrouterApiKey', string | null>> & {
@@ -553,14 +553,38 @@ describe('/api/studies/[id] on Cloudflare', () => {
     expect(store.setStudyLinksEnabled).toHaveBeenCalledWith({ studyId: STUDY_ID, enabled: false, now: expect.any(Number) });
   });
 
-  it('an unreachable workspace is a retryable 503 on PUT, never "storage not configured"', async () => {
+  it('an unreachable workspace is a retryable 503 on a PUT edit, never "storage not configured"', async () => {
     store.readiness.mockResolvedValue({ status: 'unavailable' });
 
-    const put = await updateStudy(jsonRequest('http://localhost', 'PUT', { linksEnabled: false }), params);
+    const put = await updateStudy(jsonRequest('http://localhost', 'PUT', { config: { name: 'Later' } }), params);
 
     expect(put.status).toBe(503);
     await expect(put.json()).resolves.toEqual({ error: 'Study storage is temporarily unavailable.', retryable: true });
     expect(store.getStudy).not.toHaveBeenCalled();
+  });
+
+  it('a PUT edit whose study read fails is a retryable 503', async () => {
+    store.readiness.mockResolvedValue(ready());
+    store.getStudy.mockResolvedValueOnce({ status: 'unavailable' });
+
+    const put = await updateStudy(jsonRequest('http://localhost', 'PUT', { config: { name: 'Later' } }), params);
+
+    expect(put.status).toBe(503);
+    await expect(put.json()).resolves.toEqual({ error: 'Study storage is temporarily unavailable.', retryable: true });
+    expect(store.replaceStudyConfig).not.toHaveBeenCalled();
+  });
+
+  it('pausing links goes straight to the write unless the body names the revision it read', async () => {
+    store.getStudy.mockResolvedValue({ status: 'found', study: studyAt(2) });
+    store.setStudyLinksEnabled.mockResolvedValue({ status: 'updated', study: studyAt(2) });
+    expect((await updateStudy(jsonRequest('http://localhost', 'PUT', { linksEnabled: false }), params)).status).toBe(200);
+    expect(store.readiness).not.toHaveBeenCalled();
+    expect(store.getStudy).not.toHaveBeenCalled();
+
+    store.readiness.mockResolvedValue(ready());
+    const stale = await updateStudy(jsonRequest('http://localhost', 'PUT', { linksEnabled: false, expectedRevision: 99 }), params);
+    expect(stale.status).toBe(409);
+    expect(store.setStudyLinksEnabled).toHaveBeenCalledTimes(1);
   });
 
   it('DELETE while draining is refused by the delete itself, with the held response and no readiness read', async () => {
@@ -916,7 +940,6 @@ describe('/api/demo/seed on Cloudflare', () => {
   });
 
   it('maps already-seeded, maintenance and unavailable seed outcomes', async () => {
-    store.readiness.mockResolvedValue(ready());
     store.seedSampleWorkspace.mockResolvedValueOnce({ status: 'already-seeded' });
     expect((await seedSample()).status).toBe(409);
 
@@ -924,14 +947,11 @@ describe('/api/demo/seed on Cloudflare', () => {
     const held = await seedSample();
     expect(held.status).toBe(503);
     await expect(held.json()).resolves.toMatchObject({ reason: 'maintenance' });
-
-    store.readiness.mockResolvedValueOnce(ready('draining'));
-    const draining = await seedSample();
-    expect(draining.status).toBe(503);
-    expect(store.seedSampleWorkspace).toHaveBeenCalledTimes(2);
+    expect(store.readiness).not.toHaveBeenCalled();
   });
 
-  it('a held or unreachable workspace refuses the seed before provider selection or any write', async () => {
+  it('without a provider key, a held or unreachable workspace is reported before the missing key', async () => {
+    authorize(cloudflareContext({ openaiApiKey: null }));
     store.readiness.mockResolvedValueOnce({ status: 'held', reason: 'workspace-identity-mismatch' });
     const held = await seedSample();
     expect(held.status).toBe(503);

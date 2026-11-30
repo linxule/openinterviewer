@@ -1,6 +1,6 @@
 // Each adapter in workerd, through the test installation's gateway, built by
 // the Workers bundler (so @google/genai resolves to its web build), under the
-// queued-synthesis policy.
+// queued deadline.
 // A request-counting fetch fixture proves exactly one outbound synthesis
 // request per fault, and the job settles as the FAULTS table below says.
 // Error statuses carry `retry-after-ms: 1`, so an enabled SDK retry would
@@ -147,7 +147,7 @@ describe('an adapter and its SDK load only when a queued job executes', () => {
       }),
     );
     const failure = await provider
-      .synthesizeInterview(HISTORY, studyConfig('study-r2', 'openrouter'), BEHAVIOR, null, { kind: 'queued-synthesis', deadlineMs: TEST_DEADLINE_MS })
+      .synthesizeInterview(HISTORY, studyConfig('study-r2', 'openrouter'), BEHAVIOR, null, TEST_DEADLINE_MS)
       .then(() => null, (error: unknown) => error);
     expect(failure).toBeInstanceOf(execute.AdapterLoadError);
     expect(execute.classifyProviderException(failure))

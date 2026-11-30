@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/store';
 import {
@@ -8,7 +8,7 @@ import {
   generateInterviewResponse,
   getInterviewGreeting
 } from '@/services/interviewApi';
-import { InterviewMessage, InterviewPhase } from '@/types';
+import { InterviewMessage, InterviewPhase, StudyConfig } from '@/types';
 import ReactMarkdown from 'react-markdown';
 import { Button, Turn } from '@/components/ui';
 import NoSessionNotice from '@/components/NoSessionNotice';
@@ -146,48 +146,42 @@ const InterviewChat: React.FC = () => {
     return () => window.removeEventListener('resize', resize);
   }, [input]);
 
+  const runGreeting = useCallback(async (config: StudyConfig) => {
+    greetingStartedRef.current = true;
+    setInitError(null);
+    setAiThinking(true);
+    try {
+      const greeting = await getInterviewGreeting(
+        config,
+        viewMode === 'preview',
+        participantSessionHandle,
+        ...(language ? [language] : [])
+      );
+      if (!mountedRef.current) return;
+      addMessage({
+        id: `msg-${Date.now()}`,
+        role: 'ai',
+        content: greeting,
+        timestamp: Date.now()
+      });
+    } catch (error) {
+      console.error('Error initializing interview:', error);
+      if (!mountedRef.current) return;
+      greetingStartedRef.current = false;
+      if (isStudyChanged(error)) setStudyChanged(true);
+      else setInitError(m.greetingFailed);
+    } finally {
+      if (mountedRef.current) setAiThinking(false);
+    }
+  }, [participantSessionHandle, viewMode, addMessage, setAiThinking, language, m.greetingFailed]);
+
   // Initialize with greeting. The started ref must live outside this effect so a
   // re-run (history length, config identity) cannot cancel an in-flight request
   // and leave Thinking stuck.
   useEffect(() => {
-    if (!studyConfig || greetingStartedRef.current || interviewHistory.length > 0) {
-      return;
-    }
-
-    greetingStartedRef.current = true;
-    setInitError(null);
-    setAiThinking(true);
-
-    const initialize = async () => {
-      try {
-        const greeting = await getInterviewGreeting(
-          studyConfig,
-          viewMode === 'preview',
-          participantSessionHandle,
-          ...(language ? [language] : [])
-        );
-        if (!mountedRef.current) return;
-
-        const msg: InterviewMessage = {
-          id: `msg-${Date.now()}`,
-          role: 'ai',
-          content: greeting,
-          timestamp: Date.now()
-        };
-        addMessage(msg);
-      } catch (error) {
-        console.error('Error initializing interview:', error);
-        if (!mountedRef.current) return;
-        greetingStartedRef.current = false;
-        if (isStudyChanged(error)) setStudyChanged(true);
-        else setInitError(m.greetingFailed);
-      } finally {
-        if (mountedRef.current) setAiThinking(false);
-      }
-    };
-
-    void initialize();
-  }, [studyConfig, interviewHistory.length, participantSessionHandle, viewMode, addMessage, setAiThinking, language, m.greetingFailed]);
+    if (!studyConfig || greetingStartedRef.current || interviewHistory.length > 0) return;
+    void runGreeting(studyConfig);
+  }, [studyConfig, interviewHistory.length, runGreeting]);
 
   const handleSend = async (textOverride?: string) => {
     const text = textOverride || input;
@@ -288,35 +282,7 @@ const InterviewChat: React.FC = () => {
 
   const handleRetryGreeting = () => {
     if (!studyConfig || isAiThinking || interviewHistory.length > 0) return;
-    greetingStartedRef.current = false;
-    setInitError(null);
-    greetingStartedRef.current = true;
-    setAiThinking(true);
-    void (async () => {
-      try {
-        const greeting = await getInterviewGreeting(
-          studyConfig,
-          viewMode === 'preview',
-          participantSessionHandle,
-          ...(language ? [language] : [])
-        );
-        if (!mountedRef.current) return;
-        addMessage({
-          id: `msg-${Date.now()}`,
-          role: 'ai',
-          content: greeting,
-          timestamp: Date.now()
-        });
-      } catch (error) {
-        console.error('Error initializing interview:', error);
-        if (!mountedRef.current) return;
-        greetingStartedRef.current = false;
-        if (isStudyChanged(error)) setStudyChanged(true);
-        else setInitError(m.greetingFailed);
-      } finally {
-        if (mountedRef.current) setAiThinking(false);
-      }
-    })();
+    void runGreeting(studyConfig);
   };
 
   const handleFinishEarly = () => {

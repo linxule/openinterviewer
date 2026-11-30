@@ -4,13 +4,12 @@ import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
-import { executionProvenance } from '@/lib/synthesisProvenance';
 import { assertExplorationCorpus, datasetDigest, loadStudyDataset, normalizeDatasetSelection } from '@/lib/exploration/dataset';
 import { resolveExplorationPayload } from '@/lib/exploration/evidence';
 import { explorationPromptBytes } from '@/lib/prompts/exploration';
-import { isDatasetSelection, isExplorationAnswer, isExplorationId, isExplorationQuestion, isProviderExecution } from '@/lib/exploration/validation';
+import { isDatasetSelection, isExplorationAnswer, isExplorationId, isExplorationQuestion } from '@/lib/exploration/validation';
 import { explorationContext, recoverInterruptedAnswer, EXPLORATION_ROUTE } from '@/lib/exploration/server';
-import { EXPLORATION_ATTEMPT_DEADLINE_MS, MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PROMPT_BYTES, type CompleteExplorationInput, type ExplorationAnswer } from '@/lib/exploration/types';
+import { MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PROMPT_BYTES, type CompleteExplorationInput, type ExplorationAnswer } from '@/lib/exploration/types';
 import { noStoreJson } from '@/lib/noStoreJson';
 
 export const dynamic = 'force-dynamic';
@@ -106,9 +105,8 @@ export async function POST(request: Request, params: Params) {
     let completion: CompleteExplorationInput;
     let completed: ExplorationAnswer;
     try {
-      const generated = await provider.exploreStudy(providerInput, { kind: 'exploration', deadlineMs: EXPLORATION_ATTEMPT_DEADLINE_MS });
+      const generated = await provider.exploreStudy(providerInput);
       const execution = generated.execution;
-      if (!isProviderExecution(execution) || !executionProvenance(execution)) throw new ProviderFailure('invalid-response', 'Invalid exploration provenance');
       completion = { studyId: id, answerId: admitted.id, requestFingerprint,
         result: resolveExplorationPayload(generated.value, dataset.interviews), execution, now: Date.now() };
       completed = { ...admitted, updatedAt: completion.now, status: 'complete', result: completion.result, execution };

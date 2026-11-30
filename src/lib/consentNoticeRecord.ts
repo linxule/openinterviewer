@@ -1,6 +1,6 @@
 import type { StoredInterview } from '@/types';
 
-/** What a 5.x consent notice named, from the fields it wrote on the interview; null when none were written. */
+/** What the participant's consent notice named, from the fields the record carries; null when it carries none. */
 export function recordedConsentNotice(
   interview: Pick<StoredInterview, 'providerCommitment' | 'consentTransport' | 'conductedByProvider' | 'conductedByModel'>,
 ): string | null {

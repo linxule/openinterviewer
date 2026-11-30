@@ -9,7 +9,7 @@
 import { NextResponse } from 'next/server';
 import { resolveParticipantOrPreviewContext } from '@/lib/researcherContext';
 import {
-  loadCanonicalStudy,
+  requestStudy,
   PARTICIPANT_INTERVIEW_HELD_COPY,
   participantContextRefusal,
   participantStoreAdmission,
@@ -63,12 +63,7 @@ export async function POST(request: Request) {
         held: PARTICIPANT_INTERVIEW_HELD_COPY,
       });
     }
-    const canonical = await loadCanonicalStudy({
-      store: context.store,
-      tokenStudyId: studyId,
-      legacyBodyStudyId: studyIdParam,
-      isAdmin,
-    });
+    const canonical = await requestStudy(context.store, resolved, studyIdParam);
     if (!canonical.ok) return canonical.response;
     const config = canonical.study.config;
     if (config.voiceInput !== 'installation') {

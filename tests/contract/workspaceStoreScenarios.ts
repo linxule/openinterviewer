@@ -264,6 +264,7 @@ function aggregateFor(
     interviewCount: interviewIds.length,
     aiProvider: 'gemini',
     aiModel: MODEL,
+    requestedAiModel: MODEL,
     commonThemes: [{ theme: 'Routine', frequency: interviewIds.length, quoteRefs: [] }],
     divergentViews: [],
     keyFindings: ['Synthetic finding'],

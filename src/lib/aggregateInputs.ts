@@ -1,12 +1,12 @@
-// Bounded inputs for aggregate synthesis and follow-up generation: the
-// current-revision analyzed interviews of one study, paged from the workspace
-// store and refused, never truncated, past the count or byte ceiling.
+// Bounded inputs for aggregate synthesis: the current-revision analyzed
+// interviews of one study, paged from the workspace store and refused, never
+// truncated, past the count or byte ceiling.
 
 import type { StoredInterview, StoredStudy } from '@/types';
 import type { WorkspaceStorePort } from './storage/types';
 import { serializedBytes } from './byteSize';
 
-/** The most interviews one aggregate or follow-up request may read. */
+/** The most interviews one aggregate request may read. */
 export const MAX_AGGREGATE_INTERVIEWS = 1_000;
 /**
  * Serialized (UTF-8 JSON) interview bytes one aggregate request may assemble
@@ -24,12 +24,16 @@ export const MAX_AGGREGATE_INPUT_BYTES = 16 * 1024 * 1024;
 export const AGGREGATE_INPUT_PAGE_BYTES = 4 * 1024 * 1024;
 const AGGREGATE_INPUT_PAGE_SIZE = 100;
 
-export type EligibleInputsPass = 'done' | 'stopped' | 'too-large' | 'unavailable';
+export type AggregateInputsResult =
+  /** `bytes`: the UTF-8 length of `JSON.stringify(interviews)`, counted while paging. */
+  | { status: 'ok'; interviews: StoredInterview[]; bytes: number }
+  | { status: 'too-large' }
+  | { status: 'input-too-large' }
+  | { status: 'unavailable' };
 
 /**
- * Pages the store's current-revision analyzed interviews for one study
- * (newest first), handing each page's eligible records to `visit`; `visit`
- * returns false to stop early. A record is eligible when it belongs to the
+ * Every eligible aggregate input of one study (newest first) within
+ * MAX_AGGREGATE_INPUT_BYTES. A record is eligible when it belongs to the
  * study, was saved at its current revision and has a synthesis. A study
  * holding more than MAX_AGGREGATE_INTERVIEWS interviews of any revision or
  * analysis state is `too-large`: its stored interview count (the store keeps
@@ -41,12 +45,13 @@ export type EligibleInputsPass = 'done' | 'stopped' | 'too-large' | 'unavailable
  * maintenance transition after the route's readiness check still refuses
  * before the provider is paid.
  */
-async function forEachEligibleAggregateInput(
+export async function loadAggregateInputs(
   store: WorkspaceStorePort,
   study: StoredStudy,
-  visit: (interviews: StoredInterview[]) => boolean,
-): Promise<EligibleInputsPass> {
-  if (study.interviewCount > MAX_AGGREGATE_INTERVIEWS) return 'too-large';
+): Promise<AggregateInputsResult> {
+  if (study.interviewCount > MAX_AGGREGATE_INTERVIEWS) return { status: 'too-large' };
+  const interviews: StoredInterview[] = [];
+  let bytes = 0;
   let cursor: string | null = null;
   let seen = 0;
   // Every non-final page carries at least one row, which bounds the loop.
@@ -58,49 +63,22 @@ async function forEachEligibleAggregateInput(
       pageSize: AGGREGATE_INPUT_PAGE_SIZE,
       maxPageBytes: AGGREGATE_INPUT_PAGE_BYTES,
     });
-    if (page.status !== 'ok' || !Array.isArray(page.interviews)) return 'unavailable';
-    if (page.totalEligible > MAX_AGGREGATE_INTERVIEWS) return 'too-large';
+    if (page.status !== 'ok' || !Array.isArray(page.interviews)) return { status: 'unavailable' };
+    if (page.totalEligible > MAX_AGGREGATE_INTERVIEWS) return { status: 'too-large' };
     seen += page.interviews.length;
-    if (seen > MAX_AGGREGATE_INTERVIEWS) return 'too-large';
-    const eligible = page.interviews.filter(
-      interview => interview.studyId === study.id
-        && interview.studyRevision === study.revision
-        && Boolean(interview.synthesis),
-    );
-    if (!visit(eligible)) return 'stopped';
-    if (page.nextCursor === null) return 'done';
-    if (page.interviews.length === 0 || page.nextCursor === cursor) return 'unavailable';
-    cursor = page.nextCursor;
-  }
-  return 'unavailable';
-}
-
-export type AggregateInputsResult =
-  /** `bytes`: the UTF-8 length of `JSON.stringify(interviews)`, counted while paging. */
-  | { status: 'ok'; interviews: StoredInterview[]; bytes: number }
-  | { status: 'too-large' }
-  | { status: 'input-too-large' }
-  | { status: 'unavailable' };
-
-/** Assembles every eligible aggregate input within MAX_AGGREGATE_INPUT_BYTES. */
-export async function loadAggregateInputs(
-  store: WorkspaceStorePort,
-  study: StoredStudy,
-): Promise<AggregateInputsResult> {
-  const interviews: StoredInterview[] = [];
-  let bytes = 0;
-  const pass = await forEachEligibleAggregateInput(store, study, page => {
-    for (const interview of page) {
+    if (seen > MAX_AGGREGATE_INTERVIEWS) return { status: 'too-large' };
+    for (const interview of page.interviews) {
+      if (interview.studyId !== study.id || interview.studyRevision !== study.revision || !interview.synthesis) continue;
       bytes += serializedBytes(interview);
-      if (bytes > MAX_AGGREGATE_INPUT_BYTES) return false;
+      if (bytes > MAX_AGGREGATE_INPUT_BYTES) return { status: 'input-too-large' };
       interviews.push(interview);
     }
-    return true;
-  });
-  if (pass === 'stopped') return { status: 'input-too-large' };
-  // The array's brackets and separating commas.
-  if (pass === 'done') return { status: 'ok', interviews, bytes: bytes + Math.max(interviews.length - 1, 0) + 2 };
-  return { status: pass };
+    // The array's brackets and separating commas.
+    if (page.nextCursor === null) return { status: 'ok', interviews, bytes: bytes + Math.max(interviews.length - 1, 0) + 2 };
+    if (page.interviews.length === 0 || page.nextCursor === cursor) return { status: 'unavailable' };
+    cursor = page.nextCursor;
+  }
+  return { status: 'unavailable' };
 }
 
 export function aggregateInputTooLargeBody(): Record<string, unknown> {

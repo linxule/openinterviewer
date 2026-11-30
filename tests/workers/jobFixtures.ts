@@ -16,6 +16,7 @@ import {
   ANALYSIS_INPUT_SCHEMA_VERSION,
   type AnalysisMessageV1,
   type FrozenAnalysisInput,
+  type AcceptAnalysisRetryInput,
 } from '../../src/lib/storage/analysisProtocol';
 import { allocateGeneration, armAlarmNoLaterThan, type WorkspaceContext } from '../../cloudflare/workspace/context';
 import { CONSUMER_CONTACT_KEY } from '../../cloudflare/workspace/analysis';
@@ -89,6 +90,29 @@ export function frozenInput(
     requestedModel: config.aiModel as string,
     ...(disclosedTransport ? { disclosedTransport } : {}),
   };
+}
+
+/** A researcher retry of a seeded interview's first analysis. */
+export function retryInput(seeded: SeededInterview, overrides: Partial<AcceptAnalysisRetryInput> = {}): AcceptAnalysisRetryInput {
+  return {
+    studyId: seeded.studyId,
+    interviewId: seeded.interviewId,
+    requestKeyDigest: `digest-${crypto.randomUUID()}`,
+    requestFingerprint: 'fingerprint-v2-expected-0',
+    expectedGeneration: 0,
+    input: frozenInput(seeded.config, 1),
+    now: Date.now(),
+    ...overrides,
+  };
+}
+
+/** The frozen input of the interview's newest job. */
+export async function latestJobInput(interviewId: string): Promise<Record<string, unknown>> {
+  const rows = await sqlRows<{ input_json: string }>(
+    'SELECT input_json FROM analysis_jobs WHERE interview_id = ? ORDER BY generation DESC LIMIT 1',
+    interviewId,
+  );
+  return JSON.parse(rows[0].input_json);
 }
 
 /** The test Worker's gateway settings (cloudflare/test/wrangler.test.jsonc); fake ids and token. */

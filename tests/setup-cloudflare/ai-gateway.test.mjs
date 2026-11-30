@@ -35,6 +35,7 @@ import {
   mutations,
   resumeArgs,
   stdinSecrets,
+  GATEWAY_MISSING,
 } from './helpers.mjs';
 
 const template = readJsonc(path.join(ROOT, 'wrangler.jsonc'));
@@ -66,20 +67,13 @@ async function gatewayInstalled(t) {
   return sandbox;
 }
 
-const editReceipt = (sandbox, edit) => {
-  const file = path.join(sandbox.installDir(), 'receipt.json');
-  const receipt = JSON.parse(readFileSync(file, 'utf8'));
-  writeFileSync(file, `${JSON.stringify(edit(receipt) ?? receipt, null, 2)}\n`);
-};
-
 const DIRECT_VARS = { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' };
 
 /** The Worker and the local config as an installer before 6.0 left them on AI_TRANSPORT direct. */
 function deployedDirect(sandbox) {
-  const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-  const config = readJsonc(file);
+  const config = sandbox.config();
   Object.assign(config.vars, DIRECT_VARS);
-  writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  writeFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), `${JSON.stringify(config, null, 2)}\n`);
   sandbox.update((state) => { Object.assign(state.workers['oi-acme'].vars, DIRECT_VARS); });
 }
 
@@ -91,7 +85,7 @@ function deployedDirect(sandbox) {
  */
 async function directInstalled(t) {
   const sandbox = await gatewayInstalled(t);
-  editReceipt(sandbox, (receipt) => {
+  sandbox.editReceipt((receipt) => {
     delete receipt.aiGateway;
     delete receipt.phases['ai-gateway'];
     receipt.aiTransport = 'direct';
@@ -519,7 +513,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
   test('updating a gateway installation is a no-op for the gateway, also from a receipt that records aiTransport cloudflare-gateway', async (t) => {
     const sandbox = await gatewayInstalled(t);
     // The shape an installer before 6.0 wrote for a gateway installation.
-    editReceipt(sandbox, (receipt) => {
+    sandbox.editReceipt((receipt) => {
       receipt.aiTransport = 'cloudflare-gateway';
       receipt.deployments = receipt.deployments.map((entry) => ({ ...entry, aiTransport: 'cloudflare-gateway' }));
     });
@@ -600,14 +594,14 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     ['records aiTransport direct', directInstalled],
     ['recorded a switch to direct', async (t) => {
       const sandbox = await gatewayInstalled(t);
-      editReceipt(sandbox, (receipt) => { receipt.aiTransport = 'direct'; });
+      sandbox.editReceipt((receipt) => { receipt.aiTransport = 'direct'; });
       deployedDirect(sandbox);
       return sandbox;
     }],
   ]) {
     test(`an installation whose receipt ${label} is refused by update, resume, apply, config and verify, and nothing changes`, async (t) => {
       const sandbox = await prepare(t);
-      const file = path.join(sandbox.installDir(), 'receipt.json');
+      const file = sandbox.receiptPath();
       const receiptText = readFileSync(file, 'utf8');
       const configText = readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8');
       const before = sandbox.state();
@@ -625,7 +619,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
         const run = await sandbox.run(command, args, options);
         runs.push(run);
         assert.equal(run.code, 2, `${command} ${args.join(' ')}\n${run.output}`);
-        assert.match(run.stderr, /does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6\.0 requires one/);
+        assert.match(run.stderr, GATEWAY_MISSING);
         assert.match(run.stderr, /switch it with the 5\.4\.6 installer: npm run setup:cloudflare -- update --install acme --env production --change-ai-transport --ai-transport cloudflare-gateway --secrets-stdin --yes/);
       }
       const after = sandbox.state();
@@ -639,7 +633,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
       const plan = await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--json']);
       assert.equal(plan.code, 0, plan.output);
       const notes = JSON.parse(plan.stdout).notes.join('\n');
-      assert.match(notes, /OpenInterviewer 6\.0 requires one/);
+      assert.match(notes, GATEWAY_MISSING);
       assert.match(notes, /--change-ai-transport --ai-transport cloudflare-gateway/);
       assert.equal(JSON.parse(plan.stdout).resources.at(-1).action, 'not added by this release (see notes)');
       assertNoSecretLeak(sandbox, [...runs, plan]);
@@ -734,7 +728,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
 
   test('a stored aiTransport is projected away on read; direct and a receipt without its gateway record are refused', async (t) => {
     const sandbox = await gatewayInstalled(t);
-    const file = path.join(sandbox.installDir(), 'receipt.json');
+    const file = sandbox.receiptPath();
     const receipt = JSON.parse(readFileSync(file, 'utf8'));
     const load = (stored) => {
       writeFileSync(file, `${JSON.stringify(stored, null, 2)}\n`);
@@ -744,7 +738,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assert.deepEqual(load({ ...receipt, pendingChange: { kind: 'ai-transport', from: 'cloudflare-gateway', to: 'direct', startedAt: receipt.createdAt } }), receipt, 'an unfinished transport change is dropped');
     // A receipt switched to direct kept its ai-gateway phase, but its Worker no longer uses the gateway.
     const switched = { ...receipt, aiTransport: 'direct' };
-    assert.throws(() => load(switched), /OpenInterviewer 6\.0 requires one/);
+    assert.throws(() => load(switched), GATEWAY_MISSING);
     const shown = readReceipt(file, { display: true });
     assert.equal(shown.phases['ai-gateway'], undefined);
     assert.deepEqual(shown.aiGateway, receipt.aiGateway);

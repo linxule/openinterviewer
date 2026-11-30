@@ -20,10 +20,10 @@ import {
   cloudflareEnv,
   cookieJar,
   installInvocation,
-  ORIGIN,
   scriptedWorkspace,
   stubEnv,
   type RpcHandlers,
+  researcherRequest,
 } from '../fixtures/workerRuntime';
 
 vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
@@ -36,7 +36,6 @@ vi.mock('@/lib/providers', async (importOriginal) => ({
 
 import { POST as aggregatePOST } from '@/app/api/synthesis/aggregate/route';
 import { POST as followupPOST } from '@/app/api/studies/[id]/generate-followup/route';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { buildDatasetDescription } from '@/lib/exploration/dataset';
 import type { StoredAggregateSynthesis, StoredInterview, StoredStudy, StudyConfig } from '@/types';
 
@@ -165,23 +164,12 @@ function defaultHandlers(): RpcHandlers {
   };
 }
 
-async function researcherRequest(url: string, body?: unknown): Promise<Request> {
-  const token = await createSessionToken();
-  cookieJar.set(SESSION_COOKIE_NAME, token);
-  return new Request(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: `${SESSION_COOKIE_NAME}=${token}` },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-}
-
 const routes = {
-  aggregate: async () => aggregatePOST(await researcherRequest(`${ORIGIN}/api/synthesis/aggregate`, {
-    studyId: STUDY_ID,
-    selection: { revisions: [HISTORICAL_REVISION] },
+  aggregate: async () => aggregatePOST(await researcherRequest('/api/synthesis/aggregate', {
+    body: { studyId: STUDY_ID, selection: { revisions: [HISTORICAL_REVISION] } },
   })),
   followup: async () => followupPOST(
-    await researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}/generate-followup`),
+    await researcherRequest(`/api/studies/${STUDY_ID}/generate-followup`),
     { params: Promise.resolve({ id: STUDY_ID }) },
   ),
 };

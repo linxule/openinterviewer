@@ -7,7 +7,6 @@ import { ANALYSIS_COLUMNS, type AnalysisRow } from '../../cloudflare/workspace/p
 import {
   QUEUED_SYNTHESIS_DEADLINE_MS,
   ANALYSIS_ATTACH_MARGIN_MS,
-  type AcceptAnalysisRetryInput,
 } from '../../src/lib/storage/analysisProtocol';
 import { workspaceStub } from './helpers';
 import { immutableSourceContentHash } from '../../src/lib/exploration/dataset';
@@ -18,8 +17,10 @@ import {
   fenceOf,
   frozenInput,
   jobRow,
+  latestJobInput,
   PROVIDER_MODELS,
   resetWorkspace,
+  retryInput,
   seedInterview,
   seedJob,
   sqlRows,
@@ -38,27 +39,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function retryInput(seeded: SeededInterview, overrides: Partial<AcceptAnalysisRetryInput> = {}): AcceptAnalysisRetryInput {
-  return {
-    studyId: seeded.studyId,
-    interviewId: seeded.interviewId,
-    requestKeyDigest: `digest-${crypto.randomUUID()}`,
-    requestFingerprint: 'fingerprint-v2-expected-0',
-    expectedGeneration: 0,
-    input: frozenInput(seeded.config, 1),
-    now: Date.now(),
-    ...overrides,
-  };
-}
-
-async function latestJobInput(interviewId: string): Promise<Record<string, unknown>> {
-  const rows = await sqlRows<{ input_json: string }>(
-    'SELECT input_json FROM analysis_jobs WHERE interview_id = ? ORDER BY generation DESC LIMIT 1',
-    interviewId,
-  );
-  return JSON.parse(rows[0].input_json);
-}
-
 describe('a researcher retry after the provider, model or route changed', () => {
   it('analyses a fixed-commitment interview conducted on model A after the study moved to model B', async () => {
     const seeded = await seedInterview({ provider: 'openai', record: {
@@ -71,12 +51,6 @@ describe('a researcher retry after the provider, model or route changed', () => 
     expect(await workspaceStub().acceptAnalysisRetry(retryInput(seeded, { input: frozenInput(moved, 2) })))
       .toMatchObject({ status: 'accepted', body: { generation: 1 } });
     expect(await latestJobInput(seeded.interviewId)).toMatchObject({ requestedProvider: 'claude', requestedModel: PROVIDER_MODELS.claude.requested });
-  });
-
-  it('freezes no route for an interview whose 5.x consent named the gateway', async () => {
-    const seeded = await seedInterview({ provider: 'claude', disclosedTransport: 'cloudflare-gateway' });
-    expect(await workspaceStub().acceptAnalysisRetry(retryInput(seeded))).toMatchObject({ status: 'accepted' });
-    expect(await latestJobInput(seeded.interviewId)).not.toHaveProperty('disclosedTransport');
   });
 
   it('analyses an interview whose collection snapshot carries a retired field, leaving the snapshot and its content hash as stored', async () => {
@@ -153,11 +127,6 @@ const gatewayProvenance = (provider: 'claude' | 'openai') => ({
 });
 
 describe('attachment of a result produced through the gateway', () => {
-  it('attaches it to a generation of an interview whose consent named no route', async () => {
-    const job = await seedJob({ provider: 'claude' });
-    expect(await finishComplete(job, gatewayProvenance('claude'))).toEqual({ status: 'written', replayed: false });
-    expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete' });
-  });
 
   it('refuses a non-literal aiTransport', async () => {
     const job = await seedJob({ provider: 'claude' });
@@ -178,8 +147,6 @@ describe('attachment of a result produced through the gateway', () => {
 describe('rows written before the gateway transport', () => {
   it('rows without the transport members still read in this build', async () => {
     const job = await seedJob({ provider: 'openai' });
-    const input = await latestJobInput(job.interviewId);
-    expect(input).not.toHaveProperty('disclosedTransport');
     await finishComplete(job, {
       aiProvider: 'openai',
       aiModel: PROVIDER_MODELS.openai.served,

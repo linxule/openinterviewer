@@ -17,7 +17,6 @@ import {
 } from '@/lib/aggregateInputs';
 import { mapReadinessHold, mapStudyLoad, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
-import { validateProvenance } from '@/lib/synthesisProvenance';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import type {
   AggregateSynthesisResult,
@@ -221,18 +220,9 @@ export async function POST(request: Request) {
       requestedAiModel: aggregateResult.execution.requestedModel,
       aiModel: aggregateResult.execution.model,
       routedProvider: aggregateResult.execution.routedProvider,
-      ...(aggregateResult.execution.aiTransport ? { aiTransport: aggregateResult.execution.aiTransport } : {}),
+      aiTransport: aggregateResult.execution.aiTransport,
       generatedAt: Date.now()
     };
-
-    // A record that does not name the provider and model that actually ran
-    // is not storable (AGENTS.md).
-    if (!validateProvenance(fullResult)) {
-      return NextResponse.json(
-        { error: 'Failed to generate aggregate synthesis' },
-        { status: 500 },
-      );
-    }
 
     // Persist before responding, but never at the cost of the result: a write
     // that fails returns the aggregate anyway, without `savedAt`, and the

@@ -151,7 +151,7 @@ describe('durable exploration request boundary', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     const body = await response.json();
     expect(events).toEqual(['reserve', 'researcher-budget', 'provider', 'complete']);
-    expect(exploreStudy).toHaveBeenCalledWith({ question, studyConfig: study.config, interviews }, { kind: 'exploration', deadlineMs: 120_000 });
+    expect(exploreStudy).toHaveBeenCalledWith({ question, studyConfig: study.config, interviews });
     expect(body.answer).toMatchObject({ status: 'complete', execution, scope: { selectedCount: 1, pendingAnalysisCount: 1,
       sources: [{ interviewId: interviews[0].id, studyRevision: 1 }] }, result: { findings: [{ supporting: [{ interviewId: interviews[0].id, turnIndex: 2, quote: 'Speed helped me.' }] }] } });
     const reloaded = await getAnswer(new Request('http://localhost'), { params: Promise.resolve({ id: studyId, answerId: body.answer.id }) });
@@ -366,6 +366,21 @@ describe('save-only recovery and deletion fencing', () => {
     expect(exploreStudy).toHaveBeenCalledTimes(1);
   });
 
+  it('signs in before reading the body, and the save is its only store call', async () => {
+    complete.mockResolvedValueOnce({ status: 'unavailable' });
+    const first = await (await ask()).json();
+    readiness.mockClear(); getStudy.mockClear(); complete.mockClear();
+    authorized.mockResolvedValueOnce({ authorized: false, context: null, error: 'Unauthorized' });
+    expect((await save(first.answer.id, { not: 'an answer' })).status).toBe(401);
+    complete.mockResolvedValueOnce({ status: 'held' });
+    const held = await save(first.answer.id, first.answer);
+    expect(held.status).toBe(503);
+    expect(await held.json()).toEqual({ error: 'Saving this result could not be confirmed. No provider request was made.', retryable: true });
+    expect((await save(first.answer.id, first.answer)).status).toBe(200);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(readiness).not.toHaveBeenCalled(); expect(getStudy).not.toHaveBeenCalled();
+  });
+
   it('cannot attach a late result into a deleted study', async () => {
     exploreStudy.mockImplementationOnce(async () => { deleted = true; answers.clear(); keys.clear(); return { value: result, execution }; });
     const first = await (await ask()).json();
@@ -373,6 +388,7 @@ describe('save-only recovery and deletion fencing', () => {
     expect(answers.size).toBe(0);
     const response = await save(first.answer.id, first.answer);
     expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'Study not found' });
     expect(answers.size).toBe(0); expect(exploreStudy).toHaveBeenCalledTimes(1);
   });
 

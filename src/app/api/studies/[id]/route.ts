@@ -22,7 +22,7 @@ import {
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
-import { declaresMoreThan, jsonObjectFrom, readBoundedBytes } from '@/lib/requestBody';
+import { BODY_TOO_LARGE_ERROR, declaresMoreThan, jsonObjectFrom, readBoundedBytes } from '@/lib/requestBody';
 
 const ROUTE = '/api/studies/[id]';
 
@@ -101,7 +101,7 @@ export async function PUT(
 
     const { id } = await params;
     if (declaresMoreThan(request, STUDY_MUTATION_MAX_BYTES)) {
-      return NextResponse.json({ error: 'Request body is too large' }, { status: 413 });
+      return NextResponse.json({ error: BODY_TOO_LARGE_ERROR }, { status: 413 });
     }
 
     const gated = await getRequestContext();
@@ -120,38 +120,22 @@ export async function PUT(
     const context = gated.context;
     const store = context.store;
 
+    // Pausing or resuming links is independent of editable study content and
+    // stays available after the first interview. Without a revision to
+    // compare, the write is the first store call and reports a hold and a
+    // missing study itself.
+    if (isLinkOnlyUpdate && expectedRevision === undefined) return linkToggle(store, id, linksEnabled);
+
     const unready = await storeNotWritable(store);
     if (unready) return unready;
 
-    const loaded = await store.getStudy(id);
-    if (loaded.status === 'unavailable') {
-      // An unreadable study answers 500 here, like any other update failure.
-      return updateFailure(request, new Error('Study storage is temporarily unavailable'));
-    }
-    if (loaded.status !== 'found') {
-      return NextResponse.json(
-        { error: 'Study not found' },
-        { status: 404 }
-      );
-    }
+    const loaded = mapStudyLoad(await store.getStudy(id));
+    if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status });
     const study = loaded.study;
     if (expectedRevision !== undefined && expectedRevision !== study.revision) {
       return NextResponse.json({ error: 'The study changed since you loaded it. Reload and review the current settings before saving.' }, { status: 409 });
     }
-
-    // Revocation/restoration is deliberately independent from editable study
-    // content and remains available after the first interview.
-    if (isLinkOnlyUpdate) {
-      const update = await store.setStudyLinksEnabled({ studyId: id, enabled: linksEnabled, now: Date.now() });
-      if (update.status === 'not-found') {
-        return NextResponse.json({ error: 'Study not found' }, { status: 404 });
-      }
-      if (update.status === 'held') return heldResponse(update.reason);
-      if (update.status !== 'updated') {
-        return NextResponse.json({ error: 'Failed to update participant links' }, { status: 503 });
-      }
-      return NextResponse.json({ study: update.study, message: 'Participant link status updated' });
-    }
+    if (isLinkOnlyUpdate) return linkToggle(store, id, linksEnabled);
 
     if (!config) {
       return NextResponse.json(
@@ -231,6 +215,18 @@ async function storeNotWritable(store: WorkspaceStorePort) {
     );
   }
   return mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
+}
+
+async function linkToggle(store: WorkspaceStorePort, studyId: string, enabled: boolean) {
+  const update = await store.setStudyLinksEnabled({ studyId, enabled, now: Date.now() });
+  if (update.status === 'not-found') {
+    return NextResponse.json({ error: 'Study not found' }, { status: 404 });
+  }
+  if (update.status === 'held') return heldResponse(update.reason);
+  if (update.status !== 'updated') {
+    return NextResponse.json({ error: 'Failed to update participant links' }, { status: 503 });
+  }
+  return NextResponse.json({ study: update.study, message: 'Participant link status updated' });
 }
 
 // DELETE /api/studies/[id] - Delete study

@@ -10,6 +10,7 @@ import type * as Rpc from './rpcTypes';
 import { bumpMutationSeq, gate, type WorkspaceContext } from './context';
 import { CorruptRecordError, projectInterview, type AnalysisRow } from './projection';
 import { isDatasetManifest } from '../../src/lib/exploration/validation';
+import { validateProvenance } from '../../src/lib/synthesisProvenance';
 import {
   INTERVIEW_ID,
   isPlainObject,
@@ -312,8 +313,9 @@ export async function saveAggregate(ws: WorkspaceContext, input: Rpc.SaveAggrega
     if (!isSafeTime(input.now)) return 'unavailable';
     const serialized = JSON.stringify(aggregate);
     if (utf8Bytes(serialized) > MAX_STORED_AGGREGATE_BYTES) return 'too-large';
-    // Never store a value the reader would discard as absent.
-    if (!decodeAggregate(serialized, aggregate.studyId)) return 'unavailable';
+    // Never store a value the reader would discard as absent, or one that does
+    // not name the provider and model that actually ran (AGENTS.md).
+    if (!decodeAggregate(serialized, aggregate.studyId) || !validateProvenance(aggregate)) return 'unavailable';
     const studyId = aggregate.studyId;
     return ws.storage.transactionSync((): Port.SaveAggregateOutcome => {
       if (!gate(ws, 'researcher-mutation').ok) return 'held';
@@ -341,9 +343,9 @@ export async function saveAggregate(ws: WorkspaceContext, input: Rpc.SaveAggrega
   }
 }
 
-// ---------- Aggregate/follow-up inputs (keyset pages) ----------
+// ---------- Aggregate inputs (keyset pages) ----------
 
-// Eligibility matches the aggregate and follow-up routes: the record's own
+// Eligibility matches the aggregate route: the record's own
 // studyRevision equals the study's current revision and a synthesis exists.
 // Legacy records without an analysis row carry their synthesis in the record.
 const ELIGIBLE = `i.study_id = ?

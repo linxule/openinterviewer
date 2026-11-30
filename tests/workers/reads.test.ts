@@ -373,6 +373,10 @@ describe('aggregate persistence', () => {
     const study = await createStudy();
     expect(await workspaceStub().saveAggregate({ aggregate: aggregate(study.id, { interviewIds: [], interviewCount: 0 }), now: T0 }))
       .toBe('unavailable');
+    // Provenance that does not name the requested and served model is never stored.
+    expect(await workspaceStub().saveAggregate({ aggregate: aggregate(study.id, { requestedAiModel: '' }), now: T0 }))
+      .toBe('unavailable');
+    expect(await workspaceStub().getAggregate({ studyId: study.id })).toEqual({ status: 'not-found' });
     await sql(
       `INSERT INTO aggregates (study_id, aggregate_json, saved_at) VALUES (?, ?, ?)`,
       study.id,

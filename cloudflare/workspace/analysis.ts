@@ -11,6 +11,7 @@ import type * as Protocol from '../../src/lib/storage/analysisProtocol';
 import {
   ANALYSIS_CLAIM_LEASE_MS,
   ANALYSIS_INPUT_SCHEMA_VERSION,
+  buildFrozenInput,
   ANALYSIS_MAX_PRESTART_AGE_MS,
   ANALYSIS_POLL_AFTER_MS,
   ANALYSIS_RETRY_RECEIPT_TTL_MS,
@@ -21,6 +22,7 @@ import type { WorkspaceHoldReason } from '../../src/lib/storage/types';
 import { isProviderType } from '../../src/lib/providers/synthesisModel';
 import { validateSynthesisResult } from '../../src/lib/providerValidation';
 import { validateProvenance } from '../../src/lib/synthesisProvenance';
+import { validBoundedText } from '../../src/lib/providerRegistry';
 import { serializedBytes } from '../../src/lib/byteSize';
 import { logJobEvent, type JobOperation } from '../analysis/telemetry';
 import type * as Rpc from './rpcTypes';
@@ -162,13 +164,7 @@ export function parseFrozenInput(inputJson: string): Protocol.FrozenAnalysisInpu
     throw new CorruptRecordError('analysis');
   }
   if (!isFrozenInput(parsed)) throw new CorruptRecordError('analysis');
-  return {
-    inputSchemaVersion: parsed.inputSchemaVersion,
-    studyConfig: parsed.studyConfig,
-    studyRevision: parsed.studyRevision,
-    requestedProvider: parsed.requestedProvider,
-    requestedModel: parsed.requestedModel,
-  };
+  return buildFrozenInput(parsed);
 }
 
 function isFrozenInput(value: unknown): value is Protocol.FrozenAnalysisInput {
@@ -180,9 +176,7 @@ function isFrozenInput(value: unknown): value is Protocol.FrozenAnalysisInput {
     && Number.isSafeInteger(input.studyRevision)
     && input.studyRevision >= 1
     && isProviderType(input.requestedProvider)
-    && typeof input.requestedModel === 'string'
-    && input.requestedModel.trim().length > 0
-    && input.requestedModel.length <= 200
+    && validBoundedText(input.requestedModel)
     && !!config
     && typeof config === 'object'
     && !Array.isArray(config)
@@ -485,13 +479,7 @@ export async function acceptAnalysisRetry(
       if (input.expectedGeneration !== currentGeneration) return { status: 'state-changed' };
       // Acceptance-time configuration must be the study's current revision.
       if (study.revision !== input.input.studyRevision) return { status: 'state-changed' };
-      const frozen: Protocol.FrozenAnalysisInput = {
-        inputSchemaVersion: input.input.inputSchemaVersion,
-        studyConfig: interviewAnalysisConfig(state.record, study.config),
-        studyRevision: input.input.studyRevision,
-        requestedProvider: input.input.requestedProvider,
-        requestedModel: input.input.requestedModel,
-      };
+      const frozen = buildFrozenInput({ ...input.input, studyConfig: interviewAnalysisConfig(state.record, study.config) });
       const generation = currentGeneration + 1;
       if (!Number.isSafeInteger(generation)) return { status: 'unavailable' };
       // only a newly allocated generation pays; every branch above
@@ -822,16 +810,7 @@ function prepareComplete(
   } catch {
     return { valid: false, failureKind: 'invalid-output' };
   }
-  const provided = outcome.provenance;
-  const provenance = provided
-    ? validateProvenance({
-        aiProvider: provided.aiProvider,
-        aiModel: provided.aiModel,
-        requestedAiModel: provided.requestedAiModel,
-        routedProvider: provided.routedProvider,
-        aiTransport: provided.aiTransport,
-      })
-    : null;
+  const provenance = outcome.provenance ? validateProvenance(outcome.provenance) : null;
   if (!provenance) {
     return { valid: false, failureKind: 'invalid-output' };
   }

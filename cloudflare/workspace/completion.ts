@@ -6,7 +6,7 @@
 // delete is refused rather than confirmed.
 
 import type * as Port from '../../src/lib/storage/types';
-import { ANALYSIS_INPUT_SCHEMA_VERSION, type FrozenAnalysisInput } from '../../src/lib/storage/analysisProtocol';
+import { ANALYSIS_INPUT_SCHEMA_VERSION, buildFrozenInput, type FrozenAnalysisInput } from '../../src/lib/storage/analysisProtocol';
 import type { StoredInterview } from '../../src/types';
 import type * as Rpc from './rpcTypes';
 import {
@@ -37,12 +37,12 @@ import {
   STUDY_ID,
 } from './studies';
 import { utf8Bytes } from '../../src/lib/byteSize';
+import { isProviderType } from '../../src/lib/providers/synthesisModel';
+import { validBoundedText } from '../../src/lib/providerRegistry';
 
 const MAX_PERSIST_RATE_PLAN = 4;
 const RATE_PLAN_KEY = /^interview-rate:[a-f0-9]{64}:\d{1,16}$/;
 const JOB_ID = /^[a-f0-9-]{36}$/;
-const PROVIDERS = new Set(['gemini', 'claude', 'openai', 'openrouter']);
-const MAX_MODEL_LENGTH = 200;
 const MAX_WINDOW_SECONDS = 31 * 24 * 60 * 60;
 /** Budget members outlive their fixed window by one minute. */
 const MEMBER_GRACE_SECONDS = 60;
@@ -83,11 +83,8 @@ function isValidFrozen(frozen: unknown, studyId: string, revision: number): froz
     && isPlainObject(frozen.studyConfig)
     && frozen.studyConfig.id === studyId
     && frozen.studyRevision === revision
-    && typeof frozen.requestedProvider === 'string'
-    && PROVIDERS.has(frozen.requestedProvider)
-    && typeof frozen.requestedModel === 'string'
-    && frozen.requestedModel.length > 0
-    && frozen.requestedModel.length <= MAX_MODEL_LENGTH;
+    && isProviderType(frozen.requestedProvider)
+    && validBoundedText(frozen.requestedModel);
 }
 
 /** Input validation and every await (digests) happen before the transaction. */
@@ -304,15 +301,7 @@ function decide(ws: WorkspaceContext, prepared: Prepared): Decision {
       .one().n;
     if (count >= row.maximum) return refuse({ status: 'rate-limited' });
   }
-  return {
-    frozen: {
-      inputSchemaVersion: ANALYSIS_INPUT_SCHEMA_VERSION,
-      studyConfig: study.config,
-      studyRevision: study.revision,
-      requestedProvider: requested.requestedProvider,
-      requestedModel: requested.requestedModel,
-    },
-  };
+  return { frozen: buildFrozenInput({ ...requested, studyConfig: study.config, studyRevision: study.revision }) };
 }
 
 /** All writes of a new completion; returns the initial job's due time. */

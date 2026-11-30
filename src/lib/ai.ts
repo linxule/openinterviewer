@@ -25,23 +25,6 @@ export {
   formatProfileFields
 } from './prompts';
 
-/**
- * How one provider call may execute. `default` keeps every existing path
- * (participant greeting/interview, synchronous Node analysis, aggregate,
- * follow-up) exactly as before, including each SDK's own retries.
- * `queued-synthesis` is the durable Cloudflare analysis policy: one
- * outbound HTTP request with SDK retries disabled per call, no fallback or
- * repair request, and an explicit deadline no longer than the synthesis
- * deadline. `exploration` applies the same single-attempt boundary to study
- * questions; an adapter may not repair or retry an invalid generated answer.
- */
-export type ProviderExecutionPolicy =
-  | { kind: 'default' }
-  | { kind: 'queued-synthesis'; deadlineMs: number }
-  | { kind: 'exploration'; deadlineMs: number };
-
-export const DEFAULT_EXECUTION_POLICY: ProviderExecutionPolicy = { kind: 'default' };
-
 // Provider interface for interview AI
 export interface AIProvider {
   generateInterviewResponse(
@@ -59,7 +42,8 @@ export interface AIProvider {
     studyConfig: StudyConfig,
     behaviorData: BehaviorData,
     participantProfile: ParticipantProfile | null,
-    policy?: ProviderExecutionPolicy
+    /** Capped at the synthesis deadline; one attempt, as every provider call. */
+    deadlineMs?: number
   ): Promise<ProviderResult<SynthesisResult>>;
 
   synthesizeAggregate(
@@ -70,7 +54,8 @@ export interface AIProvider {
 
   exploreStudy(
     input: ExplorationProviderInput,
-    policy?: ProviderExecutionPolicy
+    /** Capped at the exploration attempt deadline. */
+    deadlineMs?: number
   ): Promise<ProviderResult<ExplorationProviderPayload>>;
 
   generateFollowupStudy(
@@ -87,8 +72,8 @@ export interface ProviderExecution {
   requestedModel: string;
   model: string;
   routedProvider?: string;
-  /** Set only when the request went through the Cloudflare AI Gateway. */
-  aiTransport?: 'cloudflare-gateway';
+  /** Every request goes through the installation's Cloudflare AI Gateway. */
+  aiTransport: 'cloudflare-gateway';
 }
 
 export interface ProviderResult<T> {

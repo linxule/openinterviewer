@@ -4,8 +4,6 @@ import {
   AIProvider,
   buildInterviewSystemPrompt,
   cleanJSON,
-  DEFAULT_EXECUTION_POLICY,
-  type ProviderExecutionPolicy,
   type ProviderResult,
 } from '../ai';
 import { gatewayFetch, type ProviderEndpoint } from './endpoint';
@@ -52,18 +50,17 @@ import {
 import {
   buildFollowupPrompt,
   execution,
-  explorationPolicy,
+  cappedDeadlineMs,
+  GREETING_MAX_OUTPUT_TOKENS,
   formatInterviewHistory,
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
   SYNTHESIS_DEADLINE_MS,
-  ANALYSIS_EFFORT,
-  conversationEffort,
-  type ReasoningEffort,
-  synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
+import { ANALYSIS_EFFORT, conversationEffort, GREETING_EFFORT, type ReasoningEffort } from './effort';
+import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
 import { resolveSynthesisModel } from './synthesisModel';
 
 export class OpenAIProvider implements AIProvider {
@@ -99,7 +96,6 @@ export class OpenAIProvider implements AIProvider {
     maxOutputTokens: number;
     deadlineMs: number;
     operation: string;
-    policy?: ProviderExecutionPolicy;
   }) {
     try {
       return await withProviderDeadline(options.deadlineMs, (signal) =>
@@ -165,8 +161,8 @@ export class OpenAIProvider implements AIProvider {
     const response = await this.createResponse({
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
-      maxOutputTokens: 1500,
-      effort: 'low',
+      maxOutputTokens: GREETING_MAX_OUTPUT_TOKENS,
+      effort: GREETING_EFFORT,
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',
     });
@@ -181,7 +177,7 @@ export class OpenAIProvider implements AIProvider {
     studyConfig: StudyConfig,
     behaviorData: BehaviorData,
     participantProfile: ParticipantProfile | null,
-    policy: ProviderExecutionPolicy = DEFAULT_EXECUTION_POLICY,
+    deadlineMs?: number,
   ): Promise<ProviderResult<SynthesisResult>> {
     const requestedModel = resolveSynthesisModel(studyConfig);
     const response = await this.createResponse({
@@ -191,9 +187,8 @@ export class OpenAIProvider implements AIProvider {
       schemaName: 'interview_synthesis',
       effort: ANALYSIS_EFFORT,
       maxOutputTokens: 8192,
-      deadlineMs: synthesisDeadlineMs(policy),
+      deadlineMs: cappedDeadlineMs(deadlineMs, SYNTHESIS_DEADLINE_MS),
       operation: 'synthesis',
-      policy,
     });
     const value = this.parseStructured(response.output_text, 'synthesis', validateSynthesisResult);
     return providerResult(value, execution('openai', requestedModel, response.model));
@@ -225,9 +220,8 @@ export class OpenAIProvider implements AIProvider {
 
   async exploreStudy(
     input: ExplorationProviderInput,
-    policy?: ProviderExecutionPolicy,
+    deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>> {
-    const attemptPolicy = explorationPolicy(policy);
     const requestedModel = resolveSynthesisModel(input.studyConfig);
     const response = await this.createResponse({
       model: requestedModel,
@@ -237,9 +231,8 @@ export class OpenAIProvider implements AIProvider {
       schemaName: 'study_exploration',
       effort: ANALYSIS_EFFORT,
       maxOutputTokens: 12_000,
-      deadlineMs: attemptPolicy.deadlineMs,
+      deadlineMs: cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS),
       operation: 'exploration',
-      policy: attemptPolicy,
     });
     const value = this.parseStructured(response.output_text, 'exploration', validateExplorationPayload);
     return providerResult(value, execution('openai', requestedModel, response.model));

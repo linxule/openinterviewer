@@ -96,14 +96,14 @@ export async function POST() {
     }
     const store = context.store;
 
-    // Storage is reported before provider configuration.
-    const readiness = await store.readiness();
-    if (readiness.status === 'unavailable') return seedStorageUnavailable();
-    const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
-    if (held) return held;
-
     const aiProvider = sampleProvider(context);
     if (!aiProvider) {
+      // Storage is reported before provider configuration. With a provider,
+      // the seed write reports a hold itself.
+      const readiness = await store.readiness();
+      if (readiness.status === 'unavailable') return seedStorageUnavailable();
+      const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
+      if (held) return held;
       if (await sampleStudyPresent(store)) return sampleAlreadyLoadedResponse();
       return NextResponse.json(
         { error: 'AI provider not configured. Bind the default provider\'s key before loading sample workspace data.' },

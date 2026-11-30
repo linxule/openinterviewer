@@ -25,6 +25,7 @@ import {
   SESSION_COOKIE_NAME
 } from '@/lib/auth';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
+import { BODY_TOO_LARGE_ERROR } from '@/lib/requestBody';
 import { currentWorkerInvocation, type AdmissionIdentity } from '@/lib/runtime/workerInvocation';
 import { createDurableLoginBudget } from '@/lib/storage/durableObject';
 import { durableWorkspaceSettings } from '@/lib/storage/resolve';
@@ -98,7 +99,7 @@ async function readPassword(request: Request): Promise<{ ok: true; password: str
     return {
       ok: false,
       response: parsed.status === 413
-        ? noStoreJson({ error: 'Request body is too large' }, 413)
+        ? noStoreJson({ error: BODY_TOO_LARGE_ERROR }, 413)
         : noStoreJson({ error: 'Password is required' }, 400),
     };
   }

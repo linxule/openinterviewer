@@ -12,8 +12,9 @@ import type { StoredStudy } from '@/types';
 import { logRequestEvent, type RequestLogReason } from './requestLog';
 import { participantStoreAdmissionResponse } from './rateLimit';
 import { isProviderType, resolveSynthesisModel } from './providers/synthesisModel';
-import { ANALYSIS_INPUT_SCHEMA_VERSION, type FrozenAnalysisInput } from './storage/analysisProtocol';
+import { buildFrozenInput, type FrozenAnalysisInput } from './storage/analysisProtocol';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from './storage/types';
+import type { ParticipantContextResult } from './researcherContext';
 
 const STUDY_ID_PATTERN = /^[a-zA-Z0-9-]+$/;
 
@@ -70,6 +71,26 @@ export async function loadCanonicalStudy(opts: {
 }
 
 /**
+ * The study a participant or preview request runs under. A participant's is
+ * the study its session was checked against, read once: a second read could
+ * return a revision newer than the one the session is pinned to. A preview
+ * loads the saved study by id.
+ */
+export async function requestStudy(
+  store: Pick<WorkspaceStorePort, 'getStudy'>,
+  resolved: Pick<ParticipantContextResult, 'isAdmin' | 'studyId' | 'study'>,
+  previewStudyId: string | undefined,
+): Promise<CanonicalStudyResult> {
+  if (resolved.isAdmin) {
+    return loadCanonicalStudy({ store, tokenStudyId: resolved.studyId, legacyBodyStudyId: previewStudyId, isAdmin: true });
+  }
+  if (!resolved.study) {
+    return { ok: false, response: NextResponse.json({ error: 'Participant session authority is incomplete.' }, { status: 401 }) };
+  }
+  return { ok: true, study: resolved.study };
+}
+
+/**
  * Initial-generation analysis inputs frozen at save time. The model
  * is resolved here, before persistence, and is always the study's explicit
  * choice: an implicit environment or provider default is never persisted.
@@ -84,19 +105,13 @@ export function frozenAnalysisInput(
   } catch {
     model = '';
   }
-  if (!isProviderType(provider) || !model || !Number.isSafeInteger(study.revision) || study.revision < 1) {
+  if (!isProviderType(provider) || !model) {
     logRequestEvent({ event: 'route.failure', route: 'canonical-study', errorType: 'MalformedStudy' });
     return { ok: false, response: malformedStudyResponse() };
   }
   return {
     ok: true,
-    input: {
-      inputSchemaVersion: ANALYSIS_INPUT_SCHEMA_VERSION,
-      studyConfig: study.config,
-      studyRevision: study.revision,
-      requestedProvider: provider,
-      requestedModel: model,
-    },
+    input: buildFrozenInput({ studyConfig: study.config, studyRevision: study.revision, requestedProvider: provider, requestedModel: model }),
   };
 }
 
