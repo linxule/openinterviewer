@@ -2,6 +2,16 @@
 
 This is the canonical repository guide for coding agents and contributors. `README.md` and the guides it links in `docs/` own product, setup, environment, and operator guidance. Keep this file focused on code navigation, trust boundaries, and verification; do not copy volatile deployment IDs, model availability claims, or test counts into it.
 
+## Purpose
+
+OpenInterviewer is a vessel for a researcher's vision: it helps them run the best AI-assisted interviews and analysis they can, with participants who are kind enough to take part. Put these tests to every feature, refusal, stored record and sentence on a screen:
+
+- **The researcher's study, not ours.** They answer to their ethics board and their institution. The app does not audit them, ask them to confirm or justify, lecture them, or put its own words in front of their participants. It stores plainly what happened, so their methods section can say it, and gets out of the way.
+- **A study is made of blocks the researcher composes**: consent clauses, the guide, the interviewer's instructions, the models, the codebook. The app ships defaults they can see, change or remove, never walls or one-off switches. Stored words are theirs; nothing rewords them.
+- **The participant gave their time freely.** Nothing wastes or loses it, they are told things in plain words, and a fault on our side or the researcher's is not theirs to recover from.
+- **The researcher owns the files.** Everything they collected and made leaves the installation in formats that need no platform to read.
+- **Effort goes to the interview and the analysis**, not to ceremony around them. Prefer the design that removes the need for a check over a better-worded check, and when a safeguard is removed, do not put a smaller one in its place.
+
 ## Start here
 
 1. Run `git status --short --branch` and preserve unrelated work. The local `.claude/` directory is user-owned unless the user explicitly puts it in scope.
