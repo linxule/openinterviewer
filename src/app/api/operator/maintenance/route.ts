@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       case 'in-flight':
         if (!isSafeCount(reply.claimed) || !isSafeCount(reply.started)) break;
         return conflict(LABEL, {
-          error: 'Analysis attempts are in flight. Wait for them to settle, or classify them explicitly.',
+          error: 'Analysis attempts or interviewer calls are in flight. Wait for them to settle, or classify them explicitly.',
           code: 'ANALYSIS_IN_FLIGHT',
           claimed: reply.claimed,
           started: reply.started,

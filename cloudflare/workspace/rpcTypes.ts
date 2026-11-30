@@ -159,7 +159,7 @@ export type MaintenanceTransitionOutcome =
   | { status: 'transitioned'; state: MaintenanceState; version: number }
   | { status: 'already'; state: MaintenanceState; version: number }
   | { status: 'conflict'; state: MaintenanceState; version: number }
-  | { status: 'in-flight'; claimed: number; started: number; explorations?: number }
+  | { status: 'in-flight'; claimed: number; started: number; explorations?: number; interviews?: number }
   | { status: 'invalid-transition' }
   /** A converted workspace opens only once someone is an installation owner. */
   | { status: 'no-installation-owner' }
