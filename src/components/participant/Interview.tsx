@@ -1,0 +1,270 @@
+'use client';
+
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Button, ConfirmInPlace, Field, Label, Notice, Turn, Verbatim } from '@/components/ui';
+import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
+import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
+import { messagesFor, type Messages } from '@/lib/i18n/messages';
+import { speechJoiner, useVoiceInput } from '@/lib/voice/useVoiceInput';
+import type { ParticipantApi } from '@/services/participantApi';
+import { Ending } from './Ending';
+import { browserLanguage, moment, Sheet } from './Sheet';
+import { useConversation, type Conversation } from './useConversation';
+
+/** The answer box shows its count from here on. */
+const COUNT_FROM = MAX_ANSWER_CHARS * 0.8;
+
+type Open = Extract<Conversation, { phase: 'open' }>;
+
+/** What is true of an answer, under it: the participant's own words stay as they wrote them. */
+function Answer({ text, label, children }: { text: string; label: string; children?: ReactNode }) {
+  return (
+    <div>
+      <Turn speaker="participant">
+        <span className="sr-only">{label} </span>
+        <span className="whitespace-pre-wrap">{text}</span>
+      </Turn>
+      {children ? <div className="mt-2 font-sans text-meta text-ink-500 md:pl-8">{children}</div> : null}
+    </div>
+  );
+}
+
+/** One notice at most: what stopped the interview, and the one thing to do about it. */
+function Stopped({ open, m, tryAgain, askAgain, finish }: {
+  open: Open;
+  m: Messages['conversation'];
+  /** The words for asking for the opening once more: nothing has been asked yet. */
+  tryAgain: string;
+  askAgain: () => void;
+  finish: () => Promise<void>;
+}) {
+  const { interviewer, notice, turns } = open;
+  if (interviewer === 'full') {
+    return (
+      <Notice role="status" actions={<Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
+        {notice === 'finish-failed' ? m.finishFailed : m.full}
+      </Notice>
+    );
+  }
+  const failed = notice === 'finish-failed' ? m.finishFailed : notice === 'leave-failed' ? m.leaveFailed : null;
+  const wait = notice === 'limited' ? m.limited : notice === 'too-long' ? m.tooLong : null;
+  if (interviewer === 'no-reply') {
+    return (
+      <Notice tone="error" role="alert" actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
+        {failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}
+      </Notice>
+    );
+  }
+  if (failed) return <Notice tone="error" role="alert">{failed}</Notice>;
+  return wait ? <Notice role="status">{wait}</Notice> : null;
+}
+
+function OpenInterview({ handle, open, conversation }: {
+  handle: string;
+  open: Open;
+  conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
+}) {
+  const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
+  const { page, turns, outgoing, interviewer } = open;
+  const { language } = page;
+  const messages = messagesFor(language);
+  const m = messages.conversation;
+  const voiceWords = messages.interview.voice;
+
+  const voice = useVoiceInput({
+    mode: page.voice,
+    language,
+    studyId: undefined,
+    researcherPreview: false,
+    participantSessionHandle: handle,
+    // The words land in the answer box for the participant to check; nothing is sent for them.
+    onText: (text) => setDraft(draft.trimEnd() ? `${draft.trimEnd()}${speechJoiner(language)}${text}` : text),
+  });
+  const speaking = voice.state.kind === 'starting' || voice.state.kind === 'listening' || voice.state.kind === 'stopping';
+  const recording = voice.state.kind === 'recording' || speaking;
+  const voiceBusy = recording || voice.state.kind === 'transcribing';
+  const showVoice = voice.enabled && voice.supported;
+
+  // New words are followed only by someone already reading the end of the page.
+  const end = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const track = () => {
+      atEnd.current = document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= 120;
+    };
+    track();
+    window.addEventListener('scroll', track, { passive: true });
+    return () => window.removeEventListener('scroll', track);
+  }, []);
+  useEffect(() => {
+    if (!atEnd.current) return;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    end.current?.scrollIntoView?.({ behavior: still ? 'auto' : 'smooth', block: 'end' });
+  }, [turns.length, outgoing, interviewer]);
+
+  const tooLong = draft.length > MAX_ANSWER_CHARS;
+  const canSend = interviewer === 'idle' && !outgoing && !voiceBusy && !tooLong && draft.trim() !== '';
+  const submit = () => {
+    if (!canSend) return;
+    atEnd.current = true;
+    send();
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      submit();
+    }
+  };
+
+  const number = new Intl.NumberFormat(LANGUAGE_TAGS[language]);
+  const answers = turns.filter((turn) => turn.role === 'participant');
+  const firstAnswer = answers[0];
+  const lastAnswer = outgoing ? undefined : answers.at(-1);
+
+  return (
+    <Sheet language={language} title={page.name}>
+      <header>
+        <Label>{m.heading}</Label>
+        <Verbatim as="h1" size="display" className="mt-2 text-ink-900">{page.name}</Verbatim>
+      </header>
+
+      <div role="log" aria-live="polite" className="relative space-y-7">
+        {turns.map((turn) => (turn.role === 'interviewer' ? (
+          <Turn key={turn.seq} speaker="interviewer">
+            <span className="sr-only">{messages.interview.srInterviewer} </span>
+            <span className="whitespace-pre-wrap">{turn.text}</span>
+          </Turn>
+        ) : (
+          <Answer key={turn.seq} text={turn.text} label={messages.interview.srYou}>
+            {turn === firstAnswer ? m.savedNote(moment(open.endsBy, language, true)) : turn === lastAnswer ? m.saved : null}
+          </Answer>
+        )))}
+        {outgoing ? (
+          <Answer text={outgoing.text} label={messages.interview.srYou}>
+            {outgoing.delivery === 'sending' ? m.sending : outgoing.delivery === 'retrying' ? m.retrying : (
+              <span className="flex flex-wrap items-center gap-x-3">
+                {m.notSent}
+                <Button variant="text" onClick={sendAgain}>{m.sendAgain}</Button>
+              </span>
+            )}
+          </Answer>
+        ) : null}
+        {interviewer === 'replying' ? (
+          <p role="status" className="font-sans text-meta text-ink-500">{turns.length === 0 ? messages.entry.loading : m.replying}</p>
+        ) : null}
+      </div>
+
+      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgain} finish={finish} />
+
+      {/* Before the first question, and when only the participant can move the interview on (Ask again, or Finish), there is nothing to answer. */}
+      {turns.length === 0 || interviewer === 'full' || interviewer === 'no-reply' ? null : (
+        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+          <Field label={messages.interview.responseLabel} voice="words" error={tooLong ? m.tooLong : undefined}>
+            <textarea
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder={messages.interview.placeholder}
+              rows={3}
+              className="max-h-[40vh] resize-none overflow-y-auto"
+            />
+          </Field>
+          {draft.length >= COUNT_FROM ? (
+            <p role="status" className="font-sans text-meta text-ink-500">
+              {m.characters(number.format(draft.length), number.format(MAX_ANSWER_CHARS))}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-3">
+            {showVoice ? (
+              <Button
+                type="button"
+                onClick={voice.toggle}
+                disabled={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
+                aria-pressed={recording}
+              >
+                {recording ? voiceWords.stop : voiceWords.start}
+              </Button>
+            ) : null}
+            <div className="ml-auto flex items-center gap-4">
+              <p className="font-sans text-meta text-ink-500 pointer-coarse:hidden">{messages.interview.sendShortcut}</p>
+              <Button type="submit" variant="primary" disabled={!canSend}>{messages.interview.send}</Button>
+            </div>
+          </div>
+          {voice.enabled && voice.state.kind !== 'idle' ? (
+            <p role={voice.state.kind === 'error' ? 'alert' : 'status'} className="font-sans text-meta text-ink-700">
+              {voice.state.kind === 'recording'
+                ? voiceWords.recording(`${Math.floor(voice.state.seconds / 60)}:${String(voice.state.seconds % 60).padStart(2, '0')}`)
+                : voice.state.kind === 'ready' ? voiceWords.ready
+                  : voice.state.kind === 'starting' ? voiceWords.starting
+                    : voice.state.kind === 'listening' || voice.state.kind === 'stopping' ? voiceWords.listening
+                      : voice.state.kind === 'transcribing' ? voiceWords.transcribing
+                        : voice.state.kind === 'preparing' ? voiceWords.preparing
+                          : voiceWords[voice.state.reason]}
+            </p>
+          ) : null}
+          {voice.enabled && speaking && voice.preview ? (
+            <p lang={voice.speechTag} className="font-sans text-meta text-ink-500">{voice.preview}</p>
+          ) : null}
+          {voice.enabled && (voice.state.kind === 'idle' || voice.state.kind === 'ready') && draft.trim() !== '' ? (
+            <p className="font-sans text-meta text-ink-500">{voiceWords.review}</p>
+          ) : null}
+        </form>
+      )}
+
+      <div className="flex flex-wrap items-start justify-between gap-3 border-t border-ink-300 pt-6">
+        {/* Finish is on the page from the first turn; the notice of a full interview carries its own. */}
+        {interviewer === 'full' || turns.length === 0 ? null : (
+          <ConfirmInPlace
+            trigger={m.finish}
+            question={m.finishQuestion}
+            confirm={m.finish}
+            cancel={m.keepGoing}
+            tone="primary"
+            onConfirm={finish}
+          >
+            {draft.trim() === '' ? m.finishBody : `${m.finishBody} ${m.finishDraft}`}
+          </ConfirmInPlace>
+        )}
+        <ConfirmInPlace
+          trigger={m.leave}
+          triggerVariant="text"
+          question={m.leaveQuestion}
+          confirm={m.leaveConfirm}
+          cancel={m.stay}
+          onConfirm={leave}
+        >
+          {m.leaveBody}
+        </ConfirmInPlace>
+      </div>
+      <div ref={end} />
+    </Sheet>
+  );
+}
+
+/** The interview page of the session `handle` selects: the conversation, the answer box, Finish, and the ending. */
+export function Interview({ api, handle }: { api: ParticipantApi; handle: string }) {
+  const { conversation, reload, ...actions } = useConversation(api, handle);
+  if (conversation.phase === 'open') return <OpenInterview handle={handle} open={conversation} conversation={actions} />;
+  if (conversation.phase === 'ended') {
+    return <Ending page={conversation.page} how={conversation.how} reference={conversation.reference} closing={conversation.closing} />;
+  }
+
+  // Before the session answers, the page is in the browser's language.
+  const language = browserLanguage();
+  const words = messagesFor(language);
+  const m = words.conversation;
+  return (
+    <Sheet language={language}>
+      {conversation.phase === 'loading' ? (
+        <p role="status" className="font-sans text-body text-ink-500">{words.entry.loading}</p>
+      ) : conversation.phase === 'unavailable' ? (
+        <Notice role="alert" actions={<Button onClick={() => void reload()}>{words.entry.tryAgain}</Button>}>{m.loadFailed}</Notice>
+      ) : (
+        <>
+          <h1 className="font-sans text-title text-ink-900">{m.notOpenTitle}</h1>
+          <p className="font-sans text-body text-ink-700">{m.notOpenBody}</p>
+        </>
+      )}
+    </Sheet>
+  );
+}

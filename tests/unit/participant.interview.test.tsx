@@ -1,0 +1,355 @@
+// The interview page over a scripted store: what the participant sees when a
+// call replies, fails, is lost on the way, runs in another tab or ends the
+// interview. The store's answers are scripted; the page and its hook are real.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { Interview } from '@/components/participant/Interview';
+import {
+  conversation,
+  HANDLE,
+  LINES,
+  offered,
+  REFERENCE,
+  scriptedApi,
+  scriptedLink,
+  ScriptedSession,
+  sessionPage,
+  type Step,
+} from '@/app/dev/participant/fixtures';
+
+const EN = LINES.en;
+const ANSWER = 'Half of them wanted to argue with it.';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  window.sessionStorage.clear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function tick(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+/** A session three turns in (the interviewer has just asked its second question), with the next calls scripted. */
+function underway(steps: Step[] = [], delay = 0, keepUnfinished = false) {
+  return new ScriptedSession(sessionPage('en'), conversation('en', 3), steps, delay, keepUnfinished);
+}
+
+async function open(session: ScriptedSession) {
+  const view = render(<Interview api={scriptedApi(scriptedLink(offered()), session)} handle={HANDLE} />);
+  await tick();
+  return view;
+}
+
+const box = () => screen.getByRole('textbox', { name: 'Your response' });
+const send = () => screen.getByRole('button', { name: 'Send' });
+async function say(text: string) {
+  fireEvent.change(box(), { target: { value: text } });
+  fireEvent.click(send());
+  await tick();
+}
+const deliveries = (session: ScriptedSession) => session.requests.filter((request) => request.kind === 'answer');
+
+describe('the interview page', () => {
+  it('asks for the opening once when the session has no turn, and not again on a reload; there is no box and no Finish before the first question', async () => {
+    const session = new ScriptedSession(sessionPage('en'), [], [], 1_000);
+
+    const first = await open(session);
+    expect(screen.getByRole('status')).toHaveTextContent('Opening the interview…');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Finish' })).not.toBeInTheDocument();
+    await tick(1_000);
+    expect(box()).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Finish' })).toBeInTheDocument();
+    expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+    first.unmount();
+    await open(session);
+
+    expect(session.requests).toEqual([{ kind: 'opening' }]);
+    expect(screen.getByRole('heading', { level: 1, name: 'Classroom AI, spring' })).toBeInTheDocument();
+  });
+
+  it('says the interviewer could not start and asks for the opening again only when the participant says so; nothing to finish yet', async () => {
+    const session = new ScriptedSession(sessionPage('en'), [], ['fail']);
+    await open(session);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The interviewer could not start.');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Finish' })).not.toBeInTheDocument();
+    await tick(60_000);
+    expect(session.requests).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await tick();
+
+    expect(session.requests[1]).toEqual({ kind: 'ask-again', forSeq: 0, requestId: expect.any(String) });
+    expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+    expect(box()).toBeInTheDocument();
+  });
+
+  it('shows an answer as Sending until the store has it, then Saved under the latest answer only', async () => {
+    const session = underway([], 1_000);
+    await open(session);
+    expect(screen.getByText(/^Your answers are saved as you send them\. You can come back to this interview in this browser until \S+/)).toBeInTheDocument();
+
+    await say(ANSWER);
+    expect(screen.getByText('Sending…')).toBeInTheDocument();
+    expect(screen.getByText('The interviewer is replying…')).toBeInTheDocument();
+    expect(box()).toHaveValue('');
+
+    await tick(1_000);
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(screen.getAllByText('Saved')).toHaveLength(1);
+    expect(screen.queryByText('The interviewer is replying…')).not.toBeInTheDocument();
+  });
+
+  it('reads the state when a delivery gets no answer: the stored answer is Saved, the call is still running, and nothing is sent twice', async () => {
+    const session = underway(['drop'], 10_000);
+    await open(session);
+
+    await say(ANSWER);
+
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(screen.getByText('The interviewer is replying…')).toBeInTheDocument();
+    await tick(12_000);
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(screen.queryByText('The interviewer is replying…')).not.toBeInTheDocument();
+    expect(deliveries(session)).toHaveLength(1);
+  });
+
+  it('sends an answer that never arrived again as the same answer after 2, 5 and 15 seconds, then when the browser is back online', async () => {
+    const session = underway(['offline', 'offline', 'offline', 'offline']);
+    await open(session);
+
+    await say(ANSWER);
+    expect(screen.getByText('Not sent yet. Trying again…')).toBeInTheDocument();
+    expect(screen.getByText(ANSWER)).toBeInTheDocument();
+    await tick(1_999);
+    expect(deliveries(session)).toHaveLength(1);
+    await tick(1);
+    expect(deliveries(session)).toHaveLength(2);
+    await tick(5_000);
+    expect(deliveries(session)).toHaveLength(3);
+    await tick(15_000);
+    expect(deliveries(session)).toHaveLength(4);
+    expect(screen.getByText('Not sent yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send again' })).toBeInTheDocument();
+
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await tick();
+
+    expect(new Set(deliveries(session).map((request) => request.kind === 'answer' && request.messageId)).size).toBe(1);
+    expect(deliveries(session)).toHaveLength(5);
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+  });
+
+  it('keeps an answer that was not delivered through a reload, and sends it as the same answer', async () => {
+    const session = underway(['offline']);
+    const first = await open(session);
+    await say(ANSWER);
+    first.unmount();
+
+    await open(session);
+    expect(box()).toHaveValue(ANSWER);
+    expect(screen.queryByText(ANSWER, { selector: 'span' })).not.toBeInTheDocument();
+    fireEvent.click(send());
+    await tick();
+
+    const [lost, sent] = deliveries(session);
+    expect(sent).toEqual(lost);
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+  });
+
+  it('does not put a delivered answer back in the box after a reload during the call', async () => {
+    const session = underway(['drop'], 10_000);
+    const first = await open(session);
+    await say(ANSWER);
+    first.unmount();
+
+    await open(session);
+
+    expect(box()).toHaveValue('');
+    expect(screen.getByText(ANSWER)).toBeInTheDocument();
+    expect(screen.getByText('The interviewer is replying…')).toBeInTheDocument();
+  });
+
+  it('says the interviewer could not reply and the answer is saved; Ask again is the participant\'s to press, and there is no box until it is answered', async () => {
+    const session = underway(['fail']);
+    await open(session);
+
+    await say(ANSWER);
+    expect(screen.getByRole('alert')).toHaveTextContent('The interviewer could not reply. Your answer is saved.');
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    await tick(60_000);
+    expect(session.requests).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+    await tick();
+
+    expect(session.requests[1]).toEqual({ kind: 'ask-again', forSeq: 4, requestId: expect.any(String) });
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(box()).toBeInTheDocument();
+  });
+
+  it('shows a call that may have run, found on a reload, without calling anything', async () => {
+    const session = new ScriptedSession(sessionPage('en'), conversation('en', 4));
+    session.uncertain = { forSeq: 4 };
+
+    await open(session);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The interviewer could not reply. Your answer is saved.');
+    expect(session.requests).toEqual([]);
+  });
+
+  it('offers only Finish when the interview has reached its length limit, and Finish keeps it', async () => {
+    const session = underway(['full']);
+    await open(session);
+
+    await say(ANSWER);
+
+    expect(screen.getByText('Thank you. This interview has reached its length limit and cannot take another answer. Please finish it now.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByText(ANSWER)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await tick();
+    expect(screen.getByText('Your interview is saved. You can close this page.')).toBeInTheDocument();
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument();
+  });
+
+  it('goes from the interviewer\'s closing turn to the ending with no step in between: its last words, the thank-you text and the reference', async () => {
+    const session = underway(['conclude']);
+    await open(session);
+
+    await say(ANSWER);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toBeInTheDocument();
+    // The interviewer's last words stay to be read; the answers do not.
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(screen.queryByText(ANSWER)).not.toBeInTheDocument();
+    expect(screen.getByText('Thank you for your time. If you want to add anything later, write to the address below.')).toBeInTheDocument();
+    expect(screen.getByText('Your interview is saved. You can close this page.')).toBeInTheDocument();
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument();
+    expect(screen.getByText(/Quote this reference if you write to the researcher/)).toBeInTheDocument();
+    expect(screen.getByText('a.silva@uni.example')).toBeInTheDocument();
+    expect(session.requests).toHaveLength(1);
+  });
+
+  it('tells a participant whose interview the researcher ended that it ended and was not kept, with no reference', async () => {
+    const session = underway(['ended-by-researcher']);
+    await open(session);
+
+    await say(ANSWER);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'This interview has ended' })).toBeInTheDocument();
+    expect(screen.getByText('The researcher has ended this interview. Your answers were not kept.')).toBeInTheDocument();
+    expect(screen.queryByText('Reference')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Thank you for your time/)).not.toBeInTheDocument();
+  });
+
+  it('gives an interview that was ended and kept its reference', async () => {
+    const session = underway([], 0, true);
+    await open(session);
+    session.endByResearcher();
+
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await tick();
+
+    expect(screen.getByText('The researcher has ended this interview. Your answers up to this point are saved.')).toBeInTheDocument();
+    expect(screen.getByText(REFERENCE)).toBeInTheDocument();
+  });
+
+  it('hands an answer back to the box when a call from another tab is running', async () => {
+    const session = underway(['other-tab']);
+    await open(session);
+
+    await say(ANSWER);
+
+    expect(box()).toHaveValue(ANSWER);
+    expect(screen.getByText('The interviewer is replying…')).toBeInTheDocument();
+    expect(send()).toBeDisabled();
+    expect(screen.queryByText('Saved', { exact: true })).not.toBeInTheDocument();
+  });
+
+  it('asks before finishing, says when an answer being written is not sent, and Finish needs no call to the interviewer', async () => {
+    const session = underway();
+    await open(session);
+    fireEvent.change(box(), { target: { value: 'Half a thought' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    expect(screen.getByText('Finish the interview?')).toBeInTheDocument();
+    expect(screen.getByText(/The answer you are writing has not been sent\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep going' }));
+    expect(screen.queryByText('Finish the interview?')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await tick();
+
+    expect(screen.getByText('Your interview is saved. You can close this page.')).toBeInTheDocument();
+    expect(session.requests).toEqual([]);
+  });
+
+  it('deletes on Leave and delete after asking, and shows neither thank-you text nor reference', async () => {
+    const session = underway();
+    await open(session);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave and delete' }));
+    expect(screen.getByText('Everything you have said in this interview is deleted now. This cannot be undone.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my answers' }));
+    await tick();
+
+    expect(session.ended).toEqual({ how: 'withdrawn', reference: null });
+    expect(screen.getByRole('heading', { level: 1, name: 'Your answers have been deleted' })).toBeInTheDocument();
+    expect(screen.queryByText('Reference')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Thank you for your time/)).not.toBeInTheDocument();
+  });
+
+  it('counts characters from 16,000 and does not send past 20,000; nothing is cut', async () => {
+    const session = underway();
+    await open(session);
+
+    fireEvent.change(box(), { target: { value: 'a'.repeat(15_999) } });
+    expect(screen.queryByText(/of 20,000 characters/)).not.toBeInTheDocument();
+    fireEvent.change(box(), { target: { value: 'a'.repeat(16_000) } });
+    expect(screen.getByText('16,000 of 20,000 characters')).toBeInTheDocument();
+    expect(send()).toBeEnabled();
+
+    fireEvent.change(box(), { target: { value: 'a'.repeat(20_001) } });
+    expect(send()).toBeDisabled();
+    expect(screen.getByText('This answer is over the limit. Shorten it to send it.')).toBeInTheDocument();
+    expect((box() as HTMLTextAreaElement).value).toHaveLength(20_001);
+  });
+
+  it('says so when this browser has no session, and offers to try again when the store cannot be reached', async () => {
+    const session = underway();
+    session.reach = 'down';
+    await open(session);
+    expect(screen.getByText('The interview could not be loaded. Please try again in a moment.')).toBeInTheDocument();
+
+    session.reach = 'ok';
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await tick();
+    expect(screen.getByText(EN.interviewer[1])).toBeInTheDocument();
+
+    session.reach = 'gone';
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    fireEvent.click(send());
+    await tick();
+    expect(screen.getByRole('heading', { level: 1, name: 'This interview is not open in this browser' })).toBeInTheDocument();
+  });
+
+  it('is in the session\'s language', async () => {
+    await open(new ScriptedSession(sessionPage('fr'), conversation('fr', 5)));
+
+    expect(screen.getByRole('textbox', { name: 'Votre réponse' })).toBeInTheDocument();
+    expect(screen.getByText('Enregistrée')).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('fr');
+  });
+});

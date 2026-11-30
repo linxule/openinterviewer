@@ -1,0 +1,62 @@
+// POST /p/api/turn - the opening, one answer, or "Ask again". The store keeps
+// the answer before any model call, makes the one call itself and replies when
+// the interviewer's turn is recorded, or the call failed or may have run.
+
+export const dynamic = 'force-dynamic';
+
+import { readBoundedJsonObject } from '@/lib/requestBody';
+import type { TurnRequest } from '@/lib/storage/methods';
+import type { TurnBody } from '@/services/participantApi';
+import { budgetFor, isShared, malformed, noSession, participantRoute, participantSession, replied, sharedResponse, shown } from '../participant';
+
+const ROUTE = '/p/api/turn';
+/** Above any answer the store accepts, however its characters are escaped in JSON. */
+const MAX_BODY_BYTES = 256 * 1024;
+const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+function turnRequest(body: Record<string, unknown>): TurnRequest | null {
+  const isId = (value: unknown): value is string => typeof value === 'string' && REQUEST_ID.test(value);
+  if (body.kind === 'opening') return { kind: 'opening' };
+  if (body.kind === 'answer' && isId(body.messageId) && typeof body.text === 'string' && body.text.trim() !== '') {
+    return { kind: 'answer', messageId: body.messageId, text: body.text };
+  }
+  if (body.kind === 'ask-again' && Number.isSafeInteger(body.forSeq) && (body.forSeq as number) >= 0 && isId(body.requestId)) {
+    return { kind: 'ask-again', forSeq: body.forSeq as number, requestId: body.requestId };
+  }
+  return null;
+}
+
+export function POST(request: Request) {
+  return participantRoute(ROUTE, request, async (methods) => {
+    const session = await participantSession(request);
+    if (!session) return noSession();
+    const body = await readBoundedJsonObject(request, MAX_BODY_BYTES);
+    if (!body.ok) return body.status === 413 ? replied<TurnBody>({ status: 'too-long' }, HTTP) : malformed();
+    const turn = turnRequest(body.value);
+    if (!turn) return malformed();
+
+    const reply = await methods.beginTurn({
+      sessionDigest: session.digest,
+      request: turn,
+      budget: budgetFor(session, turn.kind === 'opening' ? 'greeting' : 'interview'),
+      now: Date.now(),
+    });
+    if (isShared(reply)) return sharedResponse(ROUTE, reply);
+    return replied<TurnBody>('turns' in reply ? { ...reply, turns: shown(reply.turns) } : reply, HTTP);
+  });
+}
+
+const HTTP = {
+  recorded: 200,
+  replay: 200,
+  'input-full': 200,
+  pending: 202,
+  'not-found': 404,
+  conflict: 409,
+  ended: 410,
+  'too-long': 413,
+  limited: 429,
+  failed: 502,
+  uncertain: 504,
+  'no-session': 401,
+} as const;
