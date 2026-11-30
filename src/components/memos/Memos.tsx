@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Button, ConfirmInPlace, Empty, Field, Memo as MemoPart, Section } from '@/components/ui';
 import { personName, withPeople, type MemosPort } from '@/components/interviews/port';
 import { useAnnounce } from '@/components/ui';
@@ -86,7 +86,8 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
     if (given !== targetKey(shownTarget)) void load();
   }, [given, shownTarget, load]);
 
-  useEffect(() => {
+  // In the commit that drew the change: an effect would run a task later, with focus left on the page meanwhile.
+  useLayoutEffect(() => {
     // Nothing is drawn until the memos have loaded: the box takes focus when it is there.
     if (focus === null || focused.current === focus || loaded.status === 'loading') return;
     focused.current = focus;

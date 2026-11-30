@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { InterviewPage } from '@/components/interviews/InterviewPage';
 import type { InterviewsPort } from '@/components/interviews/port';
@@ -34,6 +34,34 @@ const turnText = (study: MemoryStudy, number: number, turn: number) =>
 
 function press(turn: number, key: string, shiftKey = false, times = 1) {
   for (let count = 0; count < times; count += 1) fireEvent.keyDown(words(turn), { key, shiftKey });
+}
+
+/**
+ * Where focus is when `drawn()` first holds, on a machine so busy that every
+ * task of React's scheduler overruns its slice: work React schedules after a
+ * commit runs in a later task, after the page has been drawn.
+ */
+async function focusWhenDrawn(drawn: () => boolean, act: () => void): Promise<Element | null> {
+  const real = performance.now.bind(performance);
+  let late = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + (late += 6));
+  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const acting = environment.IS_REACT_ACT_ENVIRONMENT;
+  try {
+    return await new Promise((resolve) => {
+      const watch = new MutationObserver(() => {
+        if (!drawn()) return;
+        watch.disconnect();
+        resolve(document.activeElement);
+      });
+      watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+      act();
+      environment.IS_REACT_ACT_ENVIRONMENT = false;
+    });
+  } finally {
+    environment.IS_REACT_ACT_ENVIRONMENT = acting;
+    clock.mockRestore();
+  }
 }
 
 describe('the interview page', () => {
@@ -91,6 +119,22 @@ describe('the interview page', () => {
     expect(study.memos).toEqual([expect.objectContaining({ by: ANA.id, target: { kind: 'passage', passageId: study.passages[0].id } })]);
     // Focus returns to the control that opened the box.
     expect(document.activeElement).toBe(within(marked).getByRole('button', { name: 'Memo' }));
+  });
+
+  it('moves focus to a new passage and back from a saved memo in the change that draws them, never leaving it on the page', async () => {
+    await open('day10', 7);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark a passage in turn 4' }));
+    press(4, ' ');
+    press(4, 'ArrowDown', true);
+    const passage = () => document.querySelector<HTMLElement>('[data-passage]');
+    expect(await focusWhenDrawn(() => passage() !== null, () => fireEvent.click(screen.getByRole('button', { name: 'Mark passage' })))).toBe(passage());
+
+    const marked = passage()!;
+    fireEvent.click(within(marked).getByRole('button', { name: 'Memo' }));
+    fireEvent.change(await within(marked).findByRole('textbox', { name: 'Memo' }), { target: { value: 'Compare with interview 3.' } });
+    const saved = () => within(marked).queryByText('Compare with interview 3.', { selector: 'p' }) !== null;
+    expect(await focusWhenDrawn(saved, () => fireEvent.click(within(marked).getByRole('button', { name: 'Save memo' }))))
+      .toBe(within(marked).getByRole('button', { name: 'Memo' }));
   });
 
   it('takes words selected with a pointer in the transcript into the same action', async () => {

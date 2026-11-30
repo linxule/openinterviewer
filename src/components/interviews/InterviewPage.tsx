@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, ConfirmInPlace, Mark, StudyFrame, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
 import { Memos } from '@/components/memos/Memos';
 import { MarkingTurn } from '@/components/passages/MarkingTurn';
@@ -184,7 +184,8 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     };
   }, [canWrite]);
 
-  useEffect(() => {
+  // In the commit that drew the change: an effect would run a task later, with focus left on the page meanwhile.
+  useLayoutEffect(() => {
     const selector = focusNext.current;
     if (!selector) return;
     const target = rootRef.current?.querySelector<HTMLElement>(selector);
