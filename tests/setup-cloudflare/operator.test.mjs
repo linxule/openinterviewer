@@ -610,6 +610,19 @@ test('export refuses an installation whose record families differ from this chec
   assert.equal(existsSync(out), false);
 });
 
+test('export refuses an installation at another schema with the same families, before writing anything', async (t) => {
+  const { state, origin } = await fakeInstallation(t, { schemaVersion: format.BACKUP_FORMAT_VERSION - 1 });
+  const out = path.join(tempDir(t, 'oi-operator-export-'), 'backup');
+  const result = await runCli(['backup', 'export', '--out', out, '--origin', origin]);
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, new RegExp(`installation is at schema ${format.BACKUP_FORMAT_VERSION - 1}; this CLI checkout writes backup format ${format.BACKUP_FORMAT_VERSION}`));
+  assert.match(result.stderr, /run the operator CLI from the release deployed there/);
+  assert.match(result.stderr, /Nothing was written/);
+  assert.equal(result.json.detail.errorClass, 'families-mismatch');
+  assert.equal(existsSync(out), false);
+  assert.equal(state.requests.filter((request) => request.path === '/api/operator/backup').length, 1);
+});
+
 test('export refuses an open workspace and creates nothing', async (t) => {
   const { origin } = await fakeInstallation(t, { maintenance: { state: 'open', version: 2 } });
   const out = path.join(tempDir(t, 'oi-operator-export-'), 'backup');

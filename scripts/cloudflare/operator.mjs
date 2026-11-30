@@ -627,11 +627,15 @@ async function exportBackup(client, options) {
           });
         }
         if (!first) {
-          // A manifest must cover every family the installation holds: refuse before writing anything.
-          if (!sameFamilies(page.families, format.BACKUP_FAMILY_NAMES)) {
+          // A backup's format is the installation's schema, and its manifest must cover
+          // every family the installation holds: refuse before writing anything.
+          const families = sameFamilies(page.families, format.BACKUP_FAMILY_NAMES);
+          if (!families || page.schemaVersion !== format.BACKUP_FORMAT_VERSION) {
             throw refuse(
-              'the installation backs up a different set of record families than this CLI checkout; '
-                + 'run the operator CLI from the release deployed there',
+              (families
+                ? `the installation is at schema ${page.schemaVersion}; this CLI checkout writes backup format ${format.BACKUP_FORMAT_VERSION}`
+                : 'the installation backs up a different set of record families than this CLI checkout')
+                + '; run the operator CLI from the release deployed there',
               { errorClass: 'families-mismatch' },
             );
           }

@@ -234,7 +234,7 @@ describe('operational backup export', () => {
     for (const family of BACKUP_FAMILY_NAMES) {
       expect(validation.counts[family], family).toBe(sourceRows[family].length);
     }
-    expect(validation.manifest).toMatchObject({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, watermark: { maintenanceVersion: 5, mutationSeq: 12 } });
+    expect(validation.manifest).toMatchObject({ formatVersion: 4, schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, watermark: { maintenanceVersion: 5, mutationSeq: 12 } });
     expect(manifestOf(backup.records).families.find((family) => family.name === 'budget_members')!.chunks).toHaveLength(2);
     const links = chunksOf(backup.records).filter((chunk) => chunk.family === 'participant_links').flatMap((chunk) => chunk.rows);
     expect(links.map((row) => row.expires_at)).toEqual([PAST, FUTURE, null]);
@@ -506,6 +506,30 @@ describe('operational backup import', () => {
     const finalized = await withSql(sql => sql.exec<{ detail_json: string }>(
       "SELECT detail_json FROM operator_audit WHERE action = 'import.finalize'").one().detail_json);
     expect(JSON.parse(finalized)).toMatchObject({ revokedLinks: version === 3 ? 1 : 0 });
+    expect(await workspaceStub().activateRecoveryEpoch({ expectedActivatedEpoch: OLD_EPOCH, now: Date.now() })).toMatchObject({ status: 'activated' });
+    expect(await transition('recovery', 'open')).toMatchObject({ status: 'transitioned', state: 'open' });
+    const exchange = (linkId: string) => workspaceStub().getParticipantLink({ linkId, now: Date.now(), purpose: 'exchange' });
+    expect((await exchange(current)).status).toBe('found');
+    expect((await exchange(behind)).status).toBe(version === 3 ? 'revoked' : 'found');
+  });
+
+  it('import refuses a backup format this build does not know and a workspace at a schema this build does not write', async () => {
+    await reset();
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    const watermark = { maintenanceVersion: 1, mutationSeq: 0 };
+    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const meta = await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
+      maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 0, created_at: NOW, updated_at: NOW }], watermark);
+    const manifest = (await writer.finish()).manifest.manifest;
+    const newer = { ...manifest, formatVersion: 5, schemaVersion: 5 } as unknown as BackupManifest;
+    expect(await importChunk(newer, meta)).toEqual({ status: 'rejected', errorClass: 'format-unsupported' });
+
+    // A compatible newer schema (a rollback to this build) holds families this build cannot restore.
+    await withSql(sql => sql.exec(
+      'INSERT INTO schema_migrations (version, checksum, applied_at, min_reader_version) VALUES (5, ?, ?, 4)', 'f'.repeat(8), NOW));
+    expect(await importChunk(manifest, meta)).toEqual({ status: 'rejected', errorClass: 'schema-unsupported' });
+    await withSql(sql => sql.exec('DELETE FROM schema_migrations WHERE version = 5'));
+    expect(await importChunk(manifest, meta)).toMatchObject({ status: 'accepted' });
   });
 
   it.each([1, 2] as const)('legacy format%s imports into the current schema with absent families empty', async version => {

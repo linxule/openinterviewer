@@ -43,7 +43,7 @@ import {
 import { MAX_ATTACHED_SYNTHESIS_BYTES } from '../../src/lib/storage/analysisProtocol';
 import { MAX_STORED_AGGREGATE_BYTES } from './reads';
 import { MAX_ROW_BYTES } from './studies';
-import { LINK_REVOCATION_SCHEMA, REVOKE_REPLACED_LINKS } from './schema';
+import { CURRENT_SCHEMA_VERSION, LINK_REVOCATION_SCHEMA, REVOKE_REPLACED_LINKS } from './schema';
 import { logRequestEvent } from '../../src/lib/requestLog';
 import type * as Rpc from './rpcTypes';
 import {
@@ -657,7 +657,9 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
     // descriptor): an import is bound to exactly one backup file.
     const manifest = manifestFromImport(presented);
     if (!manifest) return reject('manifest-invalid');
-    if (manifest.schemaVersion > storedSchemaVersion(ws.sql)) return reject('schema-unsupported');
+    // An older backup restores into this build's schema, never into a newer one this build only reads.
+    const storedVersion = storedSchemaVersion(ws.sql);
+    if (storedVersion !== CURRENT_SCHEMA_VERSION || manifest.schemaVersion > storedVersion) return reject('schema-unsupported');
     if (!isValidWorkspaceId(manifest.sourceWorkspaceId)) return reject('manifest-invalid');
     const chunk = input.chunk;
     if ((chunk === null || chunk === undefined) === !input.finalize) return reject('request-invalid');
