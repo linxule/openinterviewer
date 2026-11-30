@@ -1,19 +1,38 @@
-import type { StudyConfig } from '@/types';
+import type { AIBehavior, StudyConfig } from '@/types';
 import { consentTextFor, studyLanguages, thankYouTextFor, type InterviewLanguage } from '@/lib/i18n/languages';
 import { conversationEffort } from '@/lib/providers/effort';
-import { DEFAULT_READING_FOCUS } from './startingTexts';
+import { DEFAULT_READING_FOCUS, QUESTION_WORDING } from './startingTexts';
 import { JOBS, type GuideItem, type LocalizedText, type ModelChoice, type Protocol } from './types';
-import {
-  V5_BEHAVIOR_MODES,
-  V5_CLOSING_QUESTIONS,
-  V5_CONSENT,
-  V5_CORE_QUESTIONS,
-  V5_INTERVIEW_FLOW,
-  V5_MANNER_TITLE,
-  V5_QUESTION_CRAFT,
-  V5_THANK_YOU,
-  v5Opening,
-} from './v5Words';
+import { V5_CONSENT, V5_CORE_QUESTIONS, V5_THANK_YOU } from './v5Words';
+
+// What 5.4 told the interviewer, as instructions the researcher can read and
+// own: plain titles, and 5.4's own sentences apart from the words that named
+// its prompt's machinery (phases, "profile fields", "script").
+
+const FOLLOW_UP: Record<AIBehavior, string> = {
+  structured: `- Prioritize brevity and getting through the guide
+- Ask only clarifying follow-ups (0-1 per question)
+- Redirect tangents briefly: "Let's come back to..."`,
+  standard: `- Balance getting through the guide with natural conversation
+- Follow up once or twice on key insights, then move on
+- Note interesting tangents to come back to once the questions are covered`,
+  exploratory: `- Prioritize depth over coverage
+- Follow emotional threads and probe underlying motivations (3+ follow-ups if rich)
+- Chase interesting tangents immediately if relevant
+- Treat the questions as a guide, not a checklist`,
+};
+
+const ORDER = `- Ask about the background details naturally, one question at a time. If an answer is vague, ask one clarifying follow-up. If they decline, mark it as refused and move on. Stay with the background until the required details are given or declined.
+- Then work through the remaining questions. Weave them naturally - don't follow strict order. Probe deeper on interesting responses.`;
+
+function opening(questionCount: number, firstRequiredLabel: string | undefined): string {
+  return `In one or two brief sentences, thank them for taking part and say there will be about ${questionCount} main questions. Then ask one plain, open question about their ${firstRequiredLabel?.toLowerCase() || 'background'} and context, without praising or evaluating, so that it does not feel like a form.`;
+}
+
+const CLOSING_QUESTIONS = [
+  'Is there anything else about what we have talked about that you\'d like to explore or share?',
+  'As a final question - do you have any feedback for the researchers about this study or interview experience?',
+];
 
 /**
  * A 5.x study as blocks: every word its 5.4 consent page showed, in every
@@ -61,10 +80,10 @@ export function upgradeProtocol(
   };
   const firstRequired = config.profileSchema.find((field) => field.required);
   const guide: GuideItem[] = [
-    { id: freeId('opening'), kind: 'opening', text: v5Opening(config.coreQuestions.length, firstRequired?.label), probes: [] },
+    { id: freeId('opening'), kind: 'opening', text: opening(config.coreQuestions.length, firstRequired?.label), probes: [] },
     ...config.profileSchema.map(({ id, ...field }): GuideItem => ({ id, kind: 'profile', field })),
     ...config.coreQuestions.map((text, index): GuideItem => ({ id: freeId(`question-${index + 1}`), kind: 'question', text, probes: [] })),
-    ...V5_CLOSING_QUESTIONS.map((text, index): GuideItem => ({ id: freeId(`closing-${index + 1}`), kind: 'closing', text, probes: [] })),
+    ...CLOSING_QUESTIONS.map((text, index): GuideItem => ({ id: freeId(`closing-${index + 1}`), kind: 'closing', text, probes: [] })),
   ];
 
   return {
@@ -80,11 +99,11 @@ export function upgradeProtocol(
     },
     guide,
     instructions: [
-      V5_QUESTION_CRAFT,
-      V5_BEHAVIOR_MODES[config.aiBehavior],
-      V5_INTERVIEW_FLOW,
-      ...(config.interviewerInstructions ? [{ title: V5_MANNER_TITLE, text: config.interviewerInstructions }] : []),
-    ].map((block) => ({ ...block })),
+      { title: 'How to ask', text: QUESTION_WORDING },
+      { title: 'How far to follow up', text: FOLLOW_UP[config.aiBehavior] },
+      { title: 'Order of the interview', text: ORDER },
+      ...(config.interviewerInstructions ? [{ title: 'Interviewer manner', text: config.interviewerInstructions }] : []),
+    ],
     thankYou: each((language) => thankYouTextFor(config, language)?.trim() || V5_THANK_YOU[language](config.name)),
     ...(contact ? { researcherContact: contact } : {}),
     voice,

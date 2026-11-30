@@ -41,7 +41,7 @@ describe('starting texts', () => {
   it('offer every technique the "Add instructions" list names, each with words', () => {
     expect(STARTING_INSTRUCTIONS.map((block) => block.title)).toEqual([
       'Planned probes', 'Structured order', 'Reflecting back', 'A closing summary', 'A debrief',
-      'Support information', 'Neutral stance', 'Concrete incidents', 'Plain language', '5.4 question craft',
+      'Support information', 'Neutral stance', 'Concrete incidents', 'Plain language', 'How to word questions',
     ]);
     expect(STARTING_INSTRUCTIONS.every((block) => block.text.trim().length > 0)).toBe(true);
   });

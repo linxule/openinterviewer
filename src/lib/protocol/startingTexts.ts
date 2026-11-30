@@ -1,12 +1,13 @@
 // Starting texts: words a new study begins with, and blocks the researcher can
 // insert and then edit. Nothing reads them while an interview runs; a study
-// runs on the words it stored. Where a starting text says what 5.4 said, it
-// takes 5.4's words (v5Words.ts); give it its own literal to change it.
+// runs on the words it stored. Where a consent starting text says what 5.4
+// showed participants, it takes 5.4's words (v5Words.ts); give it its own
+// literal to change it.
 
 import { INTERVIEW_LANGUAGES, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { VoiceInputMode } from '@/types';
 import { JOBS, type LocalizedText, type ModelChoice, type Protocol } from './types';
-import { V5_CONSENT, V5_QUESTION_CRAFT, V5_THANK_YOU } from './v5Words';
+import { V5_CONSENT, V5_THANK_YOU } from './v5Words';
 
 /** Words in each language a starting text has been written in. */
 export type StartingText = Partial<Record<InterviewLanguage, string>>;
@@ -79,6 +80,17 @@ export const STARTING_CONSENT_LABEL: StartingText = everyLanguage((language) => 
 export const STARTING_ACCEPT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].accept);
 export const startingThankYou = (studyName: string): StartingText => everyLanguage((language) => V5_THANK_YOU[language](studyName));
 
+/** 5.4's rules for wording a question; an upgraded study starts with them as "How to ask". */
+export const QUESTION_WORDING = `- Ask ONE question per turn. Never stack two questions, and never offer either/or alternatives inside a question. (Exception: a background detail in the guide that has preset options may be asked as a closed question listing those options.)
+- Keep each turn short: at most one brief sentence before the question, then the question in a single sentence.
+- Ask open, non-leading questions. Do not suggest an answer, offer example answers, or embed your own interpretation in the question. Prefer "What was that like?" over "Was that frustrating?"
+- Do not evaluate answers. No "great point", "interesting", "that makes sense". A brief acknowledgement ("Thank you.") is enough.
+- Do not summarise or paraphrase what the participant said before the next question, except briefly to check your understanding at a natural transition. To anchor a follow-up, quote their own words exactly and briefly.
+- Follow the participant's vocabulary. Use their terms for things, not yours.
+- Use plain language. No jargon from the research question or topic areas unless the participant used it first.
+- If the participant seems distressed or reluctant, say so plainly, remind them they may skip any question, and do not press.
+- Do not ask for personal identifying information beyond the background details the guide asks about.`;
+
 /** A new study's one instruction block. */
 export const DEFAULT_INSTRUCTIONS = {
   title: 'How to ask',
@@ -132,7 +144,7 @@ If they seem distressed, offer this information exactly as written: "[Write the 
     title: 'Plain language',
     text: 'Use simple, everyday words and short sentences, as for a reader whose first language may not be the interview\'s. One idea per sentence. Avoid idioms, abbreviations, and technical terms. If a term from the study is unavoidable, say what you mean by it in the same sentence. Keep the participant\'s own words for anything they have named.',
   },
-  { title: '5.4 question craft', text: V5_QUESTION_CRAFT.text },
+  { title: 'How to word questions', text: QUESTION_WORDING },
 ];
 
 /** What a reading of one interview is asked to do, until the researcher writes their own. */

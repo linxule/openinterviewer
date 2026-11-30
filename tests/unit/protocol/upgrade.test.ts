@@ -27,11 +27,29 @@ describe('upgradeProtocol', () => {
   const model = { provider: 'claude', model: 'claude-haiku-5-5' } as const;
   const protocol = upgradeProtocol(study, { model, readingLanguage: 'fr' });
 
-  it('writes the 5.4 interviewer texts as instruction blocks, the researcher\'s manner untouched', () => {
-    const texts = protocol.instructions.map((block) => `${block.title}\n${block.text}`);
-    expect(texts).toContain(QUESTION_CRAFT.replace(':\n', '\n'));
-    expect(texts).toContain(getAIBehaviorInstruction('exploratory'));
+  // The only words the upgrade changes in what 5.4 told the interviewer: the ones naming machinery the researcher never saw.
+  const PLAIN: [string, string][] = [
+    ['a profile field that has preset options', 'a background detail in the guide that has preset options'],
+    ['beyond the profile fields listed', 'beyond the background details the guide asks about'],
+    ['script completion', 'getting through the guide'],
+    ['for the Exploration phase later', 'to come back to once the questions are covered'],
+    ['Treat the script as a guide', 'Treat the questions as a guide'],
+  ];
+  const plain = (text: string) => PLAIN.reduce((words, [from, to]) => words.replace(from, to), text);
+  const body = (prompt: string) => prompt.slice(prompt.indexOf('\n') + 1);
+
+  it('keeps what 5.4 told the interviewer, under plain titles, in plain words', () => {
+    expect(protocol.instructions.map((block) => block.title)).toEqual(['How to ask', 'How far to follow up', 'Order of the interview', 'Interviewer manner']);
+    expect(protocol.instructions[0].text).toBe(plain(body(QUESTION_CRAFT)));
+    for (const mode of ['structured', 'standard', 'exploratory'] as const) {
+      expect(upgradeProtocol({ ...study, aiBehavior: mode }, { model, readingLanguage: 'en' }).instructions[1].text)
+        .toBe(plain(body(getAIBehaviorInstruction(mode))));
+    }
     expect(protocol.instructions.at(-1)!.text).toBe('Be warm.\nUse their words.');
+    const everything = JSON.stringify([protocol.instructions, protocol.guide]);
+    for (const machinery of [/craft/i, /\bmode\b/i, /phase/i, /flow/i, /5\.4/, /shouldConclude/, /profile field/i, /script/i, /\[topic\]/]) {
+      expect(everything).not.toMatch(machinery);
+    }
   });
 
   it('turns the 5.4 flow into a guide: opening, profile items, the questions in order, then the closing questions', () => {
@@ -39,8 +57,13 @@ describe('upgradeProtocol', () => {
     expect(protocol.guide.filter((item) => item.kind === 'question').map((item) => item.kind === 'question' && item.text))
       .toEqual(['How did the shift start?', 'What happened next?']);
     expect(protocol.guide[1]).toMatchObject({ id: 'role', field: { label: 'Current Role', extractionHint: 'Their role', required: true, options: ['Nurse', 'Doctor'] } });
-    expect(protocol.guide[0]).toMatchObject({ text: expect.stringContaining('about 2 main questions') });
-    expect(protocol.guide[0]).toMatchObject({ text: expect.stringContaining('gathers their current role and context') });
+    expect(protocol.guide[0]).toMatchObject({
+      text: 'In one or two brief sentences, thank them for taking part and say there will be about 2 main questions. Then ask one plain, open question about their current role and context, without praising or evaluating, so that it does not feel like a form.',
+    });
+    expect(protocol.guide.slice(-2).map((item) => item.kind === 'closing' && item.text)).toEqual([
+      'Is there anything else about what we have talked about that you\'d like to explore or share?',
+      'As a final question - do you have any feedback for the researchers about this study or interview experience?',
+    ]);
     expect(new Set(protocol.guide.map((item) => item.id)).size).toBe(protocol.guide.length);
   });
 

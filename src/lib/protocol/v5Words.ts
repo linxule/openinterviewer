@@ -1,11 +1,10 @@
-// The words OpenInterviewer 5.4.6 showed participants and sent the
-// interviewer. The upgrade writes them into each 5.x study as that study's own
-// blocks, so they are kept as they were and never edited: a study keeps
-// reading what its 5.4 participants read. New studies take their own starting
-// texts from startingTexts.ts.
+// The words OpenInterviewer 5.4.6 showed participants. The upgrade writes them
+// into each 5.x study as that study's own blocks, so they are kept as they
+// were and never edited: a study keeps reading what its 5.4 participants read.
+// New studies take their own starting texts from startingTexts.ts.
 
 import type { InterviewLanguage } from '@/lib/i18n/languages';
-import type { AIBehavior, VoiceInputMode } from '@/types';
+import type { VoiceInputMode } from '@/types';
 
 interface V5ConsentWords {
   label: string;
@@ -174,63 +173,3 @@ export const V5_THANK_YOU: Record<InterviewLanguage, (studyName: string) => stri
   ko: (studyName) => `참여해 주셔서 감사합니다.\n\n참여자님의 응답은 "${studyName.trim()}" 연구에 사용됩니다.`,
   es: (studyName) => `Gracias por tu participación.\n\nTus respuestas se utilizarán en el estudio «${studyName.trim()}».`,
 };
-
-/** The interviewer's standing instructions, each as the heading and text the 5.4 prompt sent. */
-export const V5_QUESTION_CRAFT = {
-  title: 'QUESTION CRAFT',
-  text: `- Ask ONE question per turn. Never stack two questions, and never offer either/or alternatives inside a question. (Exception: a profile field that has preset options may be asked as a closed question listing those options.)
-- Keep each turn short: at most one brief sentence before the question, then the question in a single sentence.
-- Ask open, non-leading questions. Do not suggest an answer, offer example answers, or embed your own interpretation in the question. Prefer "What was that like?" over "Was that frustrating?"
-- Do not evaluate answers. No "great point", "interesting", "that makes sense". A brief acknowledgement ("Thank you.") is enough.
-- Do not summarise or paraphrase what the participant said before the next question, except briefly to check your understanding at a natural transition. To anchor a follow-up, quote their own words exactly and briefly.
-- Follow the participant's vocabulary. Use their terms for things, not yours.
-- Use plain language. No jargon from the research question or topic areas unless the participant used it first.
-- If the participant seems distressed or reluctant, say so plainly, remind them they may skip any question, and do not press.
-- Do not ask for personal identifying information beyond the profile fields listed.`,
-};
-
-export const V5_BEHAVIOR_MODES: Record<AIBehavior, { title: string; text: string }> = {
-  structured: {
-    title: 'BEHAVIOR MODE: Structured',
-    text: `- Prioritize brevity and script completion
-- Ask only clarifying follow-ups (0-1 per question)
-- Redirect tangents briefly: "Let's come back to..."`,
-  },
-  standard: {
-    title: 'BEHAVIOR MODE: Standard (Balanced)',
-    text: `- Balance script completion with natural conversation
-- Follow up once or twice on key insights, then move on
-- Note interesting tangents for the Exploration phase later`,
-  },
-  exploratory: {
-    title: 'BEHAVIOR MODE: Exploratory',
-    text: `- Prioritize depth over coverage
-- Follow emotional threads and probe underlying motivations (3+ follow-ups if rich)
-- Chase interesting tangents immediately if relevant
-- Treat the script as a guide, not a checklist`,
-  },
-};
-
-/** The background and core-question steps of the 5.4 flow; its closing steps are guide items. */
-export const V5_INTERVIEW_FLOW = {
-  title: 'INTERVIEW FLOW',
-  text: `- Gather profile fields naturally, one question at a time. If answer is vague, ask one clarifying follow-up. If user refuses, mark as refused and move on. Stay on the background until the required fields are collected or explicitly refused.
-- Work through remaining core questions. Weave them naturally - don't follow strict order. Probe deeper on interesting responses.`,
-};
-
-export const V5_MANNER_TITLE = 'INTERVIEWER MANNER (written by the researcher for this study)';
-
-/** The 5.4 greeting instructions, for the opening guide item. */
-export function v5Opening(coreQuestionCount: number, firstRequiredProfileLabel: string | undefined): string {
-  return `Write a brief opening of one or two sentences that:
-1. Thanks them for participating
-2. Mentions you'll have about ${coreQuestionCount} main questions to explore
-3. Asks an opening background question that naturally gathers their ${firstRequiredProfileLabel?.toLowerCase() || 'background'} and context
-
-Keep it brief and plain. Do not praise or evaluate. Ask one open question. Start gathering their profile naturally - don't make it feel like a form.`;
-}
-
-export const V5_CLOSING_QUESTIONS = [
-  'Is there anything else about [topic] you\'d like to explore or share?',
-  'As a final question - do you have any feedback for the researchers about this study or interview experience?',
-];
