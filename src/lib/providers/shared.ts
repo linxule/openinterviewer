@@ -63,8 +63,8 @@ export function providerResult<T>(
 }
 
 /**
- * Every adapter call goes through the installation's Cloudflare AI Gateway,
- * which `aiTransport` records; a stored execution without it ran direct (5.x).
+ * Every endpoint the application builds is the installation's Cloudflare AI
+ * Gateway (`providerEndpoint`), so every execution records it.
  */
 export function execution(
   provider: AIProviderType,

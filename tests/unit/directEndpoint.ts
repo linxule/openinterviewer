@@ -9,7 +9,10 @@ export const DIRECT_BASE_URL: Readonly<Record<AIProviderType, string>> = {
   openrouter: 'https://openrouter.ai/api/v1',
 };
 
-/** A provider's own API with no extra headers, for an adapter a test constructs itself. */
+/**
+ * A provider's own API with no extra headers, for an adapter a test constructs itself.
+ * Results built on it still carry the application's `aiTransport: 'cloudflare-gateway'`.
+ */
 export function directEndpoint(provider: AIProviderType): ProviderEndpoint {
   return { baseURL: DIRECT_BASE_URL[provider], headers: {} };
 }
