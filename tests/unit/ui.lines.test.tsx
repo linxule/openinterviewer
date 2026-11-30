@@ -43,6 +43,20 @@ describe('the lines', () => {
     expect(link).toHaveTextContent('2 Dec · Complete');
   });
 
+  it('names the people who have marked an interview, inside its row’s link', () => {
+    render(
+      <Register label="Latest interviews">
+        <RegisterRow href="/i/38" title="Interview 38" markedBy={['Ana Silva', 'Ben Okafor']} facts={['1 Dec']} />
+        <RegisterRow href="/i/41" title="Interview 41" facts={['2 Dec']} />
+      </Register>
+    );
+    const [read, unread] = screen.getAllByRole('link');
+    expect(read).toHaveTextContent('Interview 38Marked by Ana Silva, Ben Okafor1 Dec');
+    expect(within(read).getByText('Ana Silva')).toHaveClass('mark-name');
+    expect(unread).not.toHaveTextContent('Marked by');
+    expect(unread.querySelector('.mark-name')).toBeNull();
+  });
+
   it('says an empty state as a sentence with its one action', () => {
     render(<Empty action={<a href="/new">New study</a>}>No studies yet.</Empty>);
     expect(screen.getByText('No studies yet.')).toBeInTheDocument();

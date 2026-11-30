@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import type { Ground } from './grounds'
 
 const KEY = 'oi-theme'
 const CHANGED = 'oi-theme-changed'
@@ -28,11 +29,12 @@ function subscribe(onChange: () => void) {
  * The researcher's pages, inside the one element Night can reach. It sits in
  * the researcher layout, never the root one, so participant pages are Paper by
  * construction, also after a client-side navigation. Its inline script applies
- * the remembered choice before the first paint.
+ * the remembered choice before the first paint. It is a ground host: in Paper
+ * a page that holds a study stands on that study's colour, edge to edge.
  */
 export function ResearcherScope({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div data-researcher-scope="" suppressHydrationWarning className={cn('min-h-dvh bg-paper-0 text-ink-700', className)}>
+    <div data-researcher-scope="" data-ground-host="" suppressHydrationWarning className={cn('min-h-dvh bg-paper-0 text-ink-700', className)}>
       <script
         type={typeof window === 'undefined' ? 'text/javascript' : 'text/plain'}
         suppressHydrationWarning
@@ -76,8 +78,8 @@ export function NightToggle({ className }: { className?: string }) {
       aria-pressed={theme === 'night'}
       onClick={toggle}
       className={cn(
-        'min-h-11 font-sans text-meta underline-offset-4 hover:underline md:min-h-8',
-        theme === 'night' ? 'font-semibold text-ink-900' : 'text-ink-500',
+        'min-h-11 px-2 font-sans text-meta font-semibold md:min-h-8',
+        theme === 'night' ? 'bg-ink-900 text-paper-0' : 'text-ink-900 underline decoration-1 underline-offset-4 hover:decoration-2',
         className
       )}
     >
@@ -96,17 +98,41 @@ export interface PaperFrameProps {
 }
 
 /**
- * The participant's page inside a researcher's screen: always Paper, framed by
- * a hairline, so what the researcher sees is what a participant will see.
+ * The participant's page inside a researcher's screen: always Paper, held in
+ * a frame of the study's colour, so what the researcher sees is what a
+ * participant will see and whose page it is shows before a word is read.
  */
 export function PaperFrame({ label, aside, children, className }: PaperFrameProps) {
   return (
-    <section aria-label={label} data-theme="paper" className={cn('border border-ink-300 bg-paper-0 text-ink-700', className)}>
-      <div className="flex items-baseline justify-between gap-4 border-b border-ink-300 px-4 py-2 font-sans text-meta text-ink-500">
+    <section aria-label={label} data-theme="paper" data-participant="" data-surface="field" className={cn('bg-paper-0 p-1.5 text-ink-900', className)}>
+      <div className="flex items-baseline justify-between gap-4 px-2.5 pb-2 pt-1.5 font-sans text-meta font-semibold">
         <span>{label}</span>
         {aside ? <span>{aside}</span> : null}
       </div>
-      <div className="px-5 py-6">{children}</div>
+      <div data-surface="sheet" className="bg-paper-0 px-5 py-7 text-ink-700">{children}</div>
     </section>
+  )
+}
+
+export interface ParticipantPageProps {
+  /** The study's colour: its stored choice, or `groundOf(studyId)`. */
+  ground: Ground
+  children: ReactNode
+  className?: string
+}
+
+/**
+ * A participant's own page: always Paper, standing on the study's colour. On
+ * a phone the colour is a band at the head of a white sheet; on a wide screen
+ * it is the ground on both sides of the reading column. Nothing is written on
+ * the colour, so the page stays quiet: the sheet holds every word.
+ */
+export function ParticipantPage({ ground, children, className }: ParticipantPageProps) {
+  return (
+    <div data-theme="paper" data-participant="" data-ground={ground} data-surface="field" className={cn('flex min-h-dvh flex-col bg-paper-0 pt-6 sm:px-8 sm:pt-16', className)}>
+      <div data-surface="sheet" className="mx-auto w-full max-w-[40rem] flex-1 bg-paper-0 px-5 py-8 text-ink-700 sm:px-10 sm:py-12">
+        {children}
+      </div>
+    </div>
   )
 }

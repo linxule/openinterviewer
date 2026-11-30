@@ -15,6 +15,6 @@ export function Code({ label, proposed = false }: CodeProps) {
       <span className="font-normal"> · proposed</span>
     </span>
   ) : (
-    <span className="font-sans font-semibold text-ink-900">{label}</span>
+    <span className="font-sans font-bold text-ink-900">{label}</span>
   )
 }

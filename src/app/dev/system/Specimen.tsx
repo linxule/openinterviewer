@@ -27,6 +27,8 @@ import {
   SearchField,
   Field,
   Gap,
+  Ground,
+  GROUNDS,
   Label,
   Mark,
   MarkNote,
@@ -35,32 +37,41 @@ import {
   Notice,
   Page,
   PaperFrame,
+  ParticipantPage,
   PersonLine,
   Register,
   TextLink,
   RegisterRow,
   ResearcherScope,
   Section,
-  Rule,
   StudyFrame,
   STUDY_STATE_WORDS,
+  StudyRow,
   Transcript,
   Turn,
   Verbatim,
   VersionLine,
+  Wordmark,
+  GroundChoice,
+  type GroundName,
 } from '@/components/ui'
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 11, 2, 15, 20)
-const STUDY = { studyId: 'classroom-ai', studyName: 'Classroom AI, spring', project: { name: 'Teachers and AI', href: '#' } }
+const PROJECT = { name: 'Teachers and AI', href: '#' }
+// Three studies of one project, each on its own colour. The first is the study the Overview and
+// Protocol pages show, on the colour its id is assigned; the other two hold a stored choice.
+const STUDY = { studyId: 'study-classroom', studyName: 'Classroom AI, spring', project: PROJECT }
+const MARKING = { studyId: 'study-marking', studyName: 'Marking with machines', project: PROJECT, ground: 'forest' } as const
+const STAFFROOM = { studyId: 'study-staffroom', studyName: 'Staffroom talk', project: PROJECT, ground: 'marigold' } as const
 const noop = () => {}
 
 export function Specimen() {
   return (
     <ResearcherScope>
-      <div className="border-b border-ink-300">
+      <div>
         <Page className="flex min-h-12 items-center justify-between gap-4 font-sans">
-          <span className="text-body font-semibold text-ink-900">OpenInterviewer</span>
+          <Wordmark />
           <span className="flex items-center gap-4 text-meta text-ink-500">
             <span>Ana Silva</span>
             <NightToggle />
@@ -69,6 +80,9 @@ export function Specimen() {
       </div>
       <div className="pb-24">
         <Parts />
+        <Composed id="studies" title="The studies in a project: each on its own colour">
+          <StudiesExample />
+        </Composed>
         <Composed id="protocol" title="A protocol, beside the participant’s page">
           <ProtocolExample />
         </Composed>
@@ -78,17 +92,73 @@ export function Specimen() {
         <Composed id="overview" title="A study’s overview on day 10">
           <OverviewExample />
         </Composed>
+        <Composed id="participant" title="What a participant sees on a phone: the consent page, and the interview">
+          <ParticipantExample />
+        </Composed>
       </div>
     </ResearcherScope>
   )
 }
 
+const STUDIES = [
+  { name: 'Classroom AI, spring', ground: 'vermilion', facts: ['Taking participants', '41 interviews', 'version 5'] },
+  { name: 'Marking with machines', ground: 'forest', facts: ['Taking participants', '12 interviews', 'version 2'] },
+  { name: 'Staffroom talk', ground: 'marigold', facts: ['Paused', '63 interviews', 'version 9'] },
+  { name: 'What the head of department said', ground: 'cobalt', facts: ['No participant link yet', 'version 1'] },
+  { name: 'Homework, after', ground: 'pink', facts: ['Not saved yet'] },
+] as const
+
+function StudiesExample() {
+  return (
+    <div>
+      <PageHeading title="Teachers and AI" actions={<Button variant="primary">New study</Button>} />
+      <p className="mt-3"><Facts items={['5 studies', 'You own this project', '3 people']} /></p>
+      <Register label="Studies" className="mt-8">
+        {STUDIES.map((study) => (
+          <StudyRow key={study.name} href="#" name={study.name} ground={study.ground} facts={study.facts} />
+        ))}
+      </Register>
+    </div>
+  )
+}
+
+function ParticipantExample() {
+  return (
+    <div className="grid gap-10 sm:grid-cols-2 lg:max-w-[52rem]">
+      <ParticipantPage ground="vermilion" className="min-h-0 sm:px-0 sm:pt-10">
+        <div className="space-y-6">
+          <div className="space-y-2">
+            <Label>Research consent</Label>
+            <Verbatim as="h2" size="display" className="text-ink-900">Classroom AI, spring</Verbatim>
+          </div>
+          <Verbatim size="prose">This study asks secondary teachers how they decide to use AI tools in their lessons. It is run by the School of Education.</Verbatim>
+          <Verbatim size="prose">The interview takes about twenty minutes. You can skip any question, and you can stop at any time.</Verbatim>
+          <Button variant="primary" className="w-full whitespace-normal">I consent — begin the interview</Button>
+        </div>
+      </ParticipantPage>
+      <ParticipantPage ground="vermilion" className="min-h-0 sm:px-0 sm:pt-10">
+        <div className="space-y-7">
+          <Turn speaker="interviewer">How did you first come to use an AI tool in a lesson?</Turn>
+          <Turn speaker="participant">It was for marking essays, honestly. I hadn’t planned it at all. My colleague showed me on a Friday afternoon.</Turn>
+          <Turn speaker="interviewer">What happened when you handed those essays back?</Turn>
+          <Field label="Your answer" voice="words">
+            <textarea rows={3} placeholder="Write your answer here" />
+          </Field>
+          <div className="flex flex-wrap justify-between gap-3">
+            <Button>Finish</Button>
+            <Button variant="primary">Send</Button>
+          </div>
+        </div>
+      </ParticipantPage>
+    </div>
+  )
+}
+
 function Composed({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} aria-label={title} className="mt-12 border-t border-ink-300 py-10">
+    <section id={id} aria-label={title} data-ground-host="" className="bg-paper-0 pb-12 pt-6 text-ink-900">
       <Page>
-        <Label>Composed</Label>
-        <p className="mb-10 font-sans text-meta text-ink-500">{title}</p>
+        <p className="mb-6 font-sans text-meta font-semibold">Composed · {title}</p>
         {children}
       </Page>
     </section>
@@ -97,9 +167,9 @@ function Composed({ id, title, children }: { id: string; title: string; children
 
 function Part({ name, use, wide = false, children }: { name: string; use: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className={wide ? 'border-t border-ink-300 py-7' : 'border-t border-ink-300 py-7 lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12'}>
+    <div className={wide ? 'py-10' : 'py-10 lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12'}>
       <div className="mb-4 font-sans lg:mb-0">
-        <p className="text-body font-semibold text-ink-900">{name}</p>
+        <p className="text-heading text-ink-900">{name}</p>
         <p className="mt-1 text-meta text-ink-500">{use}</p>
       </div>
       <div className="min-w-0">{children}</div>
@@ -108,52 +178,82 @@ function Part({ name, use, wide = false, children }: { name: string; use: string
 }
 
 const SWATCHES = [
-  ['paper-0', 'bg-paper-0', 'The page'],
-  ['paper-1', 'bg-paper-1', 'Raised: the open row, a frame'],
-  ['paper-2', 'bg-paper-2', 'Recessed: fields, the notice'],
-  ['ink-900', 'bg-ink-900', 'Headings, a participant’s words'],
+  ['paper-0', 'bg-paper-0', 'The sheet: where people read and write'],
+  ['paper-2', 'bg-paper-2', 'A flat grey field: somewhere to write, a row under the pointer'],
+  ['ink-900', 'bg-ink-900', 'Headings, a participant’s words, everything that acts'],
   ['ink-700', 'bg-ink-700', 'Body'],
   ['ink-500', 'bg-ink-500', 'Facts, the interviewer’s voice'],
-  ['ink-400', 'bg-ink-400', 'Edges of controls'],
-  ['ink-300', 'bg-ink-300', 'Rules'],
-  ['action', 'bg-action', 'Links, buttons, focus, the current place'],
-  ['error', 'bg-error', 'What failed'],
+  ['ink-400', 'bg-ink-400', 'A control that is “not now”'],
 ] as const
+
+const SHELF = [
+  'Classroom AI, spring',
+  'Night shifts',
+  'Leaving the field',
+  'First-year writers',
+  'Care work, counted',
+  'The repair café',
+  'Who reviews the reviewers',
+  'After the merger',
+  'Borrowed languages',
+  'Allotment politics',
+  'Teaching with ghosts',
+  'What the lab remembers',
+] as const
+
+function GroundChoiceDemo() {
+  const [ground, setGround] = useState<GroundName>('vermilion')
+  return <GroundChoice legend="Colour" value={ground} onChange={setGround} className="mt-6" />
+}
 
 function Parts() {
   return (
     <section id="parts" aria-label="Parts" className="py-10">
       <Page>
       <h1 className="font-sans text-title text-ink-900">The design system</h1>
-      <p className="mt-2 max-w-measure font-sans text-body text-ink-700">
-        Serif is people writing for people. Sans is the interface and the model. A person’s mark is a solid line;
-        the model’s suggestion is dotted until a person stands behind it.
+      <p className="mt-3 max-w-measure font-sans text-body text-ink-700">
+        Their study, their reading. The tool has no colour of its own. A study’s colour is the ground of its frame;
+        the page where people read and write is printed black on white, and the only colour on it is what a person
+        marked, in the same study’s hue. What the model suggests is open: a dashed outline, a mark not yet made.
       </p>
 
-      <div className="mt-10">
-        <Part name="Colour" use="Each hue has one job. Wine and ochre live only inside their parts.">
-          <ul className="grid grid-cols-2 gap-x-6 gap-y-3 font-sans sm:grid-cols-3 lg:grid-cols-4">
+      <div className="mt-6">
+        <Part wide name="A study’s colour" use="Twelve fields, handed out in this order so a project’s studies differ. Each is a ground with the type that reads on it, and below it the study’s marking ink: the same hue at one luminance, so every mark reads on white and in Night.">
+          <ul className="mt-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+            {GROUNDS.map((ground, index) => (
+              <li key={ground} className="flex flex-col">
+                <Ground ground={ground} className="flex min-h-36 flex-1 flex-col justify-between p-4">
+                  <Verbatim as="span" className="text-heading font-extrabold">{SHELF[index]}</Verbatim>
+                  <span className="mt-4 font-sans text-meta font-semibold">{ground}</span>
+                </Ground>
+                <div data-ground={ground} data-surface="sheet" className="bg-paper-0 px-4 py-3">
+                  <Verbatim as="span" size="prose" className="text-ink-900">
+                    <Mark by={{ kind: 'person', name: 'Ana Silva' }}>marked</Mark> and <Mark by={{ kind: 'model' }}>open</Mark>
+                  </Verbatim>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <GroundChoiceDemo />
+        </Part>
+
+        <Part name="The tool’s ink" use="No hue of its own: black and white, a grey field to write on, and red only for what failed or deletes. With no study on screen a mark is grey.">
+          <ul className="grid grid-cols-2 gap-x-6 gap-y-4 font-sans sm:grid-cols-3">
             {SWATCHES.map(([token, swatch, job]) => (
               <li key={token} className="flex items-start gap-3">
-                <span className={`mt-0.5 size-8 shrink-0 border border-ink-300 ${swatch}`} />
+                <span className={`mt-0.5 size-10 shrink-0 outline-1 outline-ink-900 ${swatch}`} />
                 <span>
-                  <span className="block text-meta font-medium text-ink-900">{token}</span>
+                  <span className="block text-meta font-bold text-ink-900">{token}</span>
                   <span className="block text-meta text-ink-500">{job}</span>
                 </span>
               </li>
             ))}
-            <li className="flex items-start gap-3">
-              <span className="mt-2 w-8 shrink-0"><Mark by={{ kind: 'person', name: 'Ana Silva' }}>{'  '}</Mark></span>
-              <span>
-                <span className="block text-meta font-medium text-ink-900">evidence</span>
-                <span className="block text-meta text-ink-500">Words located in a transcript</span>
-              </span>
-            </li>
           </ul>
         </Part>
 
-        <Part name="Type" use="Each size has one job. The model never speaks in serif.">
+        <Part name="Type" use="Each size has one job. Serif is a person’s words: the study’s name, a participant’s answer, a memo. The model never speaks in serif.">
           <div className="space-y-5">
+            <Verbatim size="cover" className="text-ink-900">Classroom AI, spring</Verbatim>
             <Verbatim size="display" className="text-ink-900">Classroom AI, spring</Verbatim>
             <p className="font-sans text-title text-ink-900">Interview 12</p>
             <p className="font-sans text-heading text-ink-900">Consent page</p>
@@ -187,10 +287,13 @@ function Parts() {
           </div>
         </Part>
 
-        <Part name="Field and Choice" use="Words a participant will read keep their serif while they are edited.">
+        <Part name="Field and Choice" use="Words a participant will read keep their serif while they are edited. What is wrong with a field is said under it, in the error ink, and its line turns the same.">
           <div className="grid max-w-measure gap-5">
             <Field label="Study name">
               <input defaultValue="Classroom AI, spring" />
+            </Field>
+            <Field label="Contact" error="Add an address a participant can write to.">
+              <input defaultValue="" />
             </Field>
             <Field label="Block text (French)" voice="words">
               <textarea rows={3} lang="fr" defaultValue="Vous pouvez arrêter à tout moment. Si vous arrêtez en cours de route, ce que vous avez dit est supprimé." />
@@ -200,7 +303,7 @@ function Parts() {
           </div>
         </Part>
 
-        <Part wide name="Transcript, Mark and MarkNote" use="Who marked what, at a glance: solid is a person, dotted is a suggestion.">
+        <Part wide name="Transcript, Mark and MarkNote" use="Who marked what, at a glance: filled with the study’s marker is a person, an empty dashed outline is a suggestion.">
           <Transcript>
             <Turn speaker="interviewer" turnIndex={3} showCoordinate notes={null}>
               How did you first come to use an AI tool in a lesson?
@@ -275,16 +378,16 @@ function Parts() {
             <p><Facts items={[ENDING_WORDS.lapsed, 'Dec 1, 2026', '21 minutes', 'French']} /></p>
             <VersionLine version={5} by="Ana Silva" at={NOW - 3 * DAY}>3 in progress on version 4</VersionLine>
             <VersionLine version={1} by="upgrade" at={NOW - 30 * DAY} />
-            <ul className="border-t border-ink-300">
+            <ul>
               <PersonLine name="Ana Silva" email="ana@uni.example" role="owner" />
               <PersonLine name="Ben Okafor" email="ben@uni.example" role="write" controls={<><Button variant="text">Change to Can read</Button><Button variant="text">Remove</Button></>} />
               <PersonLine name={null} email="dana@uni.example" role="read" controls={<Button variant="text">Remove</Button>} />
             </ul>
             <Register label="Latest interviews">
-              <RegisterRow href="#" title="Interview 41" facts={['Dec 2, 2026', ENDING_WORDS.concluded]} />
+              <RegisterRow href="#" title="Interview 41" markedBy={['Ana Silva', 'Ben Okafor']} facts={['Dec 2, 2026', ENDING_WORDS.concluded]} />
               <RegisterRow href="#" title="Interview 40" facts={['Dec 1, 2026', ENDING_WORDS.finished]} />
             </Register>
-            <ul aria-label="Participant links (specimen)" className="border-t border-ink-300">
+            <ul aria-label="Participant links (specimen)">
               <LinkLine
                 name="Panel A"
                 facts={['Made Nov 20', 'no expiry', '31 interviews']}
@@ -330,7 +433,7 @@ function Parts() {
           <div className="max-w-measure space-y-4">
             <Notice actions={<><Button>Use saved version</Button><Button variant="primary">Save my draft as the next version</Button></>}>
               <p className="font-medium">Ben Okafor saved version 4 while you were editing; your draft is still here.</p>
-              <div className="mt-4 space-y-5 border-t border-ink-300 pt-4">
+              <div className="mt-4 space-y-5 pt-2">
                 <div>
                   <Label>Consent page, block 1</Label>
                   <Changes
@@ -368,10 +471,10 @@ function Parts() {
           </ConfirmInPlace>
         </Part>
 
-        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper.">
-          <div className="max-w-[28rem]">
+        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said inside a heavy dashed outline: nobody stands behind it yet.">
+          <div data-ground="vermilion" className="max-w-[28rem] space-y-4">
             <Disclosure>This is a practice interview. It uses the study’s model and won’t appear in Interviews.</Disclosure>
-            <PaperFrame label="What a participant reads" aside="English" className="border-t-0">
+            <PaperFrame label="What a participant reads" aside="English">
               <Verbatim size="prose" className="text-ink-900">Thank you for your time. If you want to add anything later, write to a.silva@uni.example.</Verbatim>
             </PaperFrame>
           </div>
@@ -385,7 +488,7 @@ function Parts() {
 function PageHeadingDemo() {
   // The specimen already has its h1; this one sits in its own labelled region.
   return (
-    <section aria-label="PageHeading (specimen)" className="border border-dashed border-ink-300 p-4">
+    <section aria-label="PageHeading (specimen)">
       <PageHeading title="Studies" actions={<Button variant="primary">New study</Button>} />
     </section>
   )
@@ -425,7 +528,7 @@ function SectionDemo() {
       id="specimen-settings"
       title="Settings"
       fold={{ open, onToggle: () => setOpen(!open), summary: 'English and French · Gemini 4 Neon · unfinished interviews discarded' }}
-      className="border-t-0 pt-0"
+      className="pt-0"
     >
       <ChoiceDemo />
     </Section>
@@ -529,7 +632,7 @@ function ProtocolExample() {
         </div>
       </section>
 
-      <section aria-labelledby="ex-guide" className="mt-12 border-t border-ink-300 pt-7">
+      <section aria-labelledby="ex-guide" className="mt-16">
         <h2 id="ex-guide" className="font-sans text-heading text-ink-900">Interview guide</h2>
         <p className="mt-1 max-w-measure font-sans text-body text-ink-500">
           Given to the interviewer as what to ask, in this order. The interviewer words each question in the conversation.
@@ -558,7 +661,7 @@ function ProtocolExample() {
 function InterviewExample() {
   return (
     <StudyFrame
-      {...STUDY}
+      {...MARKING}
       place="interviews"
       heading="Interview 12"
       role="write"
@@ -634,7 +737,7 @@ function InterviewExample() {
         </Turn>
       </Transcript>
 
-      <section aria-labelledby="ex-memos" className="mt-14 max-w-measure border-t border-ink-300 pt-7">
+      <section aria-labelledby="ex-memos" className="mt-16 max-w-measure">
         <div className="flex items-baseline justify-between gap-4">
           <h2 id="ex-memos" className="font-sans text-heading text-ink-900">Memos on this interview</h2>
           <Button variant="text">Add a memo</Button>
@@ -663,7 +766,7 @@ function InterviewExample() {
 function OverviewExample() {
   return (
     <StudyFrame
-      {...STUDY}
+      {...STAFFROOM}
       place="overview"
       heading="Overview"
       role="write"
@@ -709,7 +812,7 @@ function OverviewExample() {
           <div className="mt-3">
             <LinkMade name="Panel B" url="https://interviews.uni.example/p/7Qx2-kd81-Lm4w" onDismiss={noop} />
           </div>
-          <ul aria-label="Participant links" className="mt-6 border-t border-ink-300">
+          <ul aria-label="Participant links" className="mt-6">
             <LinkLine
               name="Panel A"
               facts={['Made Nov 20', 'no expiry', '31 interviews']}
@@ -741,7 +844,6 @@ function OverviewExample() {
           </div>
         </section>
       </div>
-      <Rule className="mt-14" />
     </StudyFrame>
   )
 }

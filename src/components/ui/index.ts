@@ -12,7 +12,11 @@ export { Field, type FieldProps } from './Field'
 
 // Frame
 export { StudyFrame, PageHeading, type StudyFrameProps, type PageHeadingProps } from './StudyFrame'
-export { ResearcherScope, NightToggle, PaperFrame, type PaperFrameProps } from './Theme'
+export { ResearcherScope, NightToggle, PaperFrame, ParticipantPage, type PaperFrameProps, type ParticipantPageProps } from './Theme'
+export { Ground, type GroundProps } from './Ground'
+export { GROUNDS, GROUND_COLOURS, GROUND_WORDS, groundOf, nextGround, isGround, type Ground as GroundName } from './grounds'
+export { GroundChoice, type GroundChoiceProps } from './GroundChoice'
+export { Wordmark } from './Wordmark'
 
 // Writing
 export { BlockList, Block, type BlockListProps, type BlockProps } from './Block'
@@ -23,7 +27,7 @@ export { SearchField, type SearchFieldProps } from './Search'
 
 // Reading
 export { Transcript, Turn, type TurnProps } from './Turn'
-export { Mark, MarkNote, type MarkedBy, type MarkProps, type MarkNoteProps } from './Mark'
+export { Mark, MarkNote, MarkedName, type MarkedBy, type MarkProps, type MarkNoteProps } from './Mark'
 export { Citation, type CitationProps } from './Citation'
 export { Code, type CodeProps } from './Code'
 export { Memo, type MemoProps } from './Memo'
@@ -35,6 +39,7 @@ export {
   PersonLine,
   Register,
   RegisterRow,
+  StudyRow,
   Empty,
   LinkLine,
   LinkMade,
@@ -43,6 +48,7 @@ export {
   type PersonLineProps,
   type RegisterProps,
   type RegisterRowProps,
+  type StudyRowProps,
   type EmptyProps,
   type LinkLineProps,
   type LinkMadeProps,

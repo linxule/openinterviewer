@@ -12,7 +12,7 @@ export const Rule = forwardRef<HTMLHRElement, RuleProps>(function Rule(
   return (
     <hr
       ref={ref}
-      className={cn('border-0 border-t', strong ? 'border-ink-500' : 'border-ink-300', className)}
+      className={cn('border-0 border-ink-900', strong ? 'border-t-4' : 'border-t-2', className)}
       {...props}
     />
   )

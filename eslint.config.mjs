@@ -31,16 +31,18 @@ const laws = [
   },
   {
     name: 'evidence',
-    regex: '(text|bg|border|decoration|outline|ring|fill|stroke|from|via|to|shadow)-evidence|var\\(--evidence|trace-ring|trace-draw',
-    only: ['Citation.tsx', 'Mark.tsx', 'Turn.tsx'],
+    // The marking ink is a person's, put on the sheet only by the reading parts.
+    // `mark-choosing` is free: words being chosen take the marker wherever a place picks them.
+    regex: '(text|bg|border|decoration|outline|ring|fill|stroke|from|via|to|shadow)-evidence(-ink)?|var\\(--evidence|mark-(made|open|name)|trace-ring|trace-draw',
+    only: ['Mark.tsx', 'Turn.tsx'],
     message:
-      'Wine means words located in a transcript. Use Mark, MarkNote, Citation or Turn traced (docs/design/SYSTEM.md, Colour).',
+      'The marker is put on the sheet by a person reading, and it has one look. Use Mark, MarkNote, MarkedName, or Turn traced (docs/design/DIRECTION.md, Marks).',
   },
   {
     name: 'disclosure',
     regex: '(text|bg|border|decoration|outline|ring|fill|stroke)-disclosure|var\\(--disclosure',
     only: ['Disclosure.tsx'],
-    message: 'Ochre means “what a participant is told”. Use Disclosure (docs/design/SYSTEM.md, Colour).',
+    message: 'The dashed outline round what a participant is told (a preview, a practice, synthetic) has one look. Use Disclosure (docs/design/DIRECTION.md).',
   },
   {
     name: 'success',
@@ -48,6 +50,17 @@ const laws = [
     message: 'Success has no colour: say what happened in words (docs/design/SYSTEM.md, Kill list).',
   },
 ];
+
+// A study's colour and the surfaces drawn on it are set by the frame parts
+// (StudyFrame, PaperFrame, ParticipantPage, Ground, StudyRow, ActionBar,
+// Notice, Disclosure), never by a place: a place passes a `ground`, it does
+// not paint one. Matched against JSX attributes, outside src/components/ui.
+const GROUND_LAW = {
+  name: 'ground',
+  selector: 'JSXAttribute[name.name=/^data-(ground|ground-host|study|surface)$/]',
+  message:
+    'A study’s colour comes through the frame parts: StudyFrame, PaperFrame, ParticipantPage, Ground or StudyRow (docs/design/DIRECTION.md).',
+};
 
 const DIALOG_MESSAGE =
   'Browser dialogs are banned. Ask in place with ConfirmInPlace; say a failure in a Notice (docs/design/SYSTEM.md, Laws).';
@@ -72,7 +85,8 @@ const listedBreaks = {
   'src/components/DemoSimulation.tsx': ['evidence'],
   'src/components/InterviewDetail.tsx': ['evidence'],
   'src/components/InterviewChat.tsx': ['serif'],
-  'src/components/ui/Notice.tsx': ['success'],
+  // The specimen stands several pages in one, so it marks where each would begin.
+  'src/app/dev/system/Specimen.tsx': ['ground'],
 };
 function syntaxRule(file) {
   const name = file.slice(file.lastIndexOf('/') + 1);
@@ -86,6 +100,7 @@ function syntaxRule(file) {
       { selector: `Literal[value=/${regex}/]`, message },
       { selector: `TemplateElement[value.raw=/${regex}/]`, message },
     ]),
+    ...(file.startsWith(UI) || breaks.includes(GROUND_LAW.name) ? [] : [{ selector: GROUND_LAW.selector, message: GROUND_LAW.message }]),
   ];
 }
 
@@ -116,6 +131,11 @@ export default defineConfig([
         }],
       }],
     },
+  },
+  {
+    // The parts themselves set a study's colour and its surfaces.
+    files: [`${UI}**/*.{ts,tsx}`],
+    rules: { 'no-restricted-syntax': syntaxRule(UI) },
   },
   ...exceptionFiles.map((file) => ({
     files: [file],

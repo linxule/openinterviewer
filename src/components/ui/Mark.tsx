@@ -10,7 +10,7 @@ export type MarkedBy =
   | { kind: 'person'; name: string }
   | { kind: 'model'; decision?: { kind: 'kept' | 'changed' | 'removed'; name: string } }
 
-/** Solid when a person stands behind it; dotted while it is the model's suggestion. */
+/** Marked when a person stands behind it; open while it is the model's suggestion. */
 function firm(by: MarkedBy): boolean {
   return by.kind === 'person' || (by.decision !== undefined && by.decision.kind !== 'removed')
 }
@@ -37,24 +37,32 @@ export interface MarkProps {
 }
 
 /**
- * Marked words inside a participant's turn. The line under them says who
- * stands behind the mark: solid wine for a person, dotted wine for the
- * model's suggestion. Where both marked the same words, render the person's.
- * A removed suggestion draws nothing in the text; its note says who removed it.
+ * Marked words inside a participant's turn. A person's mark is a stroke of
+ * the study's marking ink, the only colour on the sheet, and dark enough to
+ * stay a grey band where there is no colour at all. The model's suggestion
+ * is the outline of a mark not yet made, dashed and empty, in the tool's own
+ * ink. Keeping it fills it, and no word moves. Where both marked the same
+ * words, render the person's. A removed suggestion draws nothing in the
+ * text; its note says who removed it.
  */
 export function Mark({ by, children }: MarkProps) {
   if (removed(by)) return <>{children}</>
   return (
-    <mark
-      className={cn(
-        'bg-transparent text-inherit underline decoration-evidence underline-offset-[0.28em] [text-decoration-skip-ink:auto]',
-        firm(by) ? 'decoration-2' : 'decoration-dotted decoration-[1.5px]'
-      )}
-    >
+    <mark className={firm(by) ? 'mark-made' : 'mark-open'}>
       <span className="sr-only">{spoken(by)}</span>
       {children}
     </mark>
   )
+}
+
+/**
+ * A person's name where they marked or wrote while reading, under the
+ * study's marker: on a memo, and beside an interview they have marked. The
+ * marking ink is used here, in Mark, in MarkNote and on the words a person
+ * is choosing, and nowhere else.
+ */
+export function MarkedName({ children }: { children: string }) {
+  return <span className="mark-name font-bold">{children}</span>
 }
 
 export interface MarkNoteProps {
@@ -75,22 +83,26 @@ export interface MarkNoteProps {
 }
 
 /**
- * The note beside a mark. Its rule repeats the mark's line (solid for a
- * person, dotted for a suggestion); its byline is a name or "Suggested", in
- * the same place, so who marked what reads at a glance and on reading.
+ * The note beside a mark. Its edge repeats the mark: a bar of the marker for
+ * a person, a dashed black line for a suggestion. Its byline is a name or
+ * "Suggested", in the same place, so who marked what reads at a glance and
+ * on reading.
  */
 export function MarkNote({ by, code, reason, unlocated, actions, children }: MarkNoteProps) {
   const isRemoved = removed(by)
   return (
     <div
       className={cn(
-        'border-l-2 border-evidence pl-3 font-sans',
-        !firm(by) && 'border-dotted',
-        isRemoved && 'border-ink-300'
+        'pl-3 font-sans',
+        isRemoved
+          ? 'border-l-2 border-ink-400 pl-4'
+          : firm(by)
+            ? 'border-l-[6px] border-evidence'
+            : 'border-l-2 border-dashed border-ink-900 pl-4'
       )}
     >
-      {code ? <div className={cn('text-meta', isRemoved && 'line-through')}>{code}</div> : null}
-      <p className={cn('text-meta', by.kind === 'person' || by.decision ? 'text-ink-900' : 'text-ink-500')}>
+      {code ? <div className={cn('text-body', isRemoved && 'line-through')}>{code}</div> : null}
+      <p className={cn('text-meta', by.kind === 'person' || by.decision ? 'font-semibold text-ink-900' : 'text-ink-500')}>
         {byline(by)}
       </p>
       {unlocated !== undefined ? (

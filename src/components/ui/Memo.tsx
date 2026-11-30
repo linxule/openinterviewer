@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { MarkedName } from './Mark'
 import { Time } from './Time'
 
 export interface MemoProps {
@@ -13,15 +14,16 @@ export interface MemoProps {
 }
 
 /**
- * A person's note: their name and the date, then their words in serif. A memo
- * is a person writing for people, so it sits in the same face as the words it
- * is about, never in the model's.
+ * A person's note: their name under the study's marker and the date, then
+ * their words in serif. A memo is a person writing for people while they
+ * read, so it sits in the same face as the words it is about and carries the
+ * marking ink, never the model's dashes.
  */
 export function Memo({ author, at, editedAt, actions, children }: MemoProps) {
   return (
     <div>
       <p className="font-sans text-meta text-ink-500">
-        <span className="font-medium text-ink-900">{author}</span> · <Time at={at} />
+        <MarkedName>{author}</MarkedName> · <Time at={at} />
         {editedAt ? ' · edited' : null}
       </p>
       <p className="mt-1 whitespace-pre-wrap font-serif text-prose text-ink-900">{children}</p>

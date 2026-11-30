@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { forwardRef, type ButtonHTMLAttributes, type ComponentProps } from 'react'
 import { cn } from '@/lib/cn'
+import { Icon } from './Icon'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /**
@@ -12,35 +13,45 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 /** The look of a text action, shared by a text Button and a TextLink. */
-export const TEXT_ACTION = '-mx-1 rounded-xs px-1 text-meta text-action underline-offset-4 hover:underline'
+export const TEXT_ACTION = '-mx-1 px-1 text-meta font-semibold text-action hover:decoration-2'
 
 const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
-  primary: 'rounded-sm border border-action bg-action px-4 text-body text-paper-1 hover:bg-action/90',
-  quiet: 'rounded-sm border border-ink-400 px-4 text-body text-ink-900 hover:bg-paper-2',
+  primary: 'border-2 border-action bg-action px-5 text-body font-bold text-paper-1 hover:bg-paper-1 hover:text-action',
+  quiet: 'border-2 border-ink-900 px-5 text-body font-semibold text-ink-900 hover:bg-ink-900 hover:text-paper-1',
   // The padding widens the target; the negative margin keeps the words on the column's edge.
   text: TEXT_ACTION,
-  destructive: 'rounded-sm border border-error bg-error px-4 text-body text-paper-1 hover:bg-error/90',
+  destructive: 'border-2 border-error px-5 text-body font-bold text-error hover:bg-error hover:text-paper-1',
 }
 
 /**
- * A button. Disabled means "not now" (nothing to save, a request running) and
- * looks quiet, not faded; something a person may never do is not rendered.
+ * A button, printed: solid ink is the one thing the screen is for; an ink
+ * outline is the rest; underlined words are a control inside a row. Each
+ * turns to its negative under the pointer. The one that deletes is outlined
+ * and worded in the error ink, with the warning sign before its words, so it
+ * is told apart without colour too; red is only ever ink, never a field.
+ * Disabled means "not now" (nothing to save, a request running): it loses its
+ * fill and its ink and its edge goes dashed, the system's sign for what is
+ * not yet, so it reads on a study's colour too, where every ink is one; it
+ * keeps its place. Something a person may never do is not rendered.
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'quiet', className, ...props },
+  { variant = 'quiet', className, children, ...props },
   ref
 ) {
   return (
     <button
       ref={ref}
       className={cn(
-        'inline-flex min-h-11 items-center justify-center gap-2 font-sans font-medium transition-colors md:min-h-9',
+        'inline-flex min-h-11 items-center justify-center gap-2 font-sans transition-colors md:min-h-10',
         variantClassName[variant],
-        'disabled:cursor-not-allowed disabled:border-ink-300 disabled:bg-transparent disabled:text-ink-500 disabled:no-underline',
+        'disabled:cursor-not-allowed disabled:border-dashed disabled:border-ink-400 disabled:bg-transparent disabled:font-medium disabled:text-ink-500 disabled:no-underline disabled:hover:bg-transparent disabled:hover:text-ink-500',
         className
       )}
       {...props}
-    />
+    >
+      {variant === 'destructive' ? <Icon name="alert" size={18} /> : null}
+      {children}
+    </button>
   )
 })
 
@@ -48,7 +59,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 export function TextLink({ className, ...props }: ComponentProps<typeof Link>) {
   return (
     <Link
-      className={cn('inline-flex min-h-11 items-center font-sans font-medium md:min-h-9', TEXT_ACTION, className)}
+      className={cn('inline-flex min-h-11 items-center font-sans md:min-h-9', TEXT_ACTION, className)}
       {...props}
     />
   )

@@ -54,7 +54,7 @@ function Marked({ runs, kind }: { runs: Run[]; kind: 'removed' | 'added' }) {
         <Tag
           className={cn(
             'text-ink-900 decoration-ink-900 decoration-2',
-            kind === 'removed' ? 'line-through' : 'font-semibold underline underline-offset-[0.25em]'
+            kind === 'removed' ? 'line-through' : 'font-bold underline underline-offset-[0.25em]'
           )}
         >
           <span className="sr-only">{kind}: </span>
@@ -95,11 +95,11 @@ export function Changes({ before, after, voice = 'interface', lang }: ChangesPro
   return (
     <div className="space-y-3">
       <div>
-        <p className="font-sans text-meta font-semibold text-ink-900">{before.label}</p>
+        <p className="font-sans text-meta font-bold text-ink-900">{before.label}</p>
         {body(<Marked runs={runs.before} kind="removed" />)}
       </div>
       <div>
-        <p className="font-sans text-meta font-semibold text-ink-900">{after.label}</p>
+        <p className="font-sans text-meta font-bold text-ink-900">{after.label}</p>
         {body(<Marked runs={runs.after} kind="added" />)}
       </div>
     </div>

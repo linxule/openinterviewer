@@ -51,7 +51,7 @@ export function Citation({ label, question, children, open, onOpenChange, classN
         aria-expanded={isOpen}
         aria-controls={regionId}
         onClick={() => setOpen(!isOpen)}
-        className="rounded-xs border border-evidence px-1 align-super font-mono text-[11px] text-evidence"
+        className="bg-paper-2 px-1 align-super font-mono text-[11px] font-medium text-ink-900 underline decoration-[1.5px] underline-offset-2 aria-expanded:bg-ink-900 aria-expanded:text-paper-0 aria-expanded:no-underline"
       >
         {label}
       </button>
@@ -60,7 +60,7 @@ export function Citation({ label, question, children, open, onOpenChange, classN
           id={regionId}
           role="region"
           aria-labelledby={triggerId}
-          className="citation-note block border-l-2 border-evidence bg-paper-1 p-3 font-serif shadow-note"
+          className="citation-note mt-2 block border-l-[6px] border-ink-900 bg-paper-2 p-4 font-serif"
         >
           {question ? (
             <span className="mb-2 block font-sans text-question font-medium text-ink-500">{question}</span>

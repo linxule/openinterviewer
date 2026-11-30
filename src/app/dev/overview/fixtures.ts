@@ -21,7 +21,7 @@ export const PROJECT_ROLE: Record<FixtureRole, ProjectRole> = { owner: 'owner', 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
-export const STUDY_ID = 'study-classroom-ai';
+export const STUDY_ID = 'study-classroom';
 const PROJECT_ID = 'project-teachers';
 
 const ANA: Person = { id: 'person-ana', email: 'a.silva@uni.example', name: 'Ana Silva', installationOwner: true };

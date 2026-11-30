@@ -7,7 +7,7 @@
 import { useMemo } from 'react';
 import { InterviewPage } from '@/components/interviews/InterviewPage';
 import { InterviewsList } from '@/components/interviews/InterviewsList';
-import { NightToggle, Page, ResearcherScope } from '@/components/ui';
+import { NightToggle, Page, ResearcherScope, Wordmark } from '@/components/ui';
 import { ROLES, shellFor, STUDIES, type As, type StudyName } from './fixtures';
 import { memoryPort } from './memoryPort';
 
@@ -20,7 +20,7 @@ export function DevInterviews({ study, as, number }: { study: StudyName; as: As;
     <ResearcherScope>
       <div className="border-b border-ink-300">
         <Page className="flex min-h-12 items-center justify-between gap-4 font-sans">
-          <span className="text-body font-semibold text-ink-900">OpenInterviewer</span>
+          <Wordmark />
           <span className="flex items-center gap-4 text-meta text-ink-500">
             <span>{ROLES[as].me.name ?? ROLES[as].me.email}</span>
             <NightToggle />

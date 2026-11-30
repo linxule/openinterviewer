@@ -13,6 +13,9 @@ export const sourceSerif4Latin = localFont({
     { path: './source-serif-4/source-serif-4-italic-latin.woff2', weight: '600', style: 'italic' },
     { path: './source-serif-4/source-serif-4-normal-latin.woff2', weight: '400', style: 'normal' },
     { path: './source-serif-4/source-serif-4-normal-latin.woff2', weight: '600', style: 'normal' },
+    // The heavy weights of the same variable files: the study's name and the headings.
+    { path: './source-serif-4/source-serif-4-normal-latin.woff2', weight: '700 900', style: 'normal' },
+    { path: './source-serif-4/source-serif-4-italic-latin.woff2', weight: '700 900', style: 'italic' },
   ],
   display: 'swap',
   adjustFontFallback: false,
@@ -31,6 +34,7 @@ export const publicSansLatin = localFont({
     { path: './public-sans/public-sans-latin.woff2', weight: '400', style: 'normal' },
     { path: './public-sans/public-sans-latin.woff2', weight: '500', style: 'normal' },
     { path: './public-sans/public-sans-latin.woff2', weight: '600', style: 'normal' },
+    { path: './public-sans/public-sans-latin.woff2', weight: '700 900', style: 'normal' },
   ],
   display: 'swap',
   adjustFontFallback: false,

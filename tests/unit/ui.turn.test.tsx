@@ -9,7 +9,7 @@ describe('Turn', () => {
     );
     const participantText = screen.getByText('I think the onboarding was confusing.');
     expect(participantText.className).toContain('font-serif');
-    expect(participantText.className).toContain('pl-8');
+    expect(participantText.className).toContain('text-words');
 
     participantContainer.remove();
 

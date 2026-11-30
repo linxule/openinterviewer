@@ -1,22 +1,28 @@
 @import 'tailwindcss';
 
 /*
-  The design system's tokens. docs/design/SYSTEM.md is the reference; the
-  contrast of every pairing below is computed by docs/design/contrast.mjs.
+  The design system's tokens: docs/design/DIRECTION.md.
+  Their study, their reading. The tool has no colour of its own. A study's
+  colour is the ground of its frame; on the white sheet, printed in ink, the
+  only colour is what a person did while reading, in the same study's ink.
+  docs/design/contrast.mjs computes the contrast of every pairing below, for
+  every study colour.
 */
 
 /*
   Colours are inline: each utility reads its token where it is used, so a
-  nested [data-theme] (Night on the researcher scope, Paper in a PaperFrame)
-  changes everything inside it. A plain @theme would resolve them once at :root.
+  nested theme or surface changes everything inside it. A plain @theme would
+  resolve them once at :root.
 */
 @theme inline {
   --color-paper-0: rgb(var(--paper-0));
   --color-paper-1: rgb(var(--paper-1));
+  /* A flat field one step from the surface: somewhere to write, a row under the pointer. */
   --color-paper-2: rgb(var(--paper-2));
 
-  --color-ink-200: rgb(var(--ink-200));
-  --color-ink-300: rgb(var(--ink-300));
+  /* Hairlines are not how this system separates things: inside a researcher's page they draw nothing. */
+  --color-ink-200: var(--hairline);
+  --color-ink-300: var(--hairline);
   --color-ink-400: rgb(var(--ink-400));
   --color-ink-500: rgb(var(--ink-500));
   --color-ink-700: rgb(var(--ink-700));
@@ -24,12 +30,17 @@
 
   --color-action: rgb(var(--action));
   --color-error: rgb(var(--error));
-  /* Lint keeps these two inside their parts: evidence in Citation, Mark and Turn; disclosure in Disclosure. */
+  /* Lint keeps these inside their parts: evidence (the marker) in Mark; disclosure in Disclosure; the study's own in the frame. */
   --color-evidence: rgb(var(--evidence));
+  --color-evidence-ink: rgb(var(--evidence-ink));
+  --color-study: rgb(var(--study));
+  --color-study-name: rgb(var(--study-name));
+  /* Words on a band of the study's colour: the bar that stays at the head of the sheet. */
+  --color-on-study: rgb(var(--on-study));
   --color-disclosure: rgb(var(--disclosure));
   --color-disclosure-ink: rgb(var(--disclosure-ink));
   /* Retired: say success in words. Kept only for the screens eslint.config.mjs lists. */
-  --color-success: rgb(var(--success));
+  --color-success: rgb(var(--ink-900));
 }
 
 @theme {
@@ -37,47 +48,98 @@
   --font-serif: var(--typeface-serif), Georgia, serif;
   --font-mono: var(--typeface-mono), ui-monospace, monospace;
 
+  /* Hard edges: nothing is rounded. */
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
 
   /* Type: each size has one job. */
-  --text-display: 1.75rem;
-  --text-display--line-height: 2.25rem;
-  --text-title: 1.5rem;
-  --text-title--line-height: 2rem;
-  --text-title--font-weight: 600;
-  --text-heading: 1.0625rem;
-  --text-heading--line-height: 1.75rem;
-  --text-heading--font-weight: 600;
+  /* The study's name on its colour: the largest thing on any screen. */
+  --text-cover: clamp(2.5rem, 1.45rem + 4.5vw, 5.5rem);
+  --text-cover--line-height: 0.98;
+  --text-cover--letter-spacing: -0.022em;
+  --text-cover--font-weight: 800;
+  /* A study's name in a list of studies. */
+  --text-shelf: clamp(1.875rem, 1.3rem + 2.6vw, 3.25rem);
+  --text-shelf--line-height: 1;
+  --text-shelf--letter-spacing: -0.02em;
+  --text-shelf--font-weight: 800;
+  --text-display: 2.25rem;
+  --text-display--line-height: 2.5rem;
+  --text-display--letter-spacing: -0.015em;
+  --text-display--font-weight: 700;
+  --text-title: clamp(2rem, 1.7rem + 1.3vw, 2.75rem);
+  --text-title--line-height: 1.08;
+  --text-title--letter-spacing: -0.025em;
+  --text-title--font-weight: 800;
+  /* A study's name over the places where people read and write. */
+  --text-running: clamp(1.625rem, 1.3rem + 1.4vw, 2.375rem);
+  --text-running--line-height: 1.05;
+  --text-running--letter-spacing: -0.018em;
+  --text-running--font-weight: 800;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.875rem;
+  --text-heading--letter-spacing: -0.015em;
+  --text-heading--font-weight: 700;
+  /* A place's name in the study's frame. */
+  --text-place: 1.0625rem;
+  --text-place--line-height: 1.5rem;
   --text-body: 0.9375rem;
   --text-body--line-height: 1.5rem;
   --text-meta: 0.8125rem;
   --text-meta--line-height: 1.25rem;
-  --text-label: 0.6875rem;
+  --text-label: 0.75rem;
   --text-label--line-height: 1rem;
-  --text-label--letter-spacing: 0.08em;
-  --text-label--font-weight: 600;
+  --text-label--letter-spacing: 0.05em;
+  --text-label--font-weight: 700;
   --text-coord: 0.75rem;
   --text-coord--line-height: 1rem;
-  --text-words: 1.125rem;
-  --text-words--line-height: 1.8125rem;
-  --text-question: 1rem;
-  --text-question--line-height: 1.625rem;
+  /* What a participant said: the loudest text on the sheet. */
+  --text-words: 1.25rem;
+  --text-words--line-height: 1.875rem;
+  /* What the interviewer asked: the software's voice, small and exact. */
+  --text-question: 0.9375rem;
+  --text-question--line-height: 1.5rem;
   --text-prose: 1.0625rem;
   --text-prose--line-height: 1.75rem;
 
   --container-measure: 34rem;
   --container-margin: 18rem;
+  /* The column a participant's words are read in: about 55 characters at their size. */
+  --container-words: 38rem;
 
-  --shadow-note: var(--note-shadow);
+  /* Flat: nothing casts a shadow. The name stays for the parts that used it. */
+  --shadow-note: 0 0 #0000;
 
   --animate-settle: settle 180ms ease-out;
 }
 
-/* A participant's words grow one step on a wider screen. */
+/* A participant's words grow with the screen. */
 @media (width >= 48rem) {
   :root {
-    --text-words: 1.1875rem;
-    --text-words--line-height: 1.9375rem;
+    --text-words: 1.375rem;
+    --text-words--line-height: 2.0625rem;
   }
+}
+
+@media (width >= 80rem) {
+  :root {
+    --text-words: 1.5rem;
+    --text-words--line-height: 2.25rem;
+  }
+}
+
+/*
+  A participant's own page is read on a phone, by someone who is not at work:
+  the question is set at a comfortable size, and their words do not grow past
+  what a narrow column holds.
+*/
+[data-participant] {
+  --text-question: 1.0625rem;
+  --text-question--line-height: 1.625rem;
+  --text-words: 1.25rem;
+  --text-words--line-height: 1.875rem;
 }
 
 @keyframes settle {
@@ -123,50 +185,233 @@
 
 @layer base {
   /*
-    Paper is the identity and the only participant palette. Night is the
-    researcher's toggle: it applies inside ResearcherScope only, and a
-    PaperFrame inside it (the participant's page) returns to Paper.
+    Two themes, three surfaces, and the study's colour.
+
+    A theme says what a sheet is: white with black ink (Paper), or near-black
+    with light ink (Night, the researcher's toggle, inside ResearcherScope
+    only; a PaperFrame inside it returns to Paper).
+
+    A surface says which ground the tokens describe here:
+      sheet  where people read and write: the theme's sheet, printed in ink.
+             The only colour on it is what a person did while reading;
+      field  the study's colour as the ground of its frame, with the ink that
+             reads on it. In Night the ground goes dark and the colour stays
+             in the study's name, the place you are in and a bar;
+      ink    the tool raising its voice: the sheet inverted.
+    Every part reads the same tokens (paper-0, ink-900, action) on any surface,
+    so a button or a line of facts is right wherever it is put.
+
     RGB triples, so Tailwind's opacity modifiers work.
   */
   :root,
   [data-theme='paper'] {
     color-scheme: light;
-    --paper-0: 247 243 234; /* #F7F3EA page ground */
-    --paper-1: 251 248 241; /* #FBF8F1 raised: the active row, a frame */
-    --paper-2: 239 233 218; /* #EFE9DA recessed: fields, the notice, wells */
-    --ink-900: 32 29 23; /* #201D17 headings, a participant's words */
-    --ink-700: 59 54 43; /* #3B362B body */
-    --ink-500: 108 101 81; /* #6C6551 meta, the interviewer's voice */
-    --ink-400: 140 131 107; /* #8C836B control boundaries (3:1) */
-    --ink-300: 222 213 190; /* #DED5BE hairline rules */
-    --ink-200: 234 227 210; /* #EAE3D2 row dividers inside a register */
-    --action: 30 88 81; /* #1E5851 teal: links, buttons, focus, current place */
-    --error: 180 67 42; /* #B4432A terracotta */
-    --evidence: 122 53 72; /* #7A3548 wine: words located in a transcript */
-    --disclosure: 138 90 24; /* #8A5A18 ochre: preview and synthetic */
-    --disclosure-ink: 251 248 241;
-    --success: 63 107 59; /* #3F6B3B retired */
-    --note-shadow: 0 1px 2px rgb(32 29 23 / 0.08);
+    --sheet: 255 255 255; /* #FFFFFF the sheet */
+    --sheet-ink-900: 17 17 17; /* #111111 headings, a participant's words, everything that acts */
+    --sheet-ink-700: 43 43 43; /* #2B2B2B body */
+    --sheet-ink-500: 89 89 89; /* #595959 facts, the interviewer's voice */
+    --sheet-ink-400: 117 117 117; /* #757575 edges that are not ink-900 (3:1) */
+    --sheet-grey: 238 238 238; /* #EEEEEE a flat grey field: somewhere to write, a row under the pointer */
+    --sheet-error: 200 0 30; /* #C8001E what failed, what deletes: words and a line, never a field */
+    --inverse-error: 255 122 92; /* #FF7A5C the same, on the ink surface */
   }
 
   [data-theme='night'] {
     color-scheme: dark;
-    --paper-0: 26 24 21; /* #1A1815 */
-    --paper-1: 34 31 26; /* #221F1A */
-    --paper-2: 20 18 15; /* #14120F */
-    --ink-900: 236 230 214; /* #ECE6D6 */
-    --ink-700: 207 199 180; /* #CFC7B4 */
-    --ink-500: 167 158 136; /* #A79E88 */
-    --ink-400: 113 106 87; /* #716A57 */
-    --ink-300: 55 51 42; /* #37332A */
-    --ink-200: 45 42 35; /* #2D2A23 */
-    --action: 95 168 158; /* #5FA89E */
-    --error: 217 138 117; /* #D98A75 */
-    --evidence: 201 122 139; /* #C97A8B */
-    --disclosure: 217 168 76; /* #D9A84C */
-    --disclosure-ink: 26 24 21;
-    --success: 140 186 135; /* #8CBA87 retired */
-    --note-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+    --sheet: 13 13 13; /* #0D0D0D */
+    --sheet-ink-900: 245 245 245; /* #F5F5F5 */
+    --sheet-ink-700: 212 212 212; /* #D4D4D4 */
+    --sheet-ink-500: 163 163 163; /* #A3A3A3 */
+    --sheet-ink-400: 125 125 125; /* #7D7D7D */
+    --sheet-grey: 38 38 38; /* #262626 */
+    --sheet-error: 255 122 92; /* #FF7A5C */
+    --inverse-error: 200 0 30; /* #C8001E */
+  }
+
+  /*
+    The marker with no study behind it (a 5.x screen, a page outside a study):
+    the same luminance as every study's ink, and no hue.
+  */
+  :root {
+    --no-study-mark: 146 146 146; /* #929292 */
+    --mark-ink: 17 17 17; /* #111111 words under the marker, in both themes */
+  }
+
+  /* The sheet: the default surface of a theme, and the sheet a study's place is written on. */
+  :root,
+  [data-theme],
+  [data-surface='sheet'] {
+    --paper-0: var(--sheet);
+    --paper-1: var(--sheet);
+    --paper-2: var(--sheet-grey);
+    --ink-900: var(--sheet-ink-900);
+    --ink-700: var(--sheet-ink-700);
+    --ink-500: var(--sheet-ink-500);
+    --ink-400: var(--sheet-ink-400);
+    --action: var(--sheet-ink-900);
+    --error: var(--sheet-error);
+    --evidence: var(--mark, var(--no-study-mark));
+    --evidence-ink: var(--mark-ink);
+    --disclosure: var(--sheet-ink-900);
+    --disclosure-ink: var(--sheet);
+    --study: var(--field, var(--sheet-ink-900));
+    --study-name: var(--sheet-ink-900);
+    --on-study: var(--on-field, var(--sheet));
+  }
+
+  /* Screens written before 6.0 still draw their edges with ink-300. */
+  :root {
+    --hairline: rgb(218 218 218);
+  }
+
+  [data-researcher-scope],
+  [data-ground],
+  [data-surface] {
+    --hairline: transparent;
+  }
+
+  /*
+    The study's colours, in the order a project hands them out
+    (src/components/ui/grounds.ts holds the same list and the rule). Each is
+    a flat field, the ink that reads on it (ink or paper, whichever reaches
+    4.5:1), and its marking ink: the same hue at the one luminance (0.285)
+    that reads against the white sheet at 3.1:1 and holds ink words at 6:1.
+    docs/design/contrast.mjs fails if a value here is not the rule's.
+    A ground host (the researcher's page) takes the colour of the study whose
+    frame it holds, so in Paper the whole page stands on it.
+  */
+  [data-ground='vermilion'],
+  [data-ground-host]:has([data-study][data-ground='vermilion']):not(:has([data-ground-host])) {
+    --field: 245 83 47; /* #F5532F */
+    --on-field: 17 17 17;
+    --mark: 253 91 55; /* #FD5B37 */
+  }
+  [data-ground='forest'],
+  [data-ground-host]:has([data-study][data-ground='forest']):not(:has([data-ground-host])) {
+    --field: 11 107 69; /* #0B6B45 */
+    --on-field: 255 255 255;
+    --mark: 79 161 120; /* #4FA178 */
+  }
+  [data-ground='marigold'],
+  [data-ground-host]:has([data-study][data-ground='marigold']):not(:has([data-ground-host])) {
+    --field: 255 198 26; /* #FFC61A */
+    --on-field: 17 17 17;
+    --mark: 182 140 0; /* #B68C00 */
+  }
+  [data-ground='cobalt'],
+  [data-ground-host]:has([data-study][data-ground='cobalt']):not(:has([data-ground-host])) {
+    --field: 31 69 224; /* #1F45E0 */
+    --on-field: 255 255 255;
+    --mark: 96 141 255; /* #608DFF */
+  }
+  [data-ground='pink'],
+  [data-ground-host]:has([data-study][data-ground='pink']):not(:has([data-ground-host])) {
+    --field: 255 133 184; /* #FF85B8 */
+    --on-field: 17 17 17;
+    --mark: 224 106 157; /* #E06A9D */
+  }
+  [data-ground='teal'],
+  [data-ground-host]:has([data-study][data-ground='teal']):not(:has([data-ground-host])) {
+    --field: 0 110 108; /* #006E6C */
+    --on-field: 255 255 255;
+    --mark: 72 159 156; /* #489F9C */
+  }
+  [data-ground='orange'],
+  [data-ground-host]:has([data-study][data-ground='orange']):not(:has([data-ground-host])) {
+    --field: 255 122 26; /* #FF7A1A */
+    --on-field: 17 17 17;
+    --mark: 236 108 0; /* #EC6C00 */
+  }
+  [data-ground='violet'],
+  [data-ground-host]:has([data-study][data-ground='violet']):not(:has([data-ground-host])) {
+    --field: 106 48 217; /* #6A30D9 */
+    --on-field: 255 255 255;
+    --mark: 153 125 255; /* #997DFF */
+  }
+  [data-ground='mint'],
+  [data-ground-host]:has([data-study][data-ground='mint']):not(:has([data-ground-host])) {
+    --field: 61 214 140; /* #3DD68C */
+    --on-field: 17 17 17;
+    --mark: 0 167 102; /* #00A766 */
+  }
+  [data-ground='plum'],
+  [data-ground-host]:has([data-study][data-ground='plum']):not(:has([data-ground-host])) {
+    --field: 100 26 82; /* #641A52 */
+    --on-field: 255 255 255;
+    --mark: 200 119 175; /* #C877AF */
+  }
+  [data-ground='sky'],
+  [data-ground-host]:has([data-study][data-ground='sky']):not(:has([data-ground-host])) {
+    --field: 76 195 245; /* #4CC3F5 */
+    --on-field: 17 17 17;
+    --mark: 16 157 205; /* #109DCD */
+  }
+  [data-ground='lime'],
+  [data-ground-host]:has([data-study][data-ground='lime']):not(:has([data-ground-host])) {
+    --field: 191 224 48; /* #BFE030 */
+    --on-field: 17 17 17;
+    --mark: 131 156 0; /* #839C00 */
+  }
+
+  /* The field: the study's colour as the ground. In Paper the page that holds a study is one. */
+  [data-surface='field'],
+  [data-ground-host]:not([data-theme='night'], [data-theme='night'] *):has([data-study]):not(:has([data-ground-host])) {
+    --paper-0: var(--field, var(--sheet-ink-900));
+    --paper-1: var(--field, var(--sheet-ink-900));
+    --paper-2: var(--field, var(--sheet-ink-900));
+    --ink-900: var(--on-field, var(--sheet));
+    --ink-700: var(--on-field, var(--sheet));
+    --ink-500: var(--on-field, var(--sheet));
+    --ink-400: var(--on-field, var(--sheet));
+    --action: var(--on-field, var(--sheet));
+    --error: var(--on-field, var(--sheet));
+    --evidence: var(--on-field, var(--sheet));
+    --evidence-ink: var(--field, var(--sheet-ink-900));
+    --study: var(--field, var(--sheet-ink-900));
+    --study-name: var(--on-field, var(--sheet));
+    --on-study: var(--on-field, var(--sheet));
+  }
+
+  /*
+    The field in the dark. A ground of full colour would undo Night, so the
+    ground is the night sheet and the colour moves into what is drawn on it:
+    the study's name, the place you are in and the bar under the frame, in the
+    study's marking ink, which reads on the night sheet at 6.2:1 whatever the
+    study's colour is. (A PaperFrame inside Night stays Paper.)
+  */
+  [data-theme='night'] [data-surface='field']:not([data-theme='paper'], [data-theme='paper'] *) {
+    --paper-0: var(--sheet);
+    --paper-1: var(--sheet);
+    --paper-2: var(--sheet-grey);
+    --ink-900: var(--sheet-ink-900);
+    --ink-700: var(--sheet-ink-700);
+    --ink-500: var(--sheet-ink-500);
+    --ink-400: var(--sheet-ink-400);
+    --action: var(--sheet-ink-900);
+    --error: var(--sheet-error);
+    --evidence: var(--mark, var(--no-study-mark));
+    --evidence-ink: var(--mark-ink);
+    --study: var(--mark, var(--sheet-ink-900));
+    --study-name: var(--mark, var(--sheet-ink-900));
+    --on-study: var(--sheet);
+  }
+
+  /* Ink: the tool raising its voice. The screen's one notice, and what a participant is told about the interview. */
+  [data-surface='ink'] {
+    --paper-0: var(--sheet-ink-900);
+    --paper-1: var(--sheet-ink-900);
+    --paper-2: var(--sheet-ink-700);
+    --ink-900: var(--sheet);
+    --ink-700: var(--sheet);
+    --ink-500: var(--sheet);
+    --ink-400: var(--sheet);
+    --action: var(--sheet);
+    --error: var(--inverse-error);
+    --evidence: var(--sheet);
+    --evidence-ink: var(--sheet-ink-900);
+    --study: var(--sheet);
+    --study-name: var(--sheet);
+    --on-study: var(--sheet-ink-900);
   }
 
   *,
@@ -174,7 +419,7 @@
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: rgb(var(--ink-300));
+    border-color: var(--hairline);
   }
 
   input::placeholder,
@@ -188,14 +433,170 @@
   }
 
   :is(input, textarea, select, button, summary, [role='button'], a, [tabindex]):focus-visible {
-    outline: 2px solid rgb(var(--action));
+    outline: 3px solid rgb(var(--action));
     outline-offset: 2px;
+  }
+
+  /*
+    Selecting words is the gesture of marking them, so a selection is already
+    the study's marker.
+  */
+  ::selection {
+    background-color: rgb(var(--evidence));
+    color: rgb(var(--evidence-ink));
   }
 }
 
 /*
-  The trace, the one meaningful motion: a wine rule draws itself down the
-  left of the turn a citation points to. Used only by Turn.
+  Ink that acts and has no box is underlined: there is no action hue to tell a
+  link from a sentence. Parts and places both write `text-action`.
+*/
+@layer components {
+  :where(a, button):where(.text-action) {
+    text-decoration-line: underline;
+    text-decoration-thickness: 0.09em;
+    text-underline-offset: 0.22em;
+  }
+}
+
+/*
+  A surface that runs to both edges of the window from inside the page's
+  column: the study's field behind the frame, the bar at the foot of a document.
+*/
+@utility bleed {
+  box-shadow: 0 0 0 100vmax rgb(var(--paper-0));
+  clip-path: inset(0 -100vmax);
+}
+
+/* A study's colour itself, as a swatch to choose it by: the same in Paper and in Night. */
+@utility swatch {
+  background-color: rgb(var(--field));
+  color: rgb(var(--on-field));
+}
+
+/* The same, for the bar of the study's colour that stays at the head of the sheet. */
+@utility bleed-study {
+  box-shadow: 0 0 0 100vmax rgb(var(--study));
+  clip-path: inset(0 -100vmax);
+}
+
+/*
+  What a part needs from the page round it, said once here so no place has to
+  know it. The bar at the head of a study's sheet stays in the window, so
+  whatever takes focus scrolls to below it. The bar at the foot of a document
+  sticks inside its parent: a place that wraps it alone (for its margin) makes
+  that wrapper the box that sticks.
+*/
+html:has([data-study-bar]) {
+  scroll-padding-top: 3rem;
+}
+html:has([data-action-bar]) {
+  scroll-padding-bottom: 6rem;
+}
+:has(> [data-action-bar]:only-child) {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+}
+
+/*
+  The three inks on the sheet. Printed: solid ink, what the tool says and
+  holds. Open: a dashed outline with nothing in it, a mark not yet made (a
+  model's suggestion, words that are missing, "Open" in the tool's name).
+  Marked: the study's marking ink, which only a person reading puts on a page.
+
+  Both marks are drawn as backgrounds on the same box, so no word moves when a
+  person keeps a suggestion. The band stops short of the line's height, so
+  each line of a passage is its own stroke with white between, and reaches
+  just below the descenders, so the open mark's lower rail runs through no
+  letter.
+*/
+@utility mark-made {
+  margin-inline: -0.12em;
+  padding: 0 0.12em 0.1em;
+  background: linear-gradient(rgb(var(--evidence)), rgb(var(--evidence))) no-repeat 0 100% / 100% 84%;
+  color: rgb(var(--evidence-ink));
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+
+  /* Where the page's colours are not ours to choose, the mark is the system's own, on a solid line. */
+  @media (forced-colors: active) {
+    background: Mark;
+    color: MarkText;
+    text-decoration: underline solid 2px;
+    forced-color-adjust: none;
+  }
+
+  @media print {
+    print-color-adjust: exact;
+  }
+}
+
+/*
+  The outline of the same band, dashed: two rails the length of the passage
+  and a cap at each end. The box is not cloned, so a passage that runs over
+  several lines is one open shape, capped where it starts and where it ends.
+*/
+@utility mark-open {
+  --rail: repeating-linear-gradient(90deg, rgb(var(--ink-900)) 0 5px, transparent 5px 8px);
+  --cap: repeating-linear-gradient(0deg, rgb(var(--ink-900)) 0 5px, transparent 5px 8px);
+  margin-inline: -0.12em;
+  padding: 0 0.12em 0.1em;
+  background-color: transparent;
+  background-image: var(--rail), var(--rail), var(--cap), var(--cap);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px, 100% 1.5px, 1.5px 84%, 1.5px 84%;
+  background-position: 0 16.5%, 0 100%, 0 100%, 100% 100%;
+  color: inherit;
+
+  @media (forced-colors: active) {
+    background: none;
+    text-decoration: underline dashed 2px;
+  }
+}
+
+/* A person's name where they marked or wrote while reading: the marker, on a name. */
+@utility mark-name {
+  margin-inline: -0.25em;
+  padding: 0.12em 0.25em;
+  background: rgb(var(--evidence));
+  color: rgb(var(--evidence-ink));
+
+  @media (forced-colors: active) {
+    background: Mark;
+    color: MarkText;
+    forced-color-adjust: none;
+  }
+
+  @media print {
+    print-color-adjust: exact;
+  }
+}
+
+/*
+  Words under the marker before the mark is made: the word list a person
+  chooses a passage from. The same ink as a mark, because choosing is marking,
+  with the pen's line under it, so the words being chosen stand apart from the
+  marks already made among them, with or without colour.
+*/
+@utility mark-choosing {
+  background-color: rgb(var(--evidence));
+  color: rgb(var(--evidence-ink));
+  text-decoration: underline solid 2px rgb(var(--evidence-ink));
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: none;
+
+  @media (forced-colors: active) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
+/*
+  The trace, the one meaningful motion: an ink bar draws itself down the left
+  of the turn a citation points to. The tool points in its own ink. Used only
+  by Turn.
 */
 @utility trace-draw {
   position: relative;
@@ -206,8 +607,8 @@
     top: 0;
     bottom: 0;
     left: -0.875rem;
-    width: 2px;
-    background: rgb(var(--evidence));
+    width: 4px;
+    background: rgb(var(--ink-900));
     transform-origin: top;
     animation: trace-draw 400ms cubic-bezier(0.2, 0, 0, 1);
   }
@@ -227,7 +628,7 @@
 
 /* The ring the 5.x interview page and the demo draw; eslint.config.mjs lists both. */
 @utility trace-ring {
-  --tw-ring-color: rgb(var(--evidence));
+  --tw-ring-color: rgb(var(--ink-900));
   --tw-ring-offset-color: rgb(var(--paper-0));
 }
 

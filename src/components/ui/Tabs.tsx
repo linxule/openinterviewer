@@ -79,7 +79,7 @@ export function Tabs<T extends string>({
       <div
         role="tablist"
         aria-label={label}
-        className={cn('grid border-b border-ink-300', className)}
+        className={cn('grid border-b-2 border-ink-900', className)}
         onKeyDown={handleKeyDown}
       >
         {items.map((item, index) => {
@@ -99,7 +99,7 @@ export function Tabs<T extends string>({
               onClick={() => onValueChange(item.id)}
               className={cn(
                 'min-h-11 border-b-2 px-2 py-3 text-center font-sans text-[15px] font-medium',
-                selected ? 'border-action text-action' : 'border-transparent text-ink-500 hover:text-ink-900'
+                selected ? 'bg-ink-900 border-ink-900 text-paper-0' : 'border-transparent text-ink-700 hover:text-ink-900'
               )}
             >
               {item.label}

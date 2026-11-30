@@ -16,10 +16,10 @@ export interface FieldProps {
   className?: string
 }
 
-// A control is a ruled sheet one step lighter than the page, in both themes:
-// it reads as a place to write, not a well cut into the document.
+// A control is a blank on a printed form: a flat grey field on an ink line to
+// write on. The line is its edge; there is no box.
 const controlClassName =
-  'rounded-sm border border-ink-400 bg-paper-1 px-3 py-2 text-ink-900 placeholder:text-ink-500'
+  'rounded-none border-0 border-b-2 border-ink-900 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500'
 
 // A select is as wide as its options; text controls take the width they are given.
 const widthClassName = (type: unknown) => (type === 'select' ? 'w-auto min-w-40 max-w-full' : 'w-full')
@@ -55,6 +55,7 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', childr
           widthClassName(children.type),
           voiceClassName[voice],
           growClassName(children.type, voice),
+          error ? 'border-error' : undefined,
           children.props.className
         ),
       })
@@ -68,7 +69,9 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', childr
         {control}
       </label>
       {error ? (
-        <p className="font-sans text-meta text-error">{error}</p>
+        <p className="font-sans text-meta font-bold text-error">
+          {error}
+        </p>
       ) : hint ? (
         <p className="font-sans text-meta text-ink-500">{hint}</p>
       ) : null}

@@ -28,15 +28,16 @@ export interface SectionProps {
 }
 
 /**
- * One section of a place: a region named by its h2, a rule above it, its
- * actions beside the title. Folded, it says what it holds in one line and
- * opens in place; nothing is behind a dialog.
+ * One section of a place: a region named by its h2, set apart by the space
+ * above it and the weight of its title, its actions beside the title. Folded,
+ * it says what it holds in one line and opens in place; nothing is behind a
+ * dialog.
  */
 export function Section({ id, title, intro, actions, aside, fold, children, className }: SectionProps) {
   const body = `${id}-body`
   const shown = !fold || fold.open
   return (
-    <section id={id} aria-labelledby={`${id}-heading`} className={cn('scroll-mt-6 border-t border-ink-300 pt-7', className)}>
+    <section id={id} aria-labelledby={`${id}-heading`} className={cn('scroll-mt-6 pt-6', className)}>
       <div className={aside && shown ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-12' : undefined}>
         <div className="min-w-0 space-y-4">
           <div>
@@ -62,9 +63,9 @@ export function Section({ id, title, intro, actions, aside, fold, children, clas
               ) : null}
             </div>
             {fold && !fold.open ? (
-              <p className="mt-1 max-w-measure font-sans text-body text-ink-500">{fold.summary}</p>
+              <p className="mt-2 max-w-measure font-sans text-body text-ink-700">{fold.summary}</p>
             ) : intro ? (
-              <p className="mt-1 max-w-measure font-sans text-body text-ink-500">{intro}</p>
+              <p className="mt-2 max-w-measure font-sans text-body text-ink-500">{intro}</p>
             ) : null}
           </div>
           {shown ? (

@@ -68,7 +68,10 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
 
     const alert = await screen.findByRole('alert');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(alert).toHaveClass('border-l-2', 'border-error', 'bg-paper-2', 'px-4', 'py-3');
+    // What failed is the Notice's error tone: the opposite page, with the error ink at its edge.
+    expect(alert).toHaveAttribute('data-surface', 'ink');
+    expect(alert).toHaveAttribute('data-tone', 'error');
+    expect(alert).toHaveClass('border-error');
     expect(alert).toHaveTextContent('Provider availability could not be verified');
   });
 
@@ -97,7 +100,10 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
     render(<StudySetup />);
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('border-l-2', 'border-error', 'bg-paper-2', 'px-4', 'py-3');
+    // What failed is the Notice's error tone: the opposite page, with the error ink at its edge.
+    expect(alert).toHaveAttribute('data-surface', 'ink');
+    expect(alert).toHaveAttribute('data-tone', 'error');
+    expect(alert).toHaveClass('border-error');
     expect(screen.getByRole('button', { name: 'Open self-host setup guide' })).toBeInTheDocument();
   });
 
@@ -126,7 +132,9 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
     render(<StudySetup />);
 
     const status = await screen.findByRole('status');
-    expect(status).toHaveClass('border-l-2', 'border-ink-900', 'bg-paper-2', 'px-4', 'py-3');
+    // The neutral tone: the same opposite page, without the error ink.
+    expect(status).toHaveAttribute('data-tone', 'neutral');
+    expect(status).not.toHaveClass('border-error');
     expect(status).toHaveTextContent('Checking configured AI providers…');
 
     // The status renders before the config request is issued; on a slow
@@ -157,7 +165,8 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
 
     const notice = screen.getByText('Follow-up Study').closest('div')!;
     expect(notice).not.toHaveAttribute('role');
-    expect(notice).toHaveClass('border-l-2', 'border-ink-900', 'bg-paper-2', 'px-4', 'py-3');
+    expect(notice).toHaveAttribute('data-tone', 'neutral');
+    expect(notice).not.toHaveClass('border-error');
 
     sessionStorage.removeItem('prefillStudyConfig');
   });

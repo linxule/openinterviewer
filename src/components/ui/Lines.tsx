@@ -6,7 +6,11 @@ import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
 import { Button } from './Button'
 import { RowName } from './ConfirmInPlace'
+import { Ground } from './Ground'
+import type { Ground as GroundName } from './grounds'
+import { MarkedName } from './Mark'
 import { Time } from './Time'
+import { Verbatim } from './Verbatim'
 import { ROLE_WORDS } from './words'
 
 export interface FactsProps {
@@ -44,7 +48,7 @@ export interface VersionLineProps {
 export function VersionLine({ version, by, at, children }: VersionLineProps) {
   return (
     <p className="font-sans text-meta text-ink-500">
-      <span className="font-medium text-ink-900">Version {version}</span>
+      <span className="font-bold text-ink-900">Version {version}</span>
       {' · '}
       {by === 'upgrade' ? 'written by the upgrade to 6.0' : `saved by ${by}`}, <Time at={at} format="datetime" />
       {children ? <> · {children}</> : null}
@@ -64,9 +68,9 @@ export interface PersonLineProps {
 /** One member of a project: name, address, and what their role lets them do. A list item. */
 export function PersonLine({ name, email, role, controls }: PersonLineProps) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3 font-sans sm:grid-cols-[minmax(0,18rem)_7rem_minmax(0,1fr)]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 py-3 font-sans sm:grid-cols-[minmax(0,18rem)_7rem_minmax(0,1fr)]">
       <span className="min-w-0">
-        <span className="block truncate text-body font-medium text-ink-900">{name ?? email}</span>
+        <span className="block truncate text-body font-bold text-ink-900">{name ?? email}</span>
         {name ? <span className="block truncate text-meta text-ink-500">{email}</span> : null}
       </span>
       <span className="text-meta text-ink-700">{ROLE_WORDS[role]}</span>
@@ -82,10 +86,10 @@ export interface RegisterProps {
   className?: string
 }
 
-/** A table of contents for a place: rows that are links. Full width, never the reading measure. */
+/** A table of contents for a place: rows that are links, set apart by space. Full width, never the reading measure. */
 export function Register({ label, children, className }: RegisterProps) {
   return (
-    <ul aria-label={label} className={cn('border-t border-ink-300', className)}>
+    <ul aria-label={label} className={className}>
       {children}
     </ul>
   )
@@ -96,20 +100,71 @@ export interface RegisterRowProps {
   title: ReactNode
   /** Short facts, joined with " · ". */
   facts?: readonly ReactNode[]
+  /**
+   * The people who have marked passages in what the row leads to, when the
+   * place knows it. Their names carry the study's marker, so a register shows
+   * how far a study has been read and by whom. Omit it and the row is as before.
+   */
+  markedBy?: readonly string[]
 }
 
-/** One row, one link: its title, then its facts. Everything else is inside it. */
-export function RegisterRow({ href, title, facts = [] }: RegisterRowProps) {
+/** One row, one link: its title, who has marked it, then its facts. Everything else is inside it. */
+export function RegisterRow({ href, title, facts = [], markedBy = [] }: RegisterRowProps) {
   return (
-    <li className="border-b border-ink-200">
+    <li>
       <Link
         href={href}
-        className="group flex flex-col gap-0.5 py-3 font-sans outline-offset-[-2px] hover:bg-paper-1 sm:-mx-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6 sm:px-2"
+        className="group -mx-3 flex flex-col gap-0.5 px-3 py-3 font-sans outline-offset-[-3px] hover:bg-paper-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6"
       >
-        <span className="text-body font-medium text-ink-900 group-hover:text-action">{title}</span>
+        <span className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+          <span className="text-body font-bold text-ink-900 underline decoration-1 underline-offset-4 group-hover:decoration-2">{title}</span>
+          {markedBy.length > 0 ? (
+            <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
+              <span className="sr-only">Marked by </span>
+              {markedBy.map((name, index) => (
+                <span key={name}>
+                  <MarkedName>{name}</MarkedName>
+                  {index < markedBy.length - 1 ? <span className="sr-only">, </span> : null}
+                </span>
+              ))}
+            </span>
+          ) : null}
+        </span>
         <Facts items={facts} />
       </Link>
     </li>
+  )
+}
+
+export interface StudyRowProps {
+  href: string
+  /** The study's name, in the researcher's words. */
+  name: string
+  /** The study's colour: its stored choice, or `groundOf(studyId)`. */
+  ground: GroundName
+  /** Short facts, joined with " · ": "Taking participants", "41 interviews". */
+  facts?: readonly ReactNode[]
+}
+
+/**
+ * One study in a list of studies: a band of its own colour, its name large in
+ * the researcher's serif, its facts beside it. One row, one link. Stacked,
+ * the rows of a project are a shelf a researcher reads by colour. In Night
+ * the band is the night sheet and the name is set in the study's ink.
+ */
+export function StudyRow({ href, name, ground, facts = [] }: StudyRowProps) {
+  return (
+    <Ground as="li" ground={ground}>
+      <Link
+        href={href}
+        className="group flex flex-col gap-3 px-5 pb-5 pt-9 font-sans outline-offset-[-3px] sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:px-7 sm:pb-6 sm:pt-12"
+      >
+        <Verbatim as="span" size="shelf" className="max-w-[20ch] text-study-name group-hover:underline group-hover:decoration-[3px] group-hover:underline-offset-[0.14em]">
+          {name}
+        </Verbatim>
+        <Facts items={facts} className="shrink-0 font-semibold" />
+      </Link>
+    </Ground>
   )
 }
 
@@ -142,8 +197,8 @@ export interface LinkLineProps {
 /** One participant link, by its name. Its address is never shown again after it was made. A list item. */
 export function LinkLine({ name, facts, controls }: LinkLineProps) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3 font-sans sm:grid-cols-[10rem_minmax(0,1fr)_auto]">
-      <span className="text-body font-medium text-ink-900">{name}</span>
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 py-3 font-sans sm:grid-cols-[10rem_minmax(0,1fr)_auto]">
+      <span className="text-body font-bold text-ink-900">{name}</span>
       <Facts items={facts} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto" />
       {controls ? <span className="col-start-2 row-start-1 -my-3 flex justify-end gap-x-3 sm:col-start-3 has-[[role=group]]:my-0 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start"><RowName.Provider value={name}>{controls}</RowName.Provider></span> : null}
     </li>
@@ -186,9 +241,9 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
       role="group"
       aria-labelledby={sentenceId}
       tabIndex={-1}
-      className="max-w-measure border-l-2 border-ink-900 py-1 pl-4 font-sans outline-none focus-visible:outline-2 motion-safe:animate-settle"
+      className="max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans outline-none focus-visible:outline-[3px] motion-safe:animate-settle"
     >
-      <p id={sentenceId} className="text-body font-medium text-ink-900">
+      <p id={sentenceId} className="text-body font-semibold text-ink-900">
         Copy this participant link now; its address won’t be shown again.
       </p>
       <label htmlFor={id} className="sr-only">
@@ -199,7 +254,7 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
         readOnly
         value={url}
         onFocus={(event) => event.currentTarget.select()}
-        className="mt-3 w-full rounded-sm border border-ink-400 bg-paper-1 px-3 py-2 font-mono text-coord text-ink-900"
+        className="mt-3 w-full border-0 border-b-2 border-ink-900 bg-paper-2 px-3 py-2 font-mono text-coord text-ink-900"
       />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button variant="primary" type="button" onClick={copy}>

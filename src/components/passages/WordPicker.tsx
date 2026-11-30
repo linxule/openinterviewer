@@ -164,7 +164,7 @@ export const WordPicker = forwardRef<HTMLDivElement, WordPickerProps>(function W
             }}
             // No padding of its own: Chromium draws no underline under a padded inline box's last space.
             className={cn(
-              isChosen(index) && 'bg-action/15',
+              isChosen(index) && 'mark-choosing',
               index === cursor && 'group-focus-visible:outline-2 group-focus-visible:outline-offset-1 group-focus-visible:outline-action',
             )}
           >

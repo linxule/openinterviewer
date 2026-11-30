@@ -126,7 +126,7 @@ export function ConfirmInPlace({
           {trigger}
         </Button>
         {outcome ? (
-          <p ref={outcomeRef} tabIndex={-1} className="mt-2 basis-full font-sans text-body text-ink-900 outline-none focus-visible:outline-2 motion-safe:animate-settle">
+          <p ref={outcomeRef} tabIndex={-1} className="mt-2 basis-full font-sans text-body text-ink-900 outline-none focus-visible:outline-[3px] motion-safe:animate-settle">
             {outcome}
           </p>
         ) : null}
@@ -145,9 +145,9 @@ export function ConfirmInPlace({
           close()
         }
       }}
-      className="max-w-measure border-l-2 border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
+      className="max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
     >
-      <p id={questionId} ref={questionRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+      <p id={questionId} ref={questionRef} tabIndex={-1} className="text-body font-bold text-ink-900">
         {question}
       </p>
       <div className="mt-1 text-body text-ink-700">{children}</div>

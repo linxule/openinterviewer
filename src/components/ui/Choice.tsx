@@ -24,7 +24,7 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
       <legend className={hideLegend ? 'sr-only' : 'mb-1.5'}>
         <Label>{legend}</Label>
       </legend>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1">
         {options.map((option) => {
           const checked = option.value === value
           return (
@@ -32,9 +32,9 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
               key={option.value}
               lang={option.lang}
               className={cn(
-                'flex min-h-11 cursor-pointer items-center rounded-sm border px-3 font-sans text-body md:min-h-9',
-                'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
-                checked ? 'border-ink-900 bg-paper-2 font-medium text-ink-900' : 'border-ink-400 text-ink-700 hover:bg-paper-2'
+                'flex min-h-11 cursor-pointer items-center border-b-2 border-ink-900 px-4 font-sans text-body font-semibold md:min-h-10',
+                'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
+                checked ? 'bg-ink-900 text-paper-0' : 'bg-paper-2 text-ink-900 hover:bg-ink-900 hover:text-paper-0'
               )}
             >
               <input
@@ -55,12 +55,13 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
 }
 
 /**
- * Words that are missing: an outlined line in the researcher's frame, never
- * on a participant's page. "No French text for this block."
+ * Words that are missing: a dashed outline with nothing in it, the system's
+ * sign for a mark not yet made, in the researcher's frame and never on a
+ * participant's page. "No French text for this block."
  */
 export function Gap({ children, lang }: { children: ReactNode; lang?: string }) {
   return (
-    <p lang={lang} className="rounded-sm border border-dashed border-ink-400 px-3 py-2 font-sans text-meta text-ink-500">
+    <p lang={lang} className="border-[1.5px] border-dashed border-ink-900 px-3 py-2 font-sans text-meta font-medium text-ink-700">
       {children}
     </p>
   )
@@ -80,7 +81,9 @@ export interface ActionBarProps {
 
 /**
  * The bar that stays at the bottom of a long document while there is
- * something to do with it: one sentence of state, then the actions. After an
+ * something to do with it: one sentence of state, then the actions. It is the
+ * study's field again, edge to edge, so unsaved work cannot be overlooked;
+ * in Night it is the night sheet under a bar of the study's ink. After an
  * action, focus lands on the sentence that says what happened.
  */
 export function ActionBar({ status, outcome = null, children }: ActionBarProps) {
@@ -89,14 +92,15 @@ export function ActionBar({ status, outcome = null, children }: ActionBarProps) 
     if (outcome) outcomeRef.current?.focus()
   }, [outcome])
   return (
-    <div className="sticky bottom-0 z-10 border-t border-ink-300 bg-paper-0">
+    <div data-surface="field" data-action-bar="" className="bleed sticky bottom-0 z-10 bg-paper-0">
+      <div aria-hidden="true" className="bleed-study h-1 bg-study" />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
-        <div className="font-sans text-meta">
-          <p role="status" className={outcome ? 'sr-only' : 'text-ink-500'}>
+        <div className="font-sans text-body font-semibold text-ink-900">
+          <p role="status" className={outcome ? 'sr-only' : undefined}>
             {outcome ? null : status}
           </p>
           {outcome ? (
-            <p ref={outcomeRef} tabIndex={-1} className="text-ink-900 outline-none focus-visible:outline-2">
+            <p ref={outcomeRef} tabIndex={-1} className="outline-none focus-visible:outline-[3px]">
               {outcome}
             </p>
           ) : null}
@@ -153,10 +157,10 @@ export function ChoiceList<T extends string>({ legend, hideLegend = false, value
                       value={option.value}
                       checked={checked}
                       onChange={() => onChange(option.value)}
-                      className="translate-y-0.5 accent-action"
+                      className="size-4 translate-y-0.5 accent-action"
                     />
                     <span className="min-w-0">
-                      <span className={cn('text-body text-ink-900', checked && 'font-medium')}>{option.label}</span>
+                      <span className={cn('text-body text-ink-900', checked && 'font-bold')}>{option.label}</span>
                       {option.description ? <span className="text-meta text-ink-500"> · {option.description}</span> : null}
                     </span>
                   </label>
@@ -167,7 +171,7 @@ export function ChoiceList<T extends string>({ legend, hideLegend = false, value
         )
         return group.label ? (
           <fieldset key={group.label} className="min-w-0">
-            <legend className="text-meta font-semibold text-ink-700">{group.label}</legend>
+            <legend className="text-meta font-bold text-ink-900">{group.label}</legend>
             {options}
           </fieldset>
         ) : (
