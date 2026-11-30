@@ -1,9 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { release } from './scripts/release.cjs';
 
 export default defineConfig({
   plugins: [react()],
+  define: { OPENINTERVIEWER_RELEASE: JSON.stringify(release()) },
   test: {
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],

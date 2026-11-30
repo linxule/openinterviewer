@@ -52,6 +52,41 @@ export const interviewResponseSchema = {
   ],
 } as const satisfies ProviderJsonSchema;
 
+/**
+ * The interviewer's reply to one turn. Every adapter sends it in its
+ * provider's dialect; `validateInterviewerReply` enforces every bound a
+ * dialect drops.
+ */
+export const interviewerReplySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    message: { type: 'string' },
+    covered: stringArray,
+    revisit: {
+      type: 'array',
+      maxItems: 100,
+      items: { type: 'integer', minimum: 1 },
+    },
+    profile: {
+      type: 'array',
+      maxItems: 50,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          fieldId: { type: 'string' },
+          value: { type: ['string', 'null'] },
+          status: { type: 'string', enum: ['extracted', 'vague', 'refused'] },
+        },
+        required: ['fieldId', 'value', 'status'],
+      },
+    },
+    concludes: { type: 'boolean' },
+  },
+  required: ['message', 'covered', 'revisit', 'profile', 'concludes'],
+} as const satisfies ProviderJsonSchema;
+
 export const synthesisResponseSchema = {
   type: 'object',
   additionalProperties: false,

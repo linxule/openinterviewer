@@ -1,4 +1,6 @@
 import type { ProviderExecution, ProviderResult } from '../ai';
+import type { Execution } from '../conversation/types';
+import { RELEASE } from '../release';
 import type { AIProviderType, AggregateSynthesisProviderPayload, AggregateSynthesisResult, StudyConfig } from '@/types';
 import type { FollowupStudy } from '../providerValidation';
 import { ProviderFailure } from '../providerErrors';
@@ -55,6 +57,21 @@ export function execution(
     ...(routed ? { routedProvider: routed } : {}),
     aiTransport: 'cloudflare-gateway',
   };
+}
+
+/** A name a response gave, if it is one the store can record: trimmed, non-empty, at most 200 characters. */
+function recordable(value: unknown): string | null {
+  const trimmed = typeof value === 'string' ? value.trim() : null;
+  return validBoundedText(trimmed) ? trimmed : null;
+}
+
+/**
+ * What made a reply: this build, and the model and route its response named.
+ * A response that names neither, or a value too long to record, gives null;
+ * the reply is kept whatever its metadata says.
+ */
+export function servedExecution(responseModel: unknown, routedProvider: unknown): Execution {
+  return { release: RELEASE, model: recordable(responseModel), routedProvider: recordable(routedProvider) };
 }
 
 export function formatInterviewHistory(history: ReadonlyArray<{ role: string; content: string }>): string {

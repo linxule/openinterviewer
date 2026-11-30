@@ -59,7 +59,7 @@ export interface Turn {
   planted?: string[];
   /** participant: false when the reply carried no side-channel line. */
   sideChannel?: boolean;
-  /** interviewer: the reply set shouldConclude. */
+  /** interviewer: the reply closed the interview. */
   concludes?: boolean;
 }
 
@@ -93,7 +93,7 @@ export interface RunRecord {
   mode: 'dry' | 'paid';
   interviewer: ModelChoice;
   participant: ModelChoice;
-  /** The study's interviewer instructions for this run; null is today's code-owned prompt alone. */
+  /** The study's interviewer instructions for this run, as its one instruction block; null is none, the code-owned parts of the prompt alone. */
   instructions: { source: string; text: string } | null;
   maxTurns: number;
   personas: Persona[];

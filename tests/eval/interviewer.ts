@@ -1,20 +1,14 @@
-// The interviewer under test: the application's own adapter and prompt
-// builders, called with what /api/greeting and /api/interview pass them and
-// with the conversation state InterviewChat keeps between turns. This is the
-// one file to change when the turn seam changes.
+// The interviewer under test: the application's own turn call
+// (`interviewerTurn` in src/lib/ai.ts) with the turns a session stores, the
+// opening included. This is the one file to change when the turn seam changes.
 
-import type { AIProvider } from '@/lib/ai';
-import { validateProfile, validateTranscript } from '@/lib/interviewSubmission';
+import { interviewerTurn, type AIProvider, type InterviewerReply } from '@/lib/ai';
+import type { Turn } from '@/lib/conversation/types';
+import type { InterviewerInput } from '@/lib/prompts/interview';
+import type { Protocol } from '@/lib/protocol/types';
 import { ClaudeProvider, GeminiProvider, OpenAIProvider, OpenRouterProvider } from '@/lib/providers';
 import type { ProviderEndpoint } from '@/lib/providers/endpoint';
-import type {
-  AIInterviewResponse,
-  AIProviderType,
-  InterviewMessage,
-  ParticipantProfile,
-  QuestionProgress,
-  StudyConfig,
-} from '@/types';
+import type { AIProviderType } from '@/types';
 import { directEndpoint } from '../unit/directEndpoint';
 import type { ModelChoice } from './types';
 
@@ -37,65 +31,48 @@ export function interviewerAdapter(choice: ModelChoice, apiKey: string): AIProvi
   return new ADAPTERS[choice.provider](choice.model, apiKey, directEndpoint(choice.provider));
 }
 
-/** What the browser holds between turns (src/store.ts). */
+/** The turns the object stores for one session, a minute apart, in the protocol's first language. */
 export class InterviewState {
-  readonly history: InterviewMessage[] = [];
-  profile: ParticipantProfile;
-  progress: QuestionProgress = { questionsAsked: [], total: 0, currentPhase: 'background', isComplete: false };
+  readonly turns: Turn[] = [];
 
-  constructor(study: StudyConfig, private readonly clock: number) {
-    this.profile = {
-      id: 'p-eval',
-      fields: study.profileSchema.map((field) => ({ fieldId: field.id, value: null, status: 'pending' })),
-      rawContext: '',
-      timestamp: clock,
+  constructor(readonly protocol: Protocol, private readonly clock: number) {}
+
+  /** What the object hands the Worker for the next turn. */
+  input(): InterviewerInput {
+    return {
+      protocol: this.protocol,
+      language: this.protocol.languages[0],
+      turns: this.turns,
+      minutesSinceConsent: this.turns.length,
     };
   }
 
-  add(role: InterviewMessage['role'], content: string): void {
-    this.history.push({ id: `m${this.history.length + 1}`, role, content, timestamp: this.clock + this.history.length * 1_000 });
+  answer(text: string): void {
+    this.turns.push({ seq: this.turns.length + 1, at: this.at(), role: 'participant', text, messageId: `m${this.turns.length + 1}` });
   }
 
-  /** The body InterviewChat sends, after the route's own validation. */
-  turnArguments(): [InterviewMessage[], ParticipantProfile | null, QuestionProgress] {
-    return [validateTranscript(this.history), validateProfile(this.profile), this.progress];
+  reply(reply: InterviewerReply, execution: Extract<Turn, { role: 'interviewer' }>['execution']): void {
+    this.turns.push({ seq: this.turns.length + 1, at: this.at(), role: 'interviewer', ...reply, execution });
   }
 
-  /** InterviewChat.handleSend's handling of a reply, in its order. */
-  apply(response: AIInterviewResponse, answer: string): void {
-    if (response.profileUpdates.length > 0) {
-      for (const update of response.profileUpdates) {
-        this.profile = {
-          ...this.profile,
-          fields: this.profile.fields.map((field) => (field.fieldId === update.fieldId
-            ? { ...field, value: update.value, status: update.status, extractedAt: this.clock }
-            : field)),
-        };
-      }
-      if (this.progress.currentPhase === 'background') {
-        const { rawContext } = this.profile;
-        this.profile = { ...this.profile, rawContext: rawContext ? `${rawContext}\n${answer}` : answer };
-      }
-    }
-    if (response.phaseTransition) this.progress = { ...this.progress, currentPhase: response.phaseTransition };
-    if (response.questionAddressed !== null && !this.progress.questionsAsked.includes(response.questionAddressed)) {
-      this.progress = { ...this.progress, questionsAsked: [...this.progress.questionsAsked, response.questionAddressed] };
-    }
-    this.add('ai', response.message);
+  private at(): number {
+    return this.clock + this.turns.length * 60_000;
   }
 }
 
-export async function greet(adapter: AIProvider, study: StudyConfig, state: InterviewState): Promise<string> {
-  const greeting = await adapter.getInterviewGreeting(study);
-  state.add('ai', greeting);
-  return greeting;
+async function nextTurn(adapter: AIProvider, state: InterviewState): Promise<InterviewerReply> {
+  const { value, execution } = await interviewerTurn(adapter, state.input());
+  state.reply(value, execution);
+  return value;
+}
+
+/** The opening: a turn with no turns before it. */
+export function greet(adapter: AIProvider, state: InterviewState): Promise<InterviewerReply> {
+  return nextTurn(adapter, state);
 }
 
 /** One turn: the participant's answer, then the interviewer's reply to it. */
-export async function interviewerTurn(adapter: AIProvider, study: StudyConfig, state: InterviewState, answer: string): Promise<AIInterviewResponse> {
-  state.add('user', answer);
-  const [history, profile, progress] = state.turnArguments();
-  const response = await adapter.generateInterviewResponse(history, study, profile, progress);
-  state.apply(response, answer);
-  return response;
+export function answerTurn(adapter: AIProvider, state: InterviewState, answer: string): Promise<InterviewerReply> {
+  state.answer(answer);
+  return nextTurn(adapter, state);
 }

@@ -5,6 +5,8 @@ import {
   buildInterviewSystemPrompt,
   cleanJSON,
   type ProviderResult,
+  type Served,
+  type StructuredRequest,
 } from '../ai';
 import { withExactGatewayHeaders, type ProviderEndpoint } from './endpoint';
 import {
@@ -56,6 +58,7 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
+  servedExecution,
   SYNTHESIS_DEADLINE_MS,
   type AggregateSynthesisPayload,
 } from './shared';
@@ -196,6 +199,27 @@ export class OpenRouterProvider implements AIProvider {
       if (error instanceof ProviderTimeoutError || error instanceof ProviderFailure) throw error;
       throw providerCallError('openrouter', options.operation, error);
     }
+  }
+
+  async structured<T>(request: StructuredRequest, validate: (input: unknown) => T): Promise<Served<T>> {
+    const response = await this.send({
+      model: this.model,
+      input: request.input,
+      system: request.system,
+      schema: request.schema,
+      schemaName: request.schemaName,
+      effort: request.effort,
+      maxCompletionTokens: request.maxOutputTokens,
+      deadlineMs: request.deadlineMs,
+      operation: request.operation,
+    });
+    return {
+      value: this.parseStructured(response, request.operation, validate),
+      execution: servedExecution(
+        response.choices[0]?.message.model || response.model,
+        upstreamProvider(response.openrouterMetadata),
+      ),
+    };
   }
 
   async generateInterviewResponse(

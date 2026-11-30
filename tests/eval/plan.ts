@@ -1,7 +1,7 @@
 // The number of calls and an estimate of tokens, printed before a paid run.
 
-import { buildGreetingPrompt, buildInterviewSystemPrompt } from '@/lib/prompts';
-import { interviewResponseSchema } from '@/lib/providerSchemas';
+import { buildInterviewerPrompt } from '@/lib/prompts/interview';
+import { interviewerReplySchema } from '@/lib/providerSchemas';
 import type { EvalSetup } from './harness';
 import { InterviewState } from './interviewer';
 import { participantPrompt } from './participant';
@@ -25,19 +25,17 @@ export interface Plan {
 /** An upper bound: every persona runs to the turn cap. */
 export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas'>): Plan {
   const study = evalStudy(setup.interviewer, setup.instructions);
-  const state = new InterviewState(study, 0);
-  const system = buildInterviewSystemPrompt(study, state.profile, state.progress).length + JSON.stringify(interviewResponseSchema).length;
-  const greeting = buildGreetingPrompt(study).length;
+  const opening = buildInterviewerPrompt(new InterviewState(study, 0).input());
+  const prompt = opening.system.length + opening.input.length + JSON.stringify(interviewerReplySchema).length;
   const turns = setup.maxTurns;
   const personas = setup.personas.length;
-  let interviewerChars = greeting * personas;
+  let interviewerChars = 0;
   let participantChars = 0;
   for (const persona of setup.personas) {
-    const prompt = participantPrompt(persona, turns).length;
-    for (let k = 1; k <= turns; k += 1) {
-      interviewerChars += system + k * (ASSUMED_ANSWER_CHARS + ASSUMED_QUESTION_CHARS);
-      participantChars += prompt + k * ASSUMED_QUESTION_CHARS + (k - 1) * ASSUMED_ANSWER_CHARS;
-    }
+    // The opening is turn 0: the same prompt with no conversation yet.
+    for (let k = 0; k <= turns; k += 1) interviewerChars += prompt + k * (ASSUMED_ANSWER_CHARS + ASSUMED_QUESTION_CHARS);
+    const participant = participantPrompt(persona, turns).length;
+    for (let k = 1; k <= turns; k += 1) participantChars += participant + k * ASSUMED_QUESTION_CHARS + (k - 1) * ASSUMED_ANSWER_CHARS;
   }
   return {
     interviewerCalls: personas * (turns + 1),

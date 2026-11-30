@@ -5,6 +5,8 @@ import {
   buildInterviewSystemPrompt,
   cleanJSON,
   type ProviderResult,
+  type Served,
+  type StructuredRequest,
 } from '../ai';
 import { gatewayFetch, type ProviderEndpoint } from './endpoint';
 import {
@@ -55,6 +57,7 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
+  servedExecution,
   SYNTHESIS_DEADLINE_MS,
   type AggregateSynthesisPayload,
 } from './shared';
@@ -187,6 +190,23 @@ export class ClaudeProvider implements AIProvider {
       if (error instanceof ProviderTimeoutError || error instanceof ProviderFailure) throw error;
       throw providerCallError('claude', options.operation, error);
     }
+  }
+
+  async structured<T>(request: StructuredRequest, validate: (input: unknown) => T): Promise<Served<T>> {
+    const response = await this.createStructured({
+      model: this.model,
+      messages: [{ role: 'user', content: request.input }],
+      system: request.system,
+      schema: request.schema,
+      effort: request.effort,
+      maxTokens: request.maxOutputTokens,
+      deadlineMs: request.deadlineMs,
+      operation: request.operation,
+    });
+    return {
+      value: this.parseStructured(response, request.operation, validate),
+      execution: servedExecution(response.model, null),
+    };
   }
 
   async generateInterviewResponse(

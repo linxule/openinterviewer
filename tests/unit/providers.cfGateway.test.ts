@@ -9,12 +9,16 @@
 // its execution provenance.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AIProvider, ProviderExecution } from '@/lib/ai';
+import { interviewerTurn, type AIProvider, type ProviderExecution } from '@/lib/ai';
+import type { Execution } from '@/lib/conversation/types';
 import { getInterviewProvider } from '@/lib/providers';
+import { RELEASE } from '@/lib/release';
 import { CF_AIG_HEADER_NAMES, type ProviderRoute } from '@/lib/providers/endpoint';
 import { ProviderFailure } from '@/lib/providerErrors';
 import type { AggregateSynthesisResult, AIProviderType, SynthesisResult } from '@/types';
 import { makeStudyConfig, makeStoredInterview } from '../fixtures/models';
+import { makeProtocol } from '../fixtures/protocol';
+import { gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtures/syntheticProvider';
 
 const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const GATEWAY_ID = 'oi-example';
@@ -55,6 +59,7 @@ const SYNTHESIS: SynthesisResult = {
 };
 const PAYLOADS = {
   greeting: 'Hello, and thank you for joining.',
+  turn: interviewerReplyText('What was your first week like?'),
   interview: JSON.stringify({
     message: 'Tell me more about your first week.',
     questionAddressed: 0,
@@ -87,50 +92,8 @@ let nextServedModel: string | undefined;
 const saved: Record<string, string | undefined> = {};
 const TOUCHED = ['ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_CUSTOM_HEADERS'];
 
-function providerOf(url: string): AIProviderType {
-  const slug = new URL(url).pathname.split('/')[4];
-  return ({ anthropic: 'claude', openai: 'openai', 'google-ai-studio': 'gemini', openrouter: 'openrouter' } as const)[
-    slug as 'anthropic' | 'openai' | 'google-ai-studio' | 'openrouter'
-  ];
-}
-
 function successBody(provider: AIProviderType, text: string): unknown {
-  const served = nextServedModel ?? MODELS[provider].served;
-  switch (provider) {
-    case 'openai':
-      return {
-        id: 'resp_synthetic', object: 'response', created_at: 1, status: 'completed', model: served,
-        output: [{ type: 'message', id: 'msg_synthetic', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
-        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
-      };
-    case 'claude':
-      return {
-        id: 'msg_synthetic', type: 'message', role: 'assistant', model: served,
-        content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null,
-        usage: { input_tokens: 1, output_tokens: 1 },
-      };
-    case 'gemini':
-      return {
-        id: 'interaction_synthetic', model: served, status: 'completed', role: 'model',
-        created: '2026-09-24T00:00:00Z', updated: '2026-09-24T00:00:00Z',
-        steps: [{ type: 'model_output', content: [{ type: 'text', text }] }],
-      };
-    case 'openrouter':
-      return {
-        id: 'gen_synthetic', object: 'chat.completion', created: 1, model: served, system_fingerprint: null,
-        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text } }],
-        openrouter_metadata: {
-          attempt: 1,
-          attempts: [{ model: MODELS.openrouter.requested, provider: 'OpenAI', status: 200 }],
-          endpoints: { available: [], total: 0 },
-          is_byok: false,
-          region: null,
-          requested: MODELS.openrouter.requested,
-          strategy: 'direct',
-          summary: 'synthetic',
-        },
-      };
-  }
+  return syntheticBody(provider, text, { model: nextServedModel ?? MODELS[provider].served, upstream: 'OpenAI' });
 }
 
 beforeAll(() => {
@@ -159,7 +122,7 @@ beforeEach(() => {
         headers: { 'content-type': 'application/json', 'retry-after-ms': '1' },
       });
     }
-    return Response.json(successBody(providerOf(request.url), nextText));
+    return Response.json(successBody(gatewayProviderOf(request.url), nextText));
   }));
 });
 
@@ -200,11 +163,14 @@ function aggregateResult(provider: AIProviderType): AggregateSynthesisResult {
   };
 }
 
-type Operation = 'greeting' | 'interview' | 'synthesis' | 'queued-synthesis' | 'aggregate' | 'followup' | 'exploration';
+type Operation = 'turn' | 'greeting' | 'interview' | 'synthesis' | 'queued-synthesis' | 'aggregate' | 'followup' | 'exploration';
 
-async function run(provider: AIProviderType, operation: Operation): Promise<ProviderExecution | null> {
+async function run(provider: AIProviderType, operation: Operation): Promise<ProviderExecution | Execution | null> {
   const p = adapter(provider);
   switch (operation) {
+    case 'turn':
+      nextText = PAYLOADS.turn;
+      return (await interviewerTurn(p, { protocol: makeProtocol(), language: 'en', turns: [], minutesSinceConsent: 0 })).execution;
     case 'greeting':
       nextText = PAYLOADS.greeting;
       await p.getInterviewGreeting(config(provider));
@@ -268,14 +234,20 @@ function expectGatewayRequest(provider: AIProviderType, request: Captured): void
 }
 
 describe.each(PROVIDERS)('%s through Cloudflare AI Gateway', (provider) => {
-  it.each<Operation>(['greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'])(
+  it.each<Operation>(['turn', 'greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'])(
     '%s: one request to the native gateway path with the provider key and exactly the six cf-aig headers',
     async (operation) => {
       const execution = await run(provider, operation);
 
       expect(captured).toHaveLength(1);
       expectGatewayRequest(provider, captured[0]);
-      if (execution) {
+      if (execution && 'release' in execution) {
+        expect(execution).toEqual({
+          release: RELEASE,
+          model: MODELS[provider].served,
+          routedProvider: provider === 'openrouter' ? 'OpenAI' : null,
+        });
+      } else if (execution) {
         expect(execution).toMatchObject({
           provider,
           requestedModel: MODELS[provider].requested,
@@ -398,13 +370,13 @@ function failFirstRequest(failure: FirstFailure, answer: (url: string) => AIProv
   }));
 }
 
-const ALL_OPERATIONS: Operation[] = ['greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'];
+const ALL_OPERATIONS: Operation[] = ['turn', 'greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'];
 
 describe.each(PROVIDERS)('%s: no SDK retry through the Cloudflare AI Gateway', (provider) => {
   it.each(ALL_OPERATIONS.flatMap((operation) => (['503', 'connection'] as const).map((failure) => [operation, failure] as const)))(
     '%s after a %s failure: exactly one request and a failure, never a second attempt',
     async (operation, failure) => {
-      failFirstRequest(failure, providerOf);
+      failFirstRequest(failure, gatewayProviderOf);
 
       await expect(run(provider, operation)).rejects.toBeInstanceOf(ProviderFailure);
 

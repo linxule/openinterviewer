@@ -7,6 +7,7 @@ import {
   explorationResponseSchema,
   followupStudyResponseSchema,
   interviewResponseSchema,
+  interviewerReplySchema,
   synthesisResponseSchema,
   type ProviderJsonSchema,
 } from '@/lib/providerSchemas';
@@ -18,6 +19,7 @@ import {
 const REJECTED_KEYWORDS = ['maxLength', 'minimum', 'maximum', 'minItems', 'maxItems'] as const;
 
 const SCHEMAS: Record<string, ProviderJsonSchema> = {
+  interviewerReplySchema,
   interviewResponseSchema,
   synthesisResponseSchema,
   aggregateSynthesisResponseSchema,

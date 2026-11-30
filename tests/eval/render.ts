@@ -20,7 +20,7 @@ function table(header: string[], rows: string[][]): string {
 function describeRun(run: RunRecord): string {
   const model = (choice: RunRecord['interviewer']) => `${choice.provider}:${choice.model}`;
   return `${run.label} (${run.mode}; interviewer ${model(run.interviewer)}; participant ${model(run.participant)}; `
-    + `instructions: ${run.instructions ? run.instructions.source : "today's code-owned prompt"}; turn cap ${run.maxTurns})`;
+    + `instructions: ${run.instructions ? run.instructions.source : 'none: the code-owned parts of the prompt alone'}; turn cap ${run.maxTurns})`;
 }
 
 function endingText(conversation: ConversationRecord): string {

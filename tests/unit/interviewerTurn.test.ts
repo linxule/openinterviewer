@@ -1,0 +1,159 @@
+// @vitest-environment node
+
+// One interviewer turn through each real adapter and SDK, on the AI Gateway
+// route, with only global fetch answered by the synthetic provider: where the
+// prompt lands in each dialect, the reply schema each provider is sent, and
+// what a reply's execution records when the response names no model.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { interviewerTurn } from '@/lib/ai';
+import { buildInterviewerPrompt, type InterviewerInput } from '@/lib/prompts/interview';
+import { providerFor } from '@/lib/providers';
+import { claudeOutputSchema } from '@/lib/providers/claude';
+import { toGeminiResponseSchema } from '@/lib/providers/gemini';
+import type { ProviderRoute } from '@/lib/providers/endpoint';
+import { interviewerReplySchema } from '@/lib/providerSchemas';
+import { RELEASE } from '@/lib/release';
+import type { Turn } from '@/lib/conversation/types';
+import type { ModelChoice } from '@/lib/protocol/types';
+import type { AIProviderType } from '@/types';
+import { makeProtocol } from '../fixtures/protocol';
+import { gatewayProviderOf, interviewerReplyText, syntheticBody, type SyntheticServed } from '../fixtures/syntheticProvider';
+
+const ROUTE: ProviderRoute = {
+  accountId: '0123456789abcdef0123456789abcdef',
+  gatewayId: 'oi-turn-test',
+  token: 'synthetic-ai-gateway-run-token-0123456789',
+};
+const KEYS = {
+  anthropicApiKey: 'sk-ant-synthetic',
+  openaiApiKey: 'sk-synthetic',
+  geminiApiKey: 'synthetic-gemini-key',
+  openrouterApiKey: 'sk-or-synthetic',
+  route: ROUTE,
+};
+
+const turns: Turn[] = [
+  { seq: 1, at: 1, role: 'interviewer', text: 'Parlez-moi de votre travail.', covered: [], revisit: [], profile: [], concludes: false, execution: { release: 'r', model: 'm', routedProvider: null } },
+  { seq: 2, at: 2, role: 'participant', text: 'Je suis enseignante, dans une équipe de quatre.', messageId: 'a1' },
+];
+const input: InterviewerInput = { protocol: makeProtocol(), language: 'fr', turns, minutesSinceConsent: 3 };
+const prompt = buildInterviewerPrompt(input);
+const REPLY = interviewerReplyText('Quand avez-vous dû laisser quelque chose de côté ?', { covered: ['opening'] });
+
+let bodies: Array<Record<string, unknown>> = [];
+let served: SyntheticServed = { model: 'served-model-001' };
+let replyText = REPLY;
+
+beforeEach(() => {
+  bodies = [];
+  served = { model: 'served-model-001' };
+  replyText = REPLY;
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(url, init);
+    bodies.push(JSON.parse(await request.text()));
+    return Response.json(syntheticBody(gatewayProviderOf(request.url), replyText, served));
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function turn(choice: ModelChoice) {
+  return interviewerTurn(providerFor(choice, KEYS), input);
+}
+
+/** Where each dialect carries the system prompt, the conversation and the reply schema. */
+function onTheWire(provider: AIProviderType, body: Record<string, unknown>) {
+  const at = (path: string) => path.split('.').reduce<unknown>((node, key) => (node as Record<string, unknown>)?.[key], body);
+  switch (provider) {
+    case 'claude':
+      return { system: body.system, input: body.messages, schema: at('output_config.format.schema') };
+    case 'openai':
+      return { system: body.instructions, input: body.input, schema: at('text.format.schema') };
+    case 'gemini':
+      return { system: body.system_instruction, input: body.input, schema: at('response_format.schema') };
+    case 'openrouter':
+      return { system: undefined, input: body.messages, schema: at('response_format.json_schema.schema') };
+  }
+}
+
+describe('an interviewer turn in each dialect', () => {
+  it.each<[string, ModelChoice, object]>([
+    ['Claude', { provider: 'claude', model: 'claude-sonnet-5-5' }, claudeOutputSchema(interviewerReplySchema)],
+    ['OpenAI', { provider: 'openai', model: 'gpt-6.2-sol' }, interviewerReplySchema],
+    ['Gemini', { provider: 'gemini', model: 'gemini-4-carbon' }, toGeminiResponseSchema(interviewerReplySchema)],
+    ['OpenRouter to Google', { provider: 'openrouter', model: 'google/gemini-4-carbon' }, toGeminiResponseSchema(interviewerReplySchema)],
+    ['OpenRouter to Anthropic', { provider: 'openrouter', model: 'anthropic/claude-sonnet-5-5' }, claudeOutputSchema(interviewerReplySchema)],
+    ['OpenRouter to OpenAI', { provider: 'openrouter', model: 'openai/gpt-6.2-sol' }, interviewerReplySchema],
+  ])('%s: one request with the prompt and the reply schema in its dialect', async (_name, choice, schema) => {
+    const result = await turn(choice);
+
+    expect(bodies).toHaveLength(1);
+    const wire = onTheWire(choice.provider, bodies[0]);
+    expect(wire.schema).toEqual(schema);
+    if (choice.provider === 'openrouter') {
+      expect(wire.input).toEqual([{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.input }]);
+    } else if (choice.provider === 'claude') {
+      expect(wire).toMatchObject({ system: prompt.system, input: [{ role: 'user', content: prompt.input }] });
+    } else {
+      expect(wire).toMatchObject({ system: prompt.system, input: prompt.input });
+    }
+    expect(result.value).toEqual({
+      text: 'Quand avez-vous dû laisser quelque chose de côté ?',
+      covered: ['opening'],
+      revisit: [],
+      profile: [],
+      concludes: false,
+    });
+  });
+});
+
+describe('what a turn records about the model that made it', () => {
+  it.each<ModelChoice>([
+    { provider: 'claude', model: 'claude-sonnet-5-5' },
+    { provider: 'openai', model: 'gpt-6.2-sol' },
+    { provider: 'gemini', model: 'gemini-4-carbon' },
+    { provider: 'openrouter', model: 'openai/gpt-6.2-sol' },
+  ])('$provider: the served model and route as the response names them', async (choice) => {
+    served = { model: 'served-model-001', upstream: 'Azure' };
+
+    const { execution } = await turn(choice);
+
+    expect(execution).toEqual({
+      release: RELEASE,
+      model: 'served-model-001',
+      routedProvider: choice.provider === 'openrouter' ? 'Azure' : null,
+    });
+  });
+
+  it.each<ModelChoice>([
+    { provider: 'claude', model: 'claude-sonnet-5-5' },
+    { provider: 'openai', model: 'gpt-6.2-sol' },
+    { provider: 'gemini', model: 'gemini-4-carbon' },
+  ])('$provider: a response that names no model keeps the reply, with model null', async (choice) => {
+    served = { model: null };
+
+    const { value, execution } = await turn(choice);
+
+    expect(value.text).toBe('Quand avez-vous dû laisser quelque chose de côté ?');
+    expect(execution).toEqual({ release: RELEASE, model: null, routedProvider: null });
+  });
+
+  // The OpenRouter SDK refuses a response without `model` before the adapter sees it.
+  it('openrouter: a response that does not identify the upstream provider keeps the reply, with routedProvider null', async () => {
+    served = { model: 'openai/gpt-6.2-sol-2026-09-01', upstream: null };
+
+    const { execution } = await turn({ provider: 'openrouter', model: 'openai/gpt-6.2-sol' });
+
+    expect(execution).toEqual({ release: RELEASE, model: 'openai/gpt-6.2-sol-2026-09-01', routedProvider: null });
+  });
+
+  it('a reply that breaks the format is an invalid response, after one request', async () => {
+    replyText = JSON.stringify({ message: 'Hello', covered: [], revisit: [0], profile: [], concludes: false });
+
+    await expect(turn({ provider: 'openai', model: 'gpt-6.2-sol' })).rejects.toMatchObject({ kind: 'invalid-response' });
+    expect(bodies).toHaveLength(1);
+  });
+});

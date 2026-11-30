@@ -13,7 +13,10 @@ import {
   AggregateSynthesisProviderPayload,
   AggregateQuoteClaim,
 } from '@/types';
+import type { ProfileUpdate } from '@/lib/conversation/types';
 import { MAX_AGGREGATE_QUOTE_REFS } from '@/lib/prompts/synthesis';
+import type { InterviewerReply } from './ai';
+import type { PromptTurn } from './prompts/interview';
 import { serializedBytes } from './byteSize';
 import type { ExplorationProviderPayload, ExplorationQuoteClaim } from './exploration/types';
 import { MAX_EXPLORATION_SELECTED_INTERVIEWS } from './exploration/types';
@@ -97,6 +100,95 @@ function fail(shape: string, field: string, expectation: string): never {
 // Interview response
 // ============================================
 
+function validateProfileUpdates(shape: string, field: string, input: unknown): ProfileUpdate[] {
+  if (!Array.isArray(input)) {
+    fail(shape, field, 'must be an array');
+  }
+  if (input.length > MAX_PROFILE_UPDATES) {
+    fail(shape, field, `must contain at most ${MAX_PROFILE_UPDATES} items`);
+  }
+  return input.map((item, i) => {
+    if (!isRecord(item)) {
+      fail(shape, `${field}[${i}]`, 'must be an object');
+    }
+    if (!isNonEmptyString(item.fieldId) || item.fieldId.length > MAX_FIELD_ID) {
+      fail(shape, `${field}[${i}].fieldId`, 'must be a non-empty string');
+    }
+    if (!isOneOf(item.status, PROFILE_UPDATE_STATUSES)) {
+      fail(shape, `${field}[${i}].status`, 'must be extracted, vague, or refused');
+    }
+    if (
+      item.value !== null
+      && (typeof item.value !== 'string' || item.value.length > MAX_PROFILE_VALUE)
+    ) {
+      fail(shape, `${field}[${i}].value`, 'must be a string or null');
+    }
+    return { fieldId: item.fieldId, value: item.value, status: item.status as ProfileUpdate['status'] };
+  });
+}
+
+/** What an interviewer reports with each reply. Guide ids and turn numbers are checked for shape only; the prompt's fold ignores any the guide or transcript does not hold. */
+function interviewerReport(shape: string, prefix: string, input: UnknownRecord): Pick<InterviewerReply, 'covered' | 'revisit' | 'profile'> {
+  if (!isStringArray(input.covered, MAX_PROVIDER_LIST_ITEMS, MAX_FIELD_ID)) {
+    fail(shape, `${prefix}covered`, 'must be an array of guide ids');
+  }
+  if (
+    !Array.isArray(input.revisit)
+    || input.revisit.length > MAX_PROVIDER_LIST_ITEMS
+    || !input.revisit.every(isPositiveInteger)
+  ) {
+    fail(shape, `${prefix}revisit`, 'must be an array of turn numbers');
+  }
+  return {
+    covered: input.covered,
+    revisit: input.revisit as number[],
+    profile: validateProfileUpdates(shape, `${prefix}profile`, input.profile),
+  };
+}
+
+/** The interviewer's reply to one turn, as the store records it: the model's `message` becomes the turn's `text`. */
+export function validateInterviewerReply(input: unknown): InterviewerReply {
+  const shape = 'interviewer reply';
+  if (!isRecord(input)) {
+    fail(shape, 'root', 'must be an object');
+  }
+  if (!isNonEmptyString(input.message)) {
+    fail(shape, 'message', 'must be a non-empty string');
+  }
+  const report = interviewerReport(shape, '', input);
+  if (typeof input.concludes !== 'boolean') {
+    fail(shape, 'concludes', 'must be a boolean');
+  }
+  return { text: input.message, ...report, concludes: input.concludes };
+}
+
+const MAX_PRACTICE_TURNS = 400;
+
+/**
+ * A practice conversation the "Try it" page sends back with its next answer:
+ * its turns in order, each interviewer turn with what the route returned for
+ * it. Seqs are assigned here, by position.
+ */
+export function validatePracticeTurns(input: unknown): PromptTurn[] {
+  const shape = 'practice conversation';
+  if (!Array.isArray(input) || input.length > MAX_PRACTICE_TURNS) {
+    fail(shape, 'turns', `must be an array of at most ${MAX_PRACTICE_TURNS} turns`);
+  }
+  return input.map((turn, i): PromptTurn => {
+    const prefix = `turns[${i}].`;
+    if (!isRecord(turn)) {
+      fail(shape, `turns[${i}]`, 'must be an object');
+    }
+    if (!isNonEmptyString(turn.text)) {
+      fail(shape, `${prefix}text`, 'must be a non-empty string');
+    }
+    const seq = i + 1;
+    if (turn.role === 'participant') return { seq, role: 'participant', text: turn.text };
+    if (turn.role === 'interviewer') return { seq, role: 'interviewer', text: turn.text, ...interviewerReport(shape, prefix, turn) };
+    fail(shape, `${prefix}role`, 'must be participant or interviewer');
+  });
+}
+
 export function validateInterviewResponse(input: unknown): AIInterviewResponse {
   if (!isRecord(input)) {
     fail('interview response', 'root', 'must be an object');
@@ -112,34 +204,7 @@ export function validateInterviewResponse(input: unknown): AIInterviewResponse {
     || (input.phaseTransition !== null && !isOneOf(input.phaseTransition, INTERVIEW_PHASES))) {
     fail('interview response', 'phaseTransition', 'must be a valid interview phase or null');
   }
-  if (!Array.isArray(input.profileUpdates)) {
-    fail('interview response', 'profileUpdates', 'must be an array');
-  }
-  if (input.profileUpdates.length > MAX_PROFILE_UPDATES) {
-    fail('interview response', 'profileUpdates', `must contain at most ${MAX_PROFILE_UPDATES} items`);
-  }
-  const profileUpdates = input.profileUpdates.map((item, i) => {
-    if (!isRecord(item)) {
-      fail('interview response', `profileUpdates[${i}]`, 'must be an object');
-    }
-    if (!isNonEmptyString(item.fieldId) || item.fieldId.length > MAX_FIELD_ID) {
-      fail('interview response', `profileUpdates[${i}].fieldId`, 'must be a non-empty string');
-    }
-    if (!isOneOf(item.status, PROFILE_UPDATE_STATUSES)) {
-      fail('interview response', `profileUpdates[${i}].status`, 'must be extracted, vague, or refused');
-    }
-    if (
-      item.value !== null
-      && (typeof item.value !== 'string' || item.value.length > MAX_PROFILE_VALUE)
-    ) {
-      fail('interview response', `profileUpdates[${i}].value`, 'must be a string or null');
-    }
-    return {
-      fieldId: item.fieldId,
-      value: item.value,
-      status: item.status as AIInterviewResponse['profileUpdates'][number]['status'],
-    };
-  });
+  const profileUpdates = validateProfileUpdates('interview response', 'profileUpdates', input.profileUpdates);
   if (typeof input.shouldConclude !== 'boolean') {
     fail('interview response', 'shouldConclude', 'must be a boolean');
   }

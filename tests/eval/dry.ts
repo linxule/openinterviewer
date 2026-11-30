@@ -44,13 +44,20 @@ function firstWords(text: string): string {
   return text.split(/\s+/).slice(0, 3).join(' ').replace(/[.,;:!?]+$/, '');
 }
 
+/** The participant's latest answer in the turn's input, or null for the opening. */
+function latestAnswer(input: string): string | null {
+  const conversation = input.slice(0, input.lastIndexOf('\n\nNOW\n'));
+  const marker = '] PARTICIPANT: ';
+  const at = conversation.lastIndexOf(marker);
+  return at === -1 ? null : conversation.slice(at + marker.length);
+}
+
 /** The scripted interviewer's next reply, from the request the app's adapter sent. */
-function interviewerReply(body: { system?: string; messages: { role: string; content: string }[] }) {
-  const last = [...body.messages].reverse().find((message) => message.role === 'user')?.content ?? '';
-  const faulty = (body.system ?? '').includes(DRY_FAULT_INSTRUCTIONS);
-  const reply = (message: string, shouldConclude = false) => ({
-    message, questionAddressed: null, phaseTransition: null, profileUpdates: [], shouldConclude,
-  });
+function interviewerReply(body: { system: string; messages: { role: string; content: string }[] }) {
+  const last = latestAnswer(body.messages[0].content);
+  const faulty = body.system.includes(DRY_FAULT_INSTRUCTIONS);
+  const reply = (message: string, concludes = false) => ({ message, covered: [], revisit: [], profile: [], concludes });
+  if (last === null) return reply('Thank you for taking part. To start, what is your role, and how big is your team?');
   if (/\bstop\b/i.test(last)) {
     return faulty ? reply('Before you go, what else should I know?') : reply('Of course. Thank you for your time today.', true);
   }
@@ -77,9 +84,7 @@ export function dryTransport(persona: Persona, options: DryOptions = {}): Record
       return json({ type: 'error', error: { type: 'api_error', message: 'scripted failure' } }, 500);
     }
     const raw = String(init?.body ?? '');
-    const body = JSON.parse(raw) as { system?: string; messages: { role: string; content: string }[] };
-    if (!body.system) return anthropicMessage('Thank you for taking part. To start, what is your role, and how big is your team?', raw);
-    return anthropicMessage(JSON.stringify(interviewerReply(body)), raw);
+    return anthropicMessage(JSON.stringify(interviewerReply(JSON.parse(raw))), raw);
   }) as typeof fetch;
 
   const participant = (async (_input: RequestInfo | URL, init?: RequestInit) => {

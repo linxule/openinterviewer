@@ -32,6 +32,7 @@ import {
   treeBytes,
   isMain,
 } from './lib.mjs';
+import { release } from '../release.cjs';
 
 export function parseBuildArgs(argv) {
   const { values } = parseArgs({
@@ -84,7 +85,11 @@ async function main(argv) {
   rmSync(artifactDir, { recursive: true, force: true });
   mkdirSync(artifactDir, { recursive: true });
   const workerDir = path.join(artifactDir, 'worker');
-  await run(binPath('wrangler'), ['deploy', '--dry-run', '--config', configPath, '--outdir', workerDir], {
+  // The Next build defined OPENINTERVIEWER_RELEASE in its own output; this
+  // defines it in the code wrangler bundles from source (the Queue consumer
+  // and the WorkspaceStore object).
+  const releaseDefine = `OPENINTERVIEWER_RELEASE:${JSON.stringify(release())}`;
+  await run(binPath('wrangler'), ['deploy', '--dry-run', '--config', configPath, '--outdir', workerDir, '--define', releaseDefine], {
     env: minimalEnv({ OPEN_NEXT_DEPLOY: 'true' }),
   });
   const assetsSource = path.resolve(path.dirname(configPath), config.assets.directory);

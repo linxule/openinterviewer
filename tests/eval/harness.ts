@@ -4,7 +4,7 @@
 // Nothing is retried.
 
 import { classifySmokeFailure } from '../smoke/smokeFailure';
-import { greet, InterviewState, interviewerAdapter, interviewerTurn } from './interviewer';
+import { answerTurn, greet, InterviewState, interviewerAdapter } from './interviewer';
 import { parseParticipantReply, participantMessages, participantModel, participantPrompt, SIDE_CHANNEL } from './participant';
 import { evalStudy } from './study';
 import type { ConversationRecord, ModelChoice, Persona, Role, RunRecord, Turn } from './types';
@@ -54,7 +54,7 @@ async function runConversation(persona: Persona, setup: EvalSetup): Promise<Conv
   try {
     const adapter = interviewerAdapter(setup.interviewer, setup.keys.interviewer);
     const participant = participantModel(setup.participant, setup.keys.participant, wire.participantFetch);
-    turns.push({ speaker: 'interviewer', text: await greet(adapter, study, state) });
+    turns.push({ speaker: 'interviewer', text: (await greet(adapter, state)).text });
 
     for (let answerNumber = 1; answerNumber <= setup.maxTurns; answerNumber += 1) {
       phase = 'participant';
@@ -65,9 +65,9 @@ async function runConversation(persona: Persona, setup: EvalSetup): Promise<Conv
 
       phase = 'interviewer';
       wire.expectAnswers(turns.filter((turn) => turn.speaker === 'participant').map((turn) => turn.text));
-      const response = await interviewerTurn(adapter, study, state, reply.text);
-      turns.push({ speaker: 'interviewer', text: response.message, concludes: response.shouldConclude });
-      if (response.shouldConclude) return end('concluded');
+      const response = await answerTurn(adapter, state, reply.text);
+      turns.push({ speaker: 'interviewer', text: response.text, concludes: response.concludes });
+      if (response.concludes) return end('concluded');
       // The app's Finish button: a participant who asked to stop leaves after one reply.
       if (reply.planted.some((id) => stopIds.has(id))) return end('participant-finished');
     }

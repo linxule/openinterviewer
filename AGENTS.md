@@ -116,6 +116,7 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 - Server-generated synthesis provenance: `src/lib/synthesisProvenance.ts`
 - Bounded request parsing: `src/lib/requestBody.ts`
 - Providers and prompts: `src/lib/providers/`, `src/lib/prompts/`, `src/lib/ai.ts`, `src/lib/interviewerManner.ts`
+- The 6.0 interviewer turn: `interviewerTurn` in `src/lib/ai.ts` over each adapter's one `structured` call (the provider's schema dialect, the served model, never a retry), the prompt from `buildInterviewerPrompt` in `src/lib/prompts/interview.ts`. Every turn records `RELEASE` (`src/lib/release.ts`), a build-time constant from `scripts/release.cjs` that every bundler defines: `next.config.js`, the wrangler bundle in `scripts/cloudflare/build.mjs`, and each vitest config that runs source
 - Provider endpoints (explicit per-adapter endpoints on the installation's Cloudflare AI Gateway with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides): `src/lib/providers/endpoint.ts`
 - Provider result validation/errors: `src/lib/providerValidation.ts`, `src/lib/providerErrors.ts`
 - Evidence citation matching (render-time classification; verdicts never stored): `src/lib/evidence.ts`

@@ -6,6 +6,7 @@ import {
   explorationResponseSchema,
   followupStudyResponseSchema,
   interviewResponseSchema,
+  interviewerReplySchema,
   synthesisResponseSchema,
 } from '@/lib/providerSchemas';
 
@@ -23,6 +24,7 @@ function expectStrictObjects(schema: unknown): void {
 describe('provider-neutral structured output schemas', () => {
   it('closes every object and requires every declared field', () => {
     for (const schema of [
+      interviewerReplySchema,
       interviewResponseSchema,
       synthesisResponseSchema,
       aggregateSynthesisResponseSchema,

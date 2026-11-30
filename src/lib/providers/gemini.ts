@@ -5,6 +5,8 @@ import {
   buildInterviewSystemPrompt,
   cleanJSON,
   type ProviderResult,
+  type Served,
+  type StructuredRequest,
 } from '../ai';
 import type { ProviderEndpoint } from './endpoint';
 import {
@@ -55,6 +57,7 @@ import {
   GREETING_DEADLINE_MS,
   INTERVIEW_DEADLINE_MS,
   providerResult,
+  servedExecution,
   SYNTHESIS_DEADLINE_MS,
   type AggregateSynthesisPayload,
 } from './shared';
@@ -164,6 +167,23 @@ export class GeminiProvider implements AIProvider {
       if (error instanceof ProviderTimeoutError || error instanceof ProviderFailure) throw error;
       throw providerCallError('gemini', options.operation, error);
     }
+  }
+
+  async structured<T>(request: StructuredRequest, validate: (input: unknown) => T): Promise<Served<T>> {
+    const response = await this.createInteraction({
+      model: this.model,
+      input: request.input,
+      systemInstruction: request.system,
+      schema: request.schema,
+      effort: request.effort,
+      maxOutputTokens: request.maxOutputTokens,
+      deadlineMs: request.deadlineMs,
+      operation: request.operation,
+    });
+    return {
+      value: this.parseStructured(response.output_text, request.operation, validate),
+      execution: servedExecution(response.model, null),
+    };
   }
 
   async generateInterviewResponse(

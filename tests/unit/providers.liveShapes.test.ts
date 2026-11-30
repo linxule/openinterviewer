@@ -14,6 +14,7 @@ import {
   explorationResponseSchema,
   followupStudyResponseSchema,
   interviewResponseSchema,
+  interviewerReplySchema,
   synthesisResponseSchema,
 } from '@/lib/providerSchemas';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OPENROUTER_MODEL } from '@/types';
@@ -36,6 +37,7 @@ vi.mock('@openrouter/sdk', () => ({
 
 const REFUSED_BY_CLAUDE = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'maxItems'];
 const SCHEMAS = {
+  interviewerReplySchema,
   interviewResponseSchema,
   synthesisResponseSchema,
   aggregateSynthesisResponseSchema,

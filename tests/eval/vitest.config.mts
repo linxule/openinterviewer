@@ -4,9 +4,11 @@
 // The harness itself is tested in `npm run check` by tests/eval/harness.test.ts.
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { release } from '../../scripts/release.cjs';
 
 export default defineConfig({
   root: fileURLToPath(new URL('../..', import.meta.url)),
+  define: { OPENINTERVIEWER_RELEASE: JSON.stringify(release()) },
   test: {
     environment: 'node',
     include: ['tests/eval/run.eval.ts'],

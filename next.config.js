@@ -1,6 +1,11 @@
+const { release } = require('./scripts/release.cjs')
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  compiler: {
+    defineServer: { OPENINTERVIEWER_RELEASE: release() },
+  },
   turbopack: {
     root: __dirname,
   },

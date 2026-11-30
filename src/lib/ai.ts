@@ -15,7 +15,13 @@ import {
   AIProviderType,
 } from '@/types';
 import type { FollowupStudy } from './providerValidation';
+import { validateInterviewerReply } from './providerValidation';
 import type { ExplorationProviderInput, ExplorationProviderPayload } from './exploration/types';
+import type { Execution, Turn } from './conversation/types';
+import type { ReasoningEffort } from './providers/effort';
+import { interviewerReplySchema, type ProviderJsonSchema } from './providerSchemas';
+import { buildInterviewerPrompt, type InterviewerInput } from './prompts/interview';
+import { INTERVIEW_DEADLINE_MS } from './providers/shared';
 
 // Re-export prompts from centralized location
 // See src/lib/prompts/ for customization
@@ -25,8 +31,55 @@ export {
   formatProfileFields
 } from './prompts';
 
+/** One call for a JSON reply. The adapter sends it in its provider's dialect, to the model it was built for. */
+export interface StructuredRequest {
+  system: string;
+  input: string;
+  /** Provider-neutral; the adapter shapes it for its provider (see each adapter's schema function). */
+  schema: ProviderJsonSchema;
+  schemaName: string;
+  effort: ReasoningEffort;
+  maxOutputTokens: number;
+  deadlineMs: number;
+  /** Names the call in provider failure logs. */
+  operation: string;
+}
+
+/** A validated reply and what made it. */
+export interface Served<T> {
+  value: T;
+  execution: Execution;
+}
+
+type InterviewerTurn = Extract<Turn, { role: 'interviewer' }>;
+
+/** The interviewer's reply as the store records it on a turn. */
+export type InterviewerReply = Pick<InterviewerTurn, 'text' | 'covered' | 'revisit' | 'profile' | 'concludes'>;
+
+const INTERVIEWER_MAX_OUTPUT_TOKENS = 4096;
+
+/**
+ * One interviewer turn, the opening included: the prompt built from the
+ * revision, the turns so far and the guide state, sent once with no retry.
+ * `adapter` is built for the revision's `models.interview` (providerFor).
+ */
+export function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply>> {
+  return adapter.structured({
+    ...buildInterviewerPrompt(input),
+    schema: interviewerReplySchema,
+    schemaName: 'interviewer_reply',
+    effort: input.protocol.conversationReasoning,
+    maxOutputTokens: INTERVIEWER_MAX_OUTPUT_TOKENS,
+    deadlineMs: INTERVIEW_DEADLINE_MS,
+    operation: 'interviewer-turn',
+  }, validateInterviewerReply);
+}
+
 // Provider interface for interview AI
 export interface AIProvider {
+  /** The one call 6.0 operations make. */
+  structured<T>(request: StructuredRequest, validate: (input: unknown) => T): Promise<Served<T>>;
+
   generateInterviewResponse(
     history: InterviewMessage[],
     studyConfig: StudyConfig,

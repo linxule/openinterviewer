@@ -14,6 +14,7 @@ import {
   resolveSynthesisModel,
 } from './synthesisModel';
 import { providerEndpoint, type ProviderRoute } from './endpoint';
+import type { ModelChoice } from '../protocol/types';
 
 export type { ProviderType } from './synthesisModel';
 export { PROVIDER_TYPES, isProviderType, resolveSynthesisModel } from './synthesisModel';
@@ -45,16 +46,11 @@ export function resolveProviderType(studyConfig: StudyConfig): ProviderType {
  * adapter refuses, and every adapter gets an explicit endpoint from the
  * resolved route.
  */
-export function getInterviewProvider(studyConfig: StudyConfig, keys: AIProviderKeys): AIProvider {
-  const providerType = resolveProviderType(studyConfig);
-  const model = studyConfig.aiModel;
-  if (!model) {
-    throw new Error('Canonical study is missing an explicit AI model');
-  }
+export function providerFor({ provider, model }: ModelChoice, keys: AIProviderKeys): AIProvider {
   const route = keys.route;
   if (!route) throw new Error('The provider route is not configured for this deployment');
-  const endpoint = providerEndpoint(providerType, route);
-  switch (providerType) {
+  const endpoint = providerEndpoint(provider, route);
+  switch (provider) {
     case 'claude':
       return new ClaudeProvider(model, keys.anthropicApiKey || '', endpoint);
     case 'openai':
@@ -64,6 +60,16 @@ export function getInterviewProvider(studyConfig: StudyConfig, keys: AIProviderK
     case 'gemini':
       return new GeminiProvider(model, keys.geminiApiKey || '', endpoint);
   }
+}
+
+/** A 5.x study's adapter: its saved provider and model. */
+export function getInterviewProvider(studyConfig: StudyConfig, keys: AIProviderKeys): AIProvider {
+  const provider = resolveProviderType(studyConfig);
+  const model = studyConfig.aiModel;
+  if (!model) {
+    throw new Error('Canonical study is missing an explicit AI model');
+  }
+  return providerFor({ provider, model }, keys);
 }
 
 export { GeminiProvider } from './gemini';
