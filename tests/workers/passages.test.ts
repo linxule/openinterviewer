@@ -114,6 +114,21 @@ describe('marking a passage', () => {
     expect(await count('passages')).toBe(5);
   });
 
+  it('replies invalid to what is not a span or a code, and marks nothing', async () => {
+    const span = spanOf('nobody noticed');
+    for (const input of [
+      { span: null, code: null },
+      { span: { turn: 2, start: '0', end: 4 }, code: null },
+      { span: { turn: 2, start: 0 }, code: null },
+      { span, code: { codeId: 7 } },
+      { span, code: 'letting go' },
+    ]) {
+      expect({ input, reply: await workspaceStub().addPassage({ actor: EDITOR, interviewId: INTERVIEW, now: T0, ...input } as never) })
+        .toEqual({ input, reply: { status: 'invalid' } });
+    }
+    expect(await count('passages')).toBe(0);
+  });
+
   it('is for people who can edit, on an interview that is kept', async () => {
     expect(await mark(spanOf('nobody noticed'), null, INTERVIEW, READER)).toEqual({ status: 'forbidden' });
     expect(await mark(spanOf('nobody noticed'), null, INTERVIEW, OUTSIDER)).toEqual({ status: 'not-found' });
@@ -169,7 +184,11 @@ describe('a decision', () => {
     expect(await workspaceStub().setDecision({ actor: EDITOR, target: { kind: 'passage', passageId: 'passage-gone' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 }))
       .toEqual({ status: 'not-found' });
     expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'exclude' }, expectedVersion: 2, now: T0 })).toEqual({ status: 'not-found' });
-    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'accept' } as never, expectedVersion: 0, now: T0 })).toEqual({ status: 'invalid' });
+    for (const change of [{ kind: 'accept' }, { kind: 'set-code' }, { kind: 'set-code', code: { codeId: 7 } }, { kind: 'set-code', code: 'none' }, 'exclude']) {
+      expect({ change, reply: await workspaceStub().setDecision({ actor: EDITOR, target, change: change as never, expectedVersion: 0, now: T0 }) })
+        .toEqual({ change, reply: { status: 'invalid' } });
+    }
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'exclude' }, expectedVersion: '0' as never, now: T0 })).toEqual({ status: 'invalid' });
     expect(await workspaceStub().setDecision({ actor: READER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 })).toEqual({ status: 'forbidden' });
     expect(await count('researcher_decisions')).toBe(0);
   });
@@ -187,6 +206,12 @@ describe('a decision', () => {
     });
     expect(await workspaceStub().setDecision({ actor: OWNER, target: { ...target, patternId: 'pattern-9' }, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 }))
       .toEqual({ status: 'not-found' });
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'edit' } as never, expectedVersion: 1, now: T0 + 3 })).toEqual({ status: 'invalid' });
+    // A decision is on a passage or on a pattern, named whole.
+    for (const other of [{ kind: 'pattern', crossCaseId: 'comparison-1' }, { ...target, kind: 'study' }]) {
+      expect({ other, reply: await workspaceStub().setDecision({ actor: EDITOR, target: other as never, change: { kind: 'exclude' }, expectedVersion: 1, now: T0 + 3 }) })
+        .toEqual({ other, reply: { status: 'invalid' } });
+    }
     // A reworded statement is bounded like a memo.
     expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'edit', text: 'x'.repeat(MAX_MEMO_CHARS + 1) }, expectedVersion: 1, now: T0 + 3 }))
       .toEqual({ status: 'invalid' });

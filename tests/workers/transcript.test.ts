@@ -2,6 +2,7 @@
 // spans and model quotes number in it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, transcriptOf } from '../../cloudflare/workspace/transcript';
+import { MAX_SEARCH_CHARS } from '../../src/lib/reading/locate';
 import { positionsOf } from '../../src/lib/reading/positions';
 import { T0, captureStoreEvents } from './fixtures';
 import { workspaceStub } from './helpers';
@@ -78,6 +79,12 @@ describe('searching a study\'s interviews for words', () => {
     expect(await search('nothing anybody said')).toEqual({ status: 'matches', matches: [] });
     await expect(search('let it go', undefined, OUTSIDER)).rejects.toThrow('searchInterviews not-found');
     expect(await search('   ')).toEqual({ status: 'matches', matches: [] });
+    // The words are a string of bounded length.
+    expect(await search('x'.repeat(MAX_SEARCH_CHARS))).toEqual({ status: 'matches', matches: [] });
+    for (const words of ['x'.repeat(MAX_SEARCH_CHARS + 1), 7, null, ['let', 'it', 'go']]) {
+      expect({ words, reply: await workspaceStub().searchInterviews({ actor: EDITOR, studyId: STUDY, words: words as never }) })
+        .toEqual({ words, reply: { status: 'invalid' } });
+    }
   });
 
   it('shows the words around a match, cut between characters', async () => {
@@ -121,7 +128,15 @@ describe('a 5.x record that cannot be read', () => {
     await seedInterview('session-a', [{ i: 'And then?' }, { p: 'We let it go.' }]);
     await seedRecord('session-torn', '{"id":"session-torn","transcript":[{"role":"user","content":"We let it', 2);
     // Parses, but is not the record 5.x wrote: the one message that is a message is still read, in its place.
-    await seedRecord('session-partial', JSON.stringify({ transcript: [7, { role: 'user', content: 'They let it go.' }, { role: 'user' }] }), 3);
+    await seedRecord('session-partial', JSON.stringify({
+      transcript: [
+        7,
+        { role: 'user', content: 'They let it go.' },
+        { role: 'user' },
+        { role: ['user'], content: 'We let it go.' },
+        { role: { toString: 1 }, content: 'We let it go.' },
+      ],
+    }), 3);
     await seedV5Interview('session-old', [{ role: 'user', content: 'I let it go too.' }], 4);
     const events = captureStoreEvents();
 
@@ -134,6 +149,8 @@ describe('a 5.x record that cannot be read', () => {
     expect(positionsOf(partial!)).toEqual([
       { role: 'system', text: '' },
       { role: 'participant', text: 'They let it go.' },
+      { role: 'system', text: '' },
+      { role: 'system', text: '' },
       { role: 'system', text: '' },
     ]);
 

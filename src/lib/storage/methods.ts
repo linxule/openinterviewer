@@ -246,7 +246,10 @@ export type Transcript =
 /**
  * Words in a study's transcripts, a page of interviews at a time in number
  * order. A number or a reference is matched from `listInterviews`, not here.
- * Every match is returned; nothing picks one.
+ * The words are one phrase of at most `MAX_SEARCH_CHARS`, matched whatever
+ * its case and spacing. Every match is returned and nothing picks one;
+ * matches in one position do not overlap ("very very" is found once in
+ * "very very very").
  */
 export type SearchInterviewsInput = { actor: Actor; studyId: string; words: string; afterNumber?: number };
 /**

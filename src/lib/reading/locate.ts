@@ -10,6 +10,9 @@ export interface TranscriptTurn {
   text: string;
 }
 
+/** The longest words a search takes, in UTF-16 code units. */
+export const MAX_SEARCH_CHARS = 200;
+
 /**
  * The words as one phrase: each word character for character, any run of
  * whitespace between two of them. Null when there are no words. A model's

@@ -7,7 +7,7 @@
 
 import type { Turn } from '../../src/lib/conversation/types';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
-import { phrasePattern } from '../../src/lib/reading/locate';
+import { MAX_SEARCH_CHARS, phrasePattern } from '../../src/lib/reading/locate';
 import { positionsOf } from '../../src/lib/reading/positions';
 import type { SearchInterviewsInput, SearchInterviewsReply, Transcript } from '../../src/lib/storage/methods';
 import type { Granted } from './access';
@@ -109,21 +109,26 @@ type Matches = Extract<SearchInterviewsReply, { status: 'matches' }>;
  * whitespace; `start` and `end` are offsets into the stored turn. An
  * interview's matches are never split across two calls.
  */
-export function searchInterviews(ws: { sql: SqlStorage }, _grant: Granted, input: SearchInterviewsInput): Matches {
+export function searchInterviews(ws: { sql: SqlStorage }, _grant: Granted, input: SearchInterviewsInput): Matches | { status: 'invalid' } {
+  const { words, afterNumber = 0 } = input;
+  if (typeof words !== 'string' || words.length > MAX_SEARCH_CHARS || typeof afterNumber !== 'number') return { status: 'invalid' };
   const matches: Matches['matches'] = [];
-  const phrase = phrasePattern(input.words, 'giu');
+  const phrase = phrasePattern(words, 'giu');
   if (!phrase) return { status: 'matches', matches };
-  const interviews = ws.sql
-    .exec<InterviewRow & { number: number }>(
-      `SELECT id, record_json, session_digest, number FROM interviews
-        WHERE study_id = ? AND number > ? ORDER BY number LIMIT ?`,
-      input.studyId, input.afterNumber ?? 0, SEARCH_INTERVIEWS_PER_CALL + 1,
-    )
-    .toArray();
-  for (const [index, interview] of interviews.entries()) {
-    if (index === SEARCH_INTERVIEWS_PER_CALL || matches.length >= SEARCH_MATCHES_PER_CALL) {
-      return { status: 'matches', matches, next: interviews[index - 1].number };
+  // Read one interview at a time: a call that fills early never loads the records after it.
+  const interviews = ws.sql.exec<InterviewRow & { number: number }>(
+    `SELECT id, record_json, session_digest, number FROM interviews
+      WHERE study_id = ? AND number > ? ORDER BY number`,
+    input.studyId, afterNumber,
+  );
+  let searched = 0;
+  let last = afterNumber;
+  for (const interview of interviews) {
+    if (searched === SEARCH_INTERVIEWS_PER_CALL || matches.length >= SEARCH_MATCHES_PER_CALL) {
+      return { status: 'matches', matches, next: last };
     }
+    searched += 1;
+    last = interview.number;
     positionsOf(stored(ws.sql, interview)).forEach((said, position) => {
       if (said.role === 'system') return;
       for (const found of said.text.matchAll(phrase)) {

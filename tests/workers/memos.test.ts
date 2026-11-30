@@ -99,7 +99,12 @@ describe('memos', () => {
 
     expect(await workspaceStub().addMemo({ actor: EDITOR, studyId: STUDY, target: { kind: 'study' }, text: `${full}x`, now: T0 })).toEqual({ status: 'too-long' });
     expect(await workspaceStub().editMemo({ actor: EDITOR, memoId: written.id, text: `${full}x`, expectedAt: written.at, now: T0 + 1 })).toEqual({ status: 'too-long' });
-    expect(await workspaceStub().addMemo({ actor: EDITOR, studyId: STUDY, target: { kind: 'study' }, text: '', now: T0 })).toEqual({ status: 'invalid' });
+    for (const text of ['', 7, null, ['Line one.']]) {
+      expect({ text, reply: await workspaceStub().addMemo({ actor: EDITOR, studyId: STUDY, target: { kind: 'study' }, text: text as never, now: T0 }) })
+        .toEqual({ text, reply: { status: 'invalid' } });
+      expect({ text, reply: await workspaceStub().editMemo({ actor: EDITOR, memoId: written.id, text: text as never, expectedAt: written.at, now: T0 + 1 }) })
+        .toEqual({ text, reply: { status: 'invalid' } });
+    }
     expect(await sql('SELECT text FROM memos')).toEqual([{ text: full }]);
   });
 
@@ -116,8 +121,16 @@ describe('memos', () => {
       const written = await memo(EDITOR, target, `About the ${target.kind}.`);
       expect(await list(target)).toMatchObject({ memos: [written] });
     }
-    expect(await workspaceStub().addMemo({ actor: EDITOR, studyId: STUDY, target: { kind: 'code', codeId: 'code-nobody-added' }, text: 'Stray.', now: T0 }))
-      .toEqual({ status: 'not-found' });
+    // A code is one the study's codebook holds, to write a memo on it and to list them.
+    const stray = { kind: 'code', codeId: 'code-nobody-added' } as const;
+    expect(await workspaceStub().addMemo({ actor: EDITOR, studyId: STUDY, target: stray, text: 'Stray.', now: T0 })).toEqual({ status: 'not-found' });
+    expect(await list(stray)).toEqual({ status: 'not-found' });
+    // What is not a target at all is invalid, to write and to list.
+    for (const target of [null, 'study', { kind: 'passage' }, { kind: 'pattern', crossCaseId: 'comparison-1' }, { kind: 'chapter', chapterId: 'c' }, { kind: 'interview', interviewId: 7 }]) {
+      expect({ target, reply: await workspaceStub().addMemo({ actor: EDITOR, studyId: STUDY, target: target as never, text: 'Stray.', now: T0 }) })
+        .toEqual({ target, reply: { status: 'invalid' } });
+      expect({ target, reply: await list(target as never) }).toEqual({ target, reply: { status: 'invalid' } });
+    }
   });
 
   it('neither writes nor lists on what belongs to a project its person is not in, paired with a study that is theirs', async () => {

@@ -18,8 +18,28 @@ import {
 import { grantee, type ResearcherStep } from './access';
 import { bumpMutationSeq } from './context';
 import { peopleByIds } from './names';
+import { isPlainObject } from './studies';
 import { positionsOf } from '../../src/lib/reading/positions';
 import { splitsCharacter, transcriptOf } from './transcript';
+
+const TARGET_IDS = {
+  study: [],
+  interview: ['interviewId'],
+  passage: ['passageId'],
+  code: ['codeId'],
+  pattern: ['crossCaseId', 'patternId'],
+} as const satisfies Record<MemoTarget['kind'], readonly string[]>;
+
+/** Whether a value is a target in shape: a kind, with each id that kind names, as a string. */
+export function isTarget(value: unknown): value is MemoTarget {
+  if (!isPlainObject(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
+  return TARGET_IDS[value.kind as MemoTarget['kind']].every((id) => typeof value[id] === 'string');
+}
+
+/** Whether a value is a code as an input names one: none, or a codebook id. */
+function isCode(value: unknown): value is { codeId: string } | null {
+  return value === null || (isPlainObject(value) && typeof value.codeId === 'string');
+}
 
 /** The study an interview, a passage or a comparison's pattern is in; null when it is not there. */
 export function studyOf(sql: SqlStorage, target: Extract<MemoTarget, { kind: 'interview' | 'passage' | 'pattern' }>): string | null {
@@ -81,6 +101,10 @@ function isExcluded(sql: SqlStorage, passageId: string): boolean {
 }
 
 export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
+  const span: unknown = input.span;
+  if (!isPlainObject(span) || ![span.turn, span.start, span.end].every((offset) => typeof offset === 'number') || !isCode(input.code)) {
+    return { status: 'invalid' };
+  }
   const transcript = transcriptOf(ws, input.interviewId);
   const studyId = studyOf(ws.sql, { kind: 'interview', interviewId: input.interviewId });
   if (!transcript || studyId === null) return { status: 'not-found' };
@@ -125,12 +149,17 @@ export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
 };
 
 /** The change as stored, or undefined when it is not one this kind of target takes; a reworded pattern is bounded like a memo. */
-function changeFor(kind: DecisionTarget['kind'], change: Change | null): Change | null | undefined {
+function changeFor(kind: DecisionTarget['kind'], change: unknown): Change | null | undefined {
   if (change === null) return null;
+  if (!isPlainObject(change)) return undefined;
   if (change.kind === 'exclude') return { kind: 'exclude' };
-  if (kind === 'passage') return change.kind === 'set-code' ? { kind: 'set-code', code: change.code && { codeId: change.code.codeId } } : undefined;
+  if (kind === 'passage') {
+    return change.kind === 'set-code' && isCode(change.code) ? { kind: 'set-code', code: change.code && { codeId: change.code.codeId } } : undefined;
+  }
   if (change.kind === 'accept') return { kind: 'accept' };
-  return change.kind === 'edit' && change.text.length <= MAX_MEMO_CHARS ? { kind: 'edit', text: change.text } : undefined;
+  return change.kind === 'edit' && typeof change.text === 'string' && change.text.length <= MAX_MEMO_CHARS
+    ? { kind: 'edit', text: change.text }
+    : undefined;
 }
 
 /**
@@ -139,9 +168,13 @@ function changeFor(kind: DecisionTarget['kind'], change: Change | null): Change 
  * version goes on counting.
  */
 export const setDecision: ResearcherStep<'setDecision'> = (ws, grant, input) => {
-  const target: DecisionTarget = input.target.kind === 'passage'
-    ? { kind: 'passage', passageId: input.target.passageId }
-    : { kind: 'pattern', crossCaseId: input.target.crossCaseId, patternId: input.target.patternId };
+  const asked: unknown = input.target;
+  if (!isTarget(asked) || (asked.kind !== 'passage' && asked.kind !== 'pattern') || typeof input.expectedVersion !== 'number') {
+    return { status: 'invalid' };
+  }
+  const target: DecisionTarget = asked.kind === 'passage'
+    ? { kind: 'passage', passageId: asked.passageId }
+    : { kind: 'pattern', crossCaseId: asked.crossCaseId, patternId: asked.patternId };
   const change = changeFor(target.kind, input.change);
   if (change === undefined) return { status: 'invalid' };
   const studyId = studyOf(ws.sql, target);
