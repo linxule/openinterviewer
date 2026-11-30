@@ -50,6 +50,19 @@ describe('memos', () => {
     });
   });
 
+  it('lists an interview\'s memos with those on its passages in one read, and no other interview\'s', async () => {
+    await seedInterview('session-b', [{ i: 'What do you set aside first?' }, { p: 'Nothing, I stay late and finish it.' }], { number: 2 });
+    const interview = { kind: 'interview', interviewId: 'session-a' } as const;
+    const onPassage = await memo(BEN, { kind: 'passage', passageId: await passageOn('session-a') }, 'On a passage of it.', T0 + 1);
+    const onInterview = await memo(ADA, interview, 'On the interview.', T0 + 2);
+    await memo(ADA, { kind: 'passage', passageId: await passageOn('session-b') }, 'On another interview\'s passage.', T0 + 3);
+    await memo(ADA, { kind: 'study' }, 'On the study.', T0 + 4);
+
+    expect(await act(listMemos, { actor: ADA, studyId: STUDY, target: interview, withPassages: true }))
+      .toEqual({ status: 'memos', memos: [onPassage, onInterview], people: [personFor(ADA), personFor(BEN)] });
+    expect(await list(interview)).toEqual({ status: 'memos', memos: [onInterview], people: [personFor(ADA)] });
+  });
+
   it('lets only its author edit or delete a memo', async () => {
     const written = await memo(ADA, { kind: 'study' }, 'First thoughts.', T0 + 1);
 

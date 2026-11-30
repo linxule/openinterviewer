@@ -1,14 +1,18 @@
 // A kept interview's words as stored: a 6.0 interview's turn rows under its
 // session, or the record a 5.x interview was saved with. The interview page,
-// a reading run, the export and a person's passage all read this projection,
-// so they number the same positions.
+// a reading run, the export, a person's passage and the search all read this
+// projection, so they number the same positions.
 
 import type { Turn } from '../../src/lib/conversation/types';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
 import type { TranscriptTurn } from '../../src/lib/reading/locate';
-import type { Transcript } from '../../src/lib/storage/methods';
+import type { SearchInterviewsInput, SearchInterviewsReply, Transcript } from '../../src/lib/storage/methods';
+import type { Granted } from './access';
 import { readAnalysisRow } from './analysis';
 import { projectInterview } from './projection';
+
+/** What says where an interview's words are: a 5.x row has its record, a 6.0 row its session. */
+type InterviewRow = { id: string; record_json: string | null; session_digest: string | null };
 
 type TurnRow = { seq: number; at: number; text: string } & (
   | { role: 'participant'; message_id: string; reply_json: null }
@@ -32,26 +36,26 @@ function turnOf(row: TurnRow): Turn {
   };
 }
 
-/** Null when no interview with this id is kept. */
-export function transcriptOf(ws: { sql: SqlStorage }, interviewId: string): Transcript | null {
-  const interview = ws.sql
-    .exec<{ record_json: string | null; session_digest: string | null }>(
-      'SELECT record_json, session_digest FROM interviews WHERE id = ?',
-      interviewId,
-    )
-    .toArray()[0];
-  if (!interview) return null;
+function stored(sql: SqlStorage, interview: InterviewRow): Transcript {
   if (interview.record_json !== null) {
-    return { kind: 'v5', record: projectInterview(interview.record_json, interviewId, readAnalysisRow(ws.sql, interviewId)) };
+    return { kind: 'v5', record: projectInterview(interview.record_json, interview.id, readAnalysisRow(sql, interview.id)) };
   }
-  const session = ws.sql
+  const session = sql
     .exec<{ revision: number; language: InterviewLanguage }>('SELECT revision, language FROM sessions WHERE id_digest = ?', interview.session_digest)
     .one();
-  const turns = ws.sql
+  const turns = sql
     .exec<TurnRow>('SELECT seq, at, role, text, message_id, reply_json FROM turns WHERE session_digest = ? ORDER BY seq', interview.session_digest)
     .toArray()
     .map(turnOf);
   return { kind: 'turns', revision: session.revision, language: session.language, turns };
+}
+
+/** Null when no interview with this id is kept. */
+export function transcriptOf(ws: { sql: SqlStorage }, interviewId: string): Transcript | null {
+  const interview = ws.sql
+    .exec<InterviewRow>('SELECT id, record_json, session_digest FROM interviews WHERE id = ?', interviewId)
+    .toArray()[0];
+  return interview ? stored(ws.sql, interview) : null;
 }
 
 const V5_ROLES = { user: 'participant', ai: 'interviewer', system: 'system' } as const;
@@ -64,4 +68,60 @@ export function positionsOf(transcript: Transcript): TranscriptTurn[] {
   return transcript.kind === 'turns'
     ? transcript.turns.map(({ role, text }) => ({ role, text }))
     : transcript.record.transcript.map((message) => ({ role: V5_ROLES[message.role], text: message.content }));
+}
+
+/** Whether `at` falls between the two code units of one character: half of one can be neither stored nor sent. */
+export function splitsCharacter(text: string, at: number): boolean {
+  return (text.codePointAt(at - 1) ?? 0) > 0xffff;
+}
+
+/** How many interviews one search call reads; the reply's `next` asks for the ones after. */
+export const SEARCH_INTERVIEWS_PER_CALL = 50;
+/** A call also ends with the interview that takes it to this many matches, so a common word stays a bounded reply. */
+export const SEARCH_MATCHES_PER_CALL = 1_000;
+/** Code units of the turn shown on each side of a match. */
+const EXCERPT_CONTEXT = 60;
+
+function excerptAround(text: string, start: number, end: number): string {
+  let from = Math.max(0, start - EXCERPT_CONTEXT);
+  let to = Math.min(text.length, end + EXCERPT_CONTEXT);
+  if (splitsCharacter(text, from)) from -= 1;
+  if (splitsCharacter(text, to)) to += 1;
+  return text.slice(from, to);
+}
+
+type Matches = Extract<SearchInterviewsReply, { status: 'matches' }>;
+
+/**
+ * Every place the words occur, as one phrase, in what participants and
+ * interviewers said in a study's kept interviews, in interview and turn
+ * order. Letter case is ignored and a run of whitespace matches any run of
+ * whitespace; `start` and `end` are offsets into the stored turn. An
+ * interview's matches are never split across two calls.
+ */
+export function searchInterviews(ws: { sql: SqlStorage }, _grant: Granted, input: SearchInterviewsInput): Matches {
+  const words = input.words.split(/\s+/).filter(Boolean);
+  const matches: Matches['matches'] = [];
+  if (words.length === 0) return { status: 'matches', matches };
+  const phrase = new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'giu');
+  const interviews = ws.sql
+    .exec<InterviewRow & { number: number }>(
+      `SELECT id, record_json, session_digest, number FROM interviews
+        WHERE study_id = ? AND number > ? ORDER BY number LIMIT ?`,
+      input.studyId, input.afterNumber ?? 0, SEARCH_INTERVIEWS_PER_CALL + 1,
+    )
+    .toArray();
+  for (const [index, interview] of interviews.entries()) {
+    if (index === SEARCH_INTERVIEWS_PER_CALL || matches.length >= SEARCH_MATCHES_PER_CALL) {
+      return { status: 'matches', matches, next: interviews[index - 1].number };
+    }
+    positionsOf(stored(ws.sql, interview)).forEach((said, position) => {
+      if (said.role === 'system') return;
+      for (const found of said.text.matchAll(phrase)) {
+        const end = found.index + found[0].length;
+        matches.push({ number: interview.number, turn: position + 1, start: found.index, end, excerpt: excerptAround(said.text, found.index, end) });
+      }
+    });
+  }
+  return { status: 'matches', matches };
 }

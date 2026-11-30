@@ -7,7 +7,7 @@ import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '../../src
 import type { ResearcherStep } from './access';
 import { bumpMutationSeq } from './context';
 import { peopleByIds } from './names';
-import { deletePassages, inCodebook, studyOf } from './passages';
+import { deletePassages, inCodebook, passageIdsOf, studyOf } from './passages';
 
 export type MemoRow = { id: string; study_id: string; target_json: string; author_id: string; at: number; edited_at: number | null; text: string };
 const COLUMNS = 'id, study_id, target_json, author_id, at, edited_at, text';
@@ -61,9 +61,17 @@ function outOfBounds(text: string): { status: 'too-long' } | { status: 'unavaila
   return text.length === 0 ? { status: 'unavailable' } : null;
 }
 
+/** A target's memos, oldest first; with `withPassages`, an interview's come with those on its passages. */
 export const listMemos: ResearcherStep<'listMemos'> = (ws, _grant, input) => {
+  const targets: MemoTarget[] = [input.target];
+  if (input.withPassages && input.target.kind === 'interview') {
+    targets.push(...passageIdsOf(ws.sql, input.target.interviewId).map((passageId) => ({ kind: 'passage' as const, passageId })));
+  }
   const memos = ws.sql
-    .exec<MemoRow>(`SELECT ${COLUMNS} FROM memos WHERE study_id = ? AND target_key = ? ORDER BY at, id`, input.studyId, targetKey(input.target))
+    .exec<MemoRow>(
+      `SELECT ${COLUMNS} FROM memos WHERE study_id = ? AND target_key IN (SELECT value FROM json_each(?)) ORDER BY at, id`,
+      input.studyId, JSON.stringify(targets.map(targetKey)),
+    )
     .toArray()
     .map(memoOf);
   return { status: 'memos', memos, people: peopleByIds(ws, memos.map((memo) => memo.by)) };

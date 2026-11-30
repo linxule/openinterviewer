@@ -1,8 +1,9 @@
 // The one projection of a kept interview's stored words, and the positions
 // spans and model quotes number in it.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { positionsOf, transcriptOf } from '../../cloudflare/workspace/transcript';
-import { inObject, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, positionsOf, searchInterviews, transcriptOf } from '../../cloudflare/workspace/transcript';
+import { ADA } from '../fixtures/workerRuntime';
+import { STUDY, act, inObject, seedInterview, seedStudy, seedV5Interview, seedWorkspace } from './marksFixtures';
 
 beforeEach(seedWorkspace);
 
@@ -39,5 +40,69 @@ describe('a kept interview\'s transcript', () => {
 
   it('is nothing for an interview that is not kept', async () => {
     expect(await inObject((ws) => transcriptOf(ws, 'session-gone'))).toBeNull();
+  });
+});
+
+describe('searching a study\'s interviews for words', () => {
+  const search = (words: string, afterNumber?: number) => act(searchInterviews, { actor: ADA, studyId: STUDY, words, afterNumber });
+
+  it('finds the phrase in what both sides said, in either release, whatever its case and spacing, and nowhere else', async () => {
+    const answer = 'I LET  it go. Nobody noticed, so I let\nit go again.';
+    await seedInterview('session-a', [{ i: 'When did you last let it go?' }, { p: answer }]);
+    await seedV5Interview('session-old', [
+      { role: 'ai', content: 'Welcome.' },
+      { role: 'system', content: 'The participant let it go idle.' },
+      { role: 'user', content: 'We never let it go.' },
+    ], 2);
+    await seedStudy('study-2', []);
+    await seedInterview('session-elsewhere', [{ i: 'Hello.' }, { p: 'They let it go.' }], { studyId: 'study-2' });
+    const second = answer.indexOf('let\nit go');
+
+    expect(await search('  Let it  go ')).toEqual({
+      status: 'matches',
+      matches: [
+        { number: 1, turn: 1, start: 18, end: 27, excerpt: 'When did you last let it go?' },
+        { number: 1, turn: 2, start: 2, end: 12, excerpt: answer },
+        { number: 1, turn: 2, start: second, end: second + 9, excerpt: answer },
+        { number: 2, turn: 3, start: 9, end: 18, excerpt: 'We never let it go.' },
+      ],
+    });
+    expect(await search('nothing anybody said')).toEqual({ status: 'matches', matches: [] });
+    expect(await search('   ')).toEqual({ status: 'matches', matches: [] });
+  });
+
+  it('shows the words around a match, cut between characters', async () => {
+    const answer = `${'🙂'.repeat(40)} nobody noticed ${'🙂'.repeat(40)}`;
+    await seedInterview('session-a', [{ i: 'And then?' }, { p: answer }]);
+
+    // Sixty code units either side would start and end inside an emoji.
+    expect(await search('nobody noticed')).toEqual({
+      status: 'matches',
+      matches: [{ number: 1, turn: 2, start: 81, end: 95, excerpt: answer.slice(20, 156) }],
+    });
+  });
+
+  it('reads a bounded number of interviews a call, and says where the next call starts', async () => {
+    for (let number = 1; number <= SEARCH_INTERVIEWS_PER_CALL + 1; number += 1) {
+      await seedInterview(`session-${number}`, [{ p: 'A quiet week.' }], { number });
+    }
+
+    const first = await search('quiet');
+    expect(first.matches.map((match) => match.number)).toEqual(Array.from({ length: SEARCH_INTERVIEWS_PER_CALL }, (_, index) => index + 1));
+    expect(first.next).toBe(SEARCH_INTERVIEWS_PER_CALL);
+    expect(await search('quiet', first.next)).toEqual({
+      status: 'matches',
+      matches: [{ number: SEARCH_INTERVIEWS_PER_CALL + 1, turn: 1, start: 2, end: 7, excerpt: 'A quiet week.' }],
+    });
+  });
+
+  it('ends a call with the interview that fills it, never part of the way through one', async () => {
+    await seedInterview('session-a', [{ p: 'no '.repeat(SEARCH_MATCHES_PER_CALL + 5) }]);
+    await seedInterview('session-b', [{ p: 'no.' }], { number: 2 });
+
+    const first = await search('no');
+    expect(first.matches).toHaveLength(SEARCH_MATCHES_PER_CALL + 5);
+    expect(first.next).toBe(1);
+    expect((await search('no', 1)).matches).toEqual([{ number: 2, turn: 1, start: 0, end: 2, excerpt: 'no.' }]);
   });
 });
