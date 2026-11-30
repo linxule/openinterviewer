@@ -1,4 +1,4 @@
-// Numbered SQLite migrations for the WorkspaceStore Durable Object (ST-09).
+// Numbered SQLite migrations for the WorkspaceStore Durable Object.
 // Rules: bound parameters only; additive changes; a migration is recorded only
 // after its statements succeed inside the same transactionSync; unknown newer
 // versions refuse service. Never edit a released migration: add a new one.
@@ -98,7 +98,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
         UNIQUE (interview_id, generation)
       )`,
       // One active generation per interview, enforced by the database as well
-      // as by the allocation transaction (JOB-04).
+      // as by the allocation transaction.
       `CREATE UNIQUE INDEX analysis_jobs_one_active ON analysis_jobs (interview_id)
         WHERE state IN ('pending','claimed','started')`,
       `CREATE INDEX analysis_jobs_due ON analysis_jobs (next_due_at) WHERE next_due_at IS NOT NULL`,
@@ -175,7 +175,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
         action TEXT NOT NULL,
         detail_json TEXT NOT NULL
       )`,
-      // Researcher sign-in attempt budget (gap F5): one row per salted client
+      // Researcher sign-in attempt budget: one row per salted client
       // digest plus one global row, each a fixed window opened by its first
       // counted attempt; `attempts` is failures plus attempts still being
       // verified (see login.ts). Per-object operational state like

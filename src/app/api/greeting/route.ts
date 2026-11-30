@@ -20,7 +20,6 @@ import {
 } from '@/lib/canonicalStudy';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
 import { participantAdmissionRefusal } from '@/lib/rateLimit';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
@@ -42,8 +41,8 @@ const ROUTE = '/api/greeting';
 const GREETING_REQUEST_MAX_BYTES = 140_000;
 
 export async function POST(request: Request) {
-  // Cloudflare only (both null on Node): a not-ready deployment and a Workers
-  // subrequest are refused before any storage, budget or provider use.
+  // A not-ready deployment and a Workers subrequest are refused before any
+  // storage, budget or provider use.
   const notReady = deploymentNotReadyResponse(ROUTE);
   if (notReady) return notReady;
   const subrequest = participantAdmissionRefusal('greeting');
@@ -59,7 +58,6 @@ export async function POST(request: Request) {
     const body = parsedBody.value;
 
     const resolved = await resolveParticipantOrPreviewContext(request, {
-      purpose: 'read',
       selectedStudyId: selectedStudyIdFromParticipantBody(body),
     });
     const { valid, context, studyId, isAdmin, linkId, participantSessionId } = resolved;
@@ -113,26 +111,23 @@ export async function POST(request: Request) {
         );
       }
 
-      // Cloudflare (D9): participant content goes only by a transport the
-      // consent covers. Refused before admission, so no budget is consumed
-      // and no adapter is constructed.
+      // Participant content goes only by a transport the consent covers.
+      // Refused before admission, so no budget is consumed and no adapter is
+      // constructed.
       const current = currentProviderTransport(context, canonical.study.config.aiProvider);
-      if (current.applies) {
-        if (!current.ok) return providerNotConfiguredResponse();
-        if (!covers(consent.consent.disclosedTransport ?? 'direct', current.transport)) {
-          return transportNotDisclosedResponse();
-        }
+      if (!current.ok) return providerNotConfiguredResponse();
+      if (!covers(consent.consent.disclosedTransport ?? 'direct', current.transport)) {
+        return transportNotDisclosedResponse();
       }
 
-      // Check-all then charge-all through the workspace store. The durable
-      // store refuses admission while frozen or in recovery (held 503).
+      // Check-all then charge-all through the workspace store, which refuses
+      // admission while frozen or in recovery (held 503).
       const limited = await participantStoreAdmission({
-        request,
         route: ROUTE,
         studyId: canonical.study.id,
         operation: 'greeting',
         store: context.store,
-        authority: { sessionId: participantSessionId, linkId, researcherId: context.researcherId },
+        authority: { sessionId: participantSessionId, linkId },
       });
       if (limited) return limited;
     } else {
@@ -141,16 +136,6 @@ export async function POST(request: Request) {
       const budgetLimited = await researcherAiBudgetResponse(request, 'greeting', context.store, ROUTE);
       if (budgetLimited) return budgetLimited;
     }
-
-    const platformLimited = await hostedAiRateLimitResponse(
-      request,
-      'greeting',
-      {
-        researcherId: context.researcherId,
-        participantSessionId: isAdmin ? undefined : participantSessionId,
-      }
-    );
-    if (platformLimited) return platformLimited;
 
     let provider;
     try {

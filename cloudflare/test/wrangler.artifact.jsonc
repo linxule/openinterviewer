@@ -1,4 +1,4 @@
-// Test-only configuration for production-artifact tests (VERIFY-01/02). Same
+// Test-only configuration for production-artifact tests. Same
 // shape as wrangler.jsonc, but it loads the prebuilt bundle from
 // dist/cloudflare/artifact (via createTestHarness prebuiltWorkerDir) with
 // synthetic values. Never deployed.
@@ -12,8 +12,6 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": {
-    "DEPLOYMENT_TARGET": "cloudflare",
-    "DEPLOYMENT_MODE": "standalone",
     "AI_TRANSPORT": "direct",
     "AI_PROVIDER": "openai",
     "CF_AI_GATEWAY_ACCOUNT_ID": "",

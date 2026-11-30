@@ -1,5 +1,5 @@
 // Installer domain model: names, validation and fixed installation facts
-// (SETUP-01, SETUP-02, SETUP-05). Pure functions; no I/O.
+//. Pure functions; no I/O.
 
 export class InstallerError extends Error {
   /**
@@ -38,7 +38,7 @@ export const PASSWORD_SECRET = 'ADMIN_PASSWORD';
 export const MIN_PASSWORD_LENGTH = 16;
 
 /**
- * Standalone POST /api/auth refuses a body over this many bytes before it
+ * POST /api/auth refuses a body over this many bytes before it
  * compares the password (MAX_CLOUDFLARE_LOGIN_BODY_BYTES in
  * src/lib/loginBody.ts; tests/unit/adminPasswordLimit.test.ts keeps the two
  * equal). The Login page and the operator CLI both send
@@ -51,7 +51,7 @@ export function loginBodyBytes(password) {
   return Buffer.byteLength(JSON.stringify({ password }), 'utf8');
 }
 
-/** Same template-value pattern as scripts/check-setup.mjs and src/lib/hostedConfig.ts. */
+/** Same template-value pattern as scripts/check-setup.mjs and src/lib/deploymentConfig.ts. */
 export const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
 
 export const BOOTSTRAP_STATES = ['open', 'recovery'];
@@ -60,7 +60,7 @@ export const PHASES = [
   'preflight',
   'identity',
   'resources',
-  // Cloudflare AI Gateway transport only (SETUP-08); a direct installation
+  // Cloudflare AI Gateway transport only; a direct installation
   // never records it (state.phaseDone treats it as done).
   'ai-gateway',
   'config',
@@ -82,10 +82,10 @@ export const PHASES = [
 export const RECEIPT_FORMAT_VERSION = 2;
 export const SUPPORTED_RECEIPT_FORMATS = [1, 2];
 
-/** AI_TRANSPORT values the installer writes (RT-11). The Vercel `gateway` value is Node-only. */
+/** AI_TRANSPORT values the installer writes. */
 export const AI_TRANSPORTS = ['direct', 'cloudflare-gateway'];
 export const GATEWAY_TRANSPORT = 'cloudflare-gateway';
-/** The AI Gateway Run token: a Worker secret, supplied on protected input (SETUP-08). */
+/** The AI Gateway Run token: a Worker secret, supplied on protected input. */
 export const GATEWAY_TOKEN_SECRET = 'CF_AI_GATEWAY_TOKEN';
 /**
  * The Cloudflare API token that creates and reads the installation's gateway
@@ -103,7 +103,7 @@ const ACCOUNT_ID = /^[a-f0-9]{32}$/;
 export const ACCOUNT_ID_PATTERN = ACCOUNT_ID;
 export const GATEWAY_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
-/** The gateway an installation owns: named after its Worker, never `default` (D13). */
+/** The gateway an installation owns: named after its Worker, never `default`. */
 export function gatewayIdFor(names) {
   const id = names.worker;
   if (!GATEWAY_ID_PATTERN.test(id) || id === 'default') {
@@ -185,10 +185,7 @@ export function validateAnalysisLanguage(value, option = '--analysis-language') 
 
 export function validateAiTransport(value, option = '--ai-transport') {
   if (!AI_TRANSPORTS.includes(value)) {
-    throw new InstallerError(`${option} must be ${AI_TRANSPORTS.join(' or ')}`, {
-      exitCode: REFUSED,
-      hints: ['The Vercel AI Gateway (`gateway`) is Node-only; on Cloudflare use cloudflare-gateway (RT-11).'],
-    });
+    throw new InstallerError(`${option} must be ${AI_TRANSPORTS.join(' or ')}`, { exitCode: REFUSED });
   }
   return value;
 }
@@ -244,7 +241,7 @@ function isIpLiteral(hostname) {
 }
 
 /**
- * RT-06 origin rules: HTTPS, no credentials/path/query/fragment, not a
+ * Origin rules: HTTPS, no credentials/path/query/fragment, not a
  * local host. Returns the canonical origin string.
  */
 export function validateOrigin(raw) {

@@ -171,20 +171,15 @@ interface ResearchState {
   resetParticipant: () => void;
 }
 
-/**
- * v6 keeps the three known transports. Before v6 an unknown value meant
- * direct (only direct and Vercel gateway existed); from v6 an unknown value
- * is `null`, so the consent page refuses rather than disclose a guess.
- */
-export function migratedTransport(value: unknown, version: number): AITransport | null {
-  if (value === 'direct' || value === 'gateway' || value === 'cloudflare-gateway') return value;
-  return version < 6 ? 'direct' : null;
+/** A persisted transport is kept only when it is one this version can disclose; otherwise the consent page refuses. */
+export function migratedTransport(value: unknown): AITransport | null {
+  return value === 'direct' || value === 'cloudflare-gateway' ? value : null;
 }
 
 /** The sessionStorage key of the persisted store (src/lib/participantLinkHandover.ts reads it back). */
 export const RESEARCH_STORE_KEY = 'research-tool-storage';
 /** The persisted store's version; an entry with another one is migrated on load, not read as-is. */
-export const RESEARCH_STORE_VERSION = 6;
+export const RESEARCH_STORE_VERSION = 7;
 
 export const useStore = create<ResearchState>()(
   persist(
@@ -396,13 +391,13 @@ export const useStore = create<ResearchState>()(
       // memory only instead of throwing out of the update.
       storage: createJSONStorage(() => tolerantStorage()),
       version: RESEARCH_STORE_VERSION,
-      migrate: (persistedState, version) => {
+      migrate: (persistedState) => {
         if (!persistedState || typeof persistedState !== 'object') {
           return persistedState as ResearchState;
         }
         const cleanState = { ...(persistedState as Record<string, unknown>) };
         delete cleanState.participantToken;
-        cleanState.aiTransport = migratedTransport(cleanState.aiTransport, version);
+        cleanState.aiTransport = migratedTransport(cleanState.aiTransport);
         if (!isInterviewLanguage(cleanState.participantLanguage)) cleanState.participantLanguage = null;
         return cleanState as unknown as ResearchState;
       },

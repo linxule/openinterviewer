@@ -237,11 +237,11 @@ export interface SynthesisTheme {
   frequency: number;
   /**
    * Free-text supporting passage. Written only by syntheses produced before
-   * Initiative 2. Never written by new syntheses; never rewritten on old
-   * records, which are receipt-signed and immutable.
+   * structured citations existed. Never written by new syntheses; never
+   * rewritten on old records, which are receipt-signed and immutable.
    */
   evidence?: string;
-  /** Structured citations. Written by every synthesis produced after Initiative 2. */
+  /** Structured citations. Written by every new synthesis. */
   evidenceRefs?: EvidenceRef[];
 }
 
@@ -291,7 +291,7 @@ export interface AIInterviewResponse {
 }
 
 // ============================================
-// Interview analysis (Slice P — save first, analyze later)
+// Interview analysis (saved first, analyzed later)
 // ============================================
 
 /** How the analysis of one interview stands. Enums and counts only. */
@@ -317,10 +317,7 @@ export interface InterviewAnalysisState {
   claimedAt?: number;
   failureKind?: InterviewAnalysisFailureKind;  // only when `status === 'failed'`
   studyRevision?: number;    // the revision the successful analysis ran under
-  /**
-   * Durable (Cloudflare) analysis only. The generation this state describes;
-   * 0 for a legacy record that never had a job. Absent on Node records.
-   */
+  /** The generation this state describes; 0 for a record that never had a job. */
   generation?: number;
   /**
    * Durable (Cloudflare) analysis only. True when a paid provider call may have
@@ -331,7 +328,7 @@ export interface InterviewAnalysisState {
 }
 
 // ============================================
-// Stored Interview (Upstash Redis)
+// Stored Interview
 // ============================================
 
 export interface StoredInterview {
@@ -361,14 +358,14 @@ export interface StoredInterview {
   aiModel?: string;
   requestedAiModel?: string;
   routedProvider?: string;
-  /** The synthesis request went through Cloudflare AI Gateway (RT-11); absent otherwise. */
+  /** The synthesis request went through Cloudflare AI Gateway; absent otherwise. */
   aiTransport?: 'cloudflare-gateway';
 
   /**
    * The provider transport disclosed to the participant at consent, copied
    * from the verified consent record at save time (Cloudflare only). Absent
    * means direct. A provider call carrying this transcript runs only on a
-   * transport the disclosure covers (gw-final D9).
+   * transport the disclosure covers.
    */
   consentTransport?: 'cloudflare-gateway';
 
@@ -383,7 +380,7 @@ export interface StoredInterview {
    *
    * This is the model that was ASKED FOR, not one a provider reported: an
    * interview turn returns no execution provenance (ai.ts AIProvider). Absent
-   * on every interview saved before Slice O; render those as "not recorded"
+   * on every interview saved before the model was recorded; render those as "not recorded"
    * and never fill them in from the study's current config.
    */
   conductedByProvider?: AIProviderType;
@@ -405,7 +402,7 @@ export interface StoredInterview {
   interviewLanguage?: InterviewLanguage;
 
   /**
-   * Absent on every record written before Slice P. Read it through
+   * Absent on every record written before analysis state was stored. Read it through
    * `analysisStatus()` (src/lib/analysisState.ts), never directly: a legacy
    * record's status is derived from whether it carries a synthesis.
    */
@@ -415,50 +412,7 @@ export interface StoredInterview {
 }
 
 // ============================================
-// Researcher Account (Platform DB - Hosted Mode)
-// ============================================
-
-export interface ResearcherAccount {
-  id: string;
-  email: string;
-  name: string;
-  avatarUrl: string | null;
-  oauthProvider: 'google' | 'github';
-  oauthId: string;
-  createdAt: number;
-  lastLoginAt: number;
-  onboardingComplete: boolean;
-
-  // Encrypted credentials — never sent to client
-  encryptedRedisUrl: string | null;
-  encryptedRedisToken: string | null;
-  encryptedGeminiApiKey: string | null;
-  encryptedAnthropicApiKey: string | null;
-  encryptedOpenAiApiKey?: string | null;
-  encryptedOpenRouterApiKey?: string | null;
-
-  redisConfiguredAt: number | null;
-  // Monotonic CAS value for credential/onboarding lifecycle mutations.
-  // Accounts created before this field existed are treated as revision 0.
-  credentialRevision?: number;
-}
-
-// Safe subset for client-side display
-export interface ResearcherProfile {
-  id: string;
-  email: string;
-  name: string;
-  avatarUrl: string | null;
-  onboardingComplete: boolean;
-  hasRedisConfigured: boolean;
-  hasGeminiKey: boolean;
-  hasAnthropicKey: boolean;
-  hasOpenAiKey?: boolean;
-  hasOpenRouterKey?: boolean;
-}
-
-// ============================================
-// Stored Study (Upstash Redis)
+// Stored Study
 // ============================================
 
 export interface StoredStudy {
@@ -471,17 +425,10 @@ export interface StoredStudy {
   revision: number;              // Monotonic config/link-status revision
 }
 
-export interface PendingStudyStub {
-  id: string;
-  reconciliationPending: true;
-  operationId: string;
-  phase: string;
-}
-
 /**
  * A study as the study list (GET /api/studies) carries it: what the list
- * shows, never the whole configuration, so a full list stays small on every
- * target (ST-08). Editing reads the full study from GET /api/studies/[id].
+ * shows, never the whole configuration, so a full list stays small. Editing
+ * reads the full study from GET /api/studies/[id].
  */
 export interface StudyListItem extends Omit<StoredStudy, 'config'> {
   config: Pick<StudyConfig, 'name' | 'description'>;
@@ -495,12 +442,6 @@ export function toStudyListItem(study: StoredStudy): StudyListItem {
     config: { name: config.name, description: config.description },
     coreQuestionCount: Array.isArray(config.coreQuestions) ? config.coreQuestions.length : 0,
   };
-}
-
-export type StudyWorkspaceItem = StudyListItem | PendingStudyStub;
-
-export function isPendingStudyStub(study: StudyWorkspaceItem): study is PendingStudyStub {
-  return 'reconciliationPending' in study && study.reconciliationPending === true;
 }
 
 // ============================================
@@ -531,9 +472,9 @@ export interface AggregateTheme {
   frequency: number;
   /**
    * Free-text quotes composed by the model from interview summaries. Written
-   * only by aggregates generated before Slice L. Optional since Slice L; the
-   * aggregate is never persisted, so this shape survives only in a browser tab
-   * held open across a deploy (see generate-followup, L12).
+   * only by aggregates generated before citations existed. The aggregate is
+   * never persisted, so this shape survives only in a browser tab held open
+   * across a deploy (see generate-followup).
    */
   representativeQuotes?: string[];
   /**
@@ -555,7 +496,7 @@ export interface AggregateSynthesisResult {
   aiModel: string;
   requestedAiModel?: string;
   routedProvider?: string;
-  /** The aggregate request went through Cloudflare AI Gateway (RT-11); absent otherwise. */
+  /** The aggregate request went through Cloudflare AI Gateway; absent otherwise. */
   aiTransport?: 'cloudflare-gateway';
   commonThemes: AggregateTheme[];
   divergentViews: { topic: string; viewA: string; viewB: string }[];

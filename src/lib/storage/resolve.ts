@@ -1,17 +1,13 @@
-// The one factory that turns resolved capabilities into a WorkspaceStorePort.
-// Routes never branch on backend themselves. On the Cloudflare target a
-// missing binding or configuration is an error, never a Redis fallback.
+// Builds the request's WorkspaceStorePort from the current Worker invocation.
+// A missing binding or invalid workspace configuration is an error.
 
-import type { RedisPort } from '../redisPort';
-import { resolveCapabilities } from '../runtime/capabilities';
 import { currentWorkerInvocation } from '../runtime/workerInvocation';
 import { isValidWorkspaceId } from './analysisProtocol';
 import { createDurableWorkspaceStore } from './durableObject';
-import { createRedisWorkspaceStore } from './redis';
 import type { WorkspaceStorePort } from './types';
 
 export class WorkspaceStoreUnavailableError extends Error {
-  constructor(readonly reason: 'unsupported-configuration' | 'binding-missing' | 'invalid-workspace-config') {
+  constructor(readonly reason: 'binding-missing' | 'invalid-workspace-config') {
     super(`Workspace store is not available: ${reason}`);
     this.name = 'WorkspaceStoreUnavailableError';
   }
@@ -24,7 +20,7 @@ type DurableSettings = {
   rateLimitSalt: string;
 };
 
-/** Validated Cloudflare workspace settings from the current Worker invocation. */
+/** Validated workspace settings from the current Worker invocation. */
 export function durableWorkspaceSettings(): DurableSettings {
   const invocation = currentWorkerInvocation();
   if (!invocation) throw new WorkspaceStoreUnavailableError('binding-missing');
@@ -45,18 +41,6 @@ export function durableWorkspaceSettings(): DurableSettings {
   return { namespace, workspaceId, jurisdiction, rateLimitSalt: salt };
 }
 
-/**
- * Resolve the workspace store for a request. `redisClient` is consulted only
- * on the Node target (standalone Upstash or hosted BYOS client).
- */
-export function resolveWorkspaceStore(options: {
-  redisClient: () => RedisPort;
-  researcherId: string | null;
-}): WorkspaceStorePort {
-  const resolved = resolveCapabilities();
-  if (!resolved.ok) throw new WorkspaceStoreUnavailableError('unsupported-configuration');
-  if (resolved.capabilities.storage === 'workspace-do') {
-    return createDurableWorkspaceStore(durableWorkspaceSettings());
-  }
-  return createRedisWorkspaceStore(options.redisClient(), { researcherId: options.researcherId });
+export function resolveWorkspaceStore(): WorkspaceStorePort {
+  return createDurableWorkspaceStore(durableWorkspaceSettings());
 }

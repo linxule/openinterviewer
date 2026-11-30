@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { StoredStudy, StoredInterview, AggregateSynthesisResult } from '@/types';
-import type { ParticipantLinkMetadata } from '@/lib/participantLinks';
+import type { ParticipantLinkMetadata } from '@/lib/storage/types';
 import {
   readStudy,
   readStudyAggregate,
@@ -11,13 +11,11 @@ import {
   deleteStudy,
   exportAllInterviewsChecked,
   exportStudyTranscriptsChecked,
-  reconcileStudyOperations,
   type ResearcherStorageFailure,
 } from '@/services/storageService';
 import type { DatasetDescription, DatasetSelection } from '@/lib/exploration/types';
 import { StudyDatasetSelector, DatasetCoverage } from '@/components/StudyDatasetSelector';
 import { StudyExploration } from '@/components/StudyExploration';
-import { loadAnalysisExecution } from '@/services/analysisExecution';
 import { Button, Coordinate, Icon, Label, Notice, Rule, Tabs } from '@/components/ui';
 import { AggregateReading, ProvenanceFooter } from '@/components/SynthesisReading';
 import { shortInterviewId } from '@/lib/interviewId';
@@ -44,14 +42,14 @@ interface StudyDetailProps {
 type TabType = 'overview' | 'explore' | 'interviews' | 'settings';
 
 // The maximum interviews one press of the batch action analyzes. Beyond
-// that, the button analyzes the oldest 25 and the count updates (P8.2).
+// that, the button analyzes the oldest 25 and the count updates.
 const ANALYSIS_BATCH_LIMIT = 25;
 
 /**
  * The reminder the owner asked about: "do they get to track what model was
  * used for which interview?" Fires only when at least two DISTINCT recorded
  * models appear — legacy interviews alone are not evidence of a switch. One
- * component, reused verbatim on the Overview and Interviews tabs (Ruling 1).
+ * component, reused verbatim on the Overview and Interviews tabs.
  */
 function ConductingModelsNotice({
   conductingModels,
@@ -101,10 +99,6 @@ function recoveryDisclosure(count: number) {
     : `${count} interviews in this batch are saved, but we could not confirm their earlier analysis results. Running the batch analyzes them again, which may make another paid provider request for each.`;
 }
 
-function isStudyOperationPending(response: Response, data: { code?: string }) {
-  return response.status === 409 && (data.code === 'STUDY_OPERATION_PENDING' || data.code === 'STUDY_DELETION_PENDING');
-}
-
 function storageFailureCopy(failure: ResearcherStorageFailure): string {
   return failure.status === 'unauthorized'
     ? 'Your researcher session has ended. Sign in again to continue.'
@@ -130,15 +124,13 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   const [linksLoading, setLinksLoading] = useState(true);
   const [linksError, setLinksError] = useState<string | null>(null);
   const [revokingLinkId, setRevokingLinkId] = useState<string | null>(null);
-  const [operationPending, setOperationPending] = useState(false);
-  // Why a read did not confirm what the page shows (UI-CF-02/04): the study
+  // Why a read did not confirm what the page shows: the study
   // itself, the interview list (nothing listed), the aggregate, or a refresh
   // that kept the state already on screen.
   const [studyFailure, setStudyFailure] = useState<ResearcherStorageFailure | null>(null);
   const [listFailure, setListFailure] = useState<string | null>(null);
   const [aggregateFailure, setAggregateFailure] = useState<string | null>(null);
   const [refreshFailure, setRefreshFailure] = useState<string | null>(null);
-  const [isReconciling, setIsReconciling] = useState(false);
   const [datasetSelection, setDatasetSelection] = useState<DatasetSelection | undefined>();
   const [selectedDataset, setSelectedDataset] = useState<DatasetDescription | null>(null);
   const [choosingDataset, setChoosingDataset] = useState(false);
@@ -151,7 +143,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   const [deleteRevision, setDeleteRevision] = useState<number | null>(null);
   const [deleteAcknowledged, setDeleteAcknowledged] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [deletePending, setDeletePending] = useState(false);
   const activeStudyId = useRef(studyId);
   useEffect(() => { activeStudyId.current = studyId; }, [studyId]);
   const readGeneration = useRef(0);
@@ -179,7 +170,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   useSetTrailingCrumb(study?.config.name ?? null);
 
   // Stable participant numbering (ascending createdAt, id tiebreak) — the
-  // record every aggregate citation is checked against, and per Ruling 2 the
+  // record every aggregate citation is checked against, and the
   // source of the register's row number below (not the newest-first index).
   const interviewIndex = useMemo(() => buildAggregateInterviewIndex(interviews), [interviews]);
 
@@ -219,9 +210,8 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
     () => interviews.filter(isAwaitingAnalysis).slice().sort((a, b) => a.createdAt - b.createdAt),
     [interviews],
   );
-  // Durable work already queued or running is only counted: a batch requests
-  // unscheduled, failed and recovery-required interviews (F8). Node records
-  // never carry a generation, so their selection is unchanged.
+  // Work already queued or running is only counted: a batch requests
+  // unscheduled, failed and recovery-required interviews.
   const scheduledAnalysisCount = useMemo(
     () => pendingAnalysisInterviews.filter(hasScheduledAnalysis).length,
     [pendingAnalysisInterviews],
@@ -231,7 +221,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
     [pendingAnalysisInterviews],
   );
   // Recovery-required interviews may cost another paid request; the batch
-  // action must disclose that before it is pressed (UI-CF-04).
+  // action must disclose that before it is pressed.
   const recoveryInBatch = batchSelection.filter(needsAnalysisRecovery).length;
   const recoveryDisclosureId = useId();
   const aggregateRequirementId = useId();
@@ -272,12 +262,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         code?: string;
       };
       if (generation !== linkGeneration.current) return;
-      if (isStudyOperationPending(response, data)) {
-        setOperationPending(true);
-        if (data.code === 'STUDY_DELETION_PENDING') setDeletePending(true);
-        setParticipantLinks([]);
-        return;
-      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to load participant links');
       }
@@ -295,7 +279,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   // A full load commits each read that succeeded and names each one that did
   // not. A quiet reload (after a batch) commits the study and its register only
   // when both reads succeed; otherwise it keeps everything on screen and says
-  // it could not refresh (UI-CF-04). A pending study operation commits nothing.
+  // it could not refresh.
   const loadStudyData = useCallback(async (options?: { quiet?: boolean }) => {
     const generation = ++readGeneration.current;
     const quiet = options?.quiet === true;
@@ -307,15 +291,10 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         readStudyAggregate(studyId),
       ]);
       if (generation !== readGeneration.current) return;
-      const pending = [studyRead, listRead, aggregateRead].some((read) => read.status === 'pending');
-      if (pending) setOperationPending(true);
-      if ([studyRead, listRead, aggregateRead].some(read => read.status === 'pending' && (read as { code?: string }).code === 'STUDY_DELETION_PENDING')) setDeletePending(true);
-      if (pending) return;
-
       if (quiet) {
         if (studyRead.status !== 'ok' || listRead.status !== 'ok') {
           const failure = studyRead.status !== 'ok' ? studyRead : listRead;
-          if (failure.status !== 'ok' && failure.status !== 'pending') setRefreshFailure(storageFailureCopy(failure));
+          if (failure.status !== 'ok') setRefreshFailure(storageFailureCopy(failure));
           return;
         }
         setStudy(studyRead.value);
@@ -349,7 +328,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   }, [studyId]);
 
   const handleAnalyzeBatch = async () => {
-    if (operationPending || isBatchAnalyzing) return;
+    if (isBatchAnalyzing) return;
     const batch = batchSelection;
     if (batch.length === 0) return;
     const controller = new AbortController();
@@ -360,8 +339,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
     setBatchProgress({ done: 0, total: batch.length });
     setBatchStatus(`Analyzing ${batch.length} interview${batch.length === 1 ? '' : 's'}.`);
     try {
-      const mode = await loadAnalysisExecution();
-      if (controller.signal.aborted) return;
       const items = batch.map((interview, index) => ({
         interviewId: interview.id,
         label: `Interview ${interviewIndex.get(interview.id)?.participantNumber ?? index + 1}`,
@@ -371,16 +348,12 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         setBatchProgress({ done: progress.finished, total: progress.total });
         setBatchStatus(`${batchCounts(progress)}.`);
       };
-      // `unknown` runs the legacy way: a durable server refuses it before any work.
-      const result = mode === 'queued-v2'
-        ? await runAnalysisBatch({ protocol: 'queued-v2', keys: batchKeys, studyId, items, signal: controller.signal, onProgress })
-        : await runAnalysisBatch({ protocol: 'synchronous', studyId, items, signal: controller.signal, onProgress });
+      const result = await runAnalysisBatch({ keys: batchKeys, studyId, items, signal: controller.signal, onProgress });
       if (result.kind === 'cancelled' || controller.signal.aborted) return;
 
       if (result.kind === 'stopped') {
         setBatchError({ message: result.error, reason: result.reason });
         setBatchStatus(`Batch stopped: ${batchCounts(result.progress)}.`);
-        if (result.reason === 'pending') setOperationPending(true);
         // Retain the loaded register and its error during an outage: a
         // follow-up read could fail too. Only a changed state is re-read.
         if (result.reason === 'state-changed') await loadStudyData({ quiet: true });
@@ -403,19 +376,8 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
     }
   };
 
-  const runReconciliation = async () => {
-    setIsReconciling(true);
-    const result = await reconcileStudyOperations();
-    setIsReconciling(false);
-    if (result.success && result.stillPending === 0) {
-      setOperationPending(false);
-    }
-    await loadStudyData();
-    await loadParticipantLinks();
-  };
-
   useEffect(() => {
-    setOperationPending(false); setDeletePending(false); setDeleteStep(0); setExplorationVisited(false);
+    setDeleteStep(0); setExplorationVisited(false);
     setIsTogglingLinks(false); setIsGeneratingAggregate(false); setIsGeneratingFollowup(false);
     setIsExporting(false); setIsDeleting(false); setGeneratingLink(false); setParticipantLink(null); setCopied(false);
     setSelectedDataset(null); setDatasetSelection(undefined); setLifecycleError(null);
@@ -430,7 +392,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   }, [loadParticipantLinks]);
 
   const handleToggleLinksEnabled = async () => {
-    if (!study || operationPending) return;
+    if (!study) return;
 
     const newLinksEnabled = !(study.config.linksEnabled ?? true);
     setIsTogglingLinks(true);
@@ -444,11 +406,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
 
       const data = await response.json().catch(() => ({})) as { code?: string; error?: string; study?: StoredStudy };
       if (activeStudyId.current !== studyId) return;
-      if (isStudyOperationPending(response, data)) {
-        setOperationPending(true);
-        if (data.code === 'STUDY_DELETION_PENDING') setDeletePending(true);
-        return;
-      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to update study');
       }
@@ -468,7 +425,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   };
 
   const handleGenerateLink = async () => {
-    if (!study || operationPending) return;
+    if (!study) return;
 
     setGeneratingLink(true);
     try {
@@ -482,11 +439,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
 
       const data = await response.json().catch(() => ({})) as { error?: string; code?: string; url?: string };
       if (activeStudyId.current !== studyId) return;
-      if (isStudyOperationPending(response, data)) {
-        setOperationPending(true);
-        if (data.code === 'STUDY_DELETION_PENDING') setDeletePending(true);
-        return;
-      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to generate link');
       }
@@ -512,7 +464,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   };
 
   const handleRevokeLink = async (link: ParticipantLinkMetadata) => {
-    if (operationPending || link.revokedAt !== null) return;
+    if (link.revokedAt !== null) return;
     if (!window.confirm('Revoke this participant link? Anyone using it will lose access immediately.')) {
       return;
     }
@@ -526,11 +478,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
       });
       const data = await response.json() as { error?: string; code?: string };
       if (activeStudyId.current !== studyId) return;
-      if (isStudyOperationPending(response, data)) {
-        setOperationPending(true);
-        if (data.code === 'STUDY_DELETION_PENDING') setDeletePending(true);
-        return;
-      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to revoke participant link');
       }
@@ -545,7 +492,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   };
 
   const handleGenerateAggregateSynthesis = async () => {
-    if (operationPending) return;
     if (eligibleInterviewCount < 2) {
       alert('Need at least 2 analyzed interviews to generate aggregate analysis');
       return;
@@ -565,11 +511,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         synthesis?: AggregateSynthesisResult;
       };
       if (activeStudyId.current !== studyId) return;
-      if (isStudyOperationPending(response, data)) {
-        setOperationPending(true);
-        if (data.code === 'STUDY_DELETION_PENDING') setDeletePending(true);
-        return;
-      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to generate synthesis');
       }
@@ -587,7 +528,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   };
 
   const handleGenerateFollowup = async () => {
-    if (operationPending || !aggregateSynthesis) {
+    if (!aggregateSynthesis) {
       alert('Generate aggregate analysis first');
       return;
     }
@@ -604,11 +545,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         followUpConfig?: unknown;
       };
       if (activeStudyId.current !== studyId) return;
-      if (isStudyOperationPending(response, data)) {
-        setOperationPending(true);
-        if (data.code === 'STUDY_DELETION_PENDING') setDeletePending(true);
-        return;
-      }
       if (!response.ok) {
         throw new Error(data.error || 'Failed to generate follow-up study');
       }
@@ -652,14 +588,11 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   const handleDeleteStudy = async () => {
     if (isDeleting) return;
     const confirmation = study && deleteRevision !== null ? { deleteInterviews: true as const, confirmStudyId: studyId, expectedRevision: deleteRevision } : undefined;
-    // A deletion-pending read is persisted proof of the earlier confirmation.
-    // The bodyless retry can only resume it; otherwise legacy empty-only refusal applies.
-    if (!confirmation && !deletePending) return;
+    if (!confirmation) return;
     setIsDeleting(true); setLifecycleError(null);
     const result = await deleteStudy(studyId, confirmation);
     if (activeStudyId.current !== studyId) return;
     setIsDeleting(false);
-    if (result.pending) { setDeletePending(true); setOperationPending(true); setLifecycleError(result.error ?? 'Deletion is pending. The study is not yet confirmed permanently deleted.'); return; }
     if (result.success) { router.push('/studies'); return; }
     setLifecycleError(result.error ?? 'The study could not be deleted. No permanent deletion was confirmed.');
   };
@@ -699,22 +632,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   if (!study) {
     return (
       <div className="max-w-measure">
-        {operationPending ? (
-          <>
-            <h2 className="font-sans text-[18px] font-semibold text-ink-900">{deletePending ? 'Permanent deletion pending' : 'Study change pending'}</h2>
-            <p className="mt-2 font-sans text-[15px] text-ink-700">{deletePending ? 'A previously confirmed deletion is still in progress. Partial research data is not shown. Retrying resumes that deletion; completion has not yet been confirmed.' : 'A study operation is already in progress.'}</p>
-            {lifecycleError && <Notice tone="error" role="status" className="mt-3"><p className="text-[13px]">{lifecycleError}</p></Notice>}
-            <Button
-              type="button"
-              variant="quiet"
-              onClick={() => void (deletePending ? handleDeleteStudy() : runReconciliation())}
-              disabled={isReconciling || isDeleting}
-              className="mt-4"
-            >
-              {deletePending ? isDeleting ? 'Confirming deletion…' : 'Retry deletion' : isReconciling ? 'Reconciling…' : 'Reconcile'}
-            </Button>
-          </>
-        ) : studyFailure?.status === 'unauthorized' ? (
+        {studyFailure?.status === 'unauthorized' ? (
           <>
             <h2 className="font-sans text-[18px] font-semibold text-ink-900">Sign in required</h2>
             <p className="mt-2 font-sans text-[15px] text-ink-700">{storageFailureCopy(studyFailure)}</p>
@@ -788,21 +706,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         </div>
       </div>
 
-      {operationPending && (
-        <Notice tone="error" eyebrow={deletePending ? 'Deletion pending' : 'Pending reconciliation'} role="status" className="mb-6">
-          <p className="mt-1 text-[13px] text-ink-700">{deletePending ? 'Permanent deletion has not yet been confirmed. Check its progress in Study settings.' : 'A study operation is already in progress.'}</p>
-          <Button
-            type="button"
-            variant="quiet"
-            onClick={() => deletePending ? setActiveTab('settings') : void runReconciliation()}
-            disabled={isReconciling}
-            className="mt-2"
-          >
-            {deletePending ? 'View deletion status' : 'Reconcile'}
-          </Button>
-        </Notice>
-      )}
-
       {refreshFailure && (
         <Notice tone="error" eyebrow="Not refreshed" role="status" className="mb-6">
           <p className="mt-1 text-[13px] text-ink-700">
@@ -858,7 +761,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
               <Button
                 variant="primary"
                 onClick={handleGenerateAggregateSynthesis}
-                disabled={operationPending || isGeneratingAggregate || eligibleInterviewCount < 2 || !!selectedDataset?.manifest.pendingAnalysisCount}
+                disabled={isGeneratingAggregate || eligibleInterviewCount < 2 || !!selectedDataset?.manifest.pendingAnalysisCount}
                 aria-describedby={[
                   ...(eligibleInterviewCount < 2 ? [`${aggregateRequirementId}-minimum`] : []),
                   ...(selectedDataset?.manifest.pendingAnalysisCount ? [`${aggregateRequirementId}-pending`] : []),
@@ -878,7 +781,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
               : `${currentRevisionAnalyzedCount} analyzed interviews from current revision ${study.revision} are eligible by default. ${interviews.length} interviews are retained; ${olderInterviewCount} are from other or unrecorded revisions.`}</p>
             <Button variant="quiet" className="mt-2" onClick={() => setChoosingDataset(previous => !previous)}>{choosingDataset ? 'Close dataset selection' : 'Choose analysis dataset'}</Button>
             {selectedDataset && <div className="mt-3"><DatasetCoverage dataset={selectedDataset} /></div>}
-            {choosingDataset && <div className="mt-4"><StudyDatasetSelector studyId={studyId} interviews={interviews} initialSelection={datasetSelection} disabled={operationPending || isGeneratingAggregate} onApply={applyDataset} /></div>}
+            {choosingDataset && <div className="mt-4"><StudyDatasetSelector studyId={studyId} interviews={interviews} initialSelection={datasetSelection} disabled={isGeneratingAggregate} onApply={applyDataset} /></div>}
             {aggregateSynthesis ? (
               <div className="mt-6 space-y-6">
                 <AggregateReading
@@ -894,7 +797,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                   <Button
                     variant="quiet"
                     onClick={handleGenerateFollowup}
-                    disabled={operationPending || isGeneratingFollowup || aggregateIsStale}
+                    disabled={isGeneratingFollowup || aggregateIsStale}
                   >
                     {isGeneratingFollowup ? 'Generating...' : 'Create Follow-up Study'}
                   </Button>
@@ -937,7 +840,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
         </div>
       )}
 
-      {(activeTab === 'explore' || explorationVisited) && <div hidden={activeTab !== 'explore'}><StudyExploration key={studyId} study={study} interviews={interviews} disabled={operationPending} initialSelection={datasetSelection} initialDataset={selectedDataset} onDatasetApply={applyDataset} /></div>}
+      {(activeTab === 'explore' || explorationVisited) && <div hidden={activeTab !== 'explore'}><StudyExploration key={studyId} study={study} interviews={interviews} initialSelection={datasetSelection} initialDataset={selectedDataset} onDatasetApply={applyDataset} /></div>}
 
       {activeTab === 'interviews' && (
         interviews.length === 0 && listFailure ? (
@@ -991,7 +894,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                     variant="primary"
                     className="min-h-11"
                     onClick={() => void handleAnalyzeBatch()}
-                    disabled={operationPending || isBatchAnalyzing}
+                    disabled={isBatchAnalyzing}
                     aria-describedby={recoveryInBatch > 0 ? recoveryDisclosureId : undefined}
                   >
                     {isBatchAnalyzing && batchProgress
@@ -1068,7 +971,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                       .slice(0, 3)
                       .map(f => f.value)
                       .join(' • ');
-                    // Stable under append (Ruling 2): the row's number is the
+                    // Stable under append: the row's number is the
                     // participant number, not the newest-first array position.
                     const participantNumber = interviewIndex.get(interview.id)?.participantNumber ?? index + 1;
                     return (
@@ -1132,9 +1035,9 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
             <Coordinate className="mt-2 block">{`Collection revision ${study.revision}`}</Coordinate>
             <p className="mt-2 max-w-measure text-[13px] text-ink-700">A collection-configuration edit advances the revision and invalidates earlier participant authority. Retained interviews remain available; choose their revisions explicitly for analysis. Pausing access does not change the protocol revision.</p>
             <div className="mt-3 flex flex-wrap gap-3">
-              <Button variant="primary" disabled={operationPending} onClick={() => router.push(`/setup?prefill=edit&studyId=${encodeURIComponent(studyId)}`)}>Edit study</Button>
-              <Button variant="quiet" disabled={operationPending || isExporting} onClick={() => void handleExportStudy()} title="ZIP with raw records, transcripts, saved analyses, and analysis JSONL/CSV files with a data dictionary">{isExporting ? 'Preparing study export…' : 'Export this study'}</Button>
-              <Button variant="quiet" disabled={operationPending || isExportingTranscripts || study.interviewCount === 0} onClick={() => void handleExportTranscripts()} title="All transcripts in one Markdown file, with what each participant was told about the AI">{isExportingTranscripts ? 'Preparing transcripts…' : 'Export transcripts (.md)'}</Button>
+              <Button variant="primary" onClick={() => router.push(`/setup?prefill=edit&studyId=${encodeURIComponent(studyId)}`)}>Edit study</Button>
+              <Button variant="quiet" disabled={isExporting} onClick={() => void handleExportStudy()} title="ZIP with raw records, transcripts, saved analyses, and analysis JSONL/CSV files with a data dictionary">{isExporting ? 'Preparing study export…' : 'Export this study'}</Button>
+              <Button variant="quiet" disabled={isExportingTranscripts || study.interviewCount === 0} onClick={() => void handleExportTranscripts()} title="All transcripts in one Markdown file, with what each participant was told about the AI">{isExportingTranscripts ? 'Preparing transcripts…' : 'Export transcripts (.md)'}</Button>
             </div>
           </section>
           {lifecycleError && <Notice tone="error" role="status"><p className="text-[13px]">{lifecycleError}</p></Notice>}
@@ -1236,7 +1139,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                 aria-checked={study.config.linksEnabled ?? true}
                 aria-describedby="participant-access-status"
                 onClick={handleToggleLinksEnabled}
-                disabled={operationPending || isTogglingLinks}
+                disabled={isTogglingLinks}
                 className="min-h-11 shrink-0 disabled:opacity-50"
               >
                 <Coordinate
@@ -1333,7 +1236,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                         <button
                           type="button"
                           onClick={() => void handleRevokeLink(link)}
-                          disabled={operationPending || !canRevoke || revokingLinkId === link.id}
+                          disabled={!canRevoke || revokingLinkId === link.id}
                           aria-label={`Revoke participant link created ${formatDate(link.createdAt)}`}
                           className="min-h-11 font-sans text-[13px] text-error hover:text-ink-900 disabled:opacity-40"
                         >
@@ -1355,7 +1258,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
               <Button
                 variant="primary"
                 onClick={handleGenerateLink}
-                disabled={operationPending || generatingLink || !(study.config.linksEnabled ?? true)}
+                disabled={generatingLink || !(study.config.linksEnabled ?? true)}
               >
                 Generate New Link
               </Button>
@@ -1391,10 +1294,9 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
           <section id="danger-zone" tabIndex={-1} className="scroll-mt-8 border-t border-ink-300 pt-5">
             <h3 className="font-sans text-[17px] font-semibold text-error">Danger Zone</h3>
             <p className="mt-2 max-w-measure text-[13px] text-ink-700">Permanently delete this study, all associated interviews, analyses, participant links and notebook answers from the application’s live store. Downloaded exports, external backups and already-started provider requests cannot be recalled.</p>
-            {deleteStep === 0 && <Button variant="quiet" disabled={operationPending} className="mt-3" onClick={() => { setDeleteStep(1); setDeleteRevision(study.revision); setDeleteAcknowledged(false); }}>Delete study</Button>}
+            {deleteStep === 0 && <Button variant="quiet" className="mt-3" onClick={() => { setDeleteStep(1); setDeleteRevision(study.revision); setDeleteAcknowledged(false); }}>Delete study</Button>}
             {deleteStep === 1 && <div className="mt-4 border-t border-ink-300 pt-4"><p className="text-[15px] text-ink-900">{`Delete “${study.config.name}” and ${study.interviewCount} associated interviews?`}</p><p className="mt-2 text-[13px] text-ink-700">Export this study first if you want a copy. Deletion cannot be undone.</p><div className="mt-3 flex flex-wrap gap-3"><Button variant="quiet" disabled={isExporting} onClick={() => void handleExportStudy()}>Export before deletion</Button><Button variant="primary" onClick={() => setDeleteStep(2)}>Continue to permanent deletion</Button><Button variant="quiet" onClick={() => setDeleteStep(0)}>Cancel deletion</Button></div></div>}
-            {deleteStep === 2 && <div className="mt-4 border-t border-ink-300 pt-4"><Coordinate className="block">{`Study ${studyId} · confirmed revision ${deleteRevision}`}</Coordinate><label className="mt-3 flex min-h-11 items-start gap-2 text-[13px] text-ink-900"><input type="checkbox" checked={deleteAcknowledged} disabled={deletePending || isDeleting} onChange={event => setDeleteAcknowledged(event.target.checked)} className="mt-1" />I understand that this permanently removes the study and all its live research data.</label><div className="mt-3 flex flex-wrap gap-3"><Button variant="primary" disabled={!deleteAcknowledged || isDeleting || deletePending} onClick={() => void handleDeleteStudy()}>{isDeleting ? 'Confirming deletion…' : 'Permanently delete study and data'}</Button>{!deletePending && <Button variant="quiet" disabled={isDeleting} onClick={() => setDeleteStep(0)}>Cancel deletion</Button>}</div></div>}
-            {deletePending && <Notice tone="error" role="status" className="mt-4"><p className="text-[13px]">Deletion is pending. This page will not claim permanent completion until the server confirms it.</p><Button variant="quiet" disabled={isDeleting} onClick={() => void handleDeleteStudy()}>Check deletion progress</Button></Notice>}
+            {deleteStep === 2 && <div className="mt-4 border-t border-ink-300 pt-4"><Coordinate className="block">{`Study ${studyId} · confirmed revision ${deleteRevision}`}</Coordinate><label className="mt-3 flex min-h-11 items-start gap-2 text-[13px] text-ink-900"><input type="checkbox" checked={deleteAcknowledged} disabled={isDeleting} onChange={event => setDeleteAcknowledged(event.target.checked)} className="mt-1" />I understand that this permanently removes the study and all its live research data.</label><div className="mt-3 flex flex-wrap gap-3"><Button variant="primary" disabled={!deleteAcknowledged || isDeleting} onClick={() => void handleDeleteStudy()}>{isDeleting ? 'Confirming deletion…' : 'Permanently delete study and data'}</Button><Button variant="quiet" disabled={isDeleting} onClick={() => setDeleteStep(0)}>Cancel deletion</Button></div></div>}
           </section>
         </div>
       )}

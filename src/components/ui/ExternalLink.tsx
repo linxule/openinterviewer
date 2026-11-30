@@ -8,7 +8,7 @@ export interface ExternalLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorE
 }
 
 /**
- * The external mark, once (C4/D6): opens in a new tab, marked inline on the
+ * The external mark, once: opens in a new tab, marked inline on the
  * baseline with a teal-colored Icon, and announces "(opens in a new tab)" to
  * assistive technology. `target`/`rel` are omitted from the prop type so no
  * call site can weaken them.

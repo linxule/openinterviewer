@@ -1,76 +1,26 @@
-import type { AIProviderType } from '@/types';
-
-/** Node transports: direct native adapters, or Vercel AI Gateway (`gateway`). */
-export type NodeAITransport = 'direct' | 'gateway';
-
 /**
- * Every transport a deployment can report. `cloudflare-gateway` (native
- * adapters through Cloudflare AI Gateway) exists on the Cloudflare target
- * only; the Node resolver below never returns it. The active transport of a
- * deployment comes from capabilities (`activeAITransport`).
+ * How provider requests leave the installation: straight to each provider, or
+ * through the installation's own Cloudflare AI Gateway.
  */
-export type AITransport = NodeAITransport | 'cloudflare-gateway';
+export type AITransport = 'direct' | 'cloudflare-gateway';
 
-export const GATEWAY_SUPPORTED_PROVIDERS = [
-  'gemini',
-  'claude',
-  'openai',
-] as const satisfies ReadonlyArray<AIProviderType>;
+export type AITransportResolution =
+  | { ok: true; transport: AITransport }
+  | { ok: false; error: 'invalid_ai_transport' };
 
-export type GatewayProviderType = (typeof GATEWAY_SUPPORTED_PROVIDERS)[number];
+type TransportEnv = Readonly<Record<string, string | undefined>>;
 
-/** Node only (capabilities uses it for the Node target); refuses `cloudflare-gateway`. */
-export function resolveAITransport(
-  env: NodeJS.ProcessEnv = process.env,
-): NodeAITransport {
+/** Exact values only; an absent AI_TRANSPORT is `direct`. */
+export function resolveAITransport(env: TransportEnv = process.env): AITransportResolution {
   const configured = env.AI_TRANSPORT?.trim();
-  if (!configured) return 'direct';
-  if (configured === 'direct' || configured === 'gateway') return configured;
-  throw new Error('AI_TRANSPORT must be direct or gateway');
+  if (!configured || configured === 'direct') return { ok: true, transport: 'direct' };
+  if (configured === 'cloudflare-gateway') return { ok: true, transport: 'cloudflare-gateway' };
+  return { ok: false, error: 'invalid_ai_transport' };
 }
 
-export function isGatewayProvider(
-  provider: string,
-): provider is GatewayProviderType {
-  return GATEWAY_SUPPORTED_PROVIDERS.some((candidate) => candidate === provider);
-}
-
-export function isGatewayAuthConfigured(
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  return Boolean(
-    env.AI_GATEWAY_API_KEY?.trim()
-    || env.VERCEL_OIDC_TOKEN?.trim()
-    || env.VERCEL === '1',
-  );
-}
-
-const CLAUDE_GATEWAY_MODEL_ALIASES: Readonly<Record<string, string>> = {
-  'claude-sonnet-5-5': 'claude-sonnet-5.5',
-  'claude-haiku-4-5': 'claude-haiku-4.5',
-  'claude-sonnet-4-5': 'claude-sonnet-4.5',
-  'claude-opus-4-5': 'claude-opus-4.5',
-};
-
-export function toGatewayModelId(
-  provider: GatewayProviderType,
-  model: string,
-): `${string}/${string}` {
-  const normalizedModel = provider === 'claude'
-    ? (CLAUDE_GATEWAY_MODEL_ALIASES[model] ?? model)
-    : model;
-  const creator = provider === 'gemini'
-    ? 'google'
-    : provider === 'claude'
-      ? 'anthropic'
-      : 'openai';
-  return `${creator}/${normalizedModel}`;
-}
-
-export function gatewayRouteForProvider(
-  provider: GatewayProviderType,
-): 'google' | 'anthropic' | 'openai' {
-  if (provider === 'gemini') return 'google';
-  if (provider === 'claude') return 'anthropic';
-  return 'openai';
+/** Throws a fixed, value-free message when AI_TRANSPORT is not a supported value. */
+export function activeAITransport(env: TransportEnv = process.env): AITransport {
+  const resolved = resolveAITransport(env);
+  if (!resolved.ok) throw new Error(`Unsupported deployment configuration: ${resolved.error}`);
+  return resolved.transport;
 }

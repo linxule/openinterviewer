@@ -1,6 +1,5 @@
 import { Notice } from '@/components/ui';
 import StudyDetail from '@/components/StudyDetail';
-import { enforceResearcherPageSetup } from '@/lib/researcherAccess';
 
 interface StudyPageProps {
   searchParams: Promise<{ projectAssignmentFailed?: string }>;
@@ -8,7 +7,6 @@ interface StudyPageProps {
 }
 
 export default async function StudyPage({ params, searchParams }: StudyPageProps) {
-  await enforceResearcherPageSetup();
   const { id } = await params;
   const { projectAssignmentFailed } = await searchParams;
   return <>

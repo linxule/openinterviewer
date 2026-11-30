@@ -1,10 +1,10 @@
-// JOB-09 in workerd: each direct adapter, built by the Workers bundler (so
+// Each direct adapter in workerd, built by the Workers bundler (so
 // @google/genai resolves to its web build), under the queued-synthesis policy.
 // A request-counting fetch fixture proves exactly one outbound synthesis
-// request per fault, and the job settles per the classification table
-// (IMPLEMENTATION.md §5). Error statuses carry `retry-after-ms: 1`, so an
-// enabled SDK retry would reach the fixture well inside the 300 ms deadline
-// and fail the count deterministically.
+// request per fault, and the job settles as the FAULTS table below says.
+// Error statuses carry `retry-after-ms: 1`, so an enabled SDK retry would
+// reach the fixture well inside the 300 ms deadline and fail the count
+// deterministically.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIProviderType } from '../../src/types';
 import { ProviderTimeoutError } from '../../src/lib/providerErrors';
@@ -69,8 +69,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(PROVIDERS)('JOB-09 queued synthesis through the %s adapter', (provider) => {
-  it.each(FAULTS)('JOB-09 $name makes exactly one outbound request and settles per the classification table', async ({ behavior, expected }) => {
+describe.each(PROVIDERS)('queued synthesis through the %s adapter', (provider) => {
+  it.each(FAULTS)('$name makes exactly one outbound request and settles per the classification table', async ({ behavior, expected }) => {
     const job = await seedJob({ provider });
     const fixture = installProviderFixture(behavior);
     const result = await deliver([job.message], { synthesisDeadlineMs: TEST_DEADLINE_MS });
@@ -105,8 +105,8 @@ describe.each(PROVIDERS)('JOB-09 queued synthesis through the %s adapter', (prov
   });
 });
 
-describe('JOB-09 provenance is mandatory', () => {
-  it('JOB-09 records invalid-output when OpenRouter omits the upstream provider, with one request', async () => {
+describe('provenance is mandatory', () => {
+  it('records invalid-output when OpenRouter omits the upstream provider, with one request', async () => {
     const job = await seedJob({ provider: 'openrouter' });
     const fixture = installProviderFixture({ kind: 'success', routedProvider: null });
     await deliver([job.message]);
@@ -114,7 +114,7 @@ describe('JOB-09 provenance is mandatory', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'invalid-output' });
   });
 
-  it('JOB-09 records invalid-output when a response omits its served model', async () => {
+  it('records invalid-output when a response omits its served model', async () => {
     const job = await seedJob({ provider: 'openai' });
     const fixture = installProviderFixture({ kind: 'success', servedModel: '' });
     await deliver([job.message]);
@@ -123,13 +123,13 @@ describe('JOB-09 provenance is mandatory', () => {
   });
 });
 
-describe('JOB-09 control: the default policy keeps SDK retries for synchronous paths', () => {
+describe('control: the default policy keeps SDK retries for synchronous paths', () => {
   it.each([
     ['openai', () => new OpenAIProvider(PROVIDER_MODELS.openai.requested, 'sk-synthetic'), 3],
     ['claude', () => new ClaudeProvider(PROVIDER_MODELS.claude.requested, 'sk-ant-synthetic'), 3],
     ['gemini', () => new GeminiProvider(PROVIDER_MODELS.gemini.requested, 'synthetic-gemini'), 5],
     ['openrouter', () => new OpenRouterProvider(PROVIDER_MODELS.openrouter.requested, 'synthetic-openrouter'), 3],
-  ] as const)('JOB-09 %s retries a 500 under the default policy but not under queued-synthesis', async (provider, make, defaultRequests) => {
+  ] as const)('%s retries a 500 under the default policy but not under queued-synthesis', async (provider, make, defaultRequests) => {
     // OpenRouter's default backoff has no retry count, only a one-hour budget,
     // so its fixture recovers after two failures; the others exhaust maxRetries.
     const recovers = provider === 'openrouter';
@@ -149,14 +149,14 @@ describe('JOB-09 control: the default policy keeps SDK retries for synchronous p
   }, 30_000);
 });
 
-describe('R2: an adapter and its SDK load only when a queued job executes', () => {
+describe('an adapter and its SDK load only when a queued job executes', () => {
   const ADAPTER_MODULES = ['claude', 'openai', 'gemini', 'openrouter'].map((name) => `../../src/lib/providers/${name}`);
 
   afterEach(() => {
     for (const path of ADAPTER_MODULES) vi.doUnmock(path);
   });
 
-  it('R2 evaluates no adapter when the execution module loads; a failed load is a known provider failure without a request', async () => {
+  it('evaluates no adapter when the execution module loads; a failed load is a known provider failure without a request', async () => {
     for (const path of ADAPTER_MODULES) {
       vi.doMock(path, () => {
         throw new Error(`synthetic: ${path} evaluated`);

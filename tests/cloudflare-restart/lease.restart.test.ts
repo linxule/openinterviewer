@@ -1,4 +1,4 @@
-// VERIFY-01 restart lane: SIGKILL while a paid provider call is in flight.
+// restart lane: SIGKILL while a paid provider call is in flight.
 // The synthetic provider holds the synthesis request, so the job's start
 // marker is committed and the call has reached the provider when the runtime
 // dies. After a restart on the same persistence directory the job must never
@@ -34,8 +34,8 @@ afterAll(async () => {
   removeStateDir(dir);
 });
 
-describe('VERIFY-01 SIGKILL during a started provider call (JOB-03/08)', () => {
-  it('VERIFY-01/JOB-08 a job whose provider call was in flight at SIGKILL is never retried: after restart the lease watchdog records recovery-required and the provider saw one synthesis request', async () => {
+describe('SIGKILL during a started provider call', () => {
+  it('a job whose provider call was in flight at SIGKILL is never retried: after restart the lease watchdog records recovery-required and the provider saw one synthesis request', async () => {
     // The lease must cover the deadline plus the attach margin, or no call starts.
     expect(ANALYSIS_CLAIM_LEASE_MS).toBeGreaterThanOrEqual(QUEUED_SYNTHESIS_DEADLINE_MS + ANALYSIS_ATTACH_MARGIN_MS);
 

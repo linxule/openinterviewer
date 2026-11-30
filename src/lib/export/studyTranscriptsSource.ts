@@ -1,10 +1,10 @@
-// Shared authorized-store sources. Callers own researcher authorization; this module
-// rechecks canonical study readability and the backend's snapshot/deletion guards.
+// One study's transcripts as a Markdown source, streamed from an export
+// snapshot of the workspace store. Callers own researcher authorization; this
+// module rechecks that the study is readable and that the snapshot held.
 import { NextResponse } from 'next/server';
 import type { StoredStudy, StoredInterview } from '@/types';
-import { mapCollectionLoad, mapStudyLoad } from '@/lib/ownedStudies';
-import { isDurableWorkspaceStore, type DurableWorkspaceStorePort, type WorkspaceStorePort, type ExportPage } from '@/lib/storage/types';
-import { studyMutationReadiness, STUDY_DELETION_PENDING_CODE, STUDY_DELETION_PENDING_MESSAGE } from '@/lib/studyMutationReadiness';
+import { mapStudyLoad } from '@/lib/storeResponses';
+import type { WorkspaceStorePort, ExportPage } from '@/lib/storage/types';
 import { MAX_EXPLORATION_ANSWERS } from '@/lib/exploration/types';
 import { ExportSnapshotChangedError, type InterviewExportPage } from './interviewExport';
 import { buildTranscriptsMarkdown, createTranscriptsMarkdownStream, transcriptsMarkdownHeader } from './transcriptsMarkdown';
@@ -15,17 +15,6 @@ export const TOO_LARGE_STUDY_MESSAGE = 'This study is too large for an interacti
 export type StudyTranscriptsSource = { study: StoredStudy; count: number; body: string | ReadableStream<Uint8Array> };
 function emptySource(study: StoredStudy): StudyTranscriptsSource {
   return { study, count: 0, body: buildTranscriptsMarkdown(study, [], new Date()) };
-}
-export async function exportMutationRefusal(store: WorkspaceStorePort, studyIds: string[], scopedStart = false): Promise<Response | null> {
-  for (const studyId of new Set(studyIds)) {
-    const status = await studyMutationReadiness(store, studyId);
-    if (status === 'ready') continue;
-    if (status === 'missing') return scopedStart
-      ? NextResponse.json({ error: 'Study not found' }, { status: 404 }) : exportChangedResponse();
-    if (status === 'deleting') return NextResponse.json({ error: STUDY_DELETION_PENDING_MESSAGE, code: STUDY_DELETION_PENDING_CODE, retryable: true }, { status: 409 });
-    return exportUnavailableResponse();
-  }
-  return null;
 }
 
 /** Rows per export page; the object caps pages at 200 rows. */
@@ -71,7 +60,7 @@ export function exportUnavailableResponse(): NextResponse {
  * when a page cannot be read or makes no progress.
  */
 export async function* remainingExportPages(
-  store: DurableWorkspaceStorePort,
+  store: WorkspaceStorePort,
   sequence: number,
   first: Extract<ExportPage, { status: 'ok' }>,
   maximumPages: number,
@@ -102,7 +91,10 @@ async function* interviewPages(pages: AsyncIterable<InterviewExportPage>, count:
   if (emitted !== count) throw new ExportStorageUnavailableError();
 }
 
-async function durableSource(store: DurableWorkspaceStorePort, study: StoredStudy, maximum: number, allowEmpty: boolean): Promise<StudyTranscriptsSource | Response> {
+export async function prepareStudyTranscriptsSource(store: WorkspaceStorePort, studyId: string, maximum = MAX_EXPORT_INTERVIEWS, allowEmpty = false): Promise<StudyTranscriptsSource | Response> {
+  const loaded = mapStudyLoad(await store.getStudy(studyId));
+  if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status });
+  const study = loaded.study;
   const scope = { studyId: study.id };
   const begun = await store.beginExport({ maximum, ...scope });
   if (begun.status === 'empty' && allowEmpty) return emptySource(study);
@@ -142,20 +134,4 @@ async function durableSource(store: DurableWorkspaceStorePort, study: StoredStud
     },
   });
   return { study, count: begun.count, body };
-}
-
-
-export async function prepareStudyTranscriptsSource(store: WorkspaceStorePort, studyId: string, maximum = MAX_EXPORT_INTERVIEWS, allowEmpty = false): Promise<StudyTranscriptsSource | Response> {
-  const mutationRefusal = await exportMutationRefusal(store, [studyId], true);
-  if (mutationRefusal) return mutationRefusal;
-  const study = mapStudyLoad(await store.getStudy(studyId));
-  if (!study.ok) return NextResponse.json(study.body, { status: study.status });
-  if (isDurableWorkspaceStore(store)) return durableSource(store, study.study, maximum, allowEmpty);
-  const loaded = mapCollectionLoad(await store.listInterviews({ scope: 'study', studyId, maximum }), { unavailable: 'Interview storage is temporarily unavailable.', tooLarge: TOO_LARGE_STUDY_MESSAGE });
-  if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status });
-  if (loaded.items.length === 0 && !allowEmpty) return NextResponse.json({ error: NO_TRANSCRIPTS_MESSAGE }, { status: 404 });
-  const markdown = buildTranscriptsMarkdown(study.study, loaded.items, new Date());
-  const refusal = await exportMutationRefusal(store, [studyId]);
-  if (refusal) return refusal;
-  return { study: study.study, count: loaded.items.length, body: markdown };
 }

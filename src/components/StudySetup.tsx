@@ -34,7 +34,7 @@ import {
   studySetupIntent, writeResearcherDraft,
 } from '@/lib/researcherStudyDraft';
 import { useStudyDraft } from '@/components/studySetup/useStudyDraft';
-import { ConfigStatus, PROVIDER_ENV_NAME, isProviderConfigured } from '@/components/studySetup/providerStatus';
+import { ConfigStatus, isProviderConfigured } from '@/components/studySetup/providerStatus';
 import { StudyDetailsSection } from '@/components/studySetup/StudyDetailsSection';
 import { ProfileFieldsSection } from '@/components/studySetup/ProfileFieldsSection';
 import { PromptListSection } from '@/components/studySetup/PromptListSection';
@@ -101,9 +101,8 @@ const StudySetupForm: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savePending, setSavePending] = useState(false);
 
-  // Study revision, made legible (F1, M6)
+  // Study revision, shown to the researcher
   const [studyRevision, setStudyRevision] = useState<number | null>(null);
 
   const initialIntentKey = setupIntentKey(prefillType, requestedStudyId, setupIntent === 'followup' ? requestedStudyId : null, projectId);
@@ -121,7 +120,7 @@ const StudySetupForm: React.FC = () => {
   const intentKeyRef = useRef(initialIntentKey);
   const createIdempotencyKeyRef = useRef<string | null>(initialAuthority.createKey);
 
-  // Document mode vs. edit mode (F1, M5.3): a saved study opens as a document
+  // Document mode vs. edit mode: a saved study opens as a document
   // with a per-section Edit affordance; a new study opens fully editable.
   const [documentMode, setDocumentMode] = useState(setupIntent === 'edit');
   const [openSections, setOpenSections] = useState<string[]>([]);
@@ -166,11 +165,7 @@ const StudySetupForm: React.FC = () => {
         const data = await res.json().catch(() => ({}));
         if (
           !res.ok ||
-          (data.mode !== 'hosted' && data.mode !== 'standalone') ||
-          (data.aiTransport !== 'direct' && data.aiTransport !== 'gateway' && data.aiTransport !== 'cloudflare-gateway') ||
-          // Cloudflare AI Gateway exists only on the Cloudflare target.
-          (data.aiTransport === 'cloudflare-gateway' && data.target !== 'cloudflare') ||
-          (data.target !== undefined && data.target !== 'cloudflare') ||
+          (data.aiTransport !== 'direct' && data.aiTransport !== 'cloudflare-gateway') ||
           typeof data.hasAnthropicKey !== 'boolean' ||
           typeof data.hasGeminiKey !== 'boolean' ||
           (data.hasOpenAiKey !== undefined && typeof data.hasOpenAiKey !== 'boolean') ||
@@ -180,13 +175,10 @@ const StudySetupForm: React.FC = () => {
         }
         if (!cancelled) {
           setConfigStatus({
-            mode: data.mode,
-            ...(data.target === 'cloudflare' ? { target: 'cloudflare' as const } : {}),
             aiTransport: data.aiTransport,
             hasAnthropicKey: data.hasAnthropicKey,
             hasGeminiKey: data.hasGeminiKey,
-            // A legacy status response predating these providers is safe to
-            // interpret as not configured; malformed present values fail closed.
+            // An absent value is not configured; a malformed one fails closed above.
             hasOpenAiKey: data.hasOpenAiKey === true,
             hasOpenRouterKey: data.hasOpenRouterKey === true,
             hasVoiceTranscription: data.hasVoiceTranscription === true,
@@ -227,7 +219,6 @@ const StudySetupForm: React.FC = () => {
     setLinkError(null);
     setSaveError(null);
     setSaveSuccess(false);
-    setSavePending(false);
     setStudyRevision(null);
 
     const hydrate = (config: StudyConfig, revision: number | null) => {
@@ -414,14 +405,13 @@ const StudySetupForm: React.FC = () => {
   const selectedProviderConfigured = isProviderConfigured(draft.aiProvider, configStatus);
   const selectedProvider = PROVIDER_OPTIONS.find(provider => provider.id === draft.aiProvider)!;
   const selectedProviderName = selectedProvider.label;
-  const selectedProviderEnvName = PROVIDER_ENV_NAME[draft.aiProvider];
   const selectedProviderModels = PROVIDER_MODELS[draft.aiProvider];
   const isCustomOpenRouterModel = draft.aiProvider === 'openrouter'
     && !PROVIDER_MODELS.openrouter.some(model => model.id === draft.aiModel);
   const selectedModelValid = isKnownProviderModel(draft.aiProvider, draft.aiModel);
   const providerUnavailableMessage = configStatusError
     || (configStatus
-      ? `${selectedProviderName} is not configured for this ${configStatus.mode === 'hosted' ? 'account' : 'deployment'}.`
+      ? `${selectedProviderName} is not configured for this deployment.`
       : 'Configured AI providers are still being checked.');
 
   const requireConfiguredProvider = (reportError: (message: string) => void) => {
@@ -579,9 +569,6 @@ const StudySetupForm: React.FC = () => {
     setIsSaving(true);
     setSaveSuccess(false);
     setSaveError(null);
-    if (!isUpdate) {
-      setSavePending(false);
-    }
 
     const applyConfirmedUpdate = async (config: StudyConfig) => {
       const retry = await saveStudy({
@@ -594,11 +581,6 @@ const StudySetupForm: React.FC = () => {
       if (retry.classification.outcome === 'unauthorized') {
         setIsAuthenticated(false);
         router.push('/login');
-        return;
-      }
-      if (retry.classification.outcome === 'pending-create') {
-        setSavePending(true);
-        setSaveError(retry.classification.body.message || 'Study update is awaiting reconciliation.');
         return;
       }
       if (retry.classification.outcome === 'success' && retry.classification.body.study) {
@@ -641,17 +623,6 @@ const StudySetupForm: React.FC = () => {
         return;
       }
 
-      if (classification.outcome === 'pending-create') {
-        const study = classification.body.study;
-        if (study?.id) {
-          draft.setSavedStudyId(study.id);
-          if (study.config) setStudyConfig(study.config as StudyConfig);
-          if (Number.isSafeInteger(study.revision)) setStudyRevision(study.revision as number);
-        }
-        setSavePending(true);
-        return;
-      }
-
       if (classification.outcome === 'success' && classification.body.study) {
         const study = classification.body.study;
         draft.setSavedStudyId(study.id);
@@ -665,7 +636,7 @@ const StudySetupForm: React.FC = () => {
         }
         setSaveSuccess(true);
         let assignmentFailed = false;
-        if (!isUpdate && configStatus?.mode === 'standalone' && projectId && isProjectId(projectId)) {
+        if (!isUpdate && configStatus && projectId && isProjectId(projectId)) {
           const assignment = await assignStudyProject(study.id, projectId);
           assignmentFailed = assignment.status !== 'ok';
         }
@@ -693,13 +664,9 @@ const StudySetupForm: React.FC = () => {
           return;
         }
         if (classification.status === 503) {
-          setSaveError(classification.body.operationId
-            ? classification.body.error || 'Study creation is awaiting reconciliation. Open My Studies to retry repair.'
-            : classification.body.error || (configStatus?.mode === 'hosted'
-              ? 'Storage is temporarily unavailable. Check Account & connections and try again.'
-              : configStatus?.mode === 'standalone'
-                ? 'Storage is unavailable. Check the self-host setup guide and run npm run setup:check, then try again.'
-                : 'Storage is unavailable. Verify your account or deployment setup and try again.'));
+          setSaveError(classification.body.error || (configStatus
+            ? 'Storage is unavailable. Check the self-host setup guide and run npm run setup:check, then try again.'
+            : 'Storage is unavailable. Verify your account or deployment setup and try again.'));
           return;
         }
         setSaveError(classification.body.error || 'Failed to save study. Please try again.');
@@ -722,17 +689,15 @@ const StudySetupForm: React.FC = () => {
   const hasRequiredFields = Boolean(draft.name.trim() && draft.researchQuestion.trim());
   const isValid = hasRequiredFields && selectedModelValid;
 
+  // Only the providers whose keys this installation holds are offered.
   const providerOptions = configStatus
-    && (configStatus.mode === 'hosted' || configStatus.aiTransport === 'gateway' || configStatus.target === 'cloudflare')
     ? PROVIDER_OPTIONS.filter(provider => isProviderConfigured(provider.id, configStatus))
     : PROVIDER_OPTIONS;
 
-  const saveVariant: 'primary' | 'quiet' = savePending || (draft.savedStudyId && !draft.isDirty) ? 'quiet' : 'primary';
-  const saveClassName = savePending
-    ? 'border-error text-error'
-    : draft.savedStudyId && !draft.isDirty
-      ? 'border-success text-success'
-      : undefined;
+  const saveVariant: 'primary' | 'quiet' = draft.savedStudyId && !draft.isDirty ? 'quiet' : 'primary';
+  const saveClassName = draft.savedStudyId && !draft.isDirty
+    ? 'border-success text-success'
+    : undefined;
 
   const sections: { id: string; label: string }[] = [
     { id: 'study-details', label: 'Study Details' },
@@ -761,11 +726,11 @@ const StudySetupForm: React.FC = () => {
               <>
                 <Button
                   onClick={handleSaveStudy}
-                  disabled={!draftReady || restoredRevisionChanged || !isAuthenticated || !selectedProviderConfigured || !selectedModelValid || isSaving || (!!draft.savedStudyId && !draft.isDirty && !savePending)}
+                  disabled={!draftReady || restoredRevisionChanged || !isAuthenticated || !selectedProviderConfigured || !selectedModelValid || isSaving || (!!draft.savedStudyId && !draft.isDirty)}
                   variant={saveVariant}
                   className={saveClassName}
                 >
-                  {isSaving ? 'Saving...' : savePending ? 'Repair pending' : draft.savedStudyId && draft.isDirty ? 'Update Study' : draft.savedStudyId ? 'Saved' : saveSuccess ? 'Saved!' : 'Save Study'}
+                  {isSaving ? 'Saving...' : draft.savedStudyId && draft.isDirty ? 'Update Study' : draft.savedStudyId ? 'Saved' : saveSuccess ? 'Saved!' : 'Save Study'}
                 </Button>
                 <Button
                   variant="quiet"
@@ -833,20 +798,6 @@ const StudySetupForm: React.FC = () => {
           >
             <Icon name="close" />
           </button>
-        </Notice>
-      )}
-
-      {savePending && (
-        <Notice tone="error" className="mb-6 flex items-start justify-between gap-3">
-          <div>
-            <Label>Study saved; repair pending</Label>
-            <p className="mt-1 text-[13px] text-ink-700">
-              The study is stored, but its hosted ownership record still needs reconciliation. Open My Studies to retry safely.
-            </p>
-          </div>
-          <Button type="button" variant="quiet" onClick={() => router.push('/studies')}>
-            My Studies
-          </Button>
         </Notice>
       )}
 
@@ -927,10 +878,8 @@ const StudySetupForm: React.FC = () => {
             selectedModelValid={selectedModelValid}
             providerOptions={providerOptions}
             selectedProviderName={selectedProviderName}
-            selectedProviderEnvName={selectedProviderEnvName}
             selectedProviderModels={selectedProviderModels}
             isCustomOpenRouterModel={isCustomOpenRouterModel}
-            onOpenSettings={() => router.push('/settings')}
             onOpenSelfHost={() => router.push('/self-host')}
           />
           <Rule />
@@ -963,7 +912,6 @@ const StudySetupForm: React.FC = () => {
             editing={isEditing('voice-input')}
             onEdit={() => openSection('voice-input')}
             transcriptionAvailable={configStatus?.hasVoiceTranscription === true}
-            hosted={configStatus?.mode === 'hosted'}
           />
           <Rule />
 

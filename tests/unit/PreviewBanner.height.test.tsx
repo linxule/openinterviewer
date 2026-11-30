@@ -10,9 +10,8 @@ vi.mock('next/navigation', () => ({
 import PreviewBanner from '@/components/PreviewBanner';
 
 // The global ResizeObserver stub in tests/setup.ts is a no-op that never
-// invokes its callback. This slice-local stub tracks what was observed so we
-// can assert the mechanism is wired up, per Ruling 1's instruction to stub
-// locally rather than change the shared setup file.
+// invokes its callback. This file-local stub tracks what was observed so we
+// can assert the mechanism is wired up, without changing the shared setup.
 class TrackingResizeObserver {
   static instances: TrackingResizeObserver[] = [];
   observed: Element[] = [];
@@ -43,7 +42,7 @@ afterEach(() => {
   window.ResizeObserver = originalResizeObserver;
 });
 
-describe('PreviewBanner height mechanism (Ruling 1)', () => {
+describe('PreviewBanner height mechanism', () => {
   it('sets --preview-banner-height on mount when visible on a participant page in preview', () => {
     render(<PreviewBanner />);
 

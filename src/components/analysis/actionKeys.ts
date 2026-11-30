@@ -4,7 +4,7 @@ import type { AnalysisStatusResult } from '@/services/analysisApi';
 export type AnalysisAction = { key: string; expectedGeneration: number };
 
 /**
- * Request identity for durable analysis (API-03, UI-CF-03). A key belongs to
+ * Request identity for an analysis start. A key belongs to
  * one intentional action and is reused, with the same body, for every retry
  * of that action whose outcome was not confirmed. A fresh key is minted only
  * once the confirmed generation has moved on (the action was answered or the

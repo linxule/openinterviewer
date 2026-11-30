@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
 // One held-workspace policy across every researcher and participant route
-// that can refuse a held durable workspace (OPS-01): every hold is a no-store
+// that can refuse a held durable workspace: every hold is a no-store
 // 503 with the route's copy and only the public reason. `maintenance` is
 // retryable; every other hold is `workspace-unavailable` and not retryable,
 // except where the route documents otherwise (save keeps the transcript in the
@@ -15,9 +15,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
-
-const redisConstructor = vi.hoisted(() => vi.fn());
-vi.mock('@upstash/redis', () => ({ Redis: redisConstructor }));
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 vi.mock('next/headers', () => ({
@@ -58,19 +55,13 @@ import {
   PARTICIPANT_SESSION_HEADER_NAME,
   SESSION_COOKIE_NAME,
 } from '@/lib/auth';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  WORKER_RUNTIME_MARKER,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { WorkspaceHoldReason } from '@/lib/storage/types';
 import type { StoredStudy } from '@/types';
 
 const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
 const ORIGIN = 'https://openinterviewer.example.workers.dev';
 const CLOUDFLARE_ENV: Record<string, string> = {
-  DEPLOYMENT_TARGET: 'cloudflare',
-  DEPLOYMENT_MODE: 'standalone',
   AI_TRANSPORT: 'direct',
   AI_PROVIDER: 'gemini',
   APP_BASE_URL: ORIGIN,
@@ -153,7 +144,6 @@ function installRuntime(): void {
     identity: { kind: 'address', address: '203.0.113.7' },
     source: 'fetch',
   };
-  runtimeGlobals[WORKER_RUNTIME_MARKER] = true;
   runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }
 
@@ -174,7 +164,6 @@ const linkRecord = {
   version: 1,
   studyId: STUDY_ID,
   studyRevision: REVISION,
-  researcherId: null,
   createdAt: 1_760_000_000_000,
   expiresAt: null,
   revokedAt: null,
@@ -204,7 +193,7 @@ function defaultHandlers(): Record<string, Handler> {
 
 async function participantRequest(path: string, body: unknown): Promise<Request> {
   const token = await createParticipantSessionToken(
-    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, researcherId: null, expiresAt: null },
+    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, expiresAt: null },
     HANDLE,
   );
   return new Request(`${ORIGIN}${path}`, {
@@ -642,7 +631,7 @@ const CASES: HeldCase[] = [
     ),
     heldRpc: 'acceptAnalysisRetry',
     copy: ANALYSIS_COPY,
-    // API-01: the client repeats the same key and body after any 503.
+    // the client repeats the same key and body after any 503.
     retryable: true,
   },
 ];
@@ -660,15 +649,13 @@ beforeEach(() => {
 
 afterEach(() => {
   delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  delete runtimeGlobals[WORKER_RUNTIME_MARKER];
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   providerFactory.mockReset();
   afterMock.mockReset();
-  expect(redisConstructor).not.toHaveBeenCalled();
 });
 
-describe('one held-workspace response on every researcher and participant route (OPS-01)', () => {
+describe('one held-workspace response on every researcher and participant route', () => {
   it('covers every hold reason on every held branch', () => {
     expect(new Set(TABLE.map(([, reason]) => reason))).toEqual(new Set(HOLD_REASONS));
     expect(CASES.length).toBeGreaterThanOrEqual(28);

@@ -11,9 +11,9 @@ import { participantLinkCode } from '@/lib/participantLinkPath';
 import { browserMessages } from '@/lib/i18n/useParticipantLanguage';
 import { messagesFor } from '@/lib/i18n/messages';
 
-/** The exchange's transport; anything but the three known values (including none) is null. */
+/** The exchange's transport; anything but the two known values (including none) is null. */
 function participantTransport(value: unknown): AITransport | null {
-  return value === 'direct' || value === 'gateway' || value === 'cloudflare-gateway' ? value : null;
+  return value === 'direct' || value === 'cloudflare-gateway' ? value : null;
 }
 
 /**
@@ -22,8 +22,8 @@ function participantTransport(value: unknown): AITransport | null {
  * in flight would be replaced by the destination page's own copy, discarding
  * whatever the participant had typed and repeating its mount-time requests.
  *
- * The link code must not leave this page in a request header (RT-10: request
- * headers reach live Worker logs, where only the URL is redacted). The
+ * The link code must not leave this page in a request header: request
+ * headers reach live Worker logs, where only the URL is redacted. The
  * document is served with `Referrer-Policy: no-referrer` (next.config.js,
  * ./layout.tsx), the exchange fetch sets it again, and this route is reached
  * by a rewrite of /p/<code> (next.config.js), so the client router's state (sent

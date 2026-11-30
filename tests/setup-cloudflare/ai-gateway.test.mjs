@@ -1,5 +1,4 @@
-// Cloudflare AI Gateway installer support (RT-11, SETUP-08, gw-final D7,
-// D13, §5): the gateway phase, adoption only on recorded evidence, the
+// Cloudflare AI Gateway installer support: the gateway phase, adoption only on recorded evidence, the
 // settings policy, the probes that make no provider call, verify's gateway
 // checks, --change-ai-transport in both directions and
 // --rotate-ai-gateway-token. Against the simulated account and a local fake
@@ -92,7 +91,7 @@ function createdGateway(overrides = {}) {
   };
 }
 
-// Each drift the policy refuses (gw-final D7): the field, a drifted value and the refusal.
+// Each drift the policy refuses: the field, a drifted value and the refusal.
 const DRIFTS = [
   ['logging on', { collect_logs: true }, /collect_logs is true: logging must be off/],
   ['caching on', { cache_ttl: 300 }, /cache_ttl is 300: caching must be off/],
@@ -107,7 +106,7 @@ const DRIFTS = [
 ];
 
 describe('AI Gateway policy, client and probes (pure)', () => {
-  test('a gateway created with the D7 settings passes the policy with no warning', () => {
+  test('a gateway created with the installer\'s settings passes the policy with no warning', () => {
     assert.deepEqual(gatewayCreateBody(GATEWAY), {
       id: GATEWAY,
       authentication: true,
@@ -290,7 +289,7 @@ describe('AI Gateway policy, client and probes (pure)', () => {
 });
 
 describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, () => {
-  test('a fresh gateway apply creates the gateway once with the D7 settings, probes it without a provider call and binds the Run token', async (t) => {
+  test('a fresh gateway apply creates the gateway once with the installer\'s settings, probes it without a provider call and binds the Run token', async (t) => {
     const sandbox = await gatewaySandbox(t);
     const run = await sandbox.run('apply', gatewayApply(sandbox, ['--provider-keys', 'all']), {
       input: gatewaySecrets({ ANTHROPIC_API_KEY: 'sk-ant-fixture-claude-0123456789', OPENAI_API_KEY: 'sk-fixture-openai-0123456789ab', OPENROUTER_API_KEY: 'sk-or-fixture-openrouter-012345' }),
@@ -355,7 +354,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     ['without the Run token on stdin', ADMIN_ENV, stdinSecrets(), [], /--secrets-stdin input lacks CF_AI_GATEWAY_TOKEN/],
     ['a short Run token', ADMIN_ENV, gatewaySecrets({ CF_AI_GATEWAY_TOKEN: 'short-token-012345' }), [], /CF_AI_GATEWAY_TOKEN must contain at least 32 characters/],
     ['a Run token reusing a provider key', ADMIN_ENV, gatewaySecrets({ GEMINI_API_KEY: RUN_TOKEN }), [], /reuses the value/],
-    ['the Vercel gateway transport', ADMIN_ENV, gatewaySecrets(), ['--ai-transport', 'gateway'], /--ai-transport must be direct or cloudflare-gateway/],
+    ['an unsupported transport', ADMIN_ENV, gatewaySecrets(), ['--ai-transport', 'gateway'], /--ai-transport must be direct or cloudflare-gateway/],
   ]) {
     test(`a gateway apply refuses ${label} before any remote write`, async (t) => {
       const sandbox = await gatewaySandbox(t);

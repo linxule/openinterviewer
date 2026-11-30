@@ -112,7 +112,6 @@ describe('StudySetup create idempotency', () => {
       }
       if (path === '/api/config/status') {
         return jsonResponse(200, {
-          mode: 'hosted',
           aiTransport: 'direct',
           hasAnthropicKey: true,
           hasGeminiKey: true,
@@ -121,7 +120,7 @@ describe('StudySetup create idempotency', () => {
         });
       }
       if (path === '/api/studies' || path.startsWith('/api/studies/')) {
-        // M6.1's revision fetch issues a GET on mount for any saved study;
+        // The revision fetch issues a GET on mount for any saved study;
         // this file's subject is which mutation went out with which header,
         // so only mutations are recorded.
         if (method !== 'GET') {
@@ -163,32 +162,23 @@ describe('StudySetup create idempotency', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sends one UUID v4 Idempotency-Key on create POST and reuses it after 202', async () => {
-    fetchMock.createStatus = 202;
-    fetchMock.createBody = {
-      reconciliationPending: true,
-      operationId: 'op-1',
-      studyId: STUDY_ID,
-      phase: 'pending',
-      retryAfterSeconds: 5,
-      study: {
-        id: STUDY_ID,
-        config: makeStudyConfig({ id: STUDY_ID, name: 'Idempotent Study' }),
-      },
-    };
+  it('sends one UUID v4 Idempotency-Key on create POST and reuses it after an uncertain answer', async () => {
+    // What the create route answers when the store cannot say whether it committed.
+    fetchMock.createStatus = 503;
+    fetchMock.createBody = { retryable: true, reason: 'ambiguous' };
 
     render(<StudySetup />);
     await readyToSave();
     fireEvent.click(screen.getByRole('button', { name: 'Save Study' }));
 
-    await waitFor(() => expect(screen.getByText('Study saved; repair pending')).toBeInTheDocument());
-    expect(fetchMock.posts).toHaveLength(1);
+    await waitFor(() => expect(fetchMock.posts).toHaveLength(1));
     expect(fetchMock.posts[0].method).toBe('POST');
     expect(fetchMock.posts[0].headers['Idempotency-Key']).toBe(UUID_A);
     expect(fetchMock.posts[0].headers['Idempotency-Key']).not.toBe(STUDY_ID);
     expect(fetchMock.posts[0].body).not.toHaveProperty('config.id');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Repair pending' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Study' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save Study' }));
     await waitFor(() => expect(fetchMock.posts).toHaveLength(2));
     expect(fetchMock.posts[1].method).toBe('POST');
     expect(fetchMock.posts[1].headers['Idempotency-Key']).toBe(UUID_A);
@@ -219,8 +209,8 @@ describe('StudySetup create idempotency', () => {
   });
 
   it('restores the same key across remounts of an uncertain create intent', async () => {
-    fetchMock.createStatus = 202;
-    fetchMock.createBody = { reconciliationPending: true, studyId: STUDY_ID };
+    fetchMock.createStatus = 503;
+    fetchMock.createBody = { retryable: true, reason: 'ambiguous' };
     const first = render(<StudySetup />);
     await readyToSave();
     fireEvent.click(screen.getByRole('button', { name: 'Save Study' }));
@@ -346,8 +336,6 @@ describe('StudySetup create idempotency', () => {
   it('surfaces idempotency reuse and consumed as errors, not protocol failures', async () => {
     expect(classifyStudyMutation(409, { code: IDEMPOTENCY_KEY_REUSE }).outcome).toBe('error');
     expect(classifyStudyMutation(409, { code: IDEMPOTENCY_KEY_CONSUMED }).outcome).toBe('error');
-    expect(classifyStudyMutation(202, { reconciliationPending: true, studyId: STUDY_ID }).outcome)
-      .toBe('pending-create');
 
     fetchMock.createStatus = 409;
     fetchMock.createBody = { code: IDEMPOTENCY_KEY_REUSE };

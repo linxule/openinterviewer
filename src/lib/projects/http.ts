@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { isHostedMode } from '../mode';
-import { getHostedResearcherIdentity, getRequestContext } from '../researcherContext';
-import { configurationRequiredResponse } from '../researcherAccess';
+import { getRequestContext } from '../researcherContext';
+import { workspaceUnavailableResponse } from '../researcherAccess';
 import { deploymentNotReadyResponse } from '../runtime/readinessGate';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '../canonicalStudy';
 import { readBoundedBytes, readBoundedJsonObject } from '../requestBody';
@@ -20,14 +19,9 @@ export async function withProjects(route: string, write: boolean, action: (store
     response = await (async () => {
       const notReady = deploymentNotReadyResponse(route);
       if (notReady) return notReady;
-      if (isHostedMode()) {
-        const identity = await getHostedResearcherIdentity();
-        if (!identity.authorized || !identity.researcherId) return projectJson({ error: 'Unauthorized' }, 401);
-        return projectJson({ error: 'Projects are available only in standalone workspaces.', code: 'PROJECTS_STANDALONE_ONLY', retryable: false }, 501);
-      }
       const access = await getRequestContext();
-      const setup = configurationRequiredResponse(access);
-      if (setup) return setup;
+      const unavailable = workspaceUnavailableResponse(access);
+      if (unavailable) return unavailable;
       if (!access.authorized || !access.context) return projectJson({ error: 'Unauthorized' }, 401);
       const readiness = await access.context.store.readiness();
       if (readiness.status === 'held') return projectOutcomeResponse(readiness, route);

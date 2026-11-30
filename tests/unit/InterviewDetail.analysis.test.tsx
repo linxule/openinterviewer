@@ -12,11 +12,8 @@ vi.mock('@/services/storageService', async (importOriginal) => {
   return { ...actual, getInterview: storageMock.getInterview };
 });
 
-// This suite is the Node deployment: its readiness advertises synchronous
-// analysis. The durable protocol is covered in InterviewDetail.durableAnalysis.
-vi.mock('@/services/analysisExecution', () => ({
-  loadAnalysisExecution: async () => 'synchronous',
-}));
+// The stored-state switch only. Starting, polling and refreshing analysis are
+// covered in InterviewDetail.durableAnalysis.
 
 import { BreadcrumbProvider } from '@/components/shell/breadcrumb';
 import InterviewDetail from '@/components/InterviewDetail';
@@ -70,30 +67,6 @@ describe('InterviewDetail — four-way analysis state switch', () => {
     expect(screen.queryByText('Bottom line')).not.toBeInTheDocument();
   });
 
-  it('running: heading, disabled Run analysis button within the lease, no SynthesisReading', async () => {
-    storageMock.getInterview.mockResolvedValue({
-      ...baseInterview,
-      analysis: { status: 'running', attempts: 1, lastAttemptAt: Date.now(), claimId: 'c1', claimedAt: Date.now() },
-    });
-    renderInterviewDetail();
-    await openAnalysisTab();
-
-    expect(screen.getByText('Analysis running')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Run analysis' })).toBeDisabled();
-    expect(screen.queryByText('Bottom line')).not.toBeInTheDocument();
-  });
-
-  it('running: Run analysis is enabled once the lease has elapsed', async () => {
-    storageMock.getInterview.mockResolvedValue({
-      ...baseInterview,
-      analysis: { status: 'running', attempts: 1, lastAttemptAt: 1, claimId: 'c1', claimedAt: Date.now() - 200_000 },
-    });
-    renderInterviewDetail();
-    await openAnalysisTab();
-
-    expect(screen.getByRole('button', { name: 'Run analysis' })).not.toBeDisabled();
-  });
-
   it.each(FAILURE_KINDS)('failed ($kind): heading, error tone, the documented body, and Run analysis', async ({ kind, body }) => {
     storageMock.getInterview.mockResolvedValue({
       ...baseInterview,
@@ -126,34 +99,9 @@ describe('InterviewDetail — four-way analysis state switch', () => {
     expect(screen.queryByRole('button', { name: 'Run analysis' })).not.toBeInTheDocument();
   });
 
-  it('pressing Run analysis posts to the analyze route and reloads the interview', async () => {
-    storageMock.getInterview
-      .mockResolvedValueOnce({
-        ...baseInterview,
-        analysis: { status: 'pending', attempts: 0, lastAttemptAt: 1 },
-      })
-      .mockResolvedValueOnce({
-        ...baseInterview,
-        synthesis: {
-          statedPreferences: [], revealedPreferences: [], themes: [],
-          contradictions: [], keyInsights: [], bottomLine: 'Now analyzed.',
-        },
-        analysis: { status: 'complete', attempts: 1, lastAttemptAt: 1 },
-      });
-    renderInterviewDetail();
-    await openAnalysisTab();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/api/interviews/interview-analysis/analyze?studyId=study-analysis'),
-      expect.objectContaining({ method: 'POST' }),
-    );
-    expect(await screen.findByText('Now analyzed.')).toBeInTheDocument();
-  });
-
   it('uses the loaded record study ID when a standalone detail URL has no study query', async () => {
     storageMock.getInterview.mockResolvedValue(baseInterview);
+    vi.mocked(global.fetch).mockResolvedValue(new Response(JSON.stringify({ error: 'refused' }), { status: 429 }));
     render(
       <BreadcrumbProvider>
         <InterviewDetail interviewId={baseInterview.id} />
@@ -162,10 +110,10 @@ describe('InterviewDetail — four-way analysis state switch', () => {
     await openAnalysisTab();
     fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
 
-    await waitFor(() => expect(storageMock.getInterview).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
     expect(global.fetch).toHaveBeenCalledWith(
       '/api/interviews/interview-analysis/analyze?studyId=study-analysis',
-      { method: 'POST' },
+      expect.objectContaining({ method: 'POST' }),
     );
   });
 
@@ -184,63 +132,5 @@ describe('InterviewDetail — four-way analysis state switch', () => {
     expect(screen.getByRole('button', { name: 'Run analysis' })).toBeEnabled();
     expect(screen.queryByText('Private upstream error details')).not.toBeInTheDocument();
     expect(storageMock.getInterview).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows a network failure and clears it when the researcher retries successfully', async () => {
-    storageMock.getInterview.mockResolvedValue(baseInterview);
-    vi.mocked(global.fetch)
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'busy' })));
-    renderInterviewDetail();
-    await openAnalysisTab();
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Check your connection and try again.');
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-
-    await waitFor(() => expect(storageMock.getInterview).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('UI-CF-05: a completed analysis refreshes in place and is announced once, politely', async () => {
-    storageMock.getInterview
-      .mockResolvedValueOnce(baseInterview)
-      .mockResolvedValueOnce({
-        ...baseInterview,
-        synthesis: {
-          statedPreferences: [], revealedPreferences: [], themes: [],
-          contradictions: [], keyInsights: [], bottomLine: 'Now analyzed.',
-        },
-        analysis: { status: 'complete', attempts: 1, lastAttemptAt: 1 },
-      });
-    renderInterviewDetail();
-    await openAnalysisTab();
-    const region = screen.getByRole('status');
-    expect(region).toHaveAttribute('aria-live', 'polite');
-    expect(region).toHaveTextContent('');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-    expect(await screen.findByText('Now analyzed.')).toBeInTheDocument();
-    await waitFor(() => expect(region).toHaveTextContent('Analysis complete.'));
-    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
-  });
-
-  it('UI-CF-02: a refresh that cannot be read keeps the transcript and the last confirmed state', async () => {
-    storageMock.getInterview
-      .mockResolvedValueOnce(baseInterview)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(baseInterview);
-    renderInterviewDetail();
-    await openAnalysisTab();
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-
-    expect(await screen.findByText('Status not checked')).toBeInTheDocument();
-    expect(screen.getByText('Analysis pending')).toBeInTheDocument();
-    expect(screen.queryByText('Interview Not Found')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
-    await waitFor(() => expect(screen.queryByText('Status not checked')).not.toBeInTheDocument());
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('tab', { name: 'Transcript' }));
-    expect(screen.getByText('Hello')).toBeInTheDocument();
   });
 });

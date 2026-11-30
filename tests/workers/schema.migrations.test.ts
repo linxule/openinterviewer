@@ -1,4 +1,4 @@
-// ST-09 / OPS-03: schema migrations against the real WorkspaceStore SQLite.
+// schema migrations against the real WorkspaceStore SQLite.
 // Covers a fresh ledger, an interrupted migration, tampered and gapped
 // ledgers, an unsupported future schema, and the N−1 → N → N−1 rollback
 // rehearsal with pending and completed jobs. N−1 is this build; N is a
@@ -26,7 +26,7 @@ const N = CURRENT_SCHEMA_VERSION + 1;
 /**
  * An additive N that declares this build (N−1) a compatible reader. Typed as
  * an entry of the production list, so `npm run typecheck` proves a real
- * migration can declare `minReaderVersion` as the RUNBOOK says.
+ * migration can declare `minReaderVersion` as docs/operations/runbook.md says.
  */
 const ADDITIVE_N: (typeof MIGRATIONS)[number] = {
   version: N,
@@ -74,7 +74,7 @@ async function removeSyntheticSchema(): Promise<void> {
   await evictDurableObject(workspaceStub());
 }
 
-describe('migration runner (ST-09)', () => {
+describe('migration runner', () => {
   it('records every applied migration with its checksum and reader compatibility', async () => {
     const rows = await runInDurableObject(scratchObject('fresh'), (_instance, state) => ledger(state));
     expect(rows).toEqual(MIGRATIONS.map((migration) => ({
@@ -171,7 +171,7 @@ describe('migration runner (ST-09)', () => {
   });
 });
 
-describe('WorkspaceStore across schema versions (ST-09, OPS-03)', () => {
+describe('WorkspaceStore across schema versions', () => {
   let queue: QueueCapture;
 
   beforeEach(async () => {

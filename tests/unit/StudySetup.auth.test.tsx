@@ -38,16 +38,14 @@ const fetchMock = vi.hoisted(() => ({
   calls: [] as Array<{ url: string; method: string }>,
   authenticated: false,
   configStatus: {
-    mode: 'hosted' as 'hosted' | 'standalone',
-    aiTransport: 'direct' as 'direct' | 'gateway' | 'cloudflare-gateway',
+    aiTransport: 'direct',
     hasAnthropicKey: true,
     hasGeminiKey: true,
     hasOpenAiKey: true,
     hasOpenRouterKey: true,
   } as {
-    mode: 'hosted' | 'standalone';
-    target?: string;
-    aiTransport: 'direct' | 'gateway' | 'cloudflare-gateway';
+    // Typed loosely: the fail-closed cases send values the server never would.
+    aiTransport?: string;
     hasAnthropicKey: boolean;
     hasGeminiKey: boolean;
     hasOpenAiKey?: boolean;
@@ -62,7 +60,6 @@ beforeEach(() => {
   fetchMock.calls.length = 0;
   fetchMock.authenticated = false;
   fetchMock.configStatus = {
-    mode: 'hosted',
     aiTransport: 'direct',
     hasAnthropicKey: true,
     hasGeminiKey: true,
@@ -132,19 +129,20 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     });
   });
 
-  it('blocks a hosted Claude-only account from saving or publishing the default Gemini study', async () => {
+  it('blocks a Claude-only installation from saving or publishing a saved Gemini study', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      mode: 'hosted',
-      aiTransport: 'direct',
+      ...fetchMock.configStatus,
       hasAnthropicKey: true,
       hasGeminiKey: false,
+      hasOpenAiKey: false,
+      hasOpenRouterKey: false,
     };
     storeMock.seed({
       ...storeMock.state,
       studyConfig: makeStudyConfig({
         id: '4e52c093-96b2-4b56-88a9-330d740a42ea',
-        name: 'Claude-only account study',
+        name: 'Claude-only installation study',
         aiProvider: 'gemini',
       }),
     });
@@ -153,7 +151,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
 
     expect(await screen.findByText('Google Gemini is not available')).toBeInTheDocument();
 
-    // A saved study opens as a document (M5.3): the Edit control exists but
+    // A saved study opens as a document: the Edit control exists but
     // the provider radios do not render until it is clicked.
     expect(screen.getByRole('button', { name: 'Edit AI Provider' })).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /Anthropic Claude/ })).not.toBeInTheDocument();
@@ -165,44 +163,12 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     });
     expect(screen.getByRole('button', { name: 'Generate Participant Link' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Account & connections' }));
-    expect(routerMock.push).toHaveBeenCalledWith('/settings');
-
     fireEvent.click(screen.getByRole('button', { name: 'Edit AI Provider' }));
     fireEvent.click(screen.getByRole('radio', { name: /Anthropic Claude/ }));
     await waitFor(() => {
       expect(screen.queryByText('Google Gemini is not available')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'Update Study' })).toBeEnabled();
-  });
-
-  it('gives standalone deployments provider-specific server setup guidance', async () => {
-    fetchMock.authenticated = true;
-    fetchMock.configStatus = {
-      mode: 'standalone',
-      aiTransport: 'direct',
-      hasAnthropicKey: false,
-      hasGeminiKey: true,
-      hasOpenAiKey: false,
-      hasOpenRouterKey: false,
-    };
-
-    render(<StudySetup />);
-    fillRequiredFields();
-    fireEvent.click(screen.getByRole('radio', { name: /Anthropic Claude/ }));
-
-    expect(await screen.findByText('Anthropic Claude is not available')).toBeInTheDocument();
-    expect(screen.getByText('ANTHROPIC_API_KEY')).toBeInTheDocument();
-    expect(screen.getByText('npm run setup:check')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Study' })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open self-host setup guide' }));
-    expect(routerMock.push).toHaveBeenCalledWith('/self-host');
-    expect(document.body.textContent).not.toMatch(/Vercel dashboard|github\.com\/your-repo/i);
-
-    fireEvent.click(screen.getByRole('radio', { name: /OpenRouter/ }));
-    expect(await screen.findByText('OpenRouter is not available')).toBeInTheDocument();
-    expect(screen.getByText('OPENROUTER_API_KEY')).toBeInTheDocument();
   });
 
   it('fails closed when provider availability cannot be verified', async () => {
@@ -237,35 +203,9 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.getByText(/ZDR-compatible upstream inference provider/i)).toBeInTheDocument();
   });
 
-  it('shows only Gateway-supported providers and removes the direct-only reasoning control', async () => {
+  it('offers only the providers a Cloudflare installation binds and names the key operation for the rest', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      mode: 'standalone',
-      aiTransport: 'gateway',
-      hasAnthropicKey: true,
-      hasGeminiKey: true,
-      hasOpenAiKey: true,
-      hasOpenRouterKey: false,
-    };
-
-    render(<StudySetup />);
-
-    await waitFor(() => {
-      expect(storeMock.state.setAiTransport).toHaveBeenCalledWith('gateway');
-    });
-    expect(screen.getByRole('radio', { name: /Google Gemini/ })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Anthropic Claude/ })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /^OpenAI/ })).toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: /OpenRouter/ })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('AI Reasoning Mode')).not.toBeInTheDocument();
-    expect(screen.getByText(/through Vercel AI Gateway/i)).toBeInTheDocument();
-  });
-
-  it('RT-05 offers only the providers a Cloudflare installation binds and names the key operation for the rest', async () => {
-    fetchMock.authenticated = true;
-    fetchMock.configStatus = {
-      mode: 'standalone',
-      target: 'cloudflare',
       aiTransport: 'direct',
       hasAnthropicKey: false,
       hasGeminiKey: true,
@@ -296,11 +236,9 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.queryByRole('radio', { name: /^OpenAI/ })).not.toBeInTheDocument();
   });
 
-  it('RT-11 names Cloudflare AI Gateway, keeps every bound provider and the reasoning control', async () => {
+  it('names Cloudflare AI Gateway, keeps every bound provider and the reasoning control', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      mode: 'standalone',
-      target: 'cloudflare',
       aiTransport: 'cloudflare-gateway',
       hasAnthropicKey: true,
       hasGeminiKey: true,
@@ -322,32 +260,21 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.getByLabelText('AI Reasoning Mode')).toBeInTheDocument();
   });
 
-  it('fails closed on Cloudflare AI Gateway reported without the Cloudflare target', async () => {
+  it.each(['gateway', 'carrier-pigeon', undefined])('fails closed on the unsupported transport %j in the provider status', async (aiTransport) => {
     fetchMock.authenticated = true;
-    fetchMock.configStatus = { ...fetchMock.configStatus, mode: 'standalone', aiTransport: 'cloudflare-gateway' };
+    fetchMock.configStatus = { ...fetchMock.configStatus, aiTransport };
 
     render(<StudySetup />);
     fillRequiredFields();
 
     expect(await screen.findByText('Provider availability could not be verified')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Study' })).toBeDisabled();
+    expect(storeMock.state.setAiTransport).not.toHaveBeenCalled();
   });
 
-  it('fails closed on an unknown deployment target in the provider status', async () => {
-    fetchMock.authenticated = true;
-    fetchMock.configStatus = { ...fetchMock.configStatus, mode: 'standalone', target: 'lambda' };
-
-    render(<StudySetup />);
-    fillRequiredFields();
-
-    expect(await screen.findByText('Provider availability could not be verified')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Study' })).toBeDisabled();
-  });
-
-  it('hides unconfigured provider choices for hosted accounts while retaining legacy status compatibility', async () => {
+  it('hides unconfigured provider choices and reads an absent key boolean as not configured', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
-      mode: 'hosted',
       aiTransport: 'direct',
       hasAnthropicKey: true,
       hasGeminiKey: false,

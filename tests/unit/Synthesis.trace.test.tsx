@@ -77,7 +77,7 @@ describe('Synthesis trace — participant branch gains nothing (A1)', () => {
     expect(container.querySelector('[aria-expanded]')).toBeNull();
     expect(screen.queryByRole('region')).toBeNull();
     expect(container.innerHTML).not.toMatch(/\bt\.\d/);
-    // Mono facts on the saved-state receipt (Slice K, A2) are not apparatus; the
+    // Mono facts on the saved-state receipt are not apparatus; the
     // guards above cover citation triggers, notes, numerals, and wine.
     expect(container.innerHTML).not.toContain('--evidence');
   };

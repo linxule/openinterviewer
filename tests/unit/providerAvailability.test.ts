@@ -22,14 +22,12 @@ describe('provider credential availability', () => {
   });
 });
 
-describe('provider credential availability on Cloudflare AI Gateway (RT-11)', () => {
+describe('provider credential availability on Cloudflare AI Gateway', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
 
   it('decides by the bound provider key, as on direct (the gateway forwards the provider\'s own key)', () => {
-    vi.stubEnv('DEPLOYMENT_TARGET', 'cloudflare');
-    vi.stubEnv('DEPLOYMENT_MODE', 'standalone');
     vi.stubEnv('AI_TRANSPORT', 'cloudflare-gateway');
     expect(missingProviderCredential(context, makeStudyConfig({ aiProvider: 'openai', aiModel: 'gpt-5.6-terra' }))).toBeNull();
     expect(missingProviderCredential(context, makeStudyConfig({ aiProvider: 'claude', aiModel: 'claude-sonnet-5' }))).toBe('claude');

@@ -151,7 +151,7 @@
     --action: 30 88 81; /* #1E5851 teal: links, primary buttons, focus, active nav */
     --success: 63 107 59; /* #3F6B3B moss */
     --error: 180 67 42; /* #B4432A terracotta */
-    --evidence: 122 53 72; /* #7A3548 wine — NOT exposed to Tailwind (see A3/A5) */
+    --evidence: 122 53 72; /* #7A3548 wine — NOT exposed to Tailwind */
     --disclosure: 150 99 28; /* #96631C ochre — NOT exposed to Tailwind */
     --disclosure-ink: 251 248 241;
     --note-shadow: 0 1px 2px rgb(32 29 23 / 0.08);

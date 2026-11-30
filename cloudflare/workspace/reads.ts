@@ -1,5 +1,5 @@
 // Interview reads and collections, aggregate read/write and bounded aggregate
-// inputs (ST-05/08). Every interview leaves the object through projection.ts,
+// inputs. Every interview leaves the object through projection.ts,
 // so SQL internals never reach UI or export consumers. Collections count
 // before loading, page by keyset within a byte budget and never silently
 // truncate.
@@ -26,7 +26,7 @@ import {
   type KeysetCursor,
 } from './studies';
 
-/** The existing serialized aggregate ceiling (kv.ts MAX_STORED_AGGREGATE_BYTES). */
+/** Serialized ceiling for one stored aggregate. */
 export const MAX_STORED_AGGREGATE_BYTES = 256_000;
 /** Stored bytes one RPC response may carry (defined with the shared row helpers). */
 export { MAX_COLLECTION_BYTES };
@@ -180,10 +180,9 @@ export type ListInterviewsPage =
  * the scope against the route maximum. Pages are separate transactions keyed
  * by immutable (created_at, id), so a row present throughout the listing
  * appears exactly once; a row committed or deleted between pages may or may
- * not appear (the Redis list was not a snapshot either). A malformed
- * immutable record is left out (Redis parity); malformed analysis state
- * refuses the collection, as export and aggregate inputs do, rather than
- * hiding an intact transcript.
+ * not appear. A malformed immutable record is left out; malformed analysis
+ * state refuses the collection, as export and aggregate inputs do, rather
+ * than hiding an intact transcript.
  */
 export async function listInterviews(
   ws: WorkspaceContext,
@@ -254,7 +253,7 @@ export async function listInterviews(
 
 // ---------- Aggregate ----------
 
-/** kv.ts decodeStoredAggregate: anything that does not decode is absent. */
+/** Anything that does not decode is absent. */
 function decodeAggregate(json: string, studyId: string): StoredAggregateSynthesis | null {
   let rec: unknown;
   try {
@@ -363,7 +362,7 @@ const ELIGIBLE = `i.study_id = ?
  * Inputs for one paid aggregate or follow-up call. They exist only to feed a
  * provider, so they are fenced like the route they feed rather than like a
  * read: follow-up generation is a paid call without a write, served while open
- * or draining (F26); aggregate synthesis ends in a researcher mutation, so it
+ * or draining; aggregate synthesis ends in a researcher mutation, so it
  * is served only while open and refused before the provider is paid. A request
  * without a purpose gets the stricter aggregate fence. Both refuse a
  * recovery-epoch mismatch.

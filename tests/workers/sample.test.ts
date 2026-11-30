@@ -35,8 +35,8 @@ function fixtures() {
 
 const CLEAR = { studyIds: [STUDY_ID], interviewIds: ['interview-demo-one', 'interview-demo-two'], now: T0 + DAY };
 
-describe('seedSampleWorkspace (ST-07)', () => {
-  it('ST-07: seeds the fixture set atomically as legacy analysis-less records with no job or wake-up', async () => {
+describe('seedSampleWorkspace', () => {
+  it('seeds the fixture set atomically as legacy analysis-less records with no job or wake-up', async () => {
     const input = fixtures();
     const seq = await mutationSeq();
     expect(await workspaceStub().seedSampleWorkspace(input)).toEqual({ status: 'seeded', studiesSeeded: 1, interviewsSeeded: 2 });
@@ -61,7 +61,7 @@ describe('seedSampleWorkspace (ST-07)', () => {
     expect(eligible.status === 'ok' && eligible.totalEligible).toBe(2);
   });
 
-  it('ST-07: the shipped fixture set seeds, lists as legacy analyzed records and clears completely', async () => {
+  it('the shipped fixture set seeds, lists as legacy analyzed records and clears completely', async () => {
     const studies = structuredClone(DEMO_STUDIES);
     const interviews = structuredClone(DEMO_INTERVIEWS);
     expect(await workspaceStub().seedSampleWorkspace({ studies, interviews, now: T0 }))
@@ -80,7 +80,7 @@ describe('seedSampleWorkspace (ST-07)', () => {
     expect(await count('interviews')).toBe(0);
   });
 
-  it('ST-07: seeding refuses any collision and writes nothing when it refuses', async () => {
+  it('seeding refuses any collision and writes nothing when it refuses', async () => {
     const input = fixtures();
     await workspaceStub().seedSampleWorkspace(input);
     expect(await workspaceStub().seedSampleWorkspace(input)).toEqual({ status: 'already-seeded' });
@@ -104,22 +104,22 @@ describe('seedSampleWorkspace (ST-07)', () => {
     expect(await count('studies')).toBe(0);
   });
 
-  it('ST-07: fixtures carrying analysis state are refused (they must stay legacy records)', async () => {
+  it('fixtures carrying analysis state are refused (they must stay legacy records)', async () => {
     const input = fixtures();
     input.interviews[0] = { ...input.interviews[0], analysis: { status: 'complete', attempts: 1, lastAttemptAt: T0 } };
     expect(await workspaceStub().seedSampleWorkspace(input)).toEqual({ status: 'unavailable' });
     expect(await count('interviews')).toBe(0);
   });
 
-  it('OPS-01: seeding and clearing are researcher mutations held outside open', async () => {
+  it('seeding and clearing are researcher mutations held outside open', async () => {
     await setMaintenance('draining');
     expect(await workspaceStub().seedSampleWorkspace(fixtures())).toEqual({ status: 'held', reason: 'maintenance' });
     expect(await workspaceStub().clearSampleWorkspace(CLEAR)).toEqual({ status: 'held', reason: 'maintenance' });
   });
 });
 
-describe('clearSampleWorkspace (ST-07, JOB-10)', () => {
-  it('ST-07/JOB-10: clearing cascades the fixture study and interviews, removes their frozen jobs, fences them and allows a re-seed', async () => {
+describe('clearSampleWorkspace', () => {
+  it('clearing cascades the fixture study and interviews, removes their frozen jobs, fences them and allows a re-seed', async () => {
     const input = fixtures();
     await workspaceStub().seedSampleWorkspace(input);
     await enrolParticipant(input.studies[0]);
@@ -177,7 +177,7 @@ describe('clearSampleWorkspace (ST-07, JOB-10)', () => {
     expect(await workspaceStub().getAggregate({ studyId: STUDY_ID })).toEqual({ status: 'not-found' });
   });
 
-  it('ST-07: clear never touches a real study or a real interview even when their ids are passed', async () => {
+  it('clear never touches a real study or a real interview even when their ids are passed', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -200,7 +200,7 @@ describe('clearSampleWorkspace (ST-07, JOB-10)', () => {
     expect(await count('deletion_fences')).toBe(0);
   });
 
-  it('ST-07: a fixture study holding a participant interview refuses the whole clear', async () => {
+  it('a fixture study holding a participant interview refuses the whole clear', async () => {
     const input = fixtures();
     await workspaceStub().seedSampleWorkspace(input);
     const participant = await enrolParticipant(input.studies[0]);
@@ -213,7 +213,7 @@ describe('clearSampleWorkspace (ST-07, JOB-10)', () => {
     expect(await count('deletion_fences')).toBe(0);
   });
 
-  it('ST-07: a delayed save into a cleared fixture study cannot resurrect it, even after a re-seed', async () => {
+  it('a delayed save into a cleared fixture study cannot resurrect it, even after a re-seed', async () => {
     const input = fixtures();
     await workspaceStub().seedSampleWorkspace(input);
     const participant = await enrolParticipant(input.studies[0]);

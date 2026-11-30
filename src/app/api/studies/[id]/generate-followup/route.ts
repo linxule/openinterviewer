@@ -8,21 +8,17 @@ import { NextResponse } from 'next/server';
 import {
   getInterviewProvider,
 } from '@/lib/providers';
-import { getAuthorizedResearcherStudyContext, providerKeysFromContext } from '@/lib/researcherContext';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
+import { getRequestContext, providerKeysFromContext } from '@/lib/researcherContext';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import {
   forEachEligibleAggregateInput,
   MAX_AGGREGATE_INTERVIEWS,
   MAX_AGGREGATE_INPUT_BYTES,
   aggregateInputTooLargeBody,
-  mapCollectionLoad,
-  mapReadinessHold,
-  mapStudyLoad,
-  PAID_CALL_STATES,
-} from '@/lib/ownedStudies';
+} from '@/lib/aggregateInputs';
+import { mapReadinessHold, mapStudyLoad, PAID_CALL_STATES } from '@/lib/storeResponses';
 import { AggregateSynthesisResult, StoredInterview, StudyConfig } from '@/types';
 import { validateResolvedAggregateSynthesis } from '@/lib/providerValidation';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
 import { aggregateProvenance } from '@/lib/synthesisProvenance';
@@ -35,7 +31,6 @@ import {
 } from '@/lib/transportDisclosure';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { isDurableWorkspaceStore } from '@/lib/storage/types';
 import { datasetDigest, immutableSourceContentHash } from '@/lib/exploration/dataset';
 import { isDatasetManifest, serializedBytes } from '@/lib/exploration/validation';
 import { commitmentCovers } from '@/lib/providerCommitment';
@@ -57,32 +52,22 @@ export async function POST(
 
     const { id: studyId } = await params;
 
-    const gated = await getAuthorizedResearcherStudyContext(studyId, 'read');
-    const denied = configurationRequiredResponse(gated);
+    const gated = await getRequestContext();
+    const denied = workspaceUnavailableResponse(gated);
     if (denied) return denied;
     if (!gated.authorized || !gated.context) {
-      return NextResponse.json(
-        {
-          error: gated.error || 'Unauthorized',
-          retryable: gated.retryable,
-          ...(gated.code ? { code: gated.code } : {}),
-          ...(gated.reason ? { reason: gated.reason } : {}),
-        },
-        { status: gated.statusCode ?? 401 },
-      );
+      return NextResponse.json({ error: gated.error || 'Unauthorized' }, { status: 401 });
     }
 
     const store = gated.context.store;
-    // A paid call without a write: a durable workspace allows it while
-    // draining and refuses it while frozen or in recovery (gap F26).
-    if (isDurableWorkspaceStore(store)) {
-      const readiness = await store.readiness();
-      if (readiness.status === 'unavailable') {
-        return NextResponse.json({ error: 'Study storage is temporarily unavailable.', retryable: true }, { status: 503 });
-      }
-      const held = mapReadinessHold(readiness, PAID_CALL_STATES, ROUTE);
-      if (held) return held;
+    // A paid call without a write: allowed while the workspace is open or
+    // draining, refused while frozen or in recovery.
+    const readiness = await store.readiness();
+    if (readiness.status === 'unavailable') {
+      return NextResponse.json({ error: 'Study storage is temporarily unavailable.', retryable: true }, { status: 503 });
     }
+    const held = mapReadinessHold(readiness, PAID_CALL_STATES, ROUTE);
+    if (held) return held;
 
     const loadedStudy = await store.getStudy(studyId);
     const studyMapped = mapStudyLoad(loadedStudy);
@@ -142,10 +127,10 @@ export async function POST(
     }
 
     const eligibleIds = new Set<string>();
-    // D9 (Cloudflare): the aggregate carries participant quotes, so every
-    // source interview's consent must cover the transport of this call.
+    // The aggregate carries participant quotes, so every source interview's
+    // consent must cover the transport of this call.
     const current = currentProviderTransport(gated.context, parentStudy.config.aiProvider);
-    if (current.applies && !current.ok) return providerNotConfiguredResponse();
+    if (!current.ok) return providerNotConfiguredResponse();
     const sources: StoredInterview[] = [];
     if (stored.scope !== undefined) {
       const scope = stored.scope;
@@ -180,7 +165,7 @@ export async function POST(
           sources.push(record.interview);
         }
       }
-    } else if (isDurableWorkspaceStore(store)) {
+    } else {
       // Only eligibility is needed: page current-revision analyzed interviews,
       // keep ids and stop once every aggregate source has been seen.
       const pass = await forEachEligibleAggregateInput(store, parentStudy, page => {
@@ -198,23 +183,6 @@ export async function POST(
       if (pass === 'too-large') {
         return NextResponse.json({ error: INTERVIEW_MESSAGES.tooLarge }, { status: 413 });
       }
-    } else {
-      const loadedInterviews = await store.listInterviews({
-        scope: 'study',
-        studyId: parentStudy.id,
-        maximum: MAX_AGGREGATE_INTERVIEWS,
-      });
-      const interviewsMapped = mapCollectionLoad(loadedInterviews, INTERVIEW_MESSAGES);
-      if (!interviewsMapped.ok) {
-        return NextResponse.json(interviewsMapped.body, { status: interviewsMapped.status });
-      }
-      for (const interview of interviewsMapped.items) {
-        if (interview.studyId === parentStudy.id && interview.studyRevision === parentStudy.revision
-          && interview.synthesis && wanted.has(interview.id)) {
-          eligibleIds.add(interview.id);
-          sources.push(interview);
-        }
-      }
     }
     if (interviewIds.some(id => !eligibleIds.has(id))) {
       return NextResponse.json({ error: 'Synthesis interview provenance is invalid.' }, { status: 409 });
@@ -222,10 +190,8 @@ export async function POST(
     if (sources.some(interview => !commitmentCovers(interview, parentStudy.config.aiProvider, parentStudy.config.aiModel))) {
       return researcherProviderNotDisclosedResponse();
     }
-    if (current.applies && current.ok) {
-      const uncovered = uncoveredCount(participantDisclosures(sources), current.transport);
-      if (uncovered > 0) return researcherTransportNotDisclosedResponse(uncovered);
-    }
+    const uncovered = uncoveredCount(participantDisclosures(sources), current.transport);
+    if (uncovered > 0) return researcherTransportNotDisclosedResponse(uncovered);
     const synthesis: AggregateSynthesisResult = {
       studyId: parentStudy.id,
       studyRevision: stored.studyRevision,
@@ -243,16 +209,9 @@ export async function POST(
       ...(stored.scope ? { scope: stored.scope } : {}),
     };
 
-    const platformLimited = await hostedAiRateLimitResponse(
-      request,
-      'followup',
-      { researcherId: gated.researcherId }
-    );
-    if (platformLimited) return platformLimited;
     const budgetLimited = await researcherAiBudgetResponse(request, 'followup', store, ROUTE);
     if (budgetLimited) return budgetLimited;
 
-    // Get the configured AI provider with researcher's API keys.
     let provider;
     try {
       provider = getInterviewProvider(parentStudy.config, providerKeysFromContext(gated.context));

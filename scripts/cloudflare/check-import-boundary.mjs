@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Import boundary for the Worker-only graph (gap review F12, IMPLEMENTATION.md
-// §1). The Queue consumer and the WorkspaceStore Durable Object are bundled by
-// wrangler, outside the Next build; they must never reach Next, the Redis
-// backends or the Upstash client. Bundles each entry with esbuild (workerd
+// Import boundary for the Worker-only graph. The Queue consumer and the
+// WorkspaceStore Durable Object are bundled by wrangler, outside the Next
+// build; they must never reach Next. Bundles each entry with esbuild (workerd
 // conditions, as wrangler does) and inspects the resulting module graph.
 
 import { build } from 'esbuild';
@@ -12,13 +11,6 @@ import { ROOT, isMain } from './lib.mjs';
 const ENTRIES = ['cloudflare/analysis/consumer.ts', 'cloudflare/workspace/WorkspaceStore.ts'];
 const FORBIDDEN = [
   { pattern: /(^|\/)node_modules\/next\//, reason: 'Next.js runtime' },
-  { pattern: /(^|\/)node_modules\/@upstash\/redis\//, reason: 'Upstash client' },
-  { pattern: /(^|\/)node_modules\/redis\//, reason: 'node-redis client' },
-  { pattern: /(^|\/)src\/lib\/kv\.ts$/, reason: 'Redis storage module' },
-  { pattern: /(^|\/)src\/lib\/kvClient\.ts$/, reason: 'Redis client factory' },
-  { pattern: /(^|\/)src\/lib\/redisNodeAdapter\.ts$/, reason: 'node-redis adapter' },
-  { pattern: /(^|\/)src\/lib\/platformDb[^/]*\.ts$/, reason: 'hosted platform database' },
-  { pattern: /(^|\/)src\/lib\/storage\/redis\.ts$/, reason: 'Redis WorkspaceStore' },
 ];
 
 export async function inspectBoundary() {
@@ -59,5 +51,5 @@ if (isMain(import.meta)) {
     }
     process.exit(1);
   }
-  console.log(`✓ Worker-only graph (${ENTRIES.join(', ')}) reaches no Next, Redis or hosted modules`);
+  console.log(`✓ Worker-only graph (${ENTRIES.join(', ')}) reaches no Next modules`);
 }

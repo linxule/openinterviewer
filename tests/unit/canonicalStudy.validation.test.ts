@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredStudy } from '../fixtures/models';
 import type { StudyLoadResult, WorkspaceStorePort } from '@/lib/storage/types';
 
@@ -16,6 +16,7 @@ import {
   workspaceHeldResponse,
 } from '@/lib/canonicalStudy';
 import { ANALYSIS_INPUT_SCHEMA_VERSION } from '@/lib/storage/analysisProtocol';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 
 const getStudy = vi.fn<(studyId: string) => Promise<StudyLoadResult>>();
 const store = { getStudy };
@@ -59,24 +60,8 @@ describe('canonical study validation', () => {
   });
 });
 
-describe('canonical study store outcomes (ST-01)', () => {
-  it.each(['deleting', 'missing'] as const)('refuses %s participant/preview authority before reading canonical configuration', async status => {
-    const studyMutationStatus = vi.fn().mockResolvedValue(status);
-    for (const isAdmin of [false, true]) {
-      const result = await loadCanonicalStudy({ store: { getStudy, studyMutationStatus }, tokenStudyId: 'study-a', isAdmin });
-      expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.response.status).toBe(404);
-    }
-    expect(getStudy).not.toHaveBeenCalled();
-  });
-
-  it('fails closed when lifecycle status cannot be checked', async () => {
-    const result = await loadCanonicalStudy({ store: { getStudy, studyMutationStatus: vi.fn().mockRejectedValue(new Error('Redis unavailable')) }, tokenStudyId: 'study-a' });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.response.status).toBe(503);
-    expect(getStudy).not.toHaveBeenCalled();
-  });
-  it('ST-01: a confirmed miss is 404 and never a storage error', async () => {
+describe('canonical study store outcomes', () => {
+  it('a confirmed miss is 404 and never a storage error', async () => {
     getStudy.mockResolvedValue({ status: 'not-found' });
     const result = await loadCanonicalStudy({ store, tokenStudyId: 'study-missing' });
     expect(result.ok).toBe(false);
@@ -89,7 +74,7 @@ describe('canonical study store outcomes (ST-01)', () => {
   it.each([
     ['reports unavailable', () => getStudy.mockResolvedValue({ status: 'unavailable' })],
     ['throws', () => getStudy.mockRejectedValue(new Error('rpc failed'))],
-  ])('ST-01: a store that %s is a retryable 503, never a miss', async (_label, arrange) => {
+  ])('a store that %s is a retryable 503, never a miss', async (_label, arrange) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     arrange();
     const result = await loadCanonicalStudy({ store, tokenStudyId: 'study-a' });
@@ -112,8 +97,8 @@ describe('canonical study store outcomes (ST-01)', () => {
   });
 });
 
-describe('frozen analysis inputs (JOB-02)', () => {
-  it('JOB-02: freezes the canonical config, revision, provider and the explicit study model', () => {
+describe('frozen analysis inputs', () => {
+  it('freezes the canonical config, revision, provider and the explicit study model', () => {
     const study = makeStoredStudy({ id: 'study-frozen', revision: 4 });
     study.config.aiProvider = 'claude';
     study.config.aiModel = 'claude-sonnet-5';
@@ -132,7 +117,7 @@ describe('frozen analysis inputs (JOB-02)', () => {
     });
   });
 
-  it('JOB-02: a study without an explicit model is refused, never given a default model', () => {
+  it('a study without an explicit model is refused, never given a default model', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const study = makeStoredStudy({ id: 'study-no-model' });
     delete study.config.aiModel;
@@ -144,8 +129,8 @@ describe('frozen analysis inputs (JOB-02)', () => {
   });
 });
 
-describe('held durable workspace responses (OPS-01)', () => {
-  it('OPS-01: maintenance is a retryable 503 with the public maintenance reason and no internal detail', async () => {
+describe('held durable workspace responses', () => {
+  it('maintenance is a retryable 503 with the public maintenance reason and no internal detail', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = workspaceHeldResponse({ route: '/api/consent', reason: 'maintenance', error: 'Paused.' });
     expect(response.status).toBe(503);
@@ -164,7 +149,7 @@ describe('held durable workspace responses (OPS-01)', () => {
     ['workspace-uninitialized', 'not-configured'],
     ['workspace-unconfigured', 'not-configured'],
     ['schema-unsupported', 'schema-unsupported'],
-  ] as const)('OPS-01: %s is reported publicly only as workspace-unavailable', async (reason, logged) => {
+  ] as const)('%s is reported publicly only as workspace-unavailable', async (reason, logged) => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = workspaceHeldResponse({ route: '/api/consent', reason, error: 'Unavailable.' });
     const body = await response.json();
@@ -173,7 +158,7 @@ describe('held durable workspace responses (OPS-01)', () => {
     expect(JSON.parse(String(errorSpy.mock.calls[0][0]))).toMatchObject({ reason: logged });
   });
 
-  it('OPS-01: a workspace-unavailable hold uses its own copy; maintenance keeps the maintenance copy', async () => {
+  it('a workspace-unavailable hold uses its own copy; maintenance keeps the maintenance copy', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const copy = researcherHeldCopy('Participant links cannot be created');
     const maintenance = workspaceHeldResponse({ route: '/api/generate-link', reason: 'maintenance', ...copy });
@@ -190,7 +175,7 @@ describe('held durable workspace responses (OPS-01)', () => {
     });
   });
 
-  it('OPS-01: an unrecognized hold reason is a non-retryable workspace-unavailable hold, logged as unavailable', async () => {
+  it('an unrecognized hold reason is a non-retryable workspace-unavailable hold, logged as unavailable', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = workspaceHeldResponse({
       route: '/api/studies',
@@ -211,7 +196,7 @@ describe('held durable workspace responses (OPS-01)', () => {
     });
   });
 
-  it('OPS-01: a caller that must keep unsaved data can mark any hold retryable', async () => {
+  it('a caller that must keep unsaved data can mark any hold retryable', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = workspaceHeldResponse({
       route: '/api/interviews/save',
@@ -223,10 +208,10 @@ describe('held durable workspace responses (OPS-01)', () => {
   });
 });
 
-describe('participant context refusals (OPS-01)', () => {
+describe('participant context refusals', () => {
   const route = '/api/interviews/save';
 
-  it('OPS-01: a 503 forwards the resolver\'s retryable flag and message', async () => {
+  it('a 503 forwards the resolver\'s retryable flag and message', async () => {
     const response = participantContextRefusal(
       { error: 'Unable to verify participant link.', statusCode: 503, retryable: true },
       { route, error: 'Valid participant token required', held: PARTICIPANT_SAVE_HELD_COPY },
@@ -252,7 +237,7 @@ describe('participant context refusals (OPS-01)', () => {
   });
 
   it.each(['maintenance', 'recovery-epoch-mismatch'] as const)(
-    'OPS-01: a %s hold reported by the resolver maps through the held response with the route copy',
+    'a %s hold reported by the resolver maps through the held response with the route copy',
     async (holdReason) => {
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const response = participantContextRefusal(
@@ -270,26 +255,38 @@ describe('participant context refusals (OPS-01)', () => {
   );
 });
 
-describe('participant admission through the workspace store (ST-06, OPS-01)', () => {
-  const request = () => new Request('http://localhost/api/interview', { headers: { 'x-forwarded-for': '203.0.113.5' } });
-  const authority = { sessionId: 'session-a', linkId: 'a'.repeat(64), researcherId: null };
+describe('participant admission through the workspace store', () => {
+  const authority = { sessionId: 'session-a', linkId: 'a'.repeat(64) };
+  const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
+
+  // Admission reads the salt and the client address from the Worker invocation.
+  beforeEach(() => {
+    const invocation: WorkerInvocation = {
+      env: { RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef' },
+      identity: { kind: 'address', address: '203.0.113.5' },
+      source: 'fetch',
+    };
+    runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  });
+  afterEach(() => {
+    delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  });
 
   function admission(outcome: Awaited<ReturnType<WorkspaceStorePort['admitParticipantRequest']>>) {
     const admitParticipantRequest = vi.fn<WorkspaceStorePort['admitParticipantRequest']>(async () => outcome);
     return { admitParticipantRequest };
   }
 
-  it('ST-06: admits through the store and passes the limiter\'s 429 through unchanged', async () => {
+  it('admits through the store and passes the limiter\'s 429 through unchanged', async () => {
     const admitted = admission({ status: 'admitted' });
     await expect(participantStoreAdmission({
-      request: request(), route: '/api/interview', studyId: 'study-a', operation: 'interview', store: admitted, authority,
+      route: '/api/interview', studyId: 'study-a', operation: 'interview', store: admitted, authority,
     })).resolves.toBeNull();
     expect(admitted.admitParticipantRequest).toHaveBeenCalledWith(
       expect.objectContaining({ operation: 'interview', counters: expect.any(Array) }),
     );
 
     const limited = await participantStoreAdmission({
-      request: request(),
       route: '/api/interview',
       studyId: 'study-a',
       operation: 'interview',
@@ -303,10 +300,9 @@ describe('participant admission through the workspace store (ST-06, OPS-01)', ()
   it.each([
     ['maintenance', true, 'maintenance', 'This interview is paused for maintenance. Please try again later.'],
     ['workspace-uninitialized', false, 'workspace-unavailable', 'This interview is unavailable right now. Please contact the researcher.'],
-  ] as const)('OPS-01: a %s store hold is a held workspace, not the limiter\'s 503', async (reason, retryable, publicReason, error) => {
+  ] as const)('a %s store hold is a held workspace, not the limiter\'s 503', async (reason, retryable, publicReason, error) => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = await participantStoreAdmission({
-      request: request(),
       route: '/api/greeting',
       studyId: 'study-a',
       operation: 'greeting',
@@ -319,24 +315,17 @@ describe('participant admission through the workspace store (ST-06, OPS-01)', ()
   });
 });
 
-describe('researcher preview maintenance gate (F26)', () => {
+describe('researcher preview maintenance gate', () => {
   function durableStore(readiness: WorkspaceStorePort['readiness']) {
-    return { backend: 'durable-object', readiness: vi.fn(readiness) } as unknown as WorkspaceStorePort;
+    return { readiness: vi.fn(readiness) } as unknown as WorkspaceStorePort;
   }
 
-  it('F26: never consults readiness on the Redis store', async () => {
-    const readiness = vi.fn();
-    const redis = { backend: 'redis', readiness } as unknown as WorkspaceStorePort;
-    await expect(researcherPreviewHoldResponse(redis, '/api/synthesis')).resolves.toBeNull();
-    expect(readiness).not.toHaveBeenCalled();
-  });
-
-  it.each(['open', 'draining'] as const)('F26: allows preview while the durable workspace is %s', async (maintenance) => {
+  it.each(['open', 'draining'] as const)('allows preview while the durable workspace is %s', async (maintenance) => {
     const store = durableStore(async () => ({ status: 'ready', maintenance }));
     await expect(researcherPreviewHoldResponse(store, '/api/synthesis')).resolves.toBeNull();
   });
 
-  it.each(['frozen', 'recovery'] as const)('F26: refuses preview while the durable workspace is %s', async (maintenance) => {
+  it.each(['frozen', 'recovery'] as const)('refuses preview while the durable workspace is %s', async (maintenance) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const store = durableStore(async () => ({ status: 'ready', maintenance }));
     const response = await researcherPreviewHoldResponse(store, '/api/synthesis');
@@ -344,7 +333,7 @@ describe('researcher preview maintenance gate (F26)', () => {
     await expect(response?.json()).resolves.toMatchObject({ retryable: true, reason: 'maintenance' });
   });
 
-  it('F26: refuses preview for a held or unreachable workspace', async () => {
+  it('refuses preview for a held or unreachable workspace', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const held = durableStore(async () => ({ status: 'held', reason: 'recovery-epoch-mismatch' }));
     const heldResponse = await researcherPreviewHoldResponse(held, '/api/synthesis');

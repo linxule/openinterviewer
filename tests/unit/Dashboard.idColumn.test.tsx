@@ -11,7 +11,6 @@ const storageMock = vi.hoisted(() => ({
   readAllInterviews: vi.fn(),
   getAllStudies: vi.fn(),
   readStudyInterviews: vi.fn(),
-  reconcileStudyOperations: vi.fn(),
   exportAllInterviews: vi.fn(),
 }));
 vi.mock('@/services/storageService', async (importOriginal) => {
@@ -21,7 +20,6 @@ vi.mock('@/services/storageService', async (importOriginal) => {
     readAllInterviews: storageMock.readAllInterviews,
     getAllStudies: storageMock.getAllStudies,
     readStudyInterviews: storageMock.readStudyInterviews,
-    reconcileStudyOperations: storageMock.reconcileStudyOperations,
     exportAllInterviews: storageMock.exportAllInterviews,
   };
 });
@@ -42,12 +40,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   router.push.mockReset();
   storageMock.getAllStudies.mockResolvedValue({ studies: [], outcome: { status: 'ok' } });
-  storageMock.reconcileStudyOperations.mockResolvedValue({
-    success: true,
-    completed: 0,
-    rolledBack: 0,
-    stillPending: 0,
-  });
 });
 
 describe('Dashboard ID column', () => {
@@ -58,7 +50,7 @@ describe('Dashboard ID column', () => {
     });
     storageMock.readAllInterviews.mockResolvedValue({
       status: 'ok',
-      value: { interviews: [interview], pendingStudies: [] },
+      value: { interviews: [interview] },
     });
 
     renderDashboard();

@@ -102,7 +102,7 @@ describe('Synthesis register — participant states carry no apparatus', () => {
   });
 });
 
-describe('Synthesis register — preview mode supporting passage (F2 guard)', () => {
+describe('Synthesis register — preview mode supporting passage', () => {
   it('renders the theme evidence unquoted, wine-free, and footer-free', async () => {
     seedStore('preview');
     serviceMocks.saveCompletedInterview.mockResolvedValue({ success: true, id: '', preview: true });

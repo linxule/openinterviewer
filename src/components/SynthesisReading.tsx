@@ -48,7 +48,7 @@ export interface ProvenanceFooterProps {
 }
 
 /**
- * The per-interview synthesis reading (C1): bottom line, stated vs revealed,
+ * The per-interview synthesis reading: bottom line, stated vs revealed,
  * key themes with evidence, contradictions, additional insights. Written
  * once for Synthesis.tsx (researcher/preview branch) and InterviewDetail.tsx.
  * Returns a fragment of sibling elements — every consumer supplies its own
@@ -211,7 +211,7 @@ export function SynthesisReading({
 }
 
 /**
- * The aggregate synthesis reading (C1/B3, citations per Slice L): bottom
+ * The aggregate synthesis reading: bottom
  * line, key findings, common themes with citations, divergent views, and
  * research implications. Stays hook-free like SynthesisReading: the
  * consumer builds the interview index and owns the note state.
@@ -361,8 +361,8 @@ export function AggregateReading({ synthesis, interviewIndex, openNotes, onNoteO
 }
 
 /**
- * B1: honest provenance — the record's own facts, plainly labeled where a
- * field is missing. No cryptographic-token fragment is ever printed (see docs/design/slice-I-spec.md I3).
+ * Honest provenance: the record's own facts, plainly labeled where a
+ * field is missing. No cryptographic-token fragment is ever printed.
  */
 export function ProvenanceFooter({ model, conductedBy, studyRevision, timestamp, verb, note }: ProvenanceFooterProps) {
   const line = [

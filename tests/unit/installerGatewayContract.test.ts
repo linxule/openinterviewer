@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// RT-11 / SETUP-08: the installer (plain Node, scripts/cloudflare/installer)
+// the installer (plain Node, scripts/cloudflare/installer)
 // and the Worker (src/lib/providers/endpoint.ts) state the Cloudflare AI
 // Gateway rules twice. These tests keep the two equal: the probe sends the
 // Worker's exact cf-aig-* set to the Worker's only gateway host, and the

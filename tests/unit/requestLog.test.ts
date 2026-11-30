@@ -128,7 +128,7 @@ describe('logRequestEvent allowlist', () => {
 
   it('accepts the corrupt-record reason', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    logRequestEvent({ event: 'interview.analysis', reason: 'corrupt-record', status: 503 });
+    logRequestEvent({ event: 'workspace.store', reason: 'corrupt-record', status: 503 });
     const payload = parseLogged(spy);
     expect(payload.reason).toBe('corrupt-record');
     expect(payload.status).toBe(503);
@@ -139,7 +139,7 @@ describe('logRequestEvent allowlist', () => {
     'workspace.store',
     'admission.identity',
     'operator.action',
-  ])('RT-10 accepts the Cloudflare event %s', (event) => {
+  ])('accepts the Cloudflare event %s', (event) => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     logRequestEvent({ event, operation: 'claim', status: 409 });
     expect(parseLogged(spy)).toMatchObject({ event, operation: 'claim', status: 409 });
@@ -163,13 +163,13 @@ describe('logRequestEvent allowlist', () => {
     'workspace-identity-mismatch',
     'message-invalid',
     'provider-key-missing',
-  ])('RT-10 accepts the Cloudflare reason %s', (reason) => {
+  ])('accepts the Cloudflare reason %s', (reason) => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     logRequestEvent({ event: 'analysis.job', reason });
     expect(parseLogged(spy).reason).toBe(reason);
   });
 
-  it('RT-10 keeps Cloudflare events closed to addresses, message bodies and extra fields', () => {
+  it('keeps Cloudflare events closed to addresses, message bodies and extra fields', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     logRequestEvent({
       event: 'admission.identity',

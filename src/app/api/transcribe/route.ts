@@ -20,7 +20,6 @@ import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { readBoundedBytes } from '@/lib/requestBody';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
-import { isHostedMode } from '@/lib/mode';
 import { consentTextFor } from '@/lib/i18n/languages';
 import { participantLanguageFromBody } from '@/lib/i18n/participantLanguage';
 import {
@@ -42,7 +41,6 @@ export async function POST(request: Request) {
   const subrequest = participantAdmissionRefusal('transcribe');
   if (subrequest) return subrequest;
   try {
-    if (isHostedMode()) return refusal(403, 'VOICE_NOT_ENABLED', 'Voice input is not offered on the hosted service.');
     const url = new URL(request.url);
     const studyIdParam = url.searchParams.get('studyId') ?? undefined;
     const languageParam = url.searchParams.get('language') ?? undefined;
@@ -57,7 +55,7 @@ export async function POST(request: Request) {
     }
     if (!isAcceptedVoiceClip(body.bytes)) return refusal(400, 'VOICE_FORMAT', 'Voice clips must be 16 kHz mono 16-bit WAV of at most 60 seconds.');
 
-    const resolved = await resolveParticipantOrPreviewContext(request, { purpose: 'read', selectedStudyId: studyIdParam });
+    const resolved = await resolveParticipantOrPreviewContext(request, { selectedStudyId: studyIdParam });
     const { valid, context, studyId, isAdmin, linkId, participantSessionId } = resolved;
     if (!valid || !context) {
       return participantContextRefusal(resolved, {
@@ -100,12 +98,11 @@ export async function POST(request: Request) {
       }
       if (!voiceTranscriptionAvailable()) return refusal(503, 'VOICE_UNAVAILABLE', 'Voice transcription is not available right now.', true);
       const limited = await participantStoreAdmission({
-        request,
         route: ROUTE,
         studyId: canonical.study.id,
         operation: 'transcribe',
         store: context.store,
-        authority: { sessionId: participantSessionId, linkId, researcherId: context.researcherId },
+        authority: { sessionId: participantSessionId, linkId },
       });
       if (limited) return limited;
     } else {

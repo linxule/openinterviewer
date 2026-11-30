@@ -2,29 +2,21 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { isPendingStudyStub, StudyWorkspaceItem } from '@/types';
-import {
-  deleteStudy,
-  getAllStudies,
-  reconcileStudyOperations,
-} from '@/services/storageService';
+import type { StudyListItem } from '@/types';
+import { deleteStudy, getAllStudies } from '@/services/storageService';
 import { listProjects, createProject, renameProject, deleteProject, assignStudyProject, exportProjectTranscriptsChecked, type ProjectSnapshot, type ProjectResult } from '@/services/projectService';
 import { normalizeProjectName } from '@/lib/projects/validation';
 import { Button, Coordinate, Icon, Measure, Notice, Rule } from '@/components/ui';
 
 export default function StudyList() {
   const router = useRouter();
-  const [studies, setStudies] = useState<StudyWorkspaceItem[]>([]);
+  const [studies, setStudies] = useState<StudyListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [kvWarning, setKvWarning] = useState<string | null>(null);
   const [loadingSample, setLoadingSample] = useState(false);
   const [sampleMessage, setSampleMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [hostedMode, setHostedMode] = useState(false);
-  const [operationNotice, setOperationNotice] = useState<string | null>(null);
-  const [isReconciling, setIsReconciling] = useState(false);
-  const [projectMode, setProjectMode] = useState<'loading' | 'standalone' | 'disabled'>('loading');
   const [projectSnapshot, setProjectSnapshot] = useState<ProjectSnapshot | null>(null);
   const [projectNotice, setProjectNotice] = useState<string | null>(null);
   const [projectBusy, setProjectBusy] = useState(false);
@@ -35,27 +27,20 @@ export default function StudyList() {
   const projectBusyRef = useRef(false);
   const actionsTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  const loadStudies = async (withProjects = projectMode === 'standalone') => {
+  const loadStudies = async () => {
     setLoading(true);
     try {
-      const { studies: data, pendingStudies, warning, outcome } = await getAllStudies();
+      const { studies: data, warning, outcome } = await getAllStudies();
       setStudies(data);
-      if (withProjects) {
-        const result = await listProjects();
-        if (result.status === 'ok' && result.value.studyIds.length === data.length
-          && data.every(study => result.value.studyIds.includes(study.id))) {
-          setProjectSnapshot(result.value);
-        } else {
-          setProjectSnapshot(null);
-          setProjectNotice('Project grouping could not be loaded or has changed. Refresh to see current grouping. The flat study list is shown below.');
-        }
+      const result = await listProjects();
+      if (result.status === 'ok' && result.value.studyIds.length === data.length
+        && data.every(study => result.value.studyIds.includes(study.id))) {
+        setProjectSnapshot(result.value);
+      } else {
+        setProjectSnapshot(null);
+        setProjectNotice('Project grouping could not be loaded or has changed. Refresh to see current grouping. The flat study list is shown below.');
       }
       setKvWarning(warning || (outcome.status !== 'ok' ? outcome.error : null));
-      if (pendingStudies && pendingStudies.length > 0) {
-        setOperationNotice(
-          `${pendingStudies.length} study operation(s) are awaiting reconciliation.`,
-        );
-      }
     } catch (error) {
       console.error('Error loading studies:', error);
     } finally {
@@ -63,48 +48,8 @@ export default function StudyList() {
     }
   };
 
-  const runReconciliation = async () => {
-    setIsReconciling(true);
-    const result = await reconcileStudyOperations();
-    if (!result.success) {
-      setOperationNotice(result.error || 'Study reconciliation is temporarily unavailable.');
-    } else if (result.stillPending > 0) {
-      setOperationNotice(
-        `${result.stillPending} study operation(s) are still inside the safety window. Retry shortly.`
-      );
-    } else if (result.completed > 0 || result.rolledBack > 0) {
-      setOperationNotice('Pending study changes were reconciled successfully.');
-    } else {
-      setOperationNotice(null);
-    }
-    setIsReconciling(false);
-    await loadStudies();
-  };
-
   useEffect(() => {
-    const initializeWorkspace = async () => {
-      let hosted = false;
-      let standalone = false;
-      try {
-        const response = await fetch('/api/config/mode');
-        const data = await response.json();
-        hosted = response.ok && data.mode === 'hosted';
-        standalone = response.ok && data.mode === 'standalone';
-      } catch {
-        hosted = false;
-      }
-      setHostedMode(hosted);
-      setProjectMode(standalone ? 'standalone' : 'disabled');
-      if (!standalone && !hosted) setProjectNotice('Workspace mode is unavailable. Project controls are unavailable; the flat study list is shown below.');
-      if (hosted) {
-        await runReconciliation();
-      } else {
-        await loadStudies(standalone);
-      }
-    };
-    void initializeWorkspace();
-    // Workspace initialization is intentionally a once-per-mount recovery gate.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadStudies();
   }, []);
 
   const handleDelete = async (id: string) => {
@@ -117,8 +62,6 @@ export default function StudyList() {
       const result = await deleteStudy(id);
       if (result.success) {
         await loadStudies();
-      } else if (result.pending) {
-        setOperationNotice(result.error || 'Study deletion is awaiting reconciliation.');
       } else {
         alert(result.error || 'Failed to delete study');
       }
@@ -263,7 +206,7 @@ export default function StudyList() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 sm:justify-end">
-          {projectMode === 'standalone' && <Button type="button" className="min-h-11" variant="quiet" disabled={projectBusy} onClick={() => nameProject()}>New project</Button>}
+          <Button type="button" className="min-h-11" variant="quiet" disabled={projectBusy} onClick={() => nameProject()}>New project</Button>
           <Button type="button" variant="primary" onClick={() => router.push('/setup')}>
             Create Study
           </Button>
@@ -293,34 +236,12 @@ export default function StudyList() {
           className="mb-6"
         >
           <p className="mt-1 text-[13px] text-ink-700">{kvWarning}</p>
-          {!kvWarning.toLowerCase().includes('unavailable') && (
-            <p className="mt-1 text-[13px] text-ink-700">
-              See the README for setup instructions using Upstash Redis.
-            </p>
-          )}
-        </Notice>
-      )}
-
-      {operationNotice && (
-        <Notice tone="error" eyebrow="Pending reconciliation" role="status" className="mb-6">
-          <p className="mt-1 text-[13px] text-ink-700">{operationNotice}</p>
-          {hostedMode && (
-            <Button
-              type="button"
-              variant="quiet"
-              onClick={() => void runReconciliation()}
-              disabled={isReconciling}
-              className="mt-2"
-            >
-              Reconcile
-            </Button>
-          )}
         </Notice>
       )}
 
       {projectNotice && <Notice tone="error" role="status" className="mb-6">
         <p className="text-[13px]">{projectNotice}</p>
-        <Button variant="quiet" disabled={loading || projectBusy} onClick={() => { if (projectMode === 'disabled' && !hostedMode) { window.location.reload(); return; } setProjectNotice(null); void loadStudies(); }}>Refresh</Button>
+        <Button variant="quiet" disabled={loading || projectBusy} onClick={() => { setProjectNotice(null); void loadStudies(); }}>Refresh</Button>
       </Notice>}
 
       {sampleMessage && (
@@ -431,9 +352,8 @@ export default function StudyList() {
             </thead>
             <tbody>
               {group.studies.map((study) => {
-                const pending = isPendingStudyStub(study);
-                const name = pending ? 'Study change pending' : study.config.name;
-                const hasCollectedData = !pending && (study.isLocked || study.interviewCount > 0);
+                const name = study.config.name;
+                const hasCollectedData = study.isLocked || study.interviewCount > 0;
                 return (
                   <tr
                     key={study.id}
@@ -452,29 +372,23 @@ export default function StudyList() {
                       >
                         {name}
                       </button>
-                      {pending ? (
-                        <p className="text-[13px] text-ink-500">Reconciliation pending ({study.phase})</p>
-                      ) : study.config.description ? (
+                      {study.config.description ? (
                         <p className="line-clamp-1 text-[13px] text-ink-500">{study.config.description}</p>
                       ) : null}
                     </td>
                     <td className="px-3 py-3 align-top text-[13px] text-ink-700">
-                      <Coordinate>{pending ? 0 : study.interviewCount}</Coordinate>
+                      <Coordinate>{study.interviewCount}</Coordinate>
                     </td>
                     <td className="hidden px-3 py-3 align-top text-[13px] text-ink-700 md:table-cell">
-                      <Coordinate>{pending ? '—' : formatDate(study.createdAt)}</Coordinate>
+                      <Coordinate>{formatDate(study.createdAt)}</Coordinate>
                     </td>
                     <td className="hidden px-3 py-3 align-top text-[13px] text-ink-700 md:table-cell">
-                      <Coordinate>{pending ? '—' : study.coreQuestionCount}</Coordinate>
+                      <Coordinate>{study.coreQuestionCount}</Coordinate>
                     </td>
                     <td className="px-3 py-3 align-top text-[13px] text-ink-700">
-                      {pending ? (
-                        <span className="text-error">Reconciliation pending</span>
-                      ) : (
-                        <span className={hasCollectedData ? 'text-ink-500' : 'text-success'}>
-                          {hasCollectedData ? 'Collected data' : 'Editable'}
-                        </span>
-                      )}
+                      <span className={hasCollectedData ? 'text-ink-500' : 'text-success'}>
+                        {hasCollectedData ? 'Collected data' : 'Editable'}
+                      </span>
                     </td>
                     <td
                       className="relative px-3 py-3 align-top text-[13px]"
@@ -517,11 +431,7 @@ export default function StudyList() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (pending) return;
-                              void handleEdit(study.id);
-                            }}
-                            disabled={pending}
+                            onClick={() => void handleEdit(study.id)}
                             className="block min-h-11 w-full px-3 py-2 text-left text-[13px] text-ink-700 hover:bg-paper-2 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Edit &amp; Generate Link
@@ -532,12 +442,11 @@ export default function StudyList() {
                               setMenuOpenId(null);
                               router.push(`/setup?prefill=duplicate&studyId=${encodeURIComponent(study.id)}`);
                             }}
-                            disabled={pending}
                             className="block min-h-11 w-full px-3 py-2 text-left text-[13px] text-ink-700 hover:bg-paper-2 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Duplicate as test study
                           </button>
-                          {projectSnapshot && !pending && <>
+                          {projectSnapshot && <>
                             <Button variant="quiet" className="min-h-11 w-full justify-start" disabled={projectBusy || projectSnapshot.projects.length === 0}
                               onClick={() => setMovingStudy(study.id)}>Move to project…</Button>
                             {movingStudy === study.id && <label className="block px-3 text-[13px] text-ink-700">Destination project
@@ -553,14 +462,14 @@ export default function StudyList() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (!pending && study.interviewCount > 0) {
+                              if (study.interviewCount > 0) {
                                 setMenuOpenId(null);
                                 router.push(`/studies/${encodeURIComponent(study.id)}?tab=settings#danger-zone`);
                               } else {
                                 void handleDelete(study.id);
                               }
                             }}
-                            disabled={pending || deletingId === study.id}
+                            disabled={deletingId === study.id}
                             className="block min-h-11 w-full px-3 py-2 text-left text-[13px] text-error hover:bg-paper-2 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Delete

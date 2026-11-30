@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-describe('layout viewport export (K1.8)', () => {
+describe('layout viewport export', () => {
   it('exports width, initialScale, and interactiveWidget', async () => {
     const { viewport } = await import('@/app/layout');
     expect(viewport.width).toBe('device-width');

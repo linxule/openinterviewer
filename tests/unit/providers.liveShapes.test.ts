@@ -1,9 +1,8 @@
 // @vitest-environment node
 
 // Request and response shapes the live providers impose, found by the paid
-// staging smoke on 24 September 2026 (docs/operations/cloudflare-migration/
-// evidence/REVIEW-PACKET.md §17): Claude refuses schema bounds and nullable
-// enums in output_config, and OpenRouter omits `attempts` on a
+// staging smoke on 24 September 2026: Claude refuses schema bounds and
+// nullable enums in output_config, and OpenRouter omits `attempts` on a
 // single-endpoint route.
 import { describe, expect, it, vi } from 'vitest';
 import { ClaudeProvider, OpenRouterProvider } from '@/lib/providers';

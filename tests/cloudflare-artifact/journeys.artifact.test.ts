@@ -1,4 +1,4 @@
-// Production-artifact API journeys (VERIFY-02/03, JOB-01/02, ST-08, RT-05, RT-11).
+// Production-artifact API journeys.
 // Each journey runs the prebuilt Worker from dist/cloudflare/artifact through
 // wrangler's createTestHarness: real OpenNext handlers, the real WorkspaceStore
 // on local SQLite, its real alarm and the local Queue consumer. The test acts
@@ -44,7 +44,7 @@ type ProviderCall = {
 type ProviderSpec = {
   host: string;
   path: string;
-  /** The native path below the gateway's per-provider slug (RT-11). */
+  /** The native path below the gateway's per-provider slug. */
   gatewayPath: string;
   keyName: 'OPENAI_API_KEY' | 'ANTHROPIC_API_KEY' | 'GEMINI_API_KEY' | 'OPENROUTER_API_KEY';
   key: string;
@@ -102,7 +102,7 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
   },
 };
 
-// RT-11: synthetic gateway bindings. The account ID matches the credential-like
+// synthetic gateway bindings. The account ID matches the credential-like
 // name rule, so launchers strip it from their own environment; the Worker
 // receives it only as the var passed here.
 const GATEWAY_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
@@ -333,7 +333,7 @@ async function mintLink(app: ArtifactHarness, researcher: string, studyId: strin
   return body.token;
 }
 
-/** `aiTransport` is what the consent page discloses and echoes back (D9). */
+/** `aiTransport` is what the consent page discloses and echoes back. */
 type ParticipantSession = { cookie: string; handle: string; aiTransport: string };
 
 async function exchange(app: ArtifactHarness, code: string): Promise<ParticipantSession> {
@@ -426,7 +426,7 @@ function logText(app: ArtifactHarness): string {
 const JOURNEYS: ReadonlyArray<[Provider, Transport]> = (['direct', 'cloudflare-gateway'] as const)
   .flatMap((transport) => (Object.keys(PROVIDERS) as Provider[]).map((provider): [Provider, Transport] => [provider, transport]));
 
-describe.each(JOURNEYS)('%s journey, %s transport, through the production artifact (VERIFY-02/03, JOB-01/02, ST-08, RT-05, RT-11)', (provider, transport) => {
+describe.each(JOURNEYS)('%s journey, %s transport, through the production artifact', (provider, transport) => {
   const spec = PROVIDERS[provider];
   const route = providerRoute(provider, transport);
   const bindings = transportBindings(transport);
@@ -453,19 +453,17 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     await app?.close();
   });
 
-  it(`VERIFY-03/JOB-01 ${provider} (${transport}): a participant saves and analysis completes in the background with exactly one synthesis request`, async () => {
+  it(`${provider} (${transport}): a participant saves and analysis completes in the background with exactly one synthesis request`, async () => {
     expect(spec.studyModel).not.toBe(spec.defaultModel);
     const readiness = await readJson(await send(app, '/api/config/readiness'));
-    expect(readiness).toMatchObject({ ready: true, analysisExecution: 'queued-v2' });
-    // RT-11: the transport comes from the runtime bindings, not the build-time AI_TRANSPORT=direct.
-    expect(await readJson(await send(app, '/api/config/mode'))).toMatchObject({ aiTransport: transport, ready: true });
+    // the transport comes from the runtime bindings, not from the build environment.
+    expect(readiness).toEqual({ aiTransport: transport, ready: true, errors: [] });
 
     researcher = await signIn(app);
-    // RT-05: the Worker holds only this provider's key.
+    // the Worker holds only this provider's key.
     const status = await send(app, '/api/config/status', { headers: { Cookie: researcher } });
     expect(status.status).toBe(200);
     expect(await readJson(status)).toMatchObject({
-      storage: 'workspace-do',
       aiTransport: transport,
       hasOpenAiKey: provider === 'openai',
       hasAnthropicKey: provider === 'claude',
@@ -476,7 +474,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     studyId = await createStudy(app, researcher, provider, spec.studyModel);
     const code = await mintLink(app, researcher, studyId);
     const session = await exchange(app, code);
-    // D9: the link exchange discloses the transport the consent page shows and echoes.
+    // the link exchange discloses the transport the consent page shows and echoes.
     expect(session.aiTransport).toBe(transport);
     await consent(app, session, studyId);
 
@@ -509,7 +507,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     // Exactly one call per operation, each at the transport's route for this
     // provider with the study's explicit model and the Worker's key for this
     // provider. On the gateway every call carries exactly the six cf-aig-*
-    // headers (RT-11); direct calls carry none.
+    // headers; direct calls carry none.
     expect(calls.map((call) => call.operation).sort()).toEqual(['greeting', 'interview', 'synthesis']);
     for (const call of calls) {
       expect(call).toMatchObject({ method: 'POST', path: route.path, model: spec.studyModel, keyPresented: true });
@@ -518,7 +516,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     const synthesisCall = calls.find((call) => call.operation === 'synthesis')!;
     expect(synthesisCall.body).toContain(ANSWER);
 
-    // API-01: an intentional v2 retry of a completed interview reports
+    // an intentional v2 retry of a completed interview reports
     // already-complete and starts no paid call; polling started none either.
     const retry = await sendJson(app, analyzePath(studyId, interviewId), 'POST', { expectedGeneration: 1 }, {
       Cookie: researcher,
@@ -531,7 +529,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     expect(countOf(calls, 'synthesis')).toBe(1);
   });
 
-  it(`JOB-02/RT-05/RT-11 the stored ${provider} (${transport}) interview names the provider, the served model and the transport; no key, token or participant answer reaches the logs`, async () => {
+  it(`the stored ${provider} (${transport}) interview names the provider, the served model and the transport; no key, token or participant answer reaches the logs`, async () => {
     const response = await send(app, `/api/interviews/${encodeURIComponent(interviewId)}?studyId=${encodeURIComponent(studyId)}`, {
       headers: { Cookie: researcher },
     });
@@ -561,7 +559,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     expect(logs).not.toContain(ANSWER);
   });
 
-  it(`ST-08 the researcher export of the ${provider} (${transport}) workspace is a complete archive`, async () => {
+  it(`the researcher export of the ${provider} (${transport}) workspace is a complete archive`, async () => {
     const { zip } = await exportZip(app, researcher);
     const entries = interviewEntries(zip);
     expect(entries).toHaveLength(1);
@@ -575,7 +573,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
     expect(summary[1].endsWith(',"complete"')).toBe(true);
   });
 
-  it(`VERIFY-01/RT-11 the ${provider} (${transport}) journey made no outbound request beyond its route`, () => {
+  it(`the ${provider} (${transport}) journey made no outbound request beyond its route`, () => {
     expect(app.refused).toEqual([]);
     const journeyOutbound = app.outbound.slice(outboundStart);
     expect(journeyOutbound.map((call) => `${call.method} ${call.url}`)).toEqual(
@@ -587,7 +585,7 @@ describe.each(JOURNEYS)('%s journey, %s transport, through the production artifa
 
 // ---------- 2. A fresh object without WORKSPACE_BOOTSTRAP stays held ----------
 
-describe('fresh workspace object without WORKSPACE_BOOTSTRAP (gap F2, RT-08)', () => {
+describe('fresh workspace object without WORKSPACE_BOOTSTRAP', () => {
   let app: ArtifactHarness;
 
   beforeAll(async () => {
@@ -604,8 +602,6 @@ describe('fresh workspace object without WORKSPACE_BOOTSTRAP (gap F2, RT-08)', (
     expect(health.headers.get('cache-control')).toBe('no-store');
     expect(await readJson(health)).toEqual({
       ready: false,
-      mode: 'standalone',
-      target: 'cloudflare',
       checks: { configuration: true, workspaceStore: false, analysisQueue: true },
     });
     // The health body carries booleans only; the public readiness view names the reason.
@@ -635,8 +631,8 @@ describe('fresh workspace object without WORKSPACE_BOOTSTRAP (gap F2, RT-08)', (
 
 // ---------- 4. The deployed bundle carries the backpressure wrapper ----------
 
-describe('deployed bundle (ST-08 export memory)', () => {
-  it('ST-08 the artifact Worker uses the cloudflare-node-backpressure OpenNext wrapper', () => {
+describe('deployed bundle (export memory)', () => {
+  it('the artifact Worker uses the cloudflare-node-backpressure OpenNext wrapper', () => {
     const bundle = readFileSync(path.join(ARTIFACT_WORKER_DIR, 'worker.js'), 'utf8');
     expect(bundle).toContain('cloudflare-node-backpressure');
   });
@@ -656,7 +652,7 @@ function bulkyTranscript(t0: number): Message[] {
   }));
 }
 
-describe('operator status and an abandoned export on one workspace (OPS-01, ST-08, RT-09)', () => {
+describe('operator status and an abandoned export on one workspace', () => {
   const spec = PROVIDERS.openai;
   let app: ArtifactHarness;
   let calls: ProviderCall[];
@@ -673,7 +669,7 @@ describe('operator status and an abandoned export on one workspace (OPS-01, ST-0
     await app?.close();
   });
 
-  it('ST-08 a client that reads a little of an export and cancels leaves the Worker serving: a full export and readiness succeed', async () => {
+  it('a client that reads a little of an export and cancels leaves the Worker serving: a full export and readiness succeed', async () => {
     researcher = await signIn(app);
     const studyId = await createStudy(app, researcher, 'openai', spec.studyModel);
     const code = await mintLink(app, researcher, studyId);
@@ -722,7 +718,7 @@ describe('operator status and an abandoned export on one workspace (OPS-01, ST-0
     expect(app.refused).toEqual([]);
   });
 
-  it('OPS-01 operator status needs the bearer token and a fresh session, and returns a closed body without secrets or research content', async () => {
+  it('operator status needs the bearer token and a fresh session, and returns a closed body without secrets or research content', async () => {
     const statusPath = '/api/operator/status';
     const withoutToken = await send(app, statusPath, { headers: { Cookie: researcher } });
     expect(withoutToken.status).toBe(401);

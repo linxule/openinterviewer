@@ -2,7 +2,7 @@
 // run-level concurrency (GitHub applies the cancel-in-progress value of the
 // run that arrives to every in-progress run in the same group, and a
 // cancelled run takes its jobs with it), the order of the promotion steps, and
-// the Cloudflare contract steps (one per transport, each passing setup:check).
+// the deployment contract steps (one per transport, each passing setup:check).
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -118,9 +118,13 @@ test('the promotion refuses a bootstrap config before the release check, deploys
   assert.match(steps[verify], /exit "\$status"\s*$/);
 });
 
-test('RT-11 CI validates the Cloudflare deployment contract on both transports, and each fixture environment passes setup:check', () => {
-  const steps = (workflow.jobs.cloudflare.steps ?? [])
-    .filter((step) => /npm run setup:check -- .*--target cloudflare/.test(String(step.run ?? '')));
+test('the workflow has the quality and cloudflare jobs, and promotion only after both', () => {
+  assert.deepEqual(Object.keys(workflow.jobs), ['quality', 'cloudflare', 'promote-cloudflare']);
+});
+
+test('CI validates the deployment contract on both transports, and each fixture environment passes setup:check', () => {
+  const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? [])
+    .filter((step) => /^npm run setup:check\b/.test(String(step.run ?? '')));
   const transports = [];
   const dir = mkdtempSync(path.join(tmpdir(), 'oi-ci-setup-check-'));
   try {
@@ -130,8 +134,8 @@ test('RT-11 CI validates the Cloudflare deployment contract on both transports, 
       // --env-file makes the checker read only this file, never the caller's environment or local .env files.
       const envFile = path.join(dir, `step-${index}.env`);
       writeFileSync(envFile, Object.entries(env).map(([name, value]) => `${name}=${value}`).join('\n'));
-      const args = String(step.run).split(' -- ')[1].trim().split(/\s+/);
-      const result = spawnSync(process.execPath, ['scripts/check-setup.mjs', ...args, '--json', '--env-file', envFile], {
+      assert.equal(step.run, 'npm run setup:check', step.name);
+      const result = spawnSync(process.execPath, ['scripts/check-setup.mjs', '--json', '--env-file', envFile], {
         cwd: ROOT,
         env: { PATH: process.env.PATH ?? '' },
         encoding: 'utf8',

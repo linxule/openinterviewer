@@ -44,8 +44,8 @@ async function writesFor(interviewId: string) {
 
 const NONE = { interviews: 0, analysis: 0, jobs: 0, members: 0 };
 
-describe('persistCompletedInterview commit (ST-02, JOB-01, JOB-05)', () => {
-  it('JOB-01/JOB-05: commits transcript, analysis projection, initial job, admission, count/lock and alarm together', async () => {
+describe('persistCompletedInterview commit', () => {
+  it('commits transcript, analysis projection, initial job, admission, count/lock and alarm together', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const rows = [planRow(5), planRow(5)];
@@ -101,7 +101,7 @@ describe('persistCompletedInterview commit (ST-02, JOB-01, JOB-05)', () => {
     });
   });
 
-  it('ST-02: concurrent same-fingerprint completions yield one transcript, one charge, one job and a correct count', async () => {
+  it('concurrent same-fingerprint completions yield one transcript, one charge, one job and a correct count', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const row = planRow(10);
@@ -120,7 +120,7 @@ describe('persistCompletedInterview commit (ST-02, JOB-01, JOB-05)', () => {
     expect((await currentStudy(study.id)).interviewCount).toBe(1);
   });
 
-  it('ST-02: concurrent different-fingerprint completions for one interview id yield one transcript and a conflict', async () => {
+  it('concurrent different-fingerprint completions for one interview id yield one transcript and a conflict', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const first = await persistInput(participant);
@@ -146,7 +146,7 @@ describe('persistCompletedInterview commit (ST-02, JOB-01, JOB-05)', () => {
     expect((await currentStudy(study.id)).interviewCount).toBe(1);
   });
 
-  it('ST-02: a lost-response replay returns duplicate without a second job, charge, alarm change or mutation', async () => {
+  it('a lost-response replay returns duplicate without a second job, charge, alarm change or mutation', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant, { ratePlan: [planRow(1)] });
@@ -164,8 +164,8 @@ describe('persistCompletedInterview commit (ST-02, JOB-01, JOB-05)', () => {
   });
 });
 
-describe('save admission (ST-06)', () => {
-  it('ST-06: concurrent saves by different sessions never exceed a fixed-window maximum', async () => {
+describe('save admission', () => {
+  it('concurrent saves by different sessions never exceed a fixed-window maximum', async () => {
     const study = await createStudy();
     const shared = planRow(2);
     const participants = await Promise.all([1, 2, 3, 4, 5].map(() => enrolParticipant(study)));
@@ -181,7 +181,7 @@ describe('save admission (ST-06)', () => {
     expect((await currentStudy(study.id)).interviewCount).toBe(2);
   });
 
-  it('ST-06: a denied save charges no admission row, even the ones that had room', async () => {
+  it('a denied save charges no admission row, even the ones that had room', async () => {
     const study = await createStudy();
     const roomy = planRow(5);
     const full = planRow(1);
@@ -198,7 +198,7 @@ describe('save admission (ST-06)', () => {
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 
-  it('ST-06: a zero maximum is not a limit (Redis parity) and a replay never charges twice', async () => {
+  it('a zero maximum is not a limit (Redis parity) and a replay never charges twice', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const unlimited = planRow(0);
@@ -209,8 +209,8 @@ describe('save admission (ST-06)', () => {
   });
 });
 
-describe('write-boundary authority (ST-03)', () => {
-  it('ST-03: an edited study refuses a save pinned to the old revision', async () => {
+describe('write-boundary authority', () => {
+  it('an edited study refuses a save pinned to the old revision', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -226,7 +226,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 
-  it('ST-03: disabling links refuses the save before the revision check', async () => {
+  it('disabling links refuses the save before the revision check', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -238,7 +238,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 
-  it('ST-03: a revoked link refuses the save', async () => {
+  it('a revoked link refuses the save', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -249,7 +249,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 
-  it('ST-03: a link past its absolute expiry refuses the save although no cleanup ran', async () => {
+  it('a link past its absolute expiry refuses the save although no cleanup ran', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study, { expiresAt: T0 + HOUR });
     expect(await count('participant_links', 'id = ?', participant.linkId)).toBe(1);
@@ -260,7 +260,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect((await workspaceStub().persistCompletedInterview(justBefore)).status).toBe('created');
   });
 
-  it('ST-03: a missing link or a link for another study or revision is inactive', async () => {
+  it('a missing link or a link for another study or revision is inactive', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const participant = await enrolParticipant(study);
@@ -280,7 +280,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await count('interviews')).toBe(0);
   });
 
-  it('ST-03: a deleted study refuses the save as not found', async () => {
+  it('a deleted study refuses the save as not found', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -290,7 +290,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 
-  it('ST-03: missing, mismatched or expired consent refuses the save', async () => {
+  it('missing, mismatched or expired consent refuses the save', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
 
@@ -311,7 +311,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await count('interviews')).toBe(0);
   });
 
-  it('ST-03: a replay of a committed save after revoke or edit is refused, never confirmed', async () => {
+  it('a replay of a committed save after revoke or edit is refused, never confirmed', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -326,7 +326,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await writesFor(input.interview.id)).toEqual({ interviews: 1, analysis: 1, jobs: 1, members: 0 });
   });
 
-  it('ST-03: a revoke issued once the save has read its link is applied only after the save commits', async () => {
+  it('a revoke issued once the save has read its link is applied only after the save commits', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -381,7 +381,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'link-inactive' });
   });
 
-  it('ST-03: the record must carry the verified session id, link and consent evidence it is written under', async () => {
+  it('the record must carry the verified session id, link and consent evidence it is written under', async () => {
     const study = await createStudy();
     const owner = await enrolParticipant(study);
     const other = await enrolParticipant(study);
@@ -416,7 +416,7 @@ describe('write-boundary authority (ST-03)', () => {
     expect(await workspaceStub().persistCompletedInterview(await persistInput(owner))).toEqual({ status: 'created' });
   });
 
-  it('ST-07: a fenced interview id is never recreated', async () => {
+  it('a fenced interview id is never recreated', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -431,8 +431,8 @@ describe('write-boundary authority (ST-03)', () => {
   });
 });
 
-describe('maintenance and epoch holds (OPS-01)', () => {
-  it('OPS-01: draining still accepts an existing session save; frozen and epoch mismatch hold it', async () => {
+describe('maintenance and epoch holds', () => {
+  it('draining still accepts an existing session save; frozen and epoch mismatch hold it', async () => {
     const study = await createStudy();
     const draining = await enrolParticipant(study);
     const frozen = await enrolParticipant(study);
@@ -453,8 +453,8 @@ describe('maintenance and epoch holds (OPS-01)', () => {
   });
 });
 
-describe('transaction and wake-up durability (ST-04, JOB-05)', () => {
-  it('ST-04/JOB-05: a failed generation allocation rolls back every completion write and arms no alarm', async () => {
+describe('transaction and wake-up durability', () => {
+  it('a failed generation allocation rolls back every completion write and arms no alarm', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const reused = crypto.randomUUID();
@@ -484,7 +484,7 @@ describe('transaction and wake-up durability (ST-04, JOB-05)', () => {
       .toBe('created');
   });
 
-  it('ST-04/JOB-05: a failure while registering the alarm rolls back the SQL already written', async () => {
+  it('a failure while registering the alarm rolls back the SQL already written', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant, { ratePlan: [planRow(3)] });
@@ -511,7 +511,7 @@ describe('transaction and wake-up durability (ST-04, JOB-05)', () => {
     expect(await alarmAt()).toBeNull();
   });
 
-  it('ST-04/JOB-05: an object restart preserves the committed completion, its job and its wake-up', async () => {
+  it('an object restart preserves the committed completion, its job and its wake-up', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -528,7 +528,7 @@ describe('transaction and wake-up durability (ST-04, JOB-05)', () => {
       .toEqual({ status: 'duplicate' });
   });
 
-  it('JOB-05: an earlier existing alarm is kept and a later one is pulled forward', async () => {
+  it('an earlier existing alarm is kept and a later one is pulled forward', async () => {
     const study = await createStudy();
     const first = await enrolParticipant(study);
     const second = await enrolParticipant(study);
@@ -543,8 +543,8 @@ describe('transaction and wake-up durability (ST-04, JOB-05)', () => {
   });
 });
 
-describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
-  it('JOB-02: the initial job keeps save-time configuration after a study edit', async () => {
+describe('frozen inputs and integrity', () => {
+  it('the initial job keeps save-time configuration after a study edit', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -564,7 +564,7 @@ describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
     }]);
   });
 
-  it('JOB-02: the durable backend requires frozen inputs bound to the expected revision', async () => {
+  it('the durable backend requires frozen inputs bound to the expected revision', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -583,7 +583,7 @@ describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
     expect(await count('interviews')).toBe(0);
   });
 
-  it('JOB-02: the initial job freezes the stored configuration of the verified revision, never a differing caller copy', async () => {
+  it('the initial job freezes the stored configuration of the verified revision, never a differing caller copy', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const events = captureStoreEvents();
@@ -694,7 +694,7 @@ describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
     expect(await workspaceStub().persistCompletedInterview(await persistInput(participant))).toEqual({ status: 'created' });
   });
 
-  it('JOB-02: a study without an explicit provider accepts the caller-resolved installation provider', async () => {
+  it('a study without an explicit provider accepts the caller-resolved installation provider', async () => {
     const study = await createStudy({ aiProvider: undefined });
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -704,12 +704,12 @@ describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
       .toEqual([{ requested_provider: 'gemini', requested_model: 'gpt-6.1-sol' }]);
   });
 
-  it('ST-05: a lost-response replay of an imported generation-0 or analysis-less record is a duplicate, never corrupt', async () => {
+  it('a lost-response replay of an imported generation-0 or analysis-less record is a duplicate, never corrupt', async () => {
     const study = await createStudy();
     for (const analysis of ['complete', 'pending', 'failed', 'none'] as const) {
       const participant = await enrolParticipant(study);
       const input = await persistInput(participant);
-      // A Node-era save that committed before cutover and was imported (F7 mapping).
+      // A Node-era save that committed before cutover and was imported (the import mapping).
       await sql(
         `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at,
            participant_session_id, link_id, sample_fixture, study_revision)
@@ -739,7 +739,7 @@ describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
     expect(await count('interviews')).toBe(4);
   });
 
-  it('ST-05: a duplicate replay over a broken initial-job invariant is refused and nothing is rewritten', async () => {
+  it('a duplicate replay over a broken initial-job invariant is refused and nothing is rewritten', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
@@ -759,8 +759,8 @@ describe('frozen inputs and integrity (JOB-02, ST-05)', () => {
   });
 });
 
-describe('record round trip and limits (ST-08)', () => {
-  it('ST-08: Unicode, empty shapes, optional legacy fields and absent provenance round-trip byte-for-byte', async () => {
+describe('record round trip and limits', () => {
+  it('Unicode, empty shapes, optional legacy fields and absent provenance round-trip byte-for-byte', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const unicode = 'Grüße — 你好 — مرحبا — é — 🧪🏳️‍🌈 — "quoted" \\ back\\slash — line separator';
@@ -801,7 +801,7 @@ describe('record round trip and limits (ST-08)', () => {
     expect(listed).toStrictEqual({ status: 'ok', items: [expected] });
   });
 
-  it('ST-08: the maximum valid submission (about 512,000 bytes) persists and reads back intact', async () => {
+  it('the maximum valid submission (about 512,000 bytes) persists and reads back intact', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const transcript: ReturnType<typeof interviewRecord>['transcript'] = [];
@@ -829,7 +829,7 @@ describe('record round trip and limits (ST-08)', () => {
     expect(row.bytes).toBe(encoder.encode(JSON.stringify({ ...interview, collectionConfig: study.config })).byteLength);
   });
 
-  it('ST-08: a record above the measured row ceiling is refused before any write', async () => {
+  it('a record above the measured row ceiling is refused before any write', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const oversized = interviewRecord(participant, {

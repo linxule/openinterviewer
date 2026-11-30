@@ -322,7 +322,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     // Deliberately not defaulted here, unlike consentText one line up: the
     // fallback text is applied at render time instead, not frozen into the
     // record — no consent hash binds it, so improving the fallback improves
-    // every study that never overrode it (P12.3).
+    // every study that never overrode it.
     ...(mode === 'update' || thankYouText.trim() ? { thankYouText: thankYouText.trim() } : {}),
     ...(mode === 'update' || interviewerInstructions.trim() ? { interviewerInstructions: interviewerInstructions.trim() } : {}),
     // An edit is not a new lineage: retain its source metadata unchanged.

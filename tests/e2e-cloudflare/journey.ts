@@ -110,7 +110,7 @@ export function interviewIdOf(detailUrl: string): string {
   return new URL(detailUrl).pathname.split('/').pop()!;
 }
 
-/** The researcher analysis status read (API-02) for one interview, through the browser's own session cookie. */
+/** The researcher analysis status read for one interview, through the browser's own session cookie. */
 export async function readStatusOf(
   page: Page,
   studyId: string,

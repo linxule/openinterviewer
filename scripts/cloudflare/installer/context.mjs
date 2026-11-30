@@ -149,7 +149,7 @@ export function resolveAccount(whoami, { requested, receiptAccount, envAccount }
   return account;
 }
 
-/** Origins are never shared between installations (SETUP-05: staging has its own). */
+/** Origins are never shared between installations (staging has its own). */
 export function assertOriginUnique(ctx, origin) {
   if (!origin) return;
   for (const other of listReceipts(ctx.stateDir)) {
@@ -212,7 +212,7 @@ export async function deployInstallation(ctx, receipt, { purpose, artifact, prov
   if (bootstrapFor(receipt) !== '' && !BOOTSTRAP_PURPOSES.includes(purpose)) {
     throw new InstallerError(`refusing to deploy (${purpose}) with WORKSPACE_BOOTSTRAP '${bootstrapFor(receipt)}': the receipt records no workspace-init phase`, {
       exitCode: REFUSED,
-      hints: ['Only the initial, origin and workspace-init deploys may bootstrap a workspace. Check the receipt phases (INSTALLER.md, re-bootstrap).'],
+      hints: ['Only the initial, origin and workspace-init deploys may bootstrap a workspace. Check the receipt phases (docs/operations/installer.md, re-bootstrapping a workspace).'],
     });
   }
   const config = writeConfig(ctx, receipt, { provider, aiTransport });

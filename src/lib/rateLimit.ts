@@ -1,37 +1,22 @@
 import { createHmac } from 'crypto';
-import type { RedisPort } from './redisPort';
 import { NextResponse } from 'next/server';
 import { logRequestEvent, logRequestFailure } from './requestLog';
-import { nodeForwardedAddress } from './runtime/clientAddress';
-import { resolveDeploymentTarget } from './runtime/target';
-import {
-  currentWorkerInvocation,
-  isWorkerRuntime,
-  type AdmissionIdentity,
-} from './runtime/workerInvocation';
-import type { AdmissionOutcome, WorkspaceStorePort } from './storage/types';
+import { currentWorkerInvocation, type AdmissionIdentity } from './runtime/workerInvocation';
+import type {
+  AdmissionOutcome,
+  ParticipantRateLimitCounter,
+  PersistRatePlanRow,
+  WorkspaceStorePort,
+} from './storage/types';
 
 type ParticipantOperation = 'greeting' | 'interview' | 'transcribe' | 'save';
 
-type ParticipantAuthority = { sessionId?: string; linkId?: string; researcherId?: string | null };
+type ParticipantAuthority = { sessionId?: string; linkId?: string };
 
 type Limit = {
   scope: 'client' | 'session' | 'link' | 'study' | 'researcher';
   maximum: number;
   windowSeconds: number;
-};
-
-export type ParticipantRateLimitCounter = {
-  key: string;
-  maximum: number;
-  windowSeconds: number;
-};
-
-export type PersistRatePlanRow = {
-  key: string;
-  maximum: number;
-  windowSeconds: number;
-  windowStart: number;
 };
 
 const LIMITS: Record<ParticipantOperation, Limit[]> = {
@@ -62,66 +47,31 @@ const LIMITS: Record<ParticipantOperation, Limit[]> = {
   ],
 };
 
-// Check every scope before mutating any of them. Redis executes this script
-// atomically, so a rejected request never burns a narrower budget first.
-const CONSUME_LIMITS_SCRIPT = `
-for i = 1, #KEYS do
-  local maximum = tonumber(ARGV[(i - 1) * 2 + 1])
-  local count = tonumber(redis.call('GET', KEYS[i]) or '0')
-  if count >= maximum then
-    local ttl = redis.call('TTL', KEYS[i])
-    return {0, i, ttl}
-  end
-end
-
-for i = 1, #KEYS do
-  local window = tonumber(ARGV[(i - 1) * 2 + 2])
-  local count = redis.call('INCR', KEYS[i])
-  if count == 1 then redis.call('EXPIRE', KEYS[i], window) end
-end
-
-return {1, 0, 0}
-`;
-
 /** The one client bucket shared by every request without a usable address. */
 const UNKNOWN_CLIENT_ADDRESS = 'unknown';
 
-/** Same floor the Cloudflare workspace store applies to RATE_LIMIT_SALT. */
-const MIN_CLOUDFLARE_SALT_LENGTH = 32;
+/** Same floor the workspace store applies to RATE_LIMIT_SALT. */
+const MIN_SALT_LENGTH = 32;
 
 /**
  * Participant admission cannot establish a trustworthy client subject.
  * `subrequest`: a Workers subrequest reached a participant limiter (routes
  * refuse these first; this is the fail-closed backstop). `salt-missing`: the
- * Cloudflare target has no usable RATE_LIMIT_SALT. `invalid-target`: the
- * deployment target is not a supported value.
+ * installation has no usable RATE_LIMIT_SALT.
  */
 export class ParticipantAdmissionError extends Error {
-  constructor(readonly reason: 'subrequest' | 'salt-missing' | 'invalid-target') {
+  constructor(readonly reason: 'subrequest' | 'salt-missing') {
     super(`Participant admission refused: ${reason}`);
     this.name = 'ParticipantAdmissionError';
   }
 }
 
-function isCloudflareAdmission(): boolean {
-  if (isWorkerRuntime()) return true;
-  const target = resolveDeploymentTarget();
-  if (!target.ok) throw new ParticipantAdmissionError('invalid-target');
-  return target.target === 'cloudflare';
-}
-
-function nodeRateLimitSalt(): string {
-  return process.env.RATE_LIMIT_SALT
-    || process.env.PARTICIPANT_TOKEN_SECRET
-    || 'openinterviewer-rate-limit';
-}
-
-// Cloudflare has no fallback chain: a missing salt fails closed rather than
-// keying budgets with another secret or a public constant.
-function cloudflareRateLimitSalt(): string {
+// There is no fallback chain: a missing salt fails closed rather than keying
+// budgets with another secret or a public constant.
+function rateLimitSalt(): string {
   const fromInvocation = currentWorkerInvocation()?.env.RATE_LIMIT_SALT;
   const salt = typeof fromInvocation === 'string' ? fromInvocation : process.env.RATE_LIMIT_SALT;
-  if (typeof salt !== 'string' || salt.length < MIN_CLOUDFLARE_SALT_LENGTH) {
+  if (typeof salt !== 'string' || salt.length < MIN_SALT_LENGTH) {
     throw new ParticipantAdmissionError('salt-missing');
   }
   return salt;
@@ -149,11 +99,8 @@ function reportUnusableIdentity(
 
 type AdmissionSubject = { salt: string; address: string };
 
-function admissionSubject(request: Request, operation: ParticipantOperation): AdmissionSubject {
-  if (!isCloudflareAdmission()) {
-    return { salt: nodeRateLimitSalt(), address: nodeForwardedAddress(request.headers) };
-  }
-  const salt = cloudflareRateLimitSalt();
+function admissionSubject(operation: ParticipantOperation): AdmissionSubject {
+  const salt = rateLimitSalt();
   const invocation = currentWorkerInvocation();
   const identity = invocation?.identity ?? null;
   if (identity?.kind === 'address') return { salt, address: identity.address };
@@ -167,9 +114,9 @@ function clientIdentity(subject: AdmissionSubject): string {
 }
 
 /**
- * True when the current Cloudflare invocation arrived as a Workers
- * subrequest. Participant greeting/interview/save refuse these before any
- * provider use or persistence. Always false on Node.
+ * True when the current invocation arrived as a Workers subrequest.
+ * Participant greeting, interview, transcription and save refuse these before
+ * any provider use or persistence.
  */
 export function isSubrequestAdmission(): boolean {
   return currentWorkerInvocation()?.identity?.kind === 'subrequest';
@@ -201,23 +148,21 @@ function saveLimitSubject(
   if (limit.scope === 'client') return `${studyId}:${identity}`;
   if (limit.scope === 'session') return authority.sessionId ?? null;
   if (limit.scope === 'link') return authority.linkId ?? null;
-  if (limit.scope === 'researcher') return authority.researcherId ?? studyId;
+  if (limit.scope === 'researcher') return studyId;
   return studyId;
 }
 
 /**
- * Frozen save-admission plan rows. Finish ZADDs `interviewId` on
- * `interview-rate:{planId}:{windowStart}` with score 1 and EXPIRE window+60.
- * planId is HMAC-SHA-256 of the salted scope subject so client IPs never appear
- * in Redis keys. Salt is unchanged from the request limiter.
+ * Frozen save-admission plan rows, one per save limit, each keyed
+ * `interview-rate:{planId}:{windowStart}`. planId is HMAC-SHA-256 of the
+ * salted scope subject, so client addresses never appear in a stored key.
  */
 export function getSavePersistRatePlan(
-  request: Request,
   studyId: string,
   authority: ParticipantAuthority = {},
   nowMs: number = Date.now()
 ): PersistRatePlanRow[] | null {
-  const subject = admissionSubject(request, 'save');
+  const subject = admissionSubject('save');
   const identity = clientIdentity(subject);
   const nowSeconds = Math.floor(nowMs / 1000);
   const rows: PersistRatePlanRow[] = [];
@@ -240,41 +185,6 @@ export function getSavePersistRatePlan(
   return rows;
 }
 
-export type ParticipantLimitDecision =
-  | { allowed: true }
-  | { allowed: false; rejectedIndex: number; retryAfterSeconds: number };
-
-/**
- * Check every counter, then charge every counter, in one Redis script.
- * `rejectedIndex` is the 0-based position of the first exhausted counter.
- * Throws on transport failure or a malformed reply (callers fail closed).
- */
-export async function consumeParticipantRateLimits(
-  client: RedisPort,
-  counters: ParticipantRateLimitCounter[]
-): Promise<ParticipantLimitDecision> {
-  const keys = counters.map(counter => counter.key);
-  const args = counters.flatMap(counter => [String(counter.maximum), String(counter.windowSeconds)]);
-  const reply = await client.eval(CONSUME_LIMITS_SCRIPT, keys, args);
-  if (!Array.isArray(reply)) throw new Error('Malformed participant limiter reply');
-  const [allowed, rejectedIndex, ttl] = reply as unknown[];
-  if (allowed === 1) return { allowed: true };
-  if (
-    typeof rejectedIndex !== 'number'
-    || !Number.isInteger(rejectedIndex)
-    || rejectedIndex < 1
-    || rejectedIndex > counters.length
-  ) {
-    throw new Error('Malformed participant limiter reply');
-  }
-  const rejected = counters[rejectedIndex - 1];
-  const retryAfterSeconds = Math.max(
-    1,
-    typeof ttl === 'number' && ttl > 0 ? ttl : rejected.windowSeconds
-  );
-  return { allowed: false, rejectedIndex: rejectedIndex - 1, retryAfterSeconds };
-}
-
 function limiterUnavailableResponse(): NextResponse {
   return NextResponse.json(
     { error: 'Unable to verify request limits. Please try again later.', retryable: true },
@@ -282,8 +192,7 @@ function limiterUnavailableResponse(): NextResponse {
   );
 }
 
-/** HTTP mapping shared by every participant admission path (Redis or durable). */
-export function participantAdmissionResponse(outcome: AdmissionOutcome): NextResponse | null {
+function participantAdmissionResponse(outcome: AdmissionOutcome): NextResponse | null {
   if (outcome.status === 'admitted') return null;
   if (outcome.status === 'limited') {
     return NextResponse.json(
@@ -301,73 +210,35 @@ function incompleteAuthorityResponse(): NextResponse {
   );
 }
 
-function admissionErrorResponse(
-  error: unknown,
-  operation: ParticipantOperation,
-  failureEvent: 'kv.unavailable' | 'workspace.store' = 'kv.unavailable',
-): NextResponse {
+function admissionErrorResponse(error: unknown, operation: ParticipantOperation): NextResponse {
   if (error instanceof ParticipantAdmissionError) {
     if (error.reason === 'subrequest') return subrequestRefusalResponse(operation);
     logRequestEvent({ event: 'route.failure', reason: 'not-configured', operation, status: 503 });
   } else {
-    logRequestFailure({ event: failureEvent, operation }, error);
+    logRequestFailure({ event: 'workspace.store', operation }, error);
   }
   return limiterUnavailableResponse();
 }
 
-async function participantAdmission(
-  request: Request,
-  studyId: string,
-  operation: ParticipantOperation,
-  authority: ParticipantAuthority,
-  admit: (counters: ParticipantRateLimitCounter[]) => Promise<AdmissionOutcome>,
-  failureEvent: 'kv.unavailable' | 'workspace.store',
-): Promise<NextResponse | null> {
-  try {
-    const counters = getParticipantRateLimitCounters(request, studyId, operation, authority);
-    if (!counters) return incompleteAuthorityResponse();
-    return participantAdmissionResponse(await admit(counters));
-  } catch (error) {
-    return admissionErrorResponse(error, operation, failureEvent);
-  }
-}
-
-export async function participantRateLimitResponse(
-  request: Request,
-  studyId: string,
-  operation: ParticipantOperation,
-  client: RedisPort,
-  authority: ParticipantAuthority = {}
-): Promise<NextResponse | null> {
-  return participantAdmission(request, studyId, operation, authority, async (counters) => {
-    const decision = await consumeParticipantRateLimits(client, counters);
-    return decision.allowed
-      ? { status: 'admitted' }
-      : { status: 'limited', rejectedIndex: decision.rejectedIndex, retryAfterSeconds: decision.retryAfterSeconds };
-  }, 'kv.unavailable');
-}
-
 /**
- * Greeting/interview admission through a workspace store (the durable store on
- * Cloudflare). Same responses as participantRateLimitResponse: 401 incomplete
- * authority, 403 subrequest, 503 missing salt or unusable store, 429 limited.
+ * Greeting, interview and transcription admission through the workspace
+ * store: 401 incomplete authority, 403 subrequest, 503 missing salt or
+ * unusable store, 429 limited.
  */
 export async function participantStoreAdmissionResponse(
-  request: Request,
   studyId: string,
   operation: 'greeting' | 'interview' | 'transcribe',
   store: Pick<WorkspaceStorePort, 'admitParticipantRequest'>,
   authority: ParticipantAuthority = {},
   now: number = Date.now(),
 ): Promise<NextResponse | null> {
-  return participantAdmission(
-    request,
-    studyId,
-    operation,
-    authority,
-    (counters) => store.admitParticipantRequest({ operation, counters, now }),
-    'workspace.store',
-  );
+  try {
+    const counters = getParticipantRateLimitCounters(studyId, operation, authority);
+    if (!counters) return incompleteAuthorityResponse();
+    return participantAdmissionResponse(await store.admitParticipantRequest({ operation, counters, now }));
+  } catch (error) {
+    return admissionErrorResponse(error, operation);
+  }
 }
 
 export type SavePersistRatePlanDecision =
@@ -376,19 +247,17 @@ export type SavePersistRatePlanDecision =
 
 /**
  * getSavePersistRatePlan with the participant admission refusals mapped to
- * responses (401 incomplete authority, 403 subrequest, 503 missing salt or
- * unsupported target) instead of thrown, for routes that persist through a
- * workspace store.
+ * responses (401 incomplete authority, 403 subrequest, 503 missing salt)
+ * instead of thrown.
  */
 export function savePersistRatePlanOrResponse(
-  request: Request,
   studyId: string,
   authority: ParticipantAuthority = {},
   nowMs: number = Date.now()
 ): SavePersistRatePlanDecision {
   let rows: PersistRatePlanRow[] | null;
   try {
-    rows = getSavePersistRatePlan(request, studyId, authority, nowMs);
+    rows = getSavePersistRatePlan(studyId, authority, nowMs);
   } catch (error) {
     if (!(error instanceof ParticipantAdmissionError)) throw error;
     return { status: 'refused', response: admissionErrorResponse(error, 'save') };
@@ -398,12 +267,11 @@ export function savePersistRatePlanOrResponse(
 }
 
 export function getParticipantRateLimitCounters(
-  request: Request,
   studyId: string,
   operation: ParticipantOperation,
   authority: ParticipantAuthority = {}
 ): ParticipantRateLimitCounter[] | null {
-  const identity = clientIdentity(admissionSubject(request, operation));
+  const identity = clientIdentity(admissionSubject(operation));
   const counters: ParticipantRateLimitCounter[] = [];
 
   for (const limit of LIMITS[operation]) {
@@ -414,7 +282,7 @@ export function getParticipantRateLimitCounters(
         : limit.scope === 'link'
           ? authority.linkId
           : limit.scope === 'researcher'
-            ? authority.researcherId ?? studyId
+            ? studyId
             : studyId;
     if (!subject) return null;
     counters.push({

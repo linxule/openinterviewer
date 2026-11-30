@@ -11,7 +11,6 @@ const storageMock = vi.hoisted(() => ({
   readAllInterviews: vi.fn(),
   getAllStudies: vi.fn(),
   readStudyInterviews: vi.fn(),
-  reconcileStudyOperations: vi.fn(),
   exportAllInterviews: vi.fn(),
   exportAllInterviewsChecked: vi.fn(),
 }));
@@ -22,7 +21,6 @@ vi.mock('@/services/storageService', async (importOriginal) => {
     readAllInterviews: storageMock.readAllInterviews,
     getAllStudies: storageMock.getAllStudies,
     readStudyInterviews: storageMock.readStudyInterviews,
-    reconcileStudyOperations: storageMock.reconcileStudyOperations,
     exportAllInterviews: storageMock.exportAllInterviews,
     exportAllInterviewsChecked: storageMock.exportAllInterviewsChecked,
   };
@@ -53,19 +51,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   router.push.mockReset();
   storageMock.getAllStudies.mockResolvedValue({ studies: [], outcome: { status: 'ok' } });
-  storageMock.reconcileStudyOperations.mockResolvedValue({
-    success: true,
-    completed: 0,
-    rolledBack: 0,
-    stillPending: 0,
-  });
 });
 
 describe('Dashboard register table', () => {
   it('renders the "Interviews" heading, not "Interview Dashboard"', async () => {
     storageMock.readAllInterviews.mockResolvedValue({
       status: 'ok',
-      value: { interviews: [], pendingStudies: [] },
+      value: { interviews: [] },
     });
 
     renderDashboard();
@@ -78,7 +70,7 @@ describe('Dashboard register table', () => {
     const interview = makeStoredInterview({ studyName: 'Study Alpha' });
     storageMock.readAllInterviews.mockResolvedValue({
       status: 'ok',
-      value: { interviews: [interview], pendingStudies: [] },
+      value: { interviews: [interview] },
     });
 
     renderDashboard();
@@ -98,7 +90,7 @@ describe('Dashboard register table', () => {
     const legacy = makeStoredInterview({ id: 'interview-legacy', studyName: 'Study Beta' });
     storageMock.readAllInterviews.mockResolvedValue({
       status: 'ok',
-      value: { interviews: [recorded, legacy], pendingStudies: [] },
+      value: { interviews: [recorded, legacy] },
     });
 
     renderDashboard();
@@ -121,7 +113,7 @@ describe('Dashboard register table', () => {
     });
     storageMock.readAllInterviews.mockResolvedValue({
       status: 'ok',
-      value: { interviews: [interview], pendingStudies: [] },
+      value: { interviews: [interview] },
     });
 
     renderDashboard();
@@ -135,28 +127,12 @@ describe('Dashboard register table', () => {
     );
   });
 
-  it('disables Export All while a study operation is pending', async () => {
-    const interview = makeStoredInterview({ studyName: 'Study Alpha' });
-    storageMock.readAllInterviews.mockResolvedValue({
-      status: 'ok',
-      value: {
-        interviews: [interview],
-        pendingStudies: [{ id: 'pending-1', reconciliationPending: true, operationId: 'op-1', phase: 'creating' }],
-      },
-    });
-
-    renderDashboard();
-
-    const exportButton = await screen.findByRole('button', { name: 'Export All' });
-    expect(exportButton).toBeDisabled();
-  });
-
   it('moves focus between row buttons with ArrowDown/ArrowUp without wrapping', async () => {
     const interviewA = makeStoredInterview({ id: 'interview-a', studyName: 'Study Alpha' });
     const interviewB = makeStoredInterview({ id: 'interview-b', studyName: 'Study Beta' });
     storageMock.readAllInterviews.mockResolvedValue({
       status: 'ok',
-      value: { interviews: [interviewA, interviewB], pendingStudies: [] },
+      value: { interviews: [interviewA, interviewB] },
     });
 
     renderDashboard();
@@ -183,7 +159,7 @@ describe('Dashboard register table', () => {
     const study = makeStoredStudy({ id: studyId, config: makeStudyConfig({ id: studyId, name: 'Selected study' }) });
     const interview = makeStoredInterview({ studyId, studyName: 'Selected study' });
     storageMock.getAllStudies.mockResolvedValue({ studies: [study], outcome: { status: 'ok' } });
-    storageMock.readAllInterviews.mockResolvedValue({ status: 'ok', value: { interviews: [interview], pendingStudies: [] } });
+    storageMock.readAllInterviews.mockResolvedValue({ status: 'ok', value: { interviews: [interview] } });
     storageMock.readStudyInterviews.mockResolvedValue({ status: 'ok', value: [interview] });
     storageMock.exportAllInterviewsChecked.mockResolvedValue({ status: 'unavailable', error: 'Synthetic export failure', retryable: true });
     renderDashboard();

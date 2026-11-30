@@ -56,7 +56,7 @@ const PROVIDER_KEYS = { gemini: 'GEMINI_API_KEY', claude: 'ANTHROPIC_API_KEY', o
 
 /**
  * Simulates the public readiness endpoints of a deployed installation from
- * the fake account state, including F2 bootstrap semantics: a fresh
+ * the fake account state, including bootstrap semantics: a fresh
  * workspace object initializes on the first readiness call only while
  * WORKSPACE_BOOTSTRAP is open|recovery.
  */
@@ -79,7 +79,7 @@ function simulate(state, origin, pathname) {
   ]) if (!worker.secrets[secret]) errors.push(code);
   const key = PROVIDER_KEYS[vars.AI_PROVIDER];
   if (!key || !worker.secrets[key]) errors.push('missing_ai_provider_key');
-  // RT-11 route rules (src/lib/providers/endpoint.ts providerRouteErrors).
+  // The route rules of src/lib/providers/endpoint.ts (providerRouteErrors).
   const transport = vars.AI_TRANSPORT || 'direct';
   if (transport === 'cloudflare-gateway') {
     if (!/^[a-f0-9]{32}$/.test(vars.CF_AI_GATEWAY_ACCOUNT_ID ?? '')) errors.push('invalid_cf_ai_gateway_account_id');
@@ -111,15 +111,17 @@ function simulate(state, origin, pathname) {
   }
   const ready = configuration && !workspaceError;
   const publicErrors = configuration ? (workspaceError ? [workspaceError] : []) : errors;
-  const view = { mode: 'standalone', aiTransport: transport, oauth: { google: false, github: false }, ready, errors: publicErrors, analysisExecution: 'queued-v2' };
+  // As the Worker answers: the transport is null while AI_TRANSPORT is unsupported.
+  const resolved = transport === 'direct' || transport === 'cloudflare-gateway';
   if (pathname === '/api/health/ready') {
     return {
       status: ready ? 200 : 503,
-      body: { ready, mode: 'standalone', target: 'cloudflare', checks: { configuration, workspaceStore: configuration && !workspaceError, analysisQueue: true } },
+      body: { ready, checks: { configuration, workspaceStore: configuration && !workspaceError, analysisQueue: true } },
     };
   }
-  if (pathname === '/api/config/readiness') return { status: 200, body: view };
-  if (pathname === '/api/config/mode') return { status: 200, body: view };
+  if (pathname === '/api/config/readiness') {
+    return { status: 200, body: { aiTransport: resolved ? transport : null, ready, errors: publicErrors } };
+  }
   return { status: 404, body: { error: 'not found' } };
 }
 
@@ -200,7 +202,7 @@ function simulateApi(state, request, body) {
 
 /**
  * The gateway endpoint, as the design expects it to answer a request with no
- * provider credential (gw-final §5; the exact bodies are a remote gate):
+ * provider credential (the exact bodies are a remote gate):
  * without a valid Run token 401 AiGatewayError 2009; with one, 400
  * AiGatewayError because a provider key is required. A request carrying a
  * provider credential would be a provider call: it is recorded as such.
@@ -240,7 +242,8 @@ async function startOrigin(stateFile) {
       response.end(JSON.stringify(result.body));
       return;
     }
-    state.http.requests.push({ origin, path: request.url });
+    // `deploys`: how many deploys had happened when the probe arrived.
+    state.http.requests.push({ origin, path: request.url, deploys: state.deploys.length });
     // `down`: nothing answers; `unroutedHosts`: a custom domain not yet attached.
     if (state.http.down || (state.http.unroutedHosts ?? []).includes(new URL(origin).hostname)) {
       writeState(state, stateFile);

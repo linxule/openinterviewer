@@ -27,7 +27,7 @@ function renderInterviewDetail(turn?: string) {
 }
 
 // turn 1: interviewer · turn 2: participant, carries a curly-quoted capitalized
-// word the verified ref cites straight and lowercase (span-fidelity, B9.1) ·
+// word the verified ref cites straight and lowercase (span fidelity) ·
 // turn 3: interviewer, carries text a wrong-speaker ref will (wrongly) cite ·
 // turn 4: participant filler, keeping the transcript at four messages.
 const interview = makeStoredInterview({
@@ -135,7 +135,7 @@ describe('InterviewDetail trace surface', () => {
     expect(li?.querySelector('[aria-expanded]')).toBeNull();
   });
 
-  it('an old-shape theme renders its evidence as a Slice F supporting passage: serif, unquoted, no trigger, no wine', async () => {
+  it('an old-shape theme renders its evidence as a supporting passage: serif, unquoted, no trigger, no wine', async () => {
     await openAnalysisTab();
 
     const passage = screen.getByText('Participant framed the change as a relief rather than a disruption.');
@@ -198,7 +198,7 @@ describe('InterviewDetail trace surface', () => {
     expect(container.querySelectorAll('svg').length).toBe(0);
   });
 
-  it('rendering with turn="2" (L11) puts the Transcript tab in view, focuses turn 2, and rings it', async () => {
+  it('rendering with turn="2" puts the Transcript tab in view, focuses turn 2, and rings it', async () => {
     renderInterviewDetail('2');
     await screen.findByText('What made you decide to open it today?');
 

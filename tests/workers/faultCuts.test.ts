@@ -31,7 +31,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('M0 transaction cut on the WorkspaceStore storage (JOB-05)', () => {
+describe('M0 transaction cut on the WorkspaceStore storage', () => {
   it('M0: a throw after SQL and an awaited setAlarm inside storage.transaction rolls back both on the WorkspaceStore storage', async () => {
     const observed = await runInDurableObject(workspaceStub(), async (_instance, state) => {
       state.storage.sql.exec(`CREATE TABLE IF NOT EXISTS m0_probe_rows (id TEXT PRIMARY KEY)`);
@@ -60,8 +60,8 @@ describe('M0 transaction cut on the WorkspaceStore storage (JOB-05)', () => {
   });
 });
 
-describe('bootstrap metadata after the migrations (ST-09)', () => {
-  it('ST-09: an object whose migrations committed but whose metadata insert never ran initializes it on the next start without re-running migrations', async () => {
+describe('bootstrap metadata after the migrations', () => {
+  it('an object whose migrations committed but whose metadata insert never ran initializes it on the next start without re-running migrations', async () => {
     const stub = workspaceStub();
     expect(await stub.readiness()).toEqual({ status: 'ready', maintenance: 'open' });
     // The durable state a process death between applyMigrations and the
@@ -85,8 +85,8 @@ describe('bootstrap metadata after the migrations (ST-09)', () => {
   });
 });
 
-describe('watchdog epoch fence (JOB-10)', () => {
-  it('JOB-10: a due job still carrying another recovery epoch is settled recovery-required by the alarm, never dispatched', async () => {
+describe('watchdog epoch fence', () => {
+  it('a due job still carrying another recovery epoch is settled recovery-required by the alarm, never dispatched', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     // A restored row that escaped activation: it may already have executed.

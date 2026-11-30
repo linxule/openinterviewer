@@ -1,4 +1,4 @@
-// Credential generation and protected input (SETUP-02). Values live only in
+// Credential generation and protected input. Values live only in
 // memory: they are never logged, written into state files or passed in argv.
 
 import { createHash, randomBytes } from 'node:crypto';

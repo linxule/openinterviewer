@@ -1,10 +1,6 @@
-// Client admission identity (RT-07).
-//
-// Cloudflare: the custom Worker entrypoint derives the identity from the
+// Client admission identity. The Worker entrypoint derives it from the
 // validated CF-Connecting-IP header only and carries it in the invocation
-// context. Route code never re-reads forwarding headers on this target.
-// Node: the existing header chain (x-vercel-forwarded-for, x-forwarded-for,
-// x-real-ip, first element) is preserved unchanged behind its own adapter.
+// context. Route code never re-reads forwarding headers.
 
 import type { AdmissionIdentity } from './workerInvocation';
 
@@ -79,7 +75,7 @@ export function normalizeClientAddress(raw: string | null | undefined): string |
 
 type HeaderSource = { get(name: string): string | null };
 
-/** Identity at the Cloudflare ingress boundary (called by the Worker entrypoint). */
+/** Identity at the ingress boundary (called by the Worker entrypoint). */
 export function cloudflareAdmissionIdentity(headers: HeaderSource): AdmissionIdentity {
   // Workers subrequests carry CF-Worker. Its value is caller-influenced and is
   // never a budget key; its presence alone is a conservative refusal signal.
@@ -90,36 +86,14 @@ export function cloudflareAdmissionIdentity(headers: HeaderSource): AdmissionIde
   return address ? { kind: 'address', address } : { kind: 'unknown', reason: 'invalid' };
 }
 
-/** The existing Node/Vercel header chain, preserved byte-for-byte. */
-export function nodeForwardedAddress(headers: HeaderSource): string {
-  const forwarded = headers.get('x-vercel-forwarded-for')
-    || headers.get('x-forwarded-for')
-    || headers.get('x-real-ip')
-    || 'unknown';
-  return forwarded.split(',')[0].trim() || 'unknown';
-}
-
 /**
- * The Node header chain's first address as an admission identity, normalized
- * like CF-Connecting-IP. Used only by the Node sign-in budget; participant
- * limits on Node keep the raw nodeForwardedAddress value.
- */
-export function nodeAdmissionIdentity(headers: HeaderSource): AdmissionIdentity {
-  const raw = nodeForwardedAddress(headers);
-  if (raw === 'unknown') return { kind: 'unknown', reason: 'missing' };
-  const address = normalizeClientAddress(raw);
-  return address ? { kind: 'address', address } : { kind: 'unknown', reason: 'invalid' };
-}
-
-/**
- * The researcher sign-in budget's client subject (both standalone targets).
- * IPv4, including IPv4-mapped IPv6, is the full address. IPv6 is its /64, the
- * first four groups of the full form (owner amendment to RT-07, 25 September
- * 2026): one host commonly holds a whole /64, so a per-address key would give
- * it a fresh window for every address it rotates through. The `address64:`
- * tag keeps /64 subjects apart from every IPv4 subject. Requests without a
- * usable address share one `unknown` subject and Workers subrequests one
- * `subrequest` subject.
+ * The researcher sign-in budget's client subject. IPv4, including IPv4-mapped
+ * IPv6, is the full address. IPv6 is its /64, the first four groups of the
+ * full form: one host commonly holds a whole /64, so a per-address key would
+ * give it a fresh window for every address it rotates through. The
+ * `address64:` tag keeps /64 subjects apart from every IPv4 subject. Requests
+ * without a usable address share one `unknown` subject and Workers
+ * subrequests one `subrequest` subject.
  */
 export function signInBudgetSubject(identity: AdmissionIdentity | null): string {
   if (identity?.kind === 'subrequest') return 'subrequest';

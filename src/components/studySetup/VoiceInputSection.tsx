@@ -8,7 +8,6 @@ export interface VoiceInputSectionProps {
   onEdit: () => void;
   /** This installation can transcribe with Cloudflare Workers AI. */
   transcriptionAvailable: boolean;
-  hosted: boolean;
 }
 
 const OPTIONS: { value: VoiceInputMode; label: string; detail: string }[] = [
@@ -30,7 +29,7 @@ const OPTIONS: { value: VoiceInputMode; label: string; detail: string }[] = [
   },
 ];
 
-export function VoiceInputSection({ draft, editing, onEdit, transcriptionAvailable, hosted }: VoiceInputSectionProps) {
+export function VoiceInputSection({ draft, editing, onEdit, transcriptionAvailable }: VoiceInputSectionProps) {
   const current = OPTIONS.find((option) => option.value === draft.voiceInput) ?? OPTIONS[0];
   return (
     <Section
@@ -44,7 +43,7 @@ export function VoiceInputSection({ draft, editing, onEdit, transcriptionAvailab
       <fieldset className="space-y-3">
         <legend className="sr-only">Voice input</legend>
         {OPTIONS.map((option) => {
-          const unavailable = option.value === 'installation' && (hosted || !transcriptionAvailable) && draft.voiceInput !== 'installation';
+          const unavailable = option.value === 'installation' && !transcriptionAvailable && draft.voiceInput !== 'installation';
           return (
             <label key={option.value} className={`flex items-start gap-3 font-sans ${unavailable ? 'opacity-50' : ''}`}>
               <input
@@ -64,11 +63,9 @@ export function VoiceInputSection({ draft, editing, onEdit, transcriptionAvailab
           );
         })}
       </fieldset>
-      {(hosted || !transcriptionAvailable) && (
+      {!transcriptionAvailable && (
         <p className="max-w-measure font-sans text-[13px] leading-[20px] text-ink-500">
-          {hosted
-            ? 'Transcription by this installation is not offered on the hosted service.'
-            : 'Transcription by this installation is not set up. On Cloudflare, update the installation (it adds the Workers AI binding); on Node, set CLOUDFLARE_WORKERS_AI_ACCOUNT_ID and CLOUDFLARE_WORKERS_AI_TOKEN.'}
+          Transcription by this installation is not set up. Update the installation (it adds the Workers AI binding).
         </p>
       )}
     </Section>

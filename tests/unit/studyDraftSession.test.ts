@@ -9,7 +9,7 @@ import {
 } from '@/lib/studyDraftSession';
 
 /**
- * The browser-session bookkeeping lifted out of StudySetup.tsx (C6): storage
+ * The browser-session bookkeeping lifted out of StudySetup.tsx: storage
  * keys, the UUID shape, the authority epoch, and the create-key adoption
  * rule. Exercised directly for the first time — previously only through a
  * full component render.

@@ -134,24 +134,11 @@ describe('Consent server recording', () => {
     expect(screen.getByText(/retention, access, and deletion details/i)).toBeInTheDocument();
   });
 
-  it('discloses Vercel AI Gateway and the pinned upstream provider', () => {
-    useStore.getState().beginParticipantSession(
-      makeStudyConfig({ id: 'study-gateway', aiProvider: 'openai', aiModel: 'gpt-5.6-terra' }),
-      'participant-handle-gateway-123456',
-      'gateway',
-    );
-
-    render(<Consent />);
-
-    expect(screen.getByText(/sent through Vercel AI Gateway to OpenAI/i)).toBeInTheDocument();
-    expect(screen.getByText(/model fallback is disabled/i)).toBeInTheDocument();
-  });
-
   it.each([
     ['gemini', 'gemini-3.7-flash', 'Google Gemini'],
     ['claude', 'claude-sonnet-5', 'Anthropic Claude'],
     ['openai', 'gpt-5.6-terra', 'OpenAI'],
-  ] as const)('RT-11: discloses Cloudflare AI Gateway for %s, with no logging or caching and no EU pinning', (provider, model, label) => {
+  ] as const)('discloses Cloudflare AI Gateway for %s, with no logging or caching and no EU pinning', (provider, model, label) => {
     useStore.getState().beginParticipantSession(
       makeStudyConfig({ id: `study-cf-${provider}`, aiProvider: provider, aiModel: model }),
       `participant-handle-cf-${provider}-123456`,
@@ -168,7 +155,7 @@ describe('Consent server recording', () => {
     expect(screen.getByRole('button', { name: /I consent — begin the interview/i })).toBeEnabled();
   });
 
-  it('RT-11: discloses Cloudflare AI Gateway before OpenRouter and its upstream routing', () => {
+  it('discloses Cloudflare AI Gateway before OpenRouter and its upstream routing', () => {
     useStore.getState().beginParticipantSession(
       makeStudyConfig({ id: 'study-cf-openrouter', aiProvider: 'openrouter', aiModel: 'openai/gpt-5.6-terra' }),
       'participant-handle-cf-openrouter-123456',
@@ -183,7 +170,7 @@ describe('Consent server recording', () => {
     expect(notice).toHaveTextContent('Cloudflare may process them outside the EU.');
   });
 
-  it('D9: records consent for the transport it disclosed', async () => {
+  it('records consent for the transport it disclosed', async () => {
     useStore.getState().beginParticipantSession(
       makeStudyConfig({ id: 'study-a' }),
       'participant-handle-a-123456',

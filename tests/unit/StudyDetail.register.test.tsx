@@ -110,7 +110,7 @@ describe('StudyDetail register table', () => {
     );
   });
 
-  it('numbers rows by participant chronology (Ruling 2), not by newest-first array position', async () => {
+  it('numbers rows by participant chronology, not by newest-first array position', async () => {
     const config = makeStudyConfig({ id: 'study-reverse', name: 'Reverse Order Study' });
     storageMock.readStudy.mockResolvedValue(ok(makeStoredStudy({ id: 'study-reverse', config, revision: 1 })));
     // Array order is [newer, older] (newest-first, as the real collection
@@ -209,7 +209,7 @@ describe('StudyDetail register table', () => {
       makeStoredStudy({ id: 'study-single', config, revision: 1, interviewCount: 1 })
     ));
     storageMock.readStudyInterviews.mockResolvedValue(ok([
-      // Analyzed, so the header's "N awaiting analysis" clause (P11.4) does
+      // Analyzed, so the header's "N awaiting analysis" clause does
       // not append to the string this test is actually about: pluralization.
       makeStoredInterview({
         id: 'interview-single', studyId: 'study-single',

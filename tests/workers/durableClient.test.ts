@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { createHmac } from 'node:crypto';
-import { hashConsentText } from '../../src/lib/participantConsent';
+import { createHash } from 'node:crypto';
 import {
   analysisRequestFingerprint,
   analysisRequestKeyDigest,
@@ -76,10 +76,9 @@ function fakeNamespace(answer: (method: string, input: unknown) => unknown) {
   return { namespace, calls, names, jurisdictions };
 }
 
-describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
-  it('ST-01: selects the configured workspace and reaches the real object', async () => {
+describe('durable client against the real object', () => {
+  it('selects the configured workspace and reaches the real object', async () => {
     const store = realStore();
-    expect(store.backend).toBe('durable-object');
     expect(await store.readiness()).toEqual({ status: 'ready', maintenance: 'open' });
     const input = await createStudyInput();
     expect(await store.createStudy(input)).toEqual({ status: 'created', study: input.candidate, replayed: false });
@@ -88,7 +87,7 @@ describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
     expect(await store.listStudies(10, { view: 'full' })).toEqual({ status: 'ok', items: [input.candidate] });
   });
 
-  it('ST-03: a link code is returned once as 43 opaque characters and only its sha256 digest is stored', async () => {
+  it('a link code is returned once as 43 opaque characters and only its sha256 digest is stored', async () => {
     const store = realStore();
     const study = await createStudyInput();
     await store.createStudy(study);
@@ -113,11 +112,11 @@ describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
     expect((await store.getParticipantLinkById({ linkId: created.link.id, now: T0 })).status).toBe('found');
   });
 
-  it('ST-03: minted codes are always 43 base64url characters', () => {
+  it('minted codes are always 43 base64url characters', () => {
     for (let index = 0; index < 200; index += 1) expect(mintParticipantLinkCode()).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
-  it('ST-03: consent is bound to the same hash participantConsent.ts computes', async () => {
+  it('consent is bound to the SHA-256 of the exact consent text', async () => {
     const store = realStore();
     const study = await createStudyInput();
     await store.createStudy(study);
@@ -125,12 +124,12 @@ describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
     const binding = { participantSessionId: crypto.randomUUID(), studyId: study.candidate.id, studyRevision: 1, consentText };
     const recorded = await store.recordConsent({ ...binding, now: T0 });
     if (recorded.status !== 'accepted') throw new Error(recorded.status);
-    expect(recorded.consent.consentHash).toBe(hashConsentText(consentText));
+    expect(recorded.consent.consentHash).toBe(createHash('sha256').update(consentText).digest('hex'));
     expect(await store.verifyConsent({ ...binding, now: T0 + 1 })).toEqual(recorded);
     expect(await store.verifyConsent({ ...binding, consentText: 'Edited consent', now: T0 + 1 })).toEqual({ status: 'mismatch' });
   });
 
-  it('ST-06: admission scope keys are HMAC-salted before they reach storage', async () => {
+  it('admission scope keys are HMAC-salted before they reach storage', async () => {
     const store = realStore();
     const rawKey = 'rate-limit:greeting:client:60:study:203.0.113.7';
     const counters = [{ key: rawKey, maximum: 1, windowSeconds: 60 }];
@@ -153,7 +152,7 @@ describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
       .toEqual({ status: 'unavailable' });
   });
 
-  it('JOB-01: completion through the client re-verifies consent from its text and mints the initial job id', async () => {
+  it('completion through the client re-verifies consent from its text and mints the initial job id', async () => {
     const store = realStore();
     const studyInput = await createStudyInput();
     await store.createStudy(studyInput);
@@ -180,8 +179,6 @@ describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
       now: T0,
     };
 
-    expect(await store.persistCompletedInterview({ ...input, initialAnalysis: undefined })).toEqual({ status: 'unavailable' });
-    expect(await store.persistCompletedInterview({ ...input, consent: undefined })).toEqual({ status: 'unavailable' });
     expect(await store.persistCompletedInterview({ ...input, consent: { ...binding, consentText: 'other' } }))
       .toEqual({ status: 'consent-required' });
     expect(await store.persistCompletedInterview(input)).toEqual({ status: 'created' });
@@ -196,7 +193,7 @@ describe('durable client against the real object (ST-01, ST-03, ST-06)', () => {
     expect(listed.status === 'ok' && listed.items.length).toBe(1);
   });
 
-  it('ST-07: aggregate and sample operations pass through with a server-side clock', async () => {
+  it('aggregate and sample operations pass through with a server-side clock', async () => {
     const store = realStore();
     const studyInput = await createStudyInput();
     await store.createStudy(studyInput);
@@ -234,7 +231,7 @@ function countingNamespace() {
   return { namespace, calls };
 }
 
-describe('durable client collections (ST-08)', () => {
+describe('durable client collections', () => {
   /** Ordinary interviews: `turns` turns of about 1,000 ASCII characters (about 1.1 KB stored per turn). */
   async function insertOrdinaryInterviews(studyId: string, rows: number, turns = 40): Promise<number> {
     return runInDurableObject(workspaceStub(), (_instance, state) => {
@@ -261,7 +258,7 @@ describe('durable client collections (ST-08)', () => {
     });
   }
 
-  it('ST-08: the route maximum of 1,000 ordinary interviews loads through keyset pages, newest first; one more is too-large', async () => {
+  it('the route maximum of 1,000 ordinary interviews loads through keyset pages, newest first; one more is too-large', async () => {
     const store = realStore();
     const study = await createStudyInput();
     await store.createStudy(study);
@@ -286,7 +283,7 @@ describe('durable client collections (ST-08)', () => {
     expect(await store.listInterviews({ scope: 'all', maximum: 999 })).toEqual({ status: 'too-large', count: 1_000, maximum: 999 });
   });
 
-  it('ST-08: 1,000 ordinary long interviews (about 44 MB) are too-large for one Worker, however few that is against the count maximum', async () => {
+  it('1,000 ordinary long interviews (about 44 MB) are too-large for one Worker, however few that is against the count maximum', async () => {
     const store = realStore();
     const study = await createStudyInput();
     await store.createStudy(study);
@@ -321,7 +318,7 @@ describe('durable client collections (ST-08)', () => {
     });
   }
 
-  it('ST-08: records near the 512,000-byte save cap are too-large past the 16 MiB ceiling; the client stops within one row of it', async () => {
+  it('records near the 512,000-byte save cap are too-large past the 16 MiB ceiling; the client stops within one row of it', async () => {
     const study = await createStudyInput();
     await realStore().createStudy(study);
     const recordBytes = 500_000;
@@ -347,7 +344,7 @@ describe('durable client collections (ST-08)', () => {
     }
   });
 
-  it('ST-08: the same large records load while they fit under the ceiling', async () => {
+  it('the same large records load while they fit under the ceiling', async () => {
     const store = realStore();
     const study = await createStudyInput();
     await store.createStudy(study);
@@ -362,7 +359,7 @@ describe('durable client collections (ST-08)', () => {
     );
   });
 
-  it('ST-08: the client concatenates pages, requests each with its cursor and refuses inconsistent paging', async () => {
+  it('the client concatenates pages, requests each with its cursor and refuses inconsistent paging', async () => {
     captureStoreEvents();
     const item = (id: string) => ({ id }) as unknown;
     const pages: Record<string, unknown> = {
@@ -394,8 +391,8 @@ describe('durable client collections (ST-08)', () => {
   });
 });
 
-describe('durable client transport contract (ST-01, JOB-04)', () => {
-  it('ST-01: every operation uses a fresh stub selected by the configured name and jurisdiction', async () => {
+describe('durable client transport contract', () => {
+  it('every operation uses a fresh stub selected by the configured name and jurisdiction', async () => {
     const fake = fakeNamespace(() => ({ status: 'not-found' }));
     const store = createDurableWorkspaceStore({
       namespace: fake.namespace, workspaceId: 'ws_0123456789abcdef0123456789abcdef', jurisdiction: 'eu', rateLimitSalt: SALT,
@@ -410,7 +407,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     ]);
   });
 
-  it('ST-03: malformed link codes and ids are refused locally without an RPC', async () => {
+  it('malformed link codes and ids are refused locally without an RPC', async () => {
     const fake = fakeNamespace(() => ({ status: 'found' }));
     const store = createDurableWorkspaceStore({ namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
     expect(await store.resolveParticipantLinkByCode({ code: 'short', now: T0, purpose: 'exchange' })).toEqual({ status: 'not-found' });
@@ -419,7 +416,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it('JOB-04: retry digests are scoped by workspace, study, interview and key, and bound to the expected generation', async () => {
+  it('retry digests are scoped by workspace, study, interview and key, and bound to the expected generation', async () => {
     const fake = fakeNamespace(() => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } }));
     const store = createDurableWorkspaceStore({ namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
     const key = crypto.randomUUID();
@@ -449,7 +446,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     expect(await analysisRequestFingerprint(2)).not.toBe(sent.requestFingerprint);
   });
 
-  it('ST-01: a thrown RPC is never success: reads are unavailable and mutations ambiguous where their union allows', async () => {
+  it('a thrown RPC is never success: reads are unavailable and mutations ambiguous where their union allows', async () => {
     const fake = fakeNamespace(() => {
       throw new Error('synthetic transport failure');
     });
@@ -496,7 +493,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     })).toEqual(unavailable);
   });
 
-  it('ST-01: a committed-but-lost completion reply is reported as ambiguous, never created', async () => {
+  it('a committed-but-lost completion reply is reported as ambiguous, never created', async () => {
     const fake = fakeNamespace(() => {
       throw new Error('synthetic lost reply');
     });
@@ -516,7 +513,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     })).toEqual({ status: 'ambiguous' });
   });
 
-  it('ST-01: a reply outside an operation\'s closed status union is never passed through', async () => {
+  it('a reply outside an operation\'s closed status union is never passed through', async () => {
     const events = captureStoreEvents();
     const fake = fakeNamespace((method) => (method === 'saveAggregate' ? 'surprise' : { status: 'surprise' }));
     const store = createDurableWorkspaceStore({ namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
@@ -583,7 +580,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     expect(JSON.stringify(logged)).not.toContain('surprise');
   });
 
-  it('ST-01: persist replies pass through only from the known set; a hold must name a known reason', async () => {
+  it('persist replies pass through only from the known set; a hold must name a known reason', async () => {
     const events = captureStoreEvents();
     let reply: unknown = null;
     const fake = fakeNamespace(() => reply);
@@ -604,7 +601,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
 
     for (const status of [
       'created', 'duplicate', 'conflict', 'study-not-found', 'links-disabled', 'revision-stale', 'rate-limited',
-      'persist-guard', 'unavailable', 'ambiguous', 'link-inactive', 'consent-required',
+      'unavailable', 'ambiguous', 'link-inactive', 'consent-required',
     ]) {
       reply = { status };
       expect(await persist()).toEqual({ status });
@@ -631,7 +628,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     })));
   });
 
-  it('ST-01: readiness names a known maintenance state; an unknown hold reason on any operation is refused', async () => {
+  it('readiness names a known maintenance state; an unknown hold reason on any operation is refused', async () => {
     captureStoreEvents();
     const replies: Record<string, unknown> = {};
     const fake = fakeNamespace((method) => replies[method]);
@@ -666,7 +663,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     })).toBe('held');
   });
 
-  it('ST-01: paging replies must carry their rows, cursor and count', async () => {
+  it('paging replies must carry their rows, cursor and count', async () => {
     captureStoreEvents();
     const replies: Record<string, unknown> = {};
     const fake = fakeNamespace((method) => replies[method]);
@@ -691,7 +688,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     expect(await store.listInterviews({ scope: 'all', maximum: 5 })).toEqual({ status: 'ok', items: [] });
   });
 
-  it('F26: aggregate input reads forward exactly their fields and a purpose, defaulting to the stricter aggregate', async () => {
+  it('aggregate input reads forward exactly their fields and a purpose, defaulting to the stricter aggregate', async () => {
     const fake = fakeNamespace(() => ({ status: 'ok', interviews: [], nextCursor: null, totalEligible: 0 }));
     const store = createDurableWorkspaceStore({ namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
     const base = { studyId: 'study-a', studyRevision: 2, cursor: 'cursor', pageSize: 10, maxPageBytes: 100 };
@@ -707,7 +704,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     ]);
   });
 
-  it('F26: against the real object, draining serves follow-up inputs and refuses aggregate inputs', async () => {
+  it('against the real object, draining serves follow-up inputs and refuses aggregate inputs', async () => {
     const store = realStore();
     const studyInput = await createStudyInput();
     await store.createStudy(studyInput);
@@ -729,7 +726,7 @@ describe('durable client transport contract (ST-01, JOB-04)', () => {
     expect(await store.readAggregateInputs(request)).toEqual({ status: 'unavailable' });
   });
 
-  it('ST-01: malformed RPC replies are refused and export sequence checks return the bare status', async () => {
+  it('malformed RPC replies are refused and export sequence checks return the bare status', async () => {
     captureStoreEvents();
     const replies: Record<string, unknown> = { getStudy: null, verifyExportSequence: { status: 'changed' }, saveAggregate: { status: 'saved' } };
     const fake = fakeNamespace((method) => replies[method]);

@@ -1,6 +1,6 @@
 // Maintenance modes, operator status, in-flight classification,
 // recovery-epoch activation and the point-in-time restore entry point in the
-// real WorkspaceStore (OPS-01, OPS-03, JOB-10).
+// real WorkspaceStore.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { gate, type OperationClass, type WorkspaceContext, type WorkspaceEnv } from '../../cloudflare/workspace/context';
@@ -157,8 +157,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('operator status (OPS-01)', () => {
-  it('OPS-01: reports table counts, job states, oldest active age, alarm and epoch without research content', async () => {
+describe('operator status', () => {
+  it('reports table counts, job states, oldest active age, alarm and epoch without research content', async () => {
     await withSql((sql) => {
       seedJob(sql, 1, 'pending', { allocatedAt: NOW - 60_000 });
       seedJob(sql, 2, 'claimed');
@@ -185,8 +185,8 @@ describe('operator status (OPS-01)', () => {
   });
 });
 
-describe('maintenance transitions (OPS-01)', () => {
-  it('OPS-01: compare-and-set transitions follow the allowed graph, resolve lost replies and audit without content', async () => {
+describe('maintenance transitions', () => {
+  it('compare-and-set transitions follow the allowed graph, resolve lost replies and audit without content', async () => {
     const stub = workspaceStub();
     const now = Date.now();
     expect(await stub.transitionMaintenance({ expectedState: 'open', expectedVersion: 0, nextState: 'frozen', now })).toEqual({ status: 'invalid-transition' });
@@ -216,7 +216,7 @@ describe('maintenance transitions (OPS-01)', () => {
     }
   });
 
-  it('OPS-01: maintenance matrix — draining refuses entry and researcher mutations but keeps consent, admission and settlement; frozen and recovery refuse writes; reads stay open', async () => {
+  it('maintenance matrix — draining refuses entry and researcher mutations but keeps consent, admission and settlement; frozen and recovery refuse writes; reads stay open', async () => {
     const env = testEnv as unknown as WorkspaceEnv;
     const classes: OperationClass[] = ['read', 'participant-entry', 'participant-session', 'researcher-mutation', 'researcher-ai', 'job-settlement'];
     const expected: Record<MaintenanceState, OperationClass[]> = {
@@ -282,7 +282,7 @@ describe('maintenance transitions (OPS-01)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('OPS-01: freezing with in-flight attempts requires explicit classification (claimed → pending, started → recovery-required)', async () => {
+  it('freezing with in-flight attempts requires explicit classification (claimed → pending, started → recovery-required)', async () => {
     const claimed = await withSql((sql) => seedJob(sql, 20, 'claimed'));
     const started = await withSql((sql) => seedJob(sql, 21, 'started'));
     const pending = await withSql((sql) => seedJob(sql, 22, 'pending'));
@@ -310,8 +310,8 @@ describe('maintenance transitions (OPS-01)', () => {
     expect(queueSends).toEqual([]);
   });
 
-  it('OPS-01/JOB-05: leaving frozen re-arms the alarm by the object clock, in the transition, whatever the caller clock says', async () => {
-    // An overdue job and a caller clock a week ahead (F14: caller time is advisory).
+  it('leaving frozen re-arms the alarm by the object clock, in the transition, whatever the caller clock says', async () => {
+    // An overdue job and a caller clock a week ahead (caller time is advisory).
     const callerNow = Date.now() + 7 * 24 * 3_600_000;
     await withSql((sql) => {
       const overdue = seedJob(sql, 30, 'pending', { nextDueAt: Date.now() - 1_000 });
@@ -332,7 +332,7 @@ describe('maintenance transitions (OPS-01)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('OPS-01/JOB-05: entering a held state leaves the alarm alone; classification uses the object clock for due times', async () => {
+  it('entering a held state leaves the alarm alone; classification uses the object clock for due times', async () => {
     const callerNow = Date.now() + 7 * 24 * 3_600_000;
     const claimed = await withSql((sql) => seedJob(sql, 32, 'claimed'));
     const alarm = Date.now() + 3_600_000;
@@ -350,7 +350,7 @@ describe('maintenance transitions (OPS-01)', () => {
   });
 });
 
-describe('recovery-epoch activation (JOB-10, OPS-03)', () => {
+describe('recovery-epoch activation', () => {
   async function restoredWorkspace(): Promise<void> {
     // A restored database: an old stored epoch and an old open state, with
     // nonterminal generations whose start markers may have been rewound.
@@ -363,7 +363,7 @@ describe('recovery-epoch activation (JOB-10, OPS-03)', () => {
     });
   }
 
-  it('JOB-10: a restored alarm and open state stay inert under the epoch mismatch', async () => {
+  it('a restored alarm and open state stay inert under the epoch mismatch', async () => {
     await restoredWorkspace();
     const pending = jobId(40);
     const before = await job(pending);
@@ -384,7 +384,7 @@ describe('recovery-epoch activation (JOB-10, OPS-03)', () => {
     expect(await transition('recovery', 'open')).toEqual({ status: 'held', reason: 'recovery-epoch-mismatch' });
   });
 
-  it('JOB-10/OPS-03: activation reconciles every nonterminal generation to recovery-required, then old envelopes, claims and results are rejected', async () => {
+  it('activation reconciles every nonterminal generation to recovery-required, then old envelopes, claims and results are rejected', async () => {
     await restoredWorkspace();
     const stub = workspaceStub();
     const now = Date.now();
@@ -427,7 +427,7 @@ describe('recovery-epoch activation (JOB-10, OPS-03)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('JOB-10: activation never re-adopts an epoch this object already superseded, and always advances the watermark', async () => {
+  it('activation never re-adopts an epoch this object already superseded, and always advances the watermark', async () => {
     const stub = workspaceStub();
     const configured = testEnv.ANALYSIS_RECOVERY_EPOCH;
     // A restored workspace with no nonterminal jobs: activation still moves the backup watermark.
@@ -453,7 +453,7 @@ describe('recovery-epoch activation (JOB-10, OPS-03)', () => {
       .toEqual([[OLD_EPOCH, configured]]);
   });
 
-  it('JOB-10: activation refuses an unset configured epoch and never adopts one from the request', async () => {
+  it('activation refuses an unset configured epoch and never adopts one from the request', async () => {
     await restoredWorkspace();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
     const outcome = await runInDurableObject(workspaceStub(), async (instance) => {
@@ -472,7 +472,7 @@ describe('recovery-epoch activation (JOB-10, OPS-03)', () => {
   });
 });
 
-describe('point-in-time restore entry point (OPS-03)', () => {
+describe('point-in-time restore entry point', () => {
   // workerd has no point-in-time recovery (its storage refuses both calls, see
   // the last test), so these tests call the real RPC method on the live
   // instance with the two storage methods and ctx.abort stubbed. Real: the
@@ -482,7 +482,7 @@ describe('point-in-time restore entry point (OPS-03)', () => {
   const UNDO = '0000007c-0000b26f-00001539-1c3e87bb37b3db5cc52eedb93cd3b96c';
   const DAY_MS = 24 * 3_600_000;
 
-  /** OPS-03 steps 1-3 done: frozen, and the deployment binds a new epoch the object has not activated. */
+  /** steps 1-3 done: frozen, and the deployment binds a new epoch the object has not activated. */
   async function rotatedAndFrozen(state: MaintenanceState = 'frozen', version = 5): Promise<void> {
     await withSql((sql) => {
       sql.exec(`UPDATE workspace_meta SET maintenance_state = ?, maintenance_version = ?, activated_epoch = ?`, state, version, OLD_EPOCH);
@@ -528,7 +528,7 @@ describe('point-in-time restore entry point (OPS-03)', () => {
     });
   }
 
-  it('OPS-03: refuses before any point-in-time storage call unless held at the expected version with the epoch already rotated', async () => {
+  it('refuses before any point-in-time storage call unless held at the expected version with the epoch already rotated', async () => {
     const configured = testEnv.ANALYSIS_RECOVERY_EPOCH;
     const cases: Array<[string, () => Promise<void>, RestoreBookmarkInput, Partial<WorkspaceEnv>, RestoreBookmarkOutcome]> = [
       ['an open workspace', () => withSql((sql) => {
@@ -574,7 +574,7 @@ describe('point-in-time restore entry point (OPS-03)', () => {
     }
   });
 
-  it('OPS-03: a time resolves to a bookmark, the restore is scheduled for the next session, the reply goes out, then the object restarts', async () => {
+  it('a time resolves to a bookmark, the restore is scheduled for the next session, the reply goes out, then the object restarts', async () => {
     await rotatedAndFrozen();
     const logged: string[] = [];
     vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
@@ -595,7 +595,7 @@ describe('point-in-time restore entry point (OPS-03)', () => {
     expect(logged.join('\n')).not.toContain(BOOKMARK.slice(0, 17));
   });
 
-  it('OPS-03: a bookmark is scheduled as given, from recovery as well as frozen; a platform refusal schedules nothing and never restarts', async () => {
+  it('a bookmark is scheduled as given, from recovery as well as frozen; a platform refusal schedules nothing and never restarts', async () => {
     await rotatedAndFrozen('recovery', 8);
     const direct = await restoreWithStubbedStorage(request({ expectedState: 'recovery', expectedVersion: 8 }));
     expect(direct.outcome).toEqual({ status: 'scheduled', bookmark: BOOKMARK, undoBookmark: UNDO });
@@ -613,7 +613,7 @@ describe('point-in-time restore entry point (OPS-03)', () => {
     expect(refused).toEqual({ outcome: { status: 'bookmark-refused' }, scheduled: 0, aborted: 0 });
   });
 
-  it('OPS-03: through the RPC stub the scheduled reply reaches the caller, then the object really resets and reopens', async () => {
+  it('through the RPC stub the scheduled reply reaches the caller, then the object really resets and reopens', async () => {
     // Only onNextSessionRestoreBookmark is stubbed; ctx.abort is workerd's own.
     // Locally the reopened object finds its storage unchanged (no restore is
     // applied); on Cloudflare it opens on the bookmark.
@@ -634,7 +634,7 @@ describe('point-in-time restore entry point (OPS-03)', () => {
     });
   });
 
-  it('OPS-03: the local runtime has no point-in-time recovery: through the RPC stub its storage refuses and nothing is scheduled', async () => {
+  it('the local runtime has no point-in-time recovery: through the RPC stub its storage refuses and nothing is scheduled', async () => {
     await rotatedAndFrozen();
     const stub = workspaceStub();
     expect(await stub.restoreToBookmark(request({ bookmark: null, at: Date.now() - 60_000 }))).toEqual({ status: 'bookmark-refused' });

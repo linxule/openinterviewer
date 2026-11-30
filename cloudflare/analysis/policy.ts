@@ -1,5 +1,5 @@
 // Queued-synthesis helpers shared by the Queue consumer and the WorkspaceStore
-// attachment check (JOB-02/08/09). The synthesis ceiling itself is the shared
+// attachment check. The synthesis ceiling itself is the shared
 // MAX_ATTACHED_SYNTHESIS_BYTES contract in analysisProtocol. Pure: no
 // bindings, no I/O, no provider modules, so the Durable Object can import it.
 

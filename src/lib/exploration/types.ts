@@ -135,7 +135,7 @@ export type ExplorationWriteOutcome =
 /** Optional capability on old test adapters; production backends implement it. */
 export interface ExplorationStorePort {
   /** Replay lookup precedes current-corpus/provider preflight; never admits work. */
-  lookup?(input: { studyId: string; keyDigest: string; requestFingerprint: string }): Promise<ExplorationLookupOutcome>;
+  lookup(input: { studyId: string; keyDigest: string; requestFingerprint: string }): Promise<ExplorationLookupOutcome>;
   reserve(input: ExplorationReservation): Promise<ExplorationReserveOutcome>;
   get(input: { studyId: string; answerId: string }): Promise<ExplorationReadOutcome>;
   list(input: { studyId: string; maximum: number; pageSize?: number; cursor?: string }): Promise<ExplorationListOutcome>;

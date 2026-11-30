@@ -1,6 +1,5 @@
 // Operational backup export/import and restore activation in the real
-// WorkspaceStore (OPS-02, OPS-03 local parts, ST-10, JOB-10). Tests in this
-// file run in order and share one object: a synthetic source workspace is
+// WorkspaceStore. Tests in this file run in order and share one object: a synthetic source workspace is
 // backed up, the object's storage is wiped to a pristine installation, and
 // the backup is imported into it.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -175,8 +174,8 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-describe('operational backup export (OPS-02)', () => {
-  it('OPS-02: the closed family list covers every authoritative table and column of the live schema', async () => {
+describe('operational backup export', () => {
+  it('the closed family list covers every authoritative table and column of the live schema', async () => {
     const schema = await withSql((sql) => {
       const tables = sql
         .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
@@ -211,7 +210,7 @@ describe('operational backup export (OPS-02)', () => {
     }
   });
 
-  it('OPS-02: backup export is refused while the workspace is open or draining', async () => {
+  it('backup export is refused while the workspace is open or draining', async () => {
     const stub = workspaceStub();
     expect(await stub.exportBackupPage({ watermark: null, family: 'studies', cursor: null, pageSize: 10 })).toEqual({ status: 'not-frozen' });
     await withSql((sql) => sql.exec(`UPDATE workspace_meta SET maintenance_state = 'draining'`));
@@ -219,7 +218,7 @@ describe('operational backup export (OPS-02)', () => {
     await withSql((sql) => sql.exec(`UPDATE workspace_meta SET maintenance_state = 'open'`));
   });
 
-  it('OPS-02: a frozen workspace exports every family in bounded pages under one watermark, preserving JSON types and absolute expiries', async () => {
+  it('a frozen workspace exports every family in bounded pages under one watermark, preserving JSON types and absolute expiries', async () => {
     await withSql(seedSource);
     sourceRows = await withSql(familyRows);
     // A researcher export's snapshot bookkeeping lives outside the SQL
@@ -243,7 +242,7 @@ describe('operational backup export (OPS-02)', () => {
     expect(text).not.toMatch(/SESSION_SECRET|ADMIN_PASSWORD|sk-synthetic|synthetic-session-secret|synthetic-rate-limit-salt/);
   });
 
-  it('OPS-02: a watermark change between pages is detected (mutation sequence or maintenance version)', async () => {
+  it('a watermark change between pages is detected (mutation sequence or maintenance version)', async () => {
     const stub = workspaceStub();
     const first = await stub.exportBackupPage({ watermark: null, family: 'studies', cursor: null, pageSize: 1 }) as BackupPage;
     expect(first).toMatchObject({ status: 'ok', watermark: { maintenanceVersion: 5, mutationSeq: 12 } });
@@ -262,8 +261,8 @@ describe('operational backup export (OPS-02)', () => {
   });
 });
 
-describe('operational backup import (ST-10, OPS-02)', () => {
-  it('ST-10: import refuses a populated workspace and a workspace outside recovery', async () => {
+describe('operational backup import', () => {
+  it('import refuses a populated workspace and a workspace outside recovery', async () => {
     const manifest = manifestOf(backup.records);
     const meta = chunksOf(backup.records)[0];
     expect(await importChunk(manifest, meta)).toEqual({ status: 'not-empty' });
@@ -275,7 +274,7 @@ describe('operational backup import (ST-10, OPS-02)', () => {
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned', state: 'recovery' });
   });
 
-  it('ST-10: import rejects out-of-order, corrupt and malformed chunks with counts and an error class only', async () => {
+  it('import rejects out-of-order, corrupt and malformed chunks with counts and an error class only', async () => {
     const manifest = manifestOf(backup.records);
     const chunks = chunksOf(backup.records);
     const studies = chunks.find((chunk) => chunk.family === 'studies')!;
@@ -320,7 +319,7 @@ describe('operational backup import (ST-10, OPS-02)', () => {
     expect(await workspaceStub().activateRecoveryEpoch({ expectedActivatedEpoch: OLD_EPOCH, now: Date.now() })).toEqual({ status: 'conflict' });
   });
 
-  it('ST-10: import reproduces counts, checksums, references and original expiries; duplicate chunks are idempotent', async () => {
+  it('import reproduces counts, checksums, references and original expiries; duplicate chunks are idempotent', async () => {
     const manifest = manifestOf(backup.records);
     for (const chunk of chunksOf(backup.records).slice(1)) {
       expect(await importChunk(manifest, chunk)).toEqual({ status: 'accepted', family: chunk.family, index: chunk.index, duplicate: false });
@@ -357,7 +356,7 @@ describe('operational backup import (ST-10, OPS-02)', () => {
       .toEqual({ status: 'rejected', errorClass: 'chunk-conflict', counts: { rows: changedRows.length } });
   });
 
-  it('JOB-10/ST-10: imported nonterminal jobs stay held until activation reconciles them to recovery-required', async () => {
+  it('imported nonterminal jobs stay held until activation reconciles them to recovery-required', async () => {
     const stub = workspaceStub();
     const envelope = { workspaceId: testEnv.WORKSPACE_ID, interviewId: 'iv-2', jobId: '00000000-0000-4000-8000-000000000002', generation: 1, claimNonce: 'claim-nonce-0123456789', now: Date.now() };
     expect(await stub.claimAnalysisJob({ ...envelope, recoveryEpoch: OLD_EPOCH })).not.toMatchObject({ status: 'claimed' });
@@ -377,7 +376,7 @@ describe('operational backup import (ST-10, OPS-02)', () => {
     expect(queueSends).toEqual([]);
   });
 
-  it('ST-10: import refuses a backup whose epoch was not rotated, and finalize refuses dangling references', async () => {
+  it('import refuses a backup whose epoch was not rotated, and finalize refuses dangling references', async () => {
     await reset();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
     const watermark = { maintenanceVersion: 1, mutationSeq: 1 };
@@ -404,7 +403,7 @@ describe('operational backup import (ST-10, OPS-02)', () => {
       .toEqual({ status: 'rejected', errorClass: 'reference-invalid', counts: { 'interviews.study_id': 1 } });
     expect(await transition('recovery', 'open')).toEqual({ status: 'held', reason: 'recovery-epoch-mismatch' });
   });
-  it('OPS-02/ST-10: an import is bound to one backup file; a second backup of the same source cannot be mixed in', async () => {
+  it('an import is bound to one backup file; a second backup of the same source cannot be mixed in', async () => {
     await reset();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
     const study = { id: 's-mix', config_json: JSON.stringify({ id: 's-mix', name: 'Mix' }), revision: 1, created_at: NOW, updated_at: NOW, interview_count: 0, is_locked: 0, sample_fixture: 0 };
@@ -447,7 +446,7 @@ describe('operational backup import (ST-10, OPS-02)', () => {
       .toEqual({ status: 'watermark-changed' });
   });
 
-  it('ST-10: the source metadata row must match the manifest watermark; oversized rows and SQL constraint violations are refused with counts only', async () => {
+  it('the source metadata row must match the manifest watermark; oversized rows and SQL constraint violations are refused with counts only', async () => {
     await reset();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
     const watermark = { maintenanceVersion: 1, mutationSeq: 1 };

@@ -91,15 +91,14 @@ export function isActiveAnalysis(state: ConfirmedAnalysis | null): boolean {
   return state?.status === 'pending' && state.phase !== 'not-scheduled';
 }
 
-/** Only the durable store writes a generation; Node records never carry one. */
+/** The store writes a generation when it schedules analysis; a record without one has none scheduled. */
 export function isDurableAnalysisRecord(interview: Pick<StoredInterview, 'analysis'>): boolean {
   return interview.analysis?.generation !== undefined;
 }
 
 /**
- * Durable work already queued or running for this interview. It is observed,
- * never requested again, so it stays out of any batch (F8). Node records keep
- * their legacy batch eligibility.
+ * Work already queued or running for this interview. It is observed, never
+ * requested again, so it stays out of any batch.
  */
 export function hasScheduledAnalysis(interview: Pick<StoredInterview, 'analysis' | 'synthesis'>): boolean {
   return isDurableAnalysisRecord(interview) && isActiveAnalysis(confirmedAnalysisFromRecord(interview));
@@ -110,7 +109,7 @@ export function isTerminalAnalysis(state: ConfirmedAnalysis | null): boolean {
 }
 
 /**
- * Monotonic adoption (API-03): a newer generation always wins, an older one is
+ * Monotonic adoption: a newer generation always wins, an older one is
  * rejected, and within one generation a persisted outcome never regresses to
  * pending. Returns `current` itself when the incoming state is rejected.
  */

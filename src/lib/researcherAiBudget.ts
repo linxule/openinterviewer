@@ -2,7 +2,6 @@ import { createHash } from 'crypto';
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE_NAME, verifySessionToken } from './auth';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from './canonicalStudy';
-import { isHostedMode } from './mode';
 import { logRequestEvent } from './requestLog';
 import {
   RESEARCHER_AI_KEY_PREFIX,
@@ -15,24 +14,17 @@ import {
 type Window = { maximum: number; windowSeconds: number };
 
 /**
- * Researcher AI budget on the standalone targets (Node and Cloudflare; D15).
- * Hosted mode keeps HOSTED_AI_RATE_LIMIT_POLICY and never charges this one.
+ * The researcher AI budget. `session` is one signed-in researcher session;
+ * `researcher` is the installation's workspace, which has one researcher
+ * account. There is no `network` scope: every call already needs the
+ * administrator session.
  *
- * `session` is one signed-in researcher session; `researcher` is the
- * installation's workspace (standalone has one researcher account). There is
- * no `network` scope: every call already needs the administrator session.
- *
- * Numbers follow HOSTED_AI_RATE_LIMIT_POLICY where the operation means the
- * same thing: aggregate, follow-up and analysis are researcher-only there too,
- * and 60 preview turns an hour is a participant's pace. Where hosted numbers
- * were sized for participants they are changed: a preview greeting restarts
- * whenever the researcher edits and re-previews (hosted: 3 per 10 minutes for
- * one participant session), and preview synthesis is a repeatable preview
- * (hosted: 2 a day, one participant save). The hosted `researcher` ceilings
- * for greeting, interview and synthesis also count every participant of the
- * researcher; here only the researcher's own calls count, so they are lower.
+ * Preview turns are sized at a participant's pace (60 an hour). A preview
+ * greeting restarts whenever the researcher edits and re-previews, and
+ * preview synthesis is repeatable, so both allow more than one participant
+ * session would need.
  */
-export const STANDALONE_RESEARCHER_AI_POLICY: Record<ResearcherAiOperation, { session: Window; researcher: Window }> = {
+export const RESEARCHER_AI_POLICY: Record<ResearcherAiOperation, { session: Window; researcher: Window }> = {
   greeting: {
     session: { maximum: 10, windowSeconds: 600 },
     researcher: { maximum: 200, windowSeconds: 86_400 },
@@ -83,9 +75,9 @@ function cookieValue(request: Request, name: string): string | null {
 
 /**
  * The researcher budget counters for this request, in policy order, or null
- * when the request carries no verified standalone researcher session. The
- * session subject is a digest of the verified session token (the standalone
- * token has no id claim), so a raw token never reaches a key.
+ * when the request carries no verified researcher session. The session
+ * subject is a digest of the verified session token (the token has no id
+ * claim), so a raw token never reaches a key.
  */
 export async function researcherAiCounters(
   request: Request,
@@ -94,9 +86,9 @@ export async function researcherAiCounters(
   const token = cookieValue(request, SESSION_COOKIE_NAME);
   if (!token || token.length > 8_192) return null;
   const session = await verifySessionToken(token);
-  if (!session.valid || session.researcherId !== undefined) return null;
+  if (!session.valid) return null;
   const sessionSubject = createHash('sha256').update(`researcher-session\u0000${token}`).digest('hex');
-  const policy = STANDALONE_RESEARCHER_AI_POLICY[operation];
+  const policy = RESEARCHER_AI_POLICY[operation];
   return [
     {
       key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:session:${policy.session.windowSeconds}:${sessionSubject}`,
@@ -144,10 +136,9 @@ function outcomeResponse(outcome: AdmissionOutcome, route: string): NextResponse
 }
 
 /**
- * Charge the researcher AI budget before a researcher-initiated provider call
- * on a standalone target: null to proceed, else 429 (Retry-After), a held
- * workspace 503, or 503 fail-closed when the session or the budget store
- * cannot be established. Always null in hosted mode.
+ * Charge the researcher AI budget before a researcher-initiated provider
+ * call: null to proceed, else 429 (Retry-After), a held workspace 503, or 503
+ * fail-closed when the session or the budget store cannot be established.
  */
 export async function researcherAiBudgetResponse(
   request: Request,
@@ -155,7 +146,6 @@ export async function researcherAiBudgetResponse(
   store: Pick<WorkspaceStorePort, 'admitResearcherAiRequest'>,
   route: string,
 ): Promise<NextResponse | null> {
-  if (isHostedMode()) return null;
   const counters = await researcherAiCounters(request, operation);
   if (!counters) return researcherAiIdentityResponse(route, operation);
   let outcome: AdmissionOutcome;

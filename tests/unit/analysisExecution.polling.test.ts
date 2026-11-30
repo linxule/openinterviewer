@@ -58,15 +58,15 @@ function makePoller(read: (signal: AbortSignal) => Promise<AnalysisStatusResult>
   return { poller, snapshots, last: () => snapshots[snapshots.length - 1] ?? poller.snapshot() };
 }
 
-describe('polling schedule (API-03)', () => {
-  it('API-03: 2 s through the first 30 s, then 5 s', () => {
+describe('polling schedule', () => {
+  it('2 s through the first 30 s, then 5 s', () => {
     expect(nextPollDelayMs(0)).toBe(2_000);
     expect(nextPollDelayMs(29_999)).toBe(2_000);
     expect(nextPollDelayMs(30_000)).toBe(5_000);
     expect(nextPollDelayMs(170_000)).toBe(5_000);
   });
 
-  it('API-03: a suggested interval is clamped to 2–10 s and never polls faster than the schedule', () => {
+  it('a suggested interval is clamped to 2–10 s and never polls faster than the schedule', () => {
     expect(nextPollDelayMs(0, 2_000)).toBe(2_000);
     expect(nextPollDelayMs(0, 500)).toBe(2_000);
     expect(nextPollDelayMs(0, 8_000)).toBe(8_000);
@@ -76,8 +76,8 @@ describe('polling schedule (API-03)', () => {
   });
 });
 
-describe('AnalysisStatusPoller (API-03)', () => {
-  it('API-03: reads serially on schedule through the 180 s budget, then stops with work still pending', async () => {
+describe('AnalysisStatusPoller', () => {
+  it('reads serially on schedule through the 180 s budget, then stops with work still pending', async () => {
     const read = vi.fn(async () => pending3);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -97,7 +97,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: never overlaps reads while one is outstanding', async () => {
+  it('never overlaps reads while one is outstanding', async () => {
     let answer!: (result: AnalysisStatusResult) => void;
     const read = vi.fn(() => new Promise<AnalysisStatusResult>((resolve) => { answer = resolve; }));
     const { poller } = makePoller(read);
@@ -113,7 +113,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: a persisted outcome ends polling', async () => {
+  it('a persisted outcome ends polling', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(pending3)
       .mockResolvedValueOnce(ok({ status: 'complete', generation: 3 }));
@@ -126,7 +126,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: rejects a response older than the displayed generation and keeps polling', async () => {
+  it('rejects a response older than the displayed generation and keeps polling', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(ok({ status: 'complete', generation: 2 }))
       .mockResolvedValue(pending3);
@@ -140,7 +140,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: adopts a newer generation and never regresses its outcome to pending', async () => {
+  it('adopts a newer generation and never regresses its outcome to pending', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(ok({ status: 'pending', generation: 4, phase: 'running' }))
       .mockResolvedValueOnce(ok({ status: 'failed', generation: 4, failureKind: 'timeout', recoveryRequired: true }));
@@ -157,7 +157,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: honours a clamped server suggestion', async () => {
+  it('honours a clamped server suggestion', async () => {
     const read = vi.fn(async () => ok({ status: 'pending', generation: 3, phase: 'queued', pollAfterMs: 60_000 }));
     const { poller } = makePoller(read);
     poller.seed(queued3, 60_000);
@@ -172,7 +172,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: pauses while hidden and reads once on return, within the remaining budget', async () => {
+  it('pauses while hidden and reads once on return, within the remaining budget', async () => {
     const read = vi.fn(async () => pending3);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -192,7 +192,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: pauses while offline and reads once when back online', async () => {
+  it('pauses while offline and reads once when back online', async () => {
     const read = vi.fn(async () => pending3);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -208,7 +208,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: a budget that ran out while hidden allows one read on return, then no more', async () => {
+  it('a budget that ran out while hidden allows one read on return, then no more', async () => {
     const read = vi.fn(async () => pending3);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -222,7 +222,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: a failed read halts polling, keeps the last confirmed state, and a refresh resumes it', async () => {
+  it('a failed read halts polling, keeps the last confirmed state, and a refresh resumes it', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(unavailable)
       .mockResolvedValue(pending3);
@@ -242,7 +242,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     poller.dispose();
   });
 
-  it('API-03: dispose aborts the outstanding read and drops its late answer', async () => {
+  it('dispose aborts the outstanding read and drops its late answer', async () => {
     let answer!: (result: AnalysisStatusResult) => void;
     let seenSignal: AbortSignal | undefined;
     const read = vi.fn((signal: AbortSignal) => {
@@ -271,7 +271,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     return { read, signals };
   }
 
-  it('API-03: the deadline aborts a read that never answers, ends the budget, and a refresh reads again', async () => {
+  it('the deadline aborts a read that never answers, ends the budget, and a refresh reads again', async () => {
     const { read, signals } = stalledReads();
     const { poller, last } = makePoller(read);
     poller.start();
@@ -295,7 +295,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('API-03: a manual read after the budget that never answers is bounded, reports the failure, and can be retried', async () => {
+  it('a manual read after the budget that never answers is bounded, reports the failure, and can be retried', async () => {
     const read = vi.fn<(signal: AbortSignal) => Promise<AnalysisStatusResult>>(async () => pending3);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -318,7 +318,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('API-03: a read outstanding at the deadline while hidden pauses, and the return reads once', async () => {
+  it('a read outstanding at the deadline while hidden pauses, and the return reads once', async () => {
     const { read, signals } = stalledReads();
     const { poller, last } = makePoller(read);
     poller.start();
@@ -339,7 +339,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(last()).toMatchObject({ phase: 'exhausted', budgetEnded: true });
   });
 
-  it('API-03: dispose and a new session clear the outstanding read bound', async () => {
+  it('dispose and a new session clear the outstanding read bound', async () => {
     const { read, signals } = stalledReads();
     const { poller } = makePoller(read);
     poller.start();
@@ -360,7 +360,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     }));
   }
 
-  it('API-03: a read started just before the deadline still gets its answer', async () => {
+  it('a read started just before the deadline still gets its answer', async () => {
     // A 2.5 s budget: the first read starts at 2 s with 0.5 s left and answers after 1.5 s.
     const read = answersAfter(1_500, () => ok({ status: 'complete', generation: 3 }));
     const snapshots: PollerSnapshot[] = [];
@@ -379,7 +379,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('API-03: a stalled read superseded by a stored outcome ends quietly and does not block a refresh', async () => {
+  it('a stalled read superseded by a stored outcome ends quietly and does not block a refresh', async () => {
     const { read, signals } = stalledReads();
     const { poller, last } = makePoller(read);
     poller.start();
@@ -422,7 +422,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
   ];
 
   it.each(superseded)(
-    'API-03: a read outstanding when a stored outcome settles the poller is aborted, and a late one that %s changes nothing',
+    'a read outstanding when a stored outcome settles the poller is aborted, and a late one that %s changes nothing',
     async (_label, answer) => {
       const { read, pending } = controlledReads();
       const { poller, snapshots, last } = makePoller(read);
@@ -444,7 +444,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     },
   );
 
-  it('API-03: a refresh right after a settling seed reads at once, and the superseded read cannot touch it', async () => {
+  it('a refresh right after a settling seed reads at once, and the superseded read cannot touch it', async () => {
     const { read, pending } = controlledReads();
     const { poller, last } = makePoller(read);
     poller.start();
@@ -465,7 +465,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(last()).toMatchObject({ phase: 'settled', error: null, status: complete3 });
   });
 
-  it('API-03: a stored outcome clears an earlier read failure', async () => {
+  it('a stored outcome clears an earlier read failure', async () => {
     const read = vi.fn<(signal: AbortSignal) => Promise<AnalysisStatusResult>>().mockResolvedValueOnce(unavailable);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -476,7 +476,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(last()).toMatchObject({ phase: 'settled', error: null, status: complete3 });
   });
 
-  it('API-03: a seed confirming work still pending leaves the outstanding read to answer', async () => {
+  it('a seed confirming work still pending leaves the outstanding read to answer', async () => {
     const { read, pending } = controlledReads();
     const { poller, last } = makePoller(read);
     poller.start();
@@ -491,7 +491,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(last()).toMatchObject({ phase: 'settled', error: null, status: complete3 });
   });
 
-  it('API-03: a check after a failed read near the deadline adopts its answer, and a stalled one reports its own failure', async () => {
+  it('a check after a failed read near the deadline adopts its answer, and a stalled one reports its own failure', async () => {
     const read = vi.fn<(signal: AbortSignal) => Promise<AnalysisStatusResult>>().mockResolvedValueOnce(unavailable);
     const { poller, last } = makePoller(read);
     poller.start();
@@ -523,7 +523,7 @@ describe('AnalysisStatusPoller (API-03)', () => {
     expect(second.last()).toMatchObject({ phase: 'halted', error: { kind: 'network' }, budgetEnded: false });
   });
 
-  it('API-03: removes its visibility and network listeners on dispose', async () => {
+  it('removes its visibility and network listeners on dispose', async () => {
     const read = vi.fn(async () => pending3);
     const { poller } = makePoller(read);
     poller.start();
@@ -537,8 +537,8 @@ describe('AnalysisStatusPoller (API-03)', () => {
   });
 });
 
-describe('waitForAnalysisOutcome (API-04)', () => {
-  it('API-04: resolves with the persisted outcome', async () => {
+describe('waitForAnalysisOutcome', () => {
+  it('resolves with the persisted outcome', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(pending3)
       .mockResolvedValueOnce(ok({ status: 'failed', generation: 3, failureKind: 'provider', recoveryRequired: false }));
@@ -551,7 +551,7 @@ describe('waitForAnalysisOutcome (API-04)', () => {
     });
   });
 
-  it('API-04: resolves as exhausted when the budget ends with work pending', async () => {
+  it('resolves as exhausted when the budget ends with work pending', async () => {
     const read = vi.fn(async () => pending3);
     const outcome = waitForAnalysisOutcome({ read, initial: queued3, signal: new AbortController().signal });
     await vi.advanceTimersByTimeAsync(180_000);
@@ -559,7 +559,7 @@ describe('waitForAnalysisOutcome (API-04)', () => {
     expect(await outcome).toEqual({ kind: 'exhausted', status: { status: 'pending', generation: 3, phase: 'running' } });
   });
 
-  it('API-04: a read that never answers resolves as exhausted at the deadline', async () => {
+  it('a read that never answers resolves as exhausted at the deadline', async () => {
     const signals: AbortSignal[] = [];
     const read = vi.fn((signal: AbortSignal) => {
       signals.push(signal);
@@ -577,7 +577,7 @@ describe('waitForAnalysisOutcome (API-04)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('API-04: the last read, started just before the deadline, still settles the batch item', async () => {
+  it('the last read, started just before the deadline, still settles the batch item', async () => {
     const read = vi.fn(() => new Promise<AnalysisStatusResult>((resolve) => {
       setTimeout(() => resolve(ok({ status: 'complete', generation: 3 })), 1_500);
     }));
@@ -589,7 +589,7 @@ describe('waitForAnalysisOutcome (API-04)', () => {
     expect(outcome).toEqual({ kind: 'settled', status: { status: 'complete', generation: 3 } });
   });
 
-  it('API-04: resolves with the read failure', async () => {
+  it('resolves with the read failure', async () => {
     const outcome = waitForAnalysisOutcome({
       read: vi.fn().mockResolvedValue(unavailable), initial: queued3, signal: new AbortController().signal,
     });
@@ -598,7 +598,7 @@ describe('waitForAnalysisOutcome (API-04)', () => {
     expect(await outcome).toEqual({ kind: 'error', failure: unavailable });
   });
 
-  it('API-03: cancellation stops all further reads', async () => {
+  it('cancellation stops all further reads', async () => {
     const controller = new AbortController();
     const read = vi.fn(async () => pending3);
     const outcome = waitForAnalysisOutcome({ read, initial: queued3, signal: controller.signal });
@@ -611,12 +611,12 @@ describe('waitForAnalysisOutcome (API-04)', () => {
   });
 });
 
-describe('analysis action identity (API-03, UI-CF-03)', () => {
+describe('analysis action identity', () => {
   const failure = (kind: AnalysisRequestFailure['kind'], uncertain: boolean): AnalysisRequestFailure => ({
     ok: false, kind, uncertain, error: 'x',
   });
 
-  it('API-03: keeps the key and body across uncertain retries of one action', () => {
+  it('keeps the key and body across uncertain retries of one action', () => {
     const keys = new AnalysisActionKeys();
     const first = keys.actionFor('interview-1', 2);
     keys.settle('interview-1', failure('network', true));
@@ -626,7 +626,7 @@ describe('analysis action identity (API-03, UI-CF-03)', () => {
     expect(keys.actionFor('interview-1', 2)).toEqual(first);
   });
 
-  it('API-03: a new intentional action after a confirmed answer gets a fresh key', () => {
+  it('a new intentional action after a confirmed answer gets a fresh key', () => {
     const keys = new AnalysisActionKeys();
     const first = keys.actionFor('interview-1', 2);
     keys.settle('interview-1', ok({ status: 'pending', generation: 3, phase: 'queued' }));
@@ -635,14 +635,14 @@ describe('analysis action identity (API-03, UI-CF-03)', () => {
     expect(next.expectedGeneration).toBe(3);
   });
 
-  it('API-03: a refreshed generation retires an unanswered action', () => {
+  it('a refreshed generation retires an unanswered action', () => {
     const keys = new AnalysisActionKeys();
     const first = keys.actionFor('interview-1', 2);
     expect(keys.actionFor('interview-1', 3).key).not.toBe(first.key);
   });
 
   it.each(['state-changed', 'key-conflict', 'not-found'] as const)(
-    'API-01: %s retires the action; the next press is a new one',
+    '%s retires the action; the next press is a new one',
     (kind) => {
       const keys = new AnalysisActionKeys();
       const first = keys.actionFor('interview-1', 2);
@@ -651,7 +651,7 @@ describe('analysis action identity (API-03, UI-CF-03)', () => {
     },
   );
 
-  it('API-03: keys are per interview and are v4 UUIDs', () => {
+  it('keys are per interview and are v4 UUIDs', () => {
     const keys = new AnalysisActionKeys();
     const a = keys.actionFor('interview-1', 0);
     const b = keys.actionFor('interview-2', 0);

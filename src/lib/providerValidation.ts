@@ -351,7 +351,7 @@ function validateAggregateCore<TTheme>(
  * Validates what an AIProvider returns for an aggregate: quote *claims*,
  * positioned by `interviewIndex` into the prompt's catalogue, never named by
  * id. Called by the five adapters — keeps its name so no adapter import
- * changes (L3.2, L6.1).
+ * changes.
  */
 export function validateAggregateSynthesisPayload(input: unknown): AggregateSynthesisProviderPayload {
   return validateAggregateCore<AggregateThemeClaim>(input, (rawTheme, theme, frequency, i) => {
@@ -395,8 +395,8 @@ export function validateAggregateSynthesisPayload(input: unknown): AggregateSynt
 /**
  * Validates the aggregate the BROWSER posts back to generate-followup: by
  * then every surviving ref carries a server-resolved `interviewId`, never an
- * `interviewIndex`. Also accepts the legacy `representativeQuotes` shape —
- * the L2.7 rollout window, permanent, not transitional. Neither field or
+ * `interviewIndex`. Also accepts the legacy `representativeQuotes` shape,
+ * permanently. Neither field or
  * both fields on the same theme is rejected.
  */
 export function validateResolvedAggregateSynthesis(

@@ -47,7 +47,7 @@ const newShapePayload = {
   bottomLine: 'Participants struggle with onboarding.',
 };
 
-describe('validateSynthesisResult round trip (A3.4)', () => {
+describe('validateSynthesisResult round trip', () => {
   it('produces byte-identical digests across two independent validator invocations', () => {
     const first = validateSynthesisResult(newShapePayload);
     const roundTripped = JSON.parse(JSON.stringify(first));

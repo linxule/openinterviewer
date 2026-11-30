@@ -1,11 +1,11 @@
-// The object's single alarm (JOB-05/06/07/10): outbox dispatch, lease
+// The object's single alarm: outbox dispatch, lease
 // watchdog and bounded expiry cleanup. Every state change that needs a later
 // wake-up commits together with the alarm before any Queue I/O; the Queue send
 // itself happens outside transactions and is recorded conditionally.
 //
 // Maintenance is re-checked inside every write unit, not only at entry: an
 // awaited Queue send lets an operator freeze commit mid-alarm, and frozen or
-// recovery must suspend dispatch, watchdog and cleanup (F11).
+// recovery must suspend dispatch, watchdog and cleanup.
 
 import type { AnalysisMessageV1 } from '../../src/lib/storage/analysisProtocol';
 import {
@@ -68,7 +68,7 @@ function holdReason(reason: WorkspaceHoldReason): RequestLogReason {
   }
 }
 
-// ---------- Quarantine (F13) ----------
+// ---------- Quarantine ----------
 
 type QuarantineEntry = { until: number; strikes: number };
 
@@ -142,7 +142,7 @@ async function runScheduler(ws: WorkspaceContext): Promise<void> {
   // Held workspaces stay inert: no dispatch and no cleanup. An identity
   // mismatch (the deployment's WORKSPACE_ID no longer names this object) keeps
   // an hourly wake-up, so correcting the binding resumes dispatch by itself
-  // (ST-09). A restored workspace (epoch mismatch) and maintenance consume the
+  //. A restored workspace (epoch mismatch) and maintenance consume the
   // alarm: activation or leaving maintenance re-arms it, and any other cleared
   // hold is healed by the next job-capable RPC that finds due work without one.
   const gated = gate(ws, 'job-settlement');
@@ -221,7 +221,7 @@ async function settleDueJob(ws: WorkspaceContext, jobId: string): Promise<Settle
       return { kind: 'settled' };
     }
     // Allocation always makes the active job current: anything else is
-    // structural corruption, quarantined without a write (JOB-04, F13).
+    // structural corruption, quarantined without a write.
     const row = readAnalysisRow(sql, job.interview_id);
     if (!row || row.current_generation !== job.generation) return { kind: 'corrupt' };
     // Activation reconciles restored work; anything still carrying another
@@ -244,7 +244,7 @@ async function settleDueJob(ws: WorkspaceContext, jobId: string): Promise<Settle
     }
     if (now - job.allocated_at >= ANALYSIS_MAX_PRESTART_AGE_MS) return exhaust(sql, job, now);
     if (job.state === 'pending' && job.dispatch_state === 'sent' && consumerContactSince(ws, job.updated_at)) {
-      // F6: a consumer has been working since this delivery was acknowledged
+      // a consumer has been working since this delivery was acknowledged
       // (or last deferred), so it is queued behind a live backlog. Wait
       // another watchdog interval without charging the budget or re-sending.
       const dueAt = now + ANALYSIS_WATCHDOG_AFTER_SEND_MS;
@@ -264,7 +264,7 @@ function consumerContactSince(ws: WorkspaceContext, since: number): boolean {
   return contactAt !== null && contactAt > since;
 }
 
-/** JOB-07 exhaustion: the pre-start budget or age cap is spent. */
+/** exhaustion: the pre-start budget or age cap is spent. */
 function exhaust(sql: SqlStorage, job: JobRow, now: number): Settlement {
   settleJob(sql, job, { state: 'failed', failureKind: 'storage' }, null, now);
   logJobEvent({ operation: 'dispatch', reason: 'dispatch-exhausted' });
@@ -343,7 +343,7 @@ async function dispatch(ws: WorkspaceContext, send: PendingSend): Promise<'ok' |
       send.attempt,
     );
     cursor.toArray();
-    // A long backoff may have armed later than the watchdog check (JOB-06).
+    // A long backoff may have armed later than the watchdog check.
     if (cursor.rowsWritten > 0) await armAlarmNoLaterThan(ws.storage, dueAt);
     return 'ok';
   });

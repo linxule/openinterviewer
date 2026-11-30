@@ -40,8 +40,8 @@ async function insertLink(studyId: string, values: { createdAt?: number; expires
   return id;
 }
 
-describe('participant links (ST-03)', () => {
-  it('ST-03: link creation stores only the digest and re-checks study, links and revision at the write', async () => {
+describe('participant links', () => {
+  it('link creation stores only the digest and re-checks study, links and revision at the write', async () => {
     const study = await createStudy();
     const input = linkInput(study.id);
     expect(await workspaceStub().createParticipantLink(input)).toEqual({
@@ -51,7 +51,6 @@ describe('participant links (ST-03)', () => {
         version: 1,
         studyId: study.id,
         studyRevision: 1,
-        researcherId: null,
         createdAt: T0,
         expiresAt: T0 + 30 * DAY,
         revokedAt: null,
@@ -71,7 +70,7 @@ describe('participant links (ST-03)', () => {
     expect(await count('participant_links')).toBe(1);
   });
 
-  it('ST-03: the workspace quota counts unexpired unrevoked links only', async () => {
+  it('the workspace quota counts unexpired unrevoked links only', async () => {
     const study = await createStudy();
     for (let index = 0; index < 999; index += 1) await insertLink(study.id, { expiresAt: index % 2 ? null : T0 + DAY });
     for (let index = 0; index < 5; index += 1) await insertLink(study.id, { revokedAt: T0 - 1 });
@@ -81,7 +80,7 @@ describe('participant links (ST-03)', () => {
     expect(await workspaceStub().createParticipantLink(linkInput(study.id))).toEqual({ status: 'quota-exceeded' });
   });
 
-  it('ST-03: revocation is checked before expiry and expiry is absolute at access', async () => {
+  it('revocation is checked before expiry and expiry is absolute at access', async () => {
     const study = await createStudy();
     const both = await insertLink(study.id, { expiresAt: T0 - 1, revokedAt: T0 - 2 });
     const expiring = await insertLink(study.id, { expiresAt: T0 + HOUR });
@@ -93,7 +92,7 @@ describe('participant links (ST-03)', () => {
     expect(await workspaceStub().getParticipantLink({ linkId: 'not-a-digest', now: T0, purpose: 'exchange' })).toEqual({ status: 'not-found' });
   });
 
-  it('OPS-01: draining refuses new link exchanges but keeps existing sessions and researcher reads', async () => {
+  it('draining refuses new link exchanges but keeps existing sessions and researcher reads', async () => {
     const study = await createStudy();
     const linkId = await insertLink(study.id);
     await setMaintenance('draining');
@@ -106,7 +105,7 @@ describe('participant links (ST-03)', () => {
     expect((await workspaceStub().getParticipantLink({ linkId, now: T0, purpose: 'researcher' })).status).toBe('found');
   });
 
-  it('ST-05: a structurally invalid link row is unavailable, not found or active', async () => {
+  it('a structurally invalid link row is unavailable, not found or active', async () => {
     const study = await createStudy();
     const linkId = await insertLink(study.id);
     await sql(`UPDATE participant_links SET created_at = 'not-a-time' WHERE id = ?`, linkId);
@@ -114,7 +113,7 @@ describe('participant links (ST-03)', () => {
     expect(await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 10, now: T0 })).toEqual({ status: 'unavailable' });
   });
 
-  it('ST-03: listing keeps revoked links, drops expired and foreign ones, and orders newest first', async () => {
+  it('listing keeps revoked links, drops expired and foreign ones, and orders newest first', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const older = await insertLink(study.id, { createdAt: T0 - 3 * HOUR });
@@ -135,7 +134,7 @@ describe('participant links (ST-03)', () => {
     expect(bounded.status === 'ok' && [bounded.links.length, bounded.truncated]).toEqual([2, true]);
   });
 
-  it('ST-03: revocation checks owner, then expiry, then prior revocation', async () => {
+  it('revocation checks owner, then expiry, then prior revocation', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const active = await insertLink(study.id);
@@ -152,8 +151,8 @@ describe('participant links (ST-03)', () => {
   });
 });
 
-describe('consent (ST-03)', () => {
-  it('ST-03: consent is first-writer-wins and a replay never renews acceptance time or absolute expiry', async () => {
+describe('consent', () => {
+  it('consent is first-writer-wins and a replay never renews acceptance time or absolute expiry', async () => {
     const study = await createStudy();
     const sessionId = crypto.randomUUID();
     const consentHash = await sha256Hex(study.config.consentText);
@@ -170,7 +169,7 @@ describe('consent (ST-03)', () => {
     expect(await workspaceStub().verifyConsent({ ...binding, now: T0 + 4 * HOUR })).toEqual({ status: 'missing' });
   });
 
-  it('ST-03: another binding for the same session conflicts on record and mismatches on verify', async () => {
+  it('another binding for the same session conflicts on record and mismatches on verify', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const other = {
@@ -187,7 +186,7 @@ describe('consent (ST-03)', () => {
       .toEqual({ status: 'mismatch' });
   });
 
-  it('ST-03: consent to a missing study or a superseded revision is refused', async () => {
+  it('consent to a missing study or a superseded revision is refused', async () => {
     const study = await createStudy();
     const consentHash = await sha256Hex('text');
     await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1, config: { ...study.config, name: 'Edited collection' }, now: T0 });
@@ -200,7 +199,7 @@ describe('consent (ST-03)', () => {
     expect(await count('consents')).toBe(0);
   });
 
-  it('ST-05: a malformed consent row reads as missing with a corrupt diagnosis and is never overwritten by a replay', async () => {
+  it('a malformed consent row reads as missing with a corrupt diagnosis and is never overwritten by a replay', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     await sql(`UPDATE consents SET record_json = '{"version":1'`);
@@ -219,8 +218,8 @@ describe('consent (ST-03)', () => {
   });
 });
 
-describe('greeting/interview admission (ST-06)', () => {
-  it('ST-06: a denial reports the 0-based rejected row and mutates no scope', async () => {
+describe('greeting/interview admission', () => {
+  it('a denial reports the 0-based rejected row and mutates no scope', async () => {
     await createStudy();
     const wide = randomHex64();
     const narrow = randomHex64();
@@ -238,7 +237,7 @@ describe('greeting/interview admission (ST-06)', () => {
       .toEqual({ status: 'limited', rejectedIndex: 1, retryAfterSeconds: 1 });
   });
 
-  it('ST-06: a window opens at first consumption, never slides and restarts after it expires', async () => {
+  it('a window opens at first consumption, never slides and restarts after it expires', async () => {
     const key = randomHex64();
     const counters = [{ key, maximum: 2, windowSeconds: 60 }];
     await workspaceStub().admitParticipantRequest({ operation: 'interview', counters, now: T0 });
@@ -250,7 +249,7 @@ describe('greeting/interview admission (ST-06)', () => {
       .toEqual([{ count: 1, window_seconds: 60, expires_at: T0 + 120_000 }]);
   });
 
-  it('ST-06: concurrent admissions never exceed the maximum', async () => {
+  it('concurrent admissions never exceed the maximum', async () => {
     const counters = [{ key: randomHex64(), maximum: 3, windowSeconds: 3_600 }];
     const outcomes = await Promise.all(
       Array.from({ length: 10 }, () => workspaceStub().admitParticipantRequest({ operation: 'interview', counters, now: T0 })),
@@ -260,7 +259,7 @@ describe('greeting/interview admission (ST-06)', () => {
     expect(await sql(`SELECT count FROM budget_windows`)).toEqual([{ count: 3 }]);
   });
 
-  it('ST-06: a zero maximum refuses with the full window, raw keys are refused, and frozen holds admission', async () => {
+  it('a zero maximum refuses with the full window, raw keys are refused, and frozen holds admission', async () => {
     const zero = [{ key: randomHex64(), maximum: 0, windowSeconds: 600 }];
     expect(await workspaceStub().admitParticipantRequest({ operation: 'greeting', counters: zero, now: T0 }))
       .toEqual({ status: 'limited', rejectedIndex: 0, retryAfterSeconds: 600 });

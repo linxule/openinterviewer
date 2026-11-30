@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Restart-lane runtime (VERIFY-01). Runs the prebuilt production Worker from
+// Restart-lane runtime. Runs the prebuilt production Worker from
 // dist/cloudflare/artifact in local workerd through wrangler's
 // unstable_startWorker, with Durable Object, alarm and Queue state persisted in
 // a directory the calling test owns. The test SIGKILLs this process's whole
@@ -77,7 +77,7 @@ if (workerKind === 'artifact' && !existsSync(path.join(ARTIFACT_WORKER_DIR, 'wor
   refuse('no artifact; run npm run build:cloudflare');
 }
 
-// VERIFY-01: no inherited provider/cloud credentials. The test spawns this
+// no inherited provider/cloud credentials. The test spawns this
 // runner with an allowlisted environment; as a backstop for a direct run,
 // credential-like variables are removed (shared rule, credential-env.mjs)
 // before wrangler is loaded.

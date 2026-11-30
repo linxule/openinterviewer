@@ -1,5 +1,4 @@
-// Researcher export over a snapshot captured at start (RT-09, ST-08; gap
-// decision F1 in IMPLEMENTATION.md §7).
+// Researcher export over a snapshot captured at start.
 //
 // beginExport captures, in one synchronous read, the ordered interview key
 // set (created_at DESC, id DESC) with each row's fingerprint and analysis
@@ -32,9 +31,9 @@
 //      bounded the same way. Interviews are empty.
 // Cursor: JSON `["i", createdAt, id]` (after that captured interview) or
 // `["a", position]` (from that captured aggregate); null ends the export.
-// A malformed stored aggregate is not captured, as the Redis reader treats it
-// as absent; a corrupt interview record fails the page (unavailable) rather
-// than silently dropping research data from the archive.
+// A malformed stored aggregate is not captured (it reads as absent); a
+// corrupt interview record fails the page (unavailable) rather than silently
+// dropping research data from the archive.
 
 import { createHash } from 'node:crypto';
 import type { StoredAggregateSynthesis, StoredInterview } from '../../src/types';
@@ -116,7 +115,7 @@ function isBoundedInteger(value: unknown, minimum: number, maximum: number): val
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 }
 
-/** Portable twin of kv.ts decodeStoredAggregate: a malformed value is absent. */
+/** A malformed value is absent. */
 export function decodeAggregateJson(raw: string, studyId: string): StoredAggregateSynthesis | null {
   let parsed: unknown;
   try {

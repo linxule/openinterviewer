@@ -2,7 +2,7 @@
 // with `Cache-Control: no-store`; every outcome is logged once as an
 // allowlisted `operator.action` event without content.
 //
-// Deployment-readiness gate (gap F10) exemptions, exactly:
+// Deployment-readiness gate exemptions, exactly:
 //  - GET status, GET backup (reads that diagnose or rescue a held workspace);
 //  - POST backup/import and POST recovery/activate (they act only inside the
 //    `recovery` hold, which the object enforces);

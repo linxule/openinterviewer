@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { control, count, fixtureState, participantCompletes, saveAndClose, signIn } from './journey';
-import { projectsJourney, projectAssignmentFailureJourney } from '../e2e/projects-journey';
+import { projectsJourney, projectAssignmentFailureJourney } from './projects-journey';
 test.beforeEach(async ({ request }) => { await control(request, 'reset'); });
 test('artifact projects preserve participant authority and stream checked transcripts', async ({ page, browser, request }) => {
   await signIn(page);

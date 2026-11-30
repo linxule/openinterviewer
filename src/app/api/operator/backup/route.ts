@@ -1,5 +1,5 @@
 // GET /api/operator/backup?family=&cursor=&watermark= — one operational
-// backup page (OPS-02). The operator CLI assembles pages into format-v1
+// backup page. The operator CLI assembles pages into format-v1
 // chunk files, a manifest and a completion trailer (src/lib/backup/format.ts).
 // `watermark` is `<maintenanceVersion>:<mutationSeq>` from the first page;
 // omit it only for the first page. A later page (one with a cursor) without

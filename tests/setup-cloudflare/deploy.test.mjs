@@ -1,4 +1,4 @@
-// scripts/cloudflare/deploy.mjs itself (RT-04, gap review F2): the artifact
+// scripts/cloudflare/deploy.mjs itself: the artifact
 // preconditions against synthetic manifests and receipts, the bootstrap
 // guard and the config-only mode. The installer tests use a fake deploy
 // script, so these are the direct tests of the real one. Nothing here runs
@@ -171,7 +171,7 @@ test('installationConfigProblems combines template drift, required vars and the 
 
 const GATEWAY_VARS = { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' };
 
-// RT-11: the rules of src/lib/providers/endpoint.ts providerRouteErrors, both directions.
+// The rules of src/lib/providers/endpoint.ts providerRouteErrors, both directions.
 const TRANSPORT_REFUSALS = [
   ['gateway identifiers on direct', { CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' }, /CF_AI_GATEWAY_ACCOUNT_ID and CF_AI_GATEWAY_ID must be empty with AI_TRANSPORT direct/],
   ['a gateway id alone on direct', { CF_AI_GATEWAY_ID: 'oi-acme' }, /must be empty with AI_TRANSPORT direct/],
@@ -183,7 +183,7 @@ const TRANSPORT_REFUSALS = [
   ['a malformed gateway id', { ...GATEWAY_VARS, CF_AI_GATEWAY_ID: 'Oi_Acme' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
   ['an uppercase account id', { ...GATEWAY_VARS, CF_AI_GATEWAY_ACCOUNT_ID: 'A'.repeat(32) }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character lowercase hexadecimal account ID/],
   ['a padded account id (used unmodified)', { ...GATEWAY_VARS, CF_AI_GATEWAY_ACCOUNT_ID: ` ${'a'.repeat(32)}` }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
-  ['the Vercel gateway transport', { AI_TRANSPORT: 'gateway' }, /installation var AI_TRANSPORT is "gateway"; it must be direct or cloudflare-gateway/],
+  ['an unsupported transport', { AI_TRANSPORT: 'gateway' }, /installation var AI_TRANSPORT is "gateway"; it must be direct or cloudflare-gateway/],
 ];
 
 test('installationConfigProblems refuses AI transport vars the Worker would refuse, and accepts both valid transports', () => {

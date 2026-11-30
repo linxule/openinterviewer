@@ -1,5 +1,5 @@
-// Classifies researcher study mutation HTTP responses. Create 202 is
-// pending-create; idempotency reuse/consumed are ordinary errors.
+// Classifies researcher study mutation HTTP responses. Idempotency
+// reuse/consumed are ordinary errors.
 
 export const IDEMPOTENCY_KEY_REUSE = 'IDEMPOTENCY_KEY_REUSE';
 export const IDEMPOTENCY_KEY_CONSUMED = 'IDEMPOTENCY_KEY_CONSUMED';
@@ -9,19 +9,13 @@ export type StudyMutationResponseBody = {
   message?: string;
   code?: string;
   study?: { id: string; config?: unknown; revision?: number };
-  studyId?: string;
-  operationId?: string;
-  reconciliationPending?: boolean;
   requiresConfirmation?: boolean;
   warning?: string;
   retryable?: boolean;
   reason?: string;
-  phase?: string;
-  retryAfterSeconds?: number;
 };
 
 export type StudyMutationClassification =
-  | { outcome: 'pending-create'; body: StudyMutationResponseBody }
   | { outcome: 'success'; body: StudyMutationResponseBody }
   | { outcome: 'error'; status: number; body: StudyMutationResponseBody }
   | { outcome: 'protocol-error'; status: number }
@@ -40,10 +34,6 @@ export function classifyStudyMutation(
   const body = asBody(rawBody);
   if (!body) {
     return { outcome: 'protocol-error', status };
-  }
-
-  if (status === 202 || body.reconciliationPending === true) {
-    return { outcome: 'pending-create', body };
   }
 
   if (status === 401) {

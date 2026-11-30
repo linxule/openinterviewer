@@ -1,5 +1,5 @@
 // POST /api/operator/recovery/restore — schedule a point-in-time restore of
-// the workspace object (OPS-03 step 4). Body: { expectedState,
+// the workspace object. Body: { expectedState,
 // expectedVersion, bookmark } or { expectedState, expectedVersion, at } with
 // `at` in epoch milliseconds inside the platform's 30-day window. The object
 // refuses unless it is `frozen` or `recovery` at exactly that state and

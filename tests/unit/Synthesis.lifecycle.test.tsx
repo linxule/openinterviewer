@@ -6,16 +6,13 @@ import type { SynthesisResult } from '@/types';
 import { makeStudyConfig } from '../fixtures/models';
 
 /**
- * Slice P: a participant's completion is a save, never a model call. Every
- * test in this file that used to race two `synthesizeInterview` calls now
- * races two `saveCompletedInterview` calls instead — that is the only async
- * operation left on the participant path, and it is where the submission-
- * identity, StrictMode-replay, and stale-attempt discipline
- * (`sameCompletionInputs`, `isCurrentAttempt`, `activeAttempt`) now lives.
- * The two deleted participant states (`analysis-failed`, `rate-limited`) and
- * their tests go with them (P3.1); the preview branch, which still calls
- * `synthesizeInterview`, is untouched and covered where it uses
- * `setViewMode('preview')` explicitly.
+ * A participant's completion is a save, never a model call. The races in this
+ * file are between two `saveCompletedInterview` calls: that is the only async
+ * operation on the participant path, and it is where the submission-identity,
+ * StrictMode-replay, and stale-attempt discipline (`sameCompletionInputs`,
+ * `isCurrentAttempt`, `activeAttempt`) lives. The preview branch calls
+ * `synthesizeInterview` and is covered where it uses `setViewMode('preview')`
+ * explicitly.
  */
 
 const services = vi.hoisted(() => ({ synthesizeInterview: vi.fn(), saveCompletedInterview: vi.fn() }));

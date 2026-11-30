@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { StoredInterview } from '@/types';
-import { getInterview, StudyOperationPendingError } from '@/services/storageService';
+import { getInterview } from '@/services/storageService';
 import ReactMarkdown from 'react-markdown';
 import { Button, Coordinate, Label, Tabs, Turn, type TabItem } from '@/components/ui';
 import { InterviewAnalysisPanel } from '@/components/analysis/InterviewAnalysisPanel';
@@ -43,7 +43,6 @@ const InterviewDetail: React.FC<InterviewDetailProps> = ({ interviewId, studyId,
   const [interview, setInterview] = useState<StoredInterview | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'transcript' | 'analysis'>('transcript');
-  const [operationPending, setOperationPending] = useState(false);
   const [tracedTurn, setTracedTurn] = useState<number | null>(null);
   const [openNotes, setOpenNotes] = useState<Record<string, boolean>>({});
 
@@ -71,11 +70,7 @@ const InterviewDetail: React.FC<InterviewDetailProps> = ({ interviewId, studyId,
       const data = await getInterview(interviewId, studyId);
       setInterview(data);
     } catch (error) {
-      if (error instanceof StudyOperationPendingError) {
-        setOperationPending(true);
-      } else {
-        console.error('Error loading interview:', error);
-      }
+      console.error('Error loading interview:', error);
     } finally {
       setLoading(false);
     }
@@ -107,13 +102,13 @@ const InterviewDetail: React.FC<InterviewDetailProps> = ({ interviewId, studyId,
     setTracedTurn(null);
   }, [interviewId]);
 
-  // Landing on a cited turn from an aggregate citation's link (L11). Declared
+  // Landing on a cited turn from an aggregate citation's link. Declared
   // after the reset effect above so that on the commit where a record first
   // arrives, the reset runs first and this focus runs second. An absent,
   // non-numeric, or out-of-range `turn` is ignored silently — a stale link
   // should land on the transcript, not on an error. Keyed on the record's
   // identity, not the object: a background refresh of the same record (e.g.
-  // after a polled completion) must not move the tab or focus (UI-CF-05).
+  // after a polled completion) must not move the tab or focus.
   const landingRecordId = interview?.id ?? null;
   const landingTranscriptLength = interview?.transcript.length ?? 0;
   useEffect(() => {
@@ -196,12 +191,10 @@ const InterviewDetail: React.FC<InterviewDetailProps> = ({ interviewId, studyId,
     return (
       <div className="max-w-measure">
         <h1 className="font-sans text-[24px] font-semibold leading-[32px] text-ink-900">
-          {operationPending ? 'Study change pending' : 'Interview Not Found'}
+          Interview Not Found
         </h1>
         <p className="mt-2 font-sans text-[15px] text-ink-700">
-          {operationPending
-            ? 'A study operation is already in progress.'
-            : 'This interview may have been deleted.'}
+          This interview may have been deleted.
         </p>
         <Button variant="quiet" onClick={() => router.push('/dashboard')} className="mt-4">
           Back to Interviews

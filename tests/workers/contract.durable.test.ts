@@ -1,4 +1,4 @@
-// ST-01: the backend-neutral WorkspaceStore scenarios, run against the real
+// the backend-neutral WorkspaceStore scenarios, run against the real
 // WorkspaceStore Durable Object in workerd through the production client
 // (the same module Next routes use on the Cloudflare target).
 import { env } from 'cloudflare:workers';
@@ -8,7 +8,6 @@ import { defineWorkspaceStoreContract } from '../contract/workspaceStoreScenario
 const workerEnv = env as unknown as Record<string, unknown>;
 
 defineWorkspaceStoreContract('durable object', {
-  backend: 'durable-object',
   async createStore() {
     return createDurableWorkspaceStore({
       namespace: workerEnv.WORKSPACE_STORE,

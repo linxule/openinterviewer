@@ -1,11 +1,9 @@
 // Participant links, consent and greeting/interview admission budgets
-// (ST-03/06). Link ids are sha256 digests minted by the caller: no raw
+//. Link ids are sha256 digests minted by the caller: no raw
 // participant code is ever stored here. Expiry is absolute and checked at
 // access, independent of cleanup.
 
 import type * as Port from '../../src/lib/storage/types';
-import type { ParticipantLinkMetadata, ParticipantLinkRecord } from '../../src/lib/participantLinks';
-import type { ParticipantConsentRecord } from '../../src/lib/participantConsent';
 import type * as Rpc from './rpcTypes';
 import { gate, type OperationClass, type WorkspaceContext } from './context';
 import {
@@ -21,7 +19,7 @@ import {
 } from './studies';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
 
-/** Unexpired, unrevoked links per workspace (Redis also counted revoked and expired-but-unpruned links). */
+/** Unexpired, unrevoked links per workspace. */
 export const MAX_ACTIVE_LINKS = 1_000;
 export const CONSENT_TTL_MS = 4 * 60 * 60 * 1000;
 
@@ -46,7 +44,7 @@ type LinkRow = {
 
 const LINK_COLUMNS = 'id, study_id, study_revision, created_at, expires_at, revoked_at';
 
-function decodeLinkRow(row: LinkRow): ParticipantLinkRecord | null {
+function decodeLinkRow(row: LinkRow): Port.ParticipantLinkRecord | null {
   if (
     !isHex64(row.id)
     || typeof row.study_id !== 'string'
@@ -63,7 +61,6 @@ function decodeLinkRow(row: LinkRow): ParticipantLinkRecord | null {
     version: 1,
     studyId: row.study_id,
     studyRevision: row.study_revision,
-    researcherId: null,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     revokedAt: row.revoked_at,
@@ -75,13 +72,13 @@ export function readLinkRow(ws: WorkspaceContext, linkId: string): LinkRow | nul
 }
 
 export type LinkState =
-  | { status: 'found'; link: ParticipantLinkRecord }
+  | { status: 'found'; link: Port.ParticipantLinkRecord }
   | { status: 'not-found' }
   | { status: 'expired' }
   | { status: 'revoked' }
   | { status: 'corrupt' };
 
-/** Resolve a link at `now`: revocation is checked before expiry, as on Redis. */
+/** Resolve a link at `now`: revocation is checked before expiry. */
 export function resolveLink(ws: WorkspaceContext, linkId: string, now: number): LinkState {
   const row = readLinkRow(ws, linkId);
   if (!row) return { status: 'not-found' };
@@ -145,7 +142,6 @@ export async function createParticipantLink(
           version: 1,
           studyId,
           studyRevision,
-          researcherId: null,
           createdAt: now,
           expiresAt,
           revokedAt: null,
@@ -207,7 +203,7 @@ export async function listParticipantLinks(ws: WorkspaceContext, input: Rpc.List
     const maximum = Math.max(1, Math.min(input.maximum, MAX_ACTIVE_LINKS));
     return ws.storage.transactionSync((): Port.LinkListOutcome => {
       if (!gate(ws, 'read').ok) return { status: 'unavailable' };
-      // Revoked links stay listed; expired ones do not (Redis parity).
+      // Revoked links stay listed; expired ones do not.
       const rows = ws.sql
         .exec<LinkRow>(
           `SELECT ${LINK_COLUMNS} FROM participant_links
@@ -219,7 +215,7 @@ export async function listParticipantLinks(ws: WorkspaceContext, input: Rpc.List
           maximum + 1,
         )
         .toArray();
-      const links: ParticipantLinkMetadata[] = [];
+      const links: Port.ParticipantLinkMetadata[] = [];
       for (const row of rows.slice(0, maximum)) {
         const link = decodeLinkRow(row);
         if (!link) {
@@ -259,7 +255,7 @@ export async function revokeParticipantLink(ws: WorkspaceContext, input: Rpc.Rev
         logCorruptRecord('revokeParticipantLink');
         return { status: 'unavailable' };
       }
-      // Same order as the Redis script: owner, then expiry, then revocation.
+      // Fixed order: owner, then expiry, then revocation.
       if (link.studyId !== studyId) return { status: 'owner-conflict' };
       if (link.expiresAt !== null && link.expiresAt <= now) return { status: 'not-found' };
       if (link.revokedAt !== null) return { status: 'already-revoked' };
@@ -287,7 +283,7 @@ function isValidConsentInput(input: Rpc.ConsentInput | undefined): input is Rpc.
     && (input.disclosedTransport === undefined || input.disclosedTransport === 'cloudflare-gateway');
 }
 
-function parseConsentRecord(json: string): ParticipantConsentRecord | null {
+function parseConsentRecord(json: string): Port.ParticipantConsentRecord | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
@@ -310,10 +306,10 @@ function parseConsentRecord(json: string): ParticipantConsentRecord | null {
   ) {
     return null;
   }
-  return parsed as unknown as ParticipantConsentRecord;
+  return parsed as unknown as Port.ParticipantConsentRecord;
 }
 
-export function consentMatches(record: ParticipantConsentRecord, binding: Rpc.ConsentInput): boolean {
+export function consentMatches(record: Port.ParticipantConsentRecord, binding: Rpc.ConsentInput): boolean {
   return record.participantSessionId === binding.participantSessionId
     && record.studyId === binding.studyId
     && record.studyRevision === binding.studyRevision
@@ -322,13 +318,13 @@ export function consentMatches(record: ParticipantConsentRecord, binding: Rpc.Co
 
 /**
  * The unexpired consent stored for a session digest. `malformed` is reported
- * separately so callers keep the Redis mapping (missing / conflict).
+ * separately so callers can tell it from a missing consent.
  */
 export function readConsent(
   ws: WorkspaceContext,
   sessionDigest: string,
   now: number,
-): ParticipantConsentRecord | 'absent' | 'malformed' {
+): Port.ParticipantConsentRecord | 'absent' | 'malformed' {
   const row = ws.sql
     .exec<{ record_json: string; expires_at: number }>(
       `SELECT record_json, expires_at FROM consents WHERE session_digest = ?`,
@@ -365,7 +361,7 @@ export async function recordConsent(ws: WorkspaceContext, input: Rpc.ConsentInpu
           : { status: 'conflict' };
       }
       // The store also refuses consent to a study revision that no longer exists.
-      const consent: ParticipantConsentRecord = {
+      const consent: Port.ParticipantConsentRecord = {
         version: 1,
         participantSessionId: input.participantSessionId,
         studyId: input.studyId,

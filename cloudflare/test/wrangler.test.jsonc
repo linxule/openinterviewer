@@ -1,7 +1,7 @@
 // Test-only configuration (vitest.workers.config.mts). Synthetic values only;
 // never deployed. Jurisdiction stays empty: workerd does not implement DO
 // jurisdictions locally. The compatibility flags match production
-// (wrangler.jsonc), including global_fetch_strictly_public (VERIFY-01).
+// (wrangler.jsonc), including global_fetch_strictly_public.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "openinterviewer-test",
@@ -9,8 +9,6 @@
   "compatibility_date": "2026-09-15",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": {
-    "DEPLOYMENT_TARGET": "cloudflare",
-    "DEPLOYMENT_MODE": "standalone",
     "AI_TRANSPORT": "direct",
     "AI_PROVIDER": "openai",
     "CF_AI_GATEWAY_ACCOUNT_ID": "",

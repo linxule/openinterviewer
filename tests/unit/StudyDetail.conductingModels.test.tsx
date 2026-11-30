@@ -36,7 +36,7 @@ function repeat<T>(value: T, count: number): T[] {
 }
 
 /**
- * The reminder's whole contract (O8, Ruling 1): fires only at 2+ distinct
+ * The reminder's whole contract: fires only at 2+ distinct
  * RECORDED conducting models, on both the Overview and Interviews tabs, and
  * never infers a conducting model from the study's own current config.
  */
@@ -74,7 +74,7 @@ describe('StudyDetail — ConductingModelsNotice', () => {
     expect(screen.getByText('gemini-3.7-flash ×4 · gemini-3.8-flash ×3')).toBeInTheDocument();
   });
 
-  it('fires on the Overview tab too, with identical copy (Ruling 1)', async () => {
+  it('fires on the Overview tab too, with identical copy', async () => {
     storageMock.readStudyInterviews.mockResolvedValue(ok([
       ...repeat(0, 4).map((_, i) => makeStoredInterview({
         id: `interview-a${i}`, studyId: 'study-conducting',

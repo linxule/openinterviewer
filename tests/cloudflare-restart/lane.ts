@@ -288,7 +288,7 @@ export async function mintLink(base: string, researcher: string, studyId: string
   return (await readJson(response) as { token: string }).token;
 }
 
-/** `aiTransport` is what the consent page discloses and echoes back (D9). */
+/** `aiTransport` is what the consent page discloses and echoes back. */
 export type ParticipantSession = { cookie: string; handle: string; aiTransport: string };
 
 export async function exchange(base: string, code: string): Promise<ParticipantSession> {

@@ -1,10 +1,9 @@
 // @vitest-environment node
 //
-// The participant flow on the Cloudflare target at the route boundary: link
-// creation and exchange, link management, consent, greeting/interview
-// admission, immutable save with its initial durable job, and researcher
-// preview (RT-06, RT-07, RT-08/F10, RT-09, ST-02/03/06, JOB-01/02, OPS-01,
-// F26). Real configuration, readiness gate, participant and researcher
+// The participant flow at the route boundary: link creation and exchange,
+// link management, the session re-check, consent, greeting/interview
+// admission, immutable save with its initial analysis job, and researcher
+// preview. Real configuration, readiness gate, participant and researcher
 // authentication, request contexts, rate-limit plans and Durable Object
 // client; only the WorkspaceStore object behind WORKSPACE_STORE is a scripted
 // fake that records every RPC, and the provider factory is a spy. The
@@ -14,9 +13,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
-
-const redisConstructor = vi.hoisted(() => vi.fn());
-vi.mock('@upstash/redis', () => ({ Redis: redisConstructor }));
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 vi.mock('next/headers', () => ({
@@ -54,19 +50,16 @@ import {
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
 import {
   WORKER_INVOCATION_ACCESSOR,
-  WORKER_RUNTIME_MARKER,
   type AdmissionIdentity,
   type WorkerInvocation,
 } from '@/lib/runtime/workerInvocation';
 import { ANALYSIS_INPUT_SCHEMA_VERSION } from '@/lib/storage/analysisProtocol';
-import { STANDALONE_RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
+import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
 import type { StoredStudy } from '@/types';
 
 const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
 const ORIGIN = 'https://openinterviewer.example.workers.dev';
 const CLOUDFLARE_ENV: Record<string, string> = {
-  DEPLOYMENT_TARGET: 'cloudflare',
-  DEPLOYMENT_MODE: 'standalone',
   AI_TRANSPORT: 'direct',
   AI_PROVIDER: 'gemini',
   APP_BASE_URL: ORIGIN,
@@ -131,7 +124,6 @@ function installRuntime(
   bindings: Record<string, unknown> = { WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue },
 ): void {
   const invocation: WorkerInvocation = { env: { ...CLOUDFLARE_ENV, ...bindings }, identity, source: 'fetch' };
-  runtimeGlobals[WORKER_RUNTIME_MARKER] = true;
   runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }
 
@@ -152,7 +144,6 @@ const linkRecord = {
   version: 1,
   studyId: STUDY_ID,
   studyRevision: REVISION,
-  researcherId: null,
   createdAt: 1_760_000_000_000,
   expiresAt: null,
   revokedAt: null,
@@ -197,7 +188,7 @@ function rpcInputs(method: string): Array<Record<string, unknown>> {
 
 async function participantRequest(path: string, body: unknown): Promise<Request> {
   const token = await createParticipantSessionToken(
-    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, researcherId: null, expiresAt: null },
+    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, expiresAt: null },
     HANDLE,
   );
   return new Request(`${ORIGIN}${path}`, {
@@ -283,14 +274,11 @@ beforeEach(() => {
 
 afterEach(() => {
   delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-  delete runtimeGlobals[WORKER_RUNTIME_MARKER];
   vi.unstubAllEnvs();
-  // No Cloudflare participant path may construct a Redis client (RT-01).
-  expect(redisConstructor).not.toHaveBeenCalled();
 });
 
-describe('deployment readiness gate on the Cloudflare target (RT-08, gap F10)', () => {
-  it('F10: a not-ready deployment refuses every participant and link mutation before storage or provider use', async () => {
+describe('deployment readiness gate', () => {
+  it('a not-ready deployment refuses every participant and link mutation before storage or provider use', async () => {
     installRuntime(undefined, { WORKSPACE_STORE: workspaceNamespace });
 
     const responses = [
@@ -327,8 +315,8 @@ describe('deployment readiness gate on the Cloudflare target (RT-08, gap F10)', 
   });
 });
 
-describe('Workers subrequest refusal (RT-07)', () => {
-  it('RT-07: greeting, interview and save refuse a subrequest identity before any store or provider call', async () => {
+describe('Workers subrequest refusal', () => {
+  it('greeting, interview and save refuse a subrequest identity before any store or provider call', async () => {
     installRuntime({ kind: 'subrequest' });
 
     const greeting = await greetingPOST(await participantRequest('/api/greeting', {}));
@@ -347,8 +335,8 @@ describe('Workers subrequest refusal (RT-07)', () => {
   });
 });
 
-describe('participant link exchange (RT-06, OPS-01)', () => {
-  it('RT-06: exchanges the code by digest, sets a tab-scoped HttpOnly cookie and is never cached', async () => {
+describe('participant link exchange', () => {
+  it('exchanges the code by digest, sets a tab-scoped HttpOnly cookie and is never cached', async () => {
     vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(HANDLE);
 
     const response = await exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`));
@@ -368,7 +356,7 @@ describe('participant link exchange (RT-06, OPS-01)', () => {
     expect(JSON.stringify(rpcCalls)).not.toContain(LINK_CODE);
   });
 
-  it('OPS-01: a draining workspace starts no new collection: 503, no cookie, never cached', async () => {
+  it('a draining workspace starts no new collection: 503, no cookie, never cached', async () => {
     handlers.getParticipantLink = () => ({ status: 'held', reason: 'maintenance' });
 
     const response = await exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`));
@@ -385,7 +373,7 @@ describe('participant link exchange (RT-06, OPS-01)', () => {
     expect(rpcMethods()).toEqual(['getParticipantLink']);
   });
 
-  it('RT-06: an unknown, expired or revoked code is 403 without a cookie', async () => {
+  it('an unknown, expired or revoked code is 403 without a cookie', async () => {
     handlers.getParticipantLink = () => ({ status: 'revoked' });
 
     const response = await exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`));
@@ -395,12 +383,12 @@ describe('participant link exchange (RT-06, OPS-01)', () => {
   });
 });
 
-describe('participant link creation (RT-06, RT-09)', () => {
+describe('participant link creation', () => {
   function mint(url = `${ORIGIN}/api/generate-link`) {
     return researcherRequest(url, { method: 'POST', body: JSON.stringify({ studyConfig: { id: STUDY_ID } }) });
   }
 
-  it('RT-06: persists only the code digest and builds the URL from APP_BASE_URL, never the request host', async () => {
+  it('persists only the code digest and builds the URL from APP_BASE_URL, never the request host', async () => {
     handlers.createParticipantLink = (input: { linkId: string; studyId: string; studyRevision: number; expiresAt: number | null; now: number }) => ({
       status: 'created',
       link: { ...linkRecord, id: input.linkId, expiresAt: input.expiresAt, createdAt: input.now },
@@ -422,7 +410,7 @@ describe('participant link creation (RT-06, RT-09)', () => {
     [{ status: 'links-disabled' }, 409],
     [{ status: 'quota-exceeded' }, 409],
     [{ status: 'study-not-found' }, 404],
-  ])('RT-09: maps the write-boundary outcome %o to %i without a link', async (outcome, status) => {
+  ])('maps the write-boundary outcome %o to %i without a link', async (outcome, status) => {
     handlers.createParticipantLink = () => outcome;
 
     const response = await generateLinkPOST(await mint());
@@ -444,7 +432,7 @@ describe('participant link creation (RT-06, RT-09)', () => {
       retryable: false,
       reason: 'workspace-unavailable',
     }],
-  ] as const)('OPS-01: a %s hold refuses link creation with copy for its public reason', async (reason, body) => {
+  ] as const)('a %s hold refuses link creation with copy for its public reason', async (reason, body) => {
     handlers.createParticipantLink = () => ({ status: 'held', reason });
 
     const response = await generateLinkPOST(await mint());
@@ -453,7 +441,7 @@ describe('participant link creation (RT-06, RT-09)', () => {
     await expect(response.json()).resolves.toEqual(body);
   });
 
-  it('RT-09: an RPC failure is a retryable 503, never a link', async () => {
+  it('an RPC failure is a retryable 503, never a link', async () => {
     const response = await generateLinkPOST(await mint());
 
     expect(rpcMethods()).toContain('createParticipantLink');
@@ -461,7 +449,7 @@ describe('participant link creation (RT-06, RT-09)', () => {
     await expect(response.json()).resolves.toMatchObject({ retryable: true });
   });
 
-  it('RT-06: an oversized body is refused before authentication or storage', async () => {
+  it('an oversized body is refused before authentication or storage', async () => {
     const response = await generateLinkPOST(new Request(`${ORIGIN}/api/generate-link`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -473,10 +461,10 @@ describe('participant link creation (RT-06, RT-09)', () => {
   });
 });
 
-describe('participant link management (RT-09)', () => {
+describe('participant link management', () => {
   const params = { params: Promise.resolve({ id: STUDY_ID }) };
 
-  it('RT-09: lists metadata through the workspace store and is never cached', async () => {
+  it('lists metadata through the workspace store and is never cached', async () => {
     const metadata = { id: LINK_ID, studyRevision: REVISION, createdAt: 1, expiresAt: null, revokedAt: null };
     handlers.listParticipantLinks = () => ({ status: 'ok', links: [metadata], truncated: false });
 
@@ -493,7 +481,7 @@ describe('participant link management (RT-09)', () => {
     ]);
   });
 
-  it('RT-09: a list the store cannot read is a retryable 503', async () => {
+  it('a list the store cannot read is a retryable 503', async () => {
     const response = await linksGET(
       await researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}/participant-links`, { method: 'GET' }),
       params,
@@ -503,7 +491,7 @@ describe('participant link management (RT-09)', () => {
     await expect(response.json()).resolves.toMatchObject({ retryable: true });
   });
 
-  it('RT-09/OPS-01: revokes through the store and refuses while held', async () => {
+  it('revokes through the store and refuses while held', async () => {
     const revoke = () => researcherRequest(`${ORIGIN}/api/studies/${STUDY_ID}/participant-links`, {
       method: 'DELETE',
       body: JSON.stringify({ linkId: LINK_ID }),
@@ -526,8 +514,8 @@ describe('participant link management (RT-09)', () => {
   });
 });
 
-describe('server-recorded consent (ST-03, OPS-01)', () => {
-  it('ST-03: records the session, current revision and consent digest, never the consent text', async () => {
+describe('server-recorded consent', () => {
+  it('records the session, current revision and consent digest, never the consent text', async () => {
     handlers.recordConsent = () => acceptedConsent;
 
     const response = await consentPOST(await participantRequest('/api/consent', {
@@ -561,7 +549,7 @@ describe('server-recorded consent (ST-03, OPS-01)', () => {
       'workspace-unavailable',
       'Consent cannot be recorded because this study is unavailable. Please contact the researcher.',
     ],
-  ] as const)('OPS-01: a %s hold that begins after the session check is a 503 with only the public reason', async (
+  ] as const)('a %s hold that begins after the session check is a 503 with only the public reason', async (
     reason,
     retryable,
     publicReason,
@@ -576,8 +564,8 @@ describe('server-recorded consent (ST-03, OPS-01)', () => {
   });
 });
 
-describe('greeting and interview admission (ST-06, RT-07, OPS-01)', () => {
-  it('ST-06: admits through the store with salted counter keys, then calls the canonical study provider', async () => {
+describe('greeting and interview admission', () => {
+  it('admits through the store with salted counter keys, then calls the canonical study provider', async () => {
     const response = await greetingPOST(await participantRequest('/api/greeting', {
       studyConfig: { id: STUDY_ID, aiProvider: 'claude', aiModel: 'claude-haiku-4-5' },
     }));
@@ -597,7 +585,7 @@ describe('greeting and interview admission (ST-06, RT-07, OPS-01)', () => {
     expect(providerFactory.mock.calls[0][1]).toMatchObject({ geminiApiKey: CLOUDFLARE_ENV.GEMINI_API_KEY });
   });
 
-  it('ST-06: interview admission uses the interview budget set', async () => {
+  it('interview admission uses the interview budget set', async () => {
     const response = await interviewPOST(await participantRequest('/api/interview', interviewBody));
 
     expect(response.status).toBe(200);
@@ -607,13 +595,40 @@ describe('greeting and interview admission (ST-06, RT-07, OPS-01)', () => {
     expect(provider.generateInterviewResponse).toHaveBeenCalledOnce();
   });
 
-  it('ST-06: a limited budget is 429 with Retry-After and no provider call', async () => {
+  it('a body that names another provider and model cannot steer the interview adapter', async () => {
+    const response = await interviewPOST(await participantRequest('/api/interview', {
+      ...interviewBody,
+      studyConfig: { id: STUDY_ID, aiProvider: 'claude', aiModel: 'claude-haiku-4-5' },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(providerFactory).toHaveBeenCalledOnce();
+    expect(providerFactory.mock.calls[0][0]).toMatchObject({ id: STUDY_ID, aiProvider: 'gemini', aiModel: STUDY_MODEL });
+    // Keys come from the Worker env, never from the request.
+    expect(providerFactory.mock.calls[0][1]).toMatchObject({
+      geminiApiKey: CLOUDFLARE_ENV.GEMINI_API_KEY,
+      anthropicApiKey: null,
+      openaiApiKey: null,
+      openrouterApiKey: null,
+    });
+    expect(provider.generateInterviewResponse.mock.calls[0][1]).toMatchObject({
+      id: STUDY_ID,
+      aiProvider: 'gemini',
+      aiModel: STUDY_MODEL,
+    });
+    expect(JSON.stringify(providerFactory.mock.calls)).not.toContain('claude');
+  });
+
+  it('a limited budget is 429 with Retry-After and no provider call', async () => {
     handlers.admitParticipantRequest = () => ({ status: 'limited', rejectedIndex: 1, retryAfterSeconds: 120 });
 
-    const response = await greetingPOST(await participantRequest('/api/greeting', {}));
-
-    expect(response.status).toBe(429);
-    expect(response.headers.get('retry-after')).toBe('120');
+    for (const response of [
+      await greetingPOST(await participantRequest('/api/greeting', {})),
+      await interviewPOST(await participantRequest('/api/interview', interviewBody)),
+    ]) {
+      expect(response.status).toBe(429);
+      expect(response.headers.get('retry-after')).toBe('120');
+    }
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
@@ -628,7 +643,7 @@ describe('greeting and interview admission (ST-06, RT-07, OPS-01)', () => {
       retryable: false,
       reason: 'workspace-unavailable',
     }],
-  ] as const)('OPS-01: a %s hold that begins after the session check refuses admission as a held workspace, not a limiter failure', async (
+  ] as const)('a %s hold that begins after the session check refuses admission as a held workspace, not a limiter failure', async (
     reason,
     body,
   ) => {
@@ -645,27 +660,29 @@ describe('greeting and interview admission (ST-06, RT-07, OPS-01)', () => {
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it('ST-03: missing consent is 428 before any budget or provider use', async () => {
+  it('missing consent is 428 before any budget or provider use', async () => {
     handlers.verifyConsent = () => ({ status: 'missing' });
 
-    const response = await greetingPOST(await participantRequest('/api/greeting', {}));
-
-    expect(response.status).toBe(428);
-    await expect(response.json()).resolves.toMatchObject({ code: 'CONSENT_REQUIRED' });
+    for (const response of [
+      await greetingPOST(await participantRequest('/api/greeting', {})),
+      await interviewPOST(await participantRequest('/api/interview', interviewBody)),
+    ]) {
+      expect(response.status).toBe(428);
+      await expect(response.json()).resolves.toMatchObject({ code: 'CONSENT_REQUIRED' });
+    }
     expect(rpcMethods()).not.toContain('admitParticipantRequest');
     expect(providerFactory).not.toHaveBeenCalled();
   });
 });
 
-describe('immutable save with its initial durable job (JOB-01, JOB-02, ST-02, ST-03)', () => {
-  it('JOB-01/02: persists once with consent binding and frozen explicit-model inputs; no after() and no provider', async () => {
+describe('immutable save with its initial durable job', () => {
+  it('persists once with consent binding and frozen explicit-model inputs; no after() and no provider', async () => {
     expect(DEFAULT_MODEL_BY_PROVIDER.gemini).not.toBe(STUDY_MODEL);
     handlers.persistCompletedInterview = () => ({ status: 'created' });
 
     const response = await savePOST(await participantRequest('/api/interviews/save', saveBody()));
 
     expect(response.status).toBe(200);
-    // The success body is unchanged from the Node route.
     await expect(response.json()).resolves.toEqual({ success: true, id: `session-${HANDLE}`, created: true });
     const persisted = rpcInputs('persistCompletedInterview');
     expect(persisted).toHaveLength(1);
@@ -728,7 +745,10 @@ describe('immutable save with its initial durable job (JOB-01, JOB-02, ST-02, ST
       retryable: true,
     }],
     [{ status: 'duplicate' }, 200, { success: true, id: `session-${HANDLE}`, created: false, duplicate: true }],
-  ])('ST-02/03: maps the write-boundary outcome %o to %i and never schedules analysis', async (outcome, status, body) => {
+    [{ status: 'conflict' }, 409, { error: 'An interview with this id already exists with different content.' }],
+    [{ status: 'study-not-found' }, 404, { error: 'This study is no longer active.' }],
+    [{ status: 'links-disabled' }, 403, { error: 'Participant links have been disabled for this study.' }],
+  ])('maps the write-boundary outcome %o to %i and never schedules analysis', async (outcome, status, body) => {
     handlers.persistCompletedInterview = () => outcome;
 
     const response = await savePOST(await participantRequest('/api/interviews/save', saveBody()));
@@ -742,7 +762,7 @@ describe('immutable save with its initial durable job (JOB-01, JOB-02, ST-02, ST
   it.each([
     [{ status: 'id-collision' }],
     [{ status: 'persisted' }],
-  ])('ST-02: an unrecognized persist outcome %o is a retryable 503, never success', async (outcome) => {
+  ])('an unrecognized persist outcome %o is a retryable 503, never success', async (outcome) => {
     handlers.persistCompletedInterview = () => outcome;
 
     const response = await savePOST(await participantRequest('/api/interviews/save', saveBody()));
@@ -765,7 +785,7 @@ describe('immutable save with its initial durable job (JOB-01, JOB-02, ST-02, ST
     expect(logged.join('\n')).not.toContain(outcome.status);
   });
 
-  it('ST-02: an RPC failure after submission is a retryable 503, never success', async () => {
+  it('an RPC failure after submission is a retryable 503, never success', async () => {
     const response = await savePOST(await participantRequest('/api/interviews/save', saveBody()));
 
     expect(rpcMethods()).toContain('persistCompletedInterview');
@@ -774,7 +794,7 @@ describe('immutable save with its initial durable job (JOB-01, JOB-02, ST-02, ST
     expect(afterMock).not.toHaveBeenCalled();
   });
 
-  it('ST-03: the route-level consent check still refuses before persistence', async () => {
+  it('the route-level consent check still refuses before persistence', async () => {
     handlers.verifyConsent = () => ({ status: 'mismatch' });
 
     const response = await savePOST(await participantRequest('/api/interviews/save', saveBody()));
@@ -784,7 +804,7 @@ describe('immutable save with its initial durable job (JOB-01, JOB-02, ST-02, ST
   });
 });
 
-describe('steady-state workspace holds on participant routes (OPS-01)', () => {
+describe('steady-state workspace holds on participant routes', () => {
   // What the object answers while it stays held: every participant-session
   // operation is refused, the session's own link check included, while reads
   // (study, consent verification) stay open. The request stops at the link
@@ -857,7 +877,7 @@ describe('steady-state workspace holds on participant routes (OPS-01)', () => {
       },
     }],
   ] as const)(
-    'OPS-01: a %s hold (%s) refuses consent, greeting, interview and save with the held response before any work',
+    'a %s hold (%s) refuses consent, greeting, interview and save with the held response before any work',
     async (reason, _label, expected) => {
       holdWorkspace(reason);
 
@@ -884,7 +904,7 @@ describe('steady-state workspace holds on participant routes (OPS-01)', () => {
   );
 });
 
-describe('researcher preview under maintenance (gap F26)', () => {
+describe('researcher preview under maintenance', () => {
   function previewSynthesis() {
     return researcherRequest(`${ORIGIN}/api/synthesis`, {
       method: 'POST',
@@ -893,7 +913,7 @@ describe('researcher preview under maintenance (gap F26)', () => {
     });
   }
 
-  it('F26: preview synthesis runs while draining and never persists', async () => {
+  it('preview synthesis runs while draining and never persists', async () => {
     handlers.readiness = () => ({ status: 'ready', maintenance: 'draining' });
 
     const response = await synthesisPOST(await previewSynthesis());
@@ -904,7 +924,7 @@ describe('researcher preview under maintenance (gap F26)', () => {
     expect(rpcMethods().every(method => ['getStudy', 'readiness', 'admitResearcherAiRequest'].includes(method))).toBe(true);
   });
 
-  it.each(['frozen', 'recovery'] as const)('F26: preview synthesis is refused while %s, before the provider', async (maintenance) => {
+  it.each(['frozen', 'recovery'] as const)('preview synthesis is refused while %s, before the provider', async (maintenance) => {
     handlers.readiness = () => ({ status: 'ready', maintenance });
 
     const response = await synthesisPOST(await previewSynthesis());
@@ -914,7 +934,7 @@ describe('researcher preview under maintenance (gap F26)', () => {
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it('F26: preview greeting is refused for a held workspace, before the provider', async () => {
+  it('preview greeting is refused for a held workspace, before the provider', async () => {
     handlers.readiness = () => ({ status: 'held', reason: 'recovery-epoch-mismatch' });
 
     const response = await greetingPOST(await researcherRequest(`${ORIGIN}/api/greeting`, {
@@ -930,7 +950,7 @@ describe('researcher preview under maintenance (gap F26)', () => {
   });
 });
 
-describe('researcher AI budget on preview routes (D15)', () => {
+describe('researcher AI budget on preview routes', () => {
   const SALT = CLOUDFLARE_ENV.RATE_LIMIT_SALT;
   const hmac = (text: string) => createHmac('sha256', SALT).update(text).digest('hex');
 
@@ -952,7 +972,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
   };
   const operations = Object.keys(previews) as Array<keyof typeof previews>;
 
-  it.each(operations)('D15: a %s preview charges the workspace budget once, with salted researcher keys, before the provider', async (operation) => {
+  it.each(operations)('a %s preview charges the workspace budget once, with salted researcher keys, before the provider', async (operation) => {
     const response = await previews[operation]();
 
     expect(response.status).toBe(200);
@@ -960,7 +980,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
     const [admission, ...more] = rpcInputs('admitResearcherAiRequest');
     expect(more).toEqual([]);
     expect(rpcMethods()).not.toContain('admitParticipantRequest');
-    const policy = STANDALONE_RESEARCHER_AI_POLICY[operation];
+    const policy = RESEARCHER_AI_POLICY[operation];
     const counters = admission.counters as Array<{ key: string; maximum: number; windowSeconds: number }>;
     expect(admission.operation).toBe(operation);
     expect(counters).toHaveLength(2);
@@ -973,7 +993,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
     expect(JSON.stringify(admission)).not.toContain('researcher-ai:');
   });
 
-  it('D15: the session scope follows the signed-in session; the workspace scope is shared by every session', async () => {
+  it('the session scope follows the signed-in session; the workspace scope is shared by every session', async () => {
     await previews.greeting();
     await new Promise(resolve => setTimeout(resolve, 1_100)); // a later iat signs a different token
     await previews.greeting();
@@ -982,7 +1002,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
     expect(first[1].key).toBe(second[1].key);
   });
 
-  it.each(operations)('D15: a limited %s preview is 429 with Retry-After and never reaches the provider', async (operation) => {
+  it.each(operations)('a limited %s preview is 429 with Retry-After and never reaches the provider', async (operation) => {
     handlers.admitResearcherAiRequest = () => ({ status: 'limited', rejectedIndex: 0, retryAfterSeconds: 42 });
 
     const response = await previews[operation]();
@@ -996,7 +1016,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it.each(operations)('D15: an unusable budget store fails a %s preview closed (503) before the provider', async (operation) => {
+  it.each(operations)('an unusable budget store fails a %s preview closed (503) before the provider', async (operation) => {
     delete handlers.admitResearcherAiRequest;
 
     const response = await previews[operation]();
@@ -1006,7 +1026,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it('D15: a hold reported by the budget (maintenance began after readiness) is the held-workspace 503', async () => {
+  it('a hold reported by the budget (maintenance began after readiness) is the held-workspace 503', async () => {
     handlers.admitResearcherAiRequest = () => ({ status: 'held', reason: 'maintenance' });
 
     const response = await previews.synthesis();
@@ -1016,7 +1036,7 @@ describe('researcher AI budget on preview routes (D15)', () => {
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it('D15: a participant greeting or interview never charges the researcher budget', async () => {
+  it('a participant greeting or interview never charges the researcher budget', async () => {
     await greetingPOST(await participantRequest('/api/greeting', {}));
     await interviewPOST(await participantRequest('/api/interview', interviewBody));
     expect(rpcMethods()).toContain('admitParticipantRequest');
@@ -1024,10 +1044,10 @@ describe('researcher AI budget on preview routes (D15)', () => {
   });
 });
 
-// RT-11 / D9 at the route boundary with a scripted object: which transport
-// the exchange discloses, what consent records, and that a transcript is
-// frozen with the disclosure it was consented under.
-describe('Cloudflare AI Gateway disclosure on participant routes (RT-11, D9)', () => {
+// At the route boundary with a scripted object: which transport the exchange
+// discloses, what consent records, and that a transcript is frozen with the
+// disclosure it was consented under.
+describe('Cloudflare AI Gateway disclosure on participant routes', () => {
   const GATEWAY = {
     AI_TRANSPORT: 'cloudflare-gateway',
     CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
@@ -1125,5 +1145,428 @@ describe('Cloudflare AI Gateway disclosure on participant routes (RT-11, D9)', (
     const response = await exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`));
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ valid: true, data: { aiTransport: 'cloudflare-gateway' } });
+  });
+});
+
+describe('participant session re-check on every request', () => {
+  // The signed session is only a claim: its link, study, revision and access
+  // switch are re-read from the store before any consent, budget, provider or
+  // persistence work.
+  const cases: Array<[string, () => void, number, Record<string, unknown>]> = [
+    ['a link the store no longer has', () => { handlers.getParticipantLink = () => ({ status: 'not-found' }); },
+      403, { error: 'Participant link is no longer active.' }],
+    ['a revoked link', () => { handlers.getParticipantLink = () => ({ status: 'revoked' }); },
+      403, { error: 'Participant link is no longer active.' }],
+    ['an expired link', () => { handlers.getParticipantLink = () => ({ status: 'expired' }); },
+      403, { error: 'Participant link is no longer active.' }],
+    ['a link that belongs to another study', () => {
+      handlers.getParticipantLink = () => ({ status: 'found', link: { ...linkRecord, studyId: 'another-study' } });
+    }, 403, { error: 'Participant link is no longer active.' }],
+    ['a link issued for another revision', () => {
+      handlers.getParticipantLink = () => ({ status: 'found', link: { ...linkRecord, studyRevision: REVISION - 1 } });
+    }, 403, { error: 'Participant link is no longer active.' }],
+    ['a link the store cannot read', () => { delete handlers.getParticipantLink; },
+      503, { error: 'Unable to verify participant link.', retryable: true }],
+    ['a study that no longer exists', () => { handlers.getStudy = () => ({ status: 'not-found' }); },
+      403, { error: 'This study is no longer active.' }],
+    ['a study the store cannot read', () => { delete handlers.getStudy; },
+      503, { error: 'Unable to verify study status. Please try again later.', retryable: true }],
+    ['a study with participant access paused', () => {
+      const study = canonicalStudy();
+      handlers.getStudy = () => ({ status: 'found', study: { ...study, config: { ...study.config, linksEnabled: false } } });
+    }, 403, { error: 'Participant links have been disabled for this study.' }],
+    ['a study saved without an explicit provider and model', () => {
+      const study = canonicalStudy();
+      delete study.config.aiProvider;
+      delete study.config.aiModel;
+      handlers.getStudy = () => ({ status: 'found', study });
+    }, 409, { error: 'This study must be reviewed and saved by the researcher before participant access can continue.' }],
+    ['a study whose revision moved on', () => {
+      handlers.getStudy = () => ({ status: 'found', study: canonicalStudy({ revision: REVISION + 1 }) });
+    }, 409, { error: 'This study link was replaced after the study changed.' }],
+  ];
+
+  it.each(cases)('%s refuses consent, greeting, interview and save before any work', async (_label, arrange, status, body) => {
+    arrange();
+
+    const responses = {
+      consent: await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' })),
+      greeting: await greetingPOST(await participantRequest('/api/greeting', {})),
+      interview: await interviewPOST(await participantRequest('/api/interview', interviewBody)),
+      save: await savePOST(await participantRequest('/api/interviews/save', saveBody())),
+    };
+
+    for (const [route, response] of Object.entries(responses)) {
+      expect(response.status, route).toBe(status);
+      await expect(response.json(), route).resolves.toEqual(body);
+    }
+    expect(rpcMethods().every(method => method === 'getParticipantLink' || method === 'getStudy')).toBe(true);
+    expect(providerFactory).not.toHaveBeenCalled();
+  });
+});
+
+describe('server-recorded consent: storage failure, study assertion and preview', () => {
+  it('a consent record the store cannot write is a retryable 503, never an acceptance', async () => {
+    const response = await consentPOST(await participantRequest('/api/consent', { studyId: STUDY_ID, disclosedTransport: 'direct' }));
+
+    expect(rpcMethods()).toContain('recordConsent');
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: 'Consent storage is temporarily unavailable. Please try again.',
+      retryable: true,
+    });
+  });
+
+  it('a body naming another study is refused before any consent record: the session names the study', async () => {
+    handlers.recordConsent = () => acceptedConsent;
+
+    const response = await consentPOST(await participantRequest('/api/consent', { studyId: 'another-study', disclosedTransport: 'direct' }));
+
+    expect(response.status).toBe(403);
+    expect(rpcMethods()).not.toContain('recordConsent');
+  });
+
+  it('researcher preview consent answers as a preview and writes no consent record', async () => {
+    handlers.recordConsent = () => acceptedConsent;
+
+    const response = await consentPOST(await researcherRequest(`${ORIGIN}/api/consent`, {
+      method: 'POST',
+      preview: true,
+      body: JSON.stringify({ studyId: STUDY_ID }),
+    }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true, preview: true, acceptedAt: expect.any(Number) });
+    expect(rpcMethods()).not.toContain('recordConsent');
+    expect(rpcMethods()).not.toContain('verifyConsent');
+  });
+});
+
+describe('what a save records comes from the server, never from the body', () => {
+  beforeEach(() => {
+    handlers.persistCompletedInterview = () => ({ status: 'created' });
+  });
+
+  async function save(body: unknown) {
+    rpcCalls = [];
+    const response = await savePOST(await participantRequest('/api/interviews/save', body));
+    const [input] = rpcInputs('persistCompletedInterview');
+    return { response, input, interview: input?.interview as Record<string, unknown> | undefined };
+  }
+
+  function studyWith(config: Partial<StoredStudy['config']>): void {
+    const study = canonicalStudy();
+    handlers.getStudy = () => ({ status: 'found', study: { ...study, config: { ...study.config, ...config } } });
+  }
+
+  it('body-asserted provenance, configuration, instructions, commitment, status and analysis never reach the record', async () => {
+    const { response, input, interview } = await save({
+      ...saveBody(),
+      studyName: 'Untrusted study label',
+      conductedByProvider: 'openai',
+      conductedByModel: 'attacker/model',
+      studyConfig: { aiModel: 'attacker/model' },
+      collectionConfig: { name: 'Untrusted historical label' },
+      conductedWithInstructions: 'Untrusted client instruction',
+      providerCommitment: 'fixed',
+      analysis: { status: 'succeeded', attempts: 9 },
+      status: 'in-progress',
+      completedAt: 1,
+    });
+
+    expect(response.status).toBe(200);
+    const json = await response.json();
+    expect(json).toEqual({ success: true, id: `session-${HANDLE}`, created: true });
+    expect(JSON.stringify(json)).not.toMatch(/analysis/i);
+    expect(interview).toMatchObject({
+      studyName: 'Cloudflare participant study',
+      collectionConfig: canonicalStudy().config,
+      conductedByProvider: 'gemini',
+      conductedByModel: STUDY_MODEL,
+      synthesis: null,
+      status: 'completed',
+      analysis: { status: 'pending', attempts: 0, lastAttemptAt: expect.any(Number) },
+    });
+    expect(interview).not.toHaveProperty('conductedWithInstructions');
+    expect(interview).not.toHaveProperty('providerCommitment');
+    expect(interview!.completedAt).toBeGreaterThan(1);
+    expect(JSON.stringify(input)).not.toContain('attacker/model');
+    expect(JSON.stringify(input)).not.toContain('Untrusted');
+    expect(JSON.stringify(input)).not.toContain('"openai"');
+    expect(providerFactory).not.toHaveBeenCalled();
+  });
+
+  // A submitted synthesis in either shape must not gate whether the
+  // transcript becomes durable; it is discarded.
+  it.each([
+    ['themes with evidenceRefs', { theme: 'Onboarding friction', frequency: 1, evidenceRefs: [{ quote: 'A synthetic answer.', turnIndex: 2 }] }],
+    ['themes with a free-text evidence string', { theme: 'Onboarding friction', frequency: 1, evidence: 'The participant got stuck during onboarding.' }],
+  ])('a submitted synthesis whose shape is %s is accepted and discarded', async (_label, theme) => {
+    const { response, interview } = await save({
+      ...saveBody(),
+      synthesis: {
+        statedPreferences: ['Clarity'],
+        revealedPreferences: ['Needs guidance'],
+        themes: [theme],
+        contradictions: [],
+        keyInsights: ['Onboarding needs a walkthrough.'],
+        bottomLine: 'The participant struggled during onboarding.',
+      },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ success: true, created: true });
+    expect(interview).toMatchObject({ synthesis: null });
+    expect(JSON.stringify(interview)).not.toContain('Onboarding friction');
+  });
+
+  it.each(['fixed', 'may-change'] as const)('records the study\'s %s provider commitment, whatever the body asserts', async (commitment) => {
+    studyWith({ aiProviderCommitment: commitment });
+
+    const { response, interview } = await save({
+      ...saveBody(),
+      providerCommitment: commitment === 'fixed' ? 'may-change' : 'fixed',
+    });
+
+    expect(response.status).toBe(200);
+    expect(interview).toMatchObject({
+      providerCommitment: commitment,
+      conductedByProvider: 'gemini',
+      conductedByModel: STUDY_MODEL,
+    });
+  });
+
+  it('the interviewer instructions in force are recorded and are part of the submission identity', async () => {
+    const body = { ...saveBody(), createdAt: 1_760_000_000_000, conductedWithInstructions: 'Untrusted client instruction' };
+    const without = await save(body);
+    expect(without.interview).not.toHaveProperty('conductedWithInstructions');
+
+    studyWith({ interviewerInstructions: 'Ask one short question at a time.' });
+    const withInstructions = await save(body);
+
+    expect(withInstructions.response.status).toBe(200);
+    expect(withInstructions.interview!.conductedWithInstructions).toBe('Ask one short question at a time.');
+    expect(withInstructions.input.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(withInstructions.input.fingerprint).not.toBe(without.input.fingerprint);
+  });
+
+  it('a retry at a later time is the same submission: one fingerprint, a new server completion time', async () => {
+    const body = { ...saveBody(), createdAt: 1_760_000_000_000 };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_760_000_100_000);
+      const first = await save(body);
+      vi.setSystemTime(1_760_000_200_000);
+      handlers.persistCompletedInterview = () => ({ status: 'duplicate' });
+      const second = await save(body);
+
+      expect(first.response.status).toBe(200);
+      await expect(second.response.json()).resolves.toMatchObject({ success: true, created: false, duplicate: true });
+      expect(first.interview!.completedAt).toBe(1_760_000_100_000);
+      expect(second.interview!.completedAt).toBe(1_760_000_200_000);
+      expect(first.interview!.createdAt).toBe(1_760_000_000_000);
+      expect(second.input.fingerprint).toBe(first.input.fingerprint);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a body naming another study is refused: the session names the study, and nothing persists', async () => {
+    const { response, input } = await save({ ...saveBody(), studyId: 'another-study' });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Study ID mismatch - token is for a different study' });
+    expect(input).toBeUndefined();
+  });
+
+  it('a save the store limits tells the browser when to retry', async () => {
+    handlers.persistCompletedInterview = () => ({ status: 'rate-limited' });
+
+    const { response } = await save(saveBody());
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('3600');
+  });
+
+  it('a researcher preview save answers as a preview and never persists, verifies consent or charges a save', async () => {
+    const response = await savePOST(await researcherRequest(`${ORIGIN}/api/interviews/save`, {
+      method: 'POST',
+      preview: true,
+      body: JSON.stringify(saveBody()),
+    }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true, id: 'browser-id', created: false, preview: true });
+    expect(rpcMethods()).not.toContain('persistCompletedInterview');
+    expect(rpcMethods()).not.toContain('verifyConsent');
+  });
+});
+
+describe('preview synthesis is the researcher\'s alone, and logs counts only', () => {
+  // Invented fixture content only.
+  const PARTICIPANT_TURN = 'I kept the browser tab pinned all week so I would not lose the draft.';
+  const previewHistory = [
+    { id: 'm1', role: 'ai' as const, content: 'How did the week with the tool go?', timestamp: 1 },
+    { id: 'm2', role: 'user' as const, content: PARTICIPANT_TURN, timestamp: 2 },
+  ];
+
+  function preview() {
+    return researcherRequest(`${ORIGIN}/api/synthesis`, {
+      method: 'POST',
+      preview: true,
+      body: JSON.stringify({ studyId: STUDY_ID, history: previewHistory, behaviorData, participantProfile: null }),
+    }).then(synthesisPOST);
+  }
+
+  function synthesisWith(themes: unknown[]): void {
+    provider.synthesizeInterview.mockResolvedValue({
+      value: {
+        statedPreferences: [],
+        revealedPreferences: [],
+        themes,
+        contradictions: [],
+        keyInsights: [],
+        bottomLine: 'A bottom line.',
+      },
+      execution: { provider: 'gemini', requestedModel: STUDY_MODEL, model: `${STUDY_MODEL}-001` },
+    });
+  }
+
+  function loggedLines(): string[] {
+    return vi.mocked(console.error).mock.calls.map(([line]) => String(line));
+  }
+
+  function evidenceEvents(): Array<Record<string, unknown>> {
+    return loggedLines()
+      .filter(line => line.includes('synthesis.evidence'))
+      .map(line => JSON.parse(line) as Record<string, unknown>);
+  }
+
+  it('a participant session is refused with 403 before any budget or provider use', async () => {
+    const response = await synthesisPOST(await participantRequest('/api/synthesis', {
+      studyId: STUDY_ID,
+      history: previewHistory,
+      behaviorData,
+      participantProfile: null,
+    }));
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Interview analysis is generated by the researcher.' });
+    expect(providerFactory).not.toHaveBeenCalled();
+    expect(rpcMethods()).not.toContain('admitResearcherAiRequest');
+    expect(rpcMethods()).not.toContain('admitParticipantRequest');
+  });
+
+  it('logs how many evidence references were offered and located, and nothing a participant said', async () => {
+    synthesisWith([
+      { theme: 'Persistence', frequency: 2, evidenceRefs: [{ quote: 'kept the browser tab pinned', turnIndex: 2 }] },
+      {
+        theme: 'Drift',
+        frequency: 1,
+        evidenceRefs: [
+          { quote: 'a phrase the participant never said', turnIndex: 2 },
+          { quote: 'anything at all', turnIndex: 9 },
+        ],
+      },
+    ]);
+
+    const response = await preview();
+
+    expect(response.status).toBe(200);
+    const events = evidenceEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      event: 'synthesis.evidence',
+      route: '/api/synthesis',
+      refsOffered: 3,
+      refsLocated: 1,
+      requestId: expect.any(String),
+    });
+    const logged = loggedLines().join('\n');
+    expect(logged).not.toContain('browser tab');
+    expect(logged).not.toContain('pinned');
+    expect(logged).not.toContain('never said');
+  });
+
+  it('a synthesis with free-text evidence counts zero references and is returned as the provider gave it', async () => {
+    synthesisWith([{ theme: 'Trust', evidence: 'Repeated concern about drift.', frequency: 1 }]);
+
+    const response = await preview();
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ bottomLine: 'A bottom line.', themes: [{ theme: 'Trust' }] });
+    expect(body).not.toHaveProperty('_receipt');
+    expect(evidenceEvents()).toEqual([expect.objectContaining({ refsOffered: 0, refsLocated: 0 })]);
+    expect(loggedLines().join('\n')).not.toContain('Repeated concern');
+  });
+});
+
+describe('participant link management: who may list and revoke, and every revoke outcome', () => {
+  const params = { params: Promise.resolve({ id: STUDY_ID }) };
+  const linksUrl = `${ORIGIN}/api/studies/${STUDY_ID}/participant-links`;
+
+  it('without a researcher session nothing is listed or revoked', async () => {
+    handlers.listParticipantLinks = () => ({ status: 'ok', links: [], truncated: false });
+    handlers.revokeParticipantLink = () => ({ status: 'revoked', revokedAt: 1 });
+
+    const listed = await linksGET(new Request(linksUrl), params);
+    const revoked = await linksDELETE(new Request(linksUrl, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ linkId: LINK_ID }),
+    }), params);
+
+    expect(listed.status).toBe(401);
+    expect(revoked.status).toBe(401);
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it.each([
+    ['does not exist', () => { handlers.getStudy = () => ({ status: 'not-found' }); }, 404, { error: 'Study not found' }],
+    ['cannot be read', () => { delete handlers.getStudy; }, 503, { error: 'Study storage is temporarily unavailable.', retryable: true }],
+  ] as const)('a study that %s is refused before its links are listed or revoked', async (_label, arrange, status, body) => {
+    handlers.listParticipantLinks = () => ({ status: 'ok', links: [], truncated: false });
+    handlers.revokeParticipantLink = () => ({ status: 'revoked', revokedAt: 1 });
+    arrange();
+
+    const listed = await linksGET(await researcherRequest(linksUrl, { method: 'GET' }), params);
+    const revoked = await linksDELETE(
+      await researcherRequest(linksUrl, { method: 'DELETE', body: JSON.stringify({ linkId: LINK_ID }) }),
+      params,
+    );
+
+    for (const response of [listed, revoked]) {
+      expect(response.status).toBe(status);
+      await expect(response.json()).resolves.toEqual(body);
+    }
+    expect(rpcMethods()).not.toContain('listParticipantLinks');
+    expect(rpcMethods()).not.toContain('revokeParticipantLink');
+  });
+
+  it.each([
+    [{ status: 'already-revoked' }, 200, { link: { id: LINK_ID, revoked: true } }],
+    [{ status: 'not-found' }, 404, { error: 'Participant link not found' }],
+    [{ status: 'owner-conflict' }, 403, { error: 'Participant link ownership does not match this account' }],
+  ])('a revoke the store answers with %o is %i', async (outcome, status, body) => {
+    handlers.revokeParticipantLink = () => outcome;
+
+    const response = await linksDELETE(
+      await researcherRequest(linksUrl, { method: 'DELETE', body: JSON.stringify({ linkId: LINK_ID }) }),
+      params,
+    );
+
+    expect(response.status).toBe(status);
+    await expect(response.json()).resolves.toEqual(body);
+  });
+
+  it('a revoke that names no well-formed link id never reaches the store', async () => {
+    const response = await linksDELETE(
+      await researcherRequest(linksUrl, { method: 'DELETE', body: JSON.stringify({ linkId: LINK_CODE }) }),
+      params,
+    );
+
+    expect(response.status).toBe(400);
+    expect(rpcMethods()).not.toContain('revokeParticipantLink');
   });
 });

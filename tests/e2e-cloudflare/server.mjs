@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Cloudflare production-artifact browser harness (VERIFY-02/03).
+// Cloudflare production-artifact browser harness.
 //
 // Runs the prebuilt Worker bundle from dist/cloudflare/artifact inside local
 // workerd through wrangler's createTestHarness — real OpenNext fetch, real
@@ -27,7 +27,7 @@ const PORT = Number(process.argv[2] || 3200);
 const ARTIFACT_WORKER_DIR = path.join(ROOT, 'dist/cloudflare/artifact/worker');
 const CONFIG = path.join(ROOT, 'cloudflare/test/wrangler.artifact.jsonc');
 
-// VERIFY-01: no inherited provider or cloud credential reaches wrangler, the
+// no inherited provider or cloud credential reaches wrangler, the
 // runtime or a fixture. They are removed from this process's environment
 // before wrangler is loaded (the shared rule in credential-env.mjs); the
 // Worker receives only the synthetic secrets below.
@@ -43,7 +43,7 @@ const { createTestHarness } = await import('wrangler');
 // Queued synthesis outcomes, consumed in arrival order by the next synthesis
 // requests: 'reject' is a known provider failure (HTTP 400 before generation);
 // 'server-error' is HTTP 500 after the request was received, which the queued
-// policy records as recovery-required (DEVIATIONS.md, JOB-03).
+// policy records as recovery-required.
 const SYNTHESIS_FAILURES = {
   reject: { status: 400, error: { message: 'Synthetic rejection', type: 'invalid_request_error' } },
   'server-error': { status: 500, error: { message: 'Synthetic server error', type: 'server_error' } },
@@ -58,7 +58,7 @@ const fixture = {
   synthesisDelayMs: 0,
   // Browser requests this proxy forwarded to the Worker's /api/* routes.
   inbound: [],
-  // Researcher analysis requests (API-01/02) at the network boundary: the
+  // Researcher analysis requests at the network boundary: the
   // action key and body the browser sent, and the Worker's closed reply.
   analyze: [],
   // Replace the next N analysis POST replies with a retryable 503 after the
@@ -256,7 +256,7 @@ const server = http.createServer(async (req, res) => {
     const cookies = upstream.headers.getSetCookie();
     if (cookies.length > 0) outHeaders['set-cookie'] = cookies;
     if (analyzed) {
-      // The closed projection carries no research content (API-02), so the
+      // The closed projection carries no research content, so the
       // whole reply is recorded; the Worker has finished with it either way.
       const text = await upstream.text();
       const lost = req.method === 'POST' && fixture.lostAnalyzeReplies > 0;

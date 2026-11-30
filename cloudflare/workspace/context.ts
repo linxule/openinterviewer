@@ -38,13 +38,13 @@ export type WorkspaceContext = {
 };
 
 /**
- * Operation classes for the maintenance matrix (OPS-01).
+ * Operation classes for the maintenance matrix.
  * - read: researcher/operator reads; allowed in every state.
  * - participant-entry: link exchange / new collection starts; open only.
  * - participant-session: consent, admission, save by an existing session; open or draining.
  * - researcher-mutation: study/link/aggregate/sample writes and analysis retries; open only.
  * - researcher-ai: researcher AI budget charges before a paid researcher
- *   call (D15); open or draining, the states a paid no-write call runs in (F26).
+ *   call; open or draining, the states a paid no-write call runs in.
  * - job-settlement: dispatch, claim, start, finish; open or draining.
  */
 export type OperationClass =
@@ -121,7 +121,7 @@ export function gate(ws: WorkspaceContext, operation: OperationClass): GateResul
   return { ok: true, meta };
 }
 
-/** Advance the research mutation sequence (export snapshot fence, ST-08). */
+/** Advance the research mutation sequence (the export snapshot fence). */
 export function bumpMutationSeq(sql: SqlStorage, now: number): void {
   sql.exec(
     `UPDATE workspace_meta SET mutation_seq = mutation_seq + 1, updated_at = ? WHERE singleton = 1`,
@@ -162,7 +162,7 @@ export type AllocateGenerationInput = {
  * Insert a pending generation and point the interview's analysis projection
  * at it. Callers run this inside `storage.transaction(async)` after checking
  * that no active generation exists, then arm the alarm for the returned due
- * time before the transaction commits (JOB-01/04/05).
+ * time before the transaction commits.
  */
 export function allocateGeneration(ws: WorkspaceContext, input: AllocateGenerationInput): number {
   const dueAt = input.now;

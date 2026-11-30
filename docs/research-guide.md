@@ -4,7 +4,7 @@ This guide explains how to run a study in OpenInterviewer, from setting up the i
 
 ## Try the demo and the sample study
 
-Open `/demo` on a running instance. It needs no login, provider key or database.
+Open `/demo` on a running instance. It needs no login and no provider key.
 
 The demo:
 
@@ -16,7 +16,7 @@ The demo:
 
 The demo is not a disguised live interview. It is deterministic, does not call an AI provider and does not save data. Every response, follow-up and insight is pre-written and visibly labeled as synthetic. Use it to understand the participant-to-researcher workflow, not model quality, latency or provider availability. Real interviews need configured inference access and storage.
 
-The signed-in researcher workspace also offers **Load Sample**. It writes a synthetic study and interviews to the researcher's configured store (a Cloudflare workspace or a Node/Vercel Upstash database), so you can explore the dashboard and aggregate-analysis screens. This is storage-backed sample data and does not power the public `/demo`.
+The signed-in researcher workspace also offers **Load Sample**. It writes a synthetic study and interviews to the installation's workspace, so you can explore the dashboard and aggregate-analysis screens. This is storage-backed sample data and does not power the public `/demo`.
 
 Loading or clearing the sample makes no AI call. Generating new aggregate or follow-up analysis uses the configured provider and may count against its quota. **Clear Sample** removes the designated sample fixture, not arbitrary synthetic studies created through ordinary interview workflows.
 
@@ -41,7 +41,7 @@ Finishing saves the transcript before analysis starts in the background. If the 
 
 Researchers can recover unfinished analysis with **Run analysis** on an interview, or with the pending-analysis batch action on a study. The saved transcript and JSON remain available from the interview detail view. You can also customize the participant thank-you text in study setup.
 
-On Cloudflare, analysis after a participant saves runs as a background job. The researcher sees queued, running, complete, failed or needs-recovery states. "Needs recovery" means a paid provider call may have run but its result could not be confirmed. Running it again may make another paid request.
+Analysis after a participant saves runs as a background job. The researcher sees queued, running, complete, failed or needs-recovery states. "Needs recovery" means a paid provider call may have run but its result could not be confirmed. Running it again may make another paid request.
 
 ## Control the interviewer
 
@@ -79,7 +79,7 @@ Two worked examples to paste into Interviewer Manner:
 - register in a language: "Use polite (desu/masu) register." The language itself is a study setting ([interview languages](#interview-languages)); manner adjusts how the interviewer speaks in it.
 - a short screening study: "Ask two short, open questions per turn. Do not suggest answers or evaluate responses." This overrides the default one-question rule; save and Preview to check the result.
 
-Instructions ride every turn, so a long manner costs tokens under hosted quotas. Each interview record snapshots the instructions in force when it was saved, so later study edits do not rewrite its record.
+Instructions ride every turn, so a long manner costs tokens on each one. Each interview record snapshots the instructions in force when it was saved, so later study edits do not rewrite its record.
 
 ## Choose what participants are told about the AI provider
 
@@ -99,7 +99,7 @@ Aggregate analysis defaults to the current revision, but an explicit dataset may
 **Interview Languages** lists the languages participants may choose: English, Simplified Chinese, French, Japanese, Korean and Spanish. With more than one, the consent page opens with a language choice. It is preselected from the participant's browser, or else the study's default language. The consent page, data notice, interview screens and thank-you screen then use that language. The interviewer conducts the whole interview in it, asking questions written in another language in the participant's language.
 
 - Consent text is written for each language in its section. A blank one is generated from the research question in that language when you save. The participant's consent is recorded against the text they read, and every later request names the same language: a client that switches language is refused.
-- Analysis is written in the installation's analysis language, English unless set otherwise, with quotations kept verbatim in the participant's language. Set `ANALYSIS_LANGUAGE` to `zh`, `fr`, `ja`, `ko` or `es` (Node: an environment variable; Cloudflare: `npm run setup:cloudflare -- update --analysis-language <code>`). It applies to every study and to analyses written after the change; earlier analyses keep their language until they are run again. Rolling back to 5.1 returns analysis to English (5.1 ignores the setting; the receipt keeps it for the next upgrade). The study setup's Interview Languages section shows the current setting. Each saved interview records the language it was conducted in.
+- Analysis is written in the installation's analysis language, English unless set otherwise, with quotations kept verbatim in the participant's language. Set `ANALYSIS_LANGUAGE` to `zh`, `fr`, `ja`, `ko` or `es` (`npm run setup:cloudflare -- update --analysis-language <code>`). It applies to every study and to analyses written after the change; earlier analyses keep their language until they are run again. Rolling back to 5.1 returns analysis to English (5.1 ignores the setting; the receipt keeps it for the next upgrade). The study setup's Interview Languages section shows the current setting. Each saved interview records the language it was conducted in.
 - Translations of the fixed participant screens and the data notice were drafted with AI assistance and reviewed by 3 other AI models. They are not certified translations (see `docs/translations/`). Your consent text in each language is your own: have it checked as your ethics process requires.
 - A study saved with only English keeps working exactly as before. Releases before 5.1 refuse a study with a language setting (fail-closed), so do not roll back past 5.1 while one is collecting.
 
@@ -111,7 +111,7 @@ Aggregate analysis defaults to the current revision, but an explicit dataset may
 
 - OpenInterviewer does not store or log the recording or its text. Cloudflare's Workers AI terms say customer content is not used to train models. They do not state a retention period, so the consent line promises only that the study does not keep the recording.
 - It works in current Chrome, Edge, Firefox and Safari, on phones and computers.
-- On Cloudflare the installation's `AI` binding is used directly, never through AI Gateway. On Node, set `CLOUDFLARE_WORKERS_AI_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN` (an API token with Workers AI permissions).
+- The installation's `AI` binding is used directly, never through AI Gateway.
 - Cloudflare charges about $0.0005 per audio minute after its free daily allowance of 10,000 Neurons (roughly 200 audio minutes).
 - Each request is admitted like an interview turn: 40 clips per session per hour and 1,500 per study per day.
 - The model's voice-activity filter drops silence and steady noise. Like any speech model, it can occasionally turn a non-speech sound into a stock phrase (in staging tests, once, the Japanese for “thanks for watching”). The participant's check before sending is the safeguard, so the text is never sent on its own.
@@ -127,7 +127,7 @@ Aggregate analysis defaults to the current revision, but an explicit dataset may
 
 **Off.** This is the default.
 
-The hosted service does not offer transcription by the installation and refuses to save it. Browser dictation and device voice work there. The 6 speech tags are centralized in `SPEECH_TAGS` in `src/lib/voice/useVoiceInput.ts`. Desktop Chrome 155 accepts all 6 (including `zh-CN`) for local processing. The voice strings' translations were reviewed like the others (`docs/translations/REVIEW-2026-10.md`). See the [v5.4.0 release notes](releases/v5.4.0.md).
+The 6 speech tags are centralized in `SPEECH_TAGS` in `src/lib/voice/useVoiceInput.ts`. Desktop Chrome 155 accepts all 6 (including `zh-CN`) for local processing. The voice strings' translations were reviewed like the others (`docs/translations/REVIEW-2026-10.md`). See the [v5.4.0 release notes](releases/v5.4.0.md).
 
 ### Rolling back a device-mode study to 5.3
 
@@ -147,10 +147,8 @@ Pausing blocks participant entry, calls and completion, but preserves the revisi
 
 Settings includes a **Danger Zone**. Deleting a populated study requires 2 confirmations tied to its identifier and reviewed revision. It removes the live study, interviews, links, aggregate and exploration notebook.
 
-- Large Redis deletions are resumable. A pending operation is not reported as complete.
 - Late analysis writes cannot recreate the study.
 - Downloads, external backups and provider requests already started are outside this live-store deletion.
-- Legacy unindexed consent records contain identifiers and a hash, not transcripts, and expire after 4 hours. New consent records are indexed for cleanup.
 
 ## Explore a study
 
@@ -188,7 +186,7 @@ CSVs use UTF-8 with BOM and CRLF. Formula-like text is protected with an added a
 
 ## Group studies into projects
 
-Projects are available on standalone Node/Redis and Cloudflare installations only. There, **My Studies** groups studies into named, collapsible projects and an explicit **Ungrouped** section. Hosted researcher accounts keep the flat study list.
+**My Studies** groups studies into named, collapsible projects and an explicit **Ungrouped** section.
 
 - Use **New project**, then **+ Study** to create a study in it. Study actions offer **Move to project…** and **Ungroup**. Empty projects remain visible.
 - Grouping is organization, not study configuration. It does not change a study's revision, questions, consent, participant links, transcripts or provider choices.
@@ -200,11 +198,11 @@ Project exports are checked concatenations of per-study snapshots, not one cross
 
 ### Upgrading to 5.3
 
-Back up before upgrading to 5.3. Cloudflare schema 3 is forward-only: a 5.2 build refuses the upgraded workspace. Do not roll Node back to 5.2 against the upgraded Redis database either: it would ignore memberships and omit project cleanup. See the [5.3 forward-only upgrade note in the runbook](operations/cloudflare-migration/RUNBOOK.md#projects-53-forward-only-upgrade).
+Back up before upgrading to 5.3. Workspace schema 3 is forward-only: a 5.2 build refuses the upgraded workspace. See the [5.3 forward-only upgrade note in the runbook](operations/runbook.md#projects-53-forward-only-upgrade).
 
 ## Researcher AI request limits
 
-On a standalone installation (Node or Cloudflare), every AI call the researcher starts is counted before the provider is called. This covers preview greetings, preview turns and preview analysis, aggregate analysis, study exploration, follow-up study generation and **Run analysis**.
+Every AI call the researcher starts is counted before the provider is called. This covers preview greetings, preview turns, preview voice clips and preview analysis, aggregate analysis, study exploration, follow-up study generation and **Run analysis**.
 
 Each operation has a limit per signed-in session and a limit for the whole workspace, so signing in again does not reset the workspace limit. At a limit, the request is refused with HTTP 429, a `Retry-After` header and "Too many AI requests from this workspace. Please wait before trying again." Nothing is sent to the provider, and the provider charges nothing. Participant interviews have their own limits and never count here.
 
@@ -212,12 +210,13 @@ Each operation has a limit per signed-in session and a limit for the whole works
 | --- | --- | --- |
 | Preview greeting | 10 per 10 minutes | 200 per day |
 | Preview turn | 60 per hour | 1,000 per day |
+| Preview voice clip | 40 per hour | 300 per day |
 | Preview analysis | 10 per hour | 100 per day |
 | Aggregate analysis | 20 per hour | 100 per day |
 | Study exploration | 20 per hour | 100 per day |
 | Follow-up study | 20 per hour | 100 per day |
 | Run analysis | 100 per hour | 500 per day |
 
-A window opens at the first counted request and does not slide. On Cloudflare, **Run analysis** is counted only when it starts new work: repeating a request that was already accepted, or asking again while an analysis is still running, is free. On Node, every **Run analysis** request is counted. The limits are set in `STANDALONE_RESEARCHER_AI_POLICY` (`src/lib/researcherAiBudget.ts`). Hosted accounts use the hosted platform limits instead.
+A window opens at the first counted request and does not slide. **Run analysis** is counted only when it starts new work: repeating a request that was already accepted, or asking again while an analysis is still running, is free. The limits are set in `RESEARCHER_AI_POLICY` (`src/lib/researcherAiBudget.ts`).
 
-Exploration reserves a notebook attempt before checking the budget. If the budget refuses it, the notebook records a failed, budget-limited attempt and no model request is made. The response keeps that attempt rather than losing its identity behind a standalone error. Replaying or saving an existing attempt does not consume more AI budget.
+Exploration reserves a notebook attempt before checking the budget. If the budget refuses it, the notebook records a failed, budget-limited attempt and no model request is made. The response keeps that attempt rather than losing its identity behind a bare error. Replaying or saving an existing attempt does not consume more AI budget.

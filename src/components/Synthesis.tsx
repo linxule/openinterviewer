@@ -58,7 +58,8 @@ const Synthesis: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'pending' | 'saved' | 'preview' | 'failed' | null>(null);
   // Researcher/preview-only: the participant path never calls /api/synthesis
-  // and so never produces this error (slice P — save first, analyze later).
+  // and so never produces this error: a completion saves first and is
+  // analyzed later on the server.
   const [analysisError, setAnalysisError] = useState<
     null | { kind: 'failed' } | { kind: 'rate-limited'; retryAfterSeconds: number | null }
   >(null);
@@ -241,7 +242,7 @@ const Synthesis: React.FC = () => {
     const consentAccepted = formatConsentTimestamp(consentTimestamp);
     // No `Researcher contact` row here: the contact now has a sentence that
     // tells the participant what to do with it (below), and the <dl> goes
-    // back to being machine-verifiable facts only (P12.4).
+    // back to being machine-verifiable facts only.
     const receiptFacts: { term: string; value: string }[] = participantState === 'saved'
       ? [
           { term: f.turns, value: String(participantTurnCount(interviewHistory)) },
@@ -255,7 +256,7 @@ const Synthesis: React.FC = () => {
         <div className="mx-auto max-w-measure space-y-6">
           {participantState === 'saved' ? (
             <>
-              {/* Ruling 4: the thank-you leads. Order is heading -> the
+              {/* The thank-you leads. Order is heading -> the
                   fail-closed safe-to-close line (verbatim, role="status",
                   still first line under the heading) -> the researcher's
                   thank-you sheet -> the contact line when present -> the

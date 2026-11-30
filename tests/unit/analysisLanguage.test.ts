@@ -32,7 +32,7 @@ describe('ANALYSIS_LANGUAGE', () => {
     expect(parseAnalysisLanguage('zh-CN')).toEqual({ ok: false, value: 'zh-CN' });
   });
 
-  it('reads process.env on Node and stays English for an invalid value', () => {
+  it('reads process.env outside a Worker invocation and stays English for an invalid value', () => {
     vi.stubEnv('ANALYSIS_LANGUAGE', 'ko');
     expect(installationAnalysisLanguage()).toBe('ko');
     vi.stubEnv('ANALYSIS_LANGUAGE', 'klingon');

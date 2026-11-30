@@ -50,7 +50,7 @@ beforeEach(() => {
 });
 
 describe('Synthesis participant-session propagation', () => {
-  it('uses the tab selector for persistence, with no synthesis call at all (slice P)', async () => {
+  it('uses the tab selector for persistence, with no synthesis call at all', async () => {
     render(<Synthesis />);
 
     await waitFor(() => expect(serviceMocks.saveCompletedInterview).toHaveBeenCalled());

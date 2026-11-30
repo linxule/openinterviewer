@@ -55,7 +55,6 @@ export const zh: Messages = {
       notReady: '研究人员必须先检查并保存本研究的 AI 服务商设置，访谈才能开始。',
       cloudflareGatewayOpenRouter: '您的回答将通过 Cloudflare AI Gateway 发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务（本研究也由 Cloudflare 托管），已设置为不记录、不缓存您的回答。Cloudflare 可能在欧盟以外处理这些回答。',
       cloudflareGateway: (provider) => `您的回答将通过 Cloudflare AI Gateway 发送至 ${provider}。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务，本研究也由 Cloudflare 托管。该中转服务已设置为不记录、不缓存您的回答，也不会将其发送给任何其他服务商。Cloudflare 可能在欧盟以外处理这些回答。`,
-      vercelGateway: (provider) => `您的回答将通过 Vercel AI Gateway 发送至 ${provider}。路由固定指向该服务商，并已关闭模型备用切换。`,
       directOpenRouter: '您的回答将发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。',
       direct: (provider) => `您的回答将发送至 ${provider}。`,
     },

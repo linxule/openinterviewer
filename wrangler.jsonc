@@ -1,5 +1,5 @@
 // OpenInterviewer on Cloudflare: one Worker = OpenNext fetch + analysis Queue
-// consumer + WorkspaceStore Durable Object (docs/operations/cloudflare-migration).
+// consumer + WorkspaceStore Durable Object (docs/operations/installer.md).
 //
 // This is the generic template. It contains no account or installation
 // identifiers. `npm run setup:cloudflare` derives per-installation resource
@@ -31,8 +31,6 @@
   },
 
   "vars": {
-    "DEPLOYMENT_TARGET": "cloudflare",
-    "DEPLOYMENT_MODE": "standalone",
     // direct | cloudflare-gateway (RT-11). With cloudflare-gateway the two
     // identifiers below name the installation's own AI Gateway; on direct
     // they stay empty.
@@ -56,7 +54,7 @@
   // AI Gateway Run token, with cloudflare-gateway), and ANALYSIS_RECOVERY_EPOCH. The epoch is a secret binding
   // (its value is not sensitive) so that `wrangler rollback` lists it as a
   // changed secret; that prompt auto-confirms without a TTY or in CI, so it is
-  // a warning, not a guard (RUNBOOK OPS-03, DEVIATIONS F4).
+  // a warning, not a guard (docs/operations/runbook.md, point-in-time restore).
 
   "durable_objects": {
     "bindings": [{ "name": "WORKSPACE_STORE", "class_name": "WorkspaceStore" }]

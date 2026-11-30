@@ -55,7 +55,6 @@ export const es: Messages = {
       notReady: 'La persona responsable del estudio debe revisar y guardar la configuración del proveedor de IA de este estudio antes de que puedan comenzar las entrevistas.',
       cloudflareGatewayOpenRouter: 'Tus respuestas se envían a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare (que también aloja este estudio), a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas. Cloudflare puede tratarlas fuera de la UE.',
       cloudflareGateway: (provider) => `Tus respuestas se envían a ${provider} a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare, que también aloja este estudio. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas y no las envía a ningún otro proveedor. Cloudflare puede tratarlas fuera de la UE.`,
-      vercelGateway: (provider) => `Tus respuestas se envían a ${provider} a través de Vercel AI Gateway. El enrutamiento está fijado a ese proveedor y el cambio automático a otro modelo está desactivado.`,
       directOpenRouter: 'Tus respuestas se envían a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo.',
       direct: (provider) => `Tus respuestas se envían a ${provider}.`,
     },

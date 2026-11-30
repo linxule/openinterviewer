@@ -1,8 +1,7 @@
-// Durable analysis generations (03-analysis-jobs.md): researcher retry and
-// status (JOB-04, API-01/02) and the Queue consumer's claim/start/finish
-// (JOB-02/03/08). Every entry re-checks workspace identity, recovery epoch,
-// maintenance, parent existence, current generation and claim nonce. No
-// provider call and no credential ever reaches this module.
+// Durable analysis generations: researcher retry and status and the Queue
+// consumer's claim/start/finish. Every entry re-checks workspace identity,
+// recovery epoch, maintenance, parent existence, current generation and claim
+// nonce. No provider call and no credential ever reaches this module.
 
 import type {
   AIProviderType,
@@ -196,7 +195,7 @@ function logCorrupt(operation: JobOperation): void {
 
 /**
  * Last time a consumer invocation reached a job RPC past the workspace and
- * epoch fence (F6). Operational liveness only: kept in the object's key-value
+ * epoch fence. Operational liveness only: kept in the object's key-value
  * storage, outside the research tables, the backup families and the mutation
  * sequence.
  */
@@ -222,7 +221,7 @@ export function lastConsumerContactAt(ws: WorkspaceContext): number | null {
 }
 
 /**
- * JOB-05: the scheduler stays inert and does not re-arm itself while the
+ * the scheduler stays inert and does not re-arm itself while the
  * workspace is held. Maintenance resume re-arms; a hold cleared any other way
  * (a corrected epoch or identity binding) is healed by the next job-capable
  * entry that finds due work without an alarm.
@@ -238,7 +237,7 @@ async function restoreLostWakeUp(ws: WorkspaceContext): Promise<void> {
   }
 }
 
-// ---------- Public projection (API-02) ----------
+// ---------- Public projection ----------
 
 function pendingBody(job: JobRow): Protocol.AnalysisStatusBody {
   return {
@@ -278,7 +277,7 @@ function statusBody(
       if (!isFailureKind(row.failure_kind)) throw new CorruptRecordError('analysis');
       return { status: 'failed', generation, failureKind: row.failure_kind, recoveryRequired: false };
     }
-    // An attempted generation-0 record may have executed (F7): never schedulable.
+    // An attempted generation-0 record may have executed: never schedulable.
     if (row.status === 'pending' && generation === 0 && jobCount === 0 && !record.synthesis && row.attempts === 0) {
       return { status: 'pending', generation: 0, phase: 'not-scheduled' };
     }
@@ -317,7 +316,7 @@ type InterviewState = {
   jobCount: number;
 };
 
-/** Null when the record is not an analyzable (completed) interview, as the Redis attach script refuses it. */
+/** Null when the record is not an analyzable (completed) interview. */
 function readInterviewState(sql: SqlStorage, interview: InterviewRow): InterviewState | null {
   const record = parseRecord(interview.record_json, interview.id);
   if (record.studyId !== interview.study_id) throw new CorruptRecordError('record');
@@ -330,7 +329,7 @@ function readInterviewState(sql: SqlStorage, interview: InterviewRow): Interview
   };
 }
 
-// ---------- Researcher: status (API-02) ----------
+// ---------- Researcher: status ----------
 
 export async function readAnalysisStatus(
   ws: WorkspaceContext,
@@ -355,7 +354,7 @@ export async function readAnalysisStatus(
   }
 }
 
-// ---------- Researcher: explicit retry (JOB-04, API-01) ----------
+// ---------- Researcher: explicit retry ----------
 
 type RetryReceiptRow = {
   fingerprint: string;
@@ -485,7 +484,7 @@ export async function acceptAnalysisRetry(
       if (input.expectedGeneration !== currentGeneration) return { status: 'state-changed' };
       // Acceptance-time configuration must be the study's current revision.
       if (study.revision !== input.input.studyRevision) return { status: 'state-changed' };
-      // D9: the transcript goes only by a transport its participant's
+      // the transcript goes only by a transport its participant's
       // consent covers; the frozen disclosure is the interview's own record.
       const disclosed = state.record.consentTransport === 'cloudflare-gateway' ? state.record.consentTransport : undefined;
       if (!covers(disclosed ?? 'direct', input.transport ?? 'direct')) return { status: 'transport-not-disclosed' };
@@ -502,7 +501,7 @@ export async function acceptAnalysisRetry(
         : acceptedInput;
       const generation = currentGeneration + 1;
       if (!Number.isSafeInteger(generation)) return { status: 'unavailable' };
-      // D15: only a newly allocated generation pays; every branch above
+      // only a newly allocated generation pays; every branch above
       // (receipt replay, existing active generation, refusals) is free.
       if (input.budget) {
         const charged = chargeBudgetWindows(ws, input.budget, input.now);
@@ -550,7 +549,7 @@ export async function acceptAnalysisRetry(
   }
 }
 
-// ---------- Queue consumer RPCs (JOB-04/08) ----------
+// ---------- Queue consumer RPCs ----------
 
 type FenceFailure = 'stale' | 'held';
 
@@ -569,14 +568,14 @@ function gateFailure(reason: WorkspaceHoldReason): FenceFailure {
 }
 
 /**
- * Claim, start and finish decisions use the object's own clock (F14). The
+ * Claim, start and finish decisions use the object's own clock. The
  * caller's `now` is advisory and never moves a lease in either direction.
  */
 function objectNow(): number {
   return Date.now();
 }
 
-/** JOB-07: past this age an unstarted generation may no longer reach the provider. */
+/** past this age an unstarted generation may no longer reach the provider. */
 function pastPrestartCap(job: JobRow, now: number): boolean {
   return now - job.allocated_at >= ANALYSIS_MAX_PRESTART_AGE_MS;
 }
@@ -847,7 +846,7 @@ function prepareComplete(
     return { valid: false, failureKind: 'invalid-output' };
   }
   // A result produced on a transport the participant's disclosure does not
-  // cover is never attached (D9), whatever the consumer decided.
+  // cover is never attached, whatever the consumer decided.
   if (!covers(disclosedTransport ?? 'direct', provenance.aiTransport ?? 'direct')) {
     return { valid: false, failureKind: 'invalid-output' };
   }

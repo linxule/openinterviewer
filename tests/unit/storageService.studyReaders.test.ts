@@ -1,9 +1,9 @@
-// The checked study readers (UI-CF-02/04): every failure is a typed outcome,
+// The checked study readers: every failure is a typed outcome,
 // never an empty list or a missing study, so a page can keep what it shows.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
 import { getAllStudies, readStudy, readStudyAggregate, readStudyInterviews } from '@/services/storageService';
-import { toStudyListItem, type PendingStudyStub } from '@/types';
+import { toStudyListItem } from '@/types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,8 +34,6 @@ describe('readStudyInterviews', () => {
     [500, { error: 'Failed to fetch interviews' }, { status: 'error', error: 'Failed to fetch interviews' }],
     [503, { error: 'Interview storage is temporarily unavailable.' },
       { status: 'unavailable', error: 'Interview storage is temporarily unavailable.', retryable: true }],
-    [409, { code: 'STUDY_OPERATION_PENDING', error: 'A study operation is already in progress.' },
-      { status: 'pending', error: 'A study operation is already in progress.' }],
   ])('classifies HTTP %s without inventing an empty list', async (status, body, expected) => {
     reply(body, status);
     await expect(readStudyInterviews('study-a')).resolves.toEqual(expected);
@@ -62,11 +60,7 @@ describe('readStudyInterviews', () => {
 });
 
 describe('readStudy', () => {
-  it('preserves deletion-pending authority so a reloaded study can resume an already-confirmed purge', async () => {
-    reply({ code: 'STUDY_DELETION_PENDING', error: 'This study is being permanently deleted.' }, 409);
-    await expect(readStudy('study-a')).resolves.toEqual({ status: 'pending', error: 'This study is being permanently deleted.', code: 'STUDY_DELETION_PENDING' });
-  });
-  it('returns the study, and not-found only for a 404 or a hosted 403', async () => {
+  it('returns the study, and not-found only for a 404', async () => {
     const study = makeStoredStudy({ id: 'study-a' });
     reply({ study });
     await expect(readStudy('study-a')).resolves.toEqual({ status: 'ok', value: study });
@@ -74,10 +68,8 @@ describe('readStudy', () => {
     reply({ error: 'Study not found' }, 404);
     await expect(readStudy('study-a')).resolves.toEqual({ status: 'not-found', error: 'Study not found' });
 
-    // Hosted answers 403 for another researcher's study: reported with the
-    // missing-study text, never the server's, so the two cannot be told apart.
     reply({ error: 'Forbidden' }, 403);
-    await expect(readStudy('study-a')).resolves.toEqual({ status: 'not-found', error: 'Study not found' });
+    await expect(readStudy('study-a')).resolves.toEqual({ status: 'error', error: 'Forbidden' });
 
     reply({ error: 'Failed to fetch study' }, 500);
     await expect(readStudy('study-a')).resolves.toEqual({ status: 'error', error: 'Failed to fetch study' });
@@ -102,25 +94,23 @@ describe('readStudyAggregate', () => {
   });
 });
 
-describe('getAllStudies (ST-08)', () => {
-  const pending: PendingStudyStub = { id: 'pending-1', reconciliationPending: true, operationId: 'op-1', phase: 'begun' };
-
-  it('asks for the summary view and passes list items and pending studies through', async () => {
+describe('getAllStudies', () => {
+  it('asks for the summary view and passes list items through', async () => {
     const item = toStudyListItem(makeStoredStudy({ config: makeStudyConfig({ coreQuestions: ['One?'] }) }));
-    const fetchMock = reply({ studies: [pending, item], pendingStudies: [pending] });
+    const fetchMock = reply({ studies: [item] });
 
     const listed = await getAllStudies();
     expect(fetchMock).toHaveBeenCalledWith('/api/studies?view=summary');
-    expect(listed.studies).toEqual([pending, item]);
-    expect(listed.outcome).toEqual({ status: 'ok', value: { studies: [pending, item], pendingStudies: [pending] } });
+    expect(listed.studies).toEqual([item]);
+    expect(listed.outcome).toEqual({ status: 'ok', value: { studies: [item] } });
   });
 
   it('projects whole studies from a server that predates the summary view', async () => {
     const study = makeStoredStudy({ config: makeStudyConfig({ coreQuestions: ['One?', 'Two?', 'Three?'] }) });
-    reply({ studies: [pending, study], pendingStudies: [pending] });
+    reply({ studies: [study] });
 
     const listed = await getAllStudies();
-    expect(listed.studies).toEqual([pending, JSON.parse(JSON.stringify(toStudyListItem(study)))]);
-    expect(listed.studies[1]).toMatchObject({ coreQuestionCount: 3 });
+    expect(listed.studies).toEqual([JSON.parse(JSON.stringify(toStudyListItem(study)))]);
+    expect(listed.studies[0]).toMatchObject({ coreQuestionCount: 3 });
   });
 });

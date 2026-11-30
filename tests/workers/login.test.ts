@@ -1,4 +1,4 @@
-// Researcher sign-in attempt budget in the real WorkspaceStore (gap F5):
+// Researcher sign-in attempt budget in the real WorkspaceStore:
 // per-client 10 attempts / 15 minutes and 200 / hour across all clients, both
 // fixed windows opened by the first counted attempt. Admission counts the
 // attempt atomically before the password is compared, so a concurrent burst
@@ -63,8 +63,8 @@ function budget() {
   });
 }
 
-describe('F5 per-client sign-in budget', () => {
-  it('F5 admits 10 attempts per client, then limits until the window opened by the first attempt ends', async () => {
+describe('per-client sign-in budget', () => {
+  it('admits 10 attempts per client, then limits until the window opened by the first attempt ends', async () => {
     const client = randomHex64();
     await fail(client, T0, LOGIN_CLIENT_MAX_FAILURES - 1);
     await fail(client, T0 + 10 * MINUTE);
@@ -83,7 +83,7 @@ describe('F5 per-client sign-in budget', () => {
     expect(await admit(randomHex64(), T0 + 10 * MINUTE)).toEqual({ status: 'admitted' });
   });
 
-  it('F5 an attempt after the window ends opens a fresh window at one', async () => {
+  it('an attempt after the window ends opens a fresh window at one', async () => {
     const client = randomHex64();
     await fail(client, T0, LOGIN_CLIENT_MAX_FAILURES);
     const later = T0 + LOGIN_CLIENT_WINDOW_SECONDS * 1000 + MINUTE;
@@ -96,8 +96,8 @@ describe('F5 per-client sign-in budget', () => {
   });
 });
 
-describe('F5 admission is atomic under concurrency', () => {
-  it('F5 a concurrent burst from one client reaches the password comparison at most 10 times', async () => {
+describe('admission is atomic under concurrency', () => {
+  it('a concurrent burst from one client reaches the password comparison at most 10 times', async () => {
     // The route's sequence: admit, then compare only when admitted.
     const client = budget();
     const identity: AdmissionIdentity = { kind: 'address', address: '203.0.113.7' };
@@ -113,7 +113,7 @@ describe('F5 admission is atomic under concurrency', () => {
     expect(await attempts('global')).toBe(LOGIN_CLIENT_MAX_FAILURES);
   });
 
-  it('F5 a burst from one address cannot exhaust the global budget and lock other clients out', async () => {
+  it('a burst from one address cannot exhaust the global budget and lock other clients out', async () => {
     const client = budget();
     const attacker: AdmissionIdentity = { kind: 'address', address: '203.0.113.7' };
     await Promise.all(Array.from({ length: LOGIN_GLOBAL_MAX_FAILURES }, () => client.admitLoginAttempt({ identity: attacker, now: T0 })));
@@ -123,8 +123,8 @@ describe('F5 admission is atomic under concurrency', () => {
   });
 });
 
-describe('F5 a correct password refunds its attempt', () => {
-  it('F5 only failures stay counted: a refunded success leaves room for the tenth failure', async () => {
+describe('a correct password refunds its attempt', () => {
+  it('only failures stay counted: a refunded success leaves room for the tenth failure', async () => {
     const client = randomHex64();
     await fail(client, T0, LOGIN_CLIENT_MAX_FAILURES - 1);
     expect(await admit(client, T0 + MINUTE)).toEqual({ status: 'admitted' });
@@ -134,7 +134,7 @@ describe('F5 a correct password refunds its attempt', () => {
     expect((await admit(client, T0 + 2 * MINUTE)).status).toBe('limited');
   });
 
-  it('F5 a window left at zero is removed, so the next failure opens a fresh one', async () => {
+  it('a window left at zero is removed, so the next failure opens a fresh one', async () => {
     const client = randomHex64();
     expect(await admit(client, T0)).toEqual({ status: 'admitted' });
     expect(await refund(client, T0 + MINUTE)).toEqual({ status: 'refunded' });
@@ -144,7 +144,7 @@ describe('F5 a correct password refunds its attempt', () => {
     expect(rows).toEqual([{ expires_at: T0 + 5 * MINUTE + LOGIN_CLIENT_WINDOW_SECONDS * 1000 }]);
   });
 
-  it('F5 a refund after both windows ended changes nothing', async () => {
+  it('a refund after both windows ended changes nothing', async () => {
     const client = randomHex64();
     await fail(client, T0);
     expect(await refund(client, T0 + LOGIN_GLOBAL_WINDOW_SECONDS * 1000)).toEqual({ status: 'refunded' });
@@ -153,8 +153,8 @@ describe('F5 a correct password refunds its attempt', () => {
   });
 });
 
-describe('F5 global sign-in budget', () => {
-  it('F5 limits every client after 200 attempts across clients within one hour', async () => {
+describe('global sign-in budget', () => {
+  it('limits every client after 200 attempts across clients within one hour', async () => {
     // 25 clients × 8 attempts stay under each client budget but exhaust the global one.
     for (let index = 0; index < LOGIN_GLOBAL_MAX_FAILURES / 8; index += 1) {
       await fail(randomHex64(), T0 + index * MINUTE, 8);
@@ -168,7 +168,7 @@ describe('F5 global sign-in budget', () => {
     expect(await admit(fresh, T0 + LOGIN_GLOBAL_WINDOW_SECONDS * 1000)).toEqual({ status: 'admitted' });
   });
 
-  it('F5 when both windows are exhausted the later end is reported', async () => {
+  it('when both windows are exhausted the later end is reported', async () => {
     for (let index = 0; index < 19; index += 1) await fail(randomHex64(), T0 + index * MINUTE, LOGIN_CLIENT_MAX_FAILURES);
     const client = randomHex64();
     await fail(client, T0 + 50 * MINUTE, LOGIN_CLIENT_MAX_FAILURES);
@@ -178,8 +178,8 @@ describe('F5 global sign-in budget', () => {
   });
 });
 
-describe('F5 sign-in is available whatever the workspace state', () => {
-  it.each(['open', 'draining', 'frozen', 'recovery'] as const)('F5 admits and refunds attempts while %s', async (state) => {
+describe('sign-in is available whatever the workspace state', () => {
+  it.each(['open', 'draining', 'frozen', 'recovery'] as const)('admits and refunds attempts while %s', async (state) => {
     await setMaintenance(state);
     const client = randomHex64();
     await fail(client, T0);
@@ -187,7 +187,7 @@ describe('F5 sign-in is available whatever the workspace state', () => {
     expect(await refund(client, T0)).toEqual({ status: 'refunded' });
   });
 
-  it('F5 admits and refunds attempts under a recovery-epoch hold', async () => {
+  it('admits and refunds attempts under a recovery-epoch hold', async () => {
     await sql(`UPDATE workspace_meta SET activated_epoch = ?`, `ep_${'0'.repeat(31)}9`);
     expect((await workspaceStub().readiness()).status).toBe('held');
     const client = randomHex64();
@@ -196,8 +196,8 @@ describe('F5 sign-in is available whatever the workspace state', () => {
   });
 });
 
-describe('F5 sign-in attempts are operational state, not research data', () => {
-  it('F5 failures never advance the research mutation sequence, so a held backup watermark holds', async () => {
+describe('sign-in attempts are operational state, not research data', () => {
+  it('failures never advance the research mutation sequence, so a held backup watermark holds', async () => {
     await setMaintenance('frozen');
     // The stub's RPC typing drops the `rows: unknown[]` variant; read it as the page it is.
     const first = await workspaceStub().exportBackupPage({ watermark: null, family: 'workspace_meta', cursor: null, pageSize: 10 }) as unknown as BackupPage;
@@ -210,14 +210,14 @@ describe('F5 sign-in attempts are operational state, not research data', () => {
     expect(again.status).toBe('ok');
   });
 
-  it('F5 login_attempts is excluded from operational backups', async () => {
+  it('login_attempts is excluded from operational backups', async () => {
     await setMaintenance('frozen');
     expect(BACKUP_FAMILY_NAMES).not.toContain('login_attempts');
     expect(await workspaceStub().exportBackupPage({ watermark: null, family: 'login_attempts', cursor: null, pageSize: 10 }))
       .toEqual({ status: 'unavailable' });
   });
 
-  it('F5 each admitted attempt removes a bounded batch of expired windows', async () => {
+  it('each admitted attempt removes a bounded batch of expired windows', async () => {
     for (let index = 0; index < LOGIN_CLEANUP_BATCH + 50; index += 1) {
       await sql(`INSERT INTO login_attempts (scope_key, attempts, expires_at) VALUES (?, 3, ?)`, randomHex64(), T0 - MINUTE - index);
     }
@@ -228,19 +228,19 @@ describe('F5 sign-in attempts are operational state, not research data', () => {
   });
 });
 
-describe('F5 input validation and corruption', () => {
+describe('input validation and corruption', () => {
   it.each([
     ['the reserved global scope', { clientKey: 'global', now: T0 }],
     ['a raw address', { clientKey: '203.0.113.7', now: T0 }],
     ['an uppercase digest', { clientKey: 'A'.repeat(64), now: T0 }],
     ['a negative time', { clientKey: 'a'.repeat(64), now: -1 }],
-  ])('F5 refuses %s without writing', async (_label, input) => {
+  ])('refuses %s without writing', async (_label, input) => {
     expect(await workspaceStub().admitLoginAttempt(input)).toEqual({ status: 'unavailable' });
     expect(await workspaceStub().refundLoginAttempt(input)).toEqual({ status: 'unavailable' });
     expect(await count('login_attempts')).toBe(0);
   });
 
-  it('F5 fails closed on a corrupt window row and leaves it unchanged', async () => {
+  it('fails closed on a corrupt window row and leaves it unchanged', async () => {
     const events = captureStoreEvents();
     await sql(`INSERT INTO login_attempts (scope_key, attempts, expires_at) VALUES ('global', 1, 'not-a-time')`);
     const client = randomHex64();
@@ -254,8 +254,8 @@ describe('F5 input validation and corruption', () => {
   });
 });
 
-describe('F5 durable client against the real object', () => {
-  it('F5 digests each admission identity into its own scope; no address reaches storage', async () => {
+describe('durable client against the real object', () => {
+  it('digests each admission identity into its own scope; no address reaches storage', async () => {
     const client = budget();
     const a = { kind: 'address', address: '203.0.113.7' } as const;
     const b = { kind: 'address', address: '2001:0db8:0000:0000:0000:0000:0000:0001' } as const;
@@ -276,7 +276,7 @@ describe('F5 durable client against the real object', () => {
     expect(JSON.stringify(keys)).not.toContain('203.0.113.7');
   });
 
-  it('F5 RT-07 (owner amendment) an IPv6 client is its /64: every address and spelling in it shares one budget, another /64 does not', async () => {
+  it('an IPv6 client is its /64: every address and spelling in it shares one budget, another /64 does not', async () => {
     const client = budget();
     const sameSubnet = [
       '2001:db8:0:1::1',
@@ -303,7 +303,7 @@ describe('F5 durable client against the real object', () => {
     expect(await attempts(keys[0])).toBe(LOGIN_CLIENT_MAX_FAILURES);
   });
 
-  it('F5 IPv4 keeps one budget per address; mapped IPv6 is the same IPv4 client; unknown and subrequest stay separate shared scopes', async () => {
+  it('IPv4 keeps one budget per address; mapped IPv6 is the same IPv4 client; unknown and subrequest stay separate shared scopes', async () => {
     const v4 = await loginClientKey(SALT, { kind: 'address', address: '203.0.113.7' });
     // The subject for a normalized IPv4 address is unchanged by the /64 policy.
     expect(v4).toBe(createHmac('sha256', SALT).update('login:v1\u0000address:203.0.113.7').digest('hex'));
@@ -320,7 +320,7 @@ describe('F5 durable client against the real object', () => {
     expect(await loginClientKey(SALT, { kind: 'address', address: '2001:db8::1%eth0' })).toBe(unknown);
   });
 
-  it('F5 an object held for its identity still answers sign-in budget calls', async () => {
+  it('an object held for its identity still answers sign-in budget calls', async () => {
     const other = testEnv.WORKSPACE_STORE.getByName(`ws_${'f'.repeat(32)}`);
     expect(await other.readiness()).toEqual({ status: 'held', reason: 'workspace-identity-mismatch' });
     const clientKey = randomHex64();

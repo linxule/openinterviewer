@@ -81,7 +81,7 @@ async function rechecksum(line: string, mutate: (record: Record<string, unknown>
   return JSON.stringify(record);
 }
 
-describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => {
+describe('operational backup format v3 and legacy v1/v2', () => {
   it.each([1, 2] as const)('accepts authentic format%s bytes without adding synthetic families before checksum validation', async version => {
     const { records } = await buildBackup();
     const manifest = records.find(record => record.kind === 'manifest');
@@ -108,12 +108,12 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     }
     for (const schemaVersion of [1, 2, 4]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
   });
-  it('OPS-02: canonical JSON sorts keys at every depth and drops no values', () => {
+  it('canonical JSON sorts keys at every depth and drops no values', () => {
     expect(canonicalJson({ b: 1, a: [{ d: null, c: 'x' }], e: {} })).toBe('{"a":[{"c":"x","d":null}],"b":1,"e":{}}');
     expect(canonicalJson([])).toBe('[]');
   });
 
-  it('OPS-02: a written backup validates, with counts per family and chunk checksums', async () => {
+  it('a written backup validates, with counts per family and chunk checksums', async () => {
     const { lines, records } = await buildBackup();
     const result = await validateBackupLines(lines);
     expect(result.status).toBe('valid');
@@ -127,7 +127,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     expect(importManifestOf(result.manifest)).toEqual({ ...result.manifest, counts: result.counts });
   });
 
-  it('OPS-02: the import manifest carries the complete manifest; its identity is the trailer digest', async () => {
+  it('the import manifest carries the complete manifest; its identity is the trailer digest', async () => {
     const { records } = await buildBackup();
     const manifest = records.find((record) => record.kind === 'manifest')!;
     const trailer = records.find((record) => record.kind === 'trailer')!;
@@ -146,7 +146,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     expect(manifestFromImport(withoutWatermark)).toBeNull();
   });
 
-  it('OPS-02: the workspace_meta chunk must be the source row read under the backup watermark', async () => {
+  it('the workspace_meta chunk must be the source row read under the backup watermark', async () => {
     const { lines } = await buildBackup();
     const drifted = await rechecksum(lines[0], (record) => {
       (record.rows as Array<Record<string, unknown>>)[0].mutation_seq = 40;
@@ -164,7 +164,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
       .rejects.toMatchObject({ errorClass: 'identity-mismatch' });
   });
 
-  it('OPS-02: JSON types, Unicode and absolute (expired) lifetimes survive a file round trip', async () => {
+  it('JSON types, Unicode and absolute (expired) lifetimes survive a file round trip', async () => {
     const { lines } = await buildBackup();
     const reread = lines.map((line) => JSON.parse(line) as BackupRecord);
     const consentChunk = reread[2];
@@ -173,7 +173,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     expect(studies.kind === 'chunk' && studies.rows[0].config_json).toContain('Étude study-1 — 研究');
   });
 
-  it('OPS-02: rejects a missing trailer, missing manifest and a missing chunk', async () => {
+  it('rejects a missing trailer, missing manifest and a missing chunk', async () => {
     const { lines } = await buildBackup();
     expect(await validateBackupLines(lines.slice(0, -1))).toMatchObject({ status: 'rejected', errorClass: 'trailer-missing' });
     expect(await validateBackupLines(lines.slice(0, -2))).toMatchObject({ status: 'rejected', errorClass: 'manifest-missing' });
@@ -183,7 +183,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     expect(await validateBackupLines(withoutLastConsentChunk)).toMatchObject({ status: 'rejected', errorClass: 'chunk-missing' });
   });
 
-  it('OPS-02: rejects a count mismatch, a changed watermark and checksum failures', async () => {
+  it('rejects a count mismatch, a changed watermark and checksum failures', async () => {
     const { lines } = await buildBackup();
 
     const shortChunk = await rechecksum(lines[3], (record) => {
@@ -210,7 +210,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
       .toMatchObject({ status: 'rejected', errorClass: 'checksum-mismatch' });
   });
 
-  it('OPS-02: rejects unknown families, extra columns, unsafe integers and records after the trailer', async () => {
+  it('rejects unknown families, extra columns, unsafe integers and records after the trailer', async () => {
     const { lines } = await buildBackup();
     const secretFamily = await rechecksum(lines[1], (record) => {
       record.family = 'api_keys';
@@ -236,7 +236,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
       .toMatchObject({ status: 'rejected', errorClass: 'format-invalid' });
   });
 
-  it('OPS-02: the writer refuses unknown families, invalid rows, oversized chunks, reordering and watermark drift', async () => {
+  it('the writer refuses unknown families, invalid rows, oversized chunks, reordering and watermark drift', async () => {
     const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('credentials', [{}], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
     await expect(writer.chunk('studies', [{ ...studyRow('s'), revision: '2' }], WATERMARK)).rejects.toMatchObject({ errorClass: 'row-invalid' });
@@ -248,7 +248,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     await expect(writer.chunk('studies', [studyRow('s')], WATERMARK)).rejects.toBeInstanceOf(BackupFormatError);
   });
 
-  it('OPS-02: the family list is closed and carries no secret, session or credential columns', () => {
+  it('the family list is closed and carries no secret, session or credential columns', () => {
     expect(BACKUP_FAMILY_NAMES).toEqual([
       'workspace_meta', 'studies', 'interviews', 'analysis', 'analysis_jobs', 'aggregates',
       'participant_links', 'consents', 'idempotency_receipts', 'budget_windows', 'budget_members', 'deletion_fences', 'exploration_answers', 'projects', 'study_projects',
@@ -260,7 +260,7 @@ describe('operational backup format v3 and legacy v1/v2 (OPS-02, ST-10)', () => 
     expect(isValidBackupRow(BACKUP_FAMILIES[0], { ...metaRow, api_key: 'x' })).toBe(false);
   });
 
-  it('OPS-02: the format module loads in plain Node for the operator CLI (type stripping, no imports)', () => {
+  it('the format module loads in plain Node for the operator CLI (type stripping, no imports)', () => {
     const modulePath = fileURLToPath(new URL('../../src/lib/backup/format.ts', import.meta.url));
     const output = execFileSync(process.execPath, [
       '--no-warnings',

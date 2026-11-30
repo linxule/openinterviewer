@@ -97,7 +97,7 @@ export function frozenInput(
   };
 }
 
-/** The Worker env of an installation routed through Cloudflare AI Gateway (RT-11). */
+/** The Worker env of an installation routed through Cloudflare AI Gateway. */
 export const GATEWAY_ENV = {
   AI_TRANSPORT: 'cloudflare-gateway',
   CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
@@ -451,7 +451,7 @@ const GATEWAY_SLUGS: Readonly<Record<string, AIProviderType>> = {
   openrouter: 'openrouter',
 };
 
-/** A direct provider host, or the fixture installation's own gateway path (RT-11). */
+/** A direct provider host, or the fixture installation's own gateway path. */
 function providerFor(url: URL): AIProviderType | null {
   for (const [provider, host] of Object.entries(PROVIDER_HOSTS) as Array<[AIProviderType, string]>) {
     if (url.host === host) return provider;

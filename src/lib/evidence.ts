@@ -3,7 +3,7 @@
 //
 // Pure and dependency-free: no I/O, no logging, and it never throws — a
 // malformed ref is *classified* as unverified, never a render crash on a
-// real record. Runs at render time, from the record, every time (A5.4); its
+// real record. Runs at render time, from the record, every time; its
 // verdict is never stored.
 
 import { AggregateTheme, EvidenceRef, InterviewMessage, SynthesisResult, SynthesisTheme } from '@/types';
@@ -101,7 +101,7 @@ function isWhitespaceChar(ch: string): boolean {
  * normalized character back to its index range in the original source.
  * NFKC is applied per grapheme cluster (not per code unit) so a decomposed
  * base + combining mark can compose with a precomposed form on the other
- * side of the comparison. See A5.1.
+ * side of the comparison.
  */
 function normalizeForMatch(text: string): NormalizedText {
   const clusters = segmentGraphemes(text);
@@ -209,7 +209,7 @@ function locateQuote(quote: string, turnContent: string): EvidenceSpan[] | Unver
   const segments = splitSegments(needleFull);
   if (segments.length === 0) return 'empty-quote';
   // More than MAX_QUOTE_SEGMENTS ellipsis segments is not a quotation, it is a
-  // collage (A5.2 step 3): refuse it rather than silently verifying a prefix.
+  // collage: refuse it rather than silently verifying a prefix.
   if (segments.length > MAX_QUOTE_SEGMENTS) return 'not-found';
 
   const spans: { start: number; end: number }[] = [];
@@ -314,7 +314,7 @@ export function resolveThemeEvidence(theme: SynthesisTheme, transcript: Intervie
 }
 
 // ============================================
-// Aggregate citations (Slice L)
+// Aggregate citations
 // ============================================
 
 /**

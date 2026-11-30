@@ -1,7 +1,5 @@
-// WorkspaceStorePort: the backend-neutral standalone storage boundary
-// (02-storage.md). Only complete domain operations cross it. Result unions are
-// per operation and reuse the existing Redis-era shapes so HTTP mappings stay
-// unchanged. Type-only imports keep this module free of backend code.
+// WorkspaceStorePort: the workspace storage boundary. Only complete domain
+// operations cross it, and each has its own closed result union.
 //
 // Vocabulary: `not-found` is a confirmed miss; `unavailable` means storage
 // could not establish a result (for a mutation it may still have committed —
@@ -16,23 +14,6 @@ import type {
   StudyListItem,
 } from '@/types';
 import type {
-  AggregateLoadResult,
-  CollectionLoadResult,
-  DeleteStudyResult,
-  InterviewLoadResult,
-  PersistCompletedInterviewResult,
-  SaveAggregateResult,
-  StudyLoadResult,
-  StudyMutationResult,
-} from '@/lib/kv';
-import type { ParticipantLinkMetadata, ParticipantLinkRecord } from '@/lib/participantLinks';
-import type {
-  ParticipantConsentRecord,
-  RecordParticipantConsentResult,
-  VerifyParticipantConsentResult,
-} from '@/lib/participantConsent';
-import type { ParticipantRateLimitCounter, PersistRatePlanRow } from '@/lib/rateLimit';
-import type {
   AcceptAnalysisRetryInput,
   AcceptAnalysisRetryOutcome,
   FrozenAnalysisInput,
@@ -41,22 +22,31 @@ import type {
 import type { AdmissionIdentity } from '../runtime/workerInvocation';
 import type { ExplorationAnswer, ExplorationStorePort } from '../exploration/types';
 
-export type {
-  AggregateLoadResult,
-  CollectionLoadResult,
-  DeleteStudyResult,
-  InterviewLoadResult,
-  PersistCompletedInterviewResult,
-  SaveAggregateResult,
-  StudyLoadResult,
-  StudyMutationResult,
-};
+// ---------- Loads ----------
 
-export type WorkspaceBackend = 'redis' | 'durable-object';
+export type StudyLoadResult =
+  | { status: 'found'; study: StoredStudy }
+  | { status: 'not-found' }
+  | { status: 'unavailable' };
+
+export type InterviewLoadResult =
+  | { status: 'found'; interview: StoredInterview }
+  | { status: 'not-found' }
+  | { status: 'unavailable' };
+
+export type AggregateLoadResult =
+  | { status: 'found'; aggregate: StoredAggregateSynthesis }
+  | { status: 'not-found' }
+  | { status: 'unavailable' };
+
+export type CollectionLoadResult<T> =
+  | { status: 'ok'; items: T[] }
+  | { status: 'too-large'; count: number; maximum: number }
+  | { status: 'unavailable' };
 
 export type MaintenanceState = 'open' | 'draining' | 'frozen' | 'recovery';
 
-/** Why a durable workspace refuses work. Never produced by the Redis store. */
+/** Why the workspace refuses work. */
 export type WorkspaceHoldReason =
   | 'maintenance'
   | 'schema-unsupported'
@@ -97,10 +87,52 @@ export type CreateStudyOutcome =
   | { status: 'unavailable' }
   | { status: 'ambiguous' };
 
-export type StudyMutationOutcome = StudyMutationResult | { status: 'held'; reason: WorkspaceHoldReason };
-export type DeleteStudyOutcome = DeleteStudyResult | { status: 'held'; reason: WorkspaceHoldReason; success: false };
+export type StudyMutationOutcome =
+  | { status: 'updated'; study: StoredStudy }
+  | { status: 'conflict' }
+  | { status: 'not-found' }
+  | { status: 'unavailable' }
+  | { status: 'ambiguous' }
+  | { status: 'held'; reason: WorkspaceHoldReason };
+
+export type DeleteStudyStatus =
+  | 'deleted'
+  | 'conflict'
+  | 'unavailable'
+  | 'ambiguous';
+
+export type DeleteStudyOutcome =
+  | {
+      status: DeleteStudyStatus;
+      success: boolean;
+      error?: string;
+      reason?: 'ambiguous';
+    }
+  | { status: 'held'; reason: WorkspaceHoldReason; success: false };
 
 // ---------- Participant links ----------
+
+export interface ParticipantLinkRecord {
+  id: string;
+  version: 1;
+  studyId: string;
+  studyRevision: number;
+  createdAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+}
+
+/**
+ * The researcher-facing view of a link. The opaque URL credential is never
+ * stored, so it cannot be returned after the creation response.
+ */
+export interface ParticipantLinkMetadata {
+  id: string;
+  studyRevision: number;
+  createdAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+}
 
 export type CreateLinkInput = {
   studyId: string;
@@ -143,27 +175,56 @@ export type LinkRevokeOutcome =
 
 // ---------- Consent ----------
 
+export interface ParticipantConsentRecord {
+  version: 1;
+  participantSessionId: string;
+  studyId: string;
+  studyRevision: number;
+  consentHash: string;
+  acceptedAt: number;
+  /** The provider transport shown to the participant; absent means direct. */
+  disclosedTransport?: 'cloudflare-gateway';
+}
+
 export type ConsentBinding = {
   participantSessionId: string;
   studyId: string;
   studyRevision: number;
   consentText: string;
   /**
-   * recordConsent only, durable store only: the transport the participant was
-   * shown (absent = direct). Part of the record's identity: a replay with
-   * another value is a conflict. The Redis store never receives it.
+   * recordConsent only: the transport the participant was shown (absent =
+   * direct). Part of the record's identity: a replay with another value is a
+   * conflict.
    */
   disclosedTransport?: 'cloudflare-gateway';
 };
 
-export type RecordConsentOutcome = RecordParticipantConsentResult | { status: 'held'; reason: WorkspaceHoldReason };
-export type VerifyConsentOutcome = VerifyParticipantConsentResult;
+export type RecordConsentOutcome =
+  | { status: 'accepted'; consent: ParticipantConsentRecord }
+  | { status: 'conflict' }
+  | { status: 'unavailable' }
+  | { status: 'held'; reason: WorkspaceHoldReason };
+
+export type VerifyConsentOutcome =
+  | { status: 'accepted'; consent: ParticipantConsentRecord }
+  | { status: 'missing' }
+  | { status: 'mismatch' }
+  | { status: 'unavailable' };
 
 // ---------- Participant admission (greeting/interview budgets) ----------
 
+export type ParticipantRateLimitCounter = {
+  key: string;
+  maximum: number;
+  windowSeconds: number;
+};
+
+/** One frozen row of a save's admission plan: a counter and the window it was planned in. */
+export type PersistRatePlanRow = ParticipantRateLimitCounter & { windowStart: number };
+
 export type AdmissionInput = {
   operation: 'greeting' | 'interview' | 'transcribe';
-  /** Counters in LIMITS order; keys are salted digests on the durable store. */
+  /** Counters in LIMITS order; the store receives their keys as salted digests. */
   counters: ParticipantRateLimitCounter[];
   now: number;
 };
@@ -174,7 +235,7 @@ export type AdmissionOutcome =
   | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' };
 
-// ---------- Researcher AI budget (standalone targets, D15) ----------
+// ---------- Researcher AI budget ----------
 
 /** Every researcher AI budget key starts with this; participant keys start with `rate-limit:`. */
 export const RESEARCHER_AI_KEY_PREFIX = 'researcher-ai:';
@@ -183,8 +244,7 @@ export type ResearcherAiOperation = 'greeting' | 'interview' | 'transcribe' | 's
 
 /**
  * One researcher budget scope. Keys start with `researcher-ai:` (never a
- * participant `rate-limit:` key); the durable store receives them salted and
- * digested.
+ * participant `rate-limit:` key); the store receives them salted and digested.
  */
 export type ResearcherAiCounter = {
   key: string;
@@ -194,7 +254,7 @@ export type ResearcherAiCounter = {
 
 export type ResearcherAiAdmissionInput = {
   operation: ResearcherAiOperation;
-  /** Counters in STANDALONE_RESEARCHER_AI_POLICY scope order. */
+  /** Counters in RESEARCHER_AI_POLICY scope order. */
   counters: ResearcherAiCounter[];
   now: number;
 };
@@ -208,25 +268,30 @@ export type PersistCompletedInterviewInput = {
   allowDisabledLinks: boolean;
   ratePlan: PersistRatePlanRow[];
   identity: { participantSessionId: string | null; linkId: string | null };
-  /**
-   * Durable backend only: consent binding re-verified at the write boundary,
-   * and the initial generation's frozen inputs. The Redis store ignores both
-   * (its route-level checks and synchronous analysis are unchanged).
-   */
-  consent?: ConsentBinding;
-  initialAnalysis?: FrozenAnalysisInput;
+  /** The consent binding, re-verified at the write boundary. */
+  consent: ConsentBinding;
+  /** The first analysis generation's frozen inputs, committed with the interview. */
+  initialAnalysis: FrozenAnalysisInput;
   now: number;
 };
 
 export type PersistCompletedInterviewOutcome =
-  | PersistCompletedInterviewResult
+  | { status: 'created' }
+  | { status: 'duplicate' }
+  | { status: 'conflict' }
+  | { status: 'study-not-found' }
+  | { status: 'links-disabled' }
+  | { status: 'revision-stale' }
+  | { status: 'rate-limited' }
+  | { status: 'unavailable' }
+  | { status: 'ambiguous' }
   | { status: 'link-inactive' }
   | { status: 'consent-required' }
   | { status: 'held'; reason: WorkspaceHoldReason };
 
 // ---------- Aggregate ----------
 
-export type SaveAggregateOutcome = SaveAggregateResult | 'study-not-found' | 'held';
+export type SaveAggregateOutcome = 'saved' | 'too-large' | 'unavailable' | 'study-not-found' | 'held';
 
 // ---------- Sample workspace ----------
 
@@ -257,9 +322,9 @@ export type ClearSampleOutcome =
 // ---------- Collections ----------
 
 /**
- * How a study list carries each study: `full` is the whole stored study (the
- * legacy GET /api/studies response); `summary` is a list item without the
- * configuration beyond its name and description (ST-08).
+ * How a study list carries each study: `full` is the whole stored study;
+ * `summary` is a list item without the configuration beyond its name and
+ * description.
  */
 export type StudyListView = 'full' | 'summary';
 export type StudyListEntry<V extends StudyListView> = V extends 'summary' ? StudyListItem : StoredStudy;
@@ -268,12 +333,36 @@ export type ListInterviewsInput =
   | { scope: 'study'; studyId: string; maximum: number }
   | { scope: 'all'; maximum: number };
 
+// ---------- Export snapshots ----------
+
+export type ExportBegin =
+  | { status: 'ok'; sequence: number; count: number; studyIds: string[] }
+  | { status: 'empty' }
+  | { status: 'too-large'; count: number; maximum: number }
+  | { status: 'unavailable' };
+
+export type ExportPage =
+  | { status: 'ok'; interviews: StoredInterview[]; aggregates: StoredAggregateSynthesis[]; explorations?: ExplorationAnswer[]; nextCursor: string | null }
+  | { status: 'changed' }
+  | { status: 'unavailable' };
+
+// ---------- Aggregate inputs ----------
+
+export type AggregateInputsPage =
+  | { status: 'ok'; interviews: StoredInterview[]; nextCursor: string | null; totalEligible: number }
+  | { status: 'unavailable' };
+
+/**
+ * The paid route that aggregate inputs feed. Aggregate synthesis ends in a
+ * researcher mutation, so the store serves its inputs only while open;
+ * follow-up generation writes nothing and is also served while draining.
+ * Absent means `aggregate`, the stricter fence.
+ */
+export type AggregateInputsPurpose = 'aggregate' | 'follow-up';
+
 export interface WorkspaceStorePort {
   readonly projects: import('../projects/types').ProjectsStorePort;
-  /** Node's bounded delete fence; DO deletion is one atomic transaction. */
-  studyMutationStatus?(studyId: string): Promise<'ready' | 'deleting' | 'missing' | 'unavailable'>;
-  readonly backend: WorkspaceBackend;
-  readonly exploration?: ExplorationStorePort;
+  readonly exploration: ExplorationStorePort;
 
   readiness(): Promise<StoreReadiness>;
 
@@ -314,8 +403,7 @@ export interface WorkspaceStorePort {
   admitParticipantRequest(input: AdmissionInput): Promise<AdmissionOutcome>;
   /**
    * Check every researcher AI counter, then charge every one, atomically,
-   * before a researcher-initiated provider call. A hosted store never admits
-   * (`unavailable`): hosted mode keeps its platform limiter.
+   * before a researcher-initiated provider call.
    */
   admitResearcherAiRequest(input: ResearcherAiAdmissionInput): Promise<AdmissionOutcome>;
 
@@ -329,43 +417,9 @@ export interface WorkspaceStorePort {
 
   seedSampleWorkspace(input: SeedSampleInput): Promise<SeedSampleOutcome>;
   clearSampleWorkspace(input: ClearSampleInput): Promise<ClearSampleOutcome>;
-}
 
-export type { ParticipantConsentRecord };
-
-// ---------- Durable-only capability (Cloudflare target) ----------
-
-export type ExportBegin =
-  | { status: 'ok'; sequence: number; count: number; studyIds: string[] }
-  | { status: 'empty' }
-  | { status: 'too-large'; count: number; maximum: number }
-  | { status: 'unavailable' };
-
-export type ExportPage =
-  | { status: 'ok'; interviews: StoredInterview[]; aggregates: StoredAggregateSynthesis[]; explorations?: ExplorationAnswer[]; nextCursor: string | null }
-  | { status: 'changed' }
-  | { status: 'unavailable' };
-
-export type AggregateInputsPage =
-  | { status: 'ok'; interviews: StoredInterview[]; nextCursor: string | null; totalEligible: number }
-  | { status: 'unavailable' };
-
-/**
- * The paid route aggregate inputs feed (gap F26). Aggregate synthesis ends in
- * a researcher mutation, so the object serves its inputs only while open;
- * follow-up generation writes nothing and is also served while draining.
- * Absent means `aggregate`, the stricter fence.
- */
-export type AggregateInputsPurpose = 'aggregate' | 'follow-up';
-
-/**
- * Operations only the durable workspace provides. Routes narrow with
- * `isDurableWorkspaceStore(store)`; the Redis store never implements them.
- */
-export interface DurableWorkspaceStorePort extends WorkspaceStorePort {
-  readonly backend: 'durable-object';
   /**
-   * `budget` is the researcher `analysis` counters: the object charges them
+   * `budget` is the researcher `analysis` counters: the store charges them
    * only when it allocates a new generation, so a receipt replay, an existing
    * active generation or any refusal is never charged.
    */
@@ -375,9 +429,11 @@ export interface DurableWorkspaceStorePort extends WorkspaceStorePort {
     budget: ResearcherAiCounter[];
   }): Promise<AcceptAnalysisRetryOutcome>;
   readAnalysisStatus(input: { studyId: string; interviewId: string }): Promise<ReadAnalysisStatusOutcome>;
+
   beginExport(input: { maximum: number; studyId?: string }): Promise<ExportBegin>;
   readExportPage(input: { sequence: number; cursor: string | null; pageSize: number; maxPageBytes: number; studyId?: string }): Promise<ExportPage>;
   verifyExportSequence(input: { sequence: number; studyId?: string }): Promise<'unchanged' | 'changed' | 'unavailable'>;
+
   readAggregateInputs(input: {
     studyId: string;
     studyRevision: number;
@@ -388,11 +444,7 @@ export interface DurableWorkspaceStorePort extends WorkspaceStorePort {
   }): Promise<AggregateInputsPage>;
 }
 
-export function isDurableWorkspaceStore(store: WorkspaceStorePort): store is DurableWorkspaceStorePort {
-  return store.backend === 'durable-object';
-}
-
-// ---------- Point-in-time restore (Cloudflare target only, OPS-03) ----------
+// ---------- Point-in-time restore ----------
 
 /** How far back Durable Object point-in-time recovery reaches. */
 export const RESTORE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -406,7 +458,7 @@ export function isRestoreBookmark(value: unknown): value is string {
   return typeof value === 'string' && RESTORE_BOOKMARK.test(value);
 }
 
-// ---------- Researcher sign-in budget (standalone, both targets; gap F5) ----------
+// ---------- Researcher sign-in budget ----------
 
 /** Per-client attempts counted in one window opened by the first counted attempt. */
 export const LOGIN_CLIENT_MAX_FAILURES = 10;
@@ -429,8 +481,7 @@ export type LoginBudgetAdmitOutcome =
 export type LoginBudgetRefundOutcome = { status: 'refunded' } | { status: 'unavailable' };
 
 /**
- * The failed-sign-in budget: the WorkspaceStore object on Cloudflare
- * (durableObject.ts), the deployment's Redis on Node (redisLoginBudget.ts).
+ * The failed-sign-in budget, kept by the WorkspaceStore object.
  * `admitLoginAttempt` atomically refuses at the limit or counts the attempt,
  * before the password is compared; a correct password refunds it, so only
  * failures stay counted. Any doubt on admission is `unavailable` (the route

@@ -77,22 +77,20 @@ describe('retired model historical safety', () => {
         editing
         onEdit={vi.fn()}
         configStatus={{
-          mode: 'standalone',
-          target: 'node',
           aiTransport: 'direct',
-          providers: { gemini: true, claude: true, openai: true, openrouter: true },
-          voiceInput: { installation: false },
-        } as never}
+          hasAnthropicKey: true,
+          hasGeminiKey: true,
+          hasOpenAiKey: true,
+          hasOpenRouterKey: true,
+        }}
         configStatusError={null}
         isAuthenticated
         selectedProviderConfigured
         selectedModelValid={selectedModelValid}
         providerOptions={PROVIDER_OPTIONS}
         selectedProviderName="Anthropic Claude"
-        selectedProviderEnvName="ANTHROPIC_API_KEY"
         selectedProviderModels={PROVIDER_MODELS.claude}
         isCustomOpenRouterModel={false}
-        onOpenSettings={vi.fn()}
         onOpenSelfHost={vi.fn()}
       />,
     );

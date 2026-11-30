@@ -1,5 +1,5 @@
 // @vitest-environment node
-// VERIFY-01: the Cloudflare fault manifest (tests/workers/faultManifest.ts)
+// the Cloudflare fault manifest (tests/workers/faultManifest.ts)
 // must stay complete and true. workerd cannot read test sources, so this Node
 // test does: every write site and WorkspaceStore RPC in the Cloudflare sources
 // is named by a cut or listed as a non-cut surface, every named symbol exists,
@@ -138,7 +138,7 @@ function declaration(file: string, title: string): Declaration {
   return found;
 }
 
-describe('Cloudflare fault manifest (VERIFY-01)', () => {
+describe('Cloudflare fault manifest', () => {
   it('names each cut once, with its cut, durable evidence, expected reply and next action', () => {
     const ids = CLOUDFLARE_FAULT_CUTS.map((cut) => cut.id);
     expect(new Set(ids).size).toBe(ids.length);

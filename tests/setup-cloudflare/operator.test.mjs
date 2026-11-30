@@ -1,5 +1,5 @@
-// scripts/cloudflare/operator.mjs against a fake local installation (OPS-01,
-// OPS-02, OPS-03, JOB-10). The fake server implements the
+// scripts/cloudflare/operator.mjs against a fake local installation. The
+// fake server implements the
 // /api/auth and /api/operator/* HTTP contracts with an in-memory workspace
 // made of synthetic rows; no credentials, no network beyond 127.0.0.1.
 
@@ -399,7 +399,7 @@ async function exportFixture(t) {
 
 // ---------- Credentials and arguments ----------
 
-test('OPS-01 status signs in with stdin credentials, presents the bearer token and prints no secret', async (t) => {
+test('status signs in with stdin credentials, presents the bearer token and prints no secret', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const result = await runCli(['status', '--origin', origin]);
   assert.equal(result.code, 0, result.stderr);
@@ -461,7 +461,7 @@ test('--origin must be https, or http only to a loopback host', async () => {
   }
 });
 
-test('OPS-01 operator requests sign in again when the Worker asks for a recent sign-in', async (t) => {
+test('operator requests sign in again when the Worker asks for a recent sign-in', async (t) => {
   const { state, origin } = await fakeInstallation(t, { faults: { staleOnce: true } });
   const result = await runCli(['status', '--origin', origin]);
   assert.equal(result.code, 0, result.stderr);
@@ -470,7 +470,7 @@ test('OPS-01 operator requests sign in again when the Worker asks for a recent s
 
 // ---------- Maintenance ----------
 
-test('OPS-01 maintenance sends the compare-and-set inputs and reports a conflict with the current state', async (t) => {
+test('maintenance sends the compare-and-set inputs and reports a conflict with the current state', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const moved = await runCli([
     'maintenance', 'recovery', '--expected-state', 'frozen', '--expected-version', '4', '--classify-in-flight', '--origin', origin,
@@ -489,7 +489,7 @@ test('OPS-01 maintenance sends the compare-and-set inputs and reports a conflict
   assert.deepEqual(state.maintenance, { state: 'recovery', version: 5 });
 });
 
-test('OPS-01 maintenance reports a definite 503 refusal as refused (exit 2), not as an unknown outcome', async (t) => {
+test('maintenance reports a definite 503 refusal as refused (exit 2), not as an unknown outcome', async (t) => {
   const cases = [
     [{ error: 'not ready', code: 'DEPLOYMENT_NOT_READY', retryable: false }, /DEPLOYMENT_NOT_READY/],
     [{ error: 'held', code: 'WORKSPACE_HELD', retryable: false, reason: 'workspace-unavailable', holdReason: 'schema-unsupported' }, /WORKSPACE_HELD \(schema-unsupported\)/],
@@ -506,7 +506,7 @@ test('OPS-01 maintenance reports a definite 503 refusal as refused (exit 2), not
   }
 });
 
-test('OPS-01 maintenance keeps an unknown outcome or an unrecognized 5xx as exit 1 with the current status', async (t) => {
+test('maintenance keeps an unknown outcome or an unrecognized 5xx as exit 1 with the current status', async (t) => {
   for (const [status, body] of [[503, { error: 'unknown', code: 'OUTCOME_UNKNOWN', retryable: true }], [502, {}], [500, { code: 'INTERNAL' }]]) {
     const { origin } = await fakeInstallation(t, { faults: { maintenanceReply: { status, body } } });
     const result = await runCli(['maintenance', 'open', '--expected-state', 'frozen', '--expected-version', '4', '--origin', origin]);
@@ -516,7 +516,7 @@ test('OPS-01 maintenance keeps an unknown outcome or an unrecognized 5xx as exit
   }
 });
 
-test('OPS-01 maintenance refuses to guess the expected state or version', async (t) => {
+test('maintenance refuses to guess the expected state or version', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const missingVersion = await runCli(['maintenance', 'open', '--expected-state', 'frozen', '--origin', origin]);
   assert.equal(missingVersion.code, 2);
@@ -527,7 +527,7 @@ test('OPS-01 maintenance refuses to guess the expected state or version', async 
 
 // ---------- Backup export ----------
 
-test('OPS-02 backup export writes private chunk files, a manifest and a completion trailer that validate', async (t) => {
+test('backup export writes private chunk files, a manifest and a completion trailer that validate', async (t) => {
   const { origin } = await fakeInstallation(t);
   const out = path.join(tempDir(t, 'oi-operator-export-'), 'backup');
   const result = await runCli(['backup', 'export', '--out', out, '--origin', origin]);
@@ -557,7 +557,7 @@ test('OPS-02 backup export writes private chunk files, a manifest and a completi
   assert.ok(manifest.families.every((family) => family.chunks.every((chunk) => /^[0-9a-f]{64}$/.test(chunk.sha256))));
 });
 
-test('OPS-02 an interrupted export leaves no manifest or trailer and reports the held state', async (t) => {
+test('an interrupted export leaves no manifest or trailer and reports the held state', async (t) => {
   const { origin } = await fakeInstallation(t, { faults: { mutateAfterPages: 3 } });
   const out = path.join(tempDir(t, 'oi-operator-export-'), 'backup');
   const result = await runCli(['backup', 'export', '--out', out, '--origin', origin]);
@@ -575,7 +575,7 @@ test('OPS-02 an interrupted export leaves no manifest or trailer and reports the
   assert.equal(validation.status, 'rejected');
 });
 
-test('OPS-02 export refuses a directory inside the repository or a non-empty one, before any request', async (t) => {
+test('export refuses a directory inside the repository or a non-empty one, before any request', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const inside = path.join(ROOT, 'tmp-operator-backup-test');
   const repo = await runCli(['backup', 'export', '--out', inside, '--origin', origin]);
@@ -590,7 +590,7 @@ test('OPS-02 export refuses a directory inside the repository or a non-empty one
   assert.equal(state.requests.length, 0);
 });
 
-test('OPS-02 export refuses an installation whose record families differ from this checkout, before writing anything', async (t) => {
+test('export refuses an installation whose record families differ from this checkout, before writing anything', async (t) => {
   const { state, origin } = await fakeInstallation(t, { families: [...format.BACKUP_FAMILY_NAMES, 'newer_family'] });
   const out = path.join(tempDir(t, 'oi-operator-export-'), 'backup');
   const result = await runCli(['backup', 'export', '--out', out, '--origin', origin]);
@@ -609,7 +609,7 @@ test('OPS-02 export refuses an installation whose record families differ from th
   assert.equal(existsSync(out), false);
 });
 
-test('OPS-02 export refuses an open workspace and creates nothing', async (t) => {
+test('export refuses an open workspace and creates nothing', async (t) => {
   const { origin } = await fakeInstallation(t, { maintenance: { state: 'open', version: 2 } });
   const out = path.join(tempDir(t, 'oi-operator-export-'), 'backup');
   const result = await runCli(['backup', 'export', '--out', out, '--origin', origin]);
@@ -620,7 +620,7 @@ test('OPS-02 export refuses an open workspace and creates nothing', async (t) =>
 
 // ---------- Backup import ----------
 
-test('OPS-02 import sends every chunk in manifest order, then finalizes with matching counts', async (t) => {
+test('import sends every chunk in manifest order, then finalizes with matching counts', async (t) => {
   const backup = await exportFixture(t);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
   const result = await runCli(['backup', 'import', '--in', backup, '--origin', target.origin]);
@@ -633,7 +633,7 @@ test('OPS-02 import sends every chunk in manifest order, then finalizes with mat
   assertNoSecretsOrContent(result);
 });
 
-test('OPS-02 notebook artifacts round-trip through CLI backup export and import without logging quotes', async (t) => {
+test('notebook artifacts round-trip through CLI backup export and import without logging quotes', async (t) => {
   const rowCounts = { ...ROW_COUNTS, exploration_answers: 1 };
   const source = await fakeInstallation(t, { rowCounts });
   const out = path.join(tempDir(t, 'oi-operator-notebook-'), 'backup');
@@ -657,7 +657,7 @@ test('OPS-02 notebook artifacts round-trip through CLI backup export and import 
   assertNoSecretsOrContent(imported);
 });
 
-test('OPS-02 format3 CLI exports and imports both project families without logging names', async (t) => {
+test('format3 CLI exports and imports both project families without logging names', async (t) => {
   const rowCounts = { ...ROW_COUNTS, projects: 1, study_projects: 1 };
   const source = await fakeInstallation(t, { rowCounts });
   const out = path.join(tempDir(t, 'oi-operator-projects-'), 'backup');
@@ -677,7 +677,7 @@ test('OPS-02 format3 CLI exports and imports both project families without loggi
   assertNoSecretsOrContent(imported);
 });
 
-for (const version of [1, 2]) test(`OPS-02 legacy format${version}/schema${version} imports with original closed family counts`, async (t) => {
+for (const version of [1, 2]) test(`legacy format${version}/schema${version} imports with original closed family counts`, async (t) => {
   const backup = await exportFixture(t);
   const manifestFile = path.join(backup, 'manifest.json');
   const { manifest: current } = JSON.parse(readFileSync(manifestFile, 'utf8'));
@@ -702,7 +702,7 @@ for (const version of [1, 2]) test(`OPS-02 legacy format${version}/schema${versi
   assertNoSecretsOrContent(result);
 });
 
-test('OPS-02 import is resumable by chunk identity after an interruption', async (t) => {
+test('import is resumable by chunk identity after an interruption', async (t) => {
   const backup = await exportFixture(t);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 }, faults: { importFailAt: 3 } });
   const first = await runCli(['backup', 'import', '--in', backup, '--origin', target.origin]);
@@ -719,7 +719,7 @@ test('OPS-02 import is resumable by chunk identity after an interruption', async
   assert.deepEqual(target.state.finalized, ROW_COUNTS);
 });
 
-test('OPS-02 import resends the same chunk after an unknown outcome', async (t) => {
+test('import resends the same chunk after an unknown outcome', async (t) => {
   const backup = await exportFixture(t);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 }, faults: { importUnknownAt: 2 } });
   const result = await runCli(['backup', 'import', '--in', backup, '--origin', target.origin]);
@@ -728,7 +728,7 @@ test('OPS-02 import resends the same chunk after an unknown outcome', async (t) 
   assert.deepEqual(target.state.finalized, ROW_COUNTS);
 });
 
-test('OPS-02 import refuses an incomplete or corrupted backup without contacting the installation', async (t) => {
+test('import refuses an incomplete or corrupted backup without contacting the installation', async (t) => {
   const backup = await exportFixture(t);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
 
@@ -760,7 +760,7 @@ test('OPS-02 import refuses an incomplete or corrupted backup without contacting
   for (const result of [missingTrailer, tampered, stray]) assertNoSecretsOrContent(result);
 });
 
-test('OPS-02 import refuses a workspace that is not in recovery before sending chunks', async (t) => {
+test('import refuses a workspace that is not in recovery before sending chunks', async (t) => {
   const backup = await exportFixture(t);
   const target = await fakeInstallation(t, { maintenance: { state: 'open', version: 0 } });
   const result = await runCli(['backup', 'import', '--in', backup, '--origin', target.origin]);
@@ -771,7 +771,7 @@ test('OPS-02 import refuses a workspace that is not in recovery before sending c
 
 // ---------- Recovery activation ----------
 
-test('JOB-10 recovery activate sends the expected activated epoch; a malformed epoch is refused locally', async (t) => {
+test('recovery activate sends the expected activated epoch; a malformed epoch is refused locally', async (t) => {
   const { state, origin } = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 6 } });
   const malformed = await runCli(['recovery', 'activate', '--expected-epoch', 'ep_notanepoch', '--origin', origin]);
   assert.equal(malformed.code, 2);
@@ -787,7 +787,7 @@ test('JOB-10 recovery activate sends the expected activated epoch; a malformed e
   assert.equal(stale.json.detail.code, 'EPOCH_CONFLICT');
 });
 
-test('JOB-10 recovery activate maps a held workspace to refused (exit 2) and an unknown outcome to exit 1', async (t) => {
+test('recovery activate maps a held workspace to refused (exit 2) and an unknown outcome to exit 1', async (t) => {
   const held = await fakeInstallation(t, {
     maintenance: { state: 'recovery', version: 6 },
     faults: { activateReply: { status: 503, body: { code: 'WORKSPACE_HELD', reason: 'workspace-unavailable', holdReason: 'workspace-identity-mismatch' } } },
@@ -809,7 +809,7 @@ test('JOB-10 recovery activate maps a held workspace to refused (exit 2) and an 
 
 // ---------- Point-in-time restore ----------
 
-test('OPS-03 recovery restore by bookmark or by time sends one target with the compare-and-set inputs', async (t) => {
+test('recovery restore by bookmark or by time sends one target with the compare-and-set inputs', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const byBookmark = await runCli([
     'recovery', 'restore', '--expected-state', 'frozen', '--expected-version', '4', '--bookmark', BOOKMARK, '--origin', origin,
@@ -832,7 +832,7 @@ test('OPS-03 recovery restore by bookmark or by time sends one target with the c
   for (const result of [byBookmark, byTime]) assertNoSecretsOrContent(result);
 });
 
-test('OPS-03 --at is a strict ISO 8601 time with a zone inside the 30-day window', () => {
+test('--at is a strict ISO 8601 time with a zone inside the 30-day window', () => {
   const now = Date.UTC(2026, 8, 23, 12, 0, 0);
   assert.equal(parseRestoreTime('2026-09-21T10:00Z', now), Date.UTC(2026, 8, 21, 10, 0, 0));
   assert.equal(parseRestoreTime('2026-09-21T12:30:00.5+02:00', now), Date.UTC(2026, 8, 21, 10, 30, 0, 500));
@@ -852,7 +852,7 @@ test('OPS-03 --at is a strict ISO 8601 time with a zone inside the 30-day window
   }
 });
 
-test('OPS-03 the CLI bookmark rule and window match the Worker (src/lib/storage/types.ts)', async () => {
+test('the CLI bookmark rule and window match the Worker (src/lib/storage/types.ts)', async () => {
   const types = await import(new URL('../../src/lib/storage/types.ts', import.meta.url).href);
   assert.equal(RESTORE_WINDOW_MS, types.RESTORE_WINDOW_MS);
   for (const sample of [BOOKMARK, 'a', 'A.b_c-1', '-leading-dash', '', 'with space', 'x'.repeat(256), 'x'.repeat(257), 'ümlaut', 'semi;colon']) {
@@ -860,7 +860,7 @@ test('OPS-03 the CLI bookmark rule and window match the Worker (src/lib/storage/
   }
 });
 
-test('OPS-03 recovery restore refuses a malformed request locally, before credentials or any request', async (t) => {
+test('recovery restore refuses a malformed request locally, before credentials or any request', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const base = ['recovery', 'restore', '--origin', origin];
   const recent = new Date(Date.now() - 3_600_000).toISOString();
@@ -883,7 +883,7 @@ test('OPS-03 recovery restore refuses a malformed request locally, before creden
   assert.equal(state.requests.length, 0);
 });
 
-test('OPS-03 recovery restore reports a definite refusal as exit 2 and an unknown outcome as exit 1 with the current status', async (t) => {
+test('recovery restore reports a definite refusal as exit 2 and an unknown outcome as exit 1 with the current status', async (t) => {
   const notRotated = await fakeInstallation(t, { epochRotated: false });
   const refused = await runCli(['recovery', 'restore', '--expected-state', 'frozen', '--expected-version', '4', '--bookmark', BOOKMARK, '--origin', notRotated.origin]);
   assert.equal(refused.code, 2);
@@ -934,7 +934,7 @@ const MUTATIONS = [
 
 for (const mutation of MUTATIONS) {
   for (const mode of ['reset', 'truncate', 'html']) {
-    test(`OPS-01 ${mutation.name}: a reply lost after the commit (${mode}) is an unknown outcome with the status read afterwards, never resent`, async (t) => {
+    test(`${mutation.name}: a reply lost after the commit (${mode}) is an unknown outcome with the status read afterwards, never resent`, async (t) => {
       const { state, origin } = await fakeInstallation(t, {
         ...mutation.overrides,
         faults: { lostReplies: [{ path: mutation.path, mode, times: 1 }] },
@@ -953,7 +953,7 @@ for (const mutation of MUTATIONS) {
   }
 }
 
-test('OPS-02 import finalize: replies lost after the commit are an unknown outcome with the status read afterwards; a re-run resumes', async (t) => {
+test('import finalize: replies lost after the commit are an unknown outcome with the status read afterwards; a re-run resumes', async (t) => {
   const backup = await exportFixture(t);
   const target = await fakeInstallation(t, {
     maintenance: { state: 'recovery', version: 1 },
@@ -974,7 +974,7 @@ test('OPS-02 import finalize: replies lost after the commit are an unknown outco
   assert.equal(resumed.json.finalized, true);
 });
 
-test('OPS-01 an unknown outcome whose status read also fails says so and names the next step', async (t) => {
+test('an unknown outcome whose status read also fails says so and names the next step', async (t) => {
   const { state, origin } = await fakeInstallation(t, {
     faults: {
       lostReplies: [
@@ -986,7 +986,7 @@ test('OPS-01 an unknown outcome whose status read also fails says so and names t
   const result = await runCli(['maintenance', 'recovery', '--expected-state', 'frozen', '--expected-version', '4', '--origin', origin]);
   assert.equal(result.code, 1, result.stderr);
   assert.match(result.stderr, /maintenance outcome unknown \(no reply: [^)]+\); status could not be read either: run status before anything else/);
-  assert.match(result.stderr, /RUNBOOK/);
+  assert.match(result.stderr, /docs\/operations\/runbook\.md, Operator CLI/);
   assert.equal(result.json.detail.outcome, 'unknown');
   assert.match(result.json.detail.status.unavailable, /^request failed \(/);
   assert.deepEqual(state.maintenance, { state: 'recovery', version: 5 });
@@ -994,7 +994,7 @@ test('OPS-01 an unknown outcome whose status read also fails says so and names t
   assertNoSecretsOrContent(result);
 });
 
-test('OPS-01 a lost reply on a read-only command is a plain connection error, not an unknown outcome', async (t) => {
+test('a lost reply on a read-only command is a plain connection error, not an unknown outcome', async (t) => {
   const { origin } = await fakeInstallation(t, { faults: { lostReplies: [{ path: '/api/operator/status', mode: 'reset', times: Infinity }] } });
   const result = await runCli(['status', '--origin', origin]);
   assert.equal(result.code, 1);
@@ -1004,7 +1004,7 @@ test('OPS-01 a lost reply on a read-only command is a plain connection error, no
   assertNoSecretsOrContent(result);
 });
 
-test('OPS-01 a mutation whose reply never finishes is bounded by the request timeout and reported as an unknown outcome', async (t) => {
+test('a mutation whose reply never finishes is bounded by the request timeout and reported as an unknown outcome', async (t) => {
   const { state, origin } = await fakeInstallation(t, {
     faults: { lostReplies: [{ path: '/api/operator/maintenance', mode: 'hang', times: 1 }] },
   });
@@ -1023,7 +1023,7 @@ test('OPS-01 a mutation whose reply never finishes is bounded by the request tim
 
 // ---------- Sign-in body bound ----------
 
-test('F5 an ADMIN_PASSWORD whose sign-in body exceeds the Worker\'s 1 KiB bound is refused before signing in', async (t) => {
+test('an ADMIN_PASSWORD whose sign-in body exceeds the Worker\'s 1 KiB bound is refused before signing in', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   for (const password of ['A'.repeat(1010), '\u20ac'.repeat(342), '"'.repeat(505)]) {
     assert.ok(Buffer.byteLength(JSON.stringify({ password })) > MAX_LOGIN_BODY_BYTES);

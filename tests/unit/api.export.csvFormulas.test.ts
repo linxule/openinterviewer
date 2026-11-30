@@ -3,8 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import JSZip from 'jszip';
 import { makeStoredInterview } from '../fixtures/models';
-import { standaloneTestContext } from '../helpers/workspaceStoreFixture';
-import type { RedisPort } from '@/lib/redisPort';
+import type { StoredInterview } from '@/types';
 
 /**
  * CSV formula-injection neutralization contract.
@@ -12,9 +11,7 @@ import type { RedisPort } from '@/lib/redisPort';
  * Any cell value (study name, insight text, etc.) that begins with a
  * spreadsheet formula prefix (=, +, -, @, tab, CR) must be neutralized in the
  * exported summary.csv so the CSV cannot execute formulas in spreadsheet apps.
- *
- * Known gap (intentionally red): summary.csv quotes but does not neutralize
- * leading formula characters.
+ * The archive is the one the export route streams from a store snapshot.
  */
 
 const contextMock = vi.hoisted(() => ({
@@ -22,15 +19,6 @@ const contextMock = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/researcherContext', () => contextMock);
-// This fixture exercises legacy archives without notebook records.
-vi.mock('@/lib/storage/redisExploration', () => ({ createRedisExplorationStore: () => undefined }));
-
-const kvMock = vi.hoisted(() => ({
-  getAllInterviewsChecked: vi.fn(),
-  getStudyAggregateChecked: vi.fn().mockResolvedValue({ status: 'not-found' }),
-}));
-
-vi.mock('@/lib/kv', () => kvMock);
 
 import { GET } from '@/app/api/interviews/export/route';
 
@@ -60,8 +48,22 @@ function parseCsvRow(row: string): string[] {
   return cells;
 }
 
-async function readSummaryRow(interview: ReturnType<typeof makeStoredInterview>): Promise<string[]> {
-  kvMock.getAllInterviewsChecked.mockResolvedValue({ status: 'ok', items: [interview] });
+/** A workspace store whose export snapshot holds exactly these interviews. */
+function snapshotOf(interviews: StoredInterview[]): void {
+  contextMock.getRequestContext.mockResolvedValue({
+    authorized: true,
+    context: {
+      store: {
+        beginExport: async () => ({ status: 'ok', sequence: 1, count: interviews.length, studyIds: [] }),
+        readExportPage: async () => ({ status: 'ok', interviews, aggregates: [], explorations: [], nextCursor: null }),
+        verifyExportSequence: async () => 'unchanged',
+      },
+    },
+  });
+}
+
+async function readSummaryRow(interview: StoredInterview): Promise<string[]> {
+  snapshotOf([interview]);
   const response = await GET();
   expect(response.status).toBe(200);
 
@@ -72,15 +74,6 @@ async function readSummaryRow(interview: ReturnType<typeof makeStoredInterview>)
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // The real Redis workspace store over the mocked kv functions: the same
-  // calls the Node standalone export makes.
-  contextMock.getRequestContext.mockResolvedValue({
-    authorized: true,
-    context: standaloneTestContext({} as RedisPort),
-  });
-  // vitest.config.mts sets mockReset: true, which wipes a hoisted
-  // mockResolvedValue before every test — so the default lives here instead.
-  kvMock.getStudyAggregateChecked.mockResolvedValue({ status: 'not-found' });
 });
 
 describe('GET /api/interviews/export summary.csv formula neutralization', () => {
@@ -134,10 +127,10 @@ describe('GET /api/interviews/export summary.csv formula neutralization', () => 
 });
 
 it('exports each recorded manner unchanged, including absence on older interviews', async () => {
-  kvMock.getAllInterviewsChecked.mockResolvedValue({ status: 'ok', items: [
+  snapshotOf([
     makeStoredInterview({ id: 'recorded', conductedWithInstructions: 'Instructions at collection.' }),
     makeStoredInterview({ id: 'legacy' }),
-  ] });
+  ]);
   const response = await GET();
   expect(response.status).toBe(200);
   const zip = await JSZip.loadAsync(await response.arrayBuffer());

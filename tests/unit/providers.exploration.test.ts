@@ -5,7 +5,6 @@ import { ClaudeProvider } from '@/lib/providers/claude';
 import { GeminiProvider, toGeminiResponseSchema } from '@/lib/providers/gemini';
 import { OpenAIProvider } from '@/lib/providers/openai';
 import { OpenRouterProvider } from '@/lib/providers/openrouter';
-import { GatewayProvider } from '@/lib/providers/gateway';
 import { claudeOutputSchema } from '@/lib/providers/claude';
 import { explorationResponseSchema } from '@/lib/providerSchemas';
 import { ProviderTimeoutError } from '@/lib/providerErrors';
@@ -14,17 +13,10 @@ import type { AIProviderType } from '@/types';
 import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 
 const request = vi.hoisted(() => vi.fn());
-const generateText = vi.hoisted(() => vi.fn());
 vi.mock('@anthropic-ai/sdk', () => ({ default: class { messages = { create: request }; } }));
 vi.mock('@google/genai', () => ({ GoogleGenAI: class { interactions = { create: request }; } }));
 vi.mock('openai', () => ({ default: class { responses = { create: request }; } }));
 vi.mock('@openrouter/sdk', () => ({ OpenRouter: class { chat = { send: request }; } }));
-vi.mock('ai', () => ({
-  generateText,
-  gateway: (model: string) => ({ modelId: model }),
-  Output: { object: (options: unknown) => options },
-  jsonSchema: (schema: unknown) => ({ schema }),
-}));
 
 const payload = {
   answer: 'One tentative pattern, with contrary evidence.',
@@ -60,7 +52,7 @@ function respond(provider: AIProviderType, model: string, value: unknown = paylo
   else request.mockResolvedValue({ model, output_text: text });
 }
 
-beforeEach(() => { request.mockReset(); generateText.mockReset(); });
+beforeEach(() => { request.mockReset(); });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe.each(cases)('$provider exploration', (testCase) => {
@@ -137,30 +129,5 @@ describe.each(cases)('$provider exploration', (testCase) => {
     const signal = testCase.provider === 'gemini' ? options.fetchOptions.signal : options.signal;
     expect(signal.aborted).toBe(true);
     expect(request).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('Vercel Gateway exploration', () => {
-  it('pins the study creator endpoint, uses one attempt and records the actual response model', async () => {
-    vi.stubEnv('VERCEL', '1');
-    generateText.mockResolvedValue({ output: payload, response: { modelId: 'openai/gpt-6.1-sol-snapshot' } });
-    const testCase = cases[2];
-    const adapter = new GatewayProvider('openai', testCase.model);
-    const result = await adapter.exploreStudy(input(testCase), { kind: 'exploration', deadlineMs: 5_000 });
-    expect(generateText).toHaveBeenCalledTimes(1);
-    expect(generateText.mock.calls[0][0]).toMatchObject({
-      model: { modelId: 'openai/gpt-6.1-sol' }, maxRetries: 0,
-      providerOptions: { gateway: { only: ['openai'], disallowPromptTraining: true } },
-      output: { schema: { schema: explorationResponseSchema } },
-    });
-    expect(result.execution).toEqual({ provider: 'openai', requestedModel: 'openai/gpt-6.1-sol', model: 'openai/gpt-6.1-sol-snapshot', routedProvider: 'openai' });
-  });
-
-  it('refuses malformed answers without repairing or falling back', async () => {
-    vi.stubEnv('VERCEL', '1');
-    generateText.mockResolvedValue({ output: {}, response: { modelId: 'openai/gpt-6.1-sol' } });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    await expect(new GatewayProvider('openai', cases[2].model).exploreStudy(input(cases[2]))).rejects.toMatchObject({ kind: 'invalid-response' });
-    expect(generateText).toHaveBeenCalledTimes(1);
   });
 });

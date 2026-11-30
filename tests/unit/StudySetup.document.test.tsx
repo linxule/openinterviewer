@@ -3,10 +3,9 @@ import { render, renderHook, act, screen, within, fireEvent, waitFor } from '@te
 import { makeStudyConfig } from '../fixtures/models';
 
 /**
- * Slice E regressions: StudySetup reskins as a faithful document — every
- * section stays mounted, the section index only scrolls (never switches),
- * icons are gone, and register rows (profile fields / questions) never take
- * reading measure.
+ * StudySetup renders as a faithful document: every section stays mounted,
+ * the section index only scrolls (never switches), icons are gone, and
+ * register rows (profile fields / questions) never take reading measure.
  */
 
 const storeMock = vi.hoisted(() => ({
@@ -96,8 +95,8 @@ describe('StudySetup document reskin', () => {
   });
 
   it('carries no decorative icons', async () => {
-    // §6's rule is "no decorative icons", not "no icons": M8.1 puts a
-    // functional Icon in four remove/dismiss controls. Assert the rule
+    // The rule is "no decorative icons", not "no icons": a functional Icon
+    // sits in four remove/dismiss controls. Assert the rule
     // itself — every svg is inside a button, aria-hidden, unlabeled, and no
     // heading or section carries one directly — rather than a raw count,
     // so the assertion survives the next functional icon and still fails on
@@ -150,7 +149,7 @@ describe('StudySetup document reskin', () => {
   });
 });
 
-describe('StudySetup document mode (F1: read-mode for saved studies)', () => {
+describe('StudySetup document mode (read-mode for saved studies)', () => {
   const SAVED_ID = '4e52c093-96b2-4b56-88a9-330d740a42ea';
 
   function seedSavedStudy(overrides: Record<string, unknown> = {}) {
@@ -295,7 +294,7 @@ describe('StudySetup document mode (F1: read-mode for saved studies)', () => {
   });
 });
 
-describe('StudySetup Thank-You Screen section (slice P §P12.5)', () => {
+describe('StudySetup Thank-You Screen section', () => {
   const SAVED_ID = '4e52c093-96b2-4b56-88a9-330d740a42ea';
 
   function seedSavedStudy(overrides: Record<string, unknown> = {}) {
@@ -320,7 +319,7 @@ describe('StudySetup Thank-You Screen section (slice P §P12.5)', () => {
         return {
           ok: true, status: 200,
           json: async () => ({
-            mode: 'hosted', aiTransport: 'direct',
+            aiTransport: 'direct',
             hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
           }),
         };
@@ -475,7 +474,7 @@ it('sends empty strings when clearing saved text and disables Preview until save
     const path = new URL(url, 'http://localhost').pathname;
     if (path === '/api/auth') return new Response(JSON.stringify({ authenticated: true }));
     if (path === '/api/config/status') return new Response(JSON.stringify({
-      mode: 'hosted', aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
+      aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
     }));
     if (path === `/api/studies/${config.id}`) {
       if (init?.method === 'PUT') sentConfig = JSON.parse(String(init.body)).config;
@@ -504,7 +503,7 @@ it.each([false, true])('a preview lookup cannot duplicate navigation or reopen a
     const path = new URL(url, 'http://localhost').pathname;
     if (path === '/api/auth') return new Response(JSON.stringify({ authenticated: true }));
     if (path === '/api/config/status') return new Response(JSON.stringify({
-      mode: 'hosted', aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
+      aiTransport: 'direct', hasGeminiKey: true, hasAnthropicKey: true, hasOpenAiKey: true, hasOpenRouterKey: true,
     }));
     if (path === `/api/studies/${config.id}`) {
       studyReads += 1;

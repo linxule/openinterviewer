@@ -19,9 +19,9 @@ function thankYouDraftText(draft: StudyDraft, language: InterviewLanguage): stri
 
 /**
  * The setup-side read sheet doubles as the researcher's own preview: a
- * participant's saved state is unreachable from any researcher-facing mode
- * (P12.1 fact 24), so this is the only place a researcher checks their copy —
- * exactly as they already check consent text.
+ * participant's saved state is unreachable from any researcher-facing mode,
+ * so this is the only place a researcher checks their copy — exactly as they
+ * already check consent text.
  */
 function ThankYouSheet({ draft, language }: { draft: StudyDraft; language: InterviewLanguage }) {
   return (

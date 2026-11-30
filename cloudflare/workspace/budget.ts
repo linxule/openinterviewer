@@ -1,5 +1,5 @@
 // First-consumption budget windows (budget_windows) shared by participant
-// greeting/interview admission and the researcher AI budget (D15). Keys are
+// greeting/interview admission and the researcher AI budget. Keys are
 // hex64 digests the durable client salts and digests; researcher and
 // participant keys are digested from disjoint prefixes (`researcher-ai:` and
 // `rate-limit:`), so the two budgets never share a row.
@@ -96,12 +96,12 @@ export function chargeBudgetWindows(ws: WorkspaceContext, counters: BudgetCounte
 }
 
 /**
- * Researcher AI admission (D15) before a researcher-initiated provider call:
+ * Researcher AI admission before a researcher-initiated provider call:
  * preview greeting/interview/synthesis, aggregate synthesis and follow-up
  * generation. Queued analysis charges its counters inside acceptAnalysisRetry
  * instead, so only a newly allocated generation pays. The `researcher-ai`
  * gate admits while open or draining, the states in which a paid researcher
- * call may run (F26); routes whose call ends in a researcher mutation refuse
+ * call may run; routes whose call ends in a researcher mutation refuse
  * draining themselves before reaching here.
  */
 export async function admitResearcherAiRequest(

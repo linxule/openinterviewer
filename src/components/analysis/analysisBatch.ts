@@ -1,5 +1,4 @@
 import {
-  analyzeInterview,
   getInterviewAnalysisStatus,
   startInterviewAnalysisV2,
   type AnalysisRequestFailureKind,
@@ -27,7 +26,7 @@ export type AnalysisBatchProgress = {
   failed: number;
 };
 
-export type AnalysisBatchStopReason = 'pending' | 'update-required' | 'state-changed' | 'other';
+export type AnalysisBatchStopReason = 'update-required' | 'state-changed' | 'other';
 
 export type AnalysisBatchResult =
   | { kind: 'finished'; progress: AnalysisBatchProgress }
@@ -37,22 +36,19 @@ export type AnalysisBatchResult =
   | { kind: 'cancelled'; progress: AnalysisBatchProgress };
 
 function stopReason(kind: AnalysisRequestFailureKind): AnalysisBatchStopReason {
-  return kind === 'pending' || kind === 'update-required' || kind === 'state-changed' ? kind : 'other';
+  return kind === 'update-required' || kind === 'state-changed' ? kind : 'other';
 }
 
-type BatchOptions = {
+export type AnalysisBatchOptions = {
   studyId: string;
   items: AnalysisBatchItem[];
+  keys: AnalysisActionKeys;
   signal: AbortSignal;
   onProgress: (progress: AnalysisBatchProgress) => void;
 };
 
-export type AnalysisBatchOptions =
-  | (BatchOptions & { protocol: 'synchronous' })
-  | (BatchOptions & { protocol: 'queued-v2'; keys: AnalysisActionKeys });
-
 /**
- * API-04 batch, sequential and oldest-first as selected by the caller.
+ * A batch of analyses, sequential and oldest-first as selected by the caller.
  * Continue after a persisted failure; stop on any request failure; stop when
  * one interview is still pending so later ones are never requested behind it.
  */
@@ -67,16 +63,6 @@ export async function runAnalysisBatch(options: AnalysisBatchOptions): Promise<A
 
   for (const item of options.items) {
     if (options.signal.aborted) return { kind: 'cancelled', progress: snapshot() };
-
-    if (options.protocol === 'synchronous') {
-      const result = await analyzeInterview(item.interviewId, options.studyId);
-      if (options.signal.aborted) return { kind: 'cancelled', progress: snapshot() };
-      if (!result.ok) return { kind: 'stopped', progress: snapshot(), error: result.error, reason: stopReason(result.kind) };
-      // Busy means another run holds this interview: it is awaiting, not analyzed.
-      if (result.outcome.status === 'busy') return { kind: 'awaiting', progress: snapshot(), item };
-      record(result.outcome.status === 'failed' ? 'failed' : 'complete');
-      continue;
-    }
 
     let status = item.confirmed;
     // Work already scheduled is only observed. Posting for it could turn an

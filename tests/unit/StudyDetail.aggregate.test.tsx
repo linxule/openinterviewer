@@ -110,7 +110,7 @@ beforeEach(() => {
   // Distinct createdAt values, chronologically REVERSED from insertion order,
   // so the P-numbering below is exercised rather than accidental: interview-b
   // is older and becomes P01, interview-a is newer and becomes P02.
-  // Analyzed and at the current revision, so eligibleInterviewCount (P11.4's
+  // Analyzed and at the current revision, so eligibleInterviewCount (the
   // Analyze All gate) is 2 by default — every test below is about the
   // aggregate reading, not about analysis status.
   const analyzedSynthesis = {

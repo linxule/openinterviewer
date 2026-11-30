@@ -25,13 +25,11 @@ describe('session proxy', () => {
   beforeEach(() => {
     process.env.SESSION_SECRET = sessionSecret;
     process.env.ADMIN_PASSWORD = adminPassword;
-    process.env.DEPLOYMENT_MODE = 'standalone';
   });
 
   afterEach(() => {
     delete process.env.SESSION_SECRET;
     delete process.env.ADMIN_PASSWORD;
-    delete process.env.DEPLOYMENT_MODE;
   });
 
   it('redirects unauthenticated protected requests to login', async () => {
@@ -77,8 +75,7 @@ describe('session proxy', () => {
     expect(response.headers.get('location')).toBeNull();
   });
 
-  it('enforces the hosted researcherId contract', async () => {
-    process.env.DEPLOYMENT_MODE = 'hosted';
+  it('refuses a session-secret token that lacks the current session version, and clears the cookie', async () => {
     const token = await new jose.SignJWT({ type: SESSION_TOKEN_TYPE })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuer(TOKEN_ISSUER)
@@ -87,8 +84,17 @@ describe('session proxy', () => {
       .setExpirationTime('1h')
       .sign(new TextEncoder().encode(sessionSecret));
 
-    const response = await proxy(requestFor('/onboarding', token));
+    const response = await proxy(requestFor('/studies', token));
     expect(response.status).toBe(307);
     expect(response.headers.get('location')).toContain('/login');
+    expect(response.headers.get('set-cookie')).toContain(`${SESSION_COOKIE_NAME}=;`);
+  });
+
+  it('protects every researcher page', async () => {
+    for (const path of ['/dashboard', '/dashboard/interview/abc', '/studies/abc', '/settings', '/setup']) {
+      const response = await proxy(requestFor(path));
+      expect(response.status).toBe(307);
+      expect(response.headers.get('location')).toContain('/login?redirect=');
+    }
   });
 });

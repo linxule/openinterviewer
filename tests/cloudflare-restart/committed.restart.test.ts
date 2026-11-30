@@ -1,4 +1,4 @@
-// VERIFY-01 restart lane: a committed participant save across a real process
+// restart lane: a committed participant save across a real process
 // kill. The production Worker runs from dist/cloudflare/artifact in a runner
 // process (runner.mjs) that persists to a directory this file owns; each
 // scenario SIGKILLs the runner's whole process group and starts a new runner
@@ -62,8 +62,8 @@ async function awaitTerminal(base: string, researcher: string, studyId: string, 
   }
 }
 
-describe('VERIFY-01 committed save across SIGKILL and restart (JOB-01/05, ST-02)', () => {
-  it('VERIFY-01/JOB-05 a save committed before SIGKILL keeps its job and wake-up: after restart, with no client request, the alarm dispatches, the Queue consumer runs and the analysis completes with one synthesis request', async () => {
+describe('committed save across SIGKILL and restart', () => {
+  it('a save committed before SIGKILL keeps its job and wake-up: after restart, with no client request, the alarm dispatches, the Queue consumer runs and the analysis completes with one synthesis request', async () => {
     const dir = makeStateDir('committed');
     dirs.push(dir);
     const first = await start(dir, 'r1');
@@ -114,7 +114,7 @@ describe('VERIFY-01 committed save across SIGKILL and restart (JOB-01/05, ST-02)
     await kill(second);
   });
 
-  it('VERIFY-01/ST-02 lost save reply: the object commits, the runtime dies before the client reads the reply, and the same save replayed after restart is a duplicate with one interview, one job and one synthesis request', async () => {
+  it('lost save reply: the object commits, the runtime dies before the client reads the reply, and the same save replayed after restart is a duplicate with one interview, one job and one synthesis request', async () => {
     const dir = makeStateDir('lost-reply');
     dirs.push(dir);
     const first = await start(dir, 'r1');

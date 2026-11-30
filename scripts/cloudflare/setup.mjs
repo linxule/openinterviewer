@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// setup:cloudflare (SETUP-01, SETUP-02, SETUP-03, SETUP-05, SETUP-07): the
-// deterministic installer for Cloudflare standalone installations.
+// setup:cloudflare: the deterministic installer for OpenInterviewer
+// installations on Cloudflare.
 //
 //   npm run setup:cloudflare -- <plan|apply|resume|verify|update|config> --install <name> --env <production|staging> [options]
 //   npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--json]
@@ -11,7 +11,7 @@
 // Gateway management token (CF_AI_GATEWAY_ADMIN_TOKEN) is read from this
 // process's environment only and never leaves it except as the Authorization
 // of its own Cloudflare API calls.
-// Reference: docs/operations/cloudflare-migration/INSTALLER.md
+// Reference: docs/operations/installer.md
 
 import path from 'node:path';
 import { parseArgs } from 'node:util';

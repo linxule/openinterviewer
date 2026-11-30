@@ -1,9 +1,7 @@
-// Session token utilities for researcher authentication
-// Uses signed JWTs to prevent forgery
-// Supports both standalone (password) and hosted (OAuth with researcherId) modes
+// Signed session tokens: the researcher session and the participant session.
+// They use different secrets, audiences, types and cookies.
 
 import * as jose from 'jose';
-import { isHostedMode } from './mode';
 
 const SESSION_COOKIE_NAME = 'research-auth';
 const SESSION_DURATION = 60 * 60 * 24 * 7; // 7 days in seconds
@@ -62,7 +60,6 @@ export async function createParticipantSessionToken(link: {
   id: string;
   studyId: string;
   studyRevision: number;
-  researcherId: string | null;
   expiresAt: number | null;
 }, sessionId = crypto.randomUUID()): Promise<string> {
   const secret = getParticipantSigningSecret();
@@ -78,7 +75,6 @@ export async function createParticipantSessionToken(link: {
     version: 1,
     studyId: link.studyId,
     studyRevision: link.studyRevision,
-    researcherId: link.researcherId ?? undefined,
     linkId: link.id,
   })
     .setProtectedHeader({ alg: 'HS256' })
@@ -101,46 +97,22 @@ export function getParticipantSessionCookieOptions(maxAge = PARTICIPANT_SESSION_
   };
 }
 
-// Create a signed session token
-// In hosted mode, embeds researcherId for multi-tenant context resolution
-export async function createSessionToken(researcherId?: string): Promise<string> {
-  const secret = getSecret();
-  const hosted = isHostedMode();
-
-  const payload: Record<string, unknown> = {
-    type: SESSION_TOKEN_TYPE,
-    version: SESSION_TOKEN_VERSION,
-    mode: hosted ? 'hosted' : 'standalone',
-  };
-  if (hosted) {
-    if (!researcherId) {
-      throw new Error('researcherId is required to create a hosted session');
-    }
-    payload.mode = 'hosted';
-    payload.researcherId = researcherId;
-  }
-
-  const token = await new jose.SignJWT(payload)
+export async function createSessionToken(): Promise<string> {
+  return new jose.SignJWT({ type: SESSION_TOKEN_TYPE, version: SESSION_TOKEN_VERSION })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(TOKEN_ISSUER)
     .setAudience(SESSION_AUDIENCE)
     .setIssuedAt()
     .setExpirationTime(`${SESSION_DURATION}s`)
-    .sign(secret);
-
-  return token;
+    .sign(getSecret());
 }
 
-// Session verification result
 export interface SessionVerifyResult {
   valid: boolean;
-  researcherId?: string; // Present in hosted mode
   issuedAt?: number;
 }
 
-// Verify a session token
-// Returns validity and researcherId (hosted mode only)
-// Fails closed: an unconfigured or weak SESSION_SECRET yields invalid sessions
+// Fails closed: an unconfigured or weak SESSION_SECRET yields invalid sessions.
 export async function verifySessionToken(token: string): Promise<SessionVerifyResult> {
   if (!token) {
     return { valid: false };
@@ -160,7 +132,7 @@ export async function verifySessionToken(token: string): Promise<SessionVerifyRe
       audience: SESSION_AUDIENCE,
     });
 
-    // Check that it's a session token (not a participant token)
+    // A participant token is never a session, whatever signed it.
     if (
       payload.type !== SESSION_TOKEN_TYPE
       || payload.version !== SESSION_TOKEN_VERSION
@@ -168,30 +140,8 @@ export async function verifySessionToken(token: string): Promise<SessionVerifyRe
     ) {
       return { valid: false };
     }
-
-    // In hosted mode, extract researcherId
-    if (isHostedMode()) {
-      if (
-        payload.mode !== 'hosted'
-        || typeof payload.researcherId !== 'string'
-        || !payload.researcherId
-      ) {
-        return { valid: false };
-      }
-      return {
-        valid: true,
-        researcherId: payload.researcherId,
-        issuedAt: payload.iat,
-      };
-    }
-
-    if (payload.mode !== 'standalone' || payload.researcherId !== undefined) {
-      return { valid: false };
-    }
-
     return { valid: true, issuedAt: payload.iat };
   } catch {
-    // Token invalid, expired, or tampered with
     return { valid: false };
   }
 }
@@ -238,7 +188,6 @@ async function hasValidAdminSession(request: Request): Promise<boolean> {
 export interface ParticipantVerifyResult {
   valid: boolean;
   studyId?: string;
-  researcherId?: string; // Present in hosted mode tokens
   isAdmin?: boolean;
   linkId?: string;
   sessionId?: string;
@@ -295,15 +244,10 @@ export async function verifyParticipantToken(request: Request): Promise<Particip
         return { valid: false, error: 'Invalid participant link.' };
       }
 
-      const researcherId = typeof payload.researcherId === 'string'
-        ? payload.researcherId
-        : undefined;
-
       return {
         valid: true,
         studyId: payload.studyId,
         studyRevision: payload.studyRevision,
-        researcherId,
         linkId: payload.linkId,
         sessionId: payload.jti,
       };

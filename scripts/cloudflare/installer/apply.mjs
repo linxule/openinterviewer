@@ -1,4 +1,4 @@
-// apply / resume (SETUP-01, SETUP-02, SETUP-03). Every phase is recorded in
+// apply / resume. Every phase is recorded in
 // the receipt only after its effect is observed, and each phase is safe to
 // replay: resume continues from the first incomplete phase using the receipt
 // plus observed remote state. Nothing is ever deleted.
@@ -337,7 +337,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
   }
 
   // ---------- ai-gateway (cloudflare-gateway only) ----------
-  // A Run token is probed before it can be uploaded (gw-final §5): by the
+  // A Run token is probed before it can be uploaded: by the
   // gateway phase, or, when that phase finished in an earlier run, here, so a
   // resume never binds a token this run did not see accepted.
   const runToken = secretInput?.supplied?.[GATEWAY_TOKEN_SECRET] ?? null;
@@ -484,7 +484,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
   // Probed through the Worker's own workers.dev URL, never the origin: a
   // custom origin may still be routed elsewhere (or nowhere), and another
   // Worker answering it must not let this Worker's bootstrap be cleared
-  // before its own workspace object initialized (gap review F2).
+  // before its own workspace object initialized.
   if (pending('workspace-init')) {
     const workerUrl = ownWorkerUrl(receipt);
     if (!workerUrl) {
@@ -497,7 +497,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
     }
     const last = receipt.deployments.at(-1);
     if (!last || last.bootstrap !== receipt.bootstrap || last.appBaseUrl !== receipt.origin) {
-      // Only after a deliberate re-bootstrap (INSTALLER.md): the running
+      // Only after a deliberate re-bootstrap (docs/operations/installer.md): the running
       // version no longer carries the bootstrap state.
       await deployInstallation(ctx, receipt, { purpose: 'workspace-init', artifact });
     }
@@ -510,7 +510,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
     });
     if (result.terminal) {
       throw new InstallerError(`the workspace refused initialization: ${result.terminal}`, {
-        hints: ['Identity, jurisdiction or epoch configuration does not match the object; do not retry blindly. See INSTALLER.md.'],
+        hints: ['Identity, jurisdiction or epoch configuration does not match the object; do not retry blindly. See docs/operations/installer.md.'],
       });
     }
     if (!(result.status === 'ready' || (held && result.status === 'held-maintenance'))) {
@@ -572,7 +572,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
   out.line(`  AI         ${receipt.aiTransport === GATEWAY_TRANSPORT ? `through Cloudflare AI Gateway ${receipt.aiGateway.id}` : 'direct to each provider'} (default provider ${receipt.provider}; keys ${receipt.providerKeys.join(', ')})`);
   out.line(`  Version    ${receipt.deployments.at(-1)?.commit ?? 'unknown'} (last deploy recorded by this installer)`);
   out.line(`  Receipt    ${ctx.paths.receipt}`);
-  if (acceptHeld) out.line('  Next       import the operational backup and activate the recovery epoch (OPS-02/OPS-03).');
+  if (acceptHeld) out.line('  Next       import the operational backup and activate the recovery epoch.');
   out.result({
     command: ctx.command,
     status: verification.status,

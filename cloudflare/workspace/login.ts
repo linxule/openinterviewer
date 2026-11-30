@@ -1,4 +1,4 @@
-// Researcher sign-in attempt budget (gap F5; Cloudflare target only).
+// Researcher sign-in attempt budget.
 //
 // Two fixed windows, each opened by its first counted attempt and never
 // extended by later ones: per client (a salted HMAC of the admission identity,

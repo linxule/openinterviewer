@@ -1,4 +1,4 @@
-// The reserved internal header namespace (RT-07). The Worker entry strips it
+// The reserved internal header namespace. The Worker entry strips it
 // from every incoming request before OpenNext, so no header a browser sends
 // can pose as Worker-internal context. Kept apart from cloudflare/worker.ts,
 // which imports the generated OpenNext bundle, so tests can load it unbuilt.

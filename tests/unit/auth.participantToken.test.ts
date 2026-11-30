@@ -7,10 +7,12 @@ import {
   PARTICIPANT_SESSION_HEADER_NAME,
   PARTICIPANT_TOKEN_TYPE,
   SESSION_COOKIE_NAME,
+  createParticipantSessionToken,
   createSessionToken,
   getParticipantSessionCookieName,
   getParticipantSessionCookieOptions,
   verifyParticipantToken,
+  verifySessionToken,
 } from '@/lib/auth';
 
 const secretText = 'participant-test-secret-value-1234567890';
@@ -38,13 +40,11 @@ async function sign(
 beforeEach(() => {
   process.env.PARTICIPANT_TOKEN_SECRET = secretText;
   process.env.SESSION_SECRET = 'researcher-session-test-secret-1234567890';
-  process.env.DEPLOYMENT_MODE = 'standalone';
 });
 
 afterEach(() => {
   delete process.env.PARTICIPANT_TOKEN_SECRET;
   delete process.env.SESSION_SECRET;
-  delete process.env.DEPLOYMENT_MODE;
 });
 
 describe('participant token claim validation', () => {
@@ -61,7 +61,6 @@ describe('participant token claim validation', () => {
       valid: true,
       studyId: 'study-a',
       studyRevision: 1,
-      researcherId: undefined,
       linkId: 'a'.repeat(64),
       sessionId: 'session-a',
     });
@@ -87,6 +86,21 @@ describe('participant token claim validation', () => {
     );
 
     expect((await verifyParticipantToken(requestWith(token))).valid).toBe(false);
+  });
+
+  // The two tokens differ by audience and type, not only by secret: sharing
+  // one secret between them must still not make either pass as the other.
+  it('a researcher session is never a participant session, and a participant session is never a researcher session', async () => {
+    process.env.SESSION_SECRET = secretText;
+    const researcherToken = await createSessionToken();
+    await expect(verifyParticipantToken(requestWith(researcherToken))).resolves.toMatchObject({ valid: false });
+
+    const participantToken = await createParticipantSessionToken(
+      { id: 'a'.repeat(64), studyId: 'study-a', studyRevision: 1, expiresAt: null },
+      'participant-handle-a-123456',
+    );
+    await expect(verifyParticipantToken(requestWith(participantToken))).resolves.toMatchObject({ valid: true });
+    await expect(verifySessionToken(participantToken)).resolves.toEqual({ valid: false });
   });
 
   it('selects two independent dynamic HttpOnly participant cookies by tab handle', async () => {

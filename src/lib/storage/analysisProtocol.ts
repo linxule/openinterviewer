@@ -1,4 +1,4 @@
-// Durable analysis job protocol (03-analysis-jobs.md). Portable: shared by the
+// Durable analysis job protocol. Portable: shared by the
 // Next routes (projection, HTTP contract), the Queue consumer and the
 // WorkspaceStore Durable Object. No backend code here.
 
@@ -12,7 +12,7 @@ import type {
   SynthesisResult,
 } from '@/types';
 
-// ---------- Tested constants (JOB-06/07/08/10) ----------
+// ---------- Tested constants ----------
 
 export const ANALYSIS_CLAIM_LEASE_MS = 180_000;
 export const QUEUED_SYNTHESIS_DEADLINE_MS = 120_000;
@@ -28,7 +28,7 @@ export const ANALYSIS_RETRY_RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const ANALYSIS_TERMINAL_JOB_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const ANALYSIS_POLL_AFTER_MS = 2_000;
 export const ANALYSIS_INPUT_SCHEMA_VERSION = 1;
-/** Serialized synthesis ceiling shared by both backends (kv.ts MAX_ATTACHED_SYNTHESIS_BYTES). */
+/** Serialized ceiling for one attached synthesis. */
 export const MAX_ATTACHED_SYNTHESIS_BYTES = 256_000;
 
 /** Backoff before re-dispatching an unacknowledged send (attempt ≥ 1). */
@@ -68,14 +68,14 @@ export type FrozenAnalysisInput = {
   /**
    * The transport disclosed at consent, copied from the verified consent
    * (absent = direct). Execution refuses, before the start marker and without
-   * a provider request, when the current route is not covered (JOB-02). An
+   * a provider request, when the current route is not covered. An
    * optional member, so the input schema version is unchanged: N-1 readers
-   * ignore unknown members (gw-final NEW 4).
+   * ignore unknown members.
    */
   disclosedTransport?: 'cloudflare-gateway';
 };
 
-// ---------- Queue envelope (JOB-06) ----------
+// ---------- Queue envelope ----------
 
 export type AnalysisMessageV1 = {
   v: 1;
@@ -130,7 +130,7 @@ export function validateAnalysisMessage(body: unknown): MessageValidation {
   return { status: 'valid', message: record as unknown as AnalysisMessageV1 };
 }
 
-// ---------- Public projection (API-02) ----------
+// ---------- Public projection ----------
 
 export type AnalysisPhase = 'queued' | 'running' | 'not-scheduled';
 
@@ -160,11 +160,11 @@ export type AcceptAnalysisRetryInput = {
   /**
    * The transport this installation would use for the request now (absent =
    * direct). A new generation is allocated only when the interview's
-   * disclosure covers it (D9); otherwise `transport-not-disclosed`.
+   * disclosure covers it; otherwise `transport-not-disclosed`.
    */
   transport?: 'cloudflare-gateway';
   /**
-   * Researcher AI budget windows (D15; hex64 salted keys), checked and charged
+   * Researcher AI budget windows (hex64 salted keys), checked and charged
    * in the allocation transaction only when a new generation is allocated.
    * The durable client always sends them.
    */
@@ -242,7 +242,7 @@ export type ProviderProvenance = {
   aiModel: string;
   requestedAiModel: string;
   routedProvider?: string;
-  /** Present only for a request through Cloudflare AI Gateway (RT-11). */
+  /** Present only for a request through Cloudflare AI Gateway. */
   aiTransport?: 'cloudflare-gateway';
 };
 

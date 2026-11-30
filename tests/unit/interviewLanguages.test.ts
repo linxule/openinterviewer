@@ -156,7 +156,6 @@ describe('participant dictionaries', () => {
       expect(messages.consent.transport.cloudflareGateway('Anthropic Claude'), language).toContain('Cloudflare');
       expect(messages.consent.commitment.fixed('Claude Sonnet 5.5', 'Anthropic Claude'), language).toContain('Claude Sonnet 5.5');
       expect(messages.consent.commitment.fixedOpenRouter('openai/gpt-x'), language).toContain('openai/gpt-x');
-      expect(messages.consent.transport.vercelGateway('OpenAI'), language).toContain('Vercel AI Gateway');
     }
   });
 

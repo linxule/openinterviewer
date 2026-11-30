@@ -25,7 +25,7 @@ export interface TabsProps<T extends string> {
 /**
  * One accessible tab strip: roving tabindex, manual activation (arrow keys
  * move focus only; Enter/Space/click activate), a single shared tabpanel
- * whose aria-labelledby follows the selected tab. See docs/design/slice-I-spec.md I6.
+ * whose aria-labelledby follows the selected tab.
  */
 export function Tabs<T extends string>({
   items,

@@ -1,4 +1,4 @@
-// RT-07 admission identity through the built Worker: cloudflare/worker.ts
+// admission identity through the built Worker: cloudflare/worker.ts
 // derives the identity from CF-Connecting-IP only and carries it in
 // AsyncLocalStorage through OpenNext and Next's request handling to
 // POST /api/auth, whose durable sign-in budget (10 failures per client key per
@@ -50,8 +50,8 @@ async function exhaust(headers: Record<string, string>): Promise<void> {
 
 const address = (value: string) => ({ 'cf-connecting-ip': value });
 
-describe('RT-07 admission identity in the built Worker', () => {
-  it('RT-07 each valid CF-Connecting-IP has its own sign-in budget; equivalent spellings share one', async () => {
+describe('admission identity in the built Worker', () => {
+  it('each valid CF-Connecting-IP has its own sign-in budget; equivalent spellings share one', async () => {
     await exhaust(address('198.51.100.10'));
     const limited = await signIn(address('198.51.100.10'));
     expect(limited.status).toBe(429);
@@ -65,14 +65,14 @@ describe('RT-07 admission identity in the built Worker', () => {
     expect((await signIn(address('198.51.100.11'))).status).toBe(401);
     expect((await signIn(address('198.51.100.11'), SYNTHETIC_SECRETS.ADMIN_PASSWORD)).status).toBe(200);
 
-    // IPv6: one budget per /64 (RT-07 owner amendment), whatever the spelling or interface.
+    // IPv6: one budget per /64, whatever the spelling or interface.
     await exhaust(address('2001:db8:0:0:0:0:0:a'));
     expect((await signIn(address('2001:DB8::A'))).status).toBe(429);
     expect((await signIn(address('2001:db8::b'))).status).toBe(429);
     expect((await signIn(address('2001:db8:0:1::a'))).status).toBe(401);
   });
 
-  it('RT-07 invalid CF-Connecting-IP values share the unknown bucket, and a forged internal header cannot leave it', async () => {
+  it('invalid CF-Connecting-IP values share the unknown bucket, and a forged internal header cannot leave it', async () => {
     // Surrounding whitespace is not among them: fetch strips it from header
     // values before they leave the client, so the Worker never sees it.
     const invalid = [
@@ -105,7 +105,7 @@ describe('RT-07 admission identity in the built Worker', () => {
     expect((await signIn(address('198.51.100.22'))).status).toBe(401);
   });
 
-  it('RT-07 forged internal or forwarding headers do not change a valid client\'s identity', async () => {
+  it('forged internal or forwarding headers do not change a valid client\'s identity', async () => {
     const exhausted = '198.51.100.30';
     const fresh = '198.51.100.31';
     const claiming = (other: string) => ({
@@ -124,7 +124,7 @@ describe('RT-07 admission identity in the built Worker', () => {
     expect((await signIn({ ...address(fresh), ...claiming(exhausted) }, SYNTHETIC_SECRETS.ADMIN_PASSWORD)).status).toBe(200);
   });
 
-  it('RT-07 a Workers subrequest (CF-Worker present) is its own scope, never the address it presents', async () => {
+  it('a Workers subrequest (CF-Worker present) is its own scope, never the address it presents', async () => {
     await exhaust(address('198.51.100.40'));
     // Whatever address and CF-Worker value a subrequest presents, it spends one shared subrequest budget.
     const subrequests = Array.from({ length: CLIENT_LIMIT }, (_, index) => ({
@@ -138,7 +138,7 @@ describe('RT-07 admission identity in the built Worker', () => {
     expect((await signIn(address('198.51.100.40'))).status).toBe(429);
   });
 
-  it('VERIFY-01 made no outbound request', () => {
+  it('made no outbound request', () => {
     expect(app.outbound).toEqual([]);
     expect(app.refused).toEqual([]);
   });

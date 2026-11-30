@@ -130,8 +130,8 @@ describe('participant link page during a delayed route change', () => {
   });
 });
 
-describe('participant link page transport disclosure (RT-11)', () => {
-  it.each(['direct', 'gateway', 'cloudflare-gateway'])('carries the exchanged transport %s to the consent page', async (transport) => {
+describe('participant link page transport disclosure', () => {
+  it.each(['direct', 'cloudflare-gateway'])('carries the exchanged transport %s to the consent page', async (transport) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(resolvedLink(transport)));
 
     render(<ParticipantPage />);
@@ -142,7 +142,7 @@ describe('participant link page transport disclosure (RT-11)', () => {
     expect(useStore.getState().aiTransport).toBe(transport);
   });
 
-  it.each([ABSENT, 'carrier-pigeon', null])('fails closed on an unknown transport (%s): no session and no consent page', async (transport) => {
+  it.each([ABSENT, 'carrier-pigeon', 'gateway', null])('fails closed on an unknown transport (%s): no session and no consent page', async (transport) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(resolvedLink(transport)));
 
     render(<ParticipantPage />);
@@ -163,7 +163,7 @@ describe('participant link hand-over', () => {
   const stored = (entry: unknown) => () => ({
     getItem: (key: string) => (key === 'research-tool-storage' ? JSON.stringify(entry) : null),
   });
-  const persisted = (handle: string) => stored({ state: persistedState(handle), version: 6 });
+  const persisted = (handle: string) => stored({ state: persistedState(handle), version: 7 });
 
   it('is a document navigation to /consent when the session is persisted', async () => {
     const { leaveLinkPage } = await actual();
@@ -179,15 +179,15 @@ describe('participant link hand-over', () => {
     ['nothing persisted', () => ({ getItem: () => null })],
     ['another session persisted', persisted('handle-other')],
     ['a corrupt entry', () => ({ getItem: () => '{not json' })],
-    ['an entry without state', stored({ version: 6 })],
-    ['no study persisted', stored({ state: { ...persistedState('handle-1'), studyConfig: null }, version: 6 })],
-    ['a study without an id', stored({ state: { ...persistedState('handle-1'), studyConfig: {} }, version: 6 })],
-    ['a study with only an id', stored({ state: { ...persistedState('handle-1'), studyConfig: { id: 'study-1' } }, version: 6 })],
-    ['a study without profile fields', stored({ state: { ...persistedState('handle-1'), studyConfig: { id: 'study-1', coreQuestions: [] } }, version: 6 })],
-    ['no transport persisted', stored({ state: { ...persistedState('handle-1'), aiTransport: null }, version: 6 })],
-    ['an unknown transport persisted', stored({ state: { ...persistedState('handle-1'), aiTransport: 'carrier-pigeon' }, version: 6 })],
-    ['an older store version', stored({ state: persistedState('handle-1'), version: 5 })],
-    ['a newer store version', stored({ state: persistedState('handle-1'), version: 7 })],
+    ['an entry without state', stored({ version: 7 })],
+    ['no study persisted', stored({ state: { ...persistedState('handle-1'), studyConfig: null }, version: 7 })],
+    ['a study without an id', stored({ state: { ...persistedState('handle-1'), studyConfig: {} }, version: 7 })],
+    ['a study with only an id', stored({ state: { ...persistedState('handle-1'), studyConfig: { id: 'study-1' } }, version: 7 })],
+    ['a study without profile fields', stored({ state: { ...persistedState('handle-1'), studyConfig: { id: 'study-1', coreQuestions: [] } }, version: 7 })],
+    ['no transport persisted', stored({ state: { ...persistedState('handle-1'), aiTransport: null }, version: 7 })],
+    ['an unknown transport persisted', stored({ state: { ...persistedState('handle-1'), aiTransport: 'carrier-pigeon' }, version: 7 })],
+    ['an older store version', stored({ state: persistedState('handle-1'), version: 6 })],
+    ['a newer store version', stored({ state: persistedState('handle-1'), version: 8 })],
     ['no store version', stored({ state: persistedState('handle-1') })],
   ])('keeps the in-memory session with the client router when %s', async (_label, storage) => {
     const { leaveLinkPage } = await actual();

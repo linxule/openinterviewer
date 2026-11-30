@@ -69,7 +69,7 @@ function Wrapper() {
   );
 }
 
-describe('AggregateReading citations (Slice L)', () => {
+describe('AggregateReading citations', () => {
   it('renders a verified ref with the record\'s own characters, a P-coordinate, and a working transcript link', () => {
     render(<Wrapper />);
 
@@ -122,7 +122,7 @@ describe('AggregateReading citations (Slice L)', () => {
     expect(passage.closest('li')!.querySelector('[aria-expanded]')).toBeNull();
   });
 
-  it('renders no svg anywhere (the Slice F/I icon ratchet)', () => {
+  it('renders no svg anywhere', () => {
     const { container } = render(<Wrapper />);
     expect(container.querySelectorAll('svg')).toHaveLength(0);
   });

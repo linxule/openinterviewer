@@ -23,7 +23,6 @@ updates:
           - '@anthropic-ai/sdk'
           - '@google/genai'
           - '@openrouter/sdk'
-          - ai
           - openai
         update-types: [minor, patch]
       dependencies:

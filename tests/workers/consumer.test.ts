@@ -1,5 +1,5 @@
 // The real Queue consumer against the real WorkspaceStore with synthetic
-// provider HTTP (JOB-01/02/05/06/07/08/10, RT-05). The alarm dispatches into an
+// provider HTTP. The alarm dispatches into an
 // intercepted producer; captured envelopes are delivered with
 // createMessageBatch and every acknowledgement is asserted explicitly.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,8 +54,8 @@ async function dispatchOnce(): Promise<unknown> {
   return queue.messages[queue.messages.length - 1];
 }
 
-describe('end-to-end durable analysis (JOB-01/02/05)', () => {
-  it('JOB-01/05 dispatches, claims, starts, calls the frozen provider once and attaches actual provenance', async () => {
+describe('end-to-end durable analysis', () => {
+  it('dispatches, claims, starts, calls the frozen provider once and attaches actual provenance', async () => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
     const message = await dispatchOnce();
@@ -100,7 +100,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     expect(JSON.stringify(second.requests[0].body)).not.toContain('ANALYSIS LANGUAGE');
   });
 
-  it('JOB-02 executes the frozen provider, model and revision after the study is edited before claim', async () => {
+  it('executes the frozen provider, model and revision after the study is edited before claim', async () => {
     const job = await seedJob({ provider: 'openai' });
     const provider = installProviderFixture({ kind: 'success' });
     await editStudy(job.studyId, { aiProvider: 'claude', aiModel: 'claude-opus-5', topicAreas: ['edited'] });
@@ -113,7 +113,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete', study_revision: 1 });
   });
 
-  it('JOB-02 keeps the frozen revision when the study changes between the provider result and attachment', async () => {
+  it('keeps the frozen revision when the study changes between the provider result and attachment', async () => {
     const job = await seedJob({ provider: 'gemini' });
     const provider = installProviderFixture({ kind: 'hang' });
     const delivery = deliver([job.message]);
@@ -128,7 +128,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     expect(provider.requests).toHaveLength(1);
   });
 
-  it('RT-05 reads keys from the current env only and never persists or logs them or participant content', async () => {
+  it('reads keys from the current env only and never persists or logs them or participant content', async () => {
     const job = await seedJob({ provider: 'openrouter' });
     installProviderFixture({ kind: 'status', status: 500 });
     const output = captureConsole();
@@ -143,7 +143,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     expect(output.text()).toContain('"event":"analysis.job"');
   });
 
-  it('JOB-02/RT-05 records failed/provider without any provider request when the frozen provider key is missing', async () => {
+  it('records failed/provider without any provider request when the frozen provider key is missing', async () => {
     const job = await seedJob({ provider: 'gemini' });
     const provider = installProviderFixture({ kind: 'success' });
     const result = await deliver([job.message], { env: { GEMINI_API_KEY: '' } });
@@ -157,7 +157,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     ['an SDK base-URL override', { ANTHROPIC_BASE_URL: 'https://attacker.invalid' }],
     ['an SDK custom-header override', { ANTHROPIC_CUSTOM_HEADERS: 'x-synthetic: 1' }],
     ['an unsupported transport', { AI_TRANSPORT: 'gateway' }],
-  ])('RT-05 refuses %s before the start marker, without any provider request', async (_label, env) => {
+  ])('refuses %s before the start marker, without any provider request', async (_label, env) => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
     const output = captureConsole();
@@ -170,7 +170,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     expect(output.text()).not.toContain('attacker');
   });
 
-  it('JOB-02 records failed/provider before the start marker, without any provider request, when the frozen model is no longer supported', async () => {
+  it('records failed/provider before the start marker, without any provider request, when the frozen model is no longer supported', async () => {
     const job = await seedJob({ provider: 'openai' });
     await sqlRun(
       `UPDATE analysis_jobs SET input_json = json_set(input_json, '$.requestedModel', 'gpt-retired'), requested_model = 'gpt-retired'
@@ -184,7 +184,7 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'provider', started_at: null });
   });
 
-  it('JOB-09/R2 records failed/provider before the start marker, without any provider request, when the frozen adapter cannot be loaded', async () => {
+  it('records failed/provider before the start marker, without any provider request, when the frozen adapter cannot be loaded', async () => {
     const job = await seedJob({ provider: 'openrouter' });
     const provider = installProviderFixture({ kind: 'success' });
     const output = captureConsole();
@@ -218,8 +218,8 @@ describe('end-to-end durable analysis (JOB-01/02/05)', () => {
   });
 });
 
-describe('delivery envelopes (JOB-06/07)', () => {
-  it('JOB-07 sends an unknown message version to the dead-letter path without any RPC or provider call', async () => {
+describe('delivery envelopes', () => {
+  it('sends an unknown message version to the dead-letter path without any RPC or provider call', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const result = await deliver([{ ...job.message, v: 2 }]);
@@ -230,7 +230,7 @@ describe('delivery envelopes (JOB-06/07)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', claim_nonce: null });
   });
 
-  it('JOB-06 acknowledges malformed, foreign-workspace and foreign-epoch envelopes without writes', async () => {
+  it('acknowledges malformed, foreign-workspace and foreign-epoch envelopes without writes', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const before = await mutationSeq();
@@ -248,7 +248,7 @@ describe('delivery envelopes (JOB-06/07)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', claim_nonce: null });
   });
 
-  it('JOB-06 acknowledges duplicate and out-of-order deliveries without a second provider call or write', async () => {
+  it('acknowledges duplicate and out-of-order deliveries without a second provider call or write', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     expect((await deliver([job.message])).explicitAcks).toHaveLength(1);
@@ -277,7 +277,7 @@ describe('delivery envelopes (JOB-06/07)', () => {
     expect(await mutationSeq()).toBe(beforeOld);
   });
 
-  it('JOB-07 retries transport, without a provider call, when the claim outcome cannot be confirmed', async () => {
+  it('retries transport, without a provider call, when the claim outcome cannot be confirmed', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const namespace = testEnv.WORKSPACE_STORE;
@@ -293,8 +293,8 @@ describe('delivery envelopes (JOB-06/07)', () => {
   });
 });
 
-describe('response loss and crashes (JOB-08)', () => {
-  it('JOB-08 replays a lost claim reply with the same nonce and never lets a second invocation call the provider', async () => {
+describe('response loss and crashes', () => {
+  it('replays a lost claim reply with the same nonce and never lets a second invocation call the provider', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'hang' });
     const first = deliver([job.message]);
@@ -308,7 +308,7 @@ describe('response loss and crashes (JOB-08)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete', attempts: 1 });
   });
 
-  it('JOB-08 replays a lost claim reply once through a failing transport and proceeds with the same nonce', async () => {
+  it('replays a lost claim reply once through a failing transport and proceeds with the same nonce', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const real = testEnv.WORKSPACE_STORE;
@@ -339,7 +339,7 @@ describe('response loss and crashes (JOB-08)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete', attempts: 1 });
   });
 
-  it('JOB-08 does not call the provider when the start marker cannot be confirmed', async () => {
+  it('does not call the provider when the start marker cannot be confirmed', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const real = testEnv.WORKSPACE_STORE;
@@ -367,7 +367,7 @@ describe('response loss and crashes (JOB-08)', () => {
     expect(provider.requests).toHaveLength(0);
   });
 
-  it('JOB-08 recovers a lost attach reply from the terminal receipt without calling the provider again', async () => {
+  it('recovers a lost attach reply from the terminal receipt without calling the provider again', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const real = testEnv.WORKSPACE_STORE;
@@ -395,7 +395,7 @@ describe('response loss and crashes (JOB-08)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete', attempts: 1 });
   });
 
-  it('JOB-08 acknowledges without a false failure when the attach reply is lost, leaving the watchdog to settle it', async () => {
+  it('acknowledges without a false failure when the attach reply is lost, leaving the watchdog to settle it', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const real = testEnv.WORKSPACE_STORE;
@@ -419,7 +419,7 @@ describe('response loss and crashes (JOB-08)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'running', failure_kind: null });
   });
 
-  it('JOB-08 turns a started job whose invocation died into recovery-required, and a late delivery never calls again', async () => {
+  it('turns a started job whose invocation died into recovery-required, and a late delivery never calls again', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const stub = workspaceStub();
@@ -440,8 +440,8 @@ describe('response loss and crashes (JOB-08)', () => {
   });
 });
 
-describe('deletion and restore fences (JOB-10)', () => {
-  it('JOB-10 acknowledges a queued delivery for a deleted interview without resurrecting it', async () => {
+describe('deletion and restore fences', () => {
+  it('acknowledges a queued delivery for a deleted interview without resurrecting it', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const message = await dispatchOnce();
@@ -452,7 +452,7 @@ describe('deletion and restore fences (JOB-10)', () => {
     expect(await sqlRows(`SELECT id FROM interviews WHERE id = ?`, job.interviewId)).toHaveLength(0);
   });
 
-  it('JOB-10 drops a running result after deletion without recreating any record', async () => {
+  it('drops a running result after deletion without recreating any record', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'hang' });
     const delivery = deliver([job.message]);
@@ -465,7 +465,7 @@ describe('deletion and restore fences (JOB-10)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'cancelled' });
   });
 
-  it('JOB-10 rejects old envelopes and claims after the object activates another recovery epoch', async () => {
+  it('rejects old envelopes and claims after the object activates another recovery epoch', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     await sqlRun(`UPDATE workspace_meta SET activated_epoch = ?`, OTHER_EPOCH);
@@ -478,7 +478,7 @@ describe('deletion and restore fences (JOB-10)', () => {
     expect(provider.requests).toHaveLength(0);
   });
 
-  it('OPS-01 acknowledges deliveries held by frozen maintenance without a provider call', async () => {
+  it('acknowledges deliveries held by frozen maintenance without a provider call', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'frozen'`);
@@ -490,10 +490,10 @@ describe('deletion and restore fences (JOB-10)', () => {
   });
 });
 
-// RT-11 / D9 through the real consumer: the gateway route from this
+// through the real consumer: the gateway route from this
 // invocation's env, the exact header set, the consent coverage check before
 // the start marker, and the one-request outcome classes.
-describe('Cloudflare AI Gateway transport in the Queue consumer (RT-11, D9)', () => {
+describe('Cloudflare AI Gateway transport in the Queue consumer', () => {
   const GATEWAY_URL = {
     claude: `${GATEWAY_BASE}/anthropic/v1/messages`,
     openai: `${GATEWAY_BASE}/openai/responses`,
@@ -550,7 +550,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer (RT-11, D9)', ()
     }
   });
 
-  it('D9: a direct-consented job on the gateway is refused before the start marker with zero requests', async () => {
+  it('a direct-consented job on the gateway is refused before the start marker with zero requests', async () => {
     const job = await seedJob({ provider: 'claude' });
     const provider = installProviderFixture({ kind: 'success' });
     const output = captureConsole();
@@ -561,7 +561,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer (RT-11, D9)', ()
     expect(output.text()).toContain('"reason":"transport-not-disclosed"');
   });
 
-  it('D9: a gateway-consented job may always run direct (covered)', async () => {
+  it('a gateway-consented job may always run direct (covered)', async () => {
     const job = await seedJob({ provider: 'openai', disclosedTransport: 'cloudflare-gateway' });
     const provider = installProviderFixture({ kind: 'success' });
     await deliver([job.message]);
@@ -589,16 +589,7 @@ describe('Cloudflare AI Gateway transport in the Queue consumer (RT-11, D9)', ()
     expect(output.text()).toContain('"reason":"provider-route-invalid"');
   });
 
-  it('refuses when the invocation is not a Cloudflare capability, before any request', async () => {
-    const job = await seedJob({ provider: 'claude', disclosedTransport: 'cloudflare-gateway' });
-    const provider = installProviderFixture({ kind: 'success' });
-    const result = await deliver([job.message], { env: { ...GATEWAY_ENV, DEPLOYMENT_TARGET: 'node' } });
-    expect(result.explicitAcks).toHaveLength(1);
-    expect(provider.requests).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'provider', started_at: null });
-  });
-
-  it('D12: a gateway 401 AiGatewayError after the start marker is a known failure, one request', async () => {
+  it('a gateway 401 AiGatewayError after the start marker is a known failure, one request', async () => {
     const job = await seedJob({ provider: 'claude', disclosedTransport: 'cloudflare-gateway' });
     const provider = installProviderFixture({
       kind: 'status',

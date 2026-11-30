@@ -174,11 +174,9 @@ export function format1CopyPath(file) {
 
 /**
  * Before a format-1 receipt is overwritten by a migration, keep its exact
- * bytes next to it (same mode) so a release from before format 2, whose
- * installer refuses a format-2 receipt, can still be rolled back to (RUNBOOK,
- * release classification). The copy always holds the format-1 receipt that
- * was migrated last: after a rollback the older installer records its own
- * deployments in the restored file, and the next migration must keep those.
+ * bytes next to it (same mode), so the receipt as an installer from before
+ * format 2 wrote it is never lost. The copy always holds the format-1
+ * receipt that was migrated last.
  * An earlier, different copy is never overwritten; it is moved aside as
  * receipt.format1.<n>.json.
  */
@@ -410,8 +408,6 @@ export function acquireLock(file) {
 export { configDrift };
 
 const REQUIRED_TEMPLATE_VARS = [
-  'DEPLOYMENT_TARGET',
-  'DEPLOYMENT_MODE',
   'AI_TRANSPORT',
   'AI_PROVIDER',
   'CF_AI_GATEWAY_ACCOUNT_ID',
@@ -443,7 +439,7 @@ function templateQueueNames(template) {
  * fields only (name, account_id, vars values, queue names). Must pass
  * configDrift() so deploy.mjs accepts it. On the Cloudflare AI Gateway
  * transport the two gateway identifiers name the installation's account and
- * its own gateway (the Worker name); on direct they stay empty (RT-11).
+ * its own gateway (the Worker name); on direct they stay empty.
  */
 export function buildInstallationConfig(template, receipt, { bootstrap, provider = receipt.provider, aiTransport = receipt.aiTransport } = {}) {
   for (const name of REQUIRED_TEMPLATE_VARS) {
@@ -465,8 +461,6 @@ export function buildInstallationConfig(template, receipt, { bootstrap, provider
   config.account_id = receipt.accountId;
   config.vars = {
     ...template.vars,
-    DEPLOYMENT_TARGET: 'cloudflare',
-    DEPLOYMENT_MODE: 'standalone',
     AI_TRANSPORT: aiTransport,
     AI_PROVIDER: provider,
     CF_AI_GATEWAY_ACCOUNT_ID: gateway ? receipt.accountId : '',

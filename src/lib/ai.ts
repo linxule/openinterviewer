@@ -1,6 +1,6 @@
 // AI Provider Abstraction Layer
-// Supports direct native providers, the Vercel AI Gateway transport (Node)
-// and native providers through Cloudflare AI Gateway (Cloudflare).
+// Native providers, called directly or through the installation's Cloudflare
+// AI Gateway.
 
 import {
   StudyConfig,
@@ -29,7 +29,7 @@ export {
  * How one provider call may execute. `default` keeps every existing path
  * (participant greeting/interview, synchronous Node analysis, aggregate,
  * follow-up) exactly as before, including each SDK's own retries.
- * `queued-synthesis` is the durable Cloudflare analysis policy (JOB-09): one
+ * `queued-synthesis` is the durable Cloudflare analysis policy: one
  * outbound HTTP request with SDK retries disabled per call, no fallback or
  * repair request, and an explicit deadline no longer than the synthesis
  * deadline. `exploration` applies the same single-attempt boundary to study
@@ -84,7 +84,7 @@ export interface ProviderExecution {
   requestedModel: string;
   model: string;
   routedProvider?: string;
-  /** Set only when the request went through the Cloudflare AI Gateway (RT-11). */
+  /** Set only when the request went through the Cloudflare AI Gateway. */
   aiTransport?: 'cloudflare-gateway';
 }
 

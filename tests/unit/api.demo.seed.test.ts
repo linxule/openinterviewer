@@ -1,55 +1,88 @@
 // @vitest-environment node
+//
+// POST and DELETE /api/demo/seed with real configuration, readiness gate,
+// session verification and Durable Object client; only the object behind
+// WORKSPACE_STORE is scripted, and it records every RPC. The store outcome
+// table for both verbs is in api.studies.cloudflare.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const contextMock = vi.hoisted(() => ({ getRequestContext: vi.fn() }));
-vi.mock('@/lib/researcherContext', () => contextMock);
-
-const kvMock = vi.hoisted(() => ({
-  clearSampleWorkspaceRecords: vi.fn(),
-  getStudyChecked: vi.fn(),
-  isKVAvailable: vi.fn(),
-  saveInterview: vi.fn(),
-  saveStudy: vi.fn(),
-  studyKeysExist: vi.fn(),
+const cookieJar = vi.hoisted(() => new Map<string, string>());
+vi.mock('next/headers', () => ({
+  cookies: vi.fn(async () => ({
+    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
+  })),
 }));
-vi.mock('@/lib/kv', () => kvMock);
 
 import { DELETE, POST } from '@/app/api/demo/seed/route';
+import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { DEMO_INTERVIEWS, DEMO_STORED_STUDY, DEMO_STUDIES } from '@/lib/demoData';
-import { standaloneTestContext } from '../helpers/workspaceStoreFixture';
-import type { RedisPort } from '@/lib/redisPort';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
+import type { StoredStudy } from '@/types';
 
-const kvClient = {} as RedisPort;
+const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
+const INSTALLATION_ENV: Record<string, string> = {
+  AI_TRANSPORT: 'direct',
+  APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
+  ADMIN_PASSWORD: 'synthetic-admin-password-1',
+  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
+  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
+  RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
+  GEMINI_API_KEY: 'synthetic-gemini-provider-key',
+  WORKSPACE_ID,
+  WORKSPACE_JURISDICTION: '',
+  ANALYSIS_RECOVERY_EPOCH: 'ep_fedcba9876543210fedcba9876543210',
+};
+const MANAGED_ENV = [...Object.keys(INSTALLATION_ENV), 'AI_PROVIDER', 'NODE_ENV'];
 
-function authorizeWithKeys(options: {
-  geminiApiKey: string | null;
-  anthropicApiKey: string | null;
-  openaiApiKey?: string | null;
-  openrouterApiKey?: string | null;
-}) {
-  contextMock.getRequestContext.mockResolvedValue({
-    authorized: true,
-    context: standaloneTestContext(kvClient, {
-      ...options,
-      openaiApiKey: options.openaiApiKey ?? null,
-      openrouterApiKey: options.openrouterApiKey ?? null,
-    }),
-  });
-}
+type RpcCall = { method: string; input: unknown };
+const runtimeGlobals = globalThis as unknown as Record<symbol, unknown>;
+let savedEnv: Record<string, string | undefined> = {};
+let rpcCalls: RpcCall[] = [];
+let handlers: Record<string, (input: never) => unknown> = {};
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  authorizeWithKeys({ geminiApiKey: 'gemini-key', anthropicApiKey: null });
-  kvMock.isKVAvailable.mockResolvedValue(true);
-  kvMock.studyKeysExist.mockResolvedValue('absent');
-  kvMock.getStudyChecked.mockResolvedValue({ status: 'not-found' });
-  kvMock.saveStudy.mockResolvedValue(true);
-  kvMock.saveInterview.mockResolvedValue(true);
+const workspaceStub = new Proxy({}, {
+  get(_target, property) {
+    if (typeof property !== 'string' || property === 'then') return undefined;
+    return async (input: unknown) => {
+      rpcCalls.push({ method: property, input });
+      const handler = handlers[property];
+      if (!handler) throw new Error(`unscripted RPC ${property}`);
+      return handler(input as never);
+    };
+  },
+});
+const workspaceNamespace = {
+  idFromName: () => ({}),
+  getByName(name: string) {
+    if (name !== WORKSPACE_ID) throw new Error('unexpected workspace object');
+    return workspaceStub;
+  },
+};
+
+beforeEach(async () => {
+  savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
+  for (const name of MANAGED_ENV) delete process.env[name];
+  Object.assign(process.env, INSTALLATION_ENV);
+  const invocation: WorkerInvocation = {
+    env: { ...INSTALLATION_ENV, WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: { send: async () => undefined } },
+    identity: { kind: 'address', address: '203.0.113.7' },
+    source: 'fetch',
+  };
+  runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
+  rpcCalls = [];
+  handlers = { readiness: () => ({ status: 'ready', maintenance: 'open' }) };
+  cookieJar.clear();
+  cookieJar.set(SESSION_COOKIE_NAME, await createSessionToken());
 });
 
 afterEach(() => {
-  vi.unstubAllEnvs();
+  delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
+  for (const name of MANAGED_ENV) {
+    if (savedEnv[name] === undefined) delete process.env[name];
+    else process.env[name] = savedEnv[name];
+  }
+  vi.restoreAllMocks();
 });
 
 describe('authenticated sample-workspace seed', () => {
@@ -60,181 +93,65 @@ describe('authenticated sample-workspace seed', () => {
     )).toBe(true);
   });
 
-  it('prefers a configured Gemini key without mutating module fixtures', async () => {
-    authorizeWithKeys({ geminiApiKey: 'gemini-key', anthropicApiKey: 'claude-key' });
+  it('seeds copies of the fixtures on the default provider and keeps its reasoning option', async () => {
+    handlers.seedSampleWorkspace = () => ({ status: 'seeded', studiesSeeded: 1, interviewsSeeded: 3 });
 
     const response = await POST();
-
-    expect(response.status).toBe(200);
-    const seededStudy = kvMock.saveStudy.mock.calls[0][0];
-    expect(seededStudy).not.toBe(DEMO_STUDIES[0]);
-    expect(seededStudy.config).not.toBe(DEMO_STUDIES[0].config);
-    expect(seededStudy.config.aiProvider).toBe('gemini');
-    expect(seededStudy.config.enableReasoning).toBe(true);
-    expect(DEMO_STUDIES[0].config.aiProvider).toBe('gemini');
-    expect(DEMO_STUDIES[0].config.enableReasoning).toBe(true);
-  });
-
-  it('selects Claude when it is the only configured provider', async () => {
-    authorizeWithKeys({ geminiApiKey: null, anthropicApiKey: 'claude-key' });
-
-    const response = await POST();
-
-    expect(response.status).toBe(200);
-    const seededStudy = kvMock.saveStudy.mock.calls[0][0];
-    expect(seededStudy.config.aiProvider).toBe('claude');
-    expect(seededStudy.config).not.toHaveProperty('enableReasoning');
-    expect(kvMock.saveInterview).toHaveBeenCalledTimes(3);
-    for (const [interview, client] of kvMock.saveInterview.mock.calls) {
-      expect(interview.studyRevision).toBe(seededStudy.revision);
-      expect(client).toBe(kvClient);
-    }
-
-    // A later warm-function request must still start from untouched fixtures.
-    expect(DEMO_STUDIES[0].config.aiProvider).toBe('gemini');
-    expect(DEMO_STUDIES[0].config.enableReasoning).toBe(true);
-  });
-
-  it.each([
-    ['openai', { openaiApiKey: 'openai-key' }],
-    ['openrouter', { openrouterApiKey: 'openrouter-key' }],
-  ] as const)('selects %s after the existing providers and removes Gemini-only reasoning', async (provider, keys) => {
-    authorizeWithKeys({
-      geminiApiKey: null,
-      anthropicApiKey: null,
-      ...keys,
-    });
-
-    const response = await POST();
-
-    expect(response.status).toBe(200);
-    const seededStudy = kvMock.saveStudy.mock.calls[0][0];
-    expect(seededStudy.config.aiProvider).toBe(provider);
-    expect(seededStudy.config).not.toHaveProperty('enableReasoning');
-  });
-
-  it('fails before writing when no AI provider is configured', async () => {
-    authorizeWithKeys({ geminiApiKey: null, anthropicApiKey: null });
-
-    const response = await POST();
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({
-      error: 'AI provider not configured. Configure the active AI transport before loading sample workspace data.',
-    });
-    expect(kvMock.getStudyChecked).toHaveBeenCalledWith(DEMO_STUDIES[0].id, kvClient);
-    expect(kvMock.saveStudy).not.toHaveBeenCalled();
-    expect(kvMock.saveInterview).not.toHaveBeenCalled();
-  });
-
-  it('uses the configured Gateway provider without a direct provider key', async () => {
-    vi.stubEnv('AI_TRANSPORT', 'gateway');
-    vi.stubEnv('AI_PROVIDER', 'openai');
-    vi.stubEnv('VERCEL', '1');
-    authorizeWithKeys({ geminiApiKey: null, anthropicApiKey: null });
-
-    const response = await POST();
-
-    expect(response.status).toBe(200);
-    expect(kvMock.saveStudy.mock.calls[0][0].config).toMatchObject({
-      aiProvider: 'openai',
-      aiModel: 'gpt-6.1-sol',
-    });
-  });
-});
-
-describe('authenticated sample-workspace seed collisions and clear on Redis (ST-07)', () => {
-  it('ST-07: refuses a present fixture study with 409 and writes nothing', async () => {
-    kvMock.studyKeysExist.mockResolvedValue('present');
-
-    const response = await POST();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({
-      error: 'Sample workspace data is already loaded. Clear it before reloading.',
-    });
-    expect(kvMock.studyKeysExist).toHaveBeenCalledWith(DEMO_STUDIES.map(study => study.id), kvClient);
-    expect(kvMock.saveStudy).not.toHaveBeenCalled();
-    expect(kvMock.saveInterview).not.toHaveBeenCalled();
-  });
-
-  it('ST-07: an already-loaded sample stays 409 ahead of a missing provider, as before', async () => {
-    authorizeWithKeys({ geminiApiKey: null, anthropicApiKey: null });
-    kvMock.getStudyChecked.mockResolvedValue({ status: 'found', study: DEMO_STORED_STUDY });
-
-    const response = await POST();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({
-      error: 'Sample workspace data is already loaded. Clear it before reloading.',
-    });
-    expect(kvMock.getStudyChecked).toHaveBeenCalledWith(DEMO_STUDIES[0].id, kvClient);
-    expect(kvMock.saveStudy).not.toHaveBeenCalled();
-  });
-
-  it('ST-07: the seeding path adds no fixture read before the store collision check', async () => {
-    const response = await POST();
-
-    expect(response.status).toBe(200);
-    expect(kvMock.getStudyChecked).not.toHaveBeenCalled();
-    expect(kvMock.studyKeysExist).toHaveBeenCalledTimes(1);
-  });
-
-  it('ST-07: reports unconfigured storage before provider configuration', async () => {
-    kvMock.isKVAvailable.mockResolvedValue(false);
-    authorizeWithKeys({ geminiApiKey: null, anthropicApiKey: null });
-
-    const response = await POST();
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({
-      error: 'Storage not configured. Connect Upstash Redis before loading sample workspace data.',
-    });
-    expect(kvMock.saveStudy).not.toHaveBeenCalled();
-  });
-
-  it('ST-07: clears exactly the fixture study and interview ids through the store and reports counts', async () => {
-    kvMock.clearSampleWorkspaceRecords.mockResolvedValue({
-      status: 'cleared',
-      studiesDeleted: DEMO_STUDIES.length,
-      interviewsDeleted: DEMO_INTERVIEWS.length,
-    });
-
-    const response = await DELETE();
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       success: true,
-      message: 'Sample workspace data cleared',
-      data: { studiesDeleted: DEMO_STUDIES.length, interviewsDeleted: DEMO_INTERVIEWS.length },
+      message: 'Sample workspace data loaded successfully',
+      data: { studiesSeeded: 1, interviewsSeeded: 3, aggregateSynthesisAvailable: true },
     });
-    expect(kvMock.clearSampleWorkspaceRecords).toHaveBeenCalledWith({
-      studyIds: DEMO_STUDIES.map(study => study.id),
-      interviewIds: DEMO_INTERVIEWS.map(interview => interview.id),
-    }, kvClient);
+    // One readiness read, then the one seeding operation: no fixture read first.
+    expect(rpcCalls.map((call) => call.method)).toEqual(['readiness', 'seedSampleWorkspace']);
+    const input = rpcCalls[1].input as { studies: StoredStudy[]; interviews: Array<{ id: string; studyRevision: number }> };
+    expect(input.studies[0]).not.toBe(DEMO_STUDIES[0]);
+    expect(input.studies[0].config).not.toBe(DEMO_STUDIES[0].config);
+    expect(input.studies[0].config).toMatchObject({ aiProvider: 'gemini', enableReasoning: true });
+    expect(input.interviews.map((interview) => interview.id)).toEqual(DEMO_INTERVIEWS.map((interview) => interview.id));
+    expect(input.interviews.every((interview) => interview.studyRevision === input.studies[0].revision)).toBe(true);
   });
 
-  it('ST-07: fails closed without clearing when storage is unavailable, and 503s a possibly partial clear', async () => {
-    kvMock.isKVAvailable.mockResolvedValue(false);
-    const unavailable = await DELETE();
-    expect(unavailable.status).toBe(503);
-    await expect(unavailable.json()).resolves.toEqual({ error: 'Storage not configured.' });
-    expect(kvMock.clearSampleWorkspaceRecords).not.toHaveBeenCalled();
+  it('a seed reply outside the closed outcome union is a storage failure, never success', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    handlers.seedSampleWorkspace = () => ({ status: 'seeded-ish', studiesSeeded: 1, interviewsSeeded: 3 });
 
-    kvMock.isKVAvailable.mockResolvedValue(true);
-    kvMock.clearSampleWorkspaceRecords.mockResolvedValue({ status: 'ambiguous' });
-    const ambiguous = await DELETE();
-    expect(ambiguous.status).toBe(503);
-    await expect(ambiguous.json()).resolves.toMatchObject({ retryable: true, reason: 'ambiguous' });
+    const response = await POST();
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: 'Workspace storage is temporarily unavailable. Try again before loading sample workspace data.',
+      retryable: true,
+    });
   });
 
-  it('ST-07: requires an authenticated researcher before any storage call', async () => {
-    contextMock.getRequestContext.mockResolvedValue({ authorized: false, context: null, error: 'Unauthorized' });
+  it('a clear whose RPC fails is reported as possibly partial (503), never as cleared', async () => {
+    handlers.clearSampleWorkspace = () => {
+      throw new Error('rpc failed');
+    };
 
     const response = await DELETE();
 
-    expect(response.status).toBe(401);
-    expect(kvMock.isKVAvailable).not.toHaveBeenCalled();
-    expect(kvMock.clearSampleWorkspaceRecords).not.toHaveBeenCalled();
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ retryable: true, reason: 'ambiguous' });
+    expect(rpcCalls.map((call) => call.method)).toEqual(['clearSampleWorkspace']);
+    expect(rpcCalls[0].input).toMatchObject({
+      studyIds: DEMO_STUDIES.map((study) => study.id),
+      interviewIds: DEMO_INTERVIEWS.map((interview) => interview.id),
+    });
+  });
+
+  it.each([
+    ['POST', POST],
+    ['DELETE', DELETE],
+  ] as const)('%s requires an authenticated researcher before any storage call', async (_method, handler) => {
+    cookieJar.clear();
+    expect((await handler()).status).toBe(401);
+
+    cookieJar.set(SESSION_COOKIE_NAME, 'forged.session.token');
+    expect((await handler()).status).toBe(401);
+    expect(rpcCalls).toEqual([]);
   });
 });

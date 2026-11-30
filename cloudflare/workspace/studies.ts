@@ -1,4 +1,4 @@
-// Study create/read/edit/link-status/delete (ST-01/03/07, 02-storage.md), plus
+// Study create/read/edit/link-status/delete, plus
 // the row helpers the other domain modules share. Every operation validates
 // its input, gates, then runs synchronously inside transactionSync with fully
 // consumed cursors. Structural corruption refuses without patching the row.
@@ -21,7 +21,7 @@ import {
 export const STUDY_ID = /^[A-Za-z0-9-]{1,128}$/;
 export const INTERVIEW_ID = /^[A-Za-z0-9_-]{1,120}$/;
 export const STUDY_CREATE_FAMILY = 'study-create';
-/** Unexpired create receipts per workspace (Redis counted a lifetime total). */
+/** Unexpired create receipts per workspace. */
 export const MAX_STUDY_CREATE_RECEIPTS = 100;
 /** Measured ceiling for one assembled SQLite row; the platform limit is 2 MB. */
 export const MAX_ROW_BYTES = 1_900_000;
@@ -167,7 +167,7 @@ export async function getStudy(ws: WorkspaceContext, input: Rpc.StudyIdInput): P
       if (!row) return { status: 'not-found' };
       const study = decodeStudyRow(row);
       if (!study) {
-        // Redis asStoredStudy parity: an undecodable study reads as absent.
+        // An undecodable study reads as absent.
         logCorruptRecord('getStudy');
         return { status: 'not-found' };
       }
@@ -298,7 +298,7 @@ export async function listStudies(
         const study = decodeStudyRow(row);
         if (study) items.push(study);
       }
-      // Redis parity: undecodable members are dropped from the collection.
+      // Undecodable members are dropped from the collection.
       if (items.length !== rows.length) logCorruptRecord('listStudies');
       const projected = view === 'summary' ? items.map(toStudyListItem) : items;
       if (!page) return { status: 'ok', items: projected };
@@ -547,8 +547,8 @@ export async function deleteStudy(ws: WorkspaceContext, input: Rpc.DeleteStudyIn
       if (input.expectedRevision !== undefined && study.revision !== input.expectedRevision) {
         return { status: 'conflict', success: false, error: 'Study changed since deletion was confirmed' };
       }
-      // Unlike the Redis script, a refused delete writes nothing, so it can
-      // never leave a guard that blocks later saves or edits.
+      // A refused delete writes nothing, so it can never leave a guard that
+      // blocks later saves or edits.
       const interviews = ws.sql
         .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = ?`, studyId)
         .one().n;

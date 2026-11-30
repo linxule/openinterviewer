@@ -1,4 +1,4 @@
-// SQLite migration runner for the WorkspaceStore Durable Object (ST-09).
+// SQLite migration runner for the WorkspaceStore Durable Object.
 //
 // Each numbered migration runs in its own transactionSync together with its
 // ledger row, so an interrupted migration leaves neither partial schema nor a

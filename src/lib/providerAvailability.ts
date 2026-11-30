@@ -1,13 +1,11 @@
 import type { AIProviderType, StudyConfig } from '@/types';
 import type { ResearcherContext } from './researcherContext';
 import { resolveProviderType } from './providers';
-import {
-  isGatewayAuthConfigured,
-  isGatewayProvider,
-} from './aiTransport';
-import { activeAITransport } from './runtime/capabilities';
 
-/** Return the selected provider when the active transport cannot serve it. */
+/**
+ * The study's provider when the installation holds no key for it, else null.
+ * Both transports send the provider's own key, so availability is key presence.
+ */
 export function missingProviderCredential(
   context: Pick<
     ResearcherContext,
@@ -16,12 +14,6 @@ export function missingProviderCredential(
   config: StudyConfig,
 ): AIProviderType | null {
   const provider = resolveProviderType(config);
-  // Vercel AI Gateway (Node) serves its three providers with gateway auth.
-  // Direct and Cloudflare AI Gateway both send the provider's own key, so
-  // availability is key presence.
-  if (activeAITransport() === 'gateway') {
-    return isGatewayProvider(provider) && isGatewayAuthConfigured() ? null : provider;
-  }
   const credential = {
     gemini: context.geminiApiKey,
     claude: context.anthropicApiKey,

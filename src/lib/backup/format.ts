@@ -1,4 +1,4 @@
-// Operational backup format v2 (OPS-02, ST-10). Format v1/schema v1 remains
+// Operational backup format v2. Format v1/schema v1 remains
 // importable as an explicitly notebook-free legacy workspace. Separate from the researcher
 // ZIP export: it carries every authoritative WorkspaceStore record family so a
 // quiesced workspace can be imported into a fresh isolated object.

@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy } from '../fixtures/models';
-import type { DurableWorkspaceStorePort, WorkspaceStorePort } from '@/lib/storage/types';
+import type { WorkspaceStorePort } from '@/lib/storage/types';
 import type { StoredInterview } from '@/types';
 import {
   buildTranscriptsMarkdown,
@@ -17,9 +17,8 @@ import {
 import { downloadFilename, exportStudyTranscriptsChecked } from '@/services/storageService';
 import { interviewTranscriptMarkdown } from '@/lib/export/interviewExport';
 
-const access = vi.hoisted(() => ({ getAuthorizedResearcherStudyContext: vi.fn(), getRequestContext: vi.fn(), getHostedResearcherIdentity: vi.fn() }));
+const access = vi.hoisted(() => ({ getRequestContext: vi.fn() }));
 vi.mock('@/lib/researcherContext', () => access);
-vi.mock('@/lib/mode', () => ({ isHostedMode: () => false }));
 import { GET } from '@/app/api/interviews/export/route';
 
 const FORGED = [
@@ -130,15 +129,23 @@ describe('transcripts Markdown builder', () => {
 });
 
 const getStudy = vi.fn();
-const listInterviews = vi.fn();
-const store = { backend: 'redis', getStudy, listInterviews } as unknown as WorkspaceStorePort;
 const request = (query: string) => new Request(`http://localhost/api/interviews/export?${query}`);
+
+function snapshotStore(options: { verify?: 'unchanged' | 'changed'; count?: number } = {}) {
+  const second = interview({ id: 'interview-b' });
+  const beginExport = vi.fn().mockResolvedValue({ status: 'ok', sequence: 4, count: options.count ?? 2, studyIds: ['study-a'] });
+  const readExportPage = vi.fn()
+    .mockResolvedValueOnce({ status: 'ok', interviews: [interview()], aggregates: [], explorations: [], nextCursor: 'next' })
+    .mockResolvedValueOnce({ status: 'ok', interviews: [second], aggregates: [], explorations: [], nextCursor: null });
+  const verifyExportSequence = vi.fn().mockResolvedValue(options.verify ?? 'unchanged');
+  const store = { getStudy, beginExport, readExportPage, verifyExportSequence } as unknown as WorkspaceStorePort;
+  access.getRequestContext.mockResolvedValue({ authorized: true, context: { store } });
+  return { beginExport, readExportPage, verifyExportSequence, second };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   getStudy.mockResolvedValue({ status: 'found', study });
-  listInterviews.mockResolvedValue({ status: 'ok', items: [interview()] });
-  access.getAuthorizedResearcherStudyContext.mockResolvedValue({ authorized: true, context: { store } });
 });
 
 afterEach(() => {
@@ -148,78 +155,67 @@ afterEach(() => {
 
 describe('Markdown export route', () => {
   it('needs exactly one valid study and a known format', async () => {
+    snapshotStore();
     expect((await GET(request('format=markdown'))).status).toBe(400);
     expect((await GET(request('format=markdown&studyId=../x'))).status).toBe(400);
     expect((await GET(request('format=pdf&studyId=study-a'))).status).toBe(400);
-    expect(access.getAuthorizedResearcherStudyContext).not.toHaveBeenCalled();
+    expect(access.getRequestContext).not.toHaveBeenCalled();
   });
 
-  it('gates the study before reading, then returns the complete file on Node', async () => {
-    const response = await GET(request('studyId=study-a&format=markdown'));
-    expect(response.status).toBe(200);
-    expect(access.getAuthorizedResearcherStudyContext).toHaveBeenCalledWith('study-a', 'read');
-    expect(listInterviews).toHaveBeenCalledWith({ scope: 'study', studyId: 'study-a', maximum: 500 });
-    expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(hasTranscriptsCompleteMarker(await response.text())).toBe(true);
-  });
-
-  it('refuses another researcher study before reading transcripts', async () => {
-    access.getAuthorizedResearcherStudyContext.mockResolvedValue({ authorized: false, statusCode: 403, error: 'Study ownership does not match this account' });
-    expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(403);
+  it('refuses a request without a researcher session before reading transcripts', async () => {
+    const { beginExport } = snapshotStore();
+    access.getRequestContext.mockResolvedValue({ authorized: false, context: null, error: 'Unauthorized' });
+    expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(401);
     expect(getStudy).not.toHaveBeenCalled();
-    expect(listInterviews).not.toHaveBeenCalled();
+    expect(beginExport).not.toHaveBeenCalled();
   });
 
-  it('answers 404 for a study without saved interviews and 413 for an oversize one', async () => {
-    listInterviews.mockResolvedValueOnce({ status: 'ok', items: [] });
+  it('answers 404 for a missing study, 404 for a study without saved interviews and 413 for an oversize one', async () => {
+    const { beginExport, readExportPage } = snapshotStore();
+    getStudy.mockResolvedValueOnce({ status: 'not-found' });
     expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(404);
-    listInterviews.mockResolvedValueOnce({ status: 'too-large', count: 501, maximum: 500 });
+    expect(beginExport).not.toHaveBeenCalled();
+    beginExport.mockResolvedValueOnce({ status: 'empty' });
+    expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(404);
+    beginExport.mockResolvedValueOnce({ status: 'too-large', count: 501, maximum: 500 });
     expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(413);
+    expect(readExportPage).not.toHaveBeenCalled();
   });
 
-  it('refuses a file if deletion starts while it is being built', async () => {
-    const status = vi.fn().mockResolvedValueOnce('ready').mockResolvedValue('deleting');
-    access.getAuthorizedResearcherStudyContext.mockResolvedValue({ authorized: true, context: { store: { ...store, studyMutationStatus: status } } });
-    const response = await GET(request('studyId=study-a&format=markdown'));
-    expect(response.status).toBe(409);
-    expect((await response.json()).code).toBe('STUDY_DELETION_PENDING');
+  it('answers 409 EXPORT_CHANGED when the snapshot changes before the first page, and 503 when it cannot be read', async () => {
+    const { readExportPage } = snapshotStore();
+    readExportPage.mockReset().mockResolvedValueOnce({ status: 'changed' }).mockResolvedValueOnce({ status: 'unavailable' });
+    const changed = await GET(request('studyId=study-a&format=markdown'));
+    expect(changed.status).toBe(409);
+    expect((await changed.json()).code).toBe('EXPORT_CHANGED');
+    expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(503);
   });
 
-  function durableStore(options: { verify?: 'unchanged' | 'changed'; count?: number } = {}) {
-    const second = interview({ id: 'interview-b' });
-    const beginExport = vi.fn().mockResolvedValue({ status: 'ok', sequence: 4, count: options.count ?? 2, studyIds: ['study-a'] });
-    const readExportPage = vi.fn()
-      .mockResolvedValueOnce({ status: 'ok', interviews: [interview()], aggregates: [], explorations: [], nextCursor: 'next' })
-      .mockResolvedValueOnce({ status: 'ok', interviews: [second], aggregates: [], explorations: [], nextCursor: null });
-    const verifyExportSequence = vi.fn().mockResolvedValue(options.verify ?? 'unchanged');
-    const durable = { ...store, backend: 'durable-object', beginExport, readExportPage, verifyExportSequence } as unknown as DurableWorkspaceStorePort;
-    access.getAuthorizedResearcherStudyContext.mockResolvedValue({ authorized: true, context: { store: durable } });
-    return { beginExport, readExportPage, verifyExportSequence, second };
-  }
-
-  it('streams the durable snapshot page by page with the same bytes as the Node file', async () => {
+  it('streams the snapshot page by page as the complete file', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(exportedAt);
-    const { beginExport, readExportPage, verifyExportSequence, second } = durableStore();
+    const { beginExport, readExportPage, verifyExportSequence, second } = snapshotStore();
     const response = await GET(request('studyId=study-a&format=markdown'));
     expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe('no-store');
     const text = await response.text();
     expect(beginExport).toHaveBeenCalledWith({ maximum: 500, studyId: 'study-a' });
     for (const [input] of readExportPage.mock.calls) expect(input.studyId).toBe('study-a');
     expect(verifyExportSequence).toHaveBeenCalledWith({ sequence: 4, studyId: 'study-a' });
     expect(text).toBe(buildTranscriptsMarkdown(study, [interview(), second], exportedAt));
+    expect(hasTranscriptsCompleteMarker(text)).toBe(true);
   });
 
   it('never writes the closing marker when the snapshot changed during the download', async () => {
-    durableStore({ verify: 'changed' });
+    snapshotStore({ verify: 'changed' });
     const response = await GET(request('studyId=study-a&format=markdown'));
     expect(response.status).toBe(200);
     await expect(response.text()).rejects.toThrow();
   });
 
-  it('answers 404 when the durable study holds only analysis or notebook records', async () => {
-    const { readExportPage } = durableStore({ count: 0 });
+  it('answers 404 when the study holds only analysis or notebook records', async () => {
+    const { readExportPage } = snapshotStore({ count: 0 });
     expect((await GET(request('studyId=study-a&format=markdown'))).status).toBe(404);
     expect(readExportPage).not.toHaveBeenCalled();
   });

@@ -1,5 +1,5 @@
 // POST /api/operator/recovery/activate — controlled recovery-epoch activation
-// after a restore or import (JOB-10, OPS-03). Body: { expectedActivatedEpoch }
+// after a restore or import. Body: { expectedActivatedEpoch }
 // (the activated epoch `status` reported). Compare-and-set inside the object,
 // only in `recovery`: every restored unfinished generation becomes
 // recovery-required, then the deployment's configured epoch is activated.

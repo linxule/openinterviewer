@@ -1,10 +1,9 @@
 // POST /api/synthesis - Researcher-preview-only interview analysis
 // Server-side only - API keys never sent to client
-// Slice P: the participant never calls this route. A completed interview is
-// durable the moment it saves; the analysis is a separate, server-run act
-// (src/lib/interviewAnalysis.ts). This route now exists only so a researcher
-// previewing a study (which never persists, save/route.ts:preview) can see a
-// real reading without the participant dataset ever being touched.
+// The participant never calls this route. A completed interview is durable
+// the moment it saves; its analysis is a separate, queued, server-run act.
+// This route exists only so a researcher previewing a study (a preview never
+// persists) can see a real reading without touching the participant dataset.
 // Provider/model/prompts always come from the canonical saved study loaded
 // server-side; request bodies are never authoritative.
 
@@ -20,7 +19,6 @@ import {
 import { loadCanonicalStudy, researcherPreviewHoldResponse } from '@/lib/canonicalStudy';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { validateBehavior, validateProfile, validateTranscript } from '@/lib/interviewSubmission';
 import { readBoundedJsonObject } from '@/lib/requestBody';
@@ -36,7 +34,7 @@ import { resolveEvidenceRef } from '@/lib/evidence';
 const ROUTE = '/api/synthesis';
 
 export async function POST(request: Request) {
-  // Provider-calling route: a not-ready Cloudflare deployment refuses first.
+  // Provider-calling route: a not-ready deployment refuses first.
   const notReady = deploymentNotReadyResponse(ROUTE);
   if (notReady) return notReady;
   try {
@@ -51,7 +49,6 @@ export async function POST(request: Request) {
 
     const { valid, context, studyId, isAdmin, error, statusCode } =
       await resolveParticipantOrPreviewContext(request, {
-        purpose: 'read',
         selectedStudyId: selectedStudyIdFromParticipantBody(body),
       });
     if (!valid || !context) {
@@ -109,23 +106,13 @@ export async function POST(request: Request) {
       return canonical.response;
     }
 
-    // Maintenance (gap review F26): the paid, non-persistent preview is
-    // allowed while the durable workspace drains and refused while it is
-    // frozen, in recovery or otherwise held. Always allowed on Redis.
+    // Maintenance: the paid, non-persistent preview is allowed while the
+    // workspace drains and refused while it is frozen, in recovery or
+    // otherwise held.
     const previewHeld = await researcherPreviewHoldResponse(context.store, ROUTE);
     if (previewHeld) return previewHeld;
     const budgetLimited = await researcherAiBudgetResponse(request, 'synthesis', context.store, ROUTE);
     if (budgetLimited) return budgetLimited;
-
-    const platformLimited = await hostedAiRateLimitResponse(
-      request,
-      'synthesis',
-      {
-        researcherId: context.researcherId,
-        participantSessionId: undefined,
-      }
-    );
-    if (platformLimited) return platformLimited;
 
     let provider;
     try {

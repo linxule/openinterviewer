@@ -1,65 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { analyzeInterview, getInterviewAnalysisStatus, startInterviewAnalysisV2 } from '@/services/analysisApi';
+import { getInterviewAnalysisStatus, startInterviewAnalysisV2 } from '@/services/analysisApi';
 
 afterEach(() => vi.unstubAllGlobals());
-
-describe('researcher analysis response boundary', () => {
-  it('preserves a recorded provider failure as a successful request outcome', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      status: 'failed', failureKind: 'provider', error: 'Private upstream details',
-    })));
-    vi.stubGlobal('fetch', fetchMock);
-
-    expect(await analyzeInterview('interview/id', 'study id')).toEqual({
-      ok: true, outcome: { status: 'failed', failureKind: 'provider' },
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/interviews/interview%2Fid/analyze?studyId=study%20id',
-      { method: 'POST' },
-    );
-  });
-
-  it.each([
-    {},
-    { status: 'unavailable' },
-    { status: 'failed' },
-    { status: 'failed', failureKind: 'Private upstream details' },
-  ])('refuses an unrecognized 200 response without forwarding its contents: %j', async body => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
-
-    expect(await analyzeInterview('interview-1', 'study-1')).toEqual({
-      ok: false,
-      kind: 'request',
-      error: 'The analysis result could not be confirmed. Reload the page before trying again.',
-    });
-  });
-
-  it('preserves the pending-operation classification without forwarding server error text', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      code: 'STUDY_OPERATION_PENDING', error: 'Private server details',
-    }), { status: 409 })));
-
-    expect(await analyzeInterview('interview-1', 'study-1')).toEqual({
-      ok: false,
-      kind: 'pending',
-      error: 'A study operation is already in progress. Try again after it finishes.',
-    });
-  });
-});
-
-describe('legacy analysis against a durable server (API-01)', () => {
-  it('API-01: maps ANALYSIS_CLIENT_UPDATE_REQUIRED to a reload instruction without server text', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED', error: 'Private server details',
-    }), { status: 409 })));
-
-    expect(await analyzeInterview('interview-1', 'study-1')).toEqual({
-      ok: false,
-      kind: 'update-required',
-      error: 'Reload this page to analyze interviews.',
-    });
-  });
-});
 
 const KEY = '0b7c7f38-3f5c-4d0e-9a57-5b2d1c1f7a10';
 
@@ -73,8 +15,8 @@ function startV2(overrides: Partial<Parameters<typeof startInterviewAnalysisV2>[
   });
 }
 
-describe('durable analysis start (API-01)', () => {
-  it('API-01: sends the version header, the action key and only the expected generation', async () => {
+describe('durable analysis start', () => {
+  it('sends the version header, the action key and only the expected generation', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       status: 'pending', generation: 3, phase: 'queued', pollAfterMs: 2000,
     }), { status: 202 }));
@@ -99,7 +41,7 @@ describe('durable analysis start (API-01)', () => {
     [{ expectedGeneration: -1 }],
     [{ expectedGeneration: 1.5 }],
     [{ idempotencyKey: 'not-a-uuid' }],
-  ])('API-01: refuses to send an invalid action %j', async (overrides) => {
+  ])('refuses to send an invalid action %j', async (overrides) => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -123,7 +65,7 @@ describe('durable analysis start (API-01)', () => {
       { status: 'pending', generation: 4, phase: 'running', claimToken: 'secret', jobId: 'job' },
       { status: 'pending', generation: 4, phase: 'running' },
     ],
-  ])('API-02: parses the closed projection %j and nothing else', async (body, outcome) => {
+  ])('parses the closed projection %j and nothing else', async (body, outcome) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
 
     expect(await startV2()).toEqual({ ok: true, outcome });
@@ -140,7 +82,7 @@ describe('durable analysis start (API-01)', () => {
     { status: 'failed', generation: 3, failureKind: 'Private upstream details', recoveryRequired: false },
     { status: 'complete', generation: -1 },
     { status: 'complete', generation: '3' },
-  ])('API-02: a malformed 2xx %j could not be confirmed and is retried with the same action', async (body) => {
+  ])('a malformed 2xx %j could not be confirmed and is retried with the same action', async (body) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
 
     expect(await startV2()).toEqual({
@@ -155,7 +97,6 @@ describe('durable analysis start (API-01)', () => {
     [409, { code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED' }, 'update-required', false, 'Reload this page to analyze interviews.'],
     [409, { code: 'ANALYSIS_STATE_CHANGED' }, 'state-changed', false, 'This interview’s analysis changed since the page loaded. Check its latest status before running it again.'],
     [409, { code: 'ANALYSIS_REQUEST_KEY_CONFLICT' }, 'key-conflict', false, 'This analysis request could not be matched to the earlier attempt. Reload the page before trying again.'],
-    [409, { code: 'STUDY_OPERATION_PENDING' }, 'pending', false, 'A study operation is already in progress. Try again after it finishes.'],
     [404, {}, 'not-found', false, 'This interview could not be found. It may have been deleted.'],
     [401, {}, 'unauthorized', false, 'Analysis could not be authorized. Reload the page and sign in if needed.'],
     [403, {}, 'unauthorized', false, 'Analysis could not be authorized. Reload the page and sign in if needed.'],
@@ -169,7 +110,7 @@ describe('durable analysis start (API-01)', () => {
     [503, { retryable: true, reason: 'something-else' }, 'unavailable', true, 'Analysis is temporarily unavailable. Please try again.'],
     [500, {}, 'request', true, 'The analysis request could not be completed. Please try again.'],
     [400, {}, 'request', false, 'The analysis request could not be completed. Please try again.'],
-  ])('API-01: HTTP %s %j → %s (uncertain: %s) without server text', async (status, body, kind, uncertain, error) => {
+  ])('HTTP %s %j → %s (uncertain: %s) without server text', async (status, body, kind, uncertain, error) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       ...body, error: 'Private server details',
     }), { status })));
@@ -179,7 +120,7 @@ describe('durable analysis start (API-01)', () => {
     expect(JSON.stringify(result)).not.toContain('Private');
   });
 
-  it('API-01: a lost response is uncertain, so the same action is retried rather than refused', async () => {
+  it('a lost response is uncertain, so the same action is retried rather than refused', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
 
     expect(await startV2()).toEqual({
@@ -191,8 +132,8 @@ describe('durable analysis start (API-01)', () => {
   });
 });
 
-describe('durable analysis status read (API-02)', () => {
-  it('API-02: reads with GET on the same URL, uncached, with no key or body', async () => {
+describe('durable analysis status read', () => {
+  it('reads with GET on the same URL, uncached, with no key or body', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       status: 'pending', generation: 0, phase: 'not-scheduled',
     })));
@@ -214,7 +155,7 @@ describe('durable analysis status read (API-02)', () => {
     [429, 'rate-limited'],
     [404, 'not-found'],
     [401, 'unauthorized'],
-  ])('API-02: a failed read (HTTP %s → %s) is never uncertain and carries read-specific copy', async (status, kind) => {
+  ])('a failed read (HTTP %s → %s) is never uncertain and carries read-specific copy', async (status, kind) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Private' }), { status })));
 
     const result = await getInterviewAnalysisStatus({ studyId: 's', interviewId: 'i' });
@@ -222,7 +163,7 @@ describe('durable analysis status read (API-02)', () => {
     expect(result.ok ? '' : result.error).not.toContain('Private');
   });
 
-  it('API-02: a read with a malformed body could not be confirmed', async () => {
+  it('a read with a malformed body could not be confirmed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>')));
 
     expect(await getInterviewAnalysisStatus({ studyId: 's', interviewId: 'i' })).toEqual({

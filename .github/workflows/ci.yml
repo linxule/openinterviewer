@@ -47,155 +47,6 @@ jobs:
         run: npm test
       - name: Setup tests
         run: npm run test:setup
-      - name: Validate standalone deployment contract
-        run: npm run setup:check -- --mode standalone --production
-        env:
-          NODE_ENV: production
-          DEPLOYMENT_MODE: standalone
-          AI_TRANSPORT: direct
-          APP_BASE_URL: https://standalone-build.example.org
-          ADMIN_PASSWORD: standalone-build-admin-password
-          SESSION_SECRET: standalone-build-session-secret-1234567890
-          PARTICIPANT_TOKEN_SECRET: standalone-build-participant-secret-1234567890
-          RATE_LIMIT_SALT: standalone-build-rate-limit-salt-1234567890
-          KV_REST_API_URL: https://build-test.upstash.io
-          KV_REST_API_TOKEN: standalone-build-redis-token
-          GEMINI_API_KEY: standalone-build-gemini-key
-      - name: Validate Vercel AI Gateway deployment contract
-        run: npm run setup:check -- --mode standalone --production
-        env:
-          NODE_ENV: production
-          VERCEL: '1'
-          DEPLOYMENT_MODE: standalone
-          AI_TRANSPORT: gateway
-          AI_PROVIDER: gemini
-          APP_BASE_URL: https://gateway-build.example.org
-          ADMIN_PASSWORD: gateway-build-admin-password
-          SESSION_SECRET: gateway-build-session-secret-1234567890
-          PARTICIPANT_TOKEN_SECRET: gateway-build-participant-secret-1234567890
-          RATE_LIMIT_SALT: gateway-build-rate-limit-salt-1234567890
-          KV_REST_API_URL: https://build-test.upstash.io
-          KV_REST_API_TOKEN: gateway-build-redis-token
-      - name: Validate hosted deployment contract
-        run: npm run setup:check -- --mode hosted --production
-        env:
-          NODE_ENV: production
-          DEPLOYMENT_MODE: hosted
-          AI_TRANSPORT: direct
-          APP_BASE_URL: https://hosted-build.example.org
-          SESSION_SECRET: hosted-build-session-secret-1234567890
-          PARTICIPANT_TOKEN_SECRET: hosted-build-participant-secret-1234567890
-          RATE_LIMIT_SALT: hosted-build-rate-limit-salt-1234567890
-          PLATFORM_KV_REST_API_URL: https://build-test.upstash.io
-          PLATFORM_KV_REST_API_TOKEN: hosted-build-platform-token
-          PLATFORM_KEY_PREFIX: build-test
-          PLATFORM_SCHEMA_LINEAGE: v2-clean
-          CREDENTIAL_ENCRYPTION_KEYS: '{"build-test":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
-          CREDENTIAL_ENCRYPTION_ACTIVE_KEY_ID: build-test
-          GOOGLE_CLIENT_ID: hosted-build-google-client
-          GOOGLE_CLIENT_SECRET: hosted-build-google-secret
-      - name: Build standalone mode
-        run: npm run build
-        env:
-          DEPLOYMENT_MODE: standalone
-          AI_TRANSPORT: direct
-      - name: Build Vercel AI Gateway mode
-        run: npm run build
-        env:
-          VERCEL: '1'
-          DEPLOYMENT_MODE: standalone
-          AI_TRANSPORT: gateway
-          AI_PROVIDER: gemini
-          APP_BASE_URL: https://gateway-build.example.org
-          ADMIN_PASSWORD: gateway-build-admin-password
-          SESSION_SECRET: gateway-build-session-secret-1234567890
-          PARTICIPANT_TOKEN_SECRET: gateway-build-participant-secret-1234567890
-          RATE_LIMIT_SALT: gateway-build-rate-limit-salt-1234567890
-          KV_REST_API_URL: https://build-test.upstash.io
-          KV_REST_API_TOKEN: gateway-build-redis-token
-      - name: Build hosted mode
-        run: npm run build
-        env:
-          DEPLOYMENT_MODE: hosted
-          AI_TRANSPORT: direct
-          APP_BASE_URL: https://hosted-build.example.org
-          SESSION_SECRET: hosted-build-session-secret-1234567890
-          PARTICIPANT_TOKEN_SECRET: hosted-build-participant-secret-1234567890
-          RATE_LIMIT_SALT: hosted-build-rate-limit-salt-1234567890
-          PLATFORM_KV_REST_API_URL: https://build-test.upstash.io
-          PLATFORM_KV_REST_API_TOKEN: hosted-build-platform-token
-          PLATFORM_KEY_PREFIX: build-test
-          PLATFORM_SCHEMA_LINEAGE: v2-clean
-          CREDENTIAL_ENCRYPTION_KEYS: '{"build-test":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
-          CREDENTIAL_ENCRYPTION_ACTIVE_KEY_ID: build-test
-          GOOGLE_CLIENT_ID: hosted-build-google-client
-          GOOGLE_CLIENT_SECRET: hosted-build-google-secret
-
-  browser:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      DEPLOYMENT_MODE: standalone
-      ADMIN_PASSWORD: e2e-test-password
-      SESSION_SECRET: e2e-test-session-secret-not-for-production
-      PARTICIPANT_TOKEN_SECRET: e2e-test-participant-secret-not-for-production
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.19.0
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-      - if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-report
-          path: playwright-report
-          if-no-files-found: ignore
-
-  redis-crash:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.19.0
-          cache: npm
-      - run: npm ci
-      - name: Real-Redis crash cuts
-        run: npm run test:redis-crash
-        env:
-          REDIS_URL: ''
-      - name: WorkspaceStore contract and sign-in budget on real Redis
-        run: npm run test:contract:redis
-        env:
-          REDIS_URL: ''
-      - name: Old-storage inventory tool (OPS-04, metadata only)
-        run: npm run test:inventory:redis
-        env:
-          REDIS_URL: ''
-      - name: Researcher lifecycle, deletion and notebook on real Redis
-        run: npm run test:researcher:redis
-        env:
-          REDIS_URL: ''
-
-  adversarial:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.19.0
-          cache: npm
-      - run: npm ci
-      - name: Shared-BYOS adversarial matrix
-        run: npm run test:adversarial
-        env:
-          REDIS_URL: ''
 
   cloudflare:
     runs-on: ubuntu-latest
@@ -209,11 +60,9 @@ jobs:
       - run: npm ci
       - name: Installer and operator tooling
         run: npm run test:setup:cloudflare
-      - name: Validate Cloudflare deployment contract
-        run: npm run setup:check -- --target cloudflare --mode standalone --production
+      - name: Validate the deployment contract (direct transport)
+        run: npm run setup:check
         env:
-          DEPLOYMENT_TARGET: cloudflare
-          DEPLOYMENT_MODE: standalone
           AI_TRANSPORT: direct
           AI_PROVIDER: openai
           APP_BASE_URL: https://cloudflare-build.example.org
@@ -225,11 +74,9 @@ jobs:
           WORKSPACE_ID: ws_0123456789abcdef0123456789abcdef
           WORKSPACE_JURISDICTION: ''
           ANALYSIS_RECOVERY_EPOCH: ep_0123456789abcdef0123456789abcdef
-      - name: Validate Cloudflare AI Gateway deployment contract
-        run: npm run setup:check -- --target cloudflare --mode standalone --production
+      - name: Validate the deployment contract (Cloudflare AI Gateway transport)
+        run: npm run setup:check
         env:
-          DEPLOYMENT_TARGET: cloudflare
-          DEPLOYMENT_MODE: standalone
           AI_TRANSPORT: cloudflare-gateway
           AI_PROVIDER: openai
           APP_BASE_URL: https://cloudflare-build.example.org
@@ -267,8 +114,8 @@ jobs:
           path: playwright-report-cloudflare
           if-no-files-found: ignore
 
-  # SETUP-05, optional: the deployment owner for an installation that chooses
-  # CI (INSTALLER.md, optional CI-owned deployment; the project's own instance
+  # Optional: the deployment owner for an installation that chooses CI
+  # (docs/operations/installer.md, optional CI-owned deployment; the project's own instance
   # is installer-deployed and does not configure this job). Runs only on a manual
   # dispatch from main, after every required lane passed for this exact commit,
   # with the production environment's protection rules and secrets. It builds
@@ -282,7 +129,7 @@ jobs:
   # installer receipt; readiness is verified from the config's APP_BASE_URL.
   promote-cloudflare:
     if: github.event_name == 'workflow_dispatch' && inputs.promote_cloudflare && github.ref == 'refs/heads/main'
-    needs: [quality, browser, redis-crash, adversarial, cloudflare]
+    needs: [quality, cloudflare]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: cloudflare-production
@@ -305,8 +152,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Build and run the full release check on one artifact
         run: npm run check:cloudflare
-        env:
-          REDIS_URL: ''
       - name: Deploy the checked artifact
         run: npm run deploy:cloudflare -- --install "$RUNNER_TEMP/install.wrangler.json" --confirm
         env:
@@ -314,14 +159,14 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       # Same readiness rules as setup:cloudflare verify, without a receipt.
       # Exit 3 means deployed but held in a maintenance state (for example
-      # drained before the deploy, RUNBOOK OPS-03): reported, not failed.
+      # drained before the deploy, docs/operations/runbook.md): reported, not failed.
       - name: Verify readiness of the promoted installation
         run: |
           set +e
           node scripts/cloudflare/setup.mjs verify --config "$RUNNER_TEMP/install.wrangler.json" --wait-seconds 180
           status=$?
           if [ "$status" -eq 3 ]; then
-            echo "::warning::Deployed, but the workspace is held in a maintenance state. Reopen it (RUNBOOK.md) and run verify again."
+            echo "::warning::Deployed, but the workspace is held in a maintenance state. Reopen it (docs/operations/runbook.md) and run verify again."
             exit 0
           fi
           exit "$status"

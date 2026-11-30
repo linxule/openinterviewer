@@ -3,7 +3,7 @@ import { runInDurableObject, evictDurableObject } from 'cloudflare:test';
 import { testEnv, workspaceStub } from './helpers';
 import { MIGRATIONS } from '../../cloudflare/workspace/schema';
 
-describe('WorkspaceStore bootstrap (ST-09)', () => {
+describe('WorkspaceStore bootstrap', () => {
   it('migrates a fresh object, adopts the configured identity and epoch, and reports ready', async () => {
     const stub = workspaceStub();
     expect(await stub.readiness()).toEqual({ status: 'ready', maintenance: 'open' });

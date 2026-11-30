@@ -2,15 +2,13 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { isPendingStudyStub, StoredInterview, StudyWorkspaceItem } from '@/types';
+import type { StoredInterview, StudyListItem } from '@/types';
 import {
   readAllInterviews,
   exportAllInterviewsChecked,
   readStudyInterviews,
   getAllStudies,
-  reconcileStudyOperations,
   ResearcherStorageUnavailableError,
-  StudyOperationPendingError,
   type ResearcherStorageFailure,
 } from '@/services/storageService';
 import { Button, Coordinate, Field, Measure, Notice, Rule } from '@/components/ui';
@@ -21,26 +19,20 @@ import { useSetTrailingCrumb } from '@/components/shell/breadcrumb';
 export default function Dashboard() {
   const router = useRouter();
   const [interviews, setInterviews] = useState<StoredInterview[]>([]);
-  const [studies, setStudies] = useState<StudyWorkspaceItem[]>([]);
+  const [studies, setStudies] = useState<StudyListItem[]>([]);
   const [selectedStudyId, setSelectedStudyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [exportFailure, setExportFailure] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [listFailure, setListFailure] = useState<string | null>(null);
-  const [operationPending, setOperationPending] = useState(false);
   const [listWarning, setListWarning] = useState<string | null>(null);
-  const [listPending, setListPending] = useState(false);
   const requestGeneration = useRef(0);
   const selectedStudyRef = useRef<string | null>(null);
-  const blockedByOperation = operationPending || listPending;
   const displayedWarning = listWarning ?? warning;
-  const [isReconciling, setIsReconciling] = useState(false);
 
   const selectedStudy = selectedStudyId ? studies.find((study) => study.id === selectedStudyId) : null;
-  useSetTrailingCrumb(
-    selectedStudy && !isPendingStudyStub(selectedStudy) ? selectedStudy.config.name : null
-  );
+  useSetTrailingCrumb(selectedStudy ? selectedStudy.config.name : null);
 
   // Load studies on mount
   useEffect(() => {
@@ -58,17 +50,12 @@ export default function Dashboard() {
 
   const loadStudies = async () => {
     try {
-      const { studies: data, pendingStudies, warning: storageWarning, outcome } = await getAllStudies();
+      const { studies: data, warning: storageWarning, outcome } = await getAllStudies();
       setStudies(data);
       setWarning(
         outcome.status === 'unavailable'
           ? outcome.error
           : (storageWarning ?? null),
-      );
-      setOperationPending(
-        outcome.status === 'pending'
-        || (pendingStudies?.length ?? 0) > 0
-        || data.some(isPendingStudyStub),
       );
     } catch (error) {
       console.error('Error loading studies:', error);
@@ -76,11 +63,10 @@ export default function Dashboard() {
   };
 
   // A failed read lists nothing and says why; "No Interviews Yet" is only for
-  // a list the server confirmed empty (UI-CF-02).
+  // a list the server confirmed empty.
   const applyListFailure = (failure: ResearcherStorageFailure) => {
     setInterviews([]);
-    if (failure.status === 'pending') setListPending(true);
-    else if (failure.status === 'unavailable') setListWarning(failure.error);
+    if (failure.status === 'unavailable') setListWarning(failure.error);
     else setListFailure(failure.error);
   };
 
@@ -91,13 +77,7 @@ export default function Dashboard() {
     setInterviews([]);
     setListFailure(null);
     setListWarning(null);
-    setListPending(false);
     try {
-      const selected = studies.find((study) => study.id === studyId);
-      if (selected && isPendingStudyStub(selected)) {
-        setListPending(true);
-        return;
-      }
       if (studyId) {
         const outcome = await readStudyInterviews(studyId);
         if (!isCurrent()) return;
@@ -109,7 +89,6 @@ export default function Dashboard() {
       if (!isCurrent()) return;
       if (outcome.status === 'ok') {
         setInterviews(outcome.value.interviews);
-        if (outcome.value.pendingStudies.length > 0) setListPending(true);
         return;
       }
       applyListFailure(outcome);
@@ -126,15 +105,6 @@ export default function Dashboard() {
     setSelectedStudyId(studyId);
   };
 
-  const runReconciliation = async () => {
-    setIsReconciling(true);
-    const result = await reconcileStudyOperations();
-    setIsReconciling(false);
-    if (result.success && result.stillPending === 0) setOperationPending(false);
-    await loadStudies();
-    await loadInterviews(selectedStudyRef.current);
-  };
-
   const handleExportAll = async () => {
     setExporting(true);
     setExportFailure(null);
@@ -149,15 +119,11 @@ export default function Dashboard() {
         a.download = `interviews-${studyId ? "study" : "all"}-export-${Date.now()}.zip`;
         a.click();
         URL.revokeObjectURL(url);
-      } else if (outcome.status === 'pending') {
-        setOperationPending(true);
       } else {
         setExportFailure(outcome.error);
       }
     } catch (error) {
-      if (error instanceof StudyOperationPendingError) {
-        setOperationPending(true);
-      } else if (error instanceof ResearcherStorageUnavailableError) {
+      if (error instanceof ResearcherStorageUnavailableError) {
         setExportFailure(error.message);
       } else {
         console.error('Error exporting:', error);
@@ -215,7 +181,7 @@ export default function Dashboard() {
             variant="primary"
             title="ZIP with raw records, transcripts, saved analyses, and analysis JSONL/CSV files with a data dictionary"
             onClick={() => void handleExportAll()}
-            disabled={exporting || blockedByOperation}
+            disabled={exporting}
           >
             {selectedStudyId ? 'Export selected study' : 'Export All'}
           </Button>
@@ -234,9 +200,7 @@ export default function Dashboard() {
               <option value="">All Studies</option>
               {studies.map((study) => (
                 <option key={study.id} value={study.id}>
-                  {isPendingStudyStub(study)
-                    ? `Pending ${study.id.slice(0, 8)}`
-                    : `${study.config.name} (${study.interviewCount} interviews)`}
+                  {`${study.config.name} (${study.interviewCount} interviews)`}
                 </option>
               ))}
             </select>
@@ -251,21 +215,6 @@ export default function Dashboard() {
             </button>
           )}
         </div>
-      )}
-
-      {blockedByOperation && (
-        <Notice tone="error" eyebrow="Pending reconciliation" role="status" className="mb-6">
-          <p className="mt-1 text-[13px] text-ink-700">A study operation is already in progress.</p>
-          <Button
-            type="button"
-            variant="quiet"
-            onClick={() => void runReconciliation()}
-            disabled={isReconciling}
-            className="mt-2"
-          >
-            Reconcile
-          </Button>
-        </Notice>
       )}
 
       {displayedWarning && (
@@ -284,14 +233,7 @@ export default function Dashboard() {
         <p className="text-[13px] text-ink-500">Loading interviews…</p>
       ) : interviews.length === 0 ? (
         <Measure>
-          {blockedByOperation ? (
-            <>
-              <h2 className="font-sans text-[18px] font-semibold text-ink-900">Study change pending</h2>
-              <p className="mt-2 text-[15px] text-ink-700">
-                Interview export and collection reads will resume after reconciliation.
-              </p>
-            </>
-          ) : listFailure ? (
+          {listFailure ? (
             <>
               <h2 className="font-sans text-[18px] font-semibold text-ink-900">Interviews could not be loaded</h2>
               <p className="mt-2 text-[15px] text-ink-700">{listFailure}</p>

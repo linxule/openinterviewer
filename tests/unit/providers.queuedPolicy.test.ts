@@ -112,23 +112,23 @@ beforeEach(() => {
   for (const mock of [claudeCreate, openaiCreate, geminiCreate, openrouterSend]) mock.mockReset();
 });
 
-describe.each(cases)('JOB-09 $provider per-call execution policy', (testCase) => {
+describe.each(cases)('$provider per-call execution policy', (testCase) => {
   const study = () => makeStudyConfig({ aiProvider: testCase.provider, aiModel: testCase.model });
 
-  it('JOB-09 keeps the default synthesis request options byte-identical when no policy is passed', async () => {
+  it('keeps the default synthesis request options byte-identical when no policy is passed', async () => {
     testCase.respond();
     await testCase.make().synthesizeInterview(history, study(), behavior, null);
     expect(testCase.mock).toHaveBeenCalledTimes(1);
     expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.defaultOptions(SYNTHESIS_DEADLINE_MS));
   });
 
-  it('JOB-09 treats an explicit default policy exactly like no policy', async () => {
+  it('treats an explicit default policy exactly like no policy', async () => {
     testCase.respond();
     await testCase.make().synthesizeInterview(history, study(), behavior, null, { kind: 'default' });
     expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.defaultOptions(SYNTHESIS_DEADLINE_MS));
   });
 
-  it('JOB-09 disables SDK retries per call and applies the explicit deadline under queued-synthesis', async () => {
+  it('disables SDK retries per call and applies the explicit deadline under queued-synthesis', async () => {
     testCase.respond();
     const policy: ProviderExecutionPolicy = { kind: 'queued-synthesis', deadlineMs: 45_000 };
     const result = await testCase.make().synthesizeInterview(history, study(), behavior, null, policy);
@@ -137,7 +137,7 @@ describe.each(cases)('JOB-09 $provider per-call execution policy', (testCase) =>
     expect(result.execution.requestedModel).toBe(testCase.model);
   });
 
-  it('JOB-09 never lets a queued deadline exceed the synthesis deadline and rejects an invalid one', async () => {
+  it('never lets a queued deadline exceed the synthesis deadline and rejects an invalid one', async () => {
     testCase.respond();
     await testCase.make().synthesizeInterview(history, study(), behavior, null, {
       kind: 'queued-synthesis',
@@ -151,7 +151,7 @@ describe.each(cases)('JOB-09 $provider per-call execution policy', (testCase) =>
     expect(testCase.mock).toHaveBeenCalledTimes(1);
   });
 
-  it('JOB-09 leaves participant greeting and interview calls on the default policy', async () => {
+  it('leaves participant greeting and interview calls on the default policy', async () => {
     const provider = testCase.make();
     const config = study();
     const turn = JSON.stringify({ message: 'Tell me more.', questionAddressed: null, phaseTransition: null, profileUpdates: [], shouldConclude: false });

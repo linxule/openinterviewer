@@ -15,11 +15,6 @@ vi.mock('@/services/storageService', async (importOriginal) => {
   return { ...actual, readStudy: storageMock.readStudy, readStudyInterviews: storageMock.readStudyInterviews };
 });
 
-const execution = vi.hoisted(() => ({ mode: 'queued-v2' as 'queued-v2' | 'synchronous' | 'unknown' }));
-vi.mock('@/services/analysisExecution', () => ({
-  loadAnalysisExecution: async () => execution.mode,
-}));
-
 import { BreadcrumbProvider } from '@/components/shell/breadcrumb';
 import StudyDetail from '@/components/StudyDetail';
 
@@ -58,7 +53,6 @@ function reads(interviewId?: string) {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  execution.mode = 'queued-v2';
   calls = [];
   script = {};
   storageMock.readStudy.mockResolvedValue(ok(makeStoredStudy({
@@ -116,8 +110,8 @@ function batchStatus() {
   return region;
 }
 
-describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
-  it('API-04: waits for each persisted outcome before the next, continues after a recorded failure, and never counts accepted work', async () => {
+describe('StudyDetail — durable analysis batch', () => {
+  it('waits for each persisted outcome before the next, continues after a recorded failure, and never counts accepted work', async () => {
     script['session-1'] = {
       POST: [json(pending(1), 202)],
       GET: [json(pending(1, 'running')), json({ status: 'failed', generation: 1, failureKind: 'provider', recoveryRequired: false })],
@@ -152,7 +146,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(storageMock.readStudyInterviews).toHaveBeenCalledTimes(2);
   });
 
-  it('API-04: a request error stops immediately and keeps the loaded register', async () => {
+  it('a request error stops immediately and keeps the loaded register', async () => {
     script['session-1'] = { POST: [json(pending(1), 202)], GET: [json({ status: 'complete', generation: 1 })] };
     script['session-2'] = { POST: [json({ error: 'Private upstream details' }, 429)] };
     await renderStudy([interview(1), interview(2), interview(3)]);
@@ -173,7 +167,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(screen.getByRole('button', { name: 'Analyze 3 pending' })).toBeEnabled();
   });
 
-  it('API-04: a status read failure while waiting stops the batch without starting the next interview', async () => {
+  it('a status read failure while waiting stops the batch without starting the next interview', async () => {
     script['session-1'] = { POST: [json(pending(1), 202)], GET: [json({}, 503)] };
     await renderStudy([interview(1), interview(2)]);
 
@@ -187,7 +181,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(reads('session-1')).toHaveLength(1);
   });
 
-  it('API-04: polling budget exhaustion stops before the rest and names the still-pending interview separately', async () => {
+  it('polling budget exhaustion stops before the rest and names the still-pending interview separately', async () => {
     script['session-1'] = { POST: [json(pending(1), 202)], GET: [json(pending(1, 'running'))] };
     await renderStudy([interview(1), interview(2)]);
 
@@ -209,7 +203,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(posts()).toHaveLength(1);
   });
 
-  it('API-04 (F8): queued and running work is counted separately, never selected, and never blocks eligible interviews', async () => {
+  it('queued and running work is counted separately, never selected, and never blocks eligible interviews', async () => {
     script['session-3'] = { POST: [json(pending(1), 202)], GET: [json({ status: 'complete', generation: 1 })] };
     script['session-4'] = { POST: [json({ status: 'already-complete', generation: 1 })] };
     await renderStudy([
@@ -237,7 +231,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(batchStatus()).toHaveTextContent('Batch complete: 2 of 2 finished.');
   });
 
-  it('API-04 (F8): with only queued or running work left there is no batch action, just the count', async () => {
+  it('with only queued or running work left there is no batch action, just the count', async () => {
     await renderStudy([
       interview(1, { status: 'pending', attempts: 0, lastAttemptAt: 1, generation: 1 }),
       interview(2, { status: 'complete', attempts: 1, lastAttemptAt: 1, generation: 1 }),
@@ -251,7 +245,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('UI-CF-04: an outcome observed as recovery-required during the batch is counted and never retried by it', async () => {
+  it('an outcome observed as recovery-required during the batch is counted and never retried by it', async () => {
     script['session-1'] = {
       POST: [json(pending(1), 202)],
       GET: [json({ status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true })],
@@ -271,22 +265,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(posts()).toHaveLength(2);
   });
 
-  it('UI-CF-04: a refresh that meets a pending study operation keeps the loaded register', async () => {
-    script['session-1'] = { POST: [json({ status: 'already-complete', generation: 1 })] };
-    await renderStudy([interview(1), interview(2, { status: 'running', attempts: 1, lastAttemptAt: 1, generation: 1 })]);
-    storageMock.readStudyInterviews.mockResolvedValue({ status: 'pending', error: 'A study operation is already in progress.' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze 1 pending' }));
-    await flush();
-    await flush();
-
-    expect(storageMock.readStudyInterviews).toHaveBeenCalledTimes(2);
-    expect(screen.getAllByRole('button', { name: /^View interview/ })).toHaveLength(2);
-    expect(screen.getByText('Pending reconciliation')).toBeInTheDocument();
-    expect(batchStatus()).toHaveTextContent('Batch complete: 1 of 1 finished.');
-  });
-
-  it('UI-CF-04: recovery-required interviews in the batch disclose the paid request before the action', async () => {
+  it('recovery-required interviews in the batch disclose the paid request before the action', async () => {
     await renderStudy([
       interview(1, { status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 2, failureKind: 'timeout', recoveryRequired: true }),
       interview(2, { status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 1, failureKind: 'provider', recoveryRequired: false }),
@@ -304,14 +283,14 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(screen.getByText('analysis failed')).toBeInTheDocument();
   });
 
-  it('UI-CF-04: no disclosure when nothing in the batch needs recovery', async () => {
+  it('no disclosure when nothing in the batch needs recovery', async () => {
     await renderStudy([interview(1)]);
 
     expect(screen.getByRole('button', { name: 'Analyze 1 pending' })).not.toHaveAttribute('aria-describedby');
     expect(screen.queryByText('Analysis needs recovery')).not.toBeInTheDocument();
   });
 
-  it('API-03: a batch retried after an uncertain start reuses that interview\'s key and body', async () => {
+  it('a batch retried after an uncertain start reuses that interview\'s key and body', async () => {
     script['session-1'] = {
       POST: [() => Promise.reject(new TypeError('Failed to fetch')), json({ status: 'complete', generation: 1 })],
     };
@@ -328,7 +307,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(second.body).toEqual(first.body);
   });
 
-  it('API-03: leaving the study stops observing the batch', async () => {
+  it('leaving the study stops observing the batch', async () => {
     script['session-1'] = { POST: [json(pending(1), 202)], GET: [json(pending(1, 'running'))] };
     const view = await renderStudy([interview(1), interview(2)]);
 
@@ -342,12 +321,10 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(posts()).toHaveLength(1);
   });
 
-  it('UI-CF-03: with an unknown capability the batch starts the legacy way and a durable server refuses it before any work', async () => {
-    execution.mode = 'unknown';
+  it('a server that requires a newer client stops the batch with a reload action and no status read', async () => {
     script['session-2'] = { POST: [json({ code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED' }, 409)] };
     await renderStudy([interview(1, { status: 'pending', attempts: 0, lastAttemptAt: 1, generation: 1 }), interview(2)]);
 
-    // Queued durable work stays out of the selection whatever the capability says.
     fireEvent.click(screen.getByRole('button', { name: 'Analyze 1 pending' }));
     await flush();
 
@@ -355,7 +332,7 @@ describe('StudyDetail — durable analysis batch (API-04, UI-CF-04)', () => {
     expect(alert).toHaveTextContent('Reload this page to analyze interviews.');
     expect(within(alert).getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
     expect(posts().map((call) => call.interviewId)).toEqual(['session-2']);
-    expect(posts()[0].headers['X-OpenInterviewer-Analysis-Version']).toBeUndefined();
+    expect(posts()[0].headers['X-OpenInterviewer-Analysis-Version']).toBe('2');
     await flush(60_000);
     expect(reads()).toHaveLength(0);
   });

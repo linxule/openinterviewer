@@ -64,7 +64,7 @@ function gatewayErrorName(candidate: unknown): boolean {
 /**
  * Whether an SDK error carries a Cloudflare AI Gateway error body
  * (`{"name":"AiGatewayError","internalCode":…}`): the gateway answered
- * itself, before or instead of the provider (D12). Reads only the body's
+ * itself, before or instead of the provider. Reads only the body's
  * `name`, never the message or any other member. Log-only: classification is
  * unchanged.
  */

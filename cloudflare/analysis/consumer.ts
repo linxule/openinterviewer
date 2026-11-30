@@ -1,4 +1,4 @@
-// Queue consumer for durable analysis (JOB-06/07/08/09). Provider execution
+// Queue consumer for durable analysis. Provider execution
 // happens here, outside the Durable Object and outside any transaction. The
 // provider is called only after the object durably confirms this invocation's
 // start marker; every handled message is explicitly acknowledged, and a
@@ -21,7 +21,6 @@ import type { AIProvider } from '../../src/lib/ai';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore';
 import { executeQueuedSynthesis, loadQueuedSynthesisProvider, providerKeyFromEnv } from './execute';
 import { covers, effectiveTransport, providerEndpoint, resolveProviderRoute } from '../../src/lib/providers/endpoint';
-import { resolveCapabilities } from '../../src/lib/runtime/capabilities';
 import { logJobEvent } from './telemetry';
 
 export type ConsumerEnv = {
@@ -180,15 +179,12 @@ async function processJob(
   );
 
   // The route comes from this invocation's env: the Queue path has no
-  // readiness gate, so the deployment capability and the route (transport,
-  // gateway identifiers and token, SDK override variables) are checked here,
-  // before any key or adapter. Then the transport this provider would use
-  // must be covered by the one disclosed at consent (D9). Every refusal
-  // below is a known failure recorded without any provider request.
-  const capable = resolveCapabilities(env as Record<string, string | undefined>);
-  const route = capable.ok && capable.capabilities.target === 'cloudflare'
-    ? resolveProviderRoute(env)
-    : { ok: false as const, error: 'invalid_ai_transport' as const };
+  // readiness gate, so the route (transport, gateway identifiers and token,
+  // SDK override variables) is checked here, before any key or adapter. Then
+  // the transport this provider would use must be covered by the one
+  // disclosed at consent. Every refusal below is a known failure recorded
+  // without any provider request.
+  const route = resolveProviderRoute(env);
   const transport = route.ok ? effectiveTransport(route.route, frozen.requestedProvider) : null;
   const disclosed = frozen.disclosedTransport ?? 'direct';
   const covered = transport !== null && covers(disclosed, transport);

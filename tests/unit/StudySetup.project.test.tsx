@@ -9,15 +9,15 @@ import StudySetup from '@/components/StudySetup';
 const projectId = '11111111-1111-4111-8111-111111111111';
 const otherId = '22222222-2222-4222-8222-222222222222';
 const studyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-let mode: string, assignmentFails: boolean;
+let assignmentFails: boolean;
 let writes: Array<{ url: string; body: Record<string, unknown>; method: string }>;
 const fetchMock = vi.fn();
 beforeEach(() => {
-  vi.clearAllMocks(); sessionStorage.clear(); mode = 'standalone'; assignmentFails = false; writes = [];
+  vi.clearAllMocks(); sessionStorage.clear(); assignmentFails = false; writes = [];
   routing.params = new URLSearchParams({ projectId });
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth') return Response.json({ authenticated: true });
-    if (url === '/api/config/status') return Response.json({ mode, aiTransport: 'direct', hasAnthropicKey: true, hasGeminiKey: true, hasOpenAiKey: true, hasOpenRouterKey: true });
+    if (url === '/api/config/status') return Response.json({ aiTransport: 'direct', hasAnthropicKey: true, hasGeminiKey: true, hasOpenAiKey: true, hasOpenRouterKey: true });
     if (url === '/api/projects') return Response.json({ projects: [{ id: projectId, name: 'Project One', createdAt: 1, updatedAt: 1 }], memberships: [], studyIds: [studyId] });
     if (init?.method && init.method !== 'GET') writes.push({ url, body: JSON.parse(String(init.body)), method: init.method });
     if (url === `/api/studies/${studyId}/project`) return assignmentFails ? Response.json({ reason: 'ambiguous' }, { status: 503 }) : Response.json({ studyId, projectId });
@@ -47,11 +47,6 @@ describe('new study project intent', () => {
     expect(writes.map(w => w.method)).toEqual(['POST', 'PUT']);
     expect(sessionStorage.getItem('oi:create-idempotency-state')).toBeNull();
     expect(Object.keys(sessionStorage).some(key => /assignment/.test(key))).toBe(false);
-  });
-  it('does not issue project requests in hosted mode even with a target URL', async () => {
-    mode = 'hosted'; render(<StudySetup />); await save();
-    await waitFor(() => expect(routing.push).toHaveBeenCalledWith(`/studies/${studyId}`));
-    expect(writes).toHaveLength(1); expect(fetchMock.mock.calls.some(([url]) => url === '/api/projects')).toBe(false);
   });
   it('discards a stale create response after switching project intent', async () => {
     let release!: (response: Response) => void;

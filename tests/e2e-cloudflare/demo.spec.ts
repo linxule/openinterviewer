@@ -1,4 +1,4 @@
-// VERIFY-03 fixture lifecycle on the Cloudflare production artifact: the
+// fixture lifecycle on the Cloudflare production artifact: the
 // public demo stays fully keyless. The same interaction as
 // tests/e2e/demo-no-provider.spec.ts, asserted in the browser and again at the
 // fixture proxy, which sees every request the browser sends to the Worker and

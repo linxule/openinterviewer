@@ -72,8 +72,7 @@ function executionCopy(answer: ExplorationAnswer): string {
     `Served model ${execution.model}`,
     ...(execution.requestedModel !== execution.model ? [`Requested model ${execution.requestedModel}`] : []),
     ...(execution.routedProvider ? [`Routed provider ${execution.routedProvider}`] : []),
-    execution.aiTransport === 'cloudflare-gateway' ? 'Cloudflare AI Gateway'
-      : execution.routedProvider && execution.provider !== 'openrouter' ? 'Vercel AI Gateway' : 'Direct provider transport',
+    execution.aiTransport === 'cloudflare-gateway' ? 'Cloudflare AI Gateway' : 'Direct provider transport',
   ].join(' · ');
 }
 
@@ -146,8 +145,8 @@ export function ExplorationAnswerReading({ answer, retainedCount }: { answer: Ex
   </>;
 }
 
-export function StudyExploration({ study, interviews, disabled, initialSelection, initialDataset, onDatasetApply }: {
-  study: StoredStudy; interviews: StoredInterview[]; disabled: boolean; initialSelection?: DatasetSelection; initialDataset?: DatasetDescription | null;
+export function StudyExploration({ study, interviews, initialSelection, initialDataset, onDatasetApply }: {
+  study: StoredStudy; interviews: StoredInterview[]; initialSelection?: DatasetSelection; initialDataset?: DatasetDescription | null;
   onDatasetApply: (selection: DatasetSelection, dataset: DatasetDescription) => void;
 }) {
   const questionId = useId();
@@ -221,7 +220,7 @@ export function StudyExploration({ study, interviews, disabled, initialSelection
   };
 
   const submit = async (existing?: { key: string; input: { question: string; selection: DatasetSelection; parentAnswerId?: string } }) => {
-    if (disabled || busy) return;
+    if (busy) return;
     if (!existing && (!dataset || !dataset.manifest.selectedCount || !question.trim())) return;
     const current = existing ?? { key: crypto.randomUUID(), input: { question: question.trim(), selection, ...(parentAnswerId ? { parentAnswerId } : {}) } };
     setAttempt({ ...current, uncertain: true }); setBusy(true); setError(null);
@@ -246,15 +245,15 @@ export function StudyExploration({ study, interviews, disabled, initialSelection
 
   return <div className="space-y-6">
     <section><h2 className="font-sans text-[22px] font-semibold text-ink-900">Explore this study</h2><p className="mt-2 max-w-measure text-[15px] text-ink-700">Ask new questions of the saved transcripts, including interviews whose individual analysis is pending or failed. Generated answers are interpretation, never additional interview evidence.</p></section>
-    <StudyDatasetSelector studyId={study.id} interviews={interviews} initialSelection={selection} disabled={disabled || busy} onApply={(next, description) => { setSelection(next); setDataset(description); onDatasetApply(next, description); }} />
+    <StudyDatasetSelector studyId={study.id} interviews={interviews} initialSelection={selection} disabled={busy} onApply={(next, description) => { setSelection(next); setDataset(description); onDatasetApply(next, description); }} />
     <p className="text-[13px] text-ink-500">{`Each question uses the full selected interview context, up to ${MAX_EXPLORATION_SELECTED_INTERVIEWS} interviews and ${MAX_EXPLORATION_CORPUS_BYTES / 1024} KiB. Larger datasets need a narrower selection; nothing is silently sampled.`}</p>
     <section>
-      <Field label="Question for these interviews" htmlFor={questionId} hint="One submission starts at most one provider attempt using this study’s configured provider and model."><textarea rows={4} maxLength={MAX_EXPLORATION_QUESTION_CHARS} value={question} onChange={event => setQuestion(event.target.value)} disabled={disabled || busy || !!attempt?.uncertain} className="w-full resize-y" /></Field>
+      <Field label="Question for these interviews" htmlFor={questionId} hint="One submission starts at most one provider attempt using this study’s configured provider and model."><textarea rows={4} maxLength={MAX_EXPLORATION_QUESTION_CHARS} value={question} onChange={event => setQuestion(event.target.value)} disabled={busy || !!attempt?.uncertain} className="w-full resize-y" /></Field>
       <details className="mt-2 text-[13px]"><summary className="min-h-11 cursor-pointer py-2 text-action">Question starting points</summary><ul>{SUGGESTIONS.map(suggestion => <li key={suggestion} className="border-t border-ink-300"><Button variant="quiet" className="h-auto text-left" disabled={busy || !!attempt?.uncertain} onClick={() => setQuestion(suggestion)}>{suggestion}</Button></li>)}</ul></details>
       {parentAnswerId && <p className="mt-2 text-[13px] text-ink-500">Continuing from a saved question. The earlier generated answer is not evidence.<Button variant="quiet" onClick={() => setParentAnswerId(undefined)}>Start independently</Button></p>}
       {dataset ? <div className="mt-3"><DatasetCoverage dataset={dataset} /></div> : <p className="mt-3 text-[13px] text-ink-500">Apply a dataset selection before asking a question.</p>}
-      <Button variant="primary" className="mt-4" disabled={disabled || busy || !!attempt?.uncertain || !dataset?.manifest.selectedCount || !question.trim()} onClick={() => void submit()}>{busy ? 'Confirming this attempt…' : 'Ask of the selected transcripts'}</Button>
-      {attempt?.uncertain && <Notice tone="neutral" role="status" className="mt-4"><p className="text-[13px]">This attempt is not yet confirmed. Check the same attempt; do not automatically start another paid request.</p><Button variant="quiet" disabled={busy || disabled} onClick={() => void (attempt.answerId ? checkAnswer(attempt.answerId) : submit(attempt))}>Check this attempt</Button></Notice>}
+      <Button variant="primary" className="mt-4" disabled={busy || !!attempt?.uncertain || !dataset?.manifest.selectedCount || !question.trim()} onClick={() => void submit()}>{busy ? 'Confirming this attempt…' : 'Ask of the selected transcripts'}</Button>
+      {attempt?.uncertain && <Notice tone="neutral" role="status" className="mt-4"><p className="text-[13px]">This attempt is not yet confirmed. Check the same attempt; do not automatically start another paid request.</p><Button variant="quiet" disabled={busy} onClick={() => void (attempt.answerId ? checkAnswer(attempt.answerId) : submit(attempt))}>Check this attempt</Button></Notice>}
       {error && <Notice tone="error" role="status" className="mt-3"><p className="text-[13px]">{error}</p></Notice>}
       {recoveryStorageFailed && <Notice tone="error" role="status" className="mt-3"><p className="text-[13px]">The browser recovery copy could not be stored or read. Any answer still shown remains in memory only. Download unsaved answers before leaving or refreshing this page.</p></Notice>}
     </section>
@@ -265,8 +264,8 @@ export function StudyExploration({ study, interviews, disabled, initialSelection
       {!loading && !answers.length && <p className="mt-3 text-[13px] text-ink-500">No saved questions yet. Refreshing this notebook never calls a provider.</p>}
       {answers.map(value => <article key={value.id} className="mt-6 border-t border-ink-300 pt-5" aria-label={`Answer to ${value.question}`}>
         <h4 className="wrap-break-word font-sans text-[17px] font-semibold text-ink-900">{value.question}</h4>
-        {Object.hasOwn(unsaved, value.id) && <Notice tone="error" role="status" className="my-4"><p className="text-[13px]">Generated, but saving was not confirmed. Keep a local export. Retrying the save does not send another provider request.</p><p className="mt-2 text-[13px]">The save-only recovery receipt expires after 24 hours and requires your authenticated researcher session. The answer remains exportable after it expires.</p>{unsaved[value.id] && <Button variant="quiet" disabled={busy || disabled} onClick={() => void retrySave(value.id, unsaved[value.id]!)}>Retry saving this answer</Button>}</Notice>}
-        <div className="my-4 flex flex-wrap gap-3"><Button variant="quiet" onClick={() => downloadAnswer(value)}>Download answer</Button>{value.status === 'complete' && !Object.hasOwn(unsaved, value.id) && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => { setParentAnswerId(value.id); document.getElementById(questionId)?.focus(); }}>Continue from this question</Button>}{value.status === 'running' && <Button variant="quiet" disabled={busy || disabled} onClick={() => void checkAnswer(value.id)}>Check saved attempt</Button>}{(value.status === 'failed' || value.status === 'recovery-required') && <Button variant="quiet" disabled={busy || disabled || !!attempt?.uncertain} onClick={() => void submit({ key: crypto.randomUUID(), input: { question: value.question, selection: value.scope.selection, ...(value.parentAnswerId ? { parentAnswerId: value.parentAnswerId } : {}) } })}>Start a new paid attempt</Button>}</div>
+        {Object.hasOwn(unsaved, value.id) && <Notice tone="error" role="status" className="my-4"><p className="text-[13px]">Generated, but saving was not confirmed. Keep a local export. Retrying the save does not send another provider request.</p><p className="mt-2 text-[13px]">The save-only recovery receipt expires after 24 hours and requires your authenticated researcher session. The answer remains exportable after it expires.</p>{unsaved[value.id] && <Button variant="quiet" disabled={busy} onClick={() => void retrySave(value.id, unsaved[value.id]!)}>Retry saving this answer</Button>}</Notice>}
+        <div className="my-4 flex flex-wrap gap-3"><Button variant="quiet" onClick={() => downloadAnswer(value)}>Download answer</Button>{value.status === 'complete' && !Object.hasOwn(unsaved, value.id) && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => { setParentAnswerId(value.id); document.getElementById(questionId)?.focus(); }}>Continue from this question</Button>}{value.status === 'running' && <Button variant="quiet" disabled={busy} onClick={() => void checkAnswer(value.id)}>Check saved attempt</Button>}{(value.status === 'failed' || value.status === 'recovery-required') && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => void submit({ key: crypto.randomUUID(), input: { question: value.question, selection: value.scope.selection, ...(value.parentAnswerId ? { parentAnswerId: value.parentAnswerId } : {}) } })}>Start a new paid attempt</Button>}</div>
         <ExplorationAnswerReading answer={value} retainedCount={interviews.length} />
       </article>)}
       {nextCursor && <Button variant="quiet" className="mt-5" disabled={loading || busy} onClick={() => void load(nextCursor)}>Load older saved answers</Button>}

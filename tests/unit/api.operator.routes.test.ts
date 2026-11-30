@@ -1,16 +1,12 @@
 // @vitest-environment node
 //
-// /api/operator/* at the route boundary on the Cloudflare target (OPS-01,
-// OPS-02, OPS-03 local parts, JOB-10, gap F5/F10). Real configuration,
-// readiness gate, operator authority and session verification; only the
-// WorkspaceStore object behind the WORKSPACE_STORE binding is a scripted fake
-// that records every RPC. The object's own semantics are exercised against
-// real SQLite in tests/workers/{operator,backup}.test.ts.
+// /api/operator/* at the route boundary on the Cloudflare target. Real
+// configuration, readiness gate, operator authority and session verification;
+// only the WorkspaceStore object behind the WORKSPACE_STORE binding is a
+// scripted fake that records every RPC. The object's own semantics are
+// exercised against real SQLite in tests/workers/{operator,backup}.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const redisConstructor = vi.hoisted(() => vi.fn());
-vi.mock('@upstash/redis', () => ({ Redis: redisConstructor }));
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 vi.mock('next/headers', () => ({
@@ -26,11 +22,7 @@ import { POST as importPOST } from '@/app/api/operator/backup/import/route';
 import { POST as activatePOST } from '@/app/api/operator/recovery/activate/route';
 import { POST as restorePOST } from '@/app/api/operator/recovery/restore/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  WORKER_RUNTIME_MARKER,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 
 const ORIGIN = 'https://openinterviewer.example.workers.dev';
 const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
@@ -39,8 +31,6 @@ const EPOCH = 'ep_fedcba9876543210fedcba9876543210';
 const OLD_EPOCH = `ep_${'0'.repeat(31)}e`;
 const CONTENT_MARKER = 'synthetic-participant-speech-51aa';
 const CLOUDFLARE_ENV: Record<string, string> = {
-  DEPLOYMENT_TARGET: 'cloudflare',
-  DEPLOYMENT_MODE: 'standalone',
   AI_TRANSPORT: 'direct',
   AI_PROVIDER: 'openai',
   APP_BASE_URL: ORIGIN,
@@ -142,7 +132,6 @@ beforeEach(async () => {
   savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
   for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
   Reflect.deleteProperty(process.env, 'NODE_ENV');
-  runtimeGlobals[WORKER_RUNTIME_MARKER] = true;
   installInvocation();
   rpcCalls = [];
   handlers = {};
@@ -156,13 +145,11 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_RUNTIME_MARKER];
   delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
   for (const name of MANAGED_ENV) {
     if (savedEnv[name] === undefined) delete process.env[name];
     else process.env[name] = savedEnv[name];
   }
-  expect(redisConstructor).not.toHaveBeenCalled();
   const logged = logLines.join('\n');
   expect(logged).not.toContain(TOKEN);
   expect(logged).not.toContain(CONTENT_MARKER);
@@ -179,7 +166,7 @@ const OK_STATUS = {
   alarm: { scheduledAt: null },
 };
 
-describe('F5 every operator route requires operator authority before any RPC', () => {
+describe('every operator route requires operator authority before any RPC', () => {
   const calls: Array<[string, () => Promise<Response>]> = [
     ['status', () => statusGET(get('/api/operator/status', {}))],
     ['maintenance', () => maintenancePOST(post('/api/operator/maintenance', {}, { 'content-type': 'application/json' }))],
@@ -206,17 +193,9 @@ describe('F5 every operator route requires operator authority before any RPC', (
     expect(body.code).toBe('RECENT_SIGN_IN_REQUIRED');
     expect(rpcCalls).toEqual([]);
   });
-
-  it('the Node target has no operator routes (404)', async () => {
-    process.env.DEPLOYMENT_TARGET = 'node';
-    delete runtimeGlobals[WORKER_RUNTIME_MARKER];
-    delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-    const { status } = await read(await statusGET(get('/api/operator/status')));
-    expect(status).toBe(404);
-  });
 });
 
-describe('OPS-01 GET /api/operator/status', () => {
+describe('GET /api/operator/status', () => {
   it('returns a closed projection of the object status', async () => {
     handlers.operatorStatus = () => ({ ...OK_STATUS, extra: CONTENT_MARKER });
     const { status, body } = await read(await statusGET(get('/api/operator/status')));
@@ -268,14 +247,14 @@ describe('OPS-01 GET /api/operator/status', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F10 stays available while the deployment is not ready (diagnosis path)', async () => {
+  it('stays available while the deployment is not ready (diagnosis path)', async () => {
     delete process.env.OPENAI_API_KEY;
     handlers.operatorStatus = () => OK_STATUS;
     expect((await statusGET(get('/api/operator/status'))).status).toBe(200);
   });
 });
 
-describe('OPS-01 POST /api/operator/maintenance', () => {
+describe('POST /api/operator/maintenance', () => {
   const transition = { expectedState: 'open', expectedVersion: 3, nextState: 'draining' };
 
   it('sends a compare-and-set transition with the object-side inputs only', async () => {
@@ -337,7 +316,7 @@ describe('OPS-01 POST /api/operator/maintenance', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F10 reopening a not-ready deployment is refused before any RPC; tightening the hold is not', async () => {
+  it('reopening a not-ready deployment is refused before any RPC; tightening the hold is not', async () => {
     delete process.env.OPENAI_API_KEY;
     const reopen = await maintenancePOST(post('/api/operator/maintenance', {
       expectedState: 'frozen', expectedVersion: 5, nextState: 'open',
@@ -358,7 +337,7 @@ describe('OPS-01 POST /api/operator/maintenance', () => {
   });
 });
 
-describe('OPS-02 GET /api/operator/backup', () => {
+describe('GET /api/operator/backup', () => {
   const page = {
     status: 'ok',
     watermark: { maintenanceVersion: 4, mutationSeq: 17 },
@@ -414,7 +393,7 @@ describe('OPS-02 GET /api/operator/backup', () => {
   });
 });
 
-describe('OPS-02 POST /api/operator/backup/import', () => {
+describe('POST /api/operator/backup/import', () => {
   const manifest = { formatVersion: 1, families: [], counts: {} };
   const chunk = { family: 'studies', index: 0, sha256: 'a'.repeat(64), rows: [{ id: 's-1' }] };
 
@@ -480,7 +459,7 @@ describe('OPS-02 POST /api/operator/backup/import', () => {
   });
 });
 
-describe('JOB-10 / OPS-03 POST /api/operator/recovery/activate', () => {
+describe('POST /api/operator/recovery/activate', () => {
   it('sends only the expected activated epoch; the new epoch comes from the Worker binding', async () => {
     handlers.activateRecoveryEpoch = () => ({ status: 'activated', reconciledJobs: 3 });
     const { status, body } = await read(await activatePOST(post('/api/operator/recovery/activate', { expectedActivatedEpoch: OLD_EPOCH })));
@@ -511,14 +490,14 @@ describe('JOB-10 / OPS-03 POST /api/operator/recovery/activate', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F10 activation is available while the deployment is not ready', async () => {
+  it('activation is available while the deployment is not ready', async () => {
     delete process.env.OPENAI_API_KEY;
     handlers.activateRecoveryEpoch = () => ({ status: 'activated', reconciledJobs: 0 });
     expect((await activatePOST(post('/api/operator/recovery/activate', { expectedActivatedEpoch: OLD_EPOCH }))).status).toBe(200);
   });
 });
 
-describe('OPS-03 POST /api/operator/recovery/restore', () => {
+describe('POST /api/operator/recovery/restore', () => {
   const BOOKMARK = '0000007b-0000b26e-00001538-0c3e87bb37b3db5cc52eedb93cd3b96b';
   const UNDO = '0000007c-0000b26f-00001539-1c3e87bb37b3db5cc52eedb93cd3b96c';
   const DAY_MS = 24 * 3_600_000;
@@ -592,7 +571,7 @@ describe('OPS-03 POST /api/operator/recovery/restore', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F10 a restore is available while the deployment is not ready (it never resumes work)', async () => {
+  it('a restore is available while the deployment is not ready (it never resumes work)', async () => {
     delete process.env.OPENAI_API_KEY;
     handlers.restoreToBookmark = () => ({ status: 'scheduled', bookmark: BOOKMARK, undoBookmark: UNDO });
     expect((await restorePOST(post('/api/operator/recovery/restore', byBookmark))).status).toBe(200);

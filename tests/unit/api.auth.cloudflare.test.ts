@@ -1,19 +1,15 @@
 // @vitest-environment node
 //
-// POST /api/auth sign-in hardening on the Cloudflare target (gap F5): a 1 KiB
+// POST /api/auth sign-in hardening: a 1 KiB
 // body bound enforced while the body streams in, and a durable failed-attempt
 // budget that atomically admits (counts) each attempt before the password is
 // compared and refunds it on success, so only failures stay counted. Real
 // configuration, session signing and durable client (HMAC client keys); only
 // the WorkspaceStore object behind WORKSPACE_STORE is a scripted fake
 // recording every RPC. The budget itself runs against real SQLite, including
-// a concurrent burst, in tests/workers/login.test.ts. The Node target's
-// budget over Redis is tests/unit/api.auth.node.test.ts.
+// a concurrent burst, in tests/workers/login.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const redisConstructor = vi.hoisted(() => vi.fn());
-vi.mock('@upstash/redis', () => ({ Redis: redisConstructor }));
 
 const cookieJar = vi.hoisted(() => new Map<string, { value: string; options?: unknown }>());
 vi.mock('next/headers', () => ({
@@ -31,9 +27,7 @@ vi.mock('next/headers', () => ({
 import { POST } from '@/app/api/auth/route';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth';
 import {
-  WORKER_INVOCATION_ACCESSOR,
-  WORKER_RUNTIME_MARKER,
-  type AdmissionIdentity,
+  WORKER_INVOCATION_ACCESSOR, type AdmissionIdentity,
   type WorkerInvocation,
 } from '@/lib/runtime/workerInvocation';
 import { loginClientKey } from '@/lib/storage/durableObject';
@@ -43,8 +37,6 @@ const PASSWORD = 'synthetic-admin-password-1';
 const SALT = 'synthetic-rate-limit-salt-0123456789abcdef';
 const ADDRESS = '203.0.113.7';
 const CLOUDFLARE_ENV: Record<string, string> = {
-  DEPLOYMENT_TARGET: 'cloudflare',
-  DEPLOYMENT_MODE: 'standalone',
   AI_TRANSPORT: 'direct',
   AI_PROVIDER: 'openai',
   APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
@@ -94,7 +86,6 @@ function installInvocation(env: Record<string, unknown> = {}, identity: Admissio
     identity,
     source: 'fetch',
   };
-  runtimeGlobals[WORKER_RUNTIME_MARKER] = true;
   runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }
 
@@ -150,20 +141,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_RUNTIME_MARKER];
   delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
   for (const name of MANAGED_ENV) {
     if (savedEnv[name] === undefined) delete process.env[name];
     else process.env[name] = savedEnv[name];
   }
-  expect(redisConstructor).not.toHaveBeenCalled();
   const logged = logLines.join('\n');
   expect(logged).not.toContain(PASSWORD);
   expect(logged).not.toContain(ADDRESS);
 });
 
-describe('F5 Cloudflare sign-in budget', () => {
-  it('F5 admits (counts) the attempt before a correct password, then refunds it', async () => {
+describe('Cloudflare sign-in budget', () => {
+  it('admits (counts) the attempt before a correct password, then refunds it', async () => {
     allow();
     const response = await POST(login({ password: PASSWORD }));
     expect(response.status).toBe(200);
@@ -173,7 +162,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect(rpcCalls.map((call) => call.method)).toEqual(['admitLoginAttempt', 'refundLoginAttempt']);
   });
 
-  it('F5 a wrong password keeps its admitted attempt counted, keyed by an HMAC of the client identity', async () => {
+  it('a wrong password keeps its admitted attempt counted, keyed by an HMAC of the client identity', async () => {
     allow();
     const response = await POST(login({ password: 'not-the-password-000' }));
     expect(response.status).toBe(401);
@@ -188,7 +177,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     }
   });
 
-  it('F5 a concurrent burst from one client reaches the password comparison at most 10 times', async () => {
+  it('a concurrent burst from one client reaches the password comparison at most 10 times', async () => {
     const { counts } = atomicBudget(10);
     const responses = await Promise.all(
       Array.from({ length: 40 }, () => POST(login({ password: 'not-the-password-000' }))),
@@ -202,7 +191,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect((await POST(login({ password: PASSWORD }))).status).toBe(429);
   });
 
-  it('F5 a correct password inside a burst is refunded, so only the failures stay counted', async () => {
+  it('a correct password inside a burst is refunded, so only the failures stay counted', async () => {
     const { counts } = atomicBudget(10);
     const responses = await Promise.all([
       ...Array.from({ length: 5 }, () => POST(login({ password: 'not-the-password-000' }))),
@@ -212,7 +201,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect([...counts.values()]).toEqual([5]);
   });
 
-  it('F5 a limited client gets 429 with Retry-After, even with the correct password, and nothing else is called', async () => {
+  it('a limited client gets 429 with Retry-After, even with the correct password, and nothing else is called', async () => {
     handlers.admitLoginAttempt = () => ({ status: 'limited', scope: 'client', retryAfterSeconds: 600 });
     const response = await POST(login({ password: PASSWORD }));
     expect(response.status).toBe(429);
@@ -222,7 +211,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect(rpcCalls.map((call) => call.method)).toEqual(['admitLoginAttempt']);
   });
 
-  it('F5 the global budget limits every client the same way', async () => {
+  it('the global budget limits every client the same way', async () => {
     handlers.admitLoginAttempt = () => ({ status: 'limited', scope: 'global', retryAfterSeconds: 3_000 });
     const response = await POST(login({ password: PASSWORD }));
     expect(response.status).toBe(429);
@@ -244,7 +233,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     ['the reply is the retired read-only check', () => {
       handlers.admitLoginAttempt = () => ({ status: 'allowed' });
     }],
-  ])('F5 fails closed with 503 when %s, even for the correct password', async (_label, arrange) => {
+  ])('fails closed with 503 when %s, even for the correct password', async (_label, arrange) => {
     arrange();
     const response = await POST(login({ password: PASSWORD }));
     expect(response.status).toBe(503);
@@ -253,7 +242,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect(rpcCalls.map((call) => call.method)).toEqual(['admitLoginAttempt']);
   });
 
-  it('F5 a lost refund leaves the attempt counted and still signs in; the event carries no content', async () => {
+  it('a lost refund leaves the attempt counted and still signs in; the event carries no content', async () => {
     handlers.admitLoginAttempt = () => ({ status: 'admitted' });
     handlers.refundLoginAttempt = () => {
       throw new Error('rpc failed');
@@ -266,7 +255,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     }));
   });
 
-  it('F5 fails closed with 503 and no RPC when the workspace binding is missing', async () => {
+  it('fails closed with 503 and no RPC when the workspace binding is missing', async () => {
     installInvocation({ WORKSPACE_STORE: undefined });
     const response = await POST(login({ password: PASSWORD }));
     expect(response.status).toBe(503);
@@ -279,14 +268,14 @@ describe('F5 Cloudflare sign-in budget', () => {
     ['a JSON array', '[]', 400],
     ['a missing password', '{}', 400],
     ['a non-string password', '{"password":12345}', 400],
-  ])('F5 refuses %s before any budget RPC', async (_label, body, status) => {
+  ])('refuses %s before any budget RPC', async (_label, body, status) => {
     allow();
     const response = await POST(login(body));
     expect(response.status).toBe(status);
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F5 cancels an oversized body without Content-Length as soon as it exceeds 1 KiB', async () => {
+  it('cancels an oversized body without Content-Length as soon as it exceeds 1 KiB', async () => {
     allow();
     const chunk = new Uint8Array(64 * 1024).fill(0x20);
     let pulled = 0;
@@ -319,7 +308,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F5 accepts a streamed body at the bound in several chunks', async () => {
+  it('accepts a streamed body at the bound in several chunks', async () => {
     allow();
     const text = JSON.stringify({ password: PASSWORD, pad: '' });
     const padded = JSON.stringify({ password: PASSWORD, pad: 'x'.repeat(1024 - text.length) });
@@ -340,14 +329,14 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect(response.status).toBe(200);
   });
 
-  it('RT-05 compares against ADMIN_PASSWORD from the Worker invocation env', async () => {
+  it('compares against ADMIN_PASSWORD from the Worker invocation env', async () => {
     allow();
     process.env.ADMIN_PASSWORD = 'a-different-process-env-password';
     expect((await POST(login({ password: PASSWORD }))).status).toBe(200);
     expect((await POST(login({ password: 'a-different-process-env-password' }))).status).toBe(401);
   });
 
-  it('F5 without a usable address every request shares one unknown scope; subrequests share another', async () => {
+  it('without a usable address every request shares one unknown scope; subrequests share another', async () => {
     allow();
     installInvocation({}, { kind: 'unknown', reason: 'missing' });
     await POST(login({ password: 'wrong-password-0000' }));
@@ -363,7 +352,7 @@ describe('F5 Cloudflare sign-in budget', () => {
     expect(keys[0]).toBe(await loginClientKey(SALT, null));
   });
 
-  it('F10 sign-in is not gated on deployment readiness (operators sign in to a held deployment)', async () => {
+  it('sign-in is not gated on deployment readiness (operators sign in to a held deployment)', async () => {
     allow();
     delete process.env.OPENAI_API_KEY;
     expect((await POST(login({ password: PASSWORD }))).status).toBe(200);

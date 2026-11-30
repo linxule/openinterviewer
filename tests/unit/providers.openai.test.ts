@@ -67,7 +67,7 @@ describe('OpenAIProvider', () => {
     });
   });
 
-  it('refuses an empty hosted sentinel instead of falling back to env', () => {
+  it('refuses an empty key instead of falling back to env', () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-env');
     expect(() => new OpenAIProvider(undefined, '')).toThrow('OPENAI_API_KEY is required');
   });

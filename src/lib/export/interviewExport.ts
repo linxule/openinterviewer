@@ -1,4 +1,4 @@
-// Researcher ZIP export content (ST-08, RT-09). The one copy of the entry
+// Researcher ZIP export content. The one copy of the entry
 // builders: src/app/api/interviews/export/route.ts imports them for the Node
 // JSZip archive and for the Cloudflare streaming archive, so both targets
 // produce the same entries with the same decompressed bytes: per interview

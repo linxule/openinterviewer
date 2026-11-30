@@ -1,16 +1,14 @@
-// Operator authority for /api/operator/* (OPS-01, OPS-02, OPS-03; gap F5).
+// Operator authority for /api/operator/*.
 //
 // An operator request is accepted only when all of these hold, checked in
 // this order so every refusal happens before any storage call:
-//  1. the deployment target is Cloudflare (404 otherwise: the Node target has
-//     no operator surface);
-//  2. the OPERATOR_TOKEN secret is present in the current Worker invocation's
+//  1. the OPERATOR_TOKEN secret is present in the current Worker invocation's
 //     env and is at least 32 characters (503 otherwise: never open);
-//  3. `Authorization: Bearer <token>` matches it in constant time
+//  2. `Authorization: Bearer <token>` matches it in constant time
 //     (timingSafeEqual over equal-length SHA-256 digests, so neither content
 //     nor length leaks through timing) (401 otherwise);
-//  4. a valid standalone researcher session cookie (401 otherwise)
-//  5. issued within the last 15 minutes (403 otherwise).
+//  3. a valid researcher session cookie (401 otherwise)
+//  4. issued within the last 15 minutes (403 otherwise).
 // Every decision, accepted or refused, is logged as one allowlisted
 // `operator.action` event without content.
 
@@ -20,14 +18,13 @@ import { NextResponse } from 'next/server';
 import { SESSION_COOKIE_NAME, verifySessionToken } from './auth';
 import { logRequestEvent, type RequestLogReason } from './requestLog';
 import { hasRecentResearcherSession } from './researcherContext';
-import { isCloudflareTarget } from './runtime/capabilities';
 import { currentWorkerInvocation } from './runtime/workerInvocation';
 
 export const OPERATOR_SESSION_MAX_AGE_SECONDS = 15 * 60;
 export const MIN_OPERATOR_TOKEN_LENGTH = 32;
 /** Longest Authorization header value considered; anything longer is refused unread. */
 const MAX_AUTHORIZATION_LENGTH = 1024;
-// Same template-value pattern as hostedConfig and scripts/check-setup.mjs.
+// Same template-value pattern as deploymentConfig and scripts/check-setup.mjs.
 const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
 
 export type OperatorOperation =
@@ -109,10 +106,6 @@ export async function operatorAuthorityRefusal(
   request: Request,
   label: OperatorRequestLabel,
 ): Promise<NextResponse | null> {
-  if (!isCloudflareTarget()) {
-    return operatorRefusal(label, 404, { error: 'Not found' });
-  }
-
   const configured = configuredOperatorToken();
   if (!configured) {
     return operatorRefusal(
@@ -153,7 +146,7 @@ export async function operatorAuthorityRefusal(
     );
   }
   const recent = hasRecentResearcherSession(
-    { authorized: true, issuedAt: session.issuedAt },
+    { issuedAt: session.issuedAt },
     OPERATOR_SESSION_MAX_AGE_SECONDS,
   );
   if (!recent) {

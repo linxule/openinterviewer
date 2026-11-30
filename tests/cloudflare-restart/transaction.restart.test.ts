@@ -1,5 +1,5 @@
-// VERIFY-01 restart lane: SIGKILL inside an uncommitted storage transaction.
-// This is the M0 crash probe's `inside-tx` cut (evidence/M0-feasibility.md),
+// restart lane: SIGKILL inside an uncommitted storage transaction.
+// This is the M0 `inside-tx` cut of tests/workers/faultManifest.ts,
 // made repeatable. No production WorkspaceStore transaction can be held open
 // from outside, so the cut runs on a probe object (txProbe.worker.js) that
 // uses the same `ctx.storage.transaction(async () => { SQL; await setAlarm() })`
@@ -23,8 +23,8 @@ async function snapshot(base: string): Promise<Snapshot> {
   return await response.json() as Snapshot;
 }
 
-describe('VERIFY-01 SIGKILL inside an open storage transaction (M0 inside-tx, JOB-05)', () => {
-  it('VERIFY-01/JOB-05 SIGKILL while a transaction holding SQL and an earlier alarm is still open leaves neither after restart; the committed row and its own alarm survive and fire unprompted', async () => {
+describe('SIGKILL inside an open storage transaction (M0 inside-tx)', () => {
+  it('SIGKILL while a transaction holding SQL and an earlier alarm is still open leaves neither after restart; the committed row and its own alarm survive and fire unprompted', async () => {
     const first = await startRunner(dir, 'r1', { worker: 'txprobe' });
     live.add(first);
     const committed = await send(first.workerUrl, '/commit?id=committed&due=6000');

@@ -1,7 +1,6 @@
-// Public StoredInterview reconstruction (02-storage.md "Keep transcript data
-// separate from mutable synthesis"). The immutable record_json is the exact
-// record written at completion (or import); the analysis row owns every
-// mutable member. Reads, exports and the Queue consumer all use this one
+// Public StoredInterview reconstruction. Transcript data stays separate from
+// mutable analysis. The immutable record_json is the exact record written at
+// completion (or import); the analysis row owns every mutable member. Reads, exports and the Queue consumer all use this one
 // projection so SQL internals never reach UI/export consumers.
 
 import type {

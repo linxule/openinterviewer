@@ -67,7 +67,7 @@ describe('openRouterReasoningEffort', () => {
 });
 
 describe('OpenRouterProvider', () => {
-  it('uses the official OpenRouter SDK and refuses an empty hosted sentinel', () => {
+  it('uses the official OpenRouter SDK and refuses an empty key instead of falling back to env', () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'or-env');
     expect(() => new OpenRouterProvider(undefined, '')).toThrow('OPENROUTER_API_KEY is required');
 

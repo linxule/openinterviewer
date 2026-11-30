@@ -1,37 +1,30 @@
-// AI Provider Factory
-// Returns the appropriate provider based on study or environment configuration
+// The provider factory: the study's saved provider and model, the Worker's
+// keys, and the installation's resolved route become one adapter.
 
 import { AIProvider } from '../ai';
 import { GeminiProvider } from './gemini';
 import { ClaudeProvider } from './claude';
 import { OpenAIProvider } from './openai';
 import { OpenRouterProvider } from './openrouter';
-import { GatewayProvider } from './gateway';
 import { StudyConfig } from '@/types';
-import { isHostedMode } from '../mode';
 import {
   isProviderType,
   PROVIDER_TYPES,
   ProviderType,
   resolveSynthesisModel,
 } from './synthesisModel';
-import { isGatewayProvider, resolveAITransport } from '../aiTransport';
-import { isCloudflareTarget } from '../runtime/capabilities';
 import { providerEndpoint, type ProviderRoute } from './endpoint';
 
 export type { ProviderType } from './synthesisModel';
 export { PROVIDER_TYPES, isProviderType, resolveSynthesisModel } from './synthesisModel';
 
-// Optional per-request API keys (for hosted/BYOK mode)
+/** Provider keys and route for one request, read from the Worker env. */
 export interface AIProviderKeys {
   geminiApiKey?: string | null;
   anthropicApiKey?: string | null;
   openaiApiKey?: string | null;
   openrouterApiKey?: string | null;
-  /**
-   * Cloudflare target only: the provider route resolved from the Worker env
-   * (resolveProviderRoute). Required there; the factory refuses without it.
-   */
+  /** The resolved provider route (resolveProviderRoute); the factory refuses without it. */
   route?: ProviderRoute;
 }
 
@@ -53,62 +46,17 @@ export function resolveProviderType(studyConfig?: StudyConfig): ProviderType {
   return configuredProvider;
 }
 
-// Get the interview AI provider based on configuration
-// Provider priority: studyConfig.aiProvider > env.AI_PROVIDER > 'gemini'
-// Model priority: studyConfig.aiModel > provider MODEL env > env.AI_MODEL > default
-// In hosted mode, pass keys from ResearcherContext; in standalone, keys are null and env vars are used
+/**
+ * The Worker env is the only key source. A missing key is passed as '' so the
+ * adapter refuses instead of reading process.env, and every adapter gets an
+ * explicit endpoint from the resolved route.
+ */
 export function getInterviewProvider(studyConfig?: StudyConfig, keys?: AIProviderKeys): AIProvider {
   const providerType = resolveProviderType(studyConfig);
-
   if (studyConfig && !studyConfig.aiModel) {
     throw new Error('Canonical study is missing an explicit AI model');
   }
-
-  // Pass model from studyConfig (if set) to provider constructor
   const model = studyConfig?.aiModel;
-
-  // In hosted mode, use ONLY researcher-provided keys (no env var fallback)
-  // Pass a special sentinel ('') to prevent providers from falling back to env vars
-  const hosted = isHostedMode();
-
-  if (isCloudflareTarget()) return cloudflareProvider(providerType, model, keys);
-
-  if (!hosted && resolveAITransport() === 'gateway') {
-    if (!isGatewayProvider(providerType)) {
-      throw new Error('OpenRouter is available only with the direct AI transport');
-    }
-    if (!model) {
-      throw new Error('Vercel AI Gateway requires an explicit model');
-    }
-    return new GatewayProvider(providerType, model);
-  }
-
-  switch (providerType) {
-    case 'claude': {
-      const key = hosted ? (keys?.anthropicApiKey || '') : (keys?.anthropicApiKey ?? undefined);
-      return new ClaudeProvider(model, key);
-    }
-    case 'openai': {
-      const key = hosted ? (keys?.openaiApiKey || '') : (keys?.openaiApiKey ?? undefined);
-      return new OpenAIProvider(model, key);
-    }
-    case 'openrouter': {
-      const key = hosted ? (keys?.openrouterApiKey || '') : (keys?.openrouterApiKey ?? undefined);
-      return new OpenRouterProvider(model, key);
-    }
-    case 'gemini': {
-      const key = hosted ? (keys?.geminiApiKey || '') : (keys?.geminiApiKey ?? undefined);
-      return new GeminiProvider(model, key);
-    }
-  }
-}
-
-/**
- * Cloudflare target (RT-05): the Worker env is the only key source. A missing
- * key is passed as '' so the adapter refuses instead of reading process.env,
- * and every adapter gets an explicit endpoint from the resolved route.
- */
-function cloudflareProvider(providerType: ProviderType, model: string | undefined, keys?: AIProviderKeys): AIProvider {
   const route = keys?.route;
   if (!route) throw new Error('The provider route is not configured for this deployment');
   const endpoint = providerEndpoint(providerType, route);
@@ -128,4 +76,3 @@ export { GeminiProvider } from './gemini';
 export { ClaudeProvider } from './claude';
 export { OpenAIProvider } from './openai';
 export { OpenRouterProvider } from './openrouter';
-export { GatewayProvider } from './gateway';

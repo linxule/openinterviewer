@@ -1,6 +1,6 @@
 // Browser-session bookkeeping for a study draft: the storage keys, the UUID
 // shape, the authority epoch, and the create-key adoption rule. Lifted whole
-// out of StudySetup.tsx (C6) — every function body is byte-identical to the
+// out of StudySetup.tsx — every function body is byte-identical to the
 // original. Not to be confused with src/lib/createIdempotency.ts, which is
 // the server's create-idempotency mapping.
 

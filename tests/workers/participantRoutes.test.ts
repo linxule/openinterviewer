@@ -1,10 +1,10 @@
-// The participant routes against the real WorkspaceStore object (RT-06,
-// RT-09, ST-02/03, JOB-01/02, OPS-01). Unlike the unit tier's scripted fake,
-// every RPC here crosses the real Durable Object client into the production
-// object on local SQLite, so the tests fail when a route's request drifts from
-// what the object accepts (frozen inputs, consent binding, link and job
-// identifiers, rate-plan keys). Only the provider factory, `after()` and the
-// researcher's cookie store are doubles; no provider request is ever made.
+// The participant routes against the real WorkspaceStore object. Unlike the
+// unit tier's scripted fake, every RPC here crosses the real Durable Object
+// client into the production object on local SQLite, so the tests fail when a
+// route's request drifts from what the object accepts (frozen inputs, consent
+// binding, link and job identifiers, rate-plan keys). Only the provider
+// factory, `after()` and the researcher's cookie store are doubles; no
+// provider request is ever made.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset } from 'cloudflare:test';
 
@@ -39,7 +39,7 @@ import { POST as interviewPOST } from '../../src/app/api/interview/route';
 import { POST as savePOST } from '../../src/app/api/interviews/save/route';
 import { createSessionToken, PARTICIPANT_SESSION_HEADER_NAME, SESSION_COOKIE_NAME } from '../../src/lib/auth';
 import { DEFAULT_MODEL_BY_PROVIDER } from '../../src/lib/providerRegistry';
-import { WORKER_INVOCATION_ACCESSOR, WORKER_RUNTIME_MARKER, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
 import { alarmAt, createStudy, DAY, setMaintenance, sha256Hex, sql, T0, testEnv } from './fixtures';
 
 const ADMIN_PASSWORD = 'synthetic-admin-password-0123456789';
@@ -91,7 +91,6 @@ beforeEach(async () => {
     identity: { kind: 'address', address: '203.0.113.7' },
     source: 'fetch',
   };
-  runtime[WORKER_RUNTIME_MARKER] = true;
   runtime[WORKER_INVOCATION_ACCESSOR] = () => invocation;
   providerFactory.mockReturnValue(provider);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -99,7 +98,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   delete runtime[WORKER_INVOCATION_ACCESSOR];
-  delete runtime[WORKER_RUNTIME_MARKER];
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -169,8 +167,8 @@ async function heldParticipantResponses(session: Session, studyId: string) {
   return out;
 }
 
-describe('participant routes against the real WorkspaceStore (RT-06, ST-02/03, JOB-01/02, OPS-01)', () => {
-  it('JOB-01/02, ST-02/03: link, exchange, consent, greeting, interview and save commit one interview with its initial job; a replay is a duplicate', async () => {
+describe('participant routes against the real WorkspaceStore', () => {
+  it('link, exchange, consent, greeting, interview and save commit one interview with its initial job; a replay is a duplicate', async () => {
     expect(DEFAULT_MODEL_BY_PROVIDER.openai).not.toBe(STUDY_MODEL);
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
 
@@ -219,7 +217,7 @@ describe('participant routes against the real WorkspaceStore (RT-06, ST-02/03, J
       { interview_count: 1, is_locked: 1 },
     ]);
     expect(await alarmAt()).not.toBeNull();
-    // JOB-01: the Queue consumer runs the job; the route never does.
+    // the Queue consumer runs the job; the route never does.
     expect(afterMock).not.toHaveBeenCalled();
     expect(providerFactory).toHaveBeenCalledTimes(2);
 
@@ -229,7 +227,7 @@ describe('participant routes against the real WorkspaceStore (RT-06, ST-02/03, J
     expect(await sql('SELECT COUNT(*) AS n FROM analysis_jobs')).toEqual([{ n: 1 }]);
   });
 
-  it('OPS-01: draining refuses new collection and link creation but lets a started session continue; frozen refuses the session', async () => {
+  it('draining refuses new collection and link creation but lets a started session continue; frozen refuses the session', async () => {
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
     const { token: code } = await (await mintLink(study.id)).json() as { token: string };
     const { session } = await exchange(code);
@@ -280,7 +278,7 @@ describe('participant routes against the real WorkspaceStore (RT-06, ST-02/03, J
     expect(await sql('SELECT COUNT(*) AS n FROM interviews')).toEqual([{ n: 0 }]);
   });
 
-  it('OPS-01: an epoch hold refuses consent, greeting, interview and save as workspace-unavailable; only the save stays retryable', async () => {
+  it('an epoch hold refuses consent, greeting, interview and save as workspace-unavailable; only the save stays retryable', async () => {
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
     const { token: code } = await (await mintLink(study.id)).json() as { token: string };
     const { session } = await exchange(code);
@@ -331,7 +329,7 @@ describe('participant routes against the real WorkspaceStore (RT-06, ST-02/03, J
     expect(await sql('SELECT COUNT(*) AS n FROM consents')).toEqual([{ n: 0 }]);
   });
 
-  it('RT-09, ST-03: a revoked link refuses the session, including a replay of its committed save', async () => {
+  it('a revoked link refuses the session, including a replay of its committed save', async () => {
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
     const { token: code } = await (await mintLink(study.id)).json() as { token: string };
     const { session } = await exchange(code);
@@ -352,7 +350,7 @@ describe('participant routes against the real WorkspaceStore (RT-06, ST-02/03, J
   });
 });
 
-// RT-11 / D9: the transport disclosed at consent binds every later provider
+// the transport disclosed at consent binds every later provider
 // call that carries this participant's content. Only the Worker env changes
 // between the two routes; the object and the routes are real.
 const GATEWAY_ENV = {
@@ -372,7 +370,7 @@ function useWorkerEnv(extra: Record<string, string>): void {
   runtime[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }
 
-describe('consent binds the provider transport (RT-11, D9)', () => {
+describe('consent binds the provider transport', () => {
   it('a gateway installation discloses the gateway, records it with the consent, the interview and the initial job', async () => {
     useWorkerEnv(GATEWAY_ENV);
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });

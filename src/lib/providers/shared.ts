@@ -19,9 +19,8 @@ export function isQueuedSynthesis(
 
 /**
  * Whether a provider call must be one HTTP attempt with no SDK retry: queued
- * synthesis (JOB-09), study exploration and every call on the Cloudflare AI Gateway transport
- * (RT-11, like the Vercel gateway adapter). Direct interactive calls keep the
- * SDK defaults.
+ * synthesis, study exploration and every call on the Cloudflare AI Gateway
+ * transport. Direct interactive calls keep the SDK defaults.
  */
 export function singleAttempt(
   transport: EffectiveTransport,

@@ -49,7 +49,7 @@ export function analysisLanguageBlock(
     : '';
 }
 
-// Aggregate citation catalogue (Slice L). The aggregate model is shown no
+// Aggregate citation catalogue. The aggregate model is shown no
 // speech at all today; this catalogue is built from quotes a PREVIOUS
 // per-interview synthesis already tied to a turn, so the aggregate model can
 // only ever select a position in it, never compose a quote of its own.
@@ -84,7 +84,7 @@ function renderCatalogueLine(interviewIndex: number, entry: CatalogueEntry): str
  * Round-robin over interviews, not a prefix of them: pass k appends each
  * interview's k-th remaining entry, in interview order, so a study large
  * enough to exhaust the budget still gives every interview its first quote
- * before any interview gets its second (L4.1). Returns one rendered block
+ * before any interview gets its second. Returns one rendered block
  * per interview, aligned to `syntheses`' index.
  */
 function buildCatalogueBlocks(syntheses: SynthesisResult[]): string[] {

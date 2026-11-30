@@ -1,17 +1,10 @@
-// Canonical public origin for OAuth redirects and other absolute URLs.
-// Production requires an explicit HTTPS APP_BASE_URL. Localhost is only
-// a non-production fallback — never VERCEL_URL / preview host inference.
-// The Cloudflare target is always production-strict (runtime NODE_ENV is not
-// reliable inside a Worker).
+// The installation's canonical public origin, for absolute URLs such as
+// participant links. It must be an explicit HTTPS APP_BASE_URL that is not a
+// loopback host; nothing is inferred from a request or a platform variable.
 
 import { normalizeClientAddress } from './runtime/clientAddress';
-import { isProductionStrict } from './runtime/target';
 
-type BaseUrlEnv = {
-  APP_BASE_URL?: string;
-  DEPLOYMENT_TARGET?: string;
-  NODE_ENV?: string;
-};
+type BaseUrlEnv = Readonly<Record<string, string | undefined>>;
 
 const IPV6_LOOPBACK = '0000:0000:0000:0000:0000:0000:0000:0001';
 
@@ -43,26 +36,14 @@ export function formatAppBaseUrl(url: URL): string {
 }
 
 export function getAppBaseUrl(env: BaseUrlEnv = process.env): string {
-  const strict = isProductionStrict(env);
   const configured = env.APP_BASE_URL?.trim();
-  if (configured) {
-    const url = parseAppBaseUrl(configured);
-    if (!url) {
-      throw new Error('APP_BASE_URL is invalid');
-    }
-    if (strict) {
-      if (url.protocol !== 'https:' || isLocalHostname(url.hostname)) {
-        throw new Error('APP_BASE_URL must be a stable HTTPS origin in production');
-      }
-    }
-    return formatAppBaseUrl(url);
+  if (!configured) throw new Error('APP_BASE_URL is required');
+  const url = parseAppBaseUrl(configured);
+  if (!url) throw new Error('APP_BASE_URL is invalid');
+  if (url.protocol !== 'https:' || isLocalHostname(url.hostname)) {
+    throw new Error('APP_BASE_URL must be a stable HTTPS origin');
   }
-
-  if (strict) {
-    throw new Error('APP_BASE_URL is required in production');
-  }
-
-  return 'http://localhost:3000';
+  return formatAppBaseUrl(url);
 }
 
 export function isLocalAppHost(hostname: string): boolean {

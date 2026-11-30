@@ -41,7 +41,7 @@ const Consent: React.FC = () => {
   }, []);
 
   // Only a known transport is disclosed; anything else fails closed.
-  const disclosedTransport = aiTransport === 'direct' || aiTransport === 'gateway' || aiTransport === 'cloudflare-gateway'
+  const disclosedTransport = aiTransport === 'direct' || aiTransport === 'cloudflare-gateway'
     ? aiTransport
     : null;
 
@@ -58,8 +58,8 @@ const Consent: React.FC = () => {
           participantSessionHandle,
         }),
         // The transport this page disclosed; the server records consent only
-        // when it is still the one the study uses (Cloudflare, D9). The
-        // language names the consent text read, which the server hashes.
+        // when it is still the one the study uses. The language names the
+        // consent text read, which the server hashes.
         body: JSON.stringify({ studyId: studyConfig.id, disclosedTransport, ...(hasSetting ? { language } : {}) }),
       });
       const data = await response.json().catch(() => ({})) as {
@@ -138,8 +138,6 @@ const Consent: React.FC = () => {
     ? selectedProviderId === 'openrouter'
       ? m.transport.cloudflareGatewayOpenRouter
       : m.transport.cloudflareGateway(selectedProviderName!)
-    : disclosedTransport === 'gateway'
-    ? m.transport.vercelGateway(selectedProviderName!)
     : selectedProviderId === 'openrouter'
     ? m.transport.directOpenRouter
     : m.transport.direct(selectedProviderName!);

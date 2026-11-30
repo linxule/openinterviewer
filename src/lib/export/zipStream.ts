@@ -1,4 +1,4 @@
-// Streaming PKZIP writer (ST-08, RT-09). Web Streams only, so the same code
+// Streaming PKZIP writer. Web Streams only, so the same code
 // runs in Node 24+ and workerd. Entries are deflated through
 // CompressionStream('deflate-raw') and written with data descriptors, so
 // memory is bounded by the entry (or current async text chunk) plus the central-directory

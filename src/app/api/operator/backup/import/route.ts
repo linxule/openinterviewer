@@ -1,5 +1,5 @@
 // POST /api/operator/backup/import — send one operational backup chunk, or
-// finalize (OPS-02, ST-10). Body: { manifest, chunk: {family, index, sha256,
+// finalize. Body: { manifest, chunk: {family, index, sha256,
 // rows} | null, finalize? }. The object accepts chunks idempotently by
 // (family, index) under one manifest digest, only in `recovery` and only into
 // an empty workspace; finalize validates counts and references and keeps

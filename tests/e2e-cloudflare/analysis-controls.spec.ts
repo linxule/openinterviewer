@@ -1,8 +1,8 @@
-// Cloudflare production-artifact analysis controls (VERIFY-03 concurrent
-// retries, UI-CF-04/05, JOB-04, API-01/03/04, IMPLEMENTATION F8). Real
-// handlers, real WorkspaceStore SQLite, real alarm dispatch and a real local
-// Queue consumer; only provider HTTP is synthetic, and the fixture proxy
-// records every researcher analysis request with the action key it carried.
+// Cloudflare production-artifact analysis controls (concurrent retries,
+// keyboard use, batch analysis). Real handlers, real WorkspaceStore SQLite,
+// real alarm dispatch and a real local Queue consumer; only provider HTTP is
+// synthetic, and the fixture proxy records every researcher analysis request
+// with the action key it carried.
 import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test';
 import { AGGREGATE, INSIGHT } from './fixtureData.mjs';
 import {
@@ -134,7 +134,7 @@ function answered(page: Page, method: 'GET' | 'POST', path: RegExp) {
   return page.waitForResponse((response) => response.request().method() === method && path.test(new URL(response.url()).pathname));
 }
 
-/** OPS-01 operator maintenance transition through the researcher's own fresh session. */
+/** operator maintenance transition through the researcher's own fresh session. */
 async function setMaintenance(page: Page, next: 'open' | 'draining'): Promise<void> {
   const call = (method: 'GET' | 'POST', path: string, body?: object) => page.evaluate(
     async ({ method, path, body, token }) => {
@@ -183,7 +183,7 @@ test('detail and batch retries race the automatic job: one active generation eac
   const automatic = { status: 'pending', generation: 1, phase: 'running', pollAfterMs: POLL_AFTER_MS };
   expect(await statusBody(page, studyId, activeId)).toEqual(automatic);
 
-  // Tab A, the study register. F8: the active automatic job is counted, never batched.
+  // Tab A, the study register. The active automatic job is counted, never batched.
   await page.goto(studyUrl);
   await expect(page.getByText('2 interviews · 2 awaiting analysis', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Interviews', exact: true }).click();
@@ -219,13 +219,13 @@ test('detail and batch retries race the automatic job: one active generation eac
   }
   expect(starts.map((start) => start.idempotencyKey).sort()).toEqual([...tabKeys].sort());
 
-  // One active generation per interview (JOB-04). The consumer takes one
+  // One active generation per interview. The consumer takes one
   // delivery at a time (max_concurrency 1), so retry generation 2 waits queued
   // behind the held automatic job: the provider has still seen two requests.
   expect(await statusBody(page, studyId, failedId)).toEqual({ status: 'pending', generation: 2, phase: 'queued', pollAfterMs: POLL_AFTER_MS });
   expect(await statusBody(page, studyId, activeId)).toEqual(automatic);
 
-  // Both tabs poll generation 2; a poll only reads (API-02/03).
+  // Both tabs poll generation 2; a poll only reads.
   await waitForPolls(page, request, failedId, 4);
   const polled = await fixtureState(request);
   expect(synthesisStatuses(polled)).toEqual([400, 200]);
@@ -301,7 +301,7 @@ test('the detail analysis controls work from the keyboard alone; a start refused
   await expect(page.getByText(RUNNING_COPY, { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('button', { name: /^Run analysis/ })).toHaveCount(0);
 
-  // UI-CF-05: polling and the completed refresh leave keyboard focus where the researcher put it.
+  // Polling and the completed refresh leave keyboard focus where the researcher put it.
   await pressUntilFocused(page, analysisTab, 'Shift+Tab');
   await waitForPolls(page, request, recoveryId, 2);
   await expect(analysisTab).toBeFocused();
@@ -310,7 +310,7 @@ test('the detail analysis controls work from the keyboard alone; a start refused
   await expect(page.getByText(INSIGHT, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
   await expect(analysisTab).toBeFocused();
 
-  // Run analysis, keyboard only (Enter), while an operator holds the workspace (OPS-01 draining).
+  // Run analysis, keyboard only (Enter), while an operator holds the workspace (draining).
   await page.goto(failedUrl);
   await selectTabByKeyboard(page, 'Transcript', 'Analysis', 'ArrowRight', 'Enter');
   const run = page.getByRole('button', { name: 'Run analysis', exact: true });
@@ -364,7 +364,7 @@ test('the detail analysis controls work from the keyboard alone; a start refused
   ]);
   expect(await count(request, 'synthesis')).toBe(3);
 
-  // Pressed again: the same action, key and body (API-03).
+  // Pressed again: the same action, key and body.
   await pressUntilFocused(page, run);
   await page.keyboard.press('Enter');
   await expect.poll(async () => startsFor(await fixtureState(request), failedId).length).toBe(3);
@@ -411,7 +411,7 @@ test('the batch works from the keyboard alone; its disabled states say why; a lo
   await expect(aggregate).toBeDisabled();
   await expectReasonFollows(page.getByRole('tabpanel'), 'button "Analyze selected interviews" [disabled]', AGGREGATE_NEEDS_TWO);
 
-  // Keyboard only to the batch; the paid-retry consequence is its description (UI-CF-04).
+  // Keyboard only to the batch; the paid-retry consequence is its description.
   await selectTabByKeyboard(page, 'Overview', 'Interviews', 'ArrowRight', 'Enter');
   const batch = page.getByRole('button', { name: 'Analyze 2 pending', exact: true });
   await pressUntilFocused(page, batch);
@@ -430,7 +430,7 @@ test('the batch works from the keyboard alone; its disabled states say why; a lo
   expect(lost).toMatchObject({ request: { expectedGeneration: 1 }, status: 202, reply: { status: 'pending', generation: 2 }, replyLost: true });
   await expect.poll(() => count(request, 'synthesis'), { timeout: 60_000 }).toBe(3);
 
-  // Pressed again (Space): the same key and body replay generation 2 (API-01/03); nothing new is allocated or paid.
+  // Pressed again (Space): the same key and body replay generation 2; nothing new is allocated or paid.
   await pressUntilFocused(page, batch);
   await page.keyboard.press('Space');
   await expect.poll(async () => startsFor(await fixtureState(request), recoveryId).length).toBe(2);

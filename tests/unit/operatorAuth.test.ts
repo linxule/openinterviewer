@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// Operator authority matrix (OPS-01, gap F5): Cloudflare target only, the
+// Operator authority matrix: Cloudflare target only, the
 // OPERATOR_TOKEN secret from the Worker invocation env compared in constant
 // time, and a real standalone researcher session issued within 15 minutes.
 // Real session signing/verification; only cookies and the invocation are
@@ -28,16 +28,10 @@ import {
   operatorTokensMatch,
   type OperatorRequestLabel,
 } from '@/lib/operatorAuth';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  WORKER_RUNTIME_MARKER,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
 const PROCESS_ENV: Record<string, string> = {
-  DEPLOYMENT_TARGET: 'cloudflare',
-  DEPLOYMENT_MODE: 'standalone',
   AI_TRANSPORT: 'direct',
   SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
   PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
@@ -55,7 +49,6 @@ function installInvocation(env: Record<string, unknown>): void {
     identity: { kind: 'address', address: '203.0.113.7' },
     source: 'fetch',
   };
-  runtimeGlobals[WORKER_RUNTIME_MARKER] = true;
   runtimeGlobals[WORKER_INVOCATION_ACCESSOR] = () => invocation;
 }
 
@@ -95,7 +88,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  delete runtimeGlobals[WORKER_RUNTIME_MARKER];
   delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
   for (const name of MANAGED_ENV) {
     if (savedEnv[name] === undefined) delete process.env[name];
@@ -113,21 +105,10 @@ async function refusal(authorization?: string) {
   return { status: response.status, body: await response.json(), headers: response.headers };
 }
 
-describe('OPS-01 / F5 operator authority', () => {
-  it('F5 accepts the configured bearer token with a researcher session from the last 15 minutes', async () => {
+describe('operator authority', () => {
+  it('accepts the configured bearer token with a researcher session from the last 15 minutes', async () => {
     await signIn(60);
     expect(await refusal(`Bearer ${TOKEN}`)).toBeNull();
-  });
-
-  it('F5 is Cloudflare-only: the Node target has no operator surface (404)', async () => {
-    process.env.DEPLOYMENT_TARGET = 'node';
-    delete runtimeGlobals[WORKER_RUNTIME_MARKER];
-    delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
-    process.env.OPERATOR_TOKEN = TOKEN;
-    await signIn();
-    const result = await refusal(`Bearer ${TOKEN}`);
-    expect(result?.status).toBe(404);
-    expect(result?.headers.get('cache-control')).toBe('no-store');
   });
 
   it.each([
@@ -135,7 +116,7 @@ describe('OPS-01 / F5 operator authority', () => {
     ['shorter than 32 characters', 'short-operator-token-0123456789'],
     ['a template placeholder', 'change-me-operator-token-0123456789abcdef'],
     ['padded with whitespace', ` ${TOKEN}`],
-  ])('F5 never opens when OPERATOR_TOKEN is %s (503 not configured)', async (_label, configured) => {
+  ])('never opens when OPERATOR_TOKEN is %s (503 not configured)', async (_label, configured) => {
     installInvocation(configured === undefined ? {} : { OPERATOR_TOKEN: configured });
     await signIn();
     const result = await refusal(`Bearer ${configured ?? TOKEN}`);
@@ -143,7 +124,7 @@ describe('OPS-01 / F5 operator authority', () => {
     expect(result?.body).toMatchObject({ code: 'OPERATOR_NOT_CONFIGURED', retryable: false });
   });
 
-  it('F5 reads OPERATOR_TOKEN from the Worker invocation env, never from process.env', async () => {
+  it('reads OPERATOR_TOKEN from the Worker invocation env, never from process.env', async () => {
     installInvocation({});
     process.env.OPERATOR_TOKEN = TOKEN;
     await signIn();
@@ -157,7 +138,7 @@ describe('OPS-01 / F5 operator authority', () => {
     ['the token without the Bearer scheme', TOKEN],
     ['a Basic credential', `Basic ${Buffer.from(`operator:${TOKEN}`).toString('base64')}`],
     ['the token with trailing text', `Bearer ${TOKEN} extra`],
-  ])('F5 refuses an Authorization header that is %s (401)', async (_label, authorization) => {
+  ])('refuses an Authorization header that is %s (401)', async (_label, authorization) => {
     await signIn();
     const result = await refusal(authorization);
     expect(result?.status).toBe(401);
@@ -165,7 +146,7 @@ describe('OPS-01 / F5 operator authority', () => {
     expect(result?.headers.get('www-authenticate')).toBe('Bearer');
   });
 
-  it('F5 compares tokens in constant time over equal-length digests, whatever length is presented', async () => {
+  it('compares tokens in constant time over equal-length digests, whatever length is presented', async () => {
     const compare = vi.mocked(timingSafeEqual);
     compare.mockClear();
     expect(operatorTokensMatch('x', TOKEN)).toBe(false);
@@ -183,7 +164,7 @@ describe('OPS-01 / F5 operator authority', () => {
     expect(compare).toHaveBeenCalledTimes(2);
   });
 
-  it('F5 refuses a correct token without a valid researcher session (401)', async () => {
+  it('refuses a correct token without a valid researcher session (401)', async () => {
     const none = await refusal(`Bearer ${TOKEN}`);
     expect(none?.status).toBe(401);
     expect(none?.body.code).toBe('SIGN_IN_REQUIRED');
@@ -196,20 +177,19 @@ describe('OPS-01 / F5 operator authority', () => {
       id: 'a'.repeat(64),
       studyId: 'study-a',
       studyRevision: 1,
-      researcherId: null,
       expiresAt: null,
     }));
     expect((await refusal(`Bearer ${TOKEN}`))?.status).toBe(401);
   });
 
-  it('F5 refuses a correct token with a session older than 15 minutes (403)', async () => {
+  it('refuses a correct token with a session older than 15 minutes (403)', async () => {
     await signIn(OPERATOR_SESSION_MAX_AGE_SECONDS + 60);
     const result = await refusal(`Bearer ${TOKEN}`);
     expect(result?.status).toBe(403);
     expect(result?.body.code).toBe('RECENT_SIGN_IN_REQUIRED');
   });
 
-  it('RT-10 logs each decision as one allowlisted operator.action event without content', async () => {
+  it('logs each decision as one allowlisted operator.action event without content', async () => {
     await refusal(undefined);
     await signIn();
     await refusal(`Bearer ${TOKEN}`);

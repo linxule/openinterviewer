@@ -1,6 +1,6 @@
 // POST /api/synthesis/aggregate - Generate aggregate synthesis across interviews
 // Server-side only - requires authenticated session
-// Analyzes an explicit corpus, or legacy current-revision analyzed interviews.
+// Analyzes an explicit corpus, or the current-revision analyzed interviews.
 
 export const dynamic = 'force-dynamic';
 
@@ -8,21 +8,16 @@ import { NextResponse } from 'next/server';
 import {
   getInterviewProvider,
 } from '@/lib/providers';
-import { getAuthorizedResearcherStudyContext, providerKeysFromContext } from '@/lib/researcherContext';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
+import { getRequestContext, providerKeysFromContext } from '@/lib/researcherContext';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import {
   aggregateInputTooLargeBody,
-  loadDurableAggregateInputs,
-  MAX_AGGREGATE_INTERVIEWS,
+  loadAggregateInputs,
   MAX_AGGREGATE_INPUT_BYTES,
-  mapCollectionLoad,
-  mapReadinessHold,
-  mapStudyLoad,
-  RESEARCHER_MUTATION_STATES,
-} from '@/lib/ownedStudies';
+} from '@/lib/aggregateInputs';
+import { mapReadinessHold, mapStudyLoad, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
 import { aggregateProvenance } from '@/lib/synthesisProvenance';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import type {
   AggregateSynthesisResult,
@@ -35,7 +30,6 @@ import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { resolveEvidenceRef, withRecordBackedEvidence } from '@/lib/evidence';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { isDurableWorkspaceStore } from '@/lib/storage/types';
 import { loadStudyDataset } from '@/lib/exploration/dataset';
 import { parseDatasetSelection, serializedBytes } from '@/lib/exploration/validation';
 import type { DatasetManifest } from '@/lib/exploration/types';
@@ -84,35 +78,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid dataset selection.' }, { status: 400 });
     }
 
-    const gated = await getAuthorizedResearcherStudyContext(studyId, 'read');
-    const denied = configurationRequiredResponse(gated);
+    const gated = await getRequestContext();
+    const denied = workspaceUnavailableResponse(gated);
     if (denied) return denied;
     if (!gated.authorized || !gated.context) {
-      return NextResponse.json(
-        {
-          error: gated.error || 'Unauthorized',
-          retryable: gated.retryable,
-          ...(gated.code ? { code: gated.code } : {}),
-          ...(gated.reason ? { reason: gated.reason } : {}),
-        },
-        { status: gated.statusCode ?? 401 },
-      );
+      return NextResponse.json({ error: gated.error || 'Unauthorized' }, { status: 401 });
     }
 
     const store = gated.context.store;
     // A paid call that ends in a researcher mutation (the aggregate write,
-    // which the durable workspace accepts only while open). OPS-01 refuses new
-    // researcher mutations while draining, frozen or in recovery, so the call
-    // is refused before the provider is paid; only preview and follow-up are
-    // paid no-write calls allowed while draining (gap F26).
-    if (isDurableWorkspaceStore(store)) {
-      const readiness = await store.readiness();
-      if (readiness.status === 'unavailable') {
-        return NextResponse.json({ error: 'Study storage is temporarily unavailable.', retryable: true }, { status: 503 });
-      }
-      const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
-      if (held) return held;
+    // which the workspace accepts only while open). New researcher mutations
+    // are refused while draining, frozen or in recovery, so the call is
+    // refused before the provider is paid; only preview and follow-up are
+    // paid calls without a write, allowed while draining.
+    const readiness = await store.readiness();
+    if (readiness.status === 'unavailable') {
+      return NextResponse.json({ error: 'Study storage is temporarily unavailable.', retryable: true }, { status: 503 });
     }
+    const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
+    if (held) return held;
 
     const loadedStudy = await store.getStudy(studyId);
     const studyMapped = mapStudyLoad(loadedStudy);
@@ -144,10 +128,10 @@ export async function POST(request: Request) {
           scope,
         }, { status: 409 });
       }
-    } else if (isDurableWorkspaceStore(store)) {
+    } else {
       // Bounded keyset pages of current-revision analyzed interviews only,
-      // never the 1,000 full-record collection (RT-09).
-      const inputs = await loadDurableAggregateInputs(store, study);
+      // never the full-record collection.
+      const inputs = await loadAggregateInputs(store, study);
       if (inputs.status === 'unavailable') {
         return NextResponse.json({ error: INTERVIEW_MESSAGES.unavailable, retryable: true }, { status: 503 });
       }
@@ -158,22 +142,6 @@ export async function POST(request: Request) {
         return NextResponse.json(aggregateInputTooLargeBody(), { status: 413 });
       }
       selectedInterviews = inputs.interviews;
-    } else {
-      const loadedInterviews = await store.listInterviews({
-        scope: 'study',
-        studyId,
-        maximum: MAX_AGGREGATE_INTERVIEWS,
-      });
-      const interviewsMapped = mapCollectionLoad(loadedInterviews, INTERVIEW_MESSAGES);
-      if (!interviewsMapped.ok) {
-        return NextResponse.json(interviewsMapped.body, { status: interviewsMapped.status });
-      }
-      if (interviewsMapped.items.some(interview => interview.studyId !== study.id)) {
-        return NextResponse.json({ error: INTERVIEW_MESSAGES.unavailable, retryable: true }, { status: 503 });
-      }
-      selectedInterviews = interviewsMapped.items.filter(
-        interview => interview.studyRevision === study.revision && interview.synthesis
-      );
     }
 
     if (serializedBytes(selectedInterviews) > MAX_AGGREGATE_INPUT_BYTES) {
@@ -196,36 +164,27 @@ export async function POST(request: Request) {
       return researcherProviderNotDisclosedResponse();
     }
 
-    // D9 (Cloudflare): every included transcript's consent must cover the
-    // transport this call would use. An uncovered interview refuses the whole
-    // call; interviews are never silently dropped from an aggregate. Sample
-    // fixtures are synthetic and need no disclosure.
+    // Every included transcript's consent must cover the transport this call
+    // would use. An uncovered interview refuses the whole call; interviews
+    // are never silently dropped from an aggregate. Sample fixtures are
+    // synthetic and need no disclosure.
     const current = currentProviderTransport(gated.context, study.config.aiProvider);
-    if (current.applies) {
-      if (!current.ok) return providerNotConfiguredResponse();
-      const uncovered = uncoveredCount(participantDisclosures(selectedInterviews), current.transport);
-      if (uncovered > 0) return researcherTransportNotDisclosedResponse(uncovered);
-    }
+    if (!current.ok) return providerNotConfiguredResponse();
+    const uncovered = uncoveredCount(participantDisclosures(selectedInterviews), current.transport);
+    if (uncovered > 0) return researcherTransportNotDisclosedResponse(uncovered);
 
     // The route holds the transcripts; the prompt builder does not. So the
     // catalogue the provider sees is already checked against the records it
     // names: every surviving ref's quote is the record's own characters, and
-    // an unlocatable ref never reaches the prompt. Legacy (evidence-shaped)
-    // themes pass through unchanged, by identity (L7.1).
+    // an unlocatable ref never reaches the prompt. Evidence-shaped themes
+    // from older analyses pass through unchanged, by identity.
     const syntheses: SynthesisResult[] = selectedInterviews.map(
       interview => withRecordBackedEvidence(interview.synthesis!, interview.transcript)
     );
 
-    const platformLimited = await hostedAiRateLimitResponse(
-      request,
-      'aggregate',
-      { researcherId: gated.researcherId }
-    );
-    if (platformLimited) return platformLimited;
     const budgetLimited = await researcherAiBudgetResponse(request, 'aggregate', store, ROUTE);
     if (budgetLimited) return budgetLimited;
 
-    // Get the configured AI provider with researcher's API keys.
     let provider;
     try {
       provider = getInterviewProvider(study.config, providerKeysFromContext(gated.context));
@@ -249,7 +208,7 @@ export async function POST(request: Request) {
     }
 
     // Resolve the model's catalogue positions into interview ids BEFORE
-    // signing (L7.2). This is the one place a fabricated id could otherwise
+    // signing. This is the one place a fabricated id could otherwise
     // enter a signed record: the model never sees or returns an interview
     // id, only a 1-based position into the same array the route built.
     const interviewIds = selectedInterviews.map(interview => interview.id);
@@ -260,7 +219,7 @@ export async function POST(request: Request) {
         const interviewId = interviewIds[claim.interviewIndex - 1];
         // An out-of-range interviewIndex names no record at all: there is no
         // coordinate to print and no transcript to be unverified against, so
-        // it is dropped rather than rendered with no provenance (L7.2.1).
+        // it is dropped rather than rendered with no provenance.
         return interviewId === undefined
           ? []
           : [{ quote: claim.quote, turnIndex: claim.turnIndex, interviewId }];
@@ -297,15 +256,15 @@ export async function POST(request: Request) {
     // that fails returns the aggregate anyway, without `savedAt`, and the
     // footer reads `not saved — regenerate to refresh`. The paid call is not
     // thrown away because storage blinked, the workspace entered a hold after
-    // the readiness check, or the study was deleted meanwhile (the durable
-    // store refuses the orphan).
+    // the readiness check, or the study was deleted meanwhile (the store
+    // refuses the orphan).
     const savedAt = Date.now();
     const stored: StoredAggregateSynthesis = { ...fullResult, savedAt };
     const write = await store.saveAggregate(stored);
 
     // Match-rate telemetry (ADR-003: counts only — never quote, turn, or
     // interview-id text). This is the only place the server runs the matcher
-    // on aggregate refs; the result never touches fullResult (L8, L13).
+    // on aggregate refs; the result never touches fullResult.
     try {
       const claims = aggregateResult.value.commonThemes.flatMap(theme => theme.quoteRefs);
       logRequestEvent({

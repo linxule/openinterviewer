@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('Cloudflare artifact smoke (RT-03, RT-06)', () => {
+test.describe('Cloudflare artifact smoke', () => {
   test('public pages render and protected pages require sign-in', async ({ page }) => {
     await page.goto('/');
     await expect(page).toHaveTitle(/OpenInterviewer/i);

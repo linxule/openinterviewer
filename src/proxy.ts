@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth';
 
 // Routes that require authentication
-const protectedRoutes = ['/dashboard', '/studies', '/onboarding', '/settings', '/setup'];
+const protectedRoutes = ['/dashboard', '/studies', '/settings', '/setup'];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -24,8 +24,6 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Same HS256 issuer/audience/type/hosted-researcherId contract as src/lib/auth.ts.
-  // Never falls back to ADMIN_PASSWORD. Next.js 16 proxies run on Node.js.
   const session = await verifySessionToken(authCookie.value);
 
   if (!session.valid) {

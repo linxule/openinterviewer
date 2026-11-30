@@ -1,4 +1,4 @@
-// Queued synthesis execution (JOB-02/09). Constructs the frozen generation's
+// Queued synthesis execution. Constructs the frozen generation's
 // native adapter with an explicit key, model and endpoint, runs exactly one synthesis
 // request under the queued-synthesis policy, and classifies the outcome.
 // Never consults study defaults, deployment model overrides or env fallbacks.
@@ -6,7 +6,7 @@
 // Adapters load on first use. Each is reached only through a literal dynamic
 // import, so the Worker bundle keeps it and its SDK in lazily initialized
 // modules: an isolate evaluates one SDK when a queued job for that provider
-// executes, never at startup (evidence/MEASUREMENTS.md, option R2).
+// executes, never at startup.
 
 import type { AIProvider } from '../../src/lib/ai';
 import { ProviderFailure, ProviderTimeoutError } from '../../src/lib/providerErrors';

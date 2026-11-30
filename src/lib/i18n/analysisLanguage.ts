@@ -2,9 +2,9 @@
 // researcher reads, and so the language of every model-written analysis
 // field (per-interview synthesis and the cross-interview aggregate).
 // Quotations stay verbatim in the participant's language. Unset or empty
-// means English. On Cloudflare the value comes from the current invocation's
-// env, which the analysis queue consumer has too (process.env is filled only
-// on the fetch path); on Node from process.env.
+// means English. The value comes from the current invocation's env, which the
+// analysis queue consumer has too (process.env is filled only on the fetch
+// path).
 
 import { currentWorkerInvocation } from '@/lib/runtime/workerInvocation';
 import { DEFAULT_INTERVIEW_LANGUAGE, isInterviewLanguage, type InterviewLanguage } from './languages';

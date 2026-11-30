@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-// RT-05 on the Cloudflare target: every native adapter is constructed with an
+// on the Cloudflare target: every native adapter is constructed with an
 // explicit endpoint, so the SDKs' environment defaults (base URL, bearer
 // token, organization/project, Vertex selection) can never move or change a
 // request, and a missing key never falls back to process.env. Real SDKs; only
@@ -83,7 +83,7 @@ const saved: Record<string, string | undefined> = {};
 beforeAll(() => {
   const touched = [
     ...Object.keys(OVERRIDES),
-    'DEPLOYMENT_TARGET', 'DEPLOYMENT_MODE', 'AI_TRANSPORT',
+    'AI_TRANSPORT',
     'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY',
   ];
   for (const name of touched) saved[name] = process.env[name];
@@ -111,8 +111,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete process.env.DEPLOYMENT_TARGET;
-  delete process.env.DEPLOYMENT_MODE;
   delete process.env.AI_TRANSPORT;
 });
 
@@ -135,7 +133,7 @@ const GATEWAY_ENV = {
 };
 const GATEWAY_ROUTE = { transport: 'cloudflare-gateway', accountId: ACCOUNT_ID, gatewayId: GATEWAY_ID, token: RUN_TOKEN } as const;
 
-describe('RT-05 provider endpoint seams', () => {
+describe('provider endpoint seams', () => {
   it('resolves the direct route, and refuses any other transport or an SDK override name', () => {
     expect(resolveProviderRoute({})).toEqual({ ok: true, route: DIRECT });
     expect(resolveProviderRoute({ AI_TRANSPORT: ' direct ' })).toEqual({ ok: true, route: DIRECT });
@@ -148,7 +146,7 @@ describe('RT-05 provider endpoint seams', () => {
     expect(sdkEnvOverrides({ OPENAI_LOG: 'debug', GEMINI_API_KEY: 'k', OTHER: 'x' })).toEqual(['OPENAI_LOG']);
   });
 
-  it('RT-11: resolves the Cloudflare AI Gateway route from exact, validated identifiers and a Run token', () => {
+  it('resolves the Cloudflare AI Gateway route from exact, validated identifiers and a Run token', () => {
     expect(resolveProviderRoute(GATEWAY_ENV)).toEqual({ ok: true, route: GATEWAY_ROUTE });
     // A token may stay bound on direct: it is never sent there.
     expect(resolveProviderRoute({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_TOKEN: RUN_TOKEN })).toEqual({ ok: true, route: DIRECT });
@@ -169,14 +167,14 @@ describe('RT-05 provider endpoint seams', () => {
     ['an empty token', { CF_AI_GATEWAY_TOKEN: '' }, 'missing_cf_ai_gateway_token'],
     ['a short token', { CF_AI_GATEWAY_TOKEN: 'x'.repeat(31) }, 'weak_cf_ai_gateway_token'],
     ['a token with whitespace', { CF_AI_GATEWAY_TOKEN: `${RUN_TOKEN} ` }, 'weak_cf_ai_gateway_token'],
-  ])('RT-11: refuses %s, with no fallback to direct', (_label, override, error) => {
+  ])('refuses %s, with no fallback to direct', (_label, override, error) => {
     const env: Record<string, string | undefined> = { ...GATEWAY_ENV, ...override };
     for (const [name, value] of Object.entries(override)) if (value === undefined) delete env[name];
     expect(resolveProviderRoute(env)).toEqual({ ok: false, error });
     expect(providerRouteErrors(env)).toEqual([error]);
   });
 
-  it('RT-11: gateway identifiers without the gateway transport are refused', () => {
+  it('gateway identifiers without the gateway transport are refused', () => {
     expect(resolveProviderRoute({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: ACCOUNT_ID }))
       .toEqual({ ok: false, error: 'cf_ai_gateway_config_without_transport' });
     expect(resolveProviderRoute({ CF_AI_GATEWAY_ID: GATEWAY_ID })).toEqual({ ok: false, error: 'cf_ai_gateway_config_without_transport' });
@@ -185,7 +183,7 @@ describe('RT-05 provider endpoint seams', () => {
       .toEqual({ ok: true, route: DIRECT });
   });
 
-  it.each(Object.keys(DIRECT_BASE_URL) as AIProviderType[])('RT-11: sends %s to its native gateway path with exactly six cf-aig headers', (type) => {
+  it.each(Object.keys(DIRECT_BASE_URL) as AIProviderType[])('sends %s to its native gateway path with exactly six cf-aig headers', (type) => {
     const endpoint = providerEndpoint(type, GATEWAY_ROUTE);
     expect(effectiveTransport(GATEWAY_ROUTE, type)).toBe('cloudflare-gateway');
     expect(endpoint.transport).toBe('cloudflare-gateway');
@@ -201,14 +199,14 @@ describe('RT-05 provider endpoint seams', () => {
     expect(new Set(Object.keys(endpoint.headers))).toEqual(new Set(CF_AIG_HEADER_NAMES));
   });
 
-  it('D9: covers() admits direct always and a gateway only when it was disclosed', () => {
+  it('covers() admits direct always and a gateway only when it was disclosed', () => {
     expect(covers('direct', 'direct')).toBe(true);
     expect(covers('cloudflare-gateway', 'direct')).toBe(true);
     expect(covers('cloudflare-gateway', 'cloudflare-gateway')).toBe(true);
     expect(covers('direct', 'cloudflare-gateway')).toBe(false);
   });
 
-  it('RT-11: makes the cf-aig set exact whatever a request already carried', () => {
+  it('makes the cf-aig set exact whatever a request already carried', () => {
     const headers = new Headers({
       'cf-aig-cache-key': 'stray',
       'CF-AIG-Cache-TTL': '3600',
@@ -232,7 +230,7 @@ describe('RT-05 provider endpoint seams', () => {
   });
 });
 
-describe.each(Object.keys(ADAPTERS) as AIProviderType[])('RT-05 %s adapter with an explicit endpoint', (type) => {
+describe.each(Object.keys(ADAPTERS) as AIProviderType[])('%s adapter with an explicit endpoint', (type) => {
   it('sends to the provider\'s own host whatever the SDK environment variables say', async () => {
     const Adapter = ADAPTERS[type];
     const request = await firstRequest(new Adapter(MODELS[type], KEYS[type], providerEndpoint(type, DIRECT)), type);
@@ -243,17 +241,15 @@ describe.each(Object.keys(ADAPTERS) as AIProviderType[])('RT-05 %s adapter with 
     expect(Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-'))).toEqual([]);
   });
 
-  it('control: without an endpoint (the Node construction) the same environment moves the request', async () => {
+  it('control: an adapter constructed without an endpoint is moved by the same environment', async () => {
     const Adapter = ADAPTERS[type];
     const request = await firstRequest(new Adapter(MODELS[type], KEYS[type]), type);
     expect(request.url).not.toBe(DIRECT_REQUEST_URL[type]);
   });
 });
 
-describe('RT-05 Cloudflare provider factory', () => {
+describe('Cloudflare provider factory', () => {
   const cloudflare = () => {
-    process.env.DEPLOYMENT_TARGET = 'cloudflare';
-    process.env.DEPLOYMENT_MODE = 'standalone';
     process.env.AI_TRANSPORT = 'direct';
   };
 

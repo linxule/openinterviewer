@@ -1,6 +1,5 @@
-// The standalone workspace's single transactional authority (02-storage.md,
-// 03-analysis-jobs.md). One SQLite-backed object per installation workspace,
-// selected by the server-owned WORKSPACE_ID. HTTP input never selects an
+// The workspace's single transactional authority. One SQLite-backed object
+// per installation, selected by the server-owned WORKSPACE_ID. HTTP input never selects an
 // object, table or SQL. No provider call, credential or public SQL surface
 // lives here.
 
@@ -58,7 +57,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   private initialize(): InitState {
     const sql = this.ctx.storage.sql;
     // Each migration and its ledger row commit together; a throw here resets
-    // the object and the next start retries (ST-09, migrate.ts).
+    // the object and the next start retries (migrate.ts).
     if (applyMigrations(this.ctx.storage).status !== 'ready') return { status: 'schema-unsupported' };
     if (!readMeta(sql)) {
       const workspaceId = this.env.WORKSPACE_ID;
@@ -414,7 +413,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
       .catch(() => undefined);
   }
 
-  // ---------- Researcher sign-in budget (gap F5) ----------
+  // ---------- Researcher sign-in budget ----------
   // Every maintenance state and every epoch/identity hold allows these, so an
   // operator can sign in to a frozen, recovering or held workspace. Only a
   // schema this build cannot read refuses: the table may not exist there.
@@ -430,7 +429,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return login.refundLoginAttempt(this.ws, input);
   }
 
-  // ---------- The single alarm (JOB-06/07) ----------
+  // ---------- The single alarm ----------
 
   async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     if (this.requireInitialized()) {

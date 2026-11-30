@@ -1,29 +1,15 @@
 // @vitest-environment node
 //
-// Durable analysis API v2 at the route boundary on the Cloudflare target
-// (03-analysis-jobs.md API-01/API-02, JOB-02/JOB-04, gap F10/F18). Real
-// configuration, readiness gate, researcher session verification, researcher
-// context and Durable Object client; only the WorkspaceStore object behind
-// the WORKSPACE_STORE binding is a scripted fake that records every RPC. The
-// object's own receipt/generation semantics are exercised against real
-// SQLite in tests/workers/analysis.test.ts.
+// Durable analysis API v2 at the route boundary on the Cloudflare target.
+// Real configuration, readiness gate, researcher session verification,
+// researcher context and Durable Object client; only the WorkspaceStore
+// object behind the WORKSPACE_STORE binding is a scripted fake that records
+// every RPC. The object's own receipt/generation semantics are exercised
+// against real SQLite in tests/workers/analysis.test.ts.
 
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredStudy, makeStudyConfig } from '../fixtures/models';
-
-const redisConstructor = vi.hoisted(() => vi.fn());
-vi.mock('@upstash/redis', () => ({ Redis: redisConstructor }));
-
-vi.mock('@/lib/kvClient', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/kvClient')>();
-  return {
-    ...actual,
-    getKVClient: vi.fn(actual.getKVClient),
-    getPlatformClient: vi.fn(actual.getPlatformClient),
-    getResearcherClient: vi.fn(actual.getResearcherClient),
-  };
-});
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 vi.mock('next/headers', () => ({
@@ -32,24 +18,17 @@ vi.mock('next/headers', () => ({
   })),
 }));
 
-import { GET, OPTIONS, POST } from '@/app/api/interviews/[id]/analyze/route';
+import { GET, POST } from '@/app/api/interviews/[id]/analyze/route';
 import { createParticipantSessionToken, createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
-import * as kvClient from '@/lib/kvClient';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import {
-  WORKER_INVOCATION_ACCESSOR,
-  WORKER_RUNTIME_MARKER,
-  type WorkerInvocation,
-} from '@/lib/runtime/workerInvocation';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '@/lib/runtime/workerInvocation';
 import type { AcceptAnalysisRetryInput } from '@/lib/storage/analysisProtocol';
 import { analysisRequestFingerprint, analysisRequestKeyDigest } from '@/lib/storage/durableObject';
-import { STANDALONE_RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
+import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
 import type { StoredStudy } from '@/types';
 
 const WORKSPACE_ID = 'ws_0123456789abcdef0123456789abcdef';
 const CLOUDFLARE_ENV: Record<string, string> = {
-  DEPLOYMENT_TARGET: 'cloudflare',
-  DEPLOYMENT_MODE: 'standalone',
   AI_TRANSPORT: 'direct',
   AI_PROVIDER: 'openai',
   APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
@@ -167,7 +146,6 @@ beforeEach(async () => {
   savedEnv = Object.fromEntries(MANAGED_ENV.map((name) => [name, process.env[name]]));
   for (const [name, value] of Object.entries(CLOUDFLARE_ENV)) process.env[name] = value;
   Reflect.deleteProperty(process.env, 'NODE_ENV');
-  runtimeGlobals[WORKER_RUNTIME_MARKER] = true;
   installInvocation({ WORKSPACE_STORE: workspaceNamespace, ANALYSIS_QUEUE: analysisQueue });
   cookieJar.clear();
   rpcCalls = [];
@@ -178,21 +156,15 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  delete runtimeGlobals[WORKER_RUNTIME_MARKER];
   delete runtimeGlobals[WORKER_INVOCATION_ACCESSOR];
   for (const name of MANAGED_ENV) {
     if (savedEnv[name] === undefined) delete process.env[name];
     else process.env[name] = savedEnv[name];
   }
-  // RT-01: the Cloudflare path never constructs or touches Redis.
-  expect(redisConstructor).not.toHaveBeenCalled();
-  expect(kvClient.getKVClient).not.toHaveBeenCalled();
-  expect(kvClient.getPlatformClient).not.toHaveBeenCalled();
-  expect(kvClient.getResearcherClient).not.toHaveBeenCalled();
 });
 
-describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order (API-01, F10, F18)', () => {
-  it('F10: a not-ready deployment refuses before authentication or any workspace call', async () => {
+describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order', () => {
+  it('a not-ready deployment refuses before authentication or any workspace call', async () => {
     installInvocation({ WORKSPACE_STORE: workspaceNamespace });
     cookieJar.clear();
 
@@ -204,7 +176,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order (A
     expect(rpcCalls).toEqual([]);
   });
 
-  it('F18/API-01: authentication runs before the version check, so an anonymous old client sees 401', async () => {
+  it('authentication runs before the version check, so an anonymous old client sees 401', async () => {
     cookieJar.clear();
 
     const response = await post({ headers: { 'X-OpenInterviewer-Analysis-Version': undefined } });
@@ -214,12 +186,11 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order (A
     expect(rpcCalls).toEqual([]);
   });
 
-  it('API-01: a participant cookie or participant token never authorizes analysis (POST and GET)', async () => {
+  it('a participant cookie or participant token never authorizes analysis (POST and GET)', async () => {
     const participantToken = await createParticipantSessionToken({
       id: 'a'.repeat(64),
       studyId: STUDY_ID,
       studyRevision: 3,
-      researcherId: null,
       expiresAt: null,
     });
     cookieJar.clear();
@@ -237,7 +208,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order (A
   it.each([
     ['missing', undefined],
     ['unsupported', '1'],
-  ])('API-01: a %s version header is 409 ANALYSIS_CLIENT_UPDATE_REQUIRED before any workspace call', async (_label, version) => {
+  ])('a %s version header is 409 ANALYSIS_CLIENT_UPDATE_REQUIRED before any workspace call', async (_label, version) => {
     const response = await post({ headers: { 'X-OpenInterviewer-Analysis-Version': version } });
 
     expect(response.status).toBe(409);
@@ -263,7 +234,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order (A
     ['an unsafe generation', { body: '{"expectedGeneration":9007199254740993}' }, 400],
     ['an array body', { body: JSON.stringify([1]) }, 400],
     ['an oversized body', { body: JSON.stringify({ expectedGeneration: 1, pad: 'x'.repeat(512) }) }, 413],
-  ])('API-01: %s is refused before any workspace call', async (_label, request, status) => {
+  ])('%s is refused before any workspace call', async (_label, request, status) => {
     const response = await post(request);
 
     expect(response.status).toBe(status);
@@ -271,15 +242,15 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order (A
     expect(rpcCalls).toEqual([]);
   });
 
-  it('API-01: malformed study or interview identifiers are 400 without a workspace call', async () => {
+  it('malformed study or interview identifiers are 400 without a workspace call', async () => {
     expect((await post({ studyId: 'not a study!' })).status).toBe(400);
     expect((await post({ interviewId: 'bad id!' })).status).toBe(400);
     expect(rpcCalls).toEqual([]);
   });
 });
 
-describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01, JOB-02, JOB-04)', () => {
-  it('API-01/JOB-02: accepts with 202 and freezes the canonical study config, revision, provider and explicit model', async () => {
+describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () => {
+  it('accepts with 202 and freezes the canonical study config, revision, provider and explicit model', async () => {
     handlers.acceptAnalysisRetry = () => ({
       status: 'accepted',
       // Fields outside the closed projection must never reach the response.
@@ -307,7 +278,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
         requestedModel: DEFAULT_MODEL_BY_PROVIDER.openai,
       },
     });
-    // JOB-04: only a digest scoped to workspace, study and interview reaches storage.
+    // only a digest scoped to workspace, study and interview reaches storage.
     expect(input.requestKeyDigest).toBe(await analysisRequestKeyDigest({
       workspaceId: WORKSPACE_ID,
       studyId: STUDY_ID,
@@ -318,7 +289,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
     expect(JSON.stringify(rpcCalls)).not.toContain(KEY);
   });
 
-  it('JOB-04: replaying the same key and body reuses its receipt; the same key with another generation conflicts', async () => {
+  it('replaying the same key and body reuses its receipt; the same key with another generation conflicts', async () => {
     // A minimal receipt model of the object (the real one is in cloudflare/workspace/analysis.ts).
     const receipts = new Map<string, { fingerprint: string; generation: number }>();
     let allocations = 0;
@@ -364,7 +335,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
       { status: 'failed', generation: 2, failureKind: 'timeout', recoveryRequired: true }],
     ['a mismatched terminal generation', { status: 'state-changed' }, 409, { code: 'ANALYSIS_STATE_CHANGED' }],
     ['a foreign or missing interview', { status: 'not-found' }, 404, { error: 'Interview not found' }],
-    ['a transport the interview\'s consent does not cover (D9)', { status: 'transport-not-disclosed' }, 409,
+    ['a transport the interview\'s consent does not cover', { status: 'transport-not-disclosed' }, 409,
       { code: 'TRANSPORT_NOT_DISCLOSED', uncoveredInterviewCount: 1 }],
     ['a provider or model the interview\'s fixed commitment does not cover', { status: 'provider-not-disclosed' }, 409,
       { code: 'PROVIDER_NOT_DISCLOSED' }],
@@ -377,7 +348,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
     ['an unknown allocation commit', { status: 'unavailable' }, 503, { retryable: true }],
     ['a reply outside the contract', { status: 'accepted', body: { status: 'pending', generation: 0, phase: 'not-scheduled' } }, 503,
       { retryable: true }],
-  ])('API-01: maps %s', async (_label, outcome, status, body) => {
+  ])('maps %s', async (_label, outcome, status, body) => {
     handlers.acceptAnalysisRetry = () => outcome;
 
     const response = await post();
@@ -390,7 +361,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
     expect(JSON.stringify(json)).not.toMatch(/epoch|uninitialized|corrupt/);
   });
 
-  it('D9: states the transport the request would use (only for the gateway), never a disclosure of its own', async () => {
+  it('states the transport the request would use (only for the gateway), never a disclosure of its own', async () => {
     handlers.acceptAnalysisRetry = () => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } });
     expect((await post()).status).toBe(202);
     const gateway = {
@@ -414,7 +385,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
     expect(JSON.stringify(rpcCalls)).not.toContain(gateway.CF_AI_GATEWAY_TOKEN);
   });
 
-  it('API-01: a thrown allocation RPC is 503 retryable, never success or failure', async () => {
+  it('a thrown allocation RPC is 503 retryable, never success or failure', async () => {
     handlers.acceptAnalysisRetry = () => {
       throw new Error('connection reset after commit');
     };
@@ -427,7 +398,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
     expect(JSON.stringify(body)).not.toContain('connection reset');
   });
 
-  it('JOB-02: a missing study is 404 and a study without a valid explicit model is 503, both without allocation', async () => {
+  it('a missing study is 404 and a study without a valid explicit model is 503, both without allocation', async () => {
     handlers.acceptAnalysisRetry = () => ({ status: 'accepted', body: { status: 'pending', generation: 1, phase: 'queued' } });
 
     handlers.getStudy = () => ({ status: 'not-found' });
@@ -447,17 +418,17 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance (API-01
   });
 });
 
-describe('POST /api/interviews/[id]/analyze on Cloudflare — researcher AI budget (D15)', () => {
+describe('POST /api/interviews/[id]/analyze on Cloudflare — researcher AI budget', () => {
   const hmac = (text: string) => createHmac('sha256', CLOUDFLARE_ENV.RATE_LIMIT_SALT).update(text).digest('hex');
   const accepted = () => ({ status: 'accepted', body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 } });
 
-  it('D15: the retry carries salted session and workspace analysis counters for the object to charge at allocation', async () => {
+  it('the retry carries salted session and workspace analysis counters for the object to charge at allocation', async () => {
     handlers.acceptAnalysisRetry = accepted;
 
     expect((await post()).status).toBe(202);
 
     const [input] = acceptInputs();
-    const policy = STANDALONE_RESEARCHER_AI_POLICY.analysis;
+    const policy = RESEARCHER_AI_POLICY.analysis;
     expect(input.budget).toHaveLength(2);
     expect(input.budget?.[0]).toMatchObject(policy.session);
     expect(input.budget?.[0].key).toMatch(/^[a-f0-9]{64}$/);
@@ -470,7 +441,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — researcher AI budg
     expect(methods()).toEqual(['getStudy', 'acceptAnalysisRetry']);
   });
 
-  it('D15: a limited allocation is 429 with Retry-After, uncacheable, and allocates nothing', async () => {
+  it('a limited allocation is 429 with Retry-After, uncacheable, and allocates nothing', async () => {
     handlers.acceptAnalysisRetry = () => ({ status: 'limited', retryAfterSeconds: 1_800 });
 
     const response = await post();
@@ -484,7 +455,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — researcher AI budg
     });
   });
 
-  it('D15: a request whose own cookie is not a verified researcher session never reaches allocation', async () => {
+  it('a request whose own cookie is not a verified researcher session never reaches allocation', async () => {
     handlers.acceptAnalysisRetry = accepted;
 
     const response = await post({ headers: { Cookie: `${SESSION_COOKIE_NAME}=forged` } });
@@ -496,7 +467,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — researcher AI budg
   });
 });
 
-describe('GET /api/interviews/[id]/analyze on Cloudflare (API-02)', () => {
+describe('GET /api/interviews/[id]/analyze on Cloudflare', () => {
   it.each<[string, unknown, Record<string, unknown>]>([
     ['queued work', { status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000, jobId: 'job-secret' },
       { status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000 }],
@@ -508,7 +479,7 @@ describe('GET /api/interviews/[id]/analyze on Cloudflare (API-02)', () => {
       { status: 'complete', generation: 3 }],
     ['a recorded failure', { status: 'failed', generation: 2, failureKind: 'provider', recoveryRequired: false, error: 'sdk text' },
       { status: 'failed', generation: 2, failureKind: 'provider', recoveryRequired: false }],
-  ])('API-02: returns the closed projection for %s, read-only and uncached', async (_label, body, expected) => {
+  ])('returns the closed projection for %s, read-only and uncached', async (_label, body, expected) => {
     handlers.readAnalysisStatus = () => ({ status: 'ok', body });
 
     const response = await get();
@@ -525,7 +496,7 @@ describe('GET /api/interviews/[id]/analyze on Cloudflare (API-02)', () => {
     ['a corrupt record', { status: 'corrupt' }, 503],
     ['unavailable storage', { status: 'unavailable' }, 503],
     ['a malformed projection', { status: 'ok', body: { status: 'already-complete', generation: 1 } }, 503],
-  ])('API-02: maps %s without any mutation', async (_label, outcome, status) => {
+  ])('maps %s without any mutation', async (_label, outcome, status) => {
     handlers.readAnalysisStatus = () => outcome;
 
     const response = await get();
@@ -535,7 +506,7 @@ describe('GET /api/interviews/[id]/analyze on Cloudflare (API-02)', () => {
     expect(methods()).toEqual(['readAnalysisStatus']);
   });
 
-  it('API-02: a status read needs no version header, key or body, and an anonymous read is 401', async () => {
+  it('a status read needs no version header, key or body, and an anonymous read is 401', async () => {
     handlers.readAnalysisStatus = () => ({ status: 'ok', body: { status: 'complete', generation: 1 } });
     expect((await get()).status).toBe(200);
 
@@ -544,13 +515,5 @@ describe('GET /api/interviews/[id]/analyze on Cloudflare (API-02)', () => {
     expect(anonymous.status).toBe(401);
     expect(anonymous.headers.get('cache-control')).toBe('no-store');
     expect(methods()).toEqual(['readAnalysisStatus']);
-  });
-
-  it('API-02: OPTIONS advertises the status GET on the Cloudflare target without a workspace call', () => {
-    const response = OPTIONS();
-
-    expect(response.status).toBe(204);
-    expect(response.headers.get('allow')).toBe('GET, HEAD, OPTIONS, POST');
-    expect(methods()).toEqual([]);
   });
 });

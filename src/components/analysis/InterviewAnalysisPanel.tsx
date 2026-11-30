@@ -1,17 +1,11 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React from 'react';
 import type { InterviewAnalysisFailureKind, StoredInterview } from '@/types';
 import { Button, Notice } from '@/components/ui';
 import { SynthesisReading, ProvenanceFooter } from '@/components/SynthesisReading';
 import { analysisStatus } from '@/lib/analysisState';
 import type { AnalysisRequestError, InterviewAnalysisController } from './useInterviewAnalysis';
-
-// Mirrors ANALYSIS_CLAIM_LEASE_MS in src/lib/kv.ts — duplicated rather than
-// imported because that module pulls in server-only Redis client code that
-// must never reach a 'use client' bundle. Legacy synchronous path only: the
-// durable backend never lets browser time enable a retry.
-const ANALYSIS_CLAIM_LEASE_MS = 180_000;
 
 const FAILURE_COPY: Record<InterviewAnalysisFailureKind, string> = {
   provider: 'The model provider did not return an analysis. This is not an analysis — run it again.',
@@ -28,16 +22,6 @@ const STILL_PENDING_COPY = 'Analysis is still pending. You can leave this page a
 
 const UNCONFIRMED_START_COPY =
   'The request may still have been accepted. Check the status before running it again. Running it again repeats this request rather than starting another.';
-
-function relativeTimeFrom(ms: number, nowMs: number): string {
-  const elapsed = nowMs - ms;
-  const minutes = Math.round(elapsed / 60_000);
-  if (minutes < 1) return 'less than a minute ago';
-  if (minutes === 1) return '1 minute ago';
-  if (minutes < 60) return `${minutes} minutes ago`;
-  const hours = Math.round(minutes / 60);
-  return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
-}
 
 type ReadingProps = {
   interview: StoredInterview;
@@ -143,7 +127,7 @@ function RequestErrorNotice({ error, controller }: {
     );
   }
   if (error.uncertain) {
-    // Uncertainty is never shown as a failure (UI-CF-02): a read settles it.
+    // Uncertainty is never shown as a failure: a read settles it.
     return (
       <Notice tone="neutral" eyebrow="Analysis request not confirmed" role="alert" className="mb-6">
         <p className="mt-1 text-[13px] text-ink-700">{error.message}</p>
@@ -161,55 +145,8 @@ function RequestErrorNotice({ error, controller }: {
   );
 }
 
-/** Node synchronous path, unchanged apart from the recovery row. */
-function LegacyAnalysisState({ interview, controller, reading }: {
-  interview: StoredInterview;
-  controller: InterviewAnalysisController;
-  reading: React.ReactNode;
-}) {
-  const status = analysisStatus(interview);
-  const leaseNoteId = useId();
-  // `Date.now()` is impure and may not be called during render; a running
-  // analysis's lease elapsing is exactly the kind of clock-driven UI change
-  // that needs its own tick, polled while (and only while) a claim is live.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (status !== 'running') return;
-    const interval = setInterval(() => setNowMs(Date.now()), 5_000);
-    return () => clearInterval(interval);
-  }, [status]);
-
-  const action: ActionProps = { busy: controller.submitting, busyLabel: 'Running…', onRun: controller.run };
-  if (status === 'complete' && interview.synthesis) return <>{reading}</>;
-  if (status === 'pending') return <NotScheduledNotice {...action} />;
-  if (status === 'running') {
-    const claimedAt = interview.analysis?.claimedAt;
-    const leaseElapsed = claimedAt !== undefined && nowMs - claimedAt >= ANALYSIS_CLAIM_LEASE_MS;
-    return (
-      <Notice tone="neutral" eyebrow="Analysis running">
-        <p id={leaseNoteId} className="mt-1 text-[13px] text-ink-700">
-          {claimedAt !== undefined
-            ? `An analysis started ${relativeTimeFrom(claimedAt, nowMs)}. Give it a moment, then reload.`
-            : 'An analysis is running. Give it a moment, then reload.'}
-        </p>
-        <Button
-          variant="primary"
-          className="mt-3 min-h-11"
-          disabled={!leaseElapsed || controller.submitting}
-          aria-describedby={leaseNoteId}
-          onClick={controller.run}
-        >
-          {controller.submitting ? 'Running…' : 'Run analysis'}
-        </Button>
-      </Notice>
-    );
-  }
-  if (interview.analysis?.recoveryRequired) return <RecoveryNotice {...action} />;
-  return <FailureNotice {...action} failureKind={interview.analysis?.failureKind} />;
-}
-
-/** Durable (queued) path: every UI-CF-02 row from the last confirmed state. */
-function DurableAnalysisState({ interview, controller, reading }: {
+/** Every analysis state, from the last confirmed one. */
+function AnalysisState({ interview, controller, reading }: {
   interview: StoredInterview;
   controller: InterviewAnalysisController;
   reading: React.ReactNode;
@@ -264,7 +201,7 @@ export function InterviewAnalysisPanel({ controller, ...readingProps }: ReadingP
   const { interview } = readingProps;
   const reading = <AnalysisReading {...readingProps} />;
   const { requestError, statusError } = controller;
-  // A finished reading needs nothing but the record, whatever the protocol (UI-CF-01).
+  // A finished reading needs nothing but the record.
   const readingReady = analysisStatus(interview) === 'complete' && Boolean(interview.synthesis);
 
   return (
@@ -280,12 +217,8 @@ export function InterviewAnalysisPanel({ controller, ...readingProps }: ReadingP
       )}
       {readingReady ? (
         reading
-      ) : controller.protocol === null ? (
-        <p className="text-[13px] text-ink-500">Checking analysis status…</p>
-      ) : controller.protocol === 'queued-v2' ? (
-        <DurableAnalysisState interview={interview} controller={controller} reading={reading} />
       ) : (
-        <LegacyAnalysisState interview={interview} controller={controller} reading={reading} />
+        <AnalysisState interview={interview} controller={controller} reading={reading} />
       )}
     </div>
   );

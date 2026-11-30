@@ -41,8 +41,8 @@ function aggregateFor(studyId: string) {
   };
 }
 
-describe('createStudy (ST-01)', () => {
-  it('ST-01: creates the study with a seven-day receipt and reads it back', async () => {
+describe('createStudy', () => {
+  it('creates the study with a seven-day receipt and reads it back', async () => {
     const input = await createStudyInput();
     expect(await workspaceStub().createStudy(input)).toEqual({ status: 'created', study: input.candidate, replayed: false });
     expect(await workspaceStub().getStudy({ studyId: input.candidate.id })).toEqual({ status: 'found', study: input.candidate });
@@ -53,7 +53,7 @@ describe('createStudy (ST-01)', () => {
     expect(receipt.expires_at - receipt.created_at).toBe(RECEIPT_TTL);
   });
 
-  it('ST-01: a same-key same-fingerprint replay returns the original study without a second row', async () => {
+  it('a same-key same-fingerprint replay returns the original study without a second row', async () => {
     const input = await createStudyInput();
     await workspaceStub().createStudy(input);
     await workspaceStub().replaceStudyConfig({
@@ -71,7 +71,7 @@ describe('createStudy (ST-01)', () => {
     expect(await count('idempotency_receipts')).toBe(1);
   });
 
-  it('ST-01: a reused key with another fingerprint is key-reuse', async () => {
+  it('a reused key with another fingerprint is key-reuse', async () => {
     const input = await createStudyInput();
     await workspaceStub().createStudy(input);
     const other = candidateStudy({ name: 'Different intent' });
@@ -80,7 +80,7 @@ describe('createStudy (ST-01)', () => {
     expect(await count('studies')).toBe(1);
   });
 
-  it('ST-01/ST-07: after deletion the create key is consumed and the id stays fenced', async () => {
+  it('after deletion the create key is consumed and the id stays fenced', async () => {
     const input = await createStudyInput();
     await workspaceStub().createStudy(input);
     expect(await workspaceStub().deleteStudy({ studyId: input.candidate.id, now: T0 })).toEqual({ status: 'deleted', success: true });
@@ -91,7 +91,7 @@ describe('createStudy (ST-01)', () => {
     expect(await count('studies')).toBe(0);
   });
 
-  it('ST-01: a different study already holding the candidate id conflicts', async () => {
+  it('a different study already holding the candidate id conflicts', async () => {
     const first = await createStudy();
     const clash = { ...candidateStudy(), id: first.id };
     clash.config = { ...clash.config, id: first.id, name: 'Clash' };
@@ -99,7 +99,7 @@ describe('createStudy (ST-01)', () => {
     expect((await currentStudy(first.id)).config.name).toBe(first.config.name);
   });
 
-  it('ST-01: the create quota counts only unexpired receipts and an expired key can be used again', async () => {
+  it('the create quota counts only unexpired receipts and an expired key can be used again', async () => {
     const now = Date.now();
     for (let index = 0; index < 100; index += 1) {
       await sql(
@@ -124,7 +124,7 @@ describe('createStudy (ST-01)', () => {
       .toEqual([{ target_id: reused.candidate.id }]);
   });
 
-  it('ST-01: malformed create input is refused without a write', async () => {
+  it('malformed create input is refused without a write', async () => {
     const input = await createStudyInput();
     const mismatched = { ...input, candidate: { ...input.candidate, config: { ...input.candidate.config, id: 'other-id' } } };
     expect(await workspaceStub().createStudy(mismatched)).toEqual({ status: 'unavailable' });
@@ -133,8 +133,8 @@ describe('createStudy (ST-01)', () => {
   });
 });
 
-describe('study reads (ST-01, ST-05)', () => {
-  it('ST-01: listStudies counts before loading and orders newest first with an id tie-break', async () => {
+describe('study reads', () => {
+  it('listStudies counts before loading and orders newest first with an id tie-break', async () => {
     const ids = ['a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000003'];
     const created = [T0, T0 + 1, T0 + 1];
     for (let index = 0; index < ids.length; index += 1) {
@@ -148,7 +148,7 @@ describe('study reads (ST-01, ST-05)', () => {
     expect(listed.items.map((study) => study.id)).toEqual([ids[2], ids[1], ids[0]]);
   });
 
-  it('ST-05: an undecodable study reads as absent (Redis parity), is left out of lists and is never patched', async () => {
+  it('an undecodable study reads as absent (Redis parity), is left out of lists and is never patched', async () => {
     const good = await createStudy();
     const bad = await createStudy();
     await sql(`UPDATE studies SET config_json = ? WHERE id = ?`, '{"id":', bad.id);
@@ -162,8 +162,8 @@ describe('study reads (ST-01, ST-05)', () => {
   });
 });
 
-describe('revision-bumping mutations (ST-03)', () => {
-  it('ST-03: replaceStudyConfig is an expected-revision compare-and-set that preserves count and lock', async () => {
+describe('revision-bumping mutations', () => {
+  it('replaceStudyConfig is an expected-revision compare-and-set that preserves count and lock', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     expect((await workspaceStub().persistCompletedInterview(await persistInput(participant))).status).toBe('created');
@@ -183,7 +183,7 @@ describe('revision-bumping mutations (ST-03)', () => {
     expect((await currentStudy(study.id)).revision).toBe(2);
   });
 
-  it('ST-03: toggling access retains the revision and patches only linksEnabled', async () => {
+  it('toggling access retains the revision and patches only linksEnabled', async () => {
     const study = await createStudy({ interviewerInstructions: 'Keep it synthetic.' });
     const disabled = await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 });
     expect(disabled).toEqual({
@@ -197,8 +197,8 @@ describe('revision-bumping mutations (ST-03)', () => {
   });
 });
 
-describe('deleteStudy (ST-07)', () => {
-  it('ST-07: a refused populated delete has no side effects, so later edits and saves still succeed', async () => {
+describe('deleteStudy', () => {
+  it('a refused populated delete has no side effects, so later edits and saves still succeed', async () => {
     const study = await createStudy();
     const project = await workspaceStub().createProject({ name: 'Refused deletion project' });
     if (project.status !== 'created') throw new Error('project create failed');
@@ -238,7 +238,7 @@ describe('deleteStudy (ST-07)', () => {
     expect(edited.status).toBe('updated');
   });
 
-  it('ST-07: deleting an unknown study succeeds without writing anything', async () => {
+  it('deleting an unknown study succeeds without writing anything', async () => {
     const seq = await mutationSeq();
     expect(await workspaceStub().deleteStudy({ studyId: 'b0000000-0000-4000-8000-00000000000f', now: T0 }))
       .toEqual({ status: 'deleted', success: true });
@@ -246,7 +246,7 @@ describe('deleteStudy (ST-07)', () => {
     expect(await mutationSeq()).toBe(seq);
   });
 
-  it('ST-07: deletion cascades links, consent and aggregate, fences the id through restart and marks the receipt', async () => {
+  it('deletion cascades links, consent and aggregate, fences the id through restart and marks the receipt', async () => {
     const input = await createStudyInput();
     await workspaceStub().createStudy(input);
     const study = input.candidate;
@@ -281,8 +281,8 @@ describe('deleteStudy (ST-07)', () => {
   });
 });
 
-describe('maintenance holds (OPS-01)', () => {
-  it('OPS-01: researcher mutations are held outside open while reads continue', async () => {
+describe('maintenance holds', () => {
+  it('researcher mutations are held outside open while reads continue', async () => {
     const study = await createStudy();
     await setMaintenance('draining');
     expect(await workspaceStub().createStudy(await createStudyInput())).toEqual({ status: 'held', reason: 'maintenance' });

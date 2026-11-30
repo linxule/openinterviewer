@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
 /**
- * M7: the authored consent text renders as a serif reading sheet, showing
+ * The authored consent text renders as a serif reading sheet, showing
  * the generated default when the field is blank so a researcher can check
  * the exact text their participants will sign before saving.
  */

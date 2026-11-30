@@ -1,4 +1,4 @@
-// Study lists past one RPC response (ST-08). The object pages studies by
+// Study lists past one RPC response. The object pages studies by
 // keyset over (created_at DESC, id DESC) within a stored-byte budget and
 // replies in the requested view: list items (summary) or whole studies (full);
 // the durable client assembles pages up to a Worker byte ceiling and answers
@@ -140,8 +140,8 @@ function storeOn(namespace: unknown) {
   return createDurableWorkspaceStore({ namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
 }
 
-describe('study lists in workerd (ST-08)', () => {
-  it('ST-08: the large study config fixture is valid and within the create body cap', () => {
+describe('study lists in workerd', () => {
+  it('the large study config fixture is valid and within the create body cap', () => {
     const config = largeConfig(studyId(0));
     expect(validateStudyConfigForCreate(config, { id: config.id, createdAt: config.createdAt }).ok).toBe(true);
     const body = encoder.encode(JSON.stringify({ config })).byteLength;
@@ -149,7 +149,7 @@ describe('study lists in workerd (ST-08)', () => {
     expect(body).toBeGreaterThan(0.9 * STUDY_MUTATION_MAX_BYTES);
   });
 
-  it('ST-08: 300 maximum-size studies (about 37 MB) list in full as items, never a failed RPC or a 413', async () => {
+  it('300 maximum-size studies (about 37 MB) list in full as items, never a failed RPC or a 413', async () => {
     const bytes = await insertLargeStudies(300);
     expect(bytes).toBeGreaterThan(RPC_LIMIT_BYTES);
     const events = captureStoreEvents();
@@ -168,7 +168,7 @@ describe('study lists in workerd (ST-08)', () => {
     expect(events().filter((event) => event.reason === 'unavailable')).toEqual([]);
   });
 
-  it('ST-08: the route maximum of 1,000 maximum-size studies (about 124 MB stored) lists in full', async () => {
+  it('the route maximum of 1,000 maximum-size studies (about 124 MB stored) lists in full', async () => {
     const bytes = await insertLargeStudies(1_000);
     expect(bytes).toBeGreaterThan(3 * RPC_LIMIT_BYTES);
 
@@ -180,7 +180,7 @@ describe('study lists in workerd (ST-08)', () => {
     expect(await storeOn(testEnv.WORKSPACE_STORE).listStudies(999, SUMMARY)).toEqual({ status: 'too-large', count: 1_000, maximum: 999 });
   });
 
-  it('ST-08: past the Worker ceiling (1,000 studies with 10,000-character CJK descriptions) the list is too-large, never partial', async () => {
+  it('past the Worker ceiling (1,000 studies with 10,000-character CJK descriptions) the list is too-large, never partial', async () => {
     const rows = Array.from({ length: 1_000 }, (_, index) => ({
       id: studyId(index),
       config: studyConfig(studyId(index), { description: '研'.repeat(10_000) }),
@@ -196,7 +196,7 @@ describe('study lists in workerd (ST-08)', () => {
     expect(await storeOn(testEnv.WORKSPACE_STORE).listStudies(1_000, SUMMARY)).toEqual({ status: 'too-large', count: 1_000, maximum: 1_000 });
   });
 
-  it('ST-08: in the full view, 300 maximum-size studies are too-large at the Worker ceiling, never a failed RPC or a partial list', async () => {
+  it('in the full view, 300 maximum-size studies are too-large at the Worker ceiling, never a failed RPC or a partial list', async () => {
     const bytes = await insertLargeStudies(300);
     expect(bytes).toBeGreaterThan(RPC_LIMIT_BYTES);
     const events = captureStoreEvents();
@@ -212,7 +212,7 @@ describe('study lists in workerd (ST-08)', () => {
     expect(events().filter((event) => event.reason === 'unavailable')).toEqual([]);
   });
 
-  it('ST-08: a full view that fits spans several pages and lists whole studies, newest first, once each', async () => {
+  it('a full view that fits spans several pages and lists whole studies, newest first, once each', async () => {
     const rows = 80;
     const bytes = await insertLargeStudies(rows);
     expect(bytes).toBeGreaterThan(2 * LIST_STUDIES_PAGE_BYTES);
@@ -225,13 +225,13 @@ describe('study lists in workerd (ST-08)', () => {
     expect(encoder.encode(JSON.stringify(listed.items)).byteLength).toBeLessThan(MAX_LIST_STUDIES_BYTES);
   });
 
-  it('ST-08: an unpaged request whose studies exceed one response is too-large at the object, never a reply past the RPC limit', async () => {
+  it('an unpaged request whose studies exceed one response is too-large at the object, never a reply past the RPC limit', async () => {
     const bytes = await insertLargeStudies(300);
     expect(bytes).toBeGreaterThan(RPC_LIMIT_BYTES);
     expect(await listPage({ maximum: 1_000 })).toEqual({ status: 'too-large', count: 300, maximum: 1_000 });
   });
 
-  it('ST-08: studies spanning several pages load intact, newest first, once each', async () => {
+  it('studies spanning several pages load intact, newest first, once each', async () => {
     const rows = 80;
     const bytes = await insertLargeStudies(rows);
     expect(bytes).toBeGreaterThan(2 * LIST_STUDIES_PAGE_BYTES);
@@ -244,7 +244,7 @@ describe('study lists in workerd (ST-08)', () => {
   });
 });
 
-describe('listStudies keyset pages (ST-08)', () => {
+describe('listStudies keyset pages', () => {
   /** The page cost of each study newest first, as the object budgets it. */
   async function costs(): Promise<number[]> {
     const rows = await sql<{ bytes: number }>(
@@ -265,13 +265,13 @@ describe('listStudies keyset pages (ST-08)', () => {
     throw new Error('paging did not finish');
   }
 
-  it('ST-08: an empty workspace is one final empty page', async () => {
+  it('an empty workspace is one final empty page', async () => {
     await workspaceStub().readiness();
     expect(await listPage({ maximum: 10, page: { cursor: null, maxPageBytes: LIST_STUDIES_PAGE_BYTES } }))
       .toEqual({ status: 'ok', items: [], nextCursor: null, count: 0 });
   });
 
-  it('ST-08: a budget that exactly fits some rows ends the page there; one that fits all rows ends the listing', async () => {
+  it('a budget that exactly fits some rows ends the page there; one that fits all rows ends the listing', async () => {
     const ids = await insertSmallStudies([T0 - 1, T0 - 2, T0 - 3]);
     const [first, second, third] = await costs();
 
@@ -287,7 +287,7 @@ describe('listStudies keyset pages (ST-08)', () => {
     expect([whole.items.map((study) => study.id), whole.nextCursor]).toEqual([ids, null]);
   });
 
-  it('ST-08: a study larger than the page budget is a page by itself, so paging always advances', async () => {
+  it('a study larger than the page budget is a page by itself, so paging always advances', async () => {
     const all = [0, 1, 2].map((index) => ({ id: studyId(index), config: largeConfig(studyId(index)), createdAt: T0 - index }));
     await insertStudies(all);
     const [largest] = await costs();
@@ -298,12 +298,12 @@ describe('listStudies keyset pages (ST-08)', () => {
     expect(await drain(1)).toEqual(all.map((row) => row.id));
   });
 
-  it('ST-08: equal creation times page by id without skipping or repeating a study', async () => {
+  it('equal creation times page by id without skipping or repeating a study', async () => {
     const ids = await insertSmallStudies([T0, T0, T0, T0 - 1]);
     expect(await drain(1)).toEqual([ids[2], ids[1], ids[0], ids[3]]);
   });
 
-  it('ST-08: studies created or deleted between pages never shift the cursor; studies present throughout appear exactly once', async () => {
+  it('studies created or deleted between pages never shift the cursor; studies present throughout appear exactly once', async () => {
     const ids = await insertSmallStudies([T0 - 10, T0 - 20, T0 - 30, T0 - 40]);
     const first = await okPage({ maximum: 100, page: { cursor: null, maxPageBytes: 1 } });
     expect(first.items.map((study) => study.id)).toEqual([ids[0]]);
@@ -323,7 +323,7 @@ describe('listStudies keyset pages (ST-08)', () => {
     expect(new Set([ids[0], ...rest]).size).toBe(4);
   });
 
-  it('ST-08: every page re-counts the collection against the maximum', async () => {
+  it('every page re-counts the collection against the maximum', async () => {
     await insertSmallStudies([T0 - 1, T0 - 2, T0 - 3]);
     const first = await okPage({ maximum: 3, page: { cursor: null, maxPageBytes: 1 } });
     const extra = 'c0000000-0000-4000-8000-000000000003';
@@ -332,7 +332,7 @@ describe('listStudies keyset pages (ST-08)', () => {
       .toEqual({ status: 'too-large', count: 4, maximum: 3 });
   });
 
-  it('ST-08: an undecodable study is left out while the cursor still moves past it', async () => {
+  it('an undecodable study is left out while the cursor still moves past it', async () => {
     const ids = await insertSmallStudies([T0 - 1, T0 - 2, T0 - 3]);
     await sql(`UPDATE studies SET config_json = ? WHERE id = ?`, '{"id":', ids[1]);
     captureStoreEvents();
@@ -341,7 +341,7 @@ describe('listStudies keyset pages (ST-08)', () => {
     expect(await drain(1)).toEqual([ids[0], ids[2]]);
   });
 
-  it('ST-08: a malformed id or creation time on the last row of a page neither fails nor stalls the listing', async () => {
+  it('a malformed id or creation time on the last row of a page neither fails nor stalls the listing', async () => {
     const ids = await insertSmallStudies([T0 - 1, T0 - 2, T0 - 3, T0 - 4, 1]);
     await sql(`UPDATE studies SET id = 'bad id!' WHERE id = ?`, ids[1]);
     await sql(`UPDATE studies SET created_at = 7.5 WHERE id = ?`, ids[2]);
@@ -358,7 +358,7 @@ describe('listStudies keyset pages (ST-08)', () => {
     expect(listed.status === 'ok' && listed.items.map((study) => study.id)).toEqual([ids[0], ids[4]]);
   });
 
-  it('ST-08: the view only chooses the projection (full by default); pages and cursors are the same, and an unknown view is unavailable', async () => {
+  it('the view only chooses the projection (full by default); pages and cursors are the same, and an unknown view is unavailable', async () => {
     const ids = await insertSmallStudies([T0 - 1, T0 - 2]);
     const first = { cursor: null, maxPageBytes: 1 };
 
@@ -378,7 +378,7 @@ describe('listStudies keyset pages (ST-08)', () => {
     }
   });
 
-  it('ST-08: malformed page requests are unavailable and the object caps any requested budget', async () => {
+  it('malformed page requests are unavailable and the object caps any requested budget', async () => {
     await insertSmallStudies([T0 - 1]);
     for (const page of [
       { cursor: 'not-a-cursor', maxPageBytes: 1 },
@@ -400,7 +400,7 @@ describe('listStudies keyset pages (ST-08)', () => {
   });
 });
 
-describe('durable client study list assembly (ST-08)', () => {
+describe('durable client study list assembly', () => {
   function fakeNamespace(answer: (input: { page: { cursor: string | null; maxPageBytes: number } }) => unknown) {
     const calls: unknown[] = [];
     const namespace = {
@@ -416,7 +416,7 @@ describe('durable client study list assembly (ST-08)', () => {
 
   const study = (id: string) => ({ id }) as unknown as StudyListItem;
 
-  it('ST-08: concatenates pages by cursor and refuses inconsistent or oversized paging', async () => {
+  it('concatenates pages by cursor and refuses inconsistent or oversized paging', async () => {
     captureStoreEvents();
     const pages: Record<string, unknown> = {
       start: { status: 'ok', items: [study('c'), study('b')], nextCursor: '2:b', count: 3 },
@@ -446,7 +446,7 @@ describe('durable client study list assembly (ST-08)', () => {
     expect(await storeOn(thrown.namespace).listStudies(5, SUMMARY)).toEqual({ status: 'unavailable' });
   });
 
-  it('ST-08: the assembled bytes stop at the Worker ceiling, and later pages ask only for what is left', async () => {
+  it('the assembled bytes stop at the Worker ceiling, and later pages ask only for what is left', async () => {
     const big = { id: 'big', padding: 'p'.repeat(3 * 1024 * 1024) } as unknown as StudyListItem;
     let served = 0;
     const endless = fakeNamespace(() => {

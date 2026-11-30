@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
-import { getAuthorizedResearcherStudyContext, type ResearcherContext } from '@/lib/researcherContext';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
+import { getRequestContext, type ResearcherContext } from '@/lib/researcherContext';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { mapReadinessHold, mapStudyLoad, RESEARCHER_MUTATION_STATES } from '@/lib/ownedStudies';
-import { isDurableWorkspaceStore } from '@/lib/storage/types';
+import { mapReadinessHold, mapStudyLoad, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 import type { StoredStudy } from '@/types';
 import type { ExplorationAnswer, ExplorationStorePort } from './types';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS } from './types';
@@ -14,20 +13,17 @@ export const explorationJson = (body: unknown, status = 200) => NextResponse.jso
 });
 
 export async function explorationContext(studyId: string, mutation = false): Promise<
-  { ok: true; context: ResearcherContext; study: StoredStudy; notebook: ExplorationStorePort | undefined }
+  { ok: true; context: ResearcherContext; study: StoredStudy; notebook: ExplorationStorePort }
   | { ok: false; response: NextResponse }
 > {
   const notReady = deploymentNotReadyResponse(EXPLORATION_ROUTE);
   if (notReady) return { ok: false, response: notReady };
-  const gated = await getAuthorizedResearcherStudyContext(studyId, 'read');
-  const denied = configurationRequiredResponse(gated);
+  const gated = await getRequestContext();
+  const denied = workspaceUnavailableResponse(gated);
   if (denied) return { ok: false, response: denied };
-  if (!gated.authorized || !gated.context) return { ok: false, response: explorationJson({
-    error: gated.error || 'Unauthorized', retryable: gated.retryable,
-    ...(gated.code ? { code: gated.code } : {}),
-  }, gated.statusCode ?? 401) };
+  if (!gated.authorized || !gated.context) return { ok: false, response: explorationJson({ error: gated.error || 'Unauthorized' }, 401) };
   const context = gated.context;
-  if (mutation && isDurableWorkspaceStore(context.store)) {
+  if (mutation) {
     const readiness = await context.store.readiness();
     if (readiness.status === 'unavailable') return { ok: false, response: explorationJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503) };
     const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, EXPLORATION_ROUTE);

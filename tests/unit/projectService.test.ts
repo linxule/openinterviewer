@@ -17,10 +17,10 @@ describe('project client', () => {
     const result = await exportProjectTranscriptsChecked(id);
     expect(result.status).toBe('ok'); if (result.status === 'ok') expect(result.value.filename).toBe('project.md');
   });
-  it('does not confuse hosted refusal or invalid snapshots with an empty project list', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ code: 'PROJECTS_STANDALONE_ONLY' }, { status: 501 })).mockResolvedValueOnce(Response.json({ projects: [], memberships: [] }));
+  it('does not confuse a refusal or an invalid snapshot with an empty project list', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ code: 'DEPLOYMENT_NOT_READY' }, { status: 503 })).mockResolvedValueOnce(Response.json({ projects: [], memberships: [] }));
     vi.stubGlobal('fetch', fetch);
-    expect(await listProjects()).toMatchObject({ status: 'error', code: 'PROJECTS_STANDALONE_ONLY' });
+    expect(await listProjects()).toMatchObject({ status: 'error', code: 'DEPLOYMENT_NOT_READY' });
     expect((await listProjects()).status).toBe('error');
   });
   it('uses bounded explicit writes without create receipts or automatic retries', async () => {

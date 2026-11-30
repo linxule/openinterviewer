@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// build:cloudflare (RT-04). Builds the one deployable Worker artifact and a
+// build:cloudflare. Builds the one deployable Worker artifact and a
 // non-secret release manifest. Never provisions, never deploys, never reads
 // credentials. The artifact directory is what tests and deploy both consume:
 //
@@ -69,12 +69,7 @@ async function main(argv) {
   if (!existsSync(configPath)) fail(`wrangler config not found: ${configArg}`);
 
   const config = readJsonc(configPath);
-  const buildEnv = minimalEnv({
-    // Prerendered researcher shells call isHostedMode() at build time.
-    DEPLOYMENT_TARGET: 'cloudflare',
-    DEPLOYMENT_MODE: 'standalone',
-    AI_TRANSPORT: 'direct',
-  });
+  const buildEnv = minimalEnv();
 
   console.log('• OpenNext build');
   await run(binPath('opennextjs-cloudflare'), openNextBuildArgs(configPath), { env: buildEnv });

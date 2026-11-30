@@ -1,4 +1,4 @@
-// VERIFY-01: the production-artifact launchers (the artifact harness, the
+// the production-artifact launchers (the artifact harness, the
 // Cloudflare browser server and the restart runner) remove credential-like
 // variables from their own environment before wrangler is loaded, so no
 // inherited provider or cloud credential can reach wrangler, workerd or a
@@ -47,7 +47,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('VERIFY-01 credential-free artifact launchers', () => {
+describe('credential-free artifact launchers', () => {
   it('the shared rule matches credential names and nothing ordinary', () => {
     expect(inheritedCredentialNames({
       CLOUDFLARE_API_TOKEN: 'x',
@@ -57,7 +57,7 @@ describe('VERIFY-01 credential-free artifact launchers', () => {
       SESSION_SECRET: 'x',
       UPSTASH_REDIS_REST_URL: 'x',
       KV_REST_API_URL: 'x',
-      VERCEL_OIDC_TOKEN: 'x',
+      CF_AI_GATEWAY_TOKEN: 'x',
       PATH: 'x',
       HOME: 'x',
       CI: 'true',
@@ -67,13 +67,13 @@ describe('VERIFY-01 credential-free artifact launchers', () => {
       PLAYWRIGHT_BROWSERS_PATH: 'x',
     })).toEqual([
       'ADMIN_PASSWORD',
+      'CF_AI_GATEWAY_TOKEN',
       'CLOUDFLARE_ACCOUNT_ID',
       'CLOUDFLARE_API_TOKEN',
       'KV_REST_API_URL',
       'OPENAI_API_KEY',
       'SESSION_SECRET',
       'UPSTASH_REDIS_REST_URL',
-      'VERCEL_OIDC_TOKEN',
     ]);
   });
 

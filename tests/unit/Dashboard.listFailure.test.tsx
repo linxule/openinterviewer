@@ -1,4 +1,4 @@
-// UI-CF-02: a per-study interview list that cannot be read is never shown as
+// A per-study interview list that cannot be read is never shown as
 // "No Interviews Yet". Renders the real Dashboard and storageService; only
 // HTTP is scripted.
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
@@ -48,7 +48,7 @@ async function selectStudy() {
   fireEvent.change(screen.getByRole('combobox'), { target: { value: STUDY_ID } });
 }
 
-describe('Dashboard per-study list (UI-CF-02)', () => {
+describe('Dashboard per-study list', () => {
   it('lists the study\'s interviews when the read succeeds', async () => {
     await selectStudy();
 

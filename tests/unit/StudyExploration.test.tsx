@@ -15,7 +15,7 @@ const study = makeStoredStudy({ id: 'study-explore', config: makeStudyConfig({ i
 const interview = makeStoredInterview({ id: 'failed-analysis', studyId: study.id, studyRevision: 1, synthesis: null, transcript: [{ id: 'ai', role: 'ai', content: 'What concerned you?', timestamp: 10 }, { id: 'user', role: 'user', content: 'The application assumes I always have internet access.', timestamp: 20 }] });
 const dataset: DatasetDescription = { manifest: { studyId: study.id, selection: {}, sources: [{ interviewId: interview.id, studyRevision: 1, contentHash: 'a'.repeat(64) }], totalSaved: 3, selectedCount: 1, excludedCount: 2, unknownProfileCount: 1, pendingAnalysisCount: 1, sourceFingerprint: 'b'.repeat(64) }, revisions: [{ revision: 1, count: 3, analyzedCount: 0 }], profileFields: [{ id: 'age', label: 'Age at collection', required: false, extractionHint: 'Recorded age' }], historicalProfileUnknownCount: 1 };
 const answer: ExplorationAnswer = { id: 'answer-one', studyId: study.id, question: 'What unexpected concern was overlooked?', scope: dataset.manifest, createdAt: 1000, updatedAt: 1001, status: 'complete', requestFingerprint: 'c'.repeat(64), promptVersion: 1, execution: { provider: 'gemini', requestedModel: 'gemini-fixture', model: 'gemini-fixture' }, result: { answer: 'Offline access is an overlooked concern.', findings: [{ heading: 'Connectivity assumptions', interpretation: 'The selected participant questioned a constant-connection assumption.', supporting: [{ interviewId: interview.id, turnIndex: 2, quote: 'I always have internet access' }], challenging: [], uncertain: [] }], limitations: ['One selected interview cannot establish prevalence.'] } };
-const renderExplore = () => render(<StudyExploration study={study} interviews={[interview]} disabled={false} onDatasetApply={vi.fn()} />);
+const renderExplore = () => render(<StudyExploration study={study} interviews={[interview]} onDatasetApply={vi.fn()} />);
 async function applyAndAsk() {
   await screen.findByRole('button', { name: 'Apply dataset selection' });
   fireEvent.click(screen.getByRole('button', { name: 'Apply dataset selection' }));
@@ -70,13 +70,12 @@ describe('transcript-backed study exploration', () => {
     expect(api.askStudyQuestion).not.toHaveBeenCalled();
   });
 
-  it('shows requested and served models separately and does not call a Vercel route direct', async () => {
-    api.listStudyExplorationsPage.mockResolvedValue({ answers: [{ ...answer, execution: { provider: 'gemini', requestedModel: 'gemini-latest', model: 'gemini-served-snapshot', routedProvider: 'google' } }], nextCursor: null });
+  it('shows requested and served models separately, with the provider OpenRouter routed to', async () => {
+    api.listStudyExplorationsPage.mockResolvedValue({ answers: [{ ...answer, execution: { provider: 'openrouter', requestedModel: 'google/gemini-latest', model: 'google/gemini-served-snapshot', routedProvider: 'google' } }], nextCursor: null });
     renderExplore();
-    const provenance = await screen.findByText(/^Provider gemini · Served model gemini-served-snapshot/);
-    expect(provenance).toHaveTextContent('Requested model gemini-latest');
-    expect(provenance).toHaveTextContent('Routed provider google · Vercel AI Gateway');
-    expect(provenance).not.toHaveTextContent('Direct provider transport');
+    const provenance = await screen.findByText(/^Provider openrouter · Served model google\/gemini-served-snapshot/);
+    expect(provenance).toHaveTextContent('Requested model google/gemini-latest');
+    expect(provenance).toHaveTextContent('Routed provider google · Direct provider transport');
   });
 
   it('replays the exact unknown attempt key and payload rather than starting another paid request', async () => {

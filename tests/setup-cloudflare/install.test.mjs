@@ -404,7 +404,7 @@ function assertUntouchedForeign(sandbox, before) {
   if (after.workers['oi-acme']?.vars?.FOREIGN) assert.deepEqual(Object.keys(after.workers['oi-acme'].secrets), ['FOREIGN_SECRET']);
 }
 
-// Regression tests for resume-time ownership (SETUP-01, VERIFY-04): a receipt
+// Regression tests for resume-time ownership: a receipt
 // attempt marker alone must never let resume adopt a resource.
 describe('setup:cloudflare resume never adopts unrelated resources', { concurrency: 6 }, () => {
   test('a local deploy.mjs refusal leaves no Worker attempt, and a Worker that appears later is refused', async (t) => {
@@ -541,7 +541,7 @@ describe('setup:cloudflare resume never adopts unrelated resources', { concurren
   });
 });
 
-// Regression tests for the origin binding (gap review F2) and the shared
+// Regression tests for the origin binding and the shared
 // deploy environment.
 describe('setup:cloudflare origin binding and tool environment', { concurrency: 6 }, () => {
   test('a custom origin answered by another installation cannot stand in for this Worker\'s workspace', async (t) => {

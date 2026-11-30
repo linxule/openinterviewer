@@ -1,4 +1,4 @@
-// update (SETUP-01, SETUP-02, SETUP-05): deploy a new checked artifact to an
+// update: deploy a new checked artifact to an
 // existing installation, or run one explicit key operation.
 // Regenerates the installation config from the current template + receipt,
 // refuses on drift, never rotates generated secrets or the epoch, and never
@@ -64,22 +64,21 @@ const KEY_OPERATIONS = ['add-provider-key', 'rotate-provider-key', 'rotate-ai-ga
  */
 export const ADMIN_PASSWORD_SESSION_NOTES = [
   'Researcher sessions signed in before this rotation stay valid until they expire (up to 7 days after sign-in): a session is signed with SESSION_SECRET, not the password, and sign-out only clears the cookie in that browser.',
-  'The installer never rotates SESSION_SECRET. To end every researcher session after a leaked password, see RUNBOOK.md, administrator password.',
+  'The installer never rotates SESSION_SECRET. To end every researcher session after a leaked password, see docs/operations/runbook.md, administrator password.',
 ];
 
 /**
- * What a transport switch means for consent (RT-11, D9; RUNBOOK, transport
- * switch). Printed before --change-ai-transport acts.
+ * What a transport switch means for consent (docs/operations/runbook.md, transport switch). Printed before --change-ai-transport acts.
  */
 export const TRANSPORT_CONSENT_NOTES = {
   [GATEWAY_TRANSPORT]: [
-    'Consent (RT-11): participants who consented under direct transport are not covered by the gateway. Their next greeting or interview turn gets 409 TRANSPORT_NOT_DISCLOSED until they reopen the link and accept the Cloudflare AI Gateway notice; their saves still succeed.',
+    'Consent: participants who consented under direct transport are not covered by the gateway. Their next greeting or interview turn gets 409 TRANSPORT_NOT_DISCLOSED until they reopen the link and accept the Cloudflare AI Gateway notice; their saves still succeed.',
     'Interviews consented under direct are analyzed, retried, aggregated and used for follow-up only on direct: on the gateway their queued analysis finishes failed (transport-not-disclosed, no provider request) and those researcher actions are refused (409).',
     'New consents disclose Cloudflare AI Gateway (processing possibly outside the EU); approved studies may need an ethics amendment for that notice.',
-    'Drain first: set the workspace to draining and wait for no pending, claimed or started jobs and no active sessions (up to the 4-hour consent lifetime), then run this, then reopen (RUNBOOK, transport switch).',
+    'Drain first: set the workspace to draining and wait for no pending, claimed or started jobs and no active sessions (up to the 4-hour consent lifetime), then run this, then reopen (docs/operations/runbook.md, transport switch).',
   ],
   direct: [
-    'Consent (RT-11): direct transport covers every disclosure, so sessions and interviews consented under the gateway continue, sent straight to each provider. New consents show the direct notice; a consent page opened under the gateway notice gets 409 DISCLOSURE_CHANGED and is reopened.',
+    'Consent: direct transport covers every disclosure, so sessions and interviews consented under the gateway continue, sent straight to each provider. New consents show the direct notice; a consent page opened under the gateway notice gets 409 DISCLOSURE_CHANGED and is reopened.',
     'The Run token stays bound and the gateway is kept (the installer never deletes one); switching back to the gateway reuses both.',
   ],
 };
@@ -235,7 +234,7 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
 
 /**
  * A secret upload deploys a new Worker version built from the latest one
- * (gw-final §11 item 12, UNVERIFIED on Cloudflare). Before a secret-only
+ * (not verified on Cloudflare). Before a secret-only
  * operation the newest deployment must be a checked release or one this
  * installer observed: it carries deploy.mjs's `openinterviewer <commit>`
  * message (an installer update or the CI promotion, which both deploy a
@@ -281,7 +280,7 @@ async function newestDeploymentId(receipt, wrangler) {
 }
 
 async function finishWithVerification(ctx, receipt, { operation, version, onHeldLines, failure, onFailureHints, doneLine, gatewayApi = null }) {
-  // Held is accepted as a settled outcome: the RUNBOOK drains the
+  // Held is accepted as a settled outcome: the runbook drains the
   // workspace before a deploy, so a held workspace is expected here.
   const verification = await verifyInstallation({
     template: ctx.template,
@@ -421,7 +420,7 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
     gatewayApi,
     onHeldLines: [
       `${verb} ${label} on ${names.worker}; the workspace is held in a maintenance state (draining, frozen or recovery).`,
-      'Run verify after reopening it (RUNBOOK.md, maintenance modes).',
+      'Run verify after reopening it (docs/operations/runbook.md, maintenance states).',
     ],
     failure: `update ${verb.toLowerCase()} ${label}`,
     onFailureHints: [`${token ? 'The token' : password ? 'The password' : 'The key'} is bound; check the readiness errors above (for example a placeholder value) and rotate it if needed.`],
@@ -465,7 +464,7 @@ async function forgetOperation(ctx, receipt, bound, operation, { gatewayApi = nu
     gatewayApi,
     onHeldLines: [
       `Forgot ${keyNames.join(', ')} on ${names.worker}; the workspace is held in a maintenance state (draining, frozen or recovery).`,
-      'Run verify after reopening it (RUNBOOK.md, maintenance modes).',
+      'Run verify after reopening it (docs/operations/runbook.md, maintenance states).',
     ],
     failure: `update forgot ${keyNames.join(', ')}`,
     onFailureHints: ['The receipt no longer records the key; check the readiness errors above.'],
@@ -553,7 +552,7 @@ async function transportOperation(ctx, receipt, wrangler, bound, operation, pend
     gatewayApi,
     onHeldLines: [
       `Deployed ${artifact.commit.slice(0, 12)} to ${names.worker} with AI_TRANSPORT=${to}; the workspace is held in a maintenance state (draining, frozen or recovery).`,
-      'Reopen it when ready (RUNBOOK.md, transport switch), then run verify.',
+      'Reopen it when ready (docs/operations/runbook.md, transport switch), then run verify.',
     ],
     failure: `update switched ${names.worker} to ${to}`,
     onFailureHints: ['Check the readiness errors above. Switching back to direct is always covered by consent.'],
@@ -719,10 +718,10 @@ export async function updateCommand(ctx) {
       gatewayApi,
       onHeldLines: [
         `Deployed ${artifact.commit.slice(0, 12)} to ${names.worker}; the workspace is held in a maintenance state (draining, frozen or recovery).`,
-        'Run verify after reopening it (RUNBOOK.md, maintenance modes).',
+        'Run verify after reopening it (docs/operations/runbook.md, maintenance states).',
       ],
       failure: `update deployed ${artifact.commit.slice(0, 12)}`,
-      onFailureHints: ['Roll forward with a fix, or follow the rollback procedure in 04-verification-and-cutover.md (OPS-03).'],
+      onFailureHints: ['Roll forward with a fix, or follow the rollback procedure in docs/operations/runbook.md (release classification and application rollback).'],
       doneLine: `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}.`,
     });
   } finally {

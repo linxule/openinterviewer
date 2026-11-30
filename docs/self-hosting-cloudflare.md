@@ -1,24 +1,22 @@
 # Self-host on Cloudflare
 
-Cloudflare is the recommended target for a standalone instance, and the project's own instance runs this way. One Worker runs the Next.js app, a SQLite Durable Object workspace stores every research record, and a Queue runs background analysis. A guided installer (`npm run setup:cloudflare`) plans, applies, resumes, updates and verifies each installation.
+An installation runs in your own Cloudflare account, and the project's own instance runs this way. One Worker runs the Next.js app, a SQLite Durable Object workspace stores every research record, and a Queue runs background analysis. A guided installer (`npm run setup:cloudflare`) plans, applies, resumes, updates and verifies each installation.
 
-This page covers what you need and the main steps. The [installer guide](operations/cloudflare-migration/INSTALLER.md) is the full reference for every command and option. The [operator runbook](operations/cloudflare-migration/RUNBOOK.md) covers maintenance modes, operational backup/import, restore and rollback.
+This page covers what you need and the main steps. The [installer guide](operations/installer.md) is the full reference for every command and option. The [operator runbook](operations/runbook.md) covers maintenance modes, operational backup/import, restore and rollback.
 
-## How the Cloudflare target works
+## How an installation works
 
-The Next.js app runs through [OpenNext](https://opennext.js.org/cloudflare). Provider keys belong to the installation. They are sent directly or through the installation's own Cloudflare AI Gateway (`--ai-transport cloudflare-gateway`: logging, caching, retries and fallback off; see [AI transport in the installer guide](operations/cloudflare-migration/INSTALLER.md#ai-transport-cloudflare-ai-gateway)).
+The Next.js app runs through [OpenNext](https://opennext.js.org/cloudflare). Provider keys belong to the installation. They are sent directly or through the installation's own Cloudflare AI Gateway (`--ai-transport cloudflare-gateway`: logging, caching, retries and fallback off; see [AI transport in the installer guide](operations/installer.md#ai-transport-cloudflare-ai-gateway)).
 
-Vercel AI Gateway and hosted researcher accounts are not available on this target. Design, limits and every deviation from the migration specification are recorded in [`docs/operations/cloudflare-migration/`](operations/cloudflare-migration/IMPLEMENTATION.md).
-
-On Cloudflare, analysis after a participant saves runs as a background job. The [research guide explains its states](research-guide.md#what-participants-do), including "needs recovery".
+An installation has one researcher login (`ADMIN_PASSWORD`). Analysis after a participant saves runs as a background job. The [research guide explains its states](research-guide.md#what-participants-do), including "needs recovery".
 
 ## What you need
 
 - A Cloudflare account with Workers, Durable Objects and Queues.
 - `npx wrangler login`.
 - The key of the default provider (`--provider`). You can also add the keys of the other providers with `--provider-keys`, or later with `update --add-provider-key`, without a redeploy.
-- An administrator password of 16 characters or more whose sign-in body fits Cloudflare's 1 KiB limit. That is at most 1,009 ASCII characters, and fewer with multi-byte or JSON-escaped characters. The installer refuses a longer one, and `npm run setup:check -- --target cloudflare` reports it as `env.ADMIN_PASSWORD.too_long`.
-- For the local release check: a clean checkout (no uncommitted changes and no untracked files outside `.gitignore`), a local `redis-server` (or Docker) and Playwright browsers.
+- An administrator password of 16 characters or more whose sign-in body fits Cloudflare's 1 KiB limit. That is at most 1,009 ASCII characters, and fewer with multi-byte or JSON-escaped characters. The installer refuses a longer one, and `npm run setup:check` reports it as `env.ADMIN_PASSWORD.too_long`.
+- For the local release check: a clean checkout (no uncommitted changes and no untracked files outside `.gitignore`) and Playwright's Chromium (`npx playwright install chromium`).
 
 ## Choose a Workers plan
 
@@ -33,7 +31,7 @@ Use the checked-in tooling. It never provisions or deploys implicitly.
 ```bash
 npm ci
 npm run build:cloudflare                  # builds dist/cloudflare/artifact; refuses if .env*/.dev.vars files are present
-npm run check:cloudflare -- --skip-build  # full local release matrix on that artifact; writes the receipt deploy requires
+npm run check:cloudflare -- --skip-build  # every release lane on that artifact; writes the receipt deploy requires
 npm run setup:cloudflare -- plan --install <name> --env production --provider openai --jurisdiction eu
 # Credentials come from your secret manager on stdin. The template holds op:// references only
 # and lives outside the checkout: an untracked file there makes the checkout dirty and apply refuses.
@@ -67,15 +65,15 @@ Staging is always a separately named Worker with its own storage, Queue, secrets
 
 ### Why there is no Deploy to Cloudflare button
 
-A one-click Deploy to Cloudflare button is not offered. The button deploys through Workers Builds, which would become a second deployment owner. It also cannot perform the installer's secret generation or its origin and workspace bootstrap. The guided installer is the supported path (see `SETUP-04` in [DEVIATIONS.md](operations/cloudflare-migration/evidence/DEVIATIONS.md)). A button will be published only after a complete fresh-account installation through it has been tested.
+A one-click Deploy to Cloudflare button is not offered. The button deploys through Workers Builds, which would become a second deployment owner. It also cannot perform the installer's secret generation or its origin and workspace bootstrap. The guided installer is the supported path. A button will be published only after a complete fresh-account installation through it has been tested.
 
 ## Update and operate
 
 Updates use `setup:cloudflare -- update`. Interrupted installs use `resume`. Run `npm run check:cloudflare` on a clean checkout of the release commit first, then update staging, check it, and then production. `update` runs `verify` itself.
 
-The project's own production installation is deployed the same way, with `update` from the owner's workstation after `npm run check:cloudflare` (see [Maintained instance](operations/cloudflare-migration/INSTALLER.md#maintained-instance)). The `promote-cloudflare` job in `.github/workflows/ci.yml` is an unconfigured option for installations that choose CI ownership (see [Optional: CI-owned deployment](operations/cloudflare-migration/INSTALLER.md#optional-ci-owned-deployment)).
+The project's own production installation is deployed the same way, with `update` from the owner's workstation after `npm run check:cloudflare` (see [Maintained instance](operations/installer.md#maintained-instance)). The `promote-cloudflare` job in `.github/workflows/ci.yml` is an unconfigured option for installations that choose CI ownership (see [Optional: CI-owned deployment](operations/installer.md#optional-ci-owned-deployment)).
 
-Operator actions use `npm run operator:cloudflare`, which needs the administrator password and the generated operator token. They include maintenance modes, operational backup/import, point-in-time restore and recovery activation. The [operator runbook](operations/cloudflare-migration/RUNBOOK.md) describes each one.
+Operator actions use `npm run operator:cloudflare`, which needs the administrator password and the generated operator token. They include maintenance modes, operational backup/import, point-in-time restore and recovery activation. The [operator runbook](operations/runbook.md) describes each one.
 
 A coding agent can drive the same commands with [`skills/openinterviewer-cloudflare`](../skills/openinterviewer-cloudflare/SKILL.md).
 
@@ -85,4 +83,4 @@ Before upgrading or rolling back, check the release-specific warnings:
 - [interview languages](research-guide.md#interview-languages): do not roll back past 5.1 while a study with a language setting is collecting
 - [device voice input](research-guide.md#rolling-back-a-device-mode-study-to-53): set affected studies to Off before rolling back to 5.3
 
-To check configuration without deploying, run `npm run setup:check -- --target cloudflare` (see [setup diagnostics](self-hosting-node.md#check-your-setup)). To move an existing Node/Vercel deployment to Cloudflare, follow the [transition runbook](operations/cloudflare-migration/TRANSITION.md).
+To check configuration without deploying, run `npm run setup:check`. It reads `wrangler.jsonc`, the local `.env` files and your shell's environment, validates names and shapes only, and never prints a value; `npm run setup:check -- --help` lists its options.

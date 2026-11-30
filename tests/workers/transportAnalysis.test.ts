@@ -1,8 +1,9 @@
-// D9 and D11 in the real WorkspaceStore's analysis RPCs: a researcher retry
-// allocates a paid generation only when the interview's recorded disclosure
-// covers the transport the request would use, and freezes that disclosure;
-// the object never attaches a result produced on an uncovered transport; and
-// `aiTransport` provenance is stored, projected, and readable by N-1.
+// Transport disclosure in the real WorkspaceStore's analysis RPCs: a
+// researcher retry allocates a paid generation only when the interview's
+// recorded disclosure covers the transport the request would use, and freezes
+// that disclosure; the object never attaches a result produced on an
+// uncovered transport; and `aiTransport` provenance is stored, projected, and
+// readable by N-1.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANALYSIS_COLUMNS, type AnalysisRow } from '../../cloudflare/workspace/projection';
 import {
@@ -26,8 +27,6 @@ import {
   type SeededInterview,
   type SeededJob,
 } from './jobFixtures';
-import { isFrozenInputN1, validateProvenanceN1 } from './n1/readers.n1';
-import { projectInterview as projectInterviewN1 } from './n1/projection.n1';
 
 beforeEach(async () => {
   await resetWorkspace();
@@ -59,7 +58,7 @@ async function latestJobInput(interviewId: string): Promise<Record<string, unkno
   return JSON.parse(rows[0].input_json);
 }
 
-describe('researcher retry is allocated only on a covered transport (D9)', () => {
+describe('researcher retry is allocated only on a covered transport', () => {
   it('refuses a gateway retry of a direct-consented interview, allocating nothing', async () => {
     const seeded = await seedInterview({ provider: 'claude' });
     const outcome = await workspaceStub().acceptAnalysisRetry(retryInput(seeded, { transport: 'cloudflare-gateway' }));
@@ -149,7 +148,7 @@ const gatewayProvenance = (provider: 'claude' | 'openai') => ({
   aiTransport: 'cloudflare-gateway',
 });
 
-describe('attachment refuses a result from an uncovered transport (D9, D11)', () => {
+describe('attachment refuses a result from an uncovered transport', () => {
   it('never attaches a gateway result to a direct-consented generation', async () => {
     const job = await seedJob({ provider: 'claude' });
     expect(await finishComplete(job, gatewayProvenance('claude'))).toEqual({ status: 'written', replayed: false });
@@ -173,34 +172,8 @@ describe('attachment refuses a result from an uncovered transport (D9, D11)', ()
   });
 });
 
-describe('N-1 rollback readers accept this build\'s analysis rows (gw-final NEW 4, §11 item 14)', () => {
-  it('the N-1 frozen-input, provenance and projection readers accept gateway rows', async () => {
-    const job = await seedJob({ provider: 'openai', disclosedTransport: 'cloudflare-gateway' });
-    await finishComplete(job, gatewayProvenance('openai'));
-
-    const input = await latestJobInput(job.interviewId);
-    expect(isFrozenInputN1(input)).toBe(true);
-
-    const [analysis] = await sqlRows<AnalysisRow>(`SELECT ${ANALYSIS_COLUMNS} FROM analysis WHERE interview_id = ?`, job.interviewId);
-    const provenance = JSON.parse(analysis.provenance_json as string);
-    expect(validateProvenanceN1(provenance)).toEqual({
-      aiProvider: 'openai',
-      aiModel: PROVIDER_MODELS.openai.served,
-      requestedAiModel: PROVIDER_MODELS.openai.requested,
-    });
-
-    const [record] = await sqlRows<{ record_json: string }>('SELECT record_json FROM interviews WHERE id = ?', job.interviewId);
-    const projected = projectInterviewN1(record.record_json, job.interviewId, analysis);
-    expect(projected).toMatchObject({
-      id: job.interviewId,
-      aiProvider: 'openai',
-      aiModel: PROVIDER_MODELS.openai.served,
-      synthesis: SYNTHESIS,
-      analysis: { status: 'complete' },
-    });
-  });
-
-  it('legacy rows without the new members still read in this build', async () => {
+describe('rows written before the gateway transport', () => {
+  it('rows without the transport members still read in this build', async () => {
     const job = await seedJob({ provider: 'openai' });
     const input = await latestJobInput(job.interviewId);
     expect(input).not.toHaveProperty('disclosedTransport');

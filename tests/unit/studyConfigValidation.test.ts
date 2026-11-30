@@ -201,7 +201,7 @@ describe('consent text placeholder guard', () => {
   });
 });
 
-describe('researcherContact (M9.2)', () => {
+describe('researcherContact', () => {
   it('accepts a bounded contact string', () => {
     const config = makeStudyConfig({ researcherContact: 'Dr. Amara Osei · research@university.edu' });
     expect(validateStudyConfig(config)).toEqual({ ok: true, config });
@@ -235,7 +235,7 @@ describe('researcherContact (M9.2)', () => {
   });
 });
 
-describe('thankYouText (slice P §P12.2)', () => {
+describe('thankYouText', () => {
   it('accepts a bounded thank-you text', () => {
     const config = makeStudyConfig({ thankYouText: 'Thank you for taking part.' });
     expect(validateStudyConfig(config)).toEqual({ ok: true, config });
@@ -326,7 +326,7 @@ describe('readStudyMutationBody', () => {
 });
 
 
-describe('interviewerInstructions (Slice Q)', () => {
+describe('interviewerInstructions', () => {
   it.each(['Use everyday words.', 'x'.repeat(4000), 'Use [their words].'])('accepts bounded instructions, including brackets', (interviewerInstructions) => {
     const config = makeStudyConfig({ interviewerInstructions });
     expect(validateStudyConfig(config)).toEqual({ ok: true, config });

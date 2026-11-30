@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Citation, Coordinate, Disclosure, Label, Page, Verbatim } from '@/components/ui';
 
 // Excerpt from the scripted demo's "project" branch (see DemoSimulation.tsx).
-// Kept in sync by hand; see the deferred item in D9.
+// Kept in sync by hand.
 const SPECIMEN = {
   quote:
     'I had forgotten which project it was for, so opening it felt like work before the reading even started.',
@@ -112,7 +112,7 @@ const Landing: React.FC = () => {
                 Configured researcher workspace
               </h2>
               <p className="mt-2 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">
-                Sign in to your workspace. Hosted mode guides you through connecting your own provider and storage; standalone uses the operator&apos;s configuration.
+                Sign in to your workspace. It uses the provider keys and storage its operator configured.
               </p>
               <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
                 Researcher sign in
@@ -124,7 +124,7 @@ const Landing: React.FC = () => {
                 Self-host
               </h2>
               <p className="mt-2 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">
-                Deploy the MIT-licensed application with your own provider keys and Upstash database.
+                Deploy the MIT-licensed application to your own Cloudflare account with your own provider keys.
               </p>
               <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
                 View deployment guide

@@ -1,47 +1,27 @@
 // /api/interviews/[id]/analyze?studyId=... - Researcher-triggered interview
-// analysis. Two backends share the URL:
-//
-// Node target (POST only): the synchronous recovery path (slice P) for
-// everything the deferred after() run in save/route.ts could not finish, and
-// the only way to analyze an interview that was never deferred (e.g. legacy
-// pending records). One interview per press; StudyDetail's batch action calls
-// this route sequentially, never a server-side batch (P8.2). It ignores the
-// additive v2 headers and body.
-//
-// Cloudflare target: durable analysis API v2 (03-analysis-jobs.md API-01/02,
-// JOB-02/04). POST accepts an explicit retry as a durable generation and
+// analysis. POST accepts an explicit retry as a new analysis generation and
 // returns 202 without waiting for the provider; GET reads the closed status
 // projection and never allocates, dispatches or retries. The Queue consumer,
 // never this route, calls the provider.
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 120;
 
 import { NextResponse } from 'next/server';
-import { getInterviewChecked } from '@/lib/kv';
-import {
-  getAuthorizedResearcherStudyContext,
-  providerKeysFromContext,
-} from '@/lib/researcherContext';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
+import { getRequestContext } from '@/lib/researcherContext';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import {
   frozenAnalysisInput,
   loadCanonicalStudy,
   workspaceHeldResponse,
 } from '@/lib/canonicalStudy';
-import { mapInterviewLoad } from '@/lib/ownedStudies';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
 import {
-  researcherAiBudgetResponse,
   researcherAiCounters,
   researcherAiIdentityResponse,
   researcherAiLimitedResponse,
 } from '@/lib/researcherAiBudget';
-import { runInterviewAnalysis } from '@/lib/interviewAnalysis';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { UUID_V4 } from '@/lib/uuid';
-import { isCloudflareTarget } from '@/lib/runtime/capabilities';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { ProviderRoute } from '@/lib/providers/endpoint';
 import {
@@ -53,149 +33,14 @@ import {
   type AcceptAnalysisRetryOutcome,
   type AnalysisStatusBody,
 } from '@/lib/storage/analysisProtocol';
-import {
-  isDurableWorkspaceStore,
-  type DurableWorkspaceStorePort,
-  type WorkspaceHoldReason,
-} from '@/lib/storage/types';
+import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 import type { InterviewAnalysisFailureKind } from '@/types';
-import { commitmentCovers } from '@/lib/providerCommitment';
 import { researcherProviderNotDisclosedResponse } from '@/lib/providerCommitmentResponse';
 
 const ROUTE = '/api/interviews/[id]/analyze';
 const STUDY_ID_PATTERN = /^[A-Za-z0-9-]{1,128}$/;
 
 type RouteParams = { params: Promise<{ id: string }> };
-
-export async function POST(request: Request, { params }: RouteParams) {
-  // F10: a not-ready Cloudflare installation refuses before authentication,
-  // storage or allocation. Always null on the Node target.
-  const notReady = deploymentNotReadyResponse(ROUTE);
-  if (notReady) return notReady;
-  if (isCloudflareTarget()) return durableAnalysisPost(request, params);
-  return synchronousAnalysisPost(request, params);
-}
-
-export async function GET(request: Request, { params }: RouteParams) {
-  // The status endpoint exists only on the durable backend. Clients call it
-  // only when readiness advertises analysisExecution 'queued-v2' (RT-08); the
-  // Node target keeps answering this method (and HEAD, which Next maps to
-  // GET) exactly as Next did before the endpoint existed: a bare 405.
-  if (!isCloudflareTarget()) return new Response(null, { status: 405 });
-  return durableAnalysisGet(request, params);
-}
-
-// Next derives OPTIONS from the exported handlers, which would advertise
-// GET and HEAD on the Node target where they are not served. This keeps the
-// Node answer Next gave before GET was exported.
-export function OPTIONS() {
-  return new Response(null, {
-    status: 204,
-    headers: { Allow: isCloudflareTarget() ? 'GET, HEAD, OPTIONS, POST' : 'OPTIONS, POST' },
-  });
-}
-
-// ---------- Node target: synchronous analysis (unchanged) ----------
-
-async function synchronousAnalysisPost(request: Request, params: RouteParams['params']) {
-  try {
-    const { id } = await params;
-    if (!id) {
-      return NextResponse.json({ error: 'Missing interview ID' }, { status: 400 });
-    }
-
-    // Required in both modes, unlike the plain GET: authority is per-study,
-    // and an analyze request with no study to gate on has nothing to check.
-    const studyId = new URL(request.url).searchParams.get('studyId');
-    if (!studyId || !STUDY_ID_PATTERN.test(studyId)) {
-      return NextResponse.json({ error: 'Missing or invalid study ID' }, { status: 400 });
-    }
-
-    const gated = await getAuthorizedResearcherStudyContext(studyId, 'read');
-    const denied = configurationRequiredResponse(gated);
-    if (denied) return denied;
-    if (!gated.authorized || !gated.context) {
-      return NextResponse.json(
-        {
-          error: gated.error || 'Unauthorized',
-          retryable: gated.retryable,
-          ...(gated.code ? { code: gated.code } : {}),
-          ...(gated.reason ? { reason: gated.reason } : {}),
-        },
-        { status: gated.statusCode ?? 401 },
-      );
-    }
-
-    const loaded = await getInterviewChecked(id, gated.context.kvClient);
-    const mapped = mapInterviewLoad(loaded);
-    if (!mapped.ok) return NextResponse.json(mapped.body, { status: mapped.status });
-    // Cross-tenant refusal, same as the plain GET (interviews/[id]/route.ts).
-    if (mapped.interview.studyId !== studyId) {
-      return NextResponse.json({ error: 'Interview not found' }, { status: 404 });
-    }
-
-    const canonical = await loadCanonicalStudy({
-      store: gated.context.store,
-      tokenStudyId: studyId,
-      isAdmin: true,
-    });
-    if (!canonical.ok) return canonical.response;
-
-    // A fixed provider commitment: the transcript goes only to the provider
-    // and model its participant's consent named, whatever the study uses now.
-    if (!commitmentCovers(mapped.interview, canonical.study.config.aiProvider, canonical.study.config.aiModel)) {
-      return researcherProviderNotDisclosedResponse();
-    }
-
-    const platformLimited = await hostedAiRateLimitResponse(
-      request,
-      'analysis',
-      { researcherId: gated.researcherId },
-    );
-    if (platformLimited) return platformLimited;
-    const budgetLimited = await researcherAiBudgetResponse(request, 'analysis', gated.context.store, ROUTE);
-    if (budgetLimited) return budgetLimited;
-
-    const outcome = await runInterviewAnalysis({
-      interviewId: id,
-      study: canonical.study,
-      kvClient: gated.context.kvClient,
-      providerKeys: providerKeysFromContext(gated.context),
-      platformAuthority: { researcherId: gated.researcherId },
-    });
-
-    if (outcome.status === 'unavailable') {
-      return NextResponse.json(
-        { error: 'Interview storage is temporarily unavailable. Please try again.', retryable: true },
-        { status: 503 },
-      );
-    }
-
-    // A recorded failed analysis is a successful report of a failure: the researcher
-    // is being told a record fact, not a provider fact. 200 for all four.
-    // `not-found` only arises from a race between the tenancy check above
-    // and the claim itself (the interview vanished mid-request); it is
-    // reported as `busy` rather than growing the response's status enum.
-    if (outcome.status === 'failed') {
-      return NextResponse.json({ status: 'failed', failureKind: outcome.failureKind });
-    }
-    return NextResponse.json({ status: outcome.status === 'not-found' ? 'busy' : outcome.status });
-  } catch (error) {
-    logRequestFailure({
-      event: 'route.failure',
-      route: ROUTE,
-      method: 'POST',
-      status: 500,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-    return NextResponse.json(
-      { error: 'Failed to analyze interview' },
-      { status: 500 }
-    );
-  }
-}
-
-// ---------- Cloudflare target: durable analysis API v2 ----------
 
 const INTERVIEW_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const ANALYSIS_VERSION_HEADER = 'X-OpenInterviewer-Analysis-Version';
@@ -215,7 +60,7 @@ const FAILURE_KINDS: ReadonlySet<InterviewAnalysisFailureKind> = new Set([
 
 type Method = 'POST' | 'GET';
 
-/** Every durable response is private and uncacheable (API-02). */
+/** Every response is private and uncacheable. */
 function noStoreJson(body: Record<string, unknown>, status: number): NextResponse {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 }
@@ -229,23 +74,22 @@ function unavailable(method: Method): NextResponse {
   return noStoreJson({ error: method === 'POST' ? START_UNAVAILABLE : STATUS_UNAVAILABLE, retryable: true }, 503);
 }
 
-type DurableTarget = {
+type AnalysisTarget = {
   interviewId: string;
   studyId: string;
-  store: DurableWorkspaceStorePort;
-  providerRoute: ProviderRoute | null | undefined;
+  store: WorkspaceStorePort;
+  providerRoute: ProviderRoute | null;
 };
 
 /**
  * Path/query shape, then the researcher session (a participant cookie or
- * link never authorizes this route), then the durable store. The matching
- * study/interview check happens inside the store's own read or transaction.
+ * link never authorizes this route). The matching study/interview check
+ * happens inside the store's own read or transaction.
  */
-async function resolveDurableTarget(
+async function resolveTarget(
   request: Request,
   params: RouteParams['params'],
-  method: Method,
-): Promise<{ ok: true; target: DurableTarget } | { ok: false; response: NextResponse }> {
+): Promise<{ ok: true; target: AnalysisTarget } | { ok: false; response: NextResponse }> {
   const { id } = await params;
   if (!id || !INTERVIEW_ID_PATTERN.test(id)) {
     return { ok: false, response: noStoreJson({ error: 'Missing or invalid interview ID' }, 400) };
@@ -255,38 +99,16 @@ async function resolveDurableTarget(
     return { ok: false, response: noStoreJson({ error: 'Missing or invalid study ID' }, 400) };
   }
 
-  const gated = await getAuthorizedResearcherStudyContext(studyId, 'read');
-  const denied = configurationRequiredResponse(gated);
+  const gated = await getRequestContext();
+  const denied = workspaceUnavailableResponse(gated);
   if (denied) return { ok: false, response: withNoStore(denied) };
   if (!gated.authorized || !gated.context) {
-    return {
-      ok: false,
-      response: noStoreJson(
-        {
-          error: gated.error || 'Unauthorized',
-          retryable: gated.retryable,
-          ...(gated.code ? { code: gated.code } : {}),
-          ...(gated.reason ? { reason: gated.reason } : {}),
-        },
-        gated.statusCode ?? 401,
-      ),
-    };
+    return { ok: false, response: noStoreJson({ error: gated.error || 'Unauthorized' }, 401) };
   }
-
-  const store = gated.context.store;
-  if (!isDurableWorkspaceStore(store)) {
-    // The Cloudflare target always resolves the Durable Object store; any
-    // other backend here is misconfiguration, never a synchronous fallback.
-    logRequestEvent({ event: 'workspace.store', route: ROUTE, method, status: 503, reason: 'not-configured' });
-    return {
-      ok: false,
-      response: noStoreJson(
-        { error: 'Workspace storage is not configured for this deployment.', retryable: false, reason: 'not-configured' },
-        503,
-      ),
-    };
-  }
-  return { ok: true, target: { interviewId: id, studyId, store, providerRoute: gated.context.providerRoute } };
+  return {
+    ok: true,
+    target: { interviewId: id, studyId, store: gated.context.store, providerRoute: gated.context.providerRoute },
+  };
 }
 
 function isJsonContentType(value: string | null): boolean {
@@ -305,8 +127,8 @@ function isGeneration(value: unknown): value is number {
 }
 
 /**
- * Rebuild the closed projection field by field (API-02): nothing the store
- * returns beyond these fields can reach the response. Null when the body is
+ * Rebuild the closed projection field by field: nothing the store returns
+ * beyond these fields can reach the response. Null when the body is
  * outside the contract for this method.
  */
 function closedStatusBody(body: AnalysisStatusBody | undefined, method: Method): AnalysisStatusBody | null {
@@ -315,7 +137,7 @@ function closedStatusBody(body: AnalysisStatusBody | undefined, method: Method):
   switch (body.status) {
     case 'pending':
       if (body.phase === 'not-scheduled') {
-        // Unscheduled legacy work exists only at generation 0 and only a read reports it.
+        // Unscheduled work exists only at generation 0 and only a read reports it.
         return method === 'GET' && generation === 0 ? { status: 'pending', generation, phase: 'not-scheduled' } : null;
       }
       if ((body.phase === 'queued' || body.phase === 'running') && generation >= 1) {
@@ -339,7 +161,7 @@ function closedStatusBody(body: AnalysisStatusBody | undefined, method: Method):
  * uninitialized, unsupported schema) refused the retry without allocating.
  * Public reason `maintenance` or `workspace-unavailable`; the internal hold
  * reason goes to the allowlisted log only. Retryable in every case, as every
- * API-01 503 is: the client repeats the same key and body.
+ * 503 of this route is: the client repeats the same key and body.
  */
 function heldResponse(reason: string): NextResponse {
   return workspaceHeldResponse({
@@ -398,14 +220,18 @@ function acceptOutcomeResponse(outcome: AcceptAnalysisRetryOutcome): NextRespons
   }
 }
 
-async function durableAnalysisPost(request: Request, params: RouteParams['params']): Promise<NextResponse> {
+export async function POST(request: Request, { params }: RouteParams): Promise<NextResponse> {
+  // A not-ready installation refuses before authentication, storage or
+  // allocation.
+  const notReady = deploymentNotReadyResponse(ROUTE);
+  if (notReady) return notReady;
   try {
-    const resolved = await resolveDurableTarget(request, params, 'POST');
+    const resolved = await resolveTarget(request, params);
     if (!resolved.ok) return resolved.response;
     const { interviewId, studyId, store, providerRoute } = resolved.target;
 
-    // API-01: an older cached client must not start work it cannot follow.
-    // Checked after authentication (F18) and before any parsing or mutation.
+    // An older cached client must not start work it cannot follow. Checked
+    // after authentication and before any parsing or mutation.
     if (request.headers.get(ANALYSIS_VERSION_HEADER)?.trim() !== ANALYSIS_API_VERSION) {
       return noStoreJson(
         { code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED', error: 'Reload this page to analyze interviews.' },
@@ -428,24 +254,24 @@ async function durableAnalysisPost(request: Request, params: RouteParams['params
       return noStoreJson({ error: 'Analysis request body must be {"expectedGeneration": <generation>}.' }, 400);
     }
 
-    // JOB-02: acceptance-time inputs from the canonical study, with its own
-    // explicit provider and model resolved before persistence.
+    // Acceptance-time inputs from the canonical study, with its own explicit
+    // provider and model resolved before persistence.
     const canonical = await loadCanonicalStudy({ store, tokenStudyId: studyId, isAdmin: true });
     if (!canonical.ok) return withNoStore(canonical.response);
 
     const frozen = frozenAnalysisInput(canonical.study);
     if (!frozen.ok) return withNoStore(frozen.response);
 
-    // D9: the store allocates the paid generation only when the interview's
+    // The store allocates the paid generation only when the interview's
     // recorded disclosure covers the transport this request would use now,
     // and freezes that disclosure with it. An invalid route accepts nothing.
     const current = currentProviderTransport({ providerRoute }, canonical.study.config.aiProvider);
-    if (!current.applies || !current.ok) {
+    if (!current.ok) {
       logRequestEvent({ event: 'route.failure', route: ROUTE, method: 'POST', status: 503, reason: 'provider-route-invalid' });
       return noStoreJson({ error: 'AI provider is not configured on the server.', retryable: false }, 503);
     }
 
-    // D15: the object charges these only when it allocates a new generation.
+    // The store charges these only when it allocates a new generation.
     const budget = await researcherAiCounters(request, 'analysis');
     if (!budget) return researcherAiIdentityResponse(ROUTE, 'analysis');
 
@@ -474,9 +300,9 @@ async function durableAnalysisPost(request: Request, params: RouteParams['params
   }
 }
 
-async function durableAnalysisGet(request: Request, params: RouteParams['params']): Promise<NextResponse> {
+export async function GET(request: Request, { params }: RouteParams): Promise<NextResponse> {
   try {
-    const resolved = await resolveDurableTarget(request, params, 'GET');
+    const resolved = await resolveTarget(request, params);
     if (!resolved.ok) return resolved.response;
     const { interviewId, studyId, store } = resolved.target;
 

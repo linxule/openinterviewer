@@ -12,20 +12,6 @@ vi.mock('@/services/storageService', async (importOriginal) => {
   return { ...actual, getInterview: storageMock.getInterview };
 });
 
-// The deployment's advertised protocol (RT-08), per test. `held` keeps the
-// capability read outstanding, as a slow readiness endpoint would.
-const execution = vi.hoisted(() => ({
-  mode: 'queued-v2' as 'queued-v2' | 'synchronous' | 'unknown',
-  held: false,
-  asked: 0,
-}));
-vi.mock('@/services/analysisExecution', () => ({
-  loadAnalysisExecution: () => {
-    execution.asked += 1;
-    return execution.held ? new Promise(() => {}) : Promise.resolve(execution.mode);
-  },
-}));
-
 import { BreadcrumbProvider } from '@/components/shell/breadcrumb';
 import InterviewDetail from '@/components/InterviewDetail';
 
@@ -75,9 +61,6 @@ function analyzeCalls(method?: 'GET' | 'POST') {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  execution.mode = 'queued-v2';
-  execution.held = false;
-  execution.asked = 0;
   calls = [];
   postReplies = [];
   getReplies = [];
@@ -132,8 +115,8 @@ function liveRegion() {
   return region;
 }
 
-describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
-  it('UI-CF-02: an unscheduled legacy interview offers Run analysis and is never polled', async () => {
+describe('InterviewDetail — durable analysis states', () => {
+  it('an unscheduled legacy interview offers Run analysis and is never polled', async () => {
     storageMock.getInterview.mockResolvedValue(record(undefined));
     await renderDetail();
 
@@ -144,7 +127,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(analyzeCalls()).toHaveLength(0);
   });
 
-  it('UI-CF-02: queued work shows the background copy, offers no new attempt, and is observed by reads only', async () => {
+  it('queued work shows the background copy, offers no new attempt, and is observed by reads only', async () => {
     storageMock.getInterview.mockResolvedValue(record(queued(1)));
     getDefault = json(pendingBody(1, 'queued'));
     await renderDetail();
@@ -157,7 +140,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(analyzeCalls('POST')).toHaveLength(0);
   });
 
-  it('UI-CF-02: running work has no retry, however old the browser thinks the claim is', async () => {
+  it('running work has no retry, however old the browser thinks the claim is', async () => {
     storageMock.getInterview.mockResolvedValue(record({ ...running(1), claimedAt: Date.now() - 10 * 60_000 }));
     getDefault = json(pendingBody(1, 'running'));
     await renderDetail();
@@ -169,7 +152,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(analyzeCalls('POST')).toHaveLength(0);
   });
 
-  it('UI-CF-02: an ordinary recorded failure keeps its failure copy and Run analysis', async () => {
+  it('an ordinary recorded failure keeps its failure copy and Run analysis', async () => {
     storageMock.getInterview.mockResolvedValue(record({
       status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 2, failureKind: 'invalid-output', recoveryRequired: false,
     }));
@@ -182,7 +165,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(screen.getByRole('button', { name: 'Run analysis' })).toBeEnabled();
   });
 
-  it('UI-CF-02: recovery-required discloses the paid request inline and offers Run analysis again', async () => {
+  it('recovery-required discloses the paid request inline and offers Run analysis again', async () => {
     storageMock.getInterview.mockResolvedValue(record({
       status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 2, failureKind: 'timeout', recoveryRequired: true,
     }));
@@ -204,7 +187,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(screen.getByText('Analysis queued')).toBeInTheDocument();
   });
 
-  it('UI-CF-02: an unreadable status keeps the last confirmed state and offers a read-only refresh', async () => {
+  it('an unreadable status keeps the last confirmed state and offers a read-only refresh', async () => {
     storageMock.getInterview
       .mockResolvedValueOnce(record(running(1)))
       .mockResolvedValue(completed(1));
@@ -229,7 +212,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(screen.queryByText('Status not checked')).not.toBeInTheDocument();
   });
 
-  it('UI-CF-02: when the polling budget ends the work stays pending, with a read-only refresh and no automatic start', async () => {
+  it('when the polling budget ends the work stays pending, with a read-only refresh and no automatic start', async () => {
     storageMock.getInterview.mockResolvedValue(record(queued(1)));
     getDefault = json(pendingBody(1, 'queued'));
     await renderDetail();
@@ -252,7 +235,7 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
     expect(screen.getAllByText(stillPending)).toHaveLength(2);
   });
 
-  it('UI-CF-02: an old client is told to reload before starting analysis', async () => {
+  it('an old client is told to reload before starting analysis', async () => {
     storageMock.getInterview.mockResolvedValue(record(undefined));
     postReplies = [json({ code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED', error: 'Private server text' }, 409)];
     await renderDetail();
@@ -268,8 +251,8 @@ describe('InterviewDetail — durable analysis states (UI-CF-02)', () => {
   });
 });
 
-describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, API-03)', () => {
-  it('API-03: pending → running → complete refreshes the record in place and shows the revision used', async () => {
+describe('InterviewDetail — durable analysis actions and polling', () => {
+  it('pending → running → complete refreshes the record in place and shows the revision used', async () => {
     storageMock.getInterview
       .mockResolvedValueOnce(record(undefined))
       .mockResolvedValue(completed(1, 2));
@@ -309,7 +292,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(analyzeCalls('POST')).toHaveLength(1);
   });
 
-  it('API-03: a double press starts one action', async () => {
+  it('a double press starts one action', async () => {
     storageMock.getInterview.mockResolvedValue(record(undefined));
     let answer!: (response: Response) => void;
     postReplies = [() => new Promise<Response>((resolve) => { answer = resolve; })];
@@ -326,7 +309,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(analyzeCalls('POST')).toHaveLength(1);
   });
 
-  it('API-03: an uncertain start is retried with the same key and body; a later action gets a fresh key', async () => {
+  it('an uncertain start is retried with the same key and body; a later action gets a fresh key', async () => {
     storageMock.getInterview
       .mockResolvedValueOnce(record(undefined))
       .mockResolvedValue(record({ status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 1, failureKind: 'provider', recoveryRequired: false }));
@@ -373,7 +356,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(retry.headers['Idempotency-Key']).not.toBe(posts[0].headers['Idempotency-Key']);
   });
 
-  it('UI-CF-02: an unconfirmed start is shown as unconfirmed, not failed, with a read-only status check', async () => {
+  it('an unconfirmed start is shown as unconfirmed, not failed, with a read-only status check', async () => {
     storageMock.getInterview.mockResolvedValue(record(undefined));
     postReplies = [json({ error: 'Private upstream details' }, 502)];
     getDefault = json({ status: 'pending', generation: 0, phase: 'not-scheduled' });
@@ -398,7 +381,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(screen.getByText('Analysis pending')).toBeInTheDocument();
   });
 
-  it('API-03: an unconfirmed start the server did accept is found by one read and then observed, never restarted', async () => {
+  it('an unconfirmed start the server did accept is found by one read and then observed, never restarted', async () => {
     storageMock.getInterview.mockResolvedValue(record(undefined));
     postReplies = [() => Promise.reject(new TypeError('Failed to fetch'))];
     getDefault = json(pendingBody(1, 'queued'));
@@ -418,7 +401,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(analyzeCalls('POST')).toHaveLength(1);
   });
 
-  it('API-01: a changed state is refreshed by a read, not retried', async () => {
+  it('a changed state is refreshed by a read, not retried', async () => {
     storageMock.getInterview.mockResolvedValue(record({
       status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 2, failureKind: 'provider', recoveryRequired: false,
     }));
@@ -436,7 +419,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(analyzeCalls('POST')).toHaveLength(1);
   });
 
-  it('API-03: a response older than the displayed generation is rejected', async () => {
+  it('a response older than the displayed generation is rejected', async () => {
     storageMock.getInterview.mockResolvedValue(record(queued(3)));
     getReplies = [json({ status: 'complete', generation: 2 })];
     getDefault = json(pendingBody(3, 'queued'));
@@ -448,7 +431,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(storageMock.getInterview).toHaveBeenCalledTimes(1);
   });
 
-  it('API-03: unmounting stops polling', async () => {
+  it('unmounting stops polling', async () => {
     storageMock.getInterview.mockResolvedValue(record(queued(1)));
     getDefault = json(pendingBody(1, 'queued'));
     const view = await renderDetail();
@@ -460,7 +443,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(analyzeCalls('GET')).toHaveLength(1);
   });
 
-  it('API-03: switching to another interview stops polling the first', async () => {
+  it('switching to another interview stops polling the first', async () => {
     storageMock.getInterview.mockImplementation(async (id: string) => (
       id === INTERVIEW_ID ? record(queued(1)) : record(undefined, { id: 'session-other' })
     ));
@@ -479,7 +462,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     expect(analyzeCalls('GET')).toHaveLength(1);
   });
 
-  it('API-03: pauses while hidden or offline and reads once on return', async () => {
+  it('pauses while hidden or offline and reads once on return', async () => {
     storageMock.getInterview.mockResolvedValue(record(queued(1)));
     getDefault = json(pendingBody(1, 'queued'));
     let visibility: DocumentVisibilityState = 'visible';
@@ -514,7 +497,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
     }
   });
 
-  it('UI-CF-05: unchanged polls neither re-announce nor move focus', async () => {
+  it('unchanged polls neither re-announce nor move focus', async () => {
     storageMock.getInterview.mockResolvedValue(record(undefined));
     postReplies = [json(pendingBody(1, 'running'), 202)];
     getDefault = json(pendingBody(1, 'running'));
@@ -539,60 +522,7 @@ describe('InterviewDetail — durable analysis actions and polling (UI-CF-03, AP
   });
 });
 
-describe('InterviewDetail — unknown analysis capability (UI-CF-03)', () => {
-  it('UI-CF-03: never polls, and starts the legacy way that a durable server refuses before any work', async () => {
-    execution.mode = 'unknown';
-    storageMock.getInterview.mockResolvedValue(record(undefined));
-    postReplies = [json({ code: 'ANALYSIS_CLIENT_UPDATE_REQUIRED' }, 409)];
-    await renderDetail();
-
-    await flush(60_000);
-    expect(analyzeCalls('GET')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Run analysis' }));
-    await flush();
-    const [post] = analyzeCalls('POST');
-    expect(post.headers['X-OpenInterviewer-Analysis-Version']).toBeUndefined();
-    expect(post.body).toBeUndefined();
-    expect(screen.getByRole('alert')).toHaveTextContent('Reload this page to analyze interviews.');
-    await flush(60_000);
-    expect(analyzeCalls('GET')).toHaveLength(0);
-  });
-
-  it('UI-CF-02: active durable work stays queued, with no start action and no status read, until the capability is confirmed', async () => {
-    execution.mode = 'unknown';
-    storageMock.getInterview.mockResolvedValue(record(queued(1)));
-    getDefault = json(pendingBody(1, 'queued'));
-    await renderDetail();
-
-    expect(screen.getByText('Analysis queued')).toBeInTheDocument();
-    expect(screen.getByText('This interview is saved. Its analysis will run in the background.')).toBeInTheDocument();
-    expect(screen.queryByText('This interview was saved. Its analysis has not run yet.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Run analysis/ })).not.toBeInTheDocument();
-    expect(screen.getByText('Status not checked')).toBeInTheDocument();
-    expect(liveRegion()).toHaveTextContent('');
-    await flush(60_000);
-    expect(analyzeCalls()).toHaveLength(0);
-
-    // A check asks for the capability again and re-reads the record; while the
-    // capability stays unknown it still sends no status read.
-    const asked = execution.asked;
-    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
-    await flush();
-    expect(execution.asked).toBe(asked + 1);
-    expect(storageMock.getInterview).toHaveBeenCalledTimes(2);
-    expect(analyzeCalls()).toHaveLength(0);
-
-    execution.mode = 'queued-v2';
-    fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
-    await flush();
-    expect(screen.queryByText('Status not checked')).not.toBeInTheDocument();
-    await flush(2_000);
-    expect(analyzeCalls('GET')).toHaveLength(1);
-    expect(analyzeCalls('POST')).toHaveLength(0);
-  });
-});
-
-describe('InterviewDetail — interview switch, citation landing and reading (UI-CF-01, UI-CF-03, UI-CF-05)', () => {
+describe('InterviewDetail — interview switch, citation landing and reading', () => {
   const recordFor = (id: string, analysis: InterviewAnalysisState | undefined, overrides: Partial<StoredInterview> = {}) => (
     record(analysis, { id, ...overrides })
   );
@@ -608,7 +538,7 @@ describe('InterviewDetail — interview switch, citation landing and reading (UI
     ['recovery → running', recordFor('session-a', {
       status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 1, failureKind: 'timeout', recoveryRequired: true,
     }), recordFor('session-b', running(2))],
-  ])('UI-CF-05: switching interviews in place (%s) announces nothing and reads each record once', async (_label, first, second) => {
+  ])('switching interviews in place (%s) announces nothing and reads each record once', async (_label, first, second) => {
     storageMock.getInterview.mockImplementation(async (id: string) => (id === first.id ? first : second));
     const view = await renderDetail(first.id);
     expect(liveRegion()).toHaveTextContent('');
@@ -622,7 +552,7 @@ describe('InterviewDetail — interview switch, citation landing and reading (UI
     expect(storageMock.getInterview.mock.calls.map((call) => call[0])).toEqual([first.id, second.id]);
   });
 
-  it('UI-CF-05: a polled completion on a cited-turn page keeps the Analysis tab and focus', async () => {
+  it('a polled completion on a cited-turn page keeps the Analysis tab and focus', async () => {
     storageMock.getInterview
       .mockResolvedValueOnce(record(queued(1)))
       .mockResolvedValue(completed(1));
@@ -647,24 +577,12 @@ describe('InterviewDetail — interview switch, citation landing and reading (UI
     expect(document.activeElement).toBe(tab);
   });
 
-  it('UI-CF-01: a finished reading does not wait for the analysis capability', async () => {
-    execution.held = true;
+  it('a finished reading is shown at once, with no status read', async () => {
     storageMock.getInterview.mockResolvedValue(completed(1));
     await renderDetail();
 
     expect(screen.getByText('A durable reading.')).toBeInTheDocument();
     expect(screen.queryByText('Checking analysis status…')).not.toBeInTheDocument();
-    expect(analyzeCalls()).toHaveLength(0);
-  });
-
-  it('UI-CF-01: unfinished work waits for the capability before offering any action', async () => {
-    execution.held = true;
-    storageMock.getInterview.mockResolvedValue(record(undefined));
-    await renderDetail();
-
-    expect(screen.getByText('Checking analysis status…')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Run analysis/ })).not.toBeInTheDocument();
-    await flush(60_000);
     expect(analyzeCalls()).toHaveLength(0);
   });
 });

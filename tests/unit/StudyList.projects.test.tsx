@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { makeStoredStudy, makeStudyConfig } from '../fixtures/models';
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
-const storage = vi.hoisted(() => ({ getAllStudies: vi.fn(), deleteStudy: vi.fn(), reconcileStudyOperations: vi.fn() }));
+const storage = vi.hoisted(() => ({ getAllStudies: vi.fn(), deleteStudy: vi.fn() }));
 vi.mock('@/services/storageService', () => storage);
 const projects = vi.hoisted(() => ({ listProjects: vi.fn(), createProject: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(), assignStudyProject: vi.fn(), exportProjectTranscriptsChecked: vi.fn() }));
 vi.mock('@/services/projectService', () => projects);
@@ -16,8 +16,7 @@ beforeEach(() => {
   snapshot = { projects: [{ id: a, name: 'First', createdAt: 1, updatedAt: 1 }, { id: b, name: 'Empty', createdAt: 2, updatedAt: 2 }], studyIds: studies.map(s => s.id), memberships: [{ studyId: 'study-0', projectId: a }] };
   projects.listProjects.mockImplementation(async () => ({ status: 'ok', value: snapshot }));
   storage.getAllStudies.mockResolvedValue({ studies, outcome: { status: 'ok' } });
-  storage.reconcileStudyOperations.mockResolvedValue({ success: true, completed: 0, rolledBack: 0, stillPending: 0 });
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ mode: 'standalone' })));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
 });
 const actions = (name: string) => screen.getByRole('button', { name: `Project actions for ${name}` });
 describe('project register', () => {
@@ -74,11 +73,6 @@ describe('project register', () => {
     else snapshot.studyIds = ['other'];
     render(<StudyList />); await screen.findByRole('button', { name: 'Alpha' });
     expect(screen.getByText(/flat study list is shown/)).toBeVisible(); expect(screen.queryByRole('region', { name: 'Ungrouped' })).not.toBeInTheDocument();
-  });
-  it.each(['hosted', 'unknown'])('keeps %s flat without any project requests', async mode => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ mode })));
-    render(<StudyList />); await screen.findByRole('button', { name: 'Alpha' });
-    expect(projects.listProjects).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'New project' })).not.toBeInTheDocument();
   });
   it('checks the download through the typed client and surfaces incomplete export errors', async () => {
     projects.exportProjectTranscriptsChecked.mockResolvedValue({ status: 'error', error: 'The project export did not complete. Try the export again.' });

@@ -31,7 +31,7 @@ export function printVerification(out, result) {
   }
   for (const check of result.checks) out.line(`  ${check.ok ? '✓' : '✗'} ${check.id.padEnd(30)} ${check.detail}`);
   out.line(fromConfig
-    ? `  ${result.config.ok ? '✓' : '✗'} ${'config.deployable'.padEnd(30)} installation config is complete, Cloudflare standalone and has no bootstrap`
+    ? `  ${result.config.ok ? '✓' : '✗'} ${'config.deployable'.padEnd(30)} installation config is complete, well-formed and has no bootstrap`
     : `  ${result.config.ok ? '✓' : '✗'} ${'config.identity'.padEnd(30)} installation config matches receipt names and vars`);
   for (const diff of result.config.diffs) out.line(`      ${diff}`);
   if (result.config.templateDrift.length > 0) {
@@ -41,8 +41,8 @@ export function printVerification(out, result) {
   out.line(`Result: ${LABELS[result.status] ?? result.status}`);
   if (result.status === 'held-maintenance') {
     out.line('  The workspace is in an operator maintenance state (draining, frozen or recovery). An import target stays in recovery');
-    out.line('  until the backup is imported and the recovery epoch activated; otherwise reopen it (RUNBOOK.md) and run verify again.');
+    out.line('  until the backup is imported and the recovery epoch activated; otherwise reopen it (docs/operations/runbook.md) and run verify again.');
   }
-  out.line('Not verified by this command (remote gates, 04-verification-and-cutover.md VERIFY-04):');
+  out.line('Not verified by this command (docs/operations/installer.md, Verify):');
   for (const limitation of result.limitations) out.line(`  - ${limitation}`);
 }

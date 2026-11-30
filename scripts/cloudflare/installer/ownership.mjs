@@ -1,6 +1,5 @@
-// Ownership evidence for remote resources (SETUP-01, VERIFY-04: "resuming
-// must recover the known installation without adopting unrelated
-// resources"). A receipt attempt marker alone never proves ownership: it is
+// Ownership evidence for remote resources: resuming must recover the known
+// installation without adopting unrelated resources. A receipt attempt marker alone never proves ownership: it is
 // written before the remote call, so it survives calls that never landed.
 // A resource is this installation's only when
 //   - its identifier was recorded after this installation observed creating
@@ -105,7 +104,7 @@ export function workerOwnership(deployments, record) {
 }
 
 /**
- * The installation's AI Gateway (D13). Adopted only on evidence: this
+ * The installation's AI Gateway. Adopted only on evidence: this
  * installation observed it before (same `created_at` as recorded), or its
  * `created_at` falls inside a recorded create attempt (a lost reply). The
  * `default` gateway is never this installation's.

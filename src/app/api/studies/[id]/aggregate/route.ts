@@ -4,25 +4,18 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getAuthorizedResearcherStudyContext } from '@/lib/researcherContext';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
+import { getRequestContext } from '@/lib/researcherContext';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const gated = await getAuthorizedResearcherStudyContext(id, 'read');
-    const denied = configurationRequiredResponse(gated);
+    const gated = await getRequestContext();
+    const denied = workspaceUnavailableResponse(gated);
     if (denied) return denied;
     if (!gated.authorized || !gated.context) {
-      return NextResponse.json(
-        {
-          error: gated.error || 'Unauthorized',
-          retryable: gated.retryable,
-          ...(gated.code ? { code: gated.code } : {}),
-        },
-        { status: gated.statusCode ?? 401 },
-      );
+      return NextResponse.json({ error: gated.error || 'Unauthorized' }, { status: 401 });
     }
 
     const loaded = await gated.context.store.getAggregate(id);

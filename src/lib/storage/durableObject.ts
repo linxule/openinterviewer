@@ -12,7 +12,7 @@ import type { ProjectsStorePort } from '../projects/types';
 // (or hold reason) is outside the operation's closed union is treated the same
 // way: it is never passed through to a route.
 
-import type { StoredAggregateSynthesis, StoredInterview, StoredStudy } from '@/types';
+import type { StoredAggregateSynthesis, StoredInterview } from '@/types';
 import type {
   AcceptAnalysisRetryInput,
   AcceptAnalysisRetryOutcome,
@@ -33,7 +33,6 @@ import type {
   CreateStudyInput,
   CreateStudyOutcome,
   DeleteStudyOutcome,
-  DurableWorkspaceStorePort,
   ExportBegin,
   ExportPage,
   InterviewLoadResult,
@@ -61,6 +60,7 @@ import type {
   StudyMutationOutcome,
   VerifyConsentOutcome,
   WorkspaceHoldReason,
+  WorkspaceStorePort,
 } from './types';
 import { RESEARCHER_AI_KEY_PREFIX } from './types';
 import type { AdmissionIdentity } from '../runtime/workerInvocation';
@@ -96,7 +96,7 @@ export const LIST_INTERVIEWS_PAGE_BYTES = 12 * 1024 * 1024;
  * assemble in a Worker, across all its pages. More is `too-large` (HTTP 413),
  * never a truncated list. The count maximum alone does not bound memory: 1,000
  * records at the 512,000-byte save cap are about 500 MB. The figure and its
- * sizing evidence are those of MAX_AGGREGATE_INPUT_BYTES (ownedStudies.ts):
+ * sizing evidence are those of MAX_AGGREGATE_INPUT_BYTES (aggregateInputs.ts):
  * the live heap is 1.4-1.9x the input bytes, and a list route then holds its
  * JSON response as well, so 16 MiB is the most one request may take of a
  * 128 MB isolate shared with the OpenNext baseline and concurrent requests.
@@ -182,15 +182,11 @@ const STUDY_MUTATION: StatusTable<StudyMutationOutcome> = {
   'not-found': true,
   unavailable: true,
   ambiguous: true,
-  'persist-guard': true,
   held: true,
 };
 const DELETE_STUDY: StatusTable<DeleteStudyOutcome> = {
   deleted: true,
-  cancelled: true,
-  'not-found': true,
   conflict: true,
-  'still-pending': true,
   unavailable: true,
   ambiguous: true,
   held: true,
@@ -235,7 +231,6 @@ const PERSIST: StatusTable<PersistCompletedInterviewOutcome> = {
   'links-disabled': true,
   'revision-stale': true,
   'rate-limited': true,
-  'persist-guard': true,
   unavailable: true,
   ambiguous: true,
   'link-inactive': true,
@@ -277,7 +272,7 @@ const ACCEPT_RETRY: StatusTable<AcceptAnalysisRetryOutcome> = {
 const ANALYSIS_STATUS: StatusTable<ReadAnalysisStatusOutcome> = { ok: true, 'not-found': true, corrupt: true, unavailable: true };
 const EXPORT_BEGIN: StatusTable<ExportBegin> = { ok: true, empty: true, 'too-large': true, unavailable: true };
 const EXPORT_PAGE: StatusTable<ExportPage> = { ok: true, changed: true, unavailable: true };
-const EXPORT_SEQUENCE: { readonly [S in Awaited<ReturnType<DurableWorkspaceStorePort['verifyExportSequence']>>]: true } = {
+const EXPORT_SEQUENCE: { readonly [S in Awaited<ReturnType<WorkspaceStorePort['verifyExportSequence']>>]: true } = {
   unchanged: true,
   changed: true,
   unavailable: true,
@@ -365,7 +360,7 @@ export function mintParticipantLinkCode(): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** The scoped digest an analysis retry receipt is keyed by (JOB-04). */
+/** The scoped digest an analysis retry receipt is keyed by. */
 export function analysisRequestKeyDigest(parts: {
   workspaceId: string;
   studyId: string;
@@ -383,7 +378,7 @@ function isOutcome(value: unknown): value is { status: string } {
   return value !== null && typeof value === 'object' && typeof (value as { status?: unknown }).status === 'string';
 }
 
-export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): DurableWorkspaceStorePort {
+export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): WorkspaceStorePort {
   // A fresh stub per operation: a stub that has seen exceptions can be broken.
   function stub(): WorkspaceStub {
     const namespace = config.namespace as NamespaceLike;
@@ -474,8 +469,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Dur
     };
   }
 
-  const store: DurableWorkspaceStorePort = {
-    backend: 'durable-object',
+  const store: WorkspaceStorePort = {
     projects: {
       list: () => call<Awaited<ReturnType<ProjectsStorePort['list']>>>('listProjects', undefined, unavailable, value => isProjectOutcome(value, 'list', undefined)),
       read: (input) => call<Awaited<ReturnType<ProjectsStorePort['read']>>>('readProject', input, unavailable, value => isProjectOutcome(value, 'read', input)),
@@ -639,8 +633,6 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Dur
     },
 
     async persistCompletedInterview(input: PersistCompletedInterviewInput): Promise<PersistCompletedInterviewOutcome> {
-      // The durable backend re-verifies consent and needs the initial job's frozen inputs.
-      if (!input.consent || !input.initialAnalysis) return unavailable;
       try {
         const { consent, ...rest } = input;
         const rpcInput = {
@@ -716,7 +708,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Dur
         };
         if (!rpcInput.budget) return unavailable;
         // An unknown allocation commit is reported as unavailable; the caller
-        // replays the same key and body (API-01).
+        // replays the same key and body.
         return await call<AcceptAnalysisRetryOutcome>('acceptAnalysisRetry', rpcInput, unavailable, inUnion(ACCEPT_RETRY));
       } catch {
         return unavailable;
@@ -760,14 +752,13 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Dur
   return store;
 }
 
-// ---------- Researcher sign-in budget (gap F5) ----------
+// ---------- Researcher sign-in budget ----------
 
 /**
  * The sign-in budget's client scope: an HMAC (keyed by RATE_LIMIT_SALT) of the
  * identity's subject (signInBudgetSubject: the IPv4 address, the IPv6 /64, or
  * the shared `unknown` or `subrequest` scope), domain-separated from
- * participant budget keys. Neither shared scope is an unlimited path. The Node
- * sign-in budget (redisLoginBudget.ts) keys clients with the same function.
+ * participant budget keys. Neither shared scope is an unlimited path.
  *
  * `login:v1` stays: the /64 subjects carry their own `address64:` tag, so no
  * v1 subject changed meaning. IPv4, `unknown` and `subrequest` windows open

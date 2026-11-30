@@ -1,4 +1,4 @@
-// UI-CF-02/04: a register that cannot be (re)read is never shown as an empty
+// A register that cannot be (re)read is never shown as an empty
 // study or a missing one. Renders the real StudyDetail and storageService;
 // only HTTP is scripted, so the storage classification is exercised too.
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -7,9 +7,6 @@ import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtur
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
-
-const execution = vi.hoisted(() => ({ mode: 'synchronous' as 'synchronous' | 'queued-v2' }));
-vi.mock('@/services/analysisExecution', () => ({ loadAnalysisExecution: async () => execution.mode }));
 
 import { BreadcrumbProvider } from '@/components/shell/breadcrumb';
 import StudyDetail from '@/components/StudyDetail';
@@ -57,7 +54,6 @@ function next(replies: Reply[]): Response {
 beforeEach(() => {
   vi.useFakeTimers();
   router.push.mockReset();
-  execution.mode = 'synchronous';
   studyReplies = [json({ study })];
   listReplies = [json({ interviews: [awaiting] })];
   aggregateReplies = [json({ aggregate: null })];
@@ -71,7 +67,6 @@ beforeEach(() => {
       return next(listReplies);
     }
     if (url.includes('/analyze')) {
-      if (execution.mode === 'synchronous') return json({ status: 'complete' })();
       return method === 'POST'
         ? json({ status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000 }, 202)()
         : json({ status: 'complete', generation: 1 })();
@@ -105,11 +100,6 @@ async function renderStudy() {
   return rendered;
 }
 
-// What hosted mode answers another researcher on every study-scoped read
-// (src/lib/researcherContext.ts 'deny'; statuses pinned by
-// tests/unit/hosted.sharedByos.adversarial.test.ts).
-const HOSTED_FOREIGN_STUDY = json({ error: 'Forbidden' }, 403);
-
 async function runBatchToCompletion() {
   await renderStudy();
   fireEvent.click(screen.getByRole('tab', { name: 'Interviews' }));
@@ -130,11 +120,7 @@ function refreshNotice() {
   return screen.getByText('Not refreshed').closest('div')!;
 }
 
-describe.each(['synchronous', 'queued-v2'] as const)('StudyDetail post-batch refresh (%s protocol)', (mode) => {
-  beforeEach(() => {
-    execution.mode = mode;
-  });
-
+describe('StudyDetail post-batch refresh', () => {
   it('a successful refresh replaces the register in place with no notice', async () => {
     listReplies = [json({ interviews: [awaiting] }), json({ interviews: [analyzed] })];
     await runBatchToCompletion();
@@ -145,7 +131,7 @@ describe.each(['synchronous', 'queued-v2'] as const)('StudyDetail post-batch ref
     expectRegisterKept();
   });
 
-  it('UI-CF-04: a list over the size ceiling (413) keeps the register and shows the server message', async () => {
+  it('a list over the size ceiling (413) keeps the register and shows the server message', async () => {
     listReplies = [json({ interviews: [awaiting] }), json({ error: TOO_LARGE }, 413)];
     await runBatchToCompletion();
 
@@ -157,7 +143,7 @@ describe.each(['synchronous', 'queued-v2'] as const)('StudyDetail post-batch ref
   it.each<[string, Reply]>([
     ['401', json({ error: 'Unauthorized' }, 401)],
     ['a network error', networkError],
-  ])('UI-CF-04: a list refresh that fails with %s keeps the register', async (_label, failure) => {
+  ])('a list refresh that fails with %s keeps the register', async (_label, failure) => {
     listReplies = [json({ interviews: [awaiting] }), failure];
     await runBatchToCompletion();
 
@@ -169,7 +155,7 @@ describe.each(['synchronous', 'queued-v2'] as const)('StudyDetail post-batch ref
   it.each<[string, Reply]>([
     ['500', json({ error: 'Failed to fetch study' }, 500)],
     ['a network error', networkError],
-  ])('UI-CF-04: a study refresh that fails with %s keeps the page and the register', async (_label, failure) => {
+  ])('a study refresh that fails with %s keeps the page and the register', async (_label, failure) => {
     studyReplies = [json({ study }), failure];
     listReplies = [json({ interviews: [awaiting] }), json({ interviews: [analyzed] })];
     await runBatchToCompletion();
@@ -180,18 +166,9 @@ describe.each(['synchronous', 'queued-v2'] as const)('StudyDetail post-batch ref
     expect(refreshNotice()).toBeInTheDocument();
   });
 
-  it('UI-CF-04: a hosted 403 on the study refresh gives the notice a 404 gives, never the server\'s Forbidden', async () => {
-    studyReplies = [json({ study }), HOSTED_FOREIGN_STUDY];
-    listReplies = [json({ interviews: [awaiting] }), json({ interviews: [analyzed] })];
-    await runBatchToCompletion();
-
-    expectRegisterKept();
-    expect(refreshNotice()).toHaveTextContent('Study not found');
-    expect(refreshNotice()).not.toHaveTextContent('Forbidden');
-  });
 });
 
-describe('StudyDetail initial load (UI-CF-02)', () => {
+describe('StudyDetail initial load', () => {
   it('shows the empty state only for a confirmed empty list', async () => {
     listReplies = [json({ interviews: [] })];
     await renderStudy();
@@ -225,24 +202,6 @@ describe('StudyDetail initial load (UI-CF-02)', () => {
     await renderStudy();
 
     expect(screen.getByText('Study Not Found')).toBeInTheDocument();
-  });
-
-  it('hosted: shows another researcher\'s study (403 on every study-scoped read) exactly as a missing one', async () => {
-    studyReplies = [json({ error: 'Study not found' }, 404)];
-    const missing = await renderStudy();
-    const missingPage = missing.container.innerHTML;
-    missing.unmount();
-
-    studyReplies = [HOSTED_FOREIGN_STUDY];
-    listReplies = [HOSTED_FOREIGN_STUDY];
-    aggregateReplies = [HOSTED_FOREIGN_STUDY];
-    linkReplies = [HOSTED_FOREIGN_STUDY];
-    const foreign = await renderStudy();
-
-    expect(screen.getByText('Study Not Found')).toBeInTheDocument();
-    expect(screen.queryByText('Workspace unavailable')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Forbidden/)).not.toBeInTheDocument();
-    expect(foreign.container.innerHTML).toBe(missingPage);
   });
 
   it.each<[string, Reply]>([

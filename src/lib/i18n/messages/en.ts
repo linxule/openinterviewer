@@ -52,7 +52,6 @@ export interface Messages {
       notReady: string;
       cloudflareGatewayOpenRouter: string;
       cloudflareGateway: (provider: string) => string;
-      vercelGateway: (provider: string) => string;
       directOpenRouter: string;
       direct: (provider: string) => string;
     };
@@ -180,7 +179,6 @@ export const en: Messages = {
       notReady: 'The researcher must review and save this study\'s AI provider settings before interviews can begin.',
       cloudflareGatewayOpenRouter: 'Your responses are sent through Cloudflare AI Gateway, a relay operated by Cloudflare (which also hosts this study), to OpenRouter and a ZDR-compatible upstream inference provider selected for that model. The relay is configured not to log or cache your responses. Cloudflare may process them outside the EU.',
       cloudflareGateway: (provider) => `Your responses are sent to ${provider} through Cloudflare AI Gateway, a relay operated by Cloudflare, which also hosts this study. The relay is configured not to log or cache your responses and does not send them to any other provider. Cloudflare may process them outside the EU.`,
-      vercelGateway: (provider) => `Your responses are sent through Vercel AI Gateway to ${provider}. Routing is pinned to that provider and model fallback is disabled.`,
       directOpenRouter: 'Your responses are sent to OpenRouter and a ZDR-compatible upstream inference provider selected for that model.',
       direct: (provider) => `Your responses are sent to ${provider}.`,
     },

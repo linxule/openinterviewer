@@ -4,10 +4,10 @@ import { VoiceInputSection } from '@/components/studySetup/VoiceInputSection';
 import type { StudyDraft } from '@/components/studySetup/useStudyDraft';
 
 describe('device voice setup', () => {
-  it.each([true, false])('offers device mode without transcription capability (hosted=%s)', hosted => {
+  it('offers device mode without transcription capability', () => {
     const setVoiceInput = vi.fn();
     const draft = { voiceInput: 'off', setVoiceInput } as unknown as StudyDraft;
-    render(<VoiceInputSection draft={draft} editing onEdit={vi.fn()} transcriptionAvailable={false} hosted={hosted} />);
+    render(<VoiceInputSection draft={draft} editing onEdit={vi.fn()} transcriptionAvailable={false} />);
     const device = screen.getByRole('radio', { name: /On the participant’s computer/ });
     expect(device).toBeEnabled();
     expect(screen.getByRole('radio', { name: /Transcribed by this installation/ })).toBeDisabled();

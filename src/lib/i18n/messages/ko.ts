@@ -55,7 +55,6 @@ export const ko: Messages = {
       notReady: '인터뷰를 시작하려면 먼저 연구자가 이 연구의 AI 제공업체 설정을 검토하고 저장해야 합니다.',
       cloudflareGatewayOpenRouter: '응답은 Cloudflare AI Gateway를 거쳐 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다. Cloudflare AI Gateway는 Cloudflare(이 연구의 호스팅도 담당)가 운영하는 중계 서비스이며, 응답을 기록하거나 캐시하지 않도록 설정되어 있습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다.',
       cloudflareGateway: (provider) => `응답은 Cloudflare AI Gateway를 거쳐 ${provider}(으)로 전송됩니다. Cloudflare AI Gateway는 Cloudflare가 운영하는 중계 서비스이며, 이 연구의 호스팅도 Cloudflare가 담당합니다. 이 중계 서비스는 응답을 기록하거나 캐시하지 않도록 설정되어 있으며, 다른 제공업체로 전송하지 않습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다.`,
-      vercelGateway: (provider) => `응답은 Vercel AI Gateway를 거쳐 ${provider}(으)로 전송됩니다. 경로는 해당 제공업체로 고정되어 있으며 다른 모델로의 자동 전환은 비활성화되어 있습니다.`,
       directOpenRouter: '응답은 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다.',
       direct: (provider) => `응답은 ${provider}(으)로 전송됩니다.`,
     },

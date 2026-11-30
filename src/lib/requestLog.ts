@@ -25,10 +25,8 @@ export const REQUEST_LOG_ALLOWLIST = [
 export const REQUEST_LOG_EVENT_ALLOWLIST = [
   'provider.failure',
   'kv.unavailable',
-  'platform.unavailable',
   'route.failure',
   'synthesis.evidence',
-  'interview.analysis',
   'analysis.job',
   'workspace.store',
   'admission.identity',
@@ -36,16 +34,13 @@ export const REQUEST_LOG_EVENT_ALLOWLIST = [
 ] as const;
 
 export const REQUEST_LOG_REASON_ALLOWLIST = [
-  'schema-hold',
   'unavailable',
   'not-configured',
-  'STUDY_OPERATION_PENDING',
   'ambiguous',
   'not-found',
   'expired',
   'revoked',
   'owner-conflict',
-  'mutation-cancelled',
   'too-large',
   'invalid',
   'provider-failure',
@@ -134,7 +129,7 @@ function sanitizeField(field: string, value: unknown): string | number | boolean
     return value === 'direct' || value === 'cloudflare-gateway' ? value : undefined;
   }
   if (field === 'origin') {
-    // Only the gateway tag (D12): a provider failure answered by AI Gateway itself.
+    // Only the gateway tag: a provider failure answered by AI Gateway itself.
     return value === 'gateway' ? value : undefined;
   }
   if (field === 'refsOffered' || field === 'refsLocated') {

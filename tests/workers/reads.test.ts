@@ -116,8 +116,8 @@ function aggregate(studyId: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe('interview reads (ST-05, ST-08)', () => {
-  it('ST-05: a legacy record without an analysis row reads as stored, distinct from malformed state', async () => {
+describe('interview reads', () => {
+  it('a legacy record without an analysis row reads as stored, distinct from malformed state', async () => {
     const study = await createStudy();
     const { record } = await insertInterview({ studyId: study.id, analysis: 'none', legacySynthesis: true });
     expect(await workspaceStub().getInterview({ interviewId: record.id })).toStrictEqual({ status: 'found', interview: record });
@@ -125,7 +125,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(await workspaceStub().getInterview({ interviewId: '../bad id' })).toEqual({ status: 'not-found' });
   });
 
-  it('ST-05: a complete analysis row supplies synthesis and actual provenance over the immutable record', async () => {
+  it('a complete analysis row supplies synthesis and actual provenance over the immutable record', async () => {
     const study = await createStudy();
     const { record } = await insertInterview({ studyId: study.id, analysis: 'complete' });
     const read = await workspaceStub().getInterview({ interviewId: record.id });
@@ -142,7 +142,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     });
   });
 
-  it('ST-05: a malformed immutable record is unavailable alone, left out of lists (Redis parity) and left unchanged', async () => {
+  it('a malformed immutable record is unavailable alone, left out of lists (Redis parity) and left unchanged', async () => {
     const study = await createStudy();
     const good = await insertInterview({ studyId: study.id, createdAt: T0 - 3 * DAY });
     const badRecord = await insertInterview({ studyId: study.id, createdAt: T0 - 2 * DAY });
@@ -162,7 +162,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(await sql(`SELECT * FROM interviews ORDER BY id`)).toEqual(before);
   });
 
-  it('ST-05: malformed analysis state refuses the collection instead of hiding an intact transcript', async () => {
+  it('malformed analysis state refuses the collection instead of hiding an intact transcript', async () => {
     const study = await createStudy();
     await insertInterview({ studyId: study.id, createdAt: T0 - 3 * DAY });
     const badAnalysis = await insertInterview({ studyId: study.id, createdAt: T0 - DAY });
@@ -184,7 +184,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(await sql(`SELECT * FROM analysis ORDER BY interview_id`)).toEqual(analysisBefore);
   });
 
-  it('ST-05: a valid exhausted attempt counter reads normally while a malformed counter is corrupt', async () => {
+  it('a valid exhausted attempt counter reads normally while a malformed counter is corrupt', async () => {
     const study = await createStudy();
     const exhausted = await insertInterview({ studyId: study.id, analysis: 'pending' });
     const malformed = await insertInterview({ studyId: study.id, analysis: 'pending' });
@@ -196,7 +196,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(await workspaceStub().getInterview({ interviewId: malformed.record.id })).toEqual({ status: 'unavailable' });
   });
 
-  it('ST-08: collections count first, order newest first with an id tie-break, and scope by study', async () => {
+  it('collections count first, order newest first with an id tie-break, and scope by study', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const a = await insertInterview({ studyId: study.id, id: 'session-a', createdAt: T0 - 10 });
@@ -238,7 +238,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     });
   }
 
-  it('ST-08: a collection just inside the byte budget crosses RPC intact even when every string is two-byte', async () => {
+  it('a collection just inside the byte budget crosses RPC intact even when every string is two-byte', async () => {
     const study = await createStudy();
     const total = await insertLargeRecords(study.id, 7, 170_000);
     expect(total).toBeLessThanOrEqual(MAX_COLLECTION_BYTES);
@@ -247,7 +247,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(listed.status === 'ok' && listed.items.length).toBe(7);
   });
 
-  it('ST-08: an unpaged request whose collection needs more than one response is too-large, never truncated', async () => {
+  it('an unpaged request whose collection needs more than one response is too-large, never truncated', async () => {
     const study = await createStudy();
     const total = await insertLargeRecords(study.id, 8, 170_000);
     expect(total).toBeGreaterThan(MAX_COLLECTION_BYTES);
@@ -255,7 +255,7 @@ describe('interview reads (ST-05, ST-08)', () => {
       .toEqual({ status: 'too-large', count: 8, maximum: 1_000 });
   });
 
-  it('ST-08: paged requests return every row of a collection beyond one response, newest first, once each', async () => {
+  it('paged requests return every row of a collection beyond one response, newest first, once each', async () => {
     const study = await createStudy();
     const total = await insertLargeRecords(study.id, 8, 170_000);
     expect(total).toBeGreaterThan(MAX_COLLECTION_BYTES);
@@ -279,7 +279,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(seen).toEqual(Array.from({ length: 8 }, (_, index) => `session-big-${index}`));
   });
 
-  it('ST-08: a small page budget pages one row at a time and the count is re-checked on every page', async () => {
+  it('a small page budget pages one row at a time and the count is re-checked on every page', async () => {
     const study = await createStudy();
     for (let index = 0; index < 3; index += 1) {
       await insertInterview({ studyId: study.id, id: `session-q${index}`, createdAt: T0 - index });
@@ -301,7 +301,7 @@ describe('interview reads (ST-05, ST-08)', () => {
       .toEqual({ status: 'unavailable' });
   });
 
-  it('ST-08: a malformed id or creation time on the last row of a page neither fails nor stalls the listing', async () => {
+  it('a malformed id or creation time on the last row of a page neither fails nor stalls the listing', async () => {
     const study = await createStudy();
     await insertInterview({ studyId: study.id, id: 'session-q0', createdAt: T0 });
     await insertInterview({ studyId: study.id, id: 'bad id!', createdAt: T0 - 1, analysis: 'none' });
@@ -325,7 +325,7 @@ describe('interview reads (ST-05, ST-08)', () => {
     expect(seen).toEqual(['session-q0', 'bad id!', 'session-q2', 'session-q3']);
   });
 
-  it('OPS-01: reads continue in every maintenance state', async () => {
+  it('reads continue in every maintenance state', async () => {
     const study = await createStudy();
     const { record } = await insertInterview({ studyId: study.id });
     await setMaintenance('recovery');
@@ -334,8 +334,8 @@ describe('interview reads (ST-05, ST-08)', () => {
   });
 });
 
-describe('aggregate persistence (ST-07, ST-08)', () => {
-  it('ST-08: an aggregate round-trips exactly, the latest replaces, and each write advances the mutation sequence', async () => {
+describe('aggregate persistence', () => {
+  it('an aggregate round-trips exactly, the latest replaces, and each write advances the mutation sequence', async () => {
     const study = await createStudy();
     const seq = await mutationSeq();
     const first = aggregate(study.id);
@@ -347,7 +347,7 @@ describe('aggregate persistence (ST-07, ST-08)', () => {
     expect(await mutationSeq()).toBe(seq + 2);
   });
 
-  it('ST-08: the 256,000-byte serialized ceiling refuses before any write', async () => {
+  it('the 256,000-byte serialized ceiling refuses before any write', async () => {
     const study = await createStudy();
     const base = aggregate(study.id);
     const room = 256_000 - new TextEncoder().encode(JSON.stringify(base)).byteLength;
@@ -360,7 +360,7 @@ describe('aggregate persistence (ST-07, ST-08)', () => {
     expect(row.aggregate_json).toBe(JSON.stringify(exact));
   });
 
-  it('ST-07: a missing or deleted study refuses the aggregate write', async () => {
+  it('a missing or deleted study refuses the aggregate write', async () => {
     const study = await createStudy();
     expect(await workspaceStub().saveAggregate({ aggregate: aggregate('d0000000-0000-4000-8000-000000000000'), now: T0 }))
       .toBe('study-not-found');
@@ -369,7 +369,7 @@ describe('aggregate persistence (ST-07, ST-08)', () => {
     expect(await workspaceStub().getAggregate({ studyId: study.id })).toEqual({ status: 'not-found' });
   });
 
-  it('ST-05: an aggregate that does not decode is absent and an invalid one is never stored', async () => {
+  it('an aggregate that does not decode is absent and an invalid one is never stored', async () => {
     const study = await createStudy();
     expect(await workspaceStub().saveAggregate({ aggregate: aggregate(study.id, { interviewIds: [], interviewCount: 0 }), now: T0 }))
       .toBe('unavailable');
@@ -382,15 +382,15 @@ describe('aggregate persistence (ST-07, ST-08)', () => {
     expect(await workspaceStub().getAggregate({ studyId: study.id })).toEqual({ status: 'not-found' });
   });
 
-  it('OPS-01: aggregate writes are researcher mutations and are held outside open', async () => {
+  it('aggregate writes are researcher mutations and are held outside open', async () => {
     const study = await createStudy();
     await setMaintenance('draining');
     expect(await workspaceStub().saveAggregate({ aggregate: aggregate(study.id), now: T0 })).toBe('held');
   });
 });
 
-describe('aggregate inputs (ST-08)', () => {
-  it('ST-08: selects analyzed current-revision interviews, including legacy synthesized records', async () => {
+describe('aggregate inputs', () => {
+  it('selects analyzed current-revision interviews, including legacy synthesized records', async () => {
     const study = await createStudy();
     const complete = await insertInterview({ studyId: study.id, id: 'session-complete', createdAt: T0 - 1 });
     const legacy = await insertInterview({ studyId: study.id, id: 'session-legacy', createdAt: T0 - 2, analysis: 'none', legacySynthesis: true });
@@ -410,7 +410,7 @@ describe('aggregate inputs (ST-08)', () => {
     expect(page.interviews[1]).toStrictEqual(legacy.record);
   });
 
-  it('ST-08: keyset pages honour page size and byte budget without skipping or repeating rows', async () => {
+  it('keyset pages honour page size and byte budget without skipping or repeating rows', async () => {
     const study = await createStudy();
     const ids: string[] = [];
     for (let index = 0; index < 7; index += 1) {
@@ -442,7 +442,7 @@ describe('aggregate inputs (ST-08)', () => {
     expect(bySize.status === 'ok' && [bySize.interviews.length, bySize.nextCursor !== null]).toEqual([3, true]);
   });
 
-  it('F26/OPS-01: follow-up inputs are served while open or draining; aggregate inputs (and a request without a purpose) only while open', async () => {
+  it('follow-up inputs are served while open or draining; aggregate inputs (and a request without a purpose) only while open', async () => {
     const study = await createStudy();
     await insertInterview({ studyId: study.id, id: 'session-fenced' });
     const request = { studyId: study.id, studyRevision: 1, cursor: null, pageSize: 10, maxPageBytes: 1_000_000 };
@@ -453,7 +453,7 @@ describe('aggregate inputs (ST-08)', () => {
     }
 
     await setMaintenance('draining');
-    // Follow-up generation is a paid call without a write (F26).
+    // Follow-up generation is a paid call without a write.
     const followUp = await aggregateInputs({ ...request, purpose: 'follow-up' });
     expect(followUp.status === 'ok' && followUp.interviews.map((item) => item.id)).toEqual(['session-fenced']);
     // Aggregate synthesis ends in a researcher mutation, which draining refuses: refuse before the provider is paid.
@@ -478,7 +478,7 @@ describe('aggregate inputs (ST-08)', () => {
     expect((await workspaceStub().getInterview({ interviewId: 'session-fenced' })).status).toBe('found');
   });
 
-  it('F26: an unknown purpose is refused rather than given either fence', async () => {
+  it('an unknown purpose is refused rather than given either fence', async () => {
     const study = await createStudy();
     await insertInterview({ studyId: study.id, id: 'session-purpose' });
     const request = { studyId: study.id, studyRevision: 1, cursor: null, pageSize: 10, maxPageBytes: 1_000_000 };
@@ -486,7 +486,7 @@ describe('aggregate inputs (ST-08)', () => {
       .toEqual({ status: 'unavailable' });
   });
 
-  it('ST-05/ST-08: a corrupt eligible row fails the page rather than silently shrinking the aggregate set', async () => {
+  it('a corrupt eligible row fails the page rather than silently shrinking the aggregate set', async () => {
     const study = await createStudy();
     await insertInterview({ studyId: study.id, id: 'session-ok', createdAt: T0 - 1 });
     const { record } = await insertInterview({ studyId: study.id, id: 'session-corrupt', createdAt: T0 - 2 });

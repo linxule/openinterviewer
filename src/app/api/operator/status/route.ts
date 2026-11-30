@@ -1,6 +1,6 @@
 // GET /api/operator/status — workspace maintenance state/version, activated
 // recovery epoch, record counts, analysis job counts and the scheduled alarm
-// (OPS-01, OPS-03). Cloudflare target only; operator authority required.
+//. Cloudflare target only; operator authority required.
 // Counts and identifiers only, never research content. Exempt from the
 // deployment-readiness gate (see ../_lib/http.ts).
 

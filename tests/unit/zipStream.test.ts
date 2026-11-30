@@ -1,29 +1,15 @@
 // @vitest-environment node
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import type { StoredAggregateSynthesis, StoredInterview } from '@/types';
 import { makeStoredInterview } from '../fixtures/models';
-import { standaloneTestContext } from '../helpers/workspaceStoreFixture';
-import type { RedisPort } from '@/lib/redisPort';
 import { createZipStream, crc32, ZIP32_LIMITS, ZipLimitError } from '@/lib/export/zipStream';
 import {
   createInterviewExportStream,
   ExportSnapshotChangedError,
   type InterviewExportPage,
 } from '@/lib/export/interviewExport';
-
-const contextMock = vi.hoisted(() => ({ getRequestContext: vi.fn() }));
-vi.mock('@/lib/researcherContext', () => contextMock);
-vi.mock('@/lib/storage/redisExploration', () => ({ createRedisExplorationStore: () => undefined }));
-
-const kvMock = vi.hoisted(() => ({
-  getAllInterviewsChecked: vi.fn(),
-  getStudyAggregateChecked: vi.fn(),
-}));
-vi.mock('@/lib/kv', () => kvMock);
-
-import { GET } from '@/app/api/interviews/export/route';
 
 const EOCD = [0x50, 0x4b, 0x05, 0x06];
 
@@ -106,8 +92,8 @@ async function* pagesOf(pages: InterviewExportPage[]): AsyncGenerator<InterviewE
   for (const page of pages) yield page;
 }
 
-describe('createZipStream (RT-09, ST-08)', () => {
-  it('ST-08: produces an archive JSZip opens with matching entries, CRCs, UTF-8 names and a directory', async () => {
+describe('createZipStream', () => {
+  it('produces an archive JSZip opens with matching entries, CRCs, UTF-8 names and a directory', async () => {
     const zip = createZipStream({ modifiedAt: new Date(Date.UTC(2026, 8, 23, 12, 34, 56)) });
     const collected = collect(zip.readable);
     const large = noise(700_000);
@@ -165,7 +151,7 @@ describe('createZipStream (RT-09, ST-08)', () => {
     expect(crc32(new Uint8Array())).toBe(0);
   });
 
-  it('ST-08: an aborted stream errors and never emits a central directory', async () => {
+  it('an aborted stream errors and never emits a central directory', async () => {
     const zip = createZipStream();
     const collected = collect(zip.readable);
     await zip.addFile('first.json', '{"a":1}');
@@ -178,7 +164,7 @@ describe('createZipStream (RT-09, ST-08)', () => {
     await expect(JSZip.loadAsync(bytes)).rejects.toThrow();
   });
 
-  it('ST-08: abort while an entry is streaming leaves no central directory', async () => {
+  it('abort while an entry is streaming leaves no central directory', async () => {
     const zip = createZipStream({ highWaterMarkBytes: 1024 });
     const reader = zip.readable.getReader();
     const pending = zip.addFile('big.bin', noise(2_000_000));
@@ -197,7 +183,7 @@ describe('createZipStream (RT-09, ST-08)', () => {
     for (const part of parts) expect(containsSignature(part, EOCD)).toBe(false);
   });
 
-  it('RT-09: applies backpressure, so buffered output stays bounded while the consumer is idle', async () => {
+  it('applies backpressure, so buffered output stays bounded while the consumer is idle', async () => {
     const zip = createZipStream({ highWaterMarkBytes: 16 * 1024 });
     let settled = false;
     const adding = zip.addFile('noise.bin', noise(4_000_000)).then(() => {
@@ -247,11 +233,7 @@ describe('createZipStream (RT-09, ST-08)', () => {
   });
 });
 
-describe('createInterviewExportStream parity with the Node JSZip export (ST-08, RT-09)', () => {
-  beforeEach(() => {
-    contextMock.getRequestContext.mockResolvedValue({ authorized: true, context: standaloneTestContext({} as RedisPort) });
-  });
-
+describe('createInterviewExportStream', () => {
   function fixtures(): { interviews: StoredInterview[]; aggregates: Map<string, StoredAggregateSynthesis> } {
     const base = Date.UTC(2026, 8, 20, 9, 0, 0);
     const interviews = [
@@ -313,24 +295,11 @@ describe('createInterviewExportStream parity with the Node JSZip export (ST-08, 
     return { interviews, aggregates };
   }
 
-  async function jszipReference(interviews: StoredInterview[], aggregates: Map<string, StoredAggregateSynthesis>) {
-    kvMock.getAllInterviewsChecked.mockResolvedValue({ status: 'ok', items: interviews });
-    kvMock.getStudyAggregateChecked.mockImplementation(async (studyId: string) => {
-      const aggregate = aggregates.get(studyId);
-      return aggregate ? { status: 'found', aggregate } : { status: 'not-found' };
-    });
-    const response = await GET();
-    expect(response.status).toBe(200);
-    return entriesOf(new Uint8Array(await response.arrayBuffer()));
-  }
-
-  it('ST-08: streamed pages reproduce every JSZip entry name, order and content', async () => {
+  it('streamed pages become one archive with a fixed entry order, whatever the page boundaries', async () => {
     const { interviews, aggregates } = fixtures();
-    const reference = await jszipReference(interviews, aggregates);
-
     // Paged exactly as the Durable Object pages: interviews, then aggregates
     // in first-seen study order.
-    const stream = createInterviewExportStream({
+    const paged = await collect(createInterviewExportStream({
       pages: () => pagesOf([
         { interviews: interviews.slice(0, 2), aggregates: [] },
         { interviews: interviews.slice(2), aggregates: [] },
@@ -338,27 +307,57 @@ describe('createInterviewExportStream parity with the Node JSZip export (ST-08, 
         { interviews: [], aggregates: [aggregates.get('study-a')!] },
       ]),
       beforeFinish: async () => undefined,
-    });
-    const { bytes, error } = await collect(stream);
-    expect(error).toBeNull();
-    const streamed = await entriesOf(bytes);
+    }));
+    expect(paged.error).toBeNull();
+    const streamed = await entriesOf(paged.bytes);
 
-    expect(streamed.map((entry) => entry.name)).toEqual(reference.map((entry) => entry.name));
-    expect(streamed).toEqual(reference);
-    expect(streamed.map((entry) => entry.name)).toContain('aggregates/');
-    const csv = streamed.find((entry) => entry.name === 'summary.csv')!.text!;
+    expect(streamed.map((entry) => entry.name)).toEqual([
+      'analysis/',
+      'analysis/turns/',
+      '001_2026-09-20_intervie.json',
+      '001_2026-09-20_intervie.md',
+      'analysis/turns/001.csv',
+      '002_2026-09-20_intervie.json',
+      '002_2026-09-20_intervie.md',
+      'analysis/turns/002.csv',
+      '003_2026-09-20_intervie.json',
+      '003_2026-09-20_intervie.md',
+      'analysis/turns/003.csv',
+      'aggregates/',
+      'aggregates/study-b.json',
+      'aggregates/study-a.json',
+      'summary.csv',
+      'analysis/interviews.jsonl',
+      'analysis/interviews.csv',
+      'analysis/profile_fields.csv',
+      'analysis/README.md',
+    ]);
+    const text = (name: string) => streamed.find((entry) => entry.name === name)!.text!;
+    expect(JSON.parse(text('001_2026-09-20_intervie.json')).id).toBe('interview-c-3');
+    expect(JSON.parse(text('aggregates/study-a.json'))).toMatchObject({ studyId: 'study-a', interviewIds: ['interview-b-2'] });
+    expect(text('analysis/interviews.jsonl').trim().split('\n').map((line) => JSON.parse(line).study.id))
+      .toEqual(['study-b', 'study-a', 'study-b']);
+    const csv = text('summary.csv');
     expect(csv).toContain(`"'+HYPERLINK(""x"") Ünïcödé study"`);
     expect(csv).toContain(`"'@bottom line"`);
+
+    // The same records in one page are the same archive entries.
+    const single = await collect(createInterviewExportStream({
+      pages: () => pagesOf([{ interviews, aggregates: [aggregates.get('study-b')!, aggregates.get('study-a')!] }]),
+    }));
+    expect(await entriesOf(single.bytes)).toEqual(streamed);
   });
 
-  it('ST-08: an export without aggregates matches JSZip too (no aggregates/ folder)', async () => {
+  it('an export without aggregates has no aggregates/ folder', async () => {
     const { interviews } = fixtures();
-    const reference = await jszipReference(interviews, new Map());
-    const { bytes } = await collect(createInterviewExportStream({ pages: () => pagesOf([{ interviews, aggregates: [] }]) }));
-    expect(await entriesOf(bytes)).toEqual(reference);
+    const { bytes, error } = await collect(createInterviewExportStream({ pages: () => pagesOf([{ interviews, aggregates: [] }]) }));
+    expect(error).toBeNull();
+    const names = (await entriesOf(bytes)).map((entry) => entry.name);
+    expect(names.some((name) => name.startsWith('aggregates/'))).toBe(false);
+    expect(names).toContain('summary.csv');
   });
 
-  it('ST-08: a snapshot change mid-export fails the stream without a central directory', async () => {
+  it('a snapshot change mid-export fails the stream without a central directory', async () => {
     const { interviews } = fixtures();
     const onError = vi.fn();
     async function* changing(): AsyncGenerator<InterviewExportPage> {
@@ -372,7 +371,7 @@ describe('createInterviewExportStream parity with the Node JSZip export (ST-08, 
     await expect(JSZip.loadAsync(bytes)).rejects.toThrow();
   });
 
-  it('ST-08: a throwing onError observer still errors the archive instead of leaving it open', async () => {
+  it('a throwing onError observer still errors the archive instead of leaving it open', async () => {
     const { interviews } = fixtures();
     async function* changing(): AsyncGenerator<InterviewExportPage> {
       yield { interviews: interviews.slice(0, 1), aggregates: [] };
@@ -392,7 +391,7 @@ describe('createInterviewExportStream parity with the Node JSZip export (ST-08, 
     expect(containsSignature(outcome.bytes, EOCD)).toBe(false);
   });
 
-  it('ST-08: a failed final sequence check omits archive finalization', async () => {
+  it('a failed final sequence check omits archive finalization', async () => {
     const { interviews } = fixtures();
     const { bytes, error } = await collect(createInterviewExportStream({
       pages: () => pagesOf([{ interviews, aggregates: [] }]),

@@ -1,13 +1,11 @@
-// Consent covers the provider transport (gw-final D9, Cloudflare only). The
-// participant is shown where responses go; that transport is recorded with
-// the consent, copied to the saved interview and frozen into each analysis
-// generation. A provider call carrying participant content runs only when
-// covers(disclosed, current): the current route is direct, or equals the
-// disclosed one. Node deployments bind no transport to consent.
+// Consent covers the provider transport. The participant is shown where
+// responses go; that transport is recorded with the consent, copied to the
+// saved interview and frozen into each analysis generation. A provider call
+// carrying participant content runs only when covers(disclosed, current): the
+// current route is direct, or equals the disclosed one.
 
 import { NextResponse } from 'next/server';
 import type { AIProviderType, StoredInterview } from '@/types';
-import { isCloudflareTarget } from './runtime/capabilities';
 import {
   covers,
   effectiveTransport,
@@ -18,25 +16,21 @@ import { isProviderType } from './providers/synthesisModel';
 import { isSampleFixtureInterview } from './sampleFixtures';
 
 export type CurrentTransport =
-  /** Node: consent binds no transport. */
-  | { applies: false }
-  /** Cloudflare: the transport a request for this provider uses now. */
-  | { applies: true; ok: true; transport: EffectiveTransport }
-  /** Cloudflare with an invalid route: fail closed, never assume direct. */
-  | { applies: true; ok: false };
+  | { ok: true; transport: EffectiveTransport }
+  /** The route is invalid: fail closed, never assume direct. */
+  | { ok: false };
 
-/** Cloudflare only: the transport the provider would use on this request's route. */
+/** The transport the provider would use on this request's route. */
 export function currentProviderTransport(
   context: { providerRoute?: ProviderRoute | null },
   provider: unknown,
 ): CurrentTransport {
-  if (!isCloudflareTarget()) return { applies: false };
   const route = context.providerRoute;
-  if (!route) return { applies: true, ok: false };
+  if (!route) return { ok: false };
   const transport = isProviderType(provider)
     ? effectiveTransport(route, provider as AIProviderType)
     : route.transport;
-  return { applies: true, ok: true, transport };
+  return { ok: true, transport };
 }
 
 /** The stored optional member for a transport: present only for the gateway. */

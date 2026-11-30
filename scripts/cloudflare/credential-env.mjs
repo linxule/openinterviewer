@@ -1,4 +1,4 @@
-// VERIFY-01: the one rule for credential-like environment variable names.
+// The one rule for credential-like environment variable names.
 // The Cloudflare test launchers (tests/cloudflare-artifact/harness.ts,
 // tests/e2e-cloudflare/server.mjs, tests/cloudflare-restart/runner.mjs)
 // remove such variables from their own environment before wrangler is
@@ -7,7 +7,7 @@
 // bindings its launcher passes explicitly. Only names are reported, never
 // values. Node built-ins only.
 
-export const CREDENTIAL_NAME = /(API_KEY|API_TOKEN|ACCOUNT_ID|_TOKEN$|SECRET|PASSWORD|KV_REST|UPSTASH|OIDC)/i;
+export const CREDENTIAL_NAME = /(API_KEY|API_TOKEN|ACCOUNT_ID|_TOKEN$|SECRET|PASSWORD|KV_REST|UPSTASH)/i;
 
 /**
  * Sorted names (never values) of credential-like variables in `environment`.

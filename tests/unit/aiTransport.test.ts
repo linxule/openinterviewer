@@ -1,46 +1,36 @@
 // @vitest-environment node
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  gatewayRouteForProvider,
-  isGatewayAuthConfigured,
-  resolveAITransport,
-  toGatewayModelId,
-} from '@/lib/aiTransport';
+import { activeAITransport, resolveAITransport } from '@/lib/aiTransport';
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
 describe('AI transport configuration', () => {
-  it('keeps direct provider adapters as the portable default', () => {
-    vi.stubEnv('AI_TRANSPORT', '');
-    expect(resolveAITransport()).toBe('direct');
+  it.each([undefined, '', '  ', 'direct', ' direct '])('AI_TRANSPORT=%j is the direct transport', (value) => {
+    expect(resolveAITransport({ AI_TRANSPORT: value })).toEqual({ ok: true, transport: 'direct' });
   });
 
-  it('fails closed on an unknown transport', () => {
-    vi.stubEnv('AI_TRANSPORT', 'automatic');
-    expect(() => resolveAITransport()).toThrow('AI_TRANSPORT must be direct or gateway');
+  it('accepts the installation\'s own Cloudflare AI Gateway', () => {
+    expect(resolveAITransport({ AI_TRANSPORT: 'cloudflare-gateway' })).toEqual({ ok: true, transport: 'cloudflare-gateway' });
   });
 
-  it('accepts Vercel OIDC or an explicit Gateway key without exposing either', () => {
-    expect(isGatewayAuthConfigured({ NODE_ENV: 'test', VERCEL: '1' })).toBe(true);
-    expect(isGatewayAuthConfigured({ NODE_ENV: 'test', VERCEL_OIDC_TOKEN: 'oidc' })).toBe(true);
-    expect(isGatewayAuthConfigured({ NODE_ENV: 'test', AI_GATEWAY_API_KEY: 'key' })).toBe(true);
-    expect(isGatewayAuthConfigured({ NODE_ENV: 'test' })).toBe(false);
+  it.each(['automatic', 'gateway', 'Direct', 'cloudflare'])('fails closed on the unsupported value %j', (value) => {
+    expect(resolveAITransport({ AI_TRANSPORT: value })).toEqual({ ok: false, error: 'invalid_ai_transport' });
   });
 
-  it('maps canonical models to current Gateway creator slugs and endpoint pins', () => {
-    expect(toGatewayModelId('gemini', 'gemini-3.7-flash')).toBe('google/gemini-3.7-flash');
-    expect(toGatewayModelId('claude', 'claude-sonnet-4-5')).toBe('anthropic/claude-sonnet-4.5');
-    expect(toGatewayModelId('claude', 'claude-sonnet-5')).toBe('anthropic/claude-sonnet-5');
-    expect(toGatewayModelId('claude', 'claude-sonnet-5-5')).toBe('anthropic/claude-sonnet-5.5');
-    expect(toGatewayModelId('openai', 'gpt-6.1-sol')).toBe('openai/gpt-6.1-sol');
-    expect(toGatewayModelId('openai', 'gpt-6-sol')).toBe('openai/gpt-6-sol');
-    expect(toGatewayModelId('openai', 'gpt-6-luna')).toBe('openai/gpt-6-luna');
-    expect(toGatewayModelId('openai', 'gpt-5.6-terra')).toBe('openai/gpt-5.6-terra');
-    expect(gatewayRouteForProvider('gemini')).toBe('google');
-    expect(gatewayRouteForProvider('claude')).toBe('anthropic');
-    expect(gatewayRouteForProvider('openai')).toBe('openai');
+  it('reads process.env by default, and the throwing form names the error but never the value', () => {
+    vi.stubEnv('AI_TRANSPORT', 'cloudflare-gateway');
+    expect(resolveAITransport()).toEqual({ ok: true, transport: 'cloudflare-gateway' });
+    expect(activeAITransport()).toBe('cloudflare-gateway');
+
+    vi.stubEnv('AI_TRANSPORT', 'carrier-pigeon');
+    expect(() => activeAITransport()).toThrow('Unsupported deployment configuration: invalid_ai_transport');
+    try {
+      activeAITransport();
+    } catch (error) {
+      expect(String(error)).not.toContain('carrier-pigeon');
+    }
   });
 });

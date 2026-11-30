@@ -1,10 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ context: vi.fn(), identity: vi.fn(), hosted: vi.fn(), notReady: vi.fn(), setup: vi.fn() }));
-vi.mock('@/lib/researcherContext', () => ({ getRequestContext: mocks.context, getHostedResearcherIdentity: mocks.identity }));
-vi.mock('@/lib/mode', () => ({ isHostedMode: mocks.hosted }));
+const mocks = vi.hoisted(() => ({ context: vi.fn(), notReady: vi.fn() }));
+vi.mock('@/lib/researcherContext', () => ({ getRequestContext: mocks.context }));
 vi.mock('@/lib/runtime/readinessGate', () => ({ deploymentNotReadyResponse: mocks.notReady }));
-vi.mock('@/lib/researcherAccess', () => ({ configurationRequiredResponse: mocks.setup }));
 import { GET, POST } from '@/app/api/projects/route';
 import { PATCH, DELETE } from '@/app/api/projects/[id]/route';
 import { NextResponse } from 'next/server';
@@ -16,7 +14,6 @@ const params = { params: Promise.resolve({ id }) };
 function req(method: string, body?: string) { return new Request('https://example.test/api/projects', { method, body }); }
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.hosted.mockReturnValue(false);
   mocks.context.mockResolvedValue({ authorized: true, context: { store: { projects, readiness } } });
   readiness.mockResolvedValue({ status: 'ready', maintenance: 'open' });
   projects.list.mockResolvedValue({ status: 'ok', projects: [], memberships: [], studyIds: [] });
@@ -38,22 +35,15 @@ describe('projects API', () => {
     expect((await POST(req('POST', body))).status).toBe(400);
     expect(projects.create).not.toHaveBeenCalled();
   });
-  it('refuses unauthenticated and authenticated-hosted requests before store resolution', async () => {
-    mocks.context.mockResolvedValue({ authorized: false });
-    expect((await GET()).status).toBe(401);
-    mocks.hosted.mockReturnValue(true);
-    mocks.identity.mockResolvedValue({ authorized: false });
-    expect((await GET()).status).toBe(401);
-    mocks.context.mockClear();
-    mocks.identity.mockResolvedValue({ authorized: true, researcherId: 'r' });
-    for (const action of [GET, () => POST(req('POST', '{"name":"Test"}')), () => PATCH(req('PATCH', '{}'), params),
+  it('refuses an unauthenticated request before the store', async () => {
+    mocks.context.mockResolvedValue({ authorized: false, context: null, error: 'Unauthorized' });
+    for (const action of [GET, () => POST(req('POST', '{"name":"Test"}')), () => PATCH(req('PATCH', '{"name":"Test"}'), params),
       () => DELETE(req('DELETE'), params)]) {
-      const response = await action();
-      expect(response.status).toBe(501);
-      expect(await response.json()).toMatchObject({ code: 'PROJECTS_STANDALONE_ONLY', retryable: false });
+      expect((await action()).status).toBe(401);
     }
-    expect(mocks.context).not.toHaveBeenCalled();
+    expect(readiness).not.toHaveBeenCalled();
     expect(projects.list).not.toHaveBeenCalled();
+    expect(projects.create).not.toHaveBeenCalled();
   });
   it('accepts null and empty-stream DELETE; rejects every nonempty body', async () => {
     expect((await DELETE(req('DELETE'), params)).status).toBe(200);
@@ -72,8 +62,12 @@ describe('projects API', () => {
     mocks.notReady.mockReturnValueOnce(NextResponse.json({}, { status: 503 }));
     expect((await GET()).status).toBe(503);
     expect(mocks.context).not.toHaveBeenCalled();
-    mocks.setup.mockReturnValueOnce(NextResponse.json({}, { status: 503 }));
-    expect((await GET()).status).toBe(503);
+    // A signed-in researcher whose workspace store cannot be resolved.
+    mocks.context.mockResolvedValueOnce({ authorized: true, context: null, statusCode: 503, retryable: false, reason: 'not-configured', error: 'Workspace storage is not configured for this deployment.' });
+    const unconfigured = await GET();
+    expect(unconfigured.status).toBe(503);
+    expect(await unconfigured.json()).toMatchObject({ retryable: false, reason: 'not-configured' });
+    expect(projects.list).not.toHaveBeenCalled();
     readiness.mockResolvedValue({ status: 'held', reason: 'schema-unsupported' });
     expect((await GET()).status).toBe(503);
     readiness.mockResolvedValue({ status: 'ready', maintenance: 'frozen' });

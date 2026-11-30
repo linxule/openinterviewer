@@ -1,4 +1,4 @@
-// Authenticated sample-workspace seed/clear (ST-07): fixture-scoped and
+// Authenticated sample-workspace seed/clear: fixture-scoped and
 // atomic. Seeding writes only the provided synthetic fixtures (never calls a
 // model); clearing touches only rows flagged sample_fixture = 1 among the ids
 // given, so it can never delete a real study or participant interview.
@@ -89,7 +89,7 @@ export async function seedSampleWorkspace(ws: WorkspaceContext, input: Port.Seed
       const checked = gate(ws, 'researcher-mutation');
       if (!checked.ok) return { status: 'held', reason: checked.reason };
       // Any loaded fixture study (including an older fixture set) means the
-      // sample workspace is already present, like the Redis `demo-` check.
+      // sample workspace is already present.
       const loaded = ws.sql
         .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM studies WHERE sample_fixture = 1`)
         .one().n;

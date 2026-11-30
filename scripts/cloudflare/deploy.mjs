@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// deploy:cloudflare (RT-04, SETUP-05). Uploads a previously built and checked
+// deploy:cloudflare. Uploads a previously built and checked
 // artifact for one installation. It never rebuilds source, never provisions
 // resources and never reads or prints secrets.
 //
@@ -10,14 +10,14 @@
 //    check (npm run check:cloudflare) for this exact artifact;
 //  - the installation config differs from wrangler.jsonc only in
 //    installation-owned fields (names, vars values, routes);
-//  - the AI transport vars pass the Worker's own route validation (RT-11):
+//  - the AI transport vars pass the Worker's own route validation:
 //    direct with both gateway identifiers empty, or cloudflare-gateway with a
 //    32-hex account ID and a gateway ID other than `default`; otherwise the
 //    uploaded Worker would report not-ready;
 //  - WORKSPACE_BOOTSTRAP is empty unless --bootstrap is given, which only the
-//    installer passes, for the deploys that initialize a fresh workspace
-//    (gap review F2): any other deploy of a bootstrap config could make an
-//    empty writable workspace after an identity or jurisdiction change;
+//    installer passes, for the deploys that initialize a fresh workspace:
+//    any other deploy of a bootstrap config could make an empty writable
+//    workspace after an identity or jurisdiction change;
 //  - --confirm is given (otherwise --dry-run semantics apply).
 //
 // Usage:
@@ -100,7 +100,7 @@ export function configDrift(template, install) {
  * first deploy discovers the workers.dev origin, and until an origin is set
  * the Worker reports not-ready and refuses participant and researcher writes.
  * With AI_TRANSPORT=cloudflare-gateway both gateway identifiers are required
- * too (RT-11).
+ * too.
  */
 export function missingInstallationVars(vars = {}) {
   const bootstrapping = BOOTSTRAP_VALUES.includes(vars.WORKSPACE_BOOTSTRAP);
@@ -122,7 +122,7 @@ function routeTransport(vars) {
 }
 
 /**
- * The AI transport vars the Worker would refuse (RT-11): an unknown
+ * The AI transport vars the Worker would refuse: an unknown
  * AI_TRANSPORT, gateway identifiers on direct
  * (`cf_ai_gateway_config_without_transport`), or malformed identifiers on
  * cloudflare-gateway. Empty identifiers on the gateway are reported by

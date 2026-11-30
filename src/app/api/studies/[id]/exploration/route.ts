@@ -1,6 +1,5 @@
 import { getInterviewProvider } from '@/lib/providers';
 import { providerKeysFromContext } from '@/lib/researcherContext';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
@@ -26,7 +25,6 @@ export async function GET(request: Request, params: Params) {
     const { id } = await params.params;
     const gated = await explorationContext(id);
     if (!gated.ok) return gated.response;
-    if (!gated.notebook) return explorationJson({ error: 'Saved exploration is unavailable.', retryable: true }, 503);
     const cursor = new URL(request.url).searchParams.get('cursor') ?? undefined;
     if (cursor !== undefined && !/^[0-9]{1,16}:[A-Za-z0-9_-]{1,120}$/.test(cursor)) return explorationJson({ error: 'Invalid notebook cursor.' }, 400);
     const loaded = await gated.notebook.list({ studyId: id, maximum: MAX_EXPLORATION_ANSWERS, pageSize: 25, ...(cursor ? { cursor } : {}) });
@@ -57,18 +55,17 @@ export async function POST(request: Request, params: Params) {
     const gated = await explorationContext(id, true);
     if (!gated.ok) return gated.response;
     const { context, study, notebook } = gated;
-    if (!notebook) return explorationJson({ error: 'Saved exploration is unavailable.', retryable: true }, 503);
     const question = input.question.trim();
     const selection = normalizeDatasetSelection(input.selection);
     const parentAnswerId = input.parentAnswerId;
     const requestFingerprint = await datasetDigest({ question, selection, parentAnswerId: parentAnswerId ?? null, promptVersion: 1 });
-    const keyDigest = await datasetDigest({ studyId: id, researcherId: context.researcherId, key });
-    if (notebook.lookup) {
-      const existing = await notebook.lookup({ studyId: id, keyDigest, requestFingerprint });
-      if (existing.status === 'found') return explorationJson({ answer: await recoverInterruptedAnswer(notebook, existing.answer) });
-      if (existing.status === 'key-reuse') return explorationJson({ error: 'This request key was already used for a different question or selection.', code: 'EXPLORATION_KEY_REUSE' }, 409);
-      if (existing.status === 'unavailable') return explorationJson({ error: 'The previous attempt could not be checked. Keep the same request key.', retryable: true }, 503);
-    }
+    // `researcherId: null` is a fixed member of the digest input: stored
+    // request-key receipts were hashed with it.
+    const keyDigest = await datasetDigest({ studyId: id, researcherId: null, key });
+    const existing = await notebook.lookup({ studyId: id, keyDigest, requestFingerprint });
+    if (existing.status === 'found') return explorationJson({ answer: await recoverInterruptedAnswer(notebook, existing.answer) });
+    if (existing.status === 'key-reuse') return explorationJson({ error: 'This request key was already used for a different question or selection.', code: 'EXPLORATION_KEY_REUSE' }, 409);
+    if (existing.status === 'unavailable') return explorationJson({ error: 'The previous attempt could not be checked. Keep the same request key.', retryable: true }, 503);
     let previousQuestions: string[] | undefined;
     if (parentAnswerId) {
       const parent = await notebook.get({ studyId: id, answerId: parentAnswerId });
@@ -86,11 +83,9 @@ export async function POST(request: Request, params: Params) {
     const providerInput = { question, studyConfig: study.config, interviews: dataset.interviews, ...(previousQuestions ? { previousQuestions } : {}) };
     if (explorationPromptBytes(providerInput) > MAX_EXPLORATION_PROMPT_BYTES) return explorationJson({ error: 'The complete question and study context are too large for one exploration request. Narrow the selection or shorten the study context; no model request was made.', code: 'EXPLORATION_PROMPT_TOO_LARGE' }, 413);
     const transport = currentProviderTransport(context, study.config.aiProvider);
-    if (transport.applies && !transport.ok) return explorationJson({ error: 'The AI transport is not configured.', code: 'PROVIDER_NOT_CONFIGURED' }, 409);
-    if (transport.applies && transport.ok) {
-      const uncovered = uncoveredCount(participantDisclosures(dataset.interviews), transport.transport);
-      if (uncovered) return researcherTransportNotDisclosedResponse(uncovered);
-    }
+    if (!transport.ok) return explorationJson({ error: 'The AI transport is not configured.', code: 'PROVIDER_NOT_CONFIGURED' }, 409);
+    const uncovered = uncoveredCount(participantDisclosures(dataset.interviews), transport.transport);
+    if (uncovered) return researcherTransportNotDisclosedResponse(uncovered);
     const incompatible = dataset.interviews.filter(record => !commitmentCovers(record, study.config.aiProvider, study.config.aiModel)).length;
     if (incompatible) return explorationJson({ error: 'Some selected interviews require their original provider and model. Narrow the selection or restore that configuration.', code: 'PROVIDER_COMMITMENT_MISMATCH', incompatibleInterviewCount: incompatible }, 409);
     // Resolve all non-paid prerequisites before admitting a durable attempt.
@@ -112,8 +107,7 @@ export async function POST(request: Request, params: Params) {
       return explorationJson({ error: reserved.status === 'key-reuse' ? 'This request key was already used for a different question or selection.' : reserved.status === 'quota' ? 'This study has reached its saved-question limit. Export the notebook before starting a new study.' : 'The question could not be admitted. Refresh the study before trying again.', code: `EXPLORATION_${reserved.status.toUpperCase().replaceAll('-', '_')}`, retryable: status === 503 }, status);
     }
     const admitted = reserved.answer;
-    const budget = await hostedAiRateLimitResponse(request, 'exploration', { researcherId: context.researcherId })
-      ?? await researcherAiBudgetResponse(request, 'exploration', context.store, EXPLORATION_ROUTE);
+    const budget = await researcherAiBudgetResponse(request, 'exploration', context.store, EXPLORATION_ROUTE);
     if (budget) {
       const failureKind = budget.status === 429 ? 'budget-limited' : 'budget-unavailable';
       const failed = await notebook.fail({ studyId: id, answerId: admitted.id, requestFingerprint, status: 'failed', failureKind, now: Date.now() });
@@ -140,7 +134,7 @@ export async function POST(request: Request, params: Params) {
     const saved = await notebook.complete(completion).catch(() => ({ status: 'unavailable' as const }));
     if (saved.status === 'saved') return explorationJson({ answer: saved.answer });
     // Never recreate a deleted study or turn a save retry into another paid call.
-    const saveReceipt = await signExplorationReceipt(completion, context.researcherId);
+    const saveReceipt = await signExplorationReceipt(completion);
     return explorationJson({ answer: completed, unsaved: true, saveReceipt });
   } catch (error) {
     logRequestFailure({ event: 'route.failure', route: EXPLORATION_ROUTE, method: 'POST', status: 500, requestId: createRequestId(request.headers.get('x-request-id')) }, error);

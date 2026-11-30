@@ -1,5 +1,5 @@
 // Readiness, maintenance modes, operational backup/import and recovery-epoch
-// activation (OPS-01, OPS-02, OPS-03, JOB-10, ST-10).
+// activation.
 //
 // Operator methods check identity and schema only (gate 'read'): they are the
 // controlled path out of maintenance and epoch holds, so they cannot depend
@@ -13,7 +13,7 @@
 //   activateRecoveryEpoch  recovery; compare-and-set on the activated epoch.
 //   restoreToBookmark      frozen or recovery at the expected version, and a
 //                          configured epoch already rotated away from the
-//                          activated one (point-in-time restore, OPS-03).
+//                          activated one (point-in-time restore).
 // Every change appends operator_audit rows with identifiers and counts only,
 // never research content. A scheduled restore writes nothing: the restore
 // itself would rewind that row, so it is logged as an operator event instead.
@@ -145,7 +145,7 @@ export async function operatorStatus(ws: WorkspaceContext): Promise<Rpc.Operator
   }
 }
 
-// ---------- Maintenance transitions (OPS-01) ----------
+// ---------- Maintenance transitions ----------
 
 function transitionAllowed(from: MaintenanceState, to: MaintenanceState): boolean {
   if (from === to) return false;
@@ -257,7 +257,7 @@ function settleRecoveryRequired(sql: SqlStorage, job: JobRow, now: number): void
 }
 
 /**
- * Explicit classification of in-flight attempts before freezing (OPS-01):
+ * Explicit classification of in-flight attempts before freezing:
  * an unstarted claim returns to pending with its claim cleared (the
  * scheduler's next reservation charges its one dispatch-budget unit); a
  * started attempt's paid outcome is uncertain, so it becomes
@@ -361,8 +361,8 @@ export async function transitionMaintenance(ws: WorkspaceContext, input: Rpc.Mai
     let refused: Rpc.MaintenanceTransitionOutcome | null;
     if (resumesWork) {
       // The scheduler stays inert while held and does not re-arm itself.
-      // Resuming arms it for the object's own now (caller time is advisory,
-      // F14), in the same durable unit as the transition: that is no later
+      // Resuming arms it for the object's own now (caller time is advisory),
+      // in the same durable unit as the transition: that is no later
       // than the earliest due job or cleanup, and the scheduler's pass then
       // dispatches, cleans up and computes its own next wake-up.
       refused = await ws.storage.transaction(async () => {
@@ -382,7 +382,7 @@ export async function transitionMaintenance(ws: WorkspaceContext, input: Rpc.Mai
   }
 }
 
-// ---------- Operational backup export (OPS-02) ----------
+// ---------- Operational backup export ----------
 
 function sameWatermark(a: { maintenanceVersion: number; mutationSeq: number }, b: { maintenanceVersion: number; mutationSeq: number }): boolean {
   return a.maintenanceVersion === b.maintenanceVersion && a.mutationSeq === b.mutationSeq;
@@ -497,7 +497,7 @@ export async function exportBackupPage(ws: WorkspaceContext, input: Rpc.BackupPa
   }
 }
 
-// ---------- Operational backup import (OPS-02, ST-10) ----------
+// ---------- Operational backup import ----------
 
 type Rejection = { status: 'rejected'; errorClass: string; counts?: Record<string, number> };
 
@@ -787,7 +787,7 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
   }
 }
 
-// ---------- Recovery-epoch activation (JOB-10, OPS-03) ----------
+// ---------- Recovery-epoch activation ----------
 
 function epochSuperseded(sql: SqlStorage, epoch: string): boolean {
   return sql
@@ -819,7 +819,7 @@ export async function activateRecoveryEpoch(ws: WorkspaceContext, input: Rpc.Act
       // activation; activation waits for the import to finalize.
       if (importProgress(ws.sql).status === 'in-progress') return { status: 'conflict' };
       // Rolling the configured epoch back to one this object already replaced
-      // is forbidden (JOB-10). Defense in depth: a point-in-time restore also
+      // is forbidden. Defense in depth: a point-in-time restore also
       // rewinds this audit history.
       if (epochSuperseded(ws.sql, configured)) {
         logOperator('epoch.activate', 'epoch-mismatch');
@@ -847,7 +847,7 @@ export async function activateRecoveryEpoch(ws: WorkspaceContext, input: Rpc.Act
   }
 }
 
-// ---------- Point-in-time restore (OPS-03) ----------
+// ---------- Point-in-time restore ----------
 
 /** The storage methods a point-in-time restore uses: the object's own storage in production. */
 export type PointInTimeStorage = Pick<DurableObjectStorage, 'getBookmarkForTime' | 'onNextSessionRestoreBookmark'>;
@@ -874,7 +874,7 @@ function restoreRefusal(ws: WorkspaceContext, input: Rpc.RestoreBookmarkInput): 
 
 /**
  * Schedules a point-in-time restore of this object's storage for its next
- * session (OPS-03 step 4); the caller restarts the object after replying.
+ * session; the caller restarts the object after replying.
  * Every refusal happens before any point-in-time storage call: the request
  * names exactly one bookmark or one time inside the platform's 30-day window
  * (never ahead of the object's clock), the workspace is `frozen` or

@@ -76,11 +76,15 @@ function boundaryCheckout(t, consumerSource) {
     mkdirSync(path.join(repo, 'scripts', 'cloudflare'), { recursive: true });
     copyFileSync(path.join(ROOT, 'scripts', 'cloudflare', name), path.join(repo, 'scripts', 'cloudflare', name));
   }
-  symlinkSync(path.join(ROOT, 'node_modules'), path.join(repo, 'node_modules'), 'dir');
+  // The script's own dependency, and a stand-in for the package the graph must not reach.
+  mkdirSync(path.join(repo, 'node_modules'), { recursive: true });
+  symlinkSync(path.join(ROOT, 'node_modules', 'esbuild'), path.join(repo, 'node_modules', 'esbuild'), 'dir');
+  write(path.join(repo, 'node_modules', 'next', 'package.json'), '{ "name": "next", "version": "0.0.0", "exports": { "./server": "./server.js" } }\n');
+  write(path.join(repo, 'node_modules', 'next', 'server.js'), 'export const NextResponse = { json: () => null };\n');
   write(path.join(repo, 'cloudflare', 'tsconfig.json'), '{ "compilerOptions": { "paths": { "@/*": ["../src/*"] } } }\n');
   write(path.join(repo, 'cloudflare', 'analysis', 'consumer.ts'), consumerSource);
   write(path.join(repo, 'cloudflare', 'workspace', 'WorkspaceStore.ts'), 'export class WorkspaceStore {}\n');
-  write(path.join(repo, 'src', 'lib', 'kvClient.ts'), 'export const redisClient = () => "redis";\n');
+  write(path.join(repo, 'src', 'lib', 'respond.ts'), 'import { NextResponse } from "next/server";\nexport const respond = () => NextResponse.json();\n');
   return repo;
 }
 
@@ -96,11 +100,12 @@ test('lib.mjs ROOT is the real checkout directory when its path needs URL encodi
 test('the import-boundary lane checks the graph from a checkout path that needs URL encoding', (t) => {
   const clean = runBoundary(boundaryCheckout(t, 'export const consume = () => 1;\n'));
   assert.equal(clean.status, 0, clean.stderr);
-  assert.match(clean.stdout, /✓ Worker-only graph .* reaches no Next, Redis or hosted modules/);
+  assert.match(clean.stdout, /✓ Worker-only graph .* reaches no Next modules/);
 
-  const violating = runBoundary(boundaryCheckout(t, 'import { redisClient } from "../../src/lib/kvClient";\nexport const consume = () => redisClient();\n'));
+  // Reached through a src module, as a real violation would be.
+  const violating = runBoundary(boundaryCheckout(t, 'import { respond } from "@/lib/respond";\nexport const consume = () => respond();\n'));
   assert.equal(violating.status, 1, `the violation must fail the lane (stdout: ${violating.stdout})`);
-  assert.match(violating.stderr, /✗ cloudflare\/analysis\/consumer\.ts reaches .*src\/lib\/kvClient\.ts \(Redis client factory\)/);
+  assert.match(violating.stderr, /✗ cloudflare\/analysis\/consumer\.ts reaches .*node_modules\/next\/server\.js \(Next\.js runtime\)/);
 });
 
 test('build:cloudflare always runs the Next build and refuses unknown options such as --skip-next-build', () => {

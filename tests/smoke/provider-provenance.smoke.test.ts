@@ -4,8 +4,8 @@
 //
 // Scope, deliberately narrow:
 // - Skipped entirely unless SMOKE_PROVIDER names one provider.
-// - Direct transport and standalone mode are forced; no Redis client is
-//   constructed and nothing is read from or written to any store.
+// - The direct route is passed explicitly, exactly as a request on a direct
+//   installation resolves it; nothing is read from or written to any store.
 // - Synthetic study and transcript only. Output: provider, requested model,
 //   served model, routed provider, and a failure class. Never the synthesis
 //   body, never a raw response, never a key.
@@ -17,10 +17,11 @@
 // Usage (one provider, one credential):
 //   SMOKE_PROVIDER=openai OPENAI_API_KEY=<injected-in-environment> \
 //     npx vitest run --config vitest.smoke.config.mts
-// Optional: SMOKE_MODEL to override the provider's default model.
+// Optional: SMOKE_MODEL to override the provider's default model;
+// SMOKE_REASONING=off to send the study's "extra reasoning off" setting.
 
 import { describe, expect, it } from 'vitest';
-import { getInterviewProvider, isProviderType } from '@/lib/providers';
+import { getInterviewProvider, isProviderType, type AIProviderKeys } from '@/lib/providers';
 import { classifySmokeFailure, sanitizedSmokeError } from './smokeFailure';
 import {
   DEFAULT_CLAUDE_MODEL,
@@ -68,6 +69,7 @@ function syntheticStudy(aiProvider: StudyConfig['aiProvider'], aiModel: string):
     aiBehavior: 'standard',
     aiProvider,
     aiModel,
+    ...(process.env.SMOKE_REASONING === 'off' ? { enableReasoning: false } : {}),
     consentText: 'Synthetic consent.',
     createdAt: 1_700_000_000_000,
   };
@@ -87,14 +89,21 @@ const BEHAVIOR: BehaviorData = {
   contradictions: [],
 };
 
+/** The one injected credential on the direct route; a gateway configuration in the shell is never inherited. */
+function directKeys(name: keyof typeof KEY_ENV): AIProviderKeys {
+  const key = process.env[KEY_ENV[name]] ?? '';
+  return {
+    geminiApiKey: name === 'gemini' ? key : null,
+    anthropicApiKey: name === 'claude' ? key : null,
+    openaiApiKey: name === 'openai' ? key : null,
+    openrouterApiKey: name === 'openrouter' ? key : null,
+    route: { transport: 'direct' },
+  };
+}
+
 describe.skipIf(!provider)('live provider provenance smoke', () => {
   it(`${provider ?? '(none)'}: synthesizeInterview returns a served model`, async () => {
     if (!provider) return;
-    // Force the transport and mode this smoke is about; never inherit a
-    // Gateway or hosted configuration from the shell.
-    process.env.AI_TRANSPORT = 'direct';
-    process.env.DEPLOYMENT_MODE = 'standalone';
-
     const keyEnv = KEY_ENV[provider];
     if (!process.env[keyEnv]?.trim()) {
       throw new Error(`${keyEnv} is not set; inject only this provider's credential`);
@@ -107,7 +116,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
 
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
     const study = syntheticStudy(provider, model);
-    const adapter = getInterviewProvider(study, {});
+    const adapter = getInterviewProvider(study, directKeys(provider));
 
     try {
       const result = await adapter.synthesizeInterview(TRANSCRIPT, study, BEHAVIOR, null, {
@@ -138,8 +147,6 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
 
   it.skipIf(process.env.SMOKE_EXPLORATION !== '1')(`${provider ?? '(none)'}: exploreStudy returns a served model`, async () => {
     if (!provider) return;
-    process.env.AI_TRANSPORT = 'direct';
-    process.env.DEPLOYMENT_MODE = 'standalone';
     const keyEnv = KEY_ENV[provider];
     if (!process.env[keyEnv]?.trim()) throw new Error(`${keyEnv} is not set; inject only this provider's credential`);
     for (const [other, env] of Object.entries(KEY_ENV)) {
@@ -157,7 +164,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
       status: 'completed', studyRevision: 1, collectionConfig: study,
     };
     try {
-      const result = await getInterviewProvider(study, {}).exploreStudy({
+      const result = await getInterviewProvider(study, directKeys(provider)).exploreStudy({
         question: 'What replacement triggers does this participant describe? Cite the interview and explain the limits of this one-person dataset.',
         studyConfig: study, interviews: [interview],
       }, { kind: 'exploration', deadlineMs: 120_000 });

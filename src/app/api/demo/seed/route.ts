@@ -1,26 +1,20 @@
 // Authenticated sample-workspace fixture. This is separate from the public,
-// in-memory /demo and writes synthetic records to the deployment's workspace
-// store (Redis on Node, the WorkspaceStore Durable Object on Cloudflare).
-// Protected: requires an authenticated researcher session.
+// in-memory /demo and writes synthetic records to the installation's
+// workspace store. Protected: requires an authenticated researcher session.
 
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getRequestContext, type ResearcherContext } from '@/lib/researcherContext';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import { DEMO_STUDIES, DEMO_INTERVIEWS } from '@/lib/demoData';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import {
-  isGatewayAuthConfigured,
-  isGatewayProvider,
-} from '@/lib/aiTransport';
 import { logRequestFailure } from '@/lib/requestLog';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/canonicalStudy';
-import { mapReadinessHold, RESEARCHER_MUTATION_STATES } from '@/lib/ownedStudies';
+import { mapReadinessHold, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { activeAITransport, isCloudflareTarget } from '@/lib/runtime/capabilities';
 import { currentWorkerInvocation } from '@/lib/runtime/workerInvocation';
-import { isDurableWorkspaceStore, type WorkspaceHoldReason, type WorkspaceStorePort } from '@/lib/storage/types';
+import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 import type { AIProviderType } from '@/types';
 
 const ROUTE = '/api/demo/seed';
@@ -29,14 +23,12 @@ function heldResponse(reason: WorkspaceHoldReason) {
   return workspaceHeldResponse({ route: ROUTE, reason, ...RESEARCHER_WORKSPACE_HELD_COPY });
 }
 
-function seedStorageUnavailable(store: WorkspaceStorePort) {
+function seedStorageUnavailable() {
   return NextResponse.json(
-    isDurableWorkspaceStore(store)
-      ? {
-          error: 'Workspace storage is temporarily unavailable. Try again before loading sample workspace data.',
-          retryable: true,
-        }
-      : { error: 'Storage not configured. Connect Upstash Redis before loading sample workspace data.' },
+    {
+      error: 'Workspace storage is temporarily unavailable. Try again before loading sample workspace data.',
+      retryable: true,
+    },
     { status: 503 }
   );
 }
@@ -51,9 +43,8 @@ function sampleAlreadyLoadedResponse() {
 /**
  * Whether a fixture study is already present. Used only on the
  * missing-provider path, so an already-loaded sample keeps its 409 ahead of
- * provider configuration (the former route checked collisions first) without
- * adding a read to the seeding path. A read that cannot answer is not
- * evidence of presence.
+ * provider configuration without adding a read to the seeding path. A read
+ * that cannot answer is not evidence of presence.
  */
 async function sampleStudyPresent(store: WorkspaceStorePort): Promise<boolean> {
   for (const study of DEMO_STUDIES) {
@@ -80,29 +71,15 @@ function isProvider(value: string): value is AIProviderType {
 }
 
 /**
- * The sample studies' provider. On Cloudflare it is the installation's
- * AI_PROVIDER from the current Worker invocation (default gemini, as the
- * readiness validator treats it) and only when that provider's key is present;
- * the Cloudflare context's keys come from the same invocation env. Direct and
- * Cloudflare AI Gateway both send the provider's own key, so there is no
- * substitution of another provider.
+ * The sample studies' provider: the installation's AI_PROVIDER from the
+ * current Worker invocation (default gemini, as the readiness validator
+ * treats it), and only when that provider's key is present. Both transports
+ * send the provider's own key, so no other provider is substituted.
  */
 function sampleProvider(context: ProviderKeys): AIProviderType | null {
-  if (isCloudflareTarget()) {
-    const configured = currentWorkerInvocation()?.env.AI_PROVIDER;
-    const provider = typeof configured === 'string' && configured.trim() ? configured.trim() : 'gemini';
-    return isProvider(provider) && hasKey(context, provider) ? provider : null;
-  }
-  const configuredGatewayProvider = process.env.AI_PROVIDER?.trim() || 'gemini';
-  if (
-    activeAITransport() === 'gateway'
-    && isGatewayAuthConfigured()
-    && isGatewayProvider(configuredGatewayProvider)
-  ) {
-    return configuredGatewayProvider;
-  }
-  const order: AIProviderType[] = ['gemini', 'claude', 'openai', 'openrouter'];
-  return order.find(provider => hasKey(context, provider)) ?? null;
+  const configured = currentWorkerInvocation()?.env.AI_PROVIDER;
+  const provider = typeof configured === 'string' && configured.trim() ? configured.trim() : 'gemini';
+  return isProvider(provider) && hasKey(context, provider) ? provider : null;
 }
 
 export async function POST() {
@@ -111,17 +88,17 @@ export async function POST() {
     if (notReady) return notReady;
 
     const access = await getRequestContext();
-    const setupResponse = configurationRequiredResponse(access);
-    if (setupResponse) return setupResponse;
+    const unavailable = workspaceUnavailableResponse(access);
+    if (unavailable) return unavailable;
     const { authorized, context, error } = access;
     if (!authorized || !context) {
       return NextResponse.json({ error: error || 'Unauthorized' }, { status: 401 });
     }
     const store = context.store;
 
-    // Storage is reported before provider configuration, as it always was.
+    // Storage is reported before provider configuration.
     const readiness = await store.readiness();
-    if (readiness.status === 'unavailable') return seedStorageUnavailable(store);
+    if (readiness.status === 'unavailable') return seedStorageUnavailable();
     const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
     if (held) return held;
 
@@ -134,15 +111,14 @@ export async function POST() {
       );
     }
 
-    // Never mutate the process-wide fixtures. A warm function may serve
-    // researchers with different provider configurations in sequence.
+    // Never mutate the isolate-wide fixtures: a warm isolate serves many requests.
     const studiesToSeed = structuredClone(DEMO_STUDIES);
     const interviewsToSeed = structuredClone(DEMO_INTERVIEWS);
     for (const study of studiesToSeed) {
       study.config.aiProvider = aiProvider;
       study.config.aiModel = DEFAULT_MODEL_BY_PROVIDER[aiProvider];
       if (aiProvider !== 'gemini') {
-        // The legacy reasoning toggle is a Gemini-only study option.
+        // The reasoning toggle is a Gemini-only study option.
         delete study.config.enableReasoning;
       }
     }
@@ -156,7 +132,7 @@ export async function POST() {
     });
     if (seeded.status === 'already-seeded') return sampleAlreadyLoadedResponse();
     if (seeded.status === 'held') return heldResponse(seeded.reason);
-    if (seeded.status !== 'seeded') return seedStorageUnavailable(store);
+    if (seeded.status !== 'seeded') return seedStorageUnavailable();
 
     return NextResponse.json({
       success: true,
@@ -190,8 +166,8 @@ export async function DELETE() {
     if (notReady) return notReady;
 
     const access = await getRequestContext();
-    const setupResponse = configurationRequiredResponse(access);
-    if (setupResponse) return setupResponse;
+    const unavailable = workspaceUnavailableResponse(access);
+    if (unavailable) return unavailable;
     const { authorized, context, error } = access;
     if (!authorized || !context) {
       return NextResponse.json({ error: error || 'Unauthorized' }, { status: 401 });
@@ -224,9 +200,7 @@ export async function DELETE() {
     }
     if (cleared.status !== 'cleared') {
       return NextResponse.json(
-        isDurableWorkspaceStore(store)
-          ? { error: 'Workspace storage is temporarily unavailable. Try again before clearing sample workspace data.', retryable: true }
-          : { error: 'Storage not configured.' },
+        { error: 'Workspace storage is temporarily unavailable. Try again before clearing sample workspace data.', retryable: true },
         { status: 503 }
       );
     }

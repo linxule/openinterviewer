@@ -9,7 +9,6 @@ import type {
   StoredStudy as DomainStoredStudy,
   StudyConfig,
 } from '../../src/types';
-import type { ParticipantLinkRecord } from '../../src/lib/participantLinks';
 import type { BackupImportManifest } from '../../src/lib/backup/format';
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import type {
@@ -17,6 +16,7 @@ import type {
   LoginBudgetAdmitOutcome,
   LoginBudgetRefundOutcome,
   MaintenanceState,
+  ParticipantLinkRecord,
   PersistCompletedInterviewInput,
   WorkspaceHoldReason,
 } from '../../src/lib/storage/types';
@@ -251,7 +251,7 @@ export type RestoreBookmarkOutcome =
   | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' };
 
-// ---------- Researcher sign-in budget (gap F5) ----------
+// ---------- Researcher sign-in budget ----------
 
 export type LoginAttemptInput = {
   /** HMAC-SHA-256 hex digest of the admission identity, computed by the durable client. */

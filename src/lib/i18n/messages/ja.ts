@@ -55,7 +55,6 @@ export const ja: Messages = {
       notReady: 'インタビューを始める前に、研究者がこの研究の AI プロバイダー設定を確認・保存する必要があります。',
       cloudflareGatewayOpenRouter: 'あなたの回答は、Cloudflare AI Gateway を経由して OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。Cloudflare AI Gateway は Cloudflare（この研究のホスティングも担当）が運営する中継サービスで、回答を記録・キャッシュしないよう設定されています。Cloudflare は回答を EU 域外で処理する場合があります。',
       cloudflareGateway: (provider) => `あなたの回答は、Cloudflare AI Gateway を経由して ${provider} に送信されます。Cloudflare AI Gateway は Cloudflare が運営する中継サービスで、この研究のホスティングも Cloudflare が担当しています。この中継サービスは回答を記録・キャッシュしないよう設定されており、ほかのプロバイダーには送信しません。Cloudflare は回答を EU 域外で処理する場合があります。`,
-      vercelGateway: (provider) => `あなたの回答は、Vercel AI Gateway を経由して ${provider} に送信されます。経路はこのプロバイダーに固定されており、別モデルへの自動切り替えは無効になっています。`,
       directOpenRouter: 'あなたの回答は、OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。',
       direct: (provider) => `あなたの回答は ${provider} に送信されます。`,
     },

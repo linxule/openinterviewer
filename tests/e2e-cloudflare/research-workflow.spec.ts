@@ -1,12 +1,11 @@
-// Cloudflare production-artifact research journey (VERIFY-03, UI-CF-02/03/05,
-// JOB-01/03/04/09, ST-08). Real handlers, real WorkspaceStore SQLite, real
-// alarm dispatch and a real local Queue consumer; only provider HTTP is
-// synthetic.
+// Cloudflare production-artifact research journey. Real handlers, real
+// WorkspaceStore SQLite, real alarm dispatch and a real local Queue consumer;
+// only provider HTTP is synthetic.
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
 import { AGGREGATE, ANSWER, GREETING, INSIGHT } from './fixtureData.mjs';
-import { deletePopulatedStudy, exploreAndReplay, expectStudyRevision } from '../e2e/release-journey';
+import { deletePopulatedStudy, exploreAndReplay, expectStudyRevision } from './release-journey';
 import {
   PROVIDER_FAILURE_COPY,
   RECOVERY_COPY,
@@ -32,7 +31,7 @@ async function expectNoHorizontalScrollAt375(page: Page, screenshotPath?: string
 }
 
 /**
- * Researcher "Export All" (ST-08/RT-09): the browser client downloads only an
+ * Researcher "Export All": the browser client downloads only an
  * archive it verified as complete. Playwright's own request context would not
  * carry the Secure session cookie to http://127.0.0.1, so the real UI path is
  * both the faithful and the working route.
@@ -61,7 +60,7 @@ test('participant saves before analysis runs; background analysis completes afte
   const { studyUrl, studyId } = await createStudy(page);
   const linkPath = await generateLink(page);
 
-  // JOB-01: the save response never waits on synthesis. Hold every synthesis
+  // the save response never waits on synthesis. Hold every synthesis
   // request, complete and save, and close the tab while the analysis is held.
   await control(request, 'hold-synthesis');
   const first = await participantCompletes(browser, linkPath);
@@ -97,7 +96,7 @@ test('participant saves before analysis runs; background analysis completes afte
   await expect(page.getByText(PROVIDER_FAILURE_COPY, { exact: true })).toBeVisible();
   await expect(page.getByText('Synthetic rejection')).toHaveCount(0);
 
-  // UI-CF-05 / JOB-04: two researcher tabs press "Run analysis" on the same
+  // Two researcher tabs press "Run analysis" on the same
   // failed interview while the provider is held, so both requests meet the
   // active generation. One generation runs; exactly one more provider request.
   const before = await count(request, 'synthesis');
@@ -153,7 +152,7 @@ test('participant saves before analysis runs; background analysis completes afte
   await page.evaluate(() => window.scrollTo(0, 0));
   await expectNoHorizontalScrollAt375(page, testInfo.outputPath('cloudflare-study-exploration-mobile.png'));
 
-  // ST-08 / RT-09: the streamed researcher export is a complete archive.
+  // the streamed researcher export is a complete archive.
   // Entries are filtered to this study so a retry in the same server stays exact.
   const zip = await exportAll(page);
   const records: Array<{ id: string; studyId: string; synthesis: { bottomLine: string } | null; analysis?: { status: string }; transcript: Array<{ content: string }> }> = [];
@@ -235,9 +234,9 @@ test('pausing preserves revision and resumes the same link; exploration reads a 
 });
 
 test('a synthesis 5xx after start needs recovery; one explicit retry makes exactly one more provider request', async ({ page, browser, request }, testInfo) => {
-  // JOB-03 (DEVIATIONS.md): HTTP 5xx after the request reached the provider is
+  // HTTP 5xx after the request reached the provider is
   // an uncertain paid outcome, recorded as recovery-required, never retried
-  // automatically (JOB-09: SDK retries are zero under the queued policy).
+  // automatically (SDK retries are zero under the queued policy).
   const { studyUrl } = await createStudy(page);
   const linkPath = await generateLink(page);
   await control(request, 'server-error-next-synthesis');
@@ -248,7 +247,7 @@ test('a synthesis 5xx after start needs recovery; one explicit retry makes exact
   expect(afterFailure.pendingSynthesisFailures).toBe(0);
   expect(afterFailure.calls.filter((call) => call.operation === 'synthesis').map((call) => call.status)).toEqual([500]);
 
-  // UI-CF-02: the needs-recovery state with the paid-retry disclosure.
+  // The needs-recovery state with the paid-retry disclosure.
   await openInterviewAnalysis(page, studyUrl, 1);
   await expect(page.getByText('Analysis needs recovery', { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(RECOVERY_COPY, { exact: true })).toBeVisible();
@@ -257,7 +256,7 @@ test('a synthesis 5xx after start needs recovery; one explicit retry makes exact
   await expect(page.getByText('Synthetic server error')).toHaveCount(0);
   await expectNoHorizontalScrollAt375(page, testInfo.outputPath('cloudflare-analysis-recovery-mobile.png'));
 
-  // API-02: the closed projection says failed/timeout/recoveryRequired and
+  // the closed projection says failed/timeout/recoveryRequired and
   // passes no provider message through.
   const projected = await readAnalysisStatus(page);
   expect(projected.status).toBe(200);

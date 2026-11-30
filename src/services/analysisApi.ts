@@ -2,14 +2,6 @@ import type { InterviewAnalysisFailureKind } from '@/types';
 import type { AnalysisPhase, AnalysisStatusBody } from '@/lib/storage/analysisProtocol';
 import { UUID_V4 } from '@/lib/uuid';
 
-export type InterviewAnalysisOutcome =
-  | { status: 'complete' | 'already-complete' | 'busy' }
-  | { status: 'failed'; failureKind: InterviewAnalysisFailureKind };
-
-export type AnalyzeInterviewResult =
-  | { ok: true; outcome: InterviewAnalysisOutcome }
-  | { ok: false; error: string; kind: 'request' | 'pending' | 'update-required' };
-
 const FAILURE_KINDS = new Set<InterviewAnalysisFailureKind>([
   'provider', 'invalid-output', 'too-large', 'timeout', 'storage',
 ]);
@@ -25,53 +17,11 @@ async function readBody(response: Response): Promise<Record<string, unknown> | n
   return data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : null;
 }
 
-/**
- * Legacy synchronous analysis (Node). Only stored analysis outcomes cross this
- * boundary; request failures are separate.
- */
-export async function analyzeInterview(interviewId: string, studyId: string): Promise<AnalyzeInterviewResult> {
-  try {
-    const response = await fetch(analyzeUrl(interviewId, studyId), { method: 'POST' });
-    const body = await readBody(response);
-
-    if (!response.ok) {
-      if (response.status === 409 && body?.code === 'STUDY_OPERATION_PENDING') {
-        return { ok: false, kind: 'pending', error: 'A study operation is already in progress. Try again after it finishes.' };
-      }
-      // A durable-analysis server refuses unversioned requests before any work.
-      if (response.status === 409 && body?.code === 'ANALYSIS_CLIENT_UPDATE_REQUIRED') {
-        return { ok: false, kind: 'update-required', error: UPDATE_REQUIRED_MESSAGE };
-      }
-      if (response.status === 429) {
-        return { ok: false, kind: 'request', error: 'The analysis request limit has been reached. Wait before trying again.' };
-      }
-      if (response.status === 503) {
-        return { ok: false, kind: 'request', error: 'Analysis is temporarily unavailable. Please try again.' };
-      }
-      if (response.status === 401 || response.status === 403) {
-        return { ok: false, kind: 'request', error: 'Analysis could not be authorized. Reload the page and sign in if needed.' };
-      }
-      return { ok: false, kind: 'request', error: 'The analysis request could not be completed. Please try again.' };
-    }
-
-    if (body?.status === 'complete' || body?.status === 'already-complete' || body?.status === 'busy') {
-      return { ok: true, outcome: { status: body.status } };
-    }
-    if (body?.status === 'failed' && FAILURE_KINDS.has(body.failureKind as InterviewAnalysisFailureKind)) {
-      return { ok: true, outcome: { status: 'failed', failureKind: body.failureKind as InterviewAnalysisFailureKind } };
-    }
-    return { ok: false, kind: 'request', error: 'The analysis result could not be confirmed. Reload the page before trying again.' };
-  } catch {
-    return { ok: false, kind: 'request', error: 'The analysis request could not reach the server. Check your connection and try again.' };
-  }
-}
-
-// ---------- Durable analysis (v2): 03-analysis-jobs.md API-01..API-03 ----------
+// The analysis API: a versioned, idempotent start and a read-only status.
 
 export const ANALYSIS_API_VERSION = '2';
 
 export type AnalysisRequestFailureKind =
-  | 'pending'          // 409 STUDY_OPERATION_PENDING
   | 'update-required'  // 409 ANALYSIS_CLIENT_UPDATE_REQUIRED: this page predates the server
   | 'state-changed'    // 409 ANALYSIS_STATE_CHANGED: refresh before another action
   | 'key-conflict'     // 409 ANALYSIS_REQUEST_KEY_CONFLICT
@@ -102,7 +52,6 @@ export type AnalysisStatusResult =
 type Method = 'POST' | 'GET';
 
 const START_MESSAGES: Record<AnalysisRequestFailureKind, string> = {
-  pending: 'A study operation is already in progress. Try again after it finishes.',
   'update-required': UPDATE_REQUIRED_MESSAGE,
   'state-changed': 'This interview’s analysis changed since the page loaded. Check its latest status before running it again.',
   'key-conflict': 'This analysis request could not be matched to the earlier attempt. Reload the page before trying again.',
@@ -117,7 +66,6 @@ const START_MESSAGES: Record<AnalysisRequestFailureKind, string> = {
 };
 
 const STATUS_MESSAGES: Record<AnalysisRequestFailureKind, string> = {
-  pending: 'A study operation is already in progress. Check again after it finishes.',
   'update-required': UPDATE_REQUIRED_MESSAGE,
   'state-changed': 'The latest analysis status could not be checked. Try again.',
   'key-conflict': 'The latest analysis status could not be checked. Try again.',
@@ -163,7 +111,7 @@ function parseStatusBody(body: Record<string, unknown> | null, method: Method): 
     case 'pending': {
       const phase = body.phase as AnalysisPhase;
       if (!PHASES.has(phase)) return null;
-      // Unscheduled legacy work exists only at generation 0, and only a read
+      // Unscheduled work exists only at generation 0, and only a read
       // reports it; accepted work always has a generation of its own.
       if ((phase === 'not-scheduled') !== (generation === 0)) return null;
       if (phase === 'not-scheduled' && method === 'POST') return null;
@@ -198,7 +146,6 @@ function classifyRefusal(
 ): AnalysisRequestFailure {
   if (status === 409) {
     switch (body?.code) {
-      case 'STUDY_OPERATION_PENDING': return failure(method, 'pending', false);
       case 'ANALYSIS_CLIENT_UPDATE_REQUIRED': return failure(method, 'update-required', false);
       case 'ANALYSIS_STATE_CHANGED': return failure(method, 'state-changed', false);
       case 'ANALYSIS_REQUEST_KEY_CONFLICT': return failure(method, 'key-conflict', false);

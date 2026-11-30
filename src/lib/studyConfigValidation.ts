@@ -261,7 +261,7 @@ export function validateStudyConfig(value: unknown): ValidationResult {
   }
   // Optional, and not placeholder-checked here: this function also runs on
   // every participant request via loadCanonicalStudy, and a study saved
-  // before this field existed must keep serving participants (slice-P §P12.2).
+  // before this field existed must keep serving participants.
   if (value.thankYouText !== undefined
     && !isBoundedString(value.thankYouText, MAX_THANK_YOU_TEXT_LENGTH, true)) {
     return { ok: false, error: 'Thank-you screen must be 4000 characters or fewer' };

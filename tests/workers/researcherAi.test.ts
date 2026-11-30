@@ -1,4 +1,4 @@
-// Researcher AI budget in the real WorkspaceStore (workerd SQLite, D15): the
+// Researcher AI budget in the real WorkspaceStore (workerd SQLite): the
 // admitResearcherAiRequest RPC (check-all-then-charge in one transaction,
 // first-consumption windows, the researcher-ai maintenance gate), key domain
 // separation through the durable client, and the analysis retry's charge,
@@ -40,8 +40,8 @@ function realStore() {
   });
 }
 
-describe('admitResearcherAiRequest (D15)', () => {
-  it('D15: a denial reports the 0-based rejected row and mutates no scope', async () => {
+describe('admitResearcherAiRequest', () => {
+  it('a denial reports the 0-based rejected row and mutates no scope', async () => {
     const session = randomHex64();
     const workspace = randomHex64();
     const counters = [
@@ -56,7 +56,7 @@ describe('admitResearcherAiRequest (D15)', () => {
     expect(await sql(`SELECT * FROM budget_windows ORDER BY scope_key`)).toEqual(before);
   });
 
-  it('D15: a window opens at first consumption, never slides and restarts after it expires', async () => {
+  it('a window opens at first consumption, never slides and restarts after it expires', async () => {
     const counters = [{ key: randomHex64(), maximum: 2, windowSeconds: 600 }];
     const admit = (now: number) => workspaceStub().admitResearcherAiRequest({ operation: 'greeting', counters, now });
     expect(await admit(T0)).toEqual({ status: 'admitted' });
@@ -67,7 +67,7 @@ describe('admitResearcherAiRequest (D15)', () => {
       .toEqual([{ count: 1, window_seconds: 600, expires_at: T0 + 1_200_000 }]);
   });
 
-  it('D15: concurrent admissions never exceed the maximum', async () => {
+  it('concurrent admissions never exceed the maximum', async () => {
     const counters = [{ key: randomHex64(), maximum: 3, windowSeconds: 3_600 }];
     const outcomes = await Promise.all(Array.from({ length: 10 }, () =>
       workspaceStub().admitResearcherAiRequest({ operation: 'followup', counters, now: T0 })));
@@ -76,7 +76,7 @@ describe('admitResearcherAiRequest (D15)', () => {
     expect(await sql(`SELECT count FROM budget_windows`)).toEqual([{ count: 3 }]);
   });
 
-  it('D15: an unknown operation, raw keys or no counters are refused without a write', async () => {
+  it('an unknown operation, raw keys or no counters are refused without a write', async () => {
     const valid = [{ key: randomHex64(), maximum: 5, windowSeconds: 60 }];
     const stub = workspaceStub();
     expect(await stub.admitResearcherAiRequest({ operation: 'save' as never, counters: valid, now: T0 })).toEqual({ status: 'unavailable' });
@@ -89,7 +89,7 @@ describe('admitResearcherAiRequest (D15)', () => {
     expect(await count('budget_windows')).toBe(0);
   });
 
-  it('D15/F26: the researcher-ai gate admits while open or draining and holds while frozen or in recovery', async () => {
+  it('the researcher-ai gate admits while open or draining and holds while frozen or in recovery', async () => {
     const counters = [{ key: randomHex64(), maximum: 50, windowSeconds: 60 }];
     const admit = () => workspaceStub().admitResearcherAiRequest({ operation: 'interview', counters, now: T0 });
     for (const state of ['open', 'draining'] as const) {
@@ -103,7 +103,7 @@ describe('admitResearcherAiRequest (D15)', () => {
     expect(await sql(`SELECT count FROM budget_windows`)).toEqual([{ count: 2 }]);
   });
 
-  it('D15: researcher and participant budgets never share a row, even for the same subject text', async () => {
+  it('researcher and participant budgets never share a row, even for the same subject text', async () => {
     const store = realStore();
     const participant = [{ key: 'rate-limit:greeting:session:600:subject', maximum: 1, windowSeconds: 600 }];
     const researcher = [{ key: 'researcher-ai:greeting:session:600:subject', maximum: 1, windowSeconds: 600 }];
@@ -123,7 +123,7 @@ describe('admitResearcherAiRequest (D15)', () => {
   });
 });
 
-describe('acceptAnalysisRetry researcher AI charge (D15)', () => {
+describe('acceptAnalysisRetry researcher AI charge', () => {
   function retryInput(seeded: SeededInterview, budget: AcceptAnalysisRetryInput['budget'], overrides: Partial<AcceptAnalysisRetryInput> = {}): AcceptAnalysisRetryInput {
     return {
       studyId: seeded.studyId,
@@ -141,7 +141,7 @@ describe('acceptAnalysisRetry researcher AI charge (D15)', () => {
   const windowCount = async (key: string) =>
     (await sqlRows<{ count: number }>(`SELECT count FROM budget_windows WHERE scope_key = ?`, key))[0]?.count ?? 0;
 
-  it('D15: only a newly allocated generation is charged; a receipt replay and existing active work are free', async () => {
+  it('only a newly allocated generation is charged; a receipt replay and existing active work are free', async () => {
     const seeded = await seedInterview();
     const key = randomHex64();
     const budget = [{ key, maximum: 100, windowSeconds: 3_600 }];
@@ -159,7 +159,7 @@ describe('acceptAnalysisRetry researcher AI charge (D15)', () => {
     expect(await windowCount(key)).toBe(1);
   });
 
-  it('D15: a refusal before allocation (state changed, missing interview) is never charged', async () => {
+  it('a refusal before allocation (state changed, missing interview) is never charged', async () => {
     const seeded = await seedInterview();
     const key = randomHex64();
     const budget = [{ key, maximum: 100, windowSeconds: 3_600 }];
@@ -169,7 +169,7 @@ describe('acceptAnalysisRetry researcher AI charge (D15)', () => {
     expect(await count('budget_windows')).toBe(0);
   });
 
-  it('D15: an exhausted budget is limited and allocates nothing: no job, receipt, analysis row or sequence bump', async () => {
+  it('an exhausted budget is limited and allocates nothing: no job, receipt, analysis row or sequence bump', async () => {
     const seeded = await seedInterview();
     const budget = [
       { key: randomHex64(), maximum: 100, windowSeconds: 3_600 },
@@ -186,7 +186,7 @@ describe('acceptAnalysisRetry researcher AI charge (D15)', () => {
     expect(await mutationSeq()).toBe(sequence);
   });
 
-  it('D15: malformed budget counters refuse the retry without allocating', async () => {
+  it('malformed budget counters refuse the retry without allocating', async () => {
     const seeded = await seedInterview();
     const outcome = await workspaceStub().acceptAnalysisRetry(
       retryInput(seeded, [{ key: 'researcher-ai:analysis:researcher:86400:workspace', maximum: 1, windowSeconds: 1 }]),
@@ -195,7 +195,7 @@ describe('acceptAnalysisRetry researcher AI charge (D15)', () => {
     expect(await count('analysis_jobs')).toBe(0);
   });
 
-  it('D15: the durable client charges the salted analysis counters through the retry', async () => {
+  it('the durable client charges the salted analysis counters through the retry', async () => {
     const seeded = await seedJob();
     await sql(`UPDATE analysis_jobs SET state = 'failed', failure_kind = 'provider', next_due_at = NULL WHERE job_id = ?`, seeded.jobId);
     await sql(`UPDATE analysis SET status = 'failed', failure_kind = 'provider' WHERE interview_id = ?`, seeded.interviewId);

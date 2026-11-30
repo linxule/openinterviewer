@@ -1,4 +1,4 @@
-// Provider keys (gw-final D10, design C key operations): receipt format 2,
+// Provider keys: receipt format 2,
 // several keys bound at apply, and keys added or rotated later with one
 // secret upload and no deploy. Against the simulated account only.
 
@@ -301,7 +301,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
 
   test('after a manual wrangler secret put (the restore\'s epoch rotation) key operations refuse until update redeploys', async (t) => {
     const sandbox = await installed(t);
-    // As observed on Cloudflare: workers/triggered_by "secret", no workers/message (RUNBOOK, point-in-time restore step 9).
+    // As observed on Cloudflare: workers/triggered_by "secret", no workers/message (docs/operations/runbook.md, point-in-time restore step 9).
     sandbox.update((state) => {
       const worker = state.workers['oi-acme'];
       worker.secrets.ANALYSIS_RECOVERY_EPOCH = digest(`ep_${'e'.repeat(32)}`);

@@ -11,7 +11,7 @@
 // route tree, dynamic parameter values included, in Next-Router-State-Tree
 // (next/dist/client/components/router-reducer/fetch-server-response.js). Link
 // URLs are therefore rewritten to the static /p route (next.config.js), whose
-// router state holds no link code, so neither header carries it (RT-10).
+// router state holds no link code, so neither header carries it.
 //
 // A memory-only session is still lost to any document load: a reload, or
 // Next.js turning a client navigation into a document navigation when the
@@ -23,7 +23,7 @@ import { RESEARCH_STORE_KEY, RESEARCH_STORE_VERSION } from '@/store';
 
 export const LEAVE_LINK_PAGE_FOR = '/consent';
 
-const KNOWN_TRANSPORTS: ReadonlySet<unknown> = new Set(['direct', 'gateway', 'cloudflare-gateway']);
+const KNOWN_TRANSPORTS: ReadonlySet<unknown> = new Set(['direct', 'cloudflare-gateway']);
 
 /**
  * Whether a document load will find this participant session in the persisted

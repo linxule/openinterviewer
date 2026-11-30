@@ -4,29 +4,20 @@
 // Idempotent: a completed interview is created once and then immutable.
 // Exact retries are successful no-ops; conflicting reuse of an id is rejected.
 //
-// Slice P — save first, analyze later. The transcript is durable the moment
-// the participant finishes: this route persists with `synthesis: null` and
-// `analysis: { status: 'pending', ... }` and never waits on a provider call.
-// A successful, newly-created save schedules the deferred analysis via
-// `after()`; the researcher-triggered `POST /api/interviews/[id]/analyze` is
-// the recovery path for everything that run cannot finish.
-//
-// Cloudflare target (durable workspace store): the same transaction that
-// persists the transcript re-checks link, revision and consent and commits
-// the initial analysis job with its frozen inputs (ST-02/03, JOB-01/02). The
-// Queue consumer runs that job; this route never calls `after()` or a
-// provider there.
+// Save first, analyze later. The transcript is durable the moment the
+// participant finishes: this route persists with `synthesis: null` and
+// `analysis: { status: 'pending', ... }` and never calls a provider. The same
+// transaction that persists the transcript re-checks link, revision and
+// consent and commits the initial analysis job with its frozen inputs. The
+// Queue consumer runs that job; the researcher-triggered
+// `POST /api/interviews/[id]/analyze` is the recovery path for everything
+// that run cannot finish.
 
 export const maxDuration = 120;
 
 import { createHash } from 'crypto';
-import { after, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import {
-  INTERVIEW_PERSISTING_PREFIX,
-  parsePersistingGuard,
-} from '@/lib/kv';
-import {
-  providerKeysFromContext,
   resolveParticipantOrPreviewContext,
   selectedStudyIdFromParticipantBody,
 } from '@/lib/researcherContext';
@@ -40,15 +31,12 @@ import {
 import { StoredInterview } from '@/types';
 import { validateInterviewSubmission } from '@/lib/interviewSubmission';
 import { participantAdmissionRefusal, savePersistRatePlanOrResponse } from '@/lib/rateLimit';
-import { hostedAiRateLimitResponse } from '@/lib/platformAiRateLimit';
-import { runInterviewAnalysis } from '@/lib/interviewAnalysis';
-import type { ParticipantConsentRecord } from '@/lib/participantConsent';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { consentTextFor, hasLanguageSetting } from '@/lib/i18n/languages';
 import { participantLanguageFromBody } from '@/lib/i18n/participantLanguage';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import { isDurableWorkspaceStore, type PersistCompletedInterviewInput } from '@/lib/storage/types';
+import type { ParticipantConsentRecord } from '@/lib/storage/types';
 
 const ROUTE = '/api/interviews/save';
 
@@ -69,8 +57,8 @@ function submissionFingerprint(value: unknown): string {
 }
 
 export async function POST(request: Request) {
-  // Cloudflare only (both null on Node): a not-ready deployment and a Workers
-  // subrequest are refused before any storage or persistence.
+  // A not-ready deployment and a Workers subrequest are refused before any
+  // storage or persistence.
   const notReady = deploymentNotReadyResponse(ROUTE);
   if (notReady) return notReady;
   const subrequest = participantAdmissionRefusal('save');
@@ -86,10 +74,7 @@ export async function POST(request: Request) {
     const body = parsedBody.value;
     const selectedStudyId = selectedStudyIdFromParticipantBody(body);
 
-    const resolved = await resolveParticipantOrPreviewContext(request, {
-      purpose: 'new-persist',
-      selectedStudyId,
-    });
+    const resolved = await resolveParticipantOrPreviewContext(request, { selectedStudyId });
     const {
       valid,
       context,
@@ -98,7 +83,6 @@ export async function POST(request: Request) {
       linkId,
       participantSessionId,
       studyRevision,
-      persistRepairOnly,
     } = resolved;
     if (!valid || !context) {
       return participantContextRefusal(resolved, {
@@ -189,32 +173,26 @@ export async function POST(request: Request) {
       });
     }
 
-    // 401 incomplete authority; on Cloudflare a missing salt is 503 and a
-    // subrequest 403 (never the generic 500).
+    // 401 incomplete authority; a missing salt is 503 and a subrequest 403
+    // (never the generic 500).
     const ratePlan = savePersistRatePlanOrResponse(
-      request,
       canonical.study.id,
-      { sessionId: participantSessionId, linkId, researcherId: context.researcherId }
+      { sessionId: participantSessionId, linkId }
     );
     if (ratePlan.status === 'refused') return ratePlan.response;
     const rateLimits = ratePlan.rows;
 
-    // The durable backend commits the initial analysis job with the save, so
-    // its frozen inputs (with the explicit model) are resolved before
-    // persistence. Redis keeps its synchronous `after()` analysis.
-    const durable = isDurableWorkspaceStore(context.store);
-    let initialAnalysis: PersistCompletedInterviewInput['initialAnalysis'];
-    // The transport disclosed at consent (Cloudflare; absent = direct) travels
-    // with the record and the initial generation (D9). Saving makes no
-    // provider call, so it is never refused for coverage.
+    // The transport disclosed at consent (absent = direct) travels with the
+    // record and the initial generation. Saving makes no provider call, so it
+    // is never refused for coverage.
     const consentTransport = consentRecord!.disclosedTransport === 'cloudflare-gateway'
       ? 'cloudflare-gateway' as const
       : undefined;
-    if (durable) {
-      const frozen = frozenAnalysisInput(canonical.study, consentTransport);
-      if (!frozen.ok) return frozen.response;
-      initialAnalysis = frozen.input;
-    }
+    // The store commits the initial analysis job with the save, so its frozen
+    // inputs (with the explicit model) are resolved before persistence.
+    const frozen = frozenAnalysisInput(canonical.study, consentTransport);
+    if (!frozen.ok) return frozen.response;
+    const initialAnalysis = frozen.input;
 
     const commitment = canonical.study.config.aiProviderCommitment;
     const providerCommitmentMember = commitment ? { providerCommitment: commitment } : {};
@@ -272,9 +250,8 @@ export async function POST(request: Request) {
 
     // The fingerprint is the identity of the SUBMISSION. It must not cover
     // `analysis` or `synthesis`: the analysis is written later, by a
-    // different actor, possibly several times, and a `persist-repair` retry
-    // arriving after a successful analysis must still recognize its own
-    // earlier attempt.
+    // different actor, possibly several times, and a retry arriving after a
+    // successful analysis must still recognize its own earlier attempt.
     const fingerprint = submissionFingerprint({
       id: interviewId,
       studyId: canonical.study.id,
@@ -297,37 +274,6 @@ export async function POST(request: Request) {
       ...interviewLanguageMember,
     });
 
-    if (persistRepairOnly) {
-      let storedGuard: ReturnType<typeof parsePersistingGuard> = null;
-      try {
-        storedGuard = parsePersistingGuard(
-          await context.kvClient.get(`${INTERVIEW_PERSISTING_PREFIX}${interviewId}`)
-        );
-      } catch (error) {
-        logRequestFailure({
-      event: 'route.failure',
-      route: '/api/interviews/save',
-      method: 'POST',
-      status: 503,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-        return NextResponse.json(
-          { error: 'Storage is temporarily unavailable. Interview not saved. Please try again.', retryable: true },
-          { status: 503 }
-        );
-      }
-      if (
-        !storedGuard
-        || storedGuard.interviewId !== interviewId
-        || storedGuard.studyId !== canonical.study.id
-        || storedGuard.fingerprint !== fingerprint
-        || storedGuard.identity.participantSessionId !== participantSessionId
-        || storedGuard.identity.linkId !== linkId
-      ) {
-        return NextResponse.json({ error: 'This study is no longer active.' }, { status: 404 });
-      }
-    }
-
     const persistence = await context.store.persistCompletedInterview({
       interview,
       fingerprint,
@@ -338,7 +284,8 @@ export async function POST(request: Request) {
         participantSessionId: participantSessionId ?? null,
         linkId: linkId ?? null,
       },
-      ...(durable ? { consent: consentBinding, initialAnalysis } : {}),
+      consent: consentBinding,
+      initialAnalysis,
       now,
     });
 
@@ -347,13 +294,13 @@ export async function POST(request: Request) {
       // reopens the workspace.
       return workspaceHeldResponse({ route: ROUTE, reason: persistence.reason, ...PARTICIPANT_SAVE_HELD_COPY });
     }
-    if (persistence.status === 'unavailable' || persistence.status === 'ambiguous' || persistence.status === 'persist-guard') {
+    if (persistence.status === 'unavailable' || persistence.status === 'ambiguous') {
       return NextResponse.json(
         { error: 'Storage is temporarily unavailable. Interview not saved. Please try again.', retryable: true },
         { status: 503 }
       );
     }
-    // Durable write-boundary re-checks (the Redis store never returns these).
+    // Write-boundary re-checks of the link and the consent.
     if (persistence.status === 'link-inactive') {
       return NextResponse.json({ error: 'Participant link is no longer active.' }, { status: 403 });
     }
@@ -391,47 +338,14 @@ export async function POST(request: Request) {
       );
     }
     // Only a known commit is success. An outcome this build does not
-    // recognize (a malformed or version-skewed RPC reply on Cloudflare) must
-    // never let the browser drop the transcript (ST-02).
+    // recognize (a malformed or version-skewed RPC reply) must never let the
+    // browser drop the transcript.
     if (persistence.status !== 'created' && persistence.status !== 'duplicate') {
       logRequestEvent({ event: 'workspace.store', route: ROUTE, method: 'POST', status: 503, reason: 'unknown-outcome' });
       return NextResponse.json(
         { error: 'Storage is temporarily unavailable. Interview not saved. Please try again.', retryable: true },
         { status: 503 }
       );
-    }
-
-    // Deferred work is scheduled ONLY on `created` — never on `duplicate`,
-    // and never on any refusal — so a retrying participant cannot schedule a
-    // second run. The claim CAS inside runInterviewAnalysis is still the
-    // real concurrency gate; this is just the common case's first attempt.
-    // The durable backend already committed the initial job (JOB-01).
-    if (persistence.status === 'created' && !durable) {
-      const kvClient = context.kvClient;
-      const study = canonical.study;
-      const providerKeys = providerKeysFromContext(context);
-      const analysisParticipantSessionId = participantSessionId;
-      const researcherId = context.researcherId;
-      after(async () => {
-        // The same hosted platform budget the participant-triggered call
-        // consumed before this slice — one save, one analysis, inside the
-        // existing budget. A rate-limited or unavailable check simply skips
-        // scheduling this attempt; the interview stays `pending` and the
-        // researcher's "Run analysis" (a separate budget) recovers it.
-        const platformLimited = await hostedAiRateLimitResponse(
-          request,
-          'synthesis',
-          { researcherId, participantSessionId: analysisParticipantSessionId }
-        );
-        if (platformLimited) return;
-        await runInterviewAnalysis({
-          interviewId: interview.id,
-          study,
-          kvClient,
-          providerKeys,
-          platformAuthority: { researcherId, participantSessionId: analysisParticipantSessionId },
-        });
-      });
     }
 
     return NextResponse.json({

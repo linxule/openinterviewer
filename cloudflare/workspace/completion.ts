@@ -1,4 +1,4 @@
-// Immutable completion (ST-02/03/04, JOB-01/02/05): the transcript, its
+// Immutable completion: the transcript, its
 // analysis projection, the initial generation-1 job, save-admission
 // membership, the study count/lock and the durable wake-up commit together in
 // one storage.transaction, or not at all. Authority is re-checked at the write
@@ -44,7 +44,7 @@ const JOB_ID = /^[a-f0-9-]{36}$/;
 const PROVIDERS = new Set(['gemini', 'claude', 'openai', 'openrouter']);
 const MAX_MODEL_LENGTH = 200;
 const MAX_WINDOW_SECONDS = 31 * 24 * 60 * 60;
-/** Budget members outlive their fixed window by one minute, as on Redis. */
+/** Budget members outlive their fixed window by one minute. */
 const MEMBER_GRACE_SECONDS = 60;
 
 const ANALYSIS_STATUSES = new Set(['pending', 'running', 'complete', 'failed']);
@@ -157,7 +157,7 @@ async function prepare(input: Rpc.PersistInput): Promise<Prepared | null> {
 /**
  * A committed interview replays as a duplicate while its analysis state is
  * consistent: no analysis row (supported legacy input), a generation-0 row in
- * any valid status (the F7 import mapping), a settled generation, or an
+ * any valid status (the import mapping), a settled generation, or an
  * active generation that still has its job. Anything else is corrupt.
  */
 function replayInvariantHolds(ws: WorkspaceContext, interviewId: string): boolean {
@@ -196,8 +196,8 @@ function logInvalid(): void {
 }
 
 /**
- * Every refusal, in the Redis P1 order extended with link and consent: study,
- * links enabled, revision, frozen configuration, link, consent, the record's
+ * Every refusal, in this fixed order: study, links enabled, revision, frozen
+ * configuration, link, consent, the record's
  * identity binding, deletion fence, then duplicate / conflict, then save
  * admission. A permitted write receives the canonical frozen inputs.
  */
@@ -283,7 +283,7 @@ function decide(ws: WorkspaceContext, prepared: Prepared): Decision {
     || interview.consentHash !== stored.consentHash
     || interview.consentAcceptedAt !== stored.acceptedAt
     // The disclosed transport travels from the stored consent to the record
-    // and to the initial generation unchanged (D9).
+    // and to the initial generation unchanged.
     || (interview.consentTransport ?? null) !== (stored.disclosedTransport ?? null)
     || (requested.disclosedTransport ?? null) !== (stored.disclosedTransport ?? null)
   ) {

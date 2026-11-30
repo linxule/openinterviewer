@@ -1,6 +1,5 @@
 import type { AggregateSynthesisResult, AIProviderType } from '@/types';
-import { isKnownProviderModel, PROVIDER_MODELS } from './providerRegistry';
-import { gatewayRouteForProvider, isGatewayProvider, toGatewayModelId, type GatewayProviderType } from './aiTransport';
+import { isKnownProviderModel } from './providerRegistry';
 
 /**
  * Shared validation for server-generated interview, aggregate, and follow-up
@@ -13,8 +12,8 @@ export interface SynthesisProvenance {
   requestedAiModel: string;
   routedProvider?: string;
   /**
-   * Present only when the request went through Cloudflare AI Gateway (RT-11).
-   * It names the transport, not a provider: the model is still the one the
+   * Present only when the request went through Cloudflare AI Gateway. It
+   * names the transport, not a provider: the model is still the one the
    * provider reported and `routedProvider` keeps its meaning.
    */
   aiTransport?: 'cloudflare-gateway';
@@ -32,9 +31,11 @@ type ProvenanceFields = {
   aiTransport?: unknown;
 };
 
+type NativeProvider = Exclude<AIProviderType, 'openrouter'>;
+
 // These native choices were selectable through 5.4.5. They can identify a
 // stored result, but must never make a model eligible for a new provider call.
-const HISTORICAL_NATIVE_MODELS: Record<GatewayProviderType, readonly string[]> = {
+const HISTORICAL_NATIVE_MODELS: Record<NativeProvider, readonly string[]> = {
   gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-3.7-flash'],
   claude: ['claude-sonnet-4-5', 'claude-opus-4-5'],
   openai: ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol'],
@@ -52,28 +53,18 @@ function readProvenance(
     || !validBoundedText(value.requestedAiModel)) {
     return null;
   }
-  // Absent (direct, Vercel AI Gateway, every older record) or the exact literal.
+  // Absent (direct, and every record older than the gateway) or the exact literal.
   if (value.aiTransport !== undefined && value.aiTransport !== 'cloudflare-gateway') return null;
   if (value.aiProvider === 'openrouter') {
     if (!isKnownProviderModel(value.aiProvider, value.requestedAiModel)
       || !validBoundedText(value.routedProvider)) return null;
-  } else if (isGatewayProvider(value.aiProvider)) {
-    const provider = value.aiProvider;
+  } else if (Object.prototype.hasOwnProperty.call(HISTORICAL_NATIVE_MODELS, value.aiProvider)) {
+    const provider = value.aiProvider as NativeProvider;
     const historicalModels = scope === 'stored' ? HISTORICAL_NATIVE_MODELS[provider] : [];
-    if (value.routedProvider === undefined) {
-      if (!isKnownProviderModel(provider, value.requestedAiModel)
-        && !historicalModels.includes(value.requestedAiModel)) return null;
-    } else {
-      // A Vercel AI Gateway route never runs through Cloudflare AI Gateway.
-      if (value.aiTransport !== undefined) return null;
-      // Check the exact creator route and its generation-time model mapping,
-      // not the installation's current transport or model defaults.
-      const mapsToRequestedModel = (id: string) =>
-        toGatewayModelId(provider, id) === value.requestedAiModel;
-      if (value.routedProvider !== gatewayRouteForProvider(provider)
-        || (!PROVIDER_MODELS[provider].some(model => mapsToRequestedModel(model.id))
-          && !historicalModels.some(mapsToRequestedModel))) return null;
-    }
+    // Only OpenRouter routes a request to another provider.
+    if (value.routedProvider !== undefined
+      || (!isKnownProviderModel(provider, value.requestedAiModel)
+        && !historicalModels.includes(value.requestedAiModel))) return null;
   } else {
     return null;
   }

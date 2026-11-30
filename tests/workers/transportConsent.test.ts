@@ -1,4 +1,4 @@
-// D9 in the real WorkspaceStore: the transport disclosed at consent is
+// in the real WorkspaceStore: the transport disclosed at consent is
 // recorded with the consent, must travel unchanged to the saved interview and
 // the initial generation's frozen input, and is part of the consent's
 // identity. Older rows without it keep parsing (they are direct), and the N-1
@@ -15,8 +15,6 @@ import {
   sql,
   T0,
 } from './fixtures';
-import { isValidFrozenN1, parseConsentRecordN1 } from './n1/readers.n1';
-import { parseRecord as parseRecordN1 } from './n1/projection.n1';
 
 beforeEach(async () => {
   await reset();
@@ -27,7 +25,7 @@ async function consentRow(): Promise<Record<string, unknown>> {
   return JSON.parse(row.record_json);
 }
 
-describe('consent records the disclosed transport (D9)', () => {
+describe('consent records the disclosed transport', () => {
   it('stores the gateway disclosure, returns it on verification, and replays only under the same disclosure', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study, { disclosedTransport: 'cloudflare-gateway' });
@@ -90,7 +88,7 @@ describe('consent records the disclosed transport (D9)', () => {
   });
 });
 
-describe('completion carries the disclosure to the record and the frozen input (D9)', () => {
+describe('completion carries the disclosure to the record and the frozen input', () => {
   it('commits a gateway-consented interview with consentTransport and a frozen disclosure', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study, { disclosedTransport: 'cloudflare-gateway' });
@@ -138,26 +136,5 @@ describe('completion carries the disclosure to the record and the frozen input (
     expect(JSON.parse(job.input_json)).toEqual(frozenInput(study));
     const [record] = await sql<{ record_json: string }>('SELECT record_json FROM interviews');
     expect(JSON.parse(record.record_json)).not.toHaveProperty('consentTransport');
-  });
-});
-
-describe('N-1 rollback readers accept what this build writes (gw-final NEW 4, §11 item 14)', () => {
-  it('the N-1 consent, completion-input and record readers accept gateway rows', async () => {
-    const study = await createStudy();
-    const participant = await enrolParticipant(study, { disclosedTransport: 'cloudflare-gateway' });
-    const input = await persistInput(participant);
-    expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'created' });
-
-    const [consent] = await sql<{ record_json: string }>('SELECT record_json FROM consents');
-    expect(parseConsentRecordN1(consent.record_json)).toMatchObject({
-      participantSessionId: participant.sessionId,
-      consentHash: participant.consentHash,
-    });
-
-    const [job] = await sql<{ input_json: string }>('SELECT input_json FROM analysis_jobs');
-    expect(isValidFrozenN1(JSON.parse(job.input_json), study.id, study.revision)).toBe(true);
-
-    const [record] = await sql<{ id: string; record_json: string }>('SELECT id, record_json FROM interviews');
-    expect(parseRecordN1(record.record_json, record.id)).toMatchObject({ id: record.id, consentTransport: 'cloudflare-gateway' });
   });
 });

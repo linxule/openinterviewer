@@ -1,8 +1,7 @@
 // Durable analysis RPCs in the real WorkspaceStore (workerd SQLite): researcher
-// retry/status (JOB-04, API-01/02) and the consumer's claim/start/finish
-// fences (JOB-03/08/10). Rows are seeded directly; the JOB-04 races and the
-// JOB-07 cap deliver through the real consumer to a request-counting provider
-// fixture.
+// retry/status and the consumer's claim/start/finish fences. Rows are seeded
+// directly; the retry races and the pre-start cap deliver through the real
+// consumer to a request-counting provider fixture.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { ANALYSIS_COLUMNS, projectInterview, type AnalysisRow } from '../../cloudflare/workspace/projection';
@@ -76,15 +75,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('readAnalysisStatus (API-02)', () => {
-  it('API-02 projects a queued generation as a closed pending body', async () => {
+describe('readAnalysisStatus', () => {
+  it('projects a queued generation as a closed pending body', async () => {
     const job = await seedJob();
     const outcome = await workspaceStub().readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId });
     expect(outcome).toEqual({ status: 'ok', body: { status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000 } });
     if (outcome.status === 'ok') expectClosedBody(outcome.body);
   });
 
-  it('API-02 projects a claimed generation as running and a recorded failure without detail', async () => {
+  it('projects a claimed generation as running and a recorded failure without detail', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() });
@@ -99,7 +98,7 @@ describe('readAnalysisStatus (API-02)', () => {
     if (failed.status === 'ok') expectClosedBody(failed.body);
   });
 
-  it('API-02/JOB-03 projects recovery-required as timeout with recoveryRequired true', async () => {
+  it('projects recovery-required as timeout with recoveryRequired true', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET state = 'recovery-required', failure_kind = 'timeout', next_due_at = NULL WHERE job_id = ?`, job.jobId);
     await sqlRun(`UPDATE analysis SET status = 'failed', failure_kind = 'timeout', recovery_required = 1 WHERE interview_id = ?`, job.interviewId);
@@ -109,7 +108,7 @@ describe('readAnalysisStatus (API-02)', () => {
     });
   });
 
-  it('API-02 reports an eligible legacy record as not-scheduled generation 0 and a legacy synthesis as complete', async () => {
+  it('reports an eligible legacy record as not-scheduled generation 0 and a legacy synthesis as complete', async () => {
     const legacy = await seedInterview();
     expect(await workspaceStub().readAnalysisStatus({ studyId: legacy.studyId, interviewId: legacy.interviewId })).toEqual({
       status: 'ok',
@@ -122,7 +121,7 @@ describe('readAnalysisStatus (API-02)', () => {
     });
   });
 
-  it('API-02/JOB-10 projects restored nonterminal state without an active job as recovery-required', async () => {
+  it('projects restored nonterminal state without an active job as recovery-required', async () => {
     const running = await seedInterview({ record: { analysis: { status: 'running', attempts: 1, lastAttemptAt: 1 } } });
     expect(await workspaceStub().readAnalysisStatus({ studyId: running.studyId, interviewId: running.interviewId })).toEqual({
       status: 'ok',
@@ -136,7 +135,7 @@ describe('readAnalysisStatus (API-02)', () => {
     });
   });
 
-  it('API-02/JOB-04 projects attempted generation-0 pending state as recovery-required, never not-scheduled (F7)', async () => {
+  it('projects attempted generation-0 pending state as recovery-required, never not-scheduled', async () => {
     const stub = workspaceStub();
     const status = (seeded: SeededInterview) => stub.readAnalysisStatus({ studyId: seeded.studyId, interviewId: seeded.interviewId });
     const recovery = { status: 'ok', body: { status: 'failed', generation: 0, failureKind: 'timeout', recoveryRequired: true } };
@@ -154,7 +153,7 @@ describe('readAnalysisStatus (API-02)', () => {
     expect(await analysisRow(attempted.interviewId)).toMatchObject({ current_generation: 1, attempts: 2 });
   });
 
-  it('API-02/JOB-04 treats an unfinished interview as not analyzable, as the Redis attach script does', async () => {
+  it('treats an unfinished interview as not analyzable, as the Redis attach script does', async () => {
     const unfinished = await seedInterview({ record: { status: 'in_progress' } });
     const stub = workspaceStub();
     expect(await stub.readAnalysisStatus({ studyId: unfinished.studyId, interviewId: unfinished.interviewId })).toEqual({ status: 'not-found' });
@@ -168,7 +167,7 @@ describe('readAnalysisStatus (API-02)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'pending', attempts: 0 });
   });
 
-  it('API-02 refuses another study, a missing interview and a corrupt record distinctly', async () => {
+  it('refuses another study, a missing interview and a corrupt record distinctly', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     expect(await stub.readAnalysisStatus({ studyId: 'another-study', interviewId: job.interviewId })).toEqual({ status: 'not-found' });
@@ -182,8 +181,8 @@ describe('readAnalysisStatus (API-02)', () => {
   });
 });
 
-describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
-  it('API-01/JOB-04 allocates generation 1 for a legacy record with expectedGeneration 0, armed and receipted', async () => {
+describe('acceptAnalysisRetry', () => {
+  it('allocates generation 1 for a legacy record with expectedGeneration 0, armed and receipted', async () => {
     const legacy = await seedInterview();
     const stub = workspaceStub();
     const before = await mutationSeq();
@@ -212,7 +211,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(await sqlRows(`SELECT job_id FROM analysis_jobs WHERE interview_id = ?`, legacy.interviewId)).toHaveLength(1);
   });
 
-  it('JOB-05 commits the retry allocation together with a durable alarm no later than its due time', async () => {
+  it('commits the retry allocation together with a durable alarm no later than its due time', async () => {
     const legacy = await seedInterview();
     const outcome = await workspaceStub().acceptAnalysisRetry(retryInput(legacy));
     expect(outcome.status).toBe('accepted');
@@ -235,7 +234,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(observed.alarm as number).toBeLessThanOrEqual(Math.max(observed.due as number, observed.seenAt));
   });
 
-  it('JOB-05 rolls back the whole retry allocation when its alarm cannot be committed', async () => {
+  it('rolls back the whole retry allocation when its alarm cannot be committed', async () => {
     const legacy = await seedInterview();
     const stub = workspaceStub();
     await runInDurableObject(stub, (_instance, state) => {
@@ -252,7 +251,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(await stub.acceptAnalysisRetry(input)).toMatchObject({ status: 'accepted', body: { generation: 1 } });
   });
 
-  it('JOB-05/API-01 keeps a committed allocation and its wake-up across an object restart before the reply', async () => {
+  it('keeps a committed allocation and its wake-up across an object restart before the reply', async () => {
     const legacy = await seedInterview();
     const stub = workspaceStub();
     const input = retryInput(legacy);
@@ -267,7 +266,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     }, { timeout: 3_000, interval: 20 });
   });
 
-  it('JOB-04 returns existing active work to a second key and records that key against it', async () => {
+  it('returns existing active work to a second key and records that key against it', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const input = retryInput(job, { expectedGeneration: 5 });
@@ -281,7 +280,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(receipts).toEqual([{ disposition: 'existing', result_json: JSON.stringify({ generation: 1 }) }]);
   });
 
-  it('JOB-04 races an initial job and two retry keys to a single active generation and one provider request', async () => {
+  it('races an initial job and two retry keys to a single active generation and one provider request', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const provider = installProviderFixture({ kind: 'success' });
@@ -310,7 +309,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete', current_generation: 1, attempts: 1 });
   });
 
-  it('JOB-04 lets exactly one of two racing keys allocate after a terminal failure', async () => {
+  it('lets exactly one of two racing keys allocate after a terminal failure', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET state = 'failed', failure_kind = 'provider', next_due_at = NULL WHERE job_id = ?`, job.jobId);
     await sqlRun(`UPDATE analysis SET status = 'failed', failure_kind = 'provider' WHERE interview_id = ?`, job.interviewId);
@@ -344,7 +343,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'complete', current_generation: 2, attempts: 1 });
   });
 
-  it('API-01 refuses a mismatched terminal expectedGeneration and a stale study revision without allocation', async () => {
+  it('refuses a mismatched terminal expectedGeneration and a stale study revision without allocation', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET state = 'failed', failure_kind = 'provider', next_due_at = NULL WHERE job_id = ?`, job.jobId);
     await sqlRun(`UPDATE analysis SET status = 'failed', failure_kind = 'provider' WHERE interview_id = ?`, job.interviewId);
@@ -355,7 +354,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(await sqlRows(`SELECT job_id FROM analysis_jobs WHERE interview_id = ?`, job.interviewId)).toHaveLength(1);
   });
 
-  it('JOB-10 replays a receipt with the current outcome and an expired receipt cannot allocate over another generation', async () => {
+  it('replays a receipt with the current outcome and an expired receipt cannot allocate over another generation', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET state = 'failed', failure_kind = 'provider', next_due_at = NULL WHERE job_id = ?`, job.jobId);
     await sqlRun(`UPDATE analysis SET status = 'failed', failure_kind = 'provider' WHERE interview_id = ?`, job.interviewId);
@@ -384,7 +383,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
     expect(await sqlRows(`SELECT job_id FROM analysis_jobs WHERE interview_id = ?`, job.interviewId)).toHaveLength(2);
   });
 
-  it('JOB-10 allows an explicit retry of restored uncertainty only against its current generation', async () => {
+  it('allows an explicit retry of restored uncertainty only against its current generation', async () => {
     const job = await seedJob();
     await sqlRun(`DELETE FROM analysis_jobs WHERE job_id = ?`, job.jobId);
     const stub = workspaceStub();
@@ -393,7 +392,7 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
       .toMatchObject({ status: 'accepted', body: { generation: 2 } });
   });
 
-  it('JOB-04/OPS-01 refuses retries while draining, under an epoch mismatch and for a deleted parent', async () => {
+  it('refuses retries while draining, under an epoch mismatch and for a deleted parent', async () => {
     const legacy = await seedInterview();
     const stub = workspaceStub();
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'draining'`);
@@ -407,8 +406,8 @@ describe('acceptAnalysisRetry (JOB-04, API-01)', () => {
   });
 });
 
-describe('claim, start and finish fences (JOB-03/08)', () => {
-  it('JOB-08 claims once, counts one attempt, replays the same nonce and refuses another invocation', async () => {
+describe('claim, start and finish fences', () => {
+  it('claims once, counts one attempt, replays the same nonce and refuses another invocation', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -434,7 +433,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(row.claim_expires_at).toBe(row.next_due_at);
   });
 
-  it('JOB-08 requires enough lease for the deadline plus attach margin before the start marker', async () => {
+  it('requires enough lease for the deadline plus attach margin before the start marker', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -471,7 +470,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     requestedAiModel: PROVIDER_MODELS.openai.requested,
   };
 
-  it('JOB-03/JOB-08 attaches synthesis, provenance and the frozen revision atomically and replays the receipt', async () => {
+  it('attaches synthesis, provenance and the frozen revision atomically and replays the receipt', async () => {
     const { job, stub, nonce } = await startedJob();
     const before = await mutationSeq();
     const finish = { ...fenceOf(job), claimNonce: nonce, now: Date.now(), outcome: { kind: 'complete' as const, synthesis: SYNTHESIS, provenance } };
@@ -503,7 +502,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(JSON.parse(projected.recordJson).synthesis).toBeNull();
   });
 
-  it('JOB-08 rejects a late result after lease expiry without writing', async () => {
+  it('rejects a late result after lease expiry without writing', async () => {
     const { job, stub, nonce } = await startedJob();
     await sqlRun(`UPDATE analysis_jobs SET claim_expires_at = ? WHERE job_id = ?`, Date.now() - 1, job.jobId);
     const before = await mutationSeq();
@@ -517,7 +516,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(await mutationSeq()).toBe(before);
   });
 
-  it('JOB-03 records oversized, invalid-provenance and uncertain outcomes as their terminal classes', async () => {
+  it('records oversized, invalid-provenance and uncertain outcomes as their terminal classes', async () => {
     const big = await startedJob();
     const huge = { ...SYNTHESIS, keyInsights: Array.from({ length: 14 }, () => 'x'.repeat(19_999)) };
     expect(await big.stub.finishAnalysisJob({
@@ -541,7 +540,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
       .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true } });
   });
 
-  it('JOB-08 records a pre-start known failure from the claim owner only', async () => {
+  it('records a pre-start known failure from the claim owner only', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -555,7 +554,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'failed', failure_kind: 'provider', recovery_required: 0 });
   });
 
-  it('JOB-04/JOB-10 treats another generation, job or epoch as stale without writes', async () => {
+  it('treats another generation, job or epoch as stale without writes', async () => {
     const { job, stub, nonce } = await startedJob();
     const before = await mutationSeq();
     const outcome = { kind: 'complete' as const, synthesis: SYNTHESIS, provenance };
@@ -572,7 +571,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(await mutationSeq()).toBe(before);
   });
 
-  it('OPS-01 holds consumer RPCs in frozen maintenance and lets them settle while draining', async () => {
+  it('holds consumer RPCs in frozen maintenance and lets them settle while draining', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'frozen'`);
@@ -582,7 +581,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
       .toMatchObject({ status: 'claimed' });
   });
 
-  it('JOB-10 never resurrects a deleted interview from a late claim or result', async () => {
+  it('never resurrects a deleted interview from a late claim or result', async () => {
     const { job, stub, nonce } = await startedJob();
     await deleteInterviewLikeStudyDeletion(job);
     const before = await mutationSeq();
@@ -596,7 +595,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(await mutationSeq()).toBe(before);
   });
 
-  it('JOB-08/F14 measures the claim lease on the object clock when the caller clock runs ahead', async () => {
+  it('measures the claim lease on the object clock when the caller clock runs ahead', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -610,7 +609,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
       .toMatchObject({ status: 'started', replayed: false });
   });
 
-  it('JOB-08/F14 rejects a result after the lease on the object clock when the caller clock runs behind', async () => {
+  it('rejects a result after the lease on the object clock when the caller clock runs behind', async () => {
     const { job, stub, nonce } = await startedJob();
     await sqlRun(`UPDATE analysis_jobs SET claim_expires_at = ? WHERE job_id = ?`, Date.now() - 1, job.jobId);
     const before = await mutationSeq();
@@ -621,7 +620,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(await mutationSeq()).toBe(before);
   });
 
-  it('JOB-07 refuses a late delivery 24 hours after allocation, recording failed/storage without a provider request', async () => {
+  it('refuses a late delivery 24 hours after allocation, recording failed/storage without a provider request', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET allocated_at = ?, dispatch_state = 'sent', dispatch_attempts = ? WHERE job_id = ?`,
       Date.now() - ANALYSIS_MAX_PRESTART_AGE_MS - HOUR_MS, ANALYSIS_MAX_DISPATCH_ATTEMPTS, job.jobId);
@@ -635,7 +634,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
       .toEqual({ status: 'terminal' });
   });
 
-  it('JOB-07 refuses the start marker once the 24-hour pre-start cap has passed', async () => {
+  it('refuses the start marker once the 24-hour pre-start cap has passed', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -647,7 +646,7 @@ describe('claim, start and finish fences (JOB-03/08)', () => {
     expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'failed', failure_kind: 'storage', recovery_required: 0 });
   });
 
-  it('ST-05 refuses a corrupt frozen input without claiming', async () => {
+  it('refuses a corrupt frozen input without claiming', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET input_json = '{"broken":' WHERE job_id = ?`, job.jobId);
     expect(await workspaceStub().claimAnalysisJob({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() }))

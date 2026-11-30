@@ -7,7 +7,7 @@ import {
   type ConfirmedAnalysis,
 } from '@/lib/analysisState';
 
-// API-03 schedule: first read 2 s after acceptance, every 2 s through 30 s,
+// Polling schedule: first read 2 s after acceptance, every 2 s through 30 s,
 // then every 5 s through a 180 s wall-clock budget.
 export const POLL_BUDGET_MS = 180_000;
 export const POLL_FAST_WINDOW_MS = 30_000;

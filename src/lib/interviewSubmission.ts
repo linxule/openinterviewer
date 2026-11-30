@@ -123,7 +123,7 @@ export interface ValidInterviewSubmission {
 }
 
 // A participant's completed interview is durable the moment it saves; the
-// analysis is a separate, server-run act (slice-P). A body carrying no
+// analysis is a separate, server-run act. A body carrying no
 // synthesis (or an explicit null) is valid; a researcher-preview body may
 // still carry one so the preview save path can echo `{ preview: true }`
 // without a special client path — see save/route.ts, which discards it on

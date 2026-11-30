@@ -1,5 +1,5 @@
-// check:cloudflare lane environments (VERIFY-01) and the test runtimes'
-// compatibility settings. check.mjs runs from a copy in a temporary git
+// check:cloudflare lane environments and the test runtimes' compatibility
+// settings. check.mjs runs from a copy in a temporary git
 // repository with a recording `npm` first on PATH, so no lane really runs.
 
 import assert from 'node:assert/strict';
@@ -105,10 +105,9 @@ test('check:cloudflare runs every lane without credential-like variables, names 
     CI: 'true',
     LANG: 'en_US.UTF-8',
     PLAYWRIGHT_BROWSERS_PATH: path.join(box.dir, 'browsers'),
-    REDIS_URL: 'redis://127.0.0.1:6390',
     GIT_CONFIG_NOSYSTEM: '1',
   };
-  const lanes = ['installer', 'redis-crash', 'redis-inventory', 'build:node-gateway'];
+  const lanes = ['setup-checker', 'installer', 'workers-runtime', 'cloudflare-browser'];
   const run = spawnSync(process.execPath, ['scripts/cloudflare/check.mjs', '--skip-build', '--only', lanes.join(',')], {
     cwd: box.repo,
     env: { ...kept, ...PLANTED },
@@ -125,10 +124,10 @@ test('check:cloudflare runs every lane without credential-like variables, names 
 
   const recorded = box.lanes();
   assert.deepEqual(recorded.map((lane) => lane.argv.join(' ')), [
+    'run test:setup',
     'run test:setup:cloudflare',
-    'run test:redis-crash',
-    'run test:inventory:redis',
-    'run build',
+    'run test:cloudflare',
+    'run test:e2e:cloudflare',
   ]);
   for (const [index, lane] of recorded.entries()) {
     for (const name of Object.keys(PLANTED)) assert.equal(Object.hasOwn(lane.env, name), false, `${lanes[index]} received ${name}`);
@@ -140,29 +139,32 @@ test('check:cloudflare runs every lane without credential-like variables, names 
   }
   for (const value of Object.values(PLANTED)) assert.equal(output.includes(value), false, 'the check printed a value');
 
-  const byLane = Object.fromEntries(recorded.map((lane, index) => [lanes[index], lane.env]));
-  // REDIS_URL as before: inherited, except the lanes that own a disposable redis-server.
-  assert.equal(byLane.installer.REDIS_URL, kept.REDIS_URL);
-  assert.equal(byLane['redis-crash'].REDIS_URL, '');
-  assert.equal(byLane['redis-inventory'].REDIS_URL, '');
-  // Build lanes still receive their synthetic fixture values, and only those.
-  assert.equal(byLane['build:node-gateway'].ADMIN_PASSWORD, 'gateway-build-admin-password');
-  assert.deepEqual(credentialNames(byLane['build:node-gateway']), [
-    'ADMIN_PASSWORD', 'KV_REST_API_TOKEN', 'KV_REST_API_URL', 'PARTICIPANT_TOKEN_SECRET', 'SESSION_SECRET',
-  ]);
-  for (const name of ['installer', 'redis-crash', 'redis-inventory']) assert.deepEqual(credentialNames(byLane[name]), [], name);
+  // No lane is given a credential of its own.
+  for (const [index, lane] of recorded.entries()) assert.deepEqual(credentialNames(lane.env), [], lanes[index]);
 });
 
-test('the release check lists the Redis inventory lane next to the other Redis lanes', () => {
+test('the release check lists exactly the lanes of the one deployment shape', () => {
   const run = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'cloudflare', 'check.mjs'), '--list'], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
-  const names = run.stdout.trim().split('\n').map((line) => line.split(': ')[0]);
-  assert.deepEqual(names.slice(names.indexOf('redis-contract'), names.indexOf('redis-contract') + 4), [
-    'redis-contract', 'redis-crash', 'adversarial', 'redis-inventory',
+  assert.deepEqual(run.stdout.trim().split('\n'), [
+    'sync-artifacts+lint+typecheck+unit: npm run check',
+    'setup-checker: npm run test:setup',
+    'installer: npm run test:setup:cloudflare',
+    'audit-production: npm audit --omit=dev --audit-level=high',
+    'audit-toolchain: node scripts/cloudflare/audit-toolchain.mjs',
+    'diff-check: git diff --check',
+    'workers-runtime: npm run test:cloudflare',
+    'worker-import-boundary: node scripts/cloudflare/check-import-boundary.mjs',
+    'cloudflare-artifact: npm run test:cloudflare:artifact',
+    'cloudflare-restart: npm run test:cloudflare:restart',
+    'cloudflare-browser: npm run test:e2e:cloudflare',
   ]);
-  assert.match(run.stdout, /^redis-inventory: npm run test:inventory:redis$/m);
+  // Every npm-script lane names a script that exists.
   const scripts = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts;
-  assert.equal(scripts['test:inventory:redis'], 'vitest run --config vitest.integration.config.mts tests/integration/inventoryRedis.test.ts');
+  for (const line of run.stdout.trim().split('\n')) {
+    const script = /: npm run (\S+)$/.exec(line)?.[1];
+    if (script) assert.ok(Object.hasOwn(scripts, script), script);
+  }
 });
 
 test('every local Worker runtime uses the production compatibility date and flags', () => {

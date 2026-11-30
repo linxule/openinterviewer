@@ -25,7 +25,7 @@ import {
 import { buildInstallationConfig, configDrift, identityDiff, installationIdentity, readInstallationConfig } from './state.mjs';
 import { gatewayChecks } from './gateway.mjs';
 
-/** Remote gates this command cannot establish (04-verification-and-cutover.md, VERIFY-04). */
+/** Remote gates this command cannot establish. */
 const REMOTE_GATES = [
   'analysisQueue is binding presence only: it does not prove the Queue consumer is registered or consuming messages.',
   'Durable Object alarm wake-up after inactivity is not exercised.',
@@ -49,7 +49,7 @@ export const CONFIG_LIMITATIONS = [
 
 export const CUSTOM_ORIGIN_LIMITATION = 'Routing of the custom origin to this Worker is not proven: the Worker is checked through its own workers.dev URL and the origin separately, and another Worker answering the origin would look the same.';
 
-/** Cloudflare AI Gateway transport (RT-11): what verify cannot establish. */
+/** Cloudflare AI Gateway transport: what verify cannot establish. */
 export const GATEWAY_LIMITATION = 'AI Gateway pass-through per provider is not exercised: no request reaches a provider through the gateway, and the bound Run token is not probed (its value is not readable).';
 export const GATEWAY_UNCHECKED_LIMITATION = `AI Gateway settings and stored logs were not read: ${GATEWAY_ADMIN_TOKEN_ENV} (AI Gateway Read) was not set for this run.`;
 /** verify --config on a gateway config: without a receipt the gateway cannot be tied to this installation, so it is never read. */
@@ -103,7 +103,6 @@ export async function probeDeployment(origin, { timeoutMs = 10_000 } = {}) {
   return {
     health: await getJson(origin, '/api/health/ready', timeoutMs),
     readiness: await getJson(origin, '/api/config/readiness', timeoutMs),
-    mode: await getJson(origin, '/api/config/mode', timeoutMs),
   };
 }
 
@@ -121,10 +120,9 @@ function responseDetail(response) {
  * `aiTransport` is the transport the installation is configured for.
  */
 export function evaluateProbe(probe, { aiTransport = 'direct' } = {}) {
-  const { health, readiness, mode } = probe;
+  const { health, readiness } = probe;
   const h = health.body && typeof health.body === 'object' ? health.body : {};
   const r = readiness.body && typeof readiness.body === 'object' ? readiness.body : {};
-  const m = mode.body && typeof mode.body === 'object' ? mode.body : {};
   const hc = h.checks && typeof h.checks === 'object' ? h.checks : {};
   const errors = safeCodes(r.errors);
   const checks = [];
@@ -132,36 +130,23 @@ export function evaluateProbe(probe, { aiTransport = 'direct' } = {}) {
 
   add('health.response', [200, 503].includes(health.status) && health.body, responseDetail(health));
   add('health.ready', health.status === 200 && h.ready === true, `ready=${h.ready}`);
-  add('health.target', h.target === 'cloudflare', `target=${h.target}`);
   add('health.configuration', hc.configuration === true, `configuration=${hc.configuration}`);
   add('health.workspaceStore', hc.workspaceStore === true, `workspaceStore=${hc.workspaceStore}`);
   add('health.analysisQueue', hc.analysisQueue === true, `analysisQueue=${hc.analysisQueue} (binding presence only)`);
-  add('health.noRedis', !('platformDatabase' in hc) && !('schemaLineage' in hc), 'no Redis checks reported');
   add('readiness.response', readiness.status === 200 && readiness.body, responseDetail(readiness));
   add('readiness.ready', r.ready === true, `ready=${r.ready}${errors.length ? `, errors ${errors.join(', ')}` : ''}`);
-  add('readiness.mode', r.mode === 'standalone', `mode=${r.mode}`);
-  add('readiness.analysisExecution', r.analysisExecution === 'queued-v2', `analysisExecution=${r.analysisExecution}`);
-  add('readiness.noRedisErrors', !errors.some((code) => code.includes('redis')), 'no Redis error codes');
-  add('mode.response', mode.status === 200 && mode.body, responseDetail(mode));
-  // The installation this is (standalone, queued-v2, the expected transport),
-  // required whether or not the workspace is held. /api/config/mode reports
-  // configuration readiness only, so it may say ready while held.
-  const modeIdentity = mode.status === 200
-    && m.mode === 'standalone' && m.aiTransport === aiTransport && m.analysisExecution === 'queued-v2';
-  add(
-    'mode.matches',
-    modeIdentity && m.ready === r.ready,
-    `mode=${m.mode}, aiTransport=${m.aiTransport}, analysisExecution=${m.analysisExecution}, ready=${m.ready}`,
-  );
+  // The transport the installation is recorded with, required whether or not
+  // the workspace is held.
+  const transportMatches = readiness.status === 200 && r.aiTransport === aiTransport;
+  add('readiness.aiTransport', transportMatches, `aiTransport=${r.aiTransport}`);
 
   let status;
-  if (health.status === 0 && readiness.status === 0 && mode.status === 0) status = 'unreachable';
+  if (health.status === 0 && readiness.status === 0) status = 'unreachable';
   else if (checks.every((check) => check.ok)) status = 'ready';
   else if (
     errors.length === 1 && errors[0] === 'workspace_maintenance'
-    && r.mode === 'standalone' && r.analysisExecution === 'queued-v2' && h.target === 'cloudflare'
     && hc.configuration === true && hc.analysisQueue === true
-    && modeIdentity
+    && transportMatches
   ) status = 'held-maintenance';
   else status = 'not-ready';
   const terminal = errors.find((code) => TERMINAL_WORKSPACE_ERRORS.includes(code)) ?? null;
@@ -193,7 +178,7 @@ export function checkInstallationConfig({ template, receipt, configPath }) {
   if (!actual) return { ok: false, diffs: [`installation config ${configPath} is missing`], templateDrift: [] };
   const bootstrap = receipt.phases?.['workspace-init'] ? '' : receipt.bootstrap;
   const expected = buildInstallationConfig(template, receipt, { bootstrap });
-  const owned = ['DEPLOYMENT_TARGET', 'DEPLOYMENT_MODE', 'AI_TRANSPORT', 'AI_PROVIDER', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID', 'APP_BASE_URL', 'WORKSPACE_ID', 'WORKSPACE_JURISDICTION', 'WORKSPACE_BOOTSTRAP', 'ANALYSIS_LANGUAGE'];
+  const owned = ['AI_TRANSPORT', 'AI_PROVIDER', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID', 'APP_BASE_URL', 'WORKSPACE_ID', 'WORKSPACE_JURISDICTION', 'WORKSPACE_BOOTSTRAP', 'ANALYSIS_LANGUAGE'];
   // update's drift check ignores ANALYSIS_LANGUAGE (update itself changes it), so verify is
   // where a receipt/config mismatch shows. A config written before the var existed is English.
   const value = (identity, name) => (name === 'ANALYSIS_LANGUAGE' ? identity.vars[name] ?? '' : identity.vars[name]);
@@ -289,7 +274,7 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
 const WORKSPACE_ID = /^ws_[a-f0-9]{32}$/;
 
 /**
- * RT-11 as the Worker enforces it (src/lib/providers/endpoint.ts): direct with
+ * The transport rules as the Worker enforces them (src/lib/providers/endpoint.ts): direct with
  * both gateway identifiers empty, or cloudflare-gateway with a 32-hex account
  * ID and a gateway ID other than `default`.
  */
@@ -313,17 +298,14 @@ export function transportProblems(vars = {}) {
  * Receipt-less local check of an installation config about to be (or just)
  * deployed by another owner, such as the CI promotion job: the deploy.mjs
  * preconditions a finished installation must meet (template, required vars,
- * WORKSPACE_BOOTSTRAP empty) plus the fixed Cloudflare capability vars and
- * well-formed identity values. Returns { ok, diffs, templateDrift, origin }.
+ * WORKSPACE_BOOTSTRAP empty) plus well-formed transport and identity values.
+ * Returns { ok, diffs, templateDrift, origin }.
  */
 export function checkDeployedConfig({ template, config }) {
   const vars = config.vars ?? {};
   const diffs = [];
   for (const name of missingInstallationVars(vars)) diffs.push(`vars.${name} is empty`);
   diffs.push(...bootstrapProblems(vars));
-  for (const [name, expected] of [['DEPLOYMENT_TARGET', 'cloudflare'], ['DEPLOYMENT_MODE', 'standalone']]) {
-    if (vars[name] !== expected) diffs.push(`vars.${name}: expected "${expected}", found ${JSON.stringify(vars[name])}`);
-  }
   diffs.push(...transportProblems(vars));
   if (vars.AI_PROVIDER && !Object.hasOwn(PROVIDER_KEYS, vars.AI_PROVIDER)) diffs.push(`vars.AI_PROVIDER ${JSON.stringify(vars.AI_PROVIDER)} is not a supported provider`);
   if (vars.WORKSPACE_ID && !WORKSPACE_ID.test(vars.WORKSPACE_ID)) diffs.push('vars.WORKSPACE_ID is not ws_ followed by 32 hex characters');

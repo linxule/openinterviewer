@@ -36,7 +36,6 @@ export async function POST(request: Request) {
     const assertedStudyId = selectedStudyIdFromParticipantBody(parsedBody.value);
 
     const resolved = await resolveParticipantOrPreviewContext(request, {
-      purpose: 'read',
       selectedStudyId: assertedStudyId,
     });
     const { valid, context, studyId, study, studyRevision, participantSessionId, isAdmin } = resolved;
@@ -84,28 +83,23 @@ export async function POST(request: Request) {
     const chosen = participantLanguageFromBody(study.config, parsedBody.value);
     if (!chosen.ok) return chosen.response;
 
-    // Cloudflare (D9): the page states where responses are sent, and the
-    // browser echoes the transport it rendered. Consent is recorded only for
-    // the transport this study uses now; a page rendered for another route
-    // must be reopened. A page from before this echo existed sends none: on
-    // Cloudflare those releases were direct-only, so it disclosed direct
-    // (accepted on a direct installation, refused on a gateway one), which
-    // keeps a deploy from turning away participants mid-consent.
+    // The page states where responses are sent, and the browser echoes the
+    // transport it rendered. Consent is recorded only for the transport this
+    // study uses now; a page rendered for another route must be reopened. A
+    // request that echoes no transport disclosed direct: accepted on a direct
+    // installation, refused on a gateway one.
     const current = currentProviderTransport(context, study.config.aiProvider);
-    let disclosure: { disclosedTransport?: 'cloudflare-gateway' } = {};
-    if (current.applies) {
-      if (!current.ok) return providerNotConfiguredResponse();
-      if ((parsedBody.value.disclosedTransport ?? 'direct') !== current.transport) {
-        return NextResponse.json(
-          {
-            code: 'DISCLOSURE_CHANGED',
-            error: 'How this study sends your responses has changed since this page loaded. Reopen the study link to review the updated notice.',
-          },
-          { status: 409 }
-        );
-      }
-      disclosure = disclosedMember(current.transport);
+    if (!current.ok) return providerNotConfiguredResponse();
+    if ((parsedBody.value.disclosedTransport ?? 'direct') !== current.transport) {
+      return NextResponse.json(
+        {
+          code: 'DISCLOSURE_CHANGED',
+          error: 'How this study sends your responses has changed since this page loaded. Reopen the study link to review the updated notice.',
+        },
+        { status: 409 }
+      );
     }
+    const disclosure = disclosedMember(current.transport);
 
     const recorded = await context.store.recordConsent({
       participantSessionId,

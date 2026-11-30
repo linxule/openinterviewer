@@ -1,5 +1,5 @@
 // POST /api/operator/maintenance — compare-and-set maintenance transition
-// (OPS-01). Body: { expectedState, expectedVersion, nextState,
+//. Body: { expectedState, expectedVersion, nextState,
 // classifyInFlight? }. Cloudflare target only; operator authority required.
 //
 //   200 transitioned | already (a replay of the recorded transition)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// operator:cloudflare (OPS-01, OPS-02, OPS-03, JOB-10): operator
+// operator:cloudflare: operator
 // commands against a deployed Cloudflare installation's /api/operator API.
 //
 //   node scripts/cloudflare/operator.mjs <command> --origin <https://installation> [options]
@@ -17,7 +17,7 @@
 //   manifest.json                       format/schema versions, source, watermark, per-chunk checksums
 //   trailer.json                        completion trailer, written last
 // A directory without trailer.json is incomplete and is never imported.
-// Reference: docs/operations/cloudflare-migration/RUNBOOK.md
+// Reference: docs/operations/runbook.md
 
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
 import path from 'node:path';
@@ -36,7 +36,7 @@ Commands
                                              (validated before sending; re-run to resume)
   recovery restore --expected-state <frozen|recovery> --expected-version <n> (--at <time> | --bookmark <b>)
                                              point-in-time restore of the workspace object; the new
-                                             ANALYSIS_RECOVERY_EPOCH must already be bound (RUNBOOK OPS-03).
+                                             ANALYSIS_RECOVERY_EPOCH must already be bound (runbook, point-in-time restore).
                                              --at is ISO 8601 with a zone (2026-09-21T14:30:00Z) within 30 days
   recovery activate --expected-epoch <ep_…>  activate the deployment's epoch after restore/import
 
@@ -60,7 +60,7 @@ const MAX_IMPORT_BODY_BYTES = 24 * 1024 * 1024;
 const IMPORT_ATTEMPTS = 3;
 const SESSION_COOKIE = 'research-auth';
 /**
- * The standalone sign-in body bound: MAX_CLOUDFLARE_LOGIN_BODY_BYTES in
+ * The sign-in body bound: MAX_CLOUDFLARE_LOGIN_BODY_BYTES in
  * src/lib/loginBody.ts, which POST /api/auth enforces (tests/unit/adminPasswordLimit.test.ts
  * keeps the two equal).
  */
@@ -497,7 +497,7 @@ async function outcomeUnknown(client, action, reason, detail, next = '') {
   const status = await currentStatus(client);
   const statusNote = status.unavailable === undefined
     ? 'current status is reported below'
-    : 'status could not be read either: run status before anything else and decide from the state it reports (RUNBOOK "Operator CLI")';
+    : 'status could not be read either: run status before anything else and decide from the state it reports (docs/operations/runbook.md, Operator CLI)';
   return new OperatorError(`${action} outcome unknown (${reason}); ${statusNote}${next ? `. ${next}` : ''}`, {
     detail: { ...detail, outcome: 'unknown', status },
   });

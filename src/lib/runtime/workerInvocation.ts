@@ -1,13 +1,10 @@
 // Per-invocation Worker context, readable from Next route code without
-// importing any Workers module (RT-05, RT-07).
+// importing any Workers module.
 //
-// cloudflare/worker.ts installs two globals once per isolate:
-//  - a runtime marker, so Node-only backends (Redis) can refuse to construct
-//    inside a Worker regardless of configuration;
-//  - an accessor returning the AsyncLocalStorage store for the current fetch,
-//    queue or alarm invocation.
-// In Node both are absent: currentWorkerInvocation() returns null and
-// isWorkerRuntime() returns false.
+// cloudflare/worker.ts installs an accessor returning the AsyncLocalStorage
+// store for the current fetch, queue or alarm invocation. Outside a Worker
+// invocation (unit tests, build) it is absent and currentWorkerInvocation()
+// returns null.
 
 export type AdmissionIdentity =
   | { kind: 'address'; address: string }
@@ -23,17 +20,11 @@ export type WorkerInvocation = {
   source: 'fetch' | 'queue' | 'alarm';
 };
 
-export const WORKER_RUNTIME_MARKER = Symbol.for('openinterviewer.worker-runtime');
 export const WORKER_INVOCATION_ACCESSOR = Symbol.for('openinterviewer.worker-invocation');
 
 type AccessorGlobal = {
-  [WORKER_RUNTIME_MARKER]?: true;
   [WORKER_INVOCATION_ACCESSOR]?: () => WorkerInvocation | null;
 };
-
-export function isWorkerRuntime(): boolean {
-  return (globalThis as AccessorGlobal)[WORKER_RUNTIME_MARKER] === true;
-}
 
 export function currentWorkerInvocation(): WorkerInvocation | null {
   const accessor = (globalThis as AccessorGlobal)[WORKER_INVOCATION_ACCESSOR];

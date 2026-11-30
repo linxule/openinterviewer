@@ -1,8 +1,7 @@
 // Speech-to-text for participant voice input (study setting voiceInput =
-// 'installation'): Cloudflare Workers AI Whisper large-v3-turbo. On the
-// Cloudflare target through the Worker's `AI` binding, never through AI
-// Gateway (the gateway is BYOK-only; Workers AI is billed by Cloudflare). On
-// Node through the Workers AI REST API with an account id and an API token.
+// 'installation'): Cloudflare Workers AI Whisper large-v3-turbo through the
+// Worker's `AI` binding, never through AI Gateway (the gateway is BYOK-only;
+// Workers AI is billed by Cloudflare).
 //
 // One request, one attempt: no retry, no fallback. The audio is never
 // stored or logged, and neither is the text; only the outcome kind is.
@@ -31,15 +30,9 @@ function aiBinding(): AiBinding | null {
   return binding && typeof (binding as Record<string, unknown>).run === 'function' ? binding as AiBinding : null;
 }
 
-function restCredentials(): { accountId: string; token: string } | null {
-  const accountId = process.env.CLOUDFLARE_WORKERS_AI_ACCOUNT_ID?.trim();
-  const token = process.env.CLOUDFLARE_WORKERS_AI_TOKEN?.trim();
-  return accountId && token && /^[a-f0-9]{32}$/.test(accountId) ? { accountId, token } : null;
-}
-
-/** Whether this deployment can transcribe: the Worker binding, else the Node REST credentials. */
+/** Whether the Worker has the Workers AI binding. */
 export function voiceTranscriptionAvailable(): boolean {
-  return aiBinding() !== null || restCredentials() !== null;
+  return aiBinding() !== null;
 }
 
 /**
@@ -91,31 +84,15 @@ function textFrom(result: unknown): string | null {
 }
 
 export async function transcribeVoiceClip(bytes: Uint8Array, language: InterviewLanguage): Promise<TranscriptionOutcome> {
+  const binding = aiBinding();
+  if (!binding) return { ok: false, reason: 'unavailable' };
   const timeout = AbortSignal.timeout(TRANSCRIPTION_TIMEOUT_MS);
   try {
-    const binding = aiBinding();
-    if (binding) {
-      const result = await Promise.race([
-        binding.run(WORKERS_AI_TRANSCRIPTION_MODEL, modelInput(bytes, language)),
-        new Promise<never>((_, reject) => timeout.addEventListener('abort', () => reject(timeout.reason), { once: true })),
-      ]);
-      const text = textFrom(result);
-      return text === null ? { ok: false, reason: 'provider-failure' } : { ok: true, text };
-    }
-    const credentials = restCredentials();
-    if (!credentials) return { ok: false, reason: 'unavailable' };
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${credentials.accountId}/ai/run/${WORKERS_AI_TRANSCRIPTION_MODEL}`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${credentials.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(modelInput(bytes, language)),
-        signal: timeout,
-      },
-    );
-    if (!response.ok) return { ok: false, reason: 'provider-failure' };
-    const body = await response.json().catch(() => null) as { success?: unknown; result?: unknown } | null;
-    const text = body?.success === true ? textFrom(body.result) : null;
+    const result = await Promise.race([
+      binding.run(WORKERS_AI_TRANSCRIPTION_MODEL, modelInput(bytes, language)),
+      new Promise<never>((_, reject) => timeout.addEventListener('abort', () => reject(timeout.reason), { once: true })),
+    ]);
+    const text = textFrom(result);
     return text === null ? { ok: false, reason: 'provider-failure' } : { ok: true, text };
   } catch (error) {
     return { ok: false, reason: timeout.aborted || (error as Error)?.name === 'TimeoutError' ? 'timeout' : 'provider-failure' };

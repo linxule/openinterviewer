@@ -18,35 +18,49 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Login hosted readiness', () => {
-  it('fails closed without rendering usable OAuth controls', async () => {
+function expectNoSignIn() {
+  expect(screen.getByText('Sign-in is unavailable because this server is not configured.')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /login/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+}
+
+describe('Login readiness', () => {
+  it('offers no password form while the configuration cannot be resolved', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       json: vi.fn().mockResolvedValue({
-        mode: 'hosted',
+        aiTransport: null,
         ready: false,
-        oauth: { google: true, github: true },
+        errors: ['invalid_ai_transport'],
       }),
     }));
 
     render(<Login />);
 
-    expect(await screen.findByText(/sign-in is disabled until the operator completes server configuration/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /sign in with google/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /sign in with github/i })).not.toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Researcher Login' });
+    expectNoSignIn();
   });
 
-  it('renders only configured OAuth providers when hosted configuration is ready', async () => {
+  it('offers the password form when the configuration resolves but the workspace is held', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       json: vi.fn().mockResolvedValue({
-        mode: 'hosted',
-        ready: true,
-        oauth: { google: true, github: false },
+        aiTransport: 'cloudflare-gateway',
+        ready: false,
+        errors: ['workspace_maintenance'],
       }),
     }));
 
     render(<Login />);
 
-    expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /sign in with github/i })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument();
+  });
+
+  it('offers no password form when readiness cannot be read', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+
+    render(<Login />);
+
+    await screen.findByRole('heading', { name: 'Researcher Login' });
+    expectNoSignIn();
   });
 });

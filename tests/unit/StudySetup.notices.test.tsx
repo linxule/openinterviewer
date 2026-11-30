@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 
 /**
- * M8.2: the seven border-l-2 notice blocks StudySetup carries become Notice,
+ * The seven border-l-2 notice blocks StudySetup carries become Notice,
  * byte-identical in classes, roles, and (where present) eyebrow structure.
  */
 
@@ -84,7 +84,6 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
           ok: true,
           status: 200,
           json: async () => ({
-            mode: 'standalone',
             aiTransport: 'direct',
             hasAnthropicKey: false,
             hasGeminiKey: false,
@@ -117,7 +116,6 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
           ok: true,
           status: 200,
           json: async () => ({
-            mode: 'hosted',
             aiTransport: 'direct',
             hasAnthropicKey: true,
             hasGeminiKey: true,

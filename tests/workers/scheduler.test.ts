@@ -1,6 +1,6 @@
 // The single alarm in the real WorkspaceStore (workerd SQLite + alarms):
 // outbox dispatch, lease watchdog, dispatch budget, quarantine and bounded
-// cleanup (JOB-04/05/06/07/08/10, OPS-01). The Queue producer is intercepted;
+// cleanup. The Queue producer is intercepted;
 // no provider request can happen here.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
@@ -74,8 +74,8 @@ async function fireAlarm(): Promise<void> {
   expect(await runDurableObjectAlarm(stub)).toBe(true);
 }
 
-describe('dispatch (JOB-05/06)', () => {
-  it('JOB-06 sends one identifier-only envelope after committing its reservation, then records the send', async () => {
+describe('dispatch', () => {
+  it('sends one identifier-only envelope after committing its reservation, then records the send', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     const before = Date.now();
@@ -95,7 +95,7 @@ describe('dispatch (JOB-05/06)', () => {
     expect(provider.requests).toHaveLength(0);
   });
 
-  it('JOB-06/07 keeps the reservation and its backoff durable when the send acknowledgement is lost', async () => {
+  it('keeps the reservation and its backoff durable when the send acknowledgement is lost', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
     queue.fail = true;
@@ -122,7 +122,7 @@ describe('dispatch (JOB-05/06)', () => {
     expect(provider.requests).toHaveLength(0);
   });
 
-  it('JOB-06 never acknowledges a send over a claim that raced it', async () => {
+  it('never acknowledges a send over a claim that raced it', async () => {
     const job = await seedJob();
     const nonce = crypto.randomUUID();
     const state = await runInDurableObject(workspaceStub(), (_instance, objectState) => objectState);
@@ -139,7 +139,7 @@ describe('dispatch (JOB-05/06)', () => {
     expect(row.next_due_at).toBe(row.claim_expires_at);
   });
 
-  it('JOB-06 re-arms no later than the watchdog check in the same unit that records the send', async () => {
+  it('re-arms no later than the watchdog check in the same unit that records the send', async () => {
     const job = await seedJob();
     // Attempt 7 backs off 320 s, later than the 300 s watchdog check after an acknowledged send.
     await sqlRun(`UPDATE analysis_jobs SET dispatch_attempts = 6, dispatch_state = 'reserved', next_due_at = ? WHERE job_id = ?`,
@@ -167,7 +167,7 @@ describe('dispatch (JOB-05/06)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 7 });
   });
 
-  it('JOB-06 processes at most 25 due rows per alarm and re-arms immediately for the rest', async () => {
+  it('processes at most 25 due rows per alarm and re-arms immediately for the rest', async () => {
     const jobs = [];
     for (let index = 0; index < ANALYSIS_ALARM_BATCH + 2; index += 1) jobs.push(await seedJob());
     await sqlRun(`UPDATE analysis_jobs SET next_due_at = ?`, Date.now() - 1);
@@ -186,8 +186,8 @@ describe('dispatch (JOB-05/06)', () => {
   });
 });
 
-describe('dispatch budget (JOB-07)', () => {
-  it('JOB-07 records failed/storage and stops after 16 dispatch attempts', async () => {
+describe('dispatch budget', () => {
+  it('records failed/storage and stops after 16 dispatch attempts', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET dispatch_attempts = ?, dispatch_state = 'sent', next_due_at = ? WHERE job_id = ?`,
       ANALYSIS_MAX_DISPATCH_ATTEMPTS, Date.now() - 1, job.jobId);
@@ -199,7 +199,7 @@ describe('dispatch budget (JOB-07)', () => {
       .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'storage', recoveryRequired: false } });
   });
 
-  it('JOB-07 records failed/storage 24 hours after allocation even with budget left', async () => {
+  it('records failed/storage 24 hours after allocation even with budget left', async () => {
     const job = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET allocated_at = ?, next_due_at = ? WHERE job_id = ?`,
       Date.now() - ANALYSIS_MAX_PRESTART_AGE_MS, Date.now() - 1, job.jobId);
@@ -208,7 +208,7 @@ describe('dispatch budget (JOB-07)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'storage' });
   });
 
-  it('JOB-06/07 re-sends an acknowledged but unclaimed delivery for one budget unit when no consumer contact followed it', async () => {
+  it('re-sends an acknowledged but unclaimed delivery for one budget unit when no consumer contact followed it', async () => {
     const job = await seedJob();
     await fireAlarm();
     expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
@@ -218,13 +218,13 @@ describe('dispatch budget (JOB-07)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 2 });
   });
 
-  /** A consumer invocation working through other deliveries (F6 consumer contact). */
+  /** A consumer invocation working through other deliveries. */
   async function consumerWorksOn(other: Awaited<ReturnType<typeof seedJob>>): Promise<void> {
     const outcome = await workspaceStub().claimAnalysisJob({ ...fenceOf(other), claimNonce: crypto.randomUUID(), now: Date.now() });
     expect(outcome.status).toBe('claimed');
   }
 
-  it('JOB-07/F6 defers an acknowledged delivery behind a live consumer backlog without charging or re-sending', async () => {
+  it('defers an acknowledged delivery behind a live consumer backlog without charging or re-sending', async () => {
     const job = await seedJob();
     const other = await seedJob();
     await fireAlarm();
@@ -250,7 +250,7 @@ describe('dispatch budget (JOB-07)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 2 });
   });
 
-  it('JOB-07/F6 applies budget exhaustion only when a unit must be charged', async () => {
+  it('applies budget exhaustion only when a unit must be charged', async () => {
     const job = await seedJob();
     const other = await seedJob();
     await consumerWorksOn(other);
@@ -267,7 +267,7 @@ describe('dispatch budget (JOB-07)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'storage', next_due_at: null });
   });
 
-  it('JOB-07/F6 keeps the 24-hour pre-start cap while the consumer is live', async () => {
+  it('keeps the 24-hour pre-start cap while the consumer is live', async () => {
     const job = await seedJob();
     const other = await seedJob();
     await consumerWorksOn(other);
@@ -279,8 +279,8 @@ describe('dispatch budget (JOB-07)', () => {
   });
 });
 
-describe('lease watchdog (JOB-08)', () => {
-  it('JOB-08 returns an expired unstarted claim to pending with a fresh dispatch and fences the old nonce', async () => {
+describe('lease watchdog', () => {
+  it('returns an expired unstarted claim to pending with a fresh dispatch and fences the old nonce', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -297,7 +297,7 @@ describe('lease watchdog (JOB-08)', () => {
       .toEqual({ status: 'stale' });
   });
 
-  it('JOB-08 marks a started job whose process died recovery-required after the lease, never pending', async () => {
+  it('marks a started job whose process died recovery-required after the lease, never pending', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -316,7 +316,7 @@ describe('lease watchdog (JOB-08)', () => {
     expect(await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() })).toEqual({ status: 'terminal' });
   });
 
-  it('JOB-05 keeps an unexpired lease covered by the alarm instead of redispatching it', async () => {
+  it('keeps an unexpired lease covered by the alarm instead of redispatching it', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() });
@@ -329,8 +329,8 @@ describe('lease watchdog (JOB-08)', () => {
   });
 });
 
-describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
-  it('JOB-10 leaves a restored alarm inert under an epoch mismatch and does not re-arm', async () => {
+describe('restore, maintenance and deletion fences', () => {
+  it('leaves a restored alarm inert under an epoch mismatch and does not re-arm', async () => {
     const job = await seedJob();
     await makeDue(job.jobId);
     await sqlRun(`UPDATE workspace_meta SET activated_epoch = ?`, OTHER_EPOCH);
@@ -340,7 +340,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(await currentAlarm()).toBeNull();
   });
 
-  it('ST-09/JOB-05 keeps an hourly wake-up under a workspace identity mismatch, with no send and no write', async () => {
+  it('keeps an hourly wake-up under a workspace identity mismatch, with no send and no write', async () => {
     const job = await seedJob();
     await makeDue(job.jobId);
     const stub = workspaceStub();
@@ -372,7 +372,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(await sqlRows(`SELECT * FROM workspace_meta`)).toEqual(metaBefore);
   });
 
-  it('JOB-05 restores a wake-up lost under an epoch mismatch once the configuration is corrected', async () => {
+  it('restores a wake-up lost under an epoch mismatch once the configuration is corrected', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
@@ -394,7 +394,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
       .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true } });
   });
 
-  it('OPS-01/F11 stops dispatch and cleanup when a freeze commits while a Queue send is in flight', async () => {
+  it('stops dispatch and cleanup when a freeze commits while a Queue send is in flight', async () => {
     const first = await seedJob();
     const second = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 2, first.jobId);
@@ -434,7 +434,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(0);
   });
 
-  it('OPS-01/F11 stops the remaining rows and cleanup when a freeze commits during a send that then fails', async () => {
+  it('stops the remaining rows and cleanup when a freeze commits during a send that then fails', async () => {
     const first = await seedJob();
     const second = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 2, first.jobId);
@@ -454,7 +454,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(1);
   });
 
-  it('OPS-01/F11 skips cleanup when a freeze commits during the last send of the batch', async () => {
+  it('skips cleanup when a freeze commits during the last send of the batch', async () => {
     const job = await seedJob();
     await makeDue(job.jobId);
     await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES ('c-expired', 's', '{}', ?)`, Date.now() - 1_000);
@@ -469,7 +469,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(1);
   });
 
-  it('OPS-01 fences dispatch while frozen and dispatches while draining', async () => {
+  it('fences dispatch while frozen and dispatches while draining', async () => {
     const job = await seedJob();
     await makeDue(job.jobId);
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'frozen'`);
@@ -481,7 +481,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(queue.messages).toEqual([job.message]);
   });
 
-  it('JOB-04/F13 quarantines a due job whose live interview has no matching analysis row, without writing it', async () => {
+  it('quarantines a due job whose live interview has no matching analysis row, without writing it', async () => {
     const missing = await seedJob();
     const mismatched = await seedJob();
     await makeDue(missing.jobId);
@@ -503,7 +503,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(corrupt()).toHaveLength(2);
   });
 
-  it('JOB-10 cancels a due job whose interview is gone instead of dispatching it', async () => {
+  it('cancels a due job whose interview is gone instead of dispatching it', async () => {
     const job = await seedJob();
     await makeDue(job.jobId);
     await sqlRun(`INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at) VALUES ('study', ?, ?, ?)`,
@@ -513,7 +513,7 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'cancelled', next_due_at: null });
   });
 
-  it('JOB-10 dispatches nothing for a job cancelled by deletion', async () => {
+  it('dispatches nothing for a job cancelled by deletion', async () => {
     const job = await seedJob();
     await deleteInterviewLikeStudyDeletion(job);
     await fireAlarm();
@@ -522,8 +522,8 @@ describe('restore, maintenance and deletion fences (JOB-10, OPS-01)', () => {
   });
 });
 
-describe('alarm failure and bounded cleanup (JOB-07/10)', () => {
-  it('JOB-07 persists a retry alarm before returning when storage fails during the alarm', async () => {
+describe('alarm failure and bounded cleanup', () => {
+  it('persists a retry alarm before returning when storage fails during the alarm', async () => {
     const job = await seedJob();
     await makeDue(job.jobId);
     const stub = workspaceStub();
@@ -547,7 +547,7 @@ describe('alarm failure and bounded cleanup (JOB-07/10)', () => {
     expect(queue.messages).toEqual([job.message]);
   });
 
-  it('JOB-06/F13 quarantines a row whose settlement fails, without patching it or starving the rest of the batch', async () => {
+  it('quarantines a row whose settlement fails, without patching it or starving the rest of the batch', async () => {
     const first = await seedJob();
     const second = await seedJob();
     await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 2, first.jobId);
@@ -571,7 +571,7 @@ describe('alarm failure and bounded cleanup (JOB-07/10)', () => {
     expect(queue.messages).toEqual([second.message, first.message]);
   });
 
-  it('JOB-06/F13 doubles a repeatedly failing row\'s quarantine up to an hour', () => {
+  it('doubles a repeatedly failing row\'s quarantine up to an hour', () => {
     expect([1, 2, 3, 8, 50].map(quarantineBackoffMs)).toEqual([
       ANALYSIS_ALARM_FAILURE_RETRY_MS,
       2 * ANALYSIS_ALARM_FAILURE_RETRY_MS,
@@ -581,7 +581,7 @@ describe('alarm failure and bounded cleanup (JOB-07/10)', () => {
     ]);
   });
 
-  it('JOB-10 deletes only expired rows and prunes old terminal detail but never the current or active generation', async () => {
+  it('deletes only expired rows and prunes old terminal detail but never the current or active generation', async () => {
     const now = Date.now();
     const past = now - 1_000;
     const future = now + 3 * HOUR_MS;
@@ -630,7 +630,7 @@ describe('alarm failure and bounded cleanup (JOB-07/10)', () => {
     expect(alarm as number).toBeGreaterThanOrEqual(now + CLEANUP_INTERVAL_MS - 1_000);
   });
 
-  it('JOB-10 bounds cleanup per alarm and re-arms immediately when a batch was full', async () => {
+  it('bounds cleanup per alarm and re-arms immediately when a batch was full', async () => {
     const past = Date.now() - 1_000;
     for (let index = 0; index < CLEANUP_BATCH + 5; index += 1) {
       await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES (?, 's', '{}', ?)`, `c-${index}`, past);

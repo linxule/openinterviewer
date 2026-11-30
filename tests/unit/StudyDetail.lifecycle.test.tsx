@@ -6,7 +6,7 @@ import StudyDetail from '@/components/StudyDetail';
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
-const storage = vi.hoisted(() => ({ readStudy: vi.fn(), readStudyInterviews: vi.fn(), readStudyAggregate: vi.fn(), deleteStudy: vi.fn(), exportAllInterviewsChecked: vi.fn(), reconcileStudyOperations: vi.fn() }));
+const storage = vi.hoisted(() => ({ readStudy: vi.fn(), readStudyInterviews: vi.fn(), readStudyAggregate: vi.fn(), deleteStudy: vi.fn(), exportAllInterviewsChecked: vi.fn() }));
 vi.mock('@/services/storageService', async importOriginal => ({ ...await importOriginal<typeof import('@/services/storageService')>(), ...storage }));
 
 const study = makeStoredStudy({ id: 'study-controls', config: makeStudyConfig({ id: 'study-controls', name: 'Retained research', linksEnabled: true }), revision: 3, interviewCount: 2 });
@@ -23,7 +23,7 @@ beforeEach(() => {
 describe('study-local lifecycle controls', () => {
   it('opens a populated study danger zone from its list link and requires both confirmations', async () => {
     window.history.replaceState({}, '', `/studies/${study.id}?tab=settings#danger-zone`);
-    storage.deleteStudy.mockResolvedValueOnce({ success: false, pending: true, error: 'Purge pending.' }).mockResolvedValueOnce({ success: true });
+    storage.deleteStudy.mockResolvedValueOnce({ success: true });
     renderStudy();
     expect(await screen.findByRole('button', { name: 'Edit study' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Study settings' })).toHaveAttribute('aria-selected', 'true');
@@ -33,12 +33,11 @@ describe('study-local lifecycle controls', () => {
     const permanent = screen.getByRole('button', { name: 'Permanently delete study and data' });
     expect(permanent).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /I understand that this permanently removes/ }));
-    fireEvent.click(permanent);
-    expect(await screen.findByText('Deletion is pending. This page will not claim permanent completion until the server confirms it.')).toBeInTheDocument();
-    expect(storage.deleteStudy).toHaveBeenCalledWith(study.id, { deleteInterviews: true, confirmStudyId: study.id, expectedRevision: 3 });
     expect(router.push).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Check deletion progress' }));
+    fireEvent.click(permanent);
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/studies'));
+    expect(storage.deleteStudy).toHaveBeenCalledOnce();
+    expect(storage.deleteStudy).toHaveBeenCalledWith(study.id, { deleteInterviews: true, confirmStudyId: study.id, expectedRevision: 3 });
   });
 
   it('applies the whole canonical access response and keeps protocol revision visible', async () => {
@@ -94,20 +93,5 @@ describe('study-local lifecycle controls', () => {
     await act(async () => finishOld(ok(study)));
     expect(screen.getByRole('heading', { name: 'Newly selected study' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Retained research' })).not.toBeInTheDocument();
-  });
-
-  it('resumes a previously confirmed partial purge after reload without displaying partial data or running hosted reconciliation', async () => {
-    const pending = { status: 'pending', code: 'STUDY_DELETION_PENDING', error: 'Deletion pending.' };
-    storage.readStudy.mockResolvedValue(pending); storage.readStudyInterviews.mockResolvedValue(pending); storage.readStudyAggregate.mockResolvedValue(pending);
-    storage.deleteStudy.mockResolvedValueOnce({ success: false, pending: true }).mockResolvedValueOnce({ success: true });
-    renderStudy();
-    await screen.findByRole('heading', { name: 'Permanent deletion pending' });
-    expect(screen.queryByRole('tab', { name: 'Interviews' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry deletion' }));
-    await waitFor(() => expect(storage.deleteStudy).toHaveBeenCalledWith(study.id, undefined));
-    await screen.findByRole('button', { name: 'Retry deletion' });
-    expect(router.push).not.toHaveBeenCalled(); expect(storage.reconcileStudyOperations).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry deletion' }));
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/studies'));
   });
 });

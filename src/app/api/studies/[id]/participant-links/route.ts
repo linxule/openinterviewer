@@ -1,25 +1,13 @@
 // Researcher-only opaque participant-link management for one canonical study.
 // GET returns metadata only; DELETE revokes one hashed link ID atomically.
-// Hosted links keep their platform-gated operations; standalone links (Node
-// Redis or the Cloudflare durable workspace) go through the workspace store.
 
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { isHostedMode } from '@/lib/mode';
-import {
-  asStudyAuthorityFromLink,
-  listParticipantLinksForStudy,
-  revokeParticipantLink,
-} from '@/lib/participantLinks';
 import { readBoundedJsonObject } from '@/lib/requestBody';
-import { configurationRequiredResponse } from '@/lib/researcherAccess';
-import {
-  getAuthorizedResearcherStudyContext,
-  presentStudyAuthority,
-  type ResearcherContext,
-} from '@/lib/researcherContext';
-import { mapStudyLoad } from '@/lib/ownedStudies';
+import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
+import { getRequestContext, type ResearcherContext } from '@/lib/researcherContext';
+import { linkStorageFailure, mapStudyLoad } from '@/lib/storeResponses';
 import { researcherHeldCopy, workspaceHeldResponse } from '@/lib/canonicalStudy';
 import { logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
@@ -31,7 +19,7 @@ const MAX_LISTED_LINKS = 1_000;
 const ROUTE = '/api/studies/[id]/participant-links';
 
 type StudyLinkAccess =
-  | { ok: true; studyId: string; researcherId: string | null; hosted: boolean; context: ResearcherContext }
+  | { ok: true; studyId: string; context: ResearcherContext }
   | { ok: false; response: NextResponse };
 
 function serviceUnavailable(): NextResponse {
@@ -41,21 +29,13 @@ function serviceUnavailable(): NextResponse {
   );
 }
 
-// Denials and storage failures from either backend use the shared authority
-// presenter, exactly as the pre-store route did.
-function linkAuthorityDenialResponse(result: { status: string; phase?: 'reserving' | 'pending' | 'resolving' | 'publishing' }): NextResponse | null {
-  const authority = asStudyAuthorityFromLink(result);
-  if (!authority) return null;
-  const presented = presentStudyAuthority(authority, 'researcher');
-  if (presented.ok) return null;
+// A link store result that could not be established is a retryable 503.
+function linkStorageFailureResponse(result: { status: string }): NextResponse | null {
+  const failure = linkStorageFailure(result, 'researcher');
+  if (!failure) return null;
   return NextResponse.json(
-    {
-      error: presented.error,
-      retryable: presented.retryable,
-      ...(presented.code ? { code: presented.code } : {}),
-      ...(presented.reason ? { reason: presented.reason } : {}),
-    },
-    { status: presented.statusCode },
+    { error: failure.error, retryable: failure.retryable },
+    { status: failure.statusCode },
   );
 }
 
@@ -67,8 +47,8 @@ async function authorizeStudyLinkAccess(studyId: string): Promise<StudyLinkAcces
     };
   }
 
-  const gated = await getAuthorizedResearcherStudyContext(studyId, 'link');
-  const denied = configurationRequiredResponse(gated);
+  const gated = await getRequestContext();
+  const denied = workspaceUnavailableResponse(gated);
   if (denied) return { ok: false, response: denied };
   if (!gated.authorized || !gated.context) {
     return {
@@ -77,7 +57,6 @@ async function authorizeStudyLinkAccess(studyId: string): Promise<StudyLinkAcces
         {
           error: gated.error || 'Unauthorized',
           retryable: gated.retryable,
-          ...(gated.code ? { code: gated.code } : {}),
           ...(gated.reason ? { reason: gated.reason } : {}),
         },
         { status: gated.statusCode ?? 401 },
@@ -85,22 +64,15 @@ async function authorizeStudyLinkAccess(studyId: string): Promise<StudyLinkAcces
     };
   }
 
-  // Both modes require a real canonical BYOS/standalone study record. A link
-  // index alone is never authority to inspect or mutate a study's links.
+  // The canonical study record must exist. A link index alone is never
+  // authority to inspect or mutate a study's links.
   const loaded = await gated.context.store.getStudy(studyId);
   const mapped = mapStudyLoad(loaded);
   if (!mapped.ok) {
     return { ok: false, response: NextResponse.json(mapped.body, { status: mapped.status }) };
   }
 
-  const hosted = isHostedMode();
-  return {
-    ok: true,
-    studyId,
-    researcherId: hosted ? (gated.researcherId ?? null) : null,
-    hosted,
-    context: gated.context,
-  };
+  return { ok: true, studyId, context: gated.context };
 }
 
 export async function GET(
@@ -113,19 +85,12 @@ export async function GET(
     const access = await authorizeStudyLinkAccess(id);
     if (!access.ok) return access.response;
 
-    const result = access.hosted
-      ? await listParticipantLinksForStudy({
-        studyId: access.studyId,
-        researcherId: access.researcherId,
-        standaloneClient: access.context.kvClient,
-        maximum: MAX_LISTED_LINKS,
-      })
-      : await access.context.store.listParticipantLinks({
-        studyId: access.studyId,
-        maximum: MAX_LISTED_LINKS,
-        now: Date.now(),
-      });
-    const denied = linkAuthorityDenialResponse(result);
+    const result = await access.context.store.listParticipantLinks({
+      studyId: access.studyId,
+      maximum: MAX_LISTED_LINKS,
+      now: Date.now(),
+    });
+    const denied = linkStorageFailureResponse(result);
     if (denied) return denied;
     if (result.status !== 'ok') return serviceUnavailable();
 
@@ -162,19 +127,12 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid participant link ID' }, { status: 400 });
     }
 
-    const result = access.hosted
-      ? await revokeParticipantLink({
-        linkId,
-        studyId: access.studyId,
-        researcherId: access.researcherId,
-        standaloneClient: access.context.kvClient,
-      })
-      : await access.context.store.revokeParticipantLink({
-        studyId: access.studyId,
-        linkId,
-        now: Date.now(),
-      });
-    const denied = linkAuthorityDenialResponse(result);
+    const result = await access.context.store.revokeParticipantLink({
+      studyId: access.studyId,
+      linkId,
+      now: Date.now(),
+    });
+    const denied = linkStorageFailureResponse(result);
     if (denied) return denied;
     if (result.status === 'held') {
       return workspaceHeldResponse({

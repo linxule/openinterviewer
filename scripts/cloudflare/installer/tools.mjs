@@ -243,7 +243,7 @@ export async function gitState(executable, cwd) {
  * config. Output is streamed to stderr for the operator and returned. The
  * environment is the same allowlist the installer's own wrangler calls get.
  * `bootstrap` passes --bootstrap, without which deploy.mjs refuses a config
- * whose WORKSPACE_BOOTSTRAP is set (gap review F2).
+ * whose WORKSPACE_BOOTSTRAP is set.
  */
 export async function runDeploy({ script, configPath, artifactDir, cwd, accountId, bootstrap = false }) {
   const args = ['--install', configPath, '--confirm'];

@@ -1,6 +1,5 @@
-// Backend-neutral WorkspaceStorePort contract scenarios (ST-01, ST-02, ST-03,
-// ST-06, ST-07, RT-07). One definition runs against the Redis store (node,
-// disposable redis-server) and the Durable Object store (workerd).
+// Backend-neutral WorkspaceStorePort contract scenarios. One definition runs
+// against the Durable Object store (workerd).
 //
 // Portability rules: imports only `vitest` and type-only `src` modules; no
 // Node built-ins; identifiers come from the global `crypto.randomUUID()`.
@@ -11,12 +10,11 @@
 // Redis residuals (lifetime-bounded create-idempotency index and save-admission
 // overshoot under concurrency) are never asserted here, in either direction.
 //
-// Completion precedence encoded below (the existing P1 order, which the
-// durable store reproduces): study missing, then links disabled, then study
-// revision, and all of them before duplicate detection.
+// Completion precedence encoded below: study missing, then links disabled,
+// then study revision, and all of them before duplicate detection.
 //
-// ST-02 here covers transcripts, charges and counts under concurrent
-// completions; its initial-job clause is durable-only and tested there.
+// The concurrent-completion scenarios cover transcripts, charges and counts;
+// the initial-job clause is durable-only and tested in tests/workers.
 
 import { describe, expect, it } from 'vitest';
 import type {
@@ -26,9 +24,12 @@ import type {
   StudyConfig,
   SynthesisResult,
 } from '@/types';
-import type { ParticipantConsentRecord } from '@/lib/participantConsent';
-import type { ParticipantLinkRecord } from '@/lib/participantLinks';
-import type { ParticipantRateLimitCounter, PersistRatePlanRow } from '@/lib/rateLimit';
+import type {
+  ParticipantConsentRecord,
+  ParticipantLinkRecord,
+  ParticipantRateLimitCounter,
+  PersistRatePlanRow,
+} from '@/lib/storage/types';
 import type {
   PersistCompletedInterviewInput,
   ResearcherAiCounter,
@@ -45,7 +46,6 @@ export type WorkspaceStoreContractCapabilities = {
 };
 
 export type WorkspaceStoreContractHarness = {
-  backend: 'redis' | 'durable-object';
   createStore(): Promise<WorkspaceStorePort>;
   capabilities: WorkspaceStoreContractCapabilities;
 };
@@ -284,9 +284,8 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
   const { capabilities } = harness;
 
   describe(`WorkspaceStorePort contract: ${label}`, () => {
-    it('ST-01: readiness reports an open, ready store', async () => {
+    it('readiness reports an open, ready store', async () => {
       const store = await harness.createStore();
-      expect(store.backend).toBe(harness.backend);
       expect(await store.readiness()).toEqual({ status: 'ready', maintenance: 'open' });
     });
 
@@ -375,7 +374,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('studies', () => {
-      it('ST-01: create returns the minted study; the same key and fingerprint replay it without minting again', async () => {
+      it('create returns the minted study; the same key and fingerprint replay it without minting again', async () => {
         const store = await harness.createStore();
         const digest = hex64();
         const fingerprint = hex64();
@@ -408,7 +407,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect((await store.getStudy(second.id)).status).toBe('not-found');
       });
 
-      it('ST-01: reusing a key with a different fingerprint conflicts and creates nothing', async () => {
+      it('reusing a key with a different fingerprint conflicts and creates nothing', async () => {
         const store = await harness.createStore();
         const digest = hex64();
         await store.createStudy({ idempotencyKeyDigest: digest, fingerprint: hex64(), candidate: candidateStudy() });
@@ -419,14 +418,14 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect((await store.getStudy(other.id)).status).toBe('not-found');
       });
 
-      it('ST-01: study reads distinguish a confirmed miss from a found study', async () => {
+      it('study reads distinguish a confirmed miss from a found study', async () => {
         const store = await harness.createStore();
         expect(await store.getStudy(uid())).toEqual({ status: 'not-found' });
         const study = await createStudy(store);
         expect(await store.getStudy(study.id)).toEqual({ status: 'found', study });
       });
 
-      it('ST-01: the study list is newest first and reports an explicit too-large outcome', async () => {
+      it('the study list is newest first and reports an explicit too-large outcome', async () => {
         const store = await harness.createStore();
         const base = Date.now();
         const oldest = await createStudy(store, base - 2_000);
@@ -444,7 +443,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         }
       });
 
-      it('ST-08: the full view lists whole studies; the summary view lists items without the configuration', async () => {
+      it('the full view lists whole studies; the summary view lists items without the configuration', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
 
@@ -487,7 +486,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(switched.revision).toBe(3);
       });
 
-      it('ST-01: replacing the config advances the revision and a stale expected revision conflicts', async () => {
+      it('replacing the config advances the revision and a stale expected revision conflicts', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
 
@@ -531,7 +530,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(missing.status).toBe('not-found');
       });
 
-      it('ST-01: a config whose identity differs from the target study is refused and changes nothing', async () => {
+      it('a config whose identity differs from the target study is refused and changes nothing', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
 
@@ -548,7 +547,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(current.config).toEqual(study.config);
       });
 
-      it('ST-01: pause/resume preserve participant authority while real protocol edits advance revision', async () => {
+      it('pause/resume preserve participant authority while real protocol edits advance revision', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -589,7 +588,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect((await store.persistCompletedInterview(resumedInput)).status).toBe('revision-stale');
       });
 
-      it('ST-01: deleting an empty study removes it, and deleting again stays deleted', async () => {
+      it('deleting an empty study removes it, and deleting again stays deleted', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
 
@@ -603,7 +602,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(again).toMatchObject({ status: 'deleted', success: true });
       });
 
-      it('ST-01: deleting a study that holds interviews is refused', async () => {
+      it('deleting a study that holds interviews is refused', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -615,7 +614,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('participant links', () => {
-      it('ST-01: a created link resolves by its one-time code and by id, and lists only metadata', async () => {
+      it('a created link resolves by its one-time code and by id, and lists only metadata', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { code, link } = await createLink(store, study);
@@ -659,7 +658,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         }]);
       });
 
-      it('ST-03: revocation refuses the link afterwards, is idempotent and owner-checked', async () => {
+      it('revocation refuses the link afterwards, is idempotent and owner-checked', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const other = await createStudy(store);
@@ -692,7 +691,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
           .toEqual({ status: 'not-found' });
       });
 
-      it('ST-03: an expired link is refused and no longer listed', async () => {
+      it('an expired link is refused and no longer listed', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { code, link } = await createLink(store, study, Date.now() + 300);
@@ -709,7 +708,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
       });
 
       it.skipIf(!capabilities.storeBoundaryLinkChecks)(
-        'ST-03: link creation re-checks the study, its revision and link state at the store',
+        'link creation re-checks the study, its revision and link state at the store',
         async () => {
           const store = await harness.createStore();
           const missing = await store.createParticipantLink({
@@ -748,7 +747,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('consent', () => {
-      it('ST-03: consent records once, a replay keeps the original acceptance time, and verify binds session, revision and text', async () => {
+      it('consent records once, a replay keeps the original acceptance time, and verify binds session, revision and text', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const sessionId = uid();
@@ -782,7 +781,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('participant admission', () => {
-      it('ST-06: admission admits up to the maximum, then refuses without charging any other scope', async () => {
+      it('admission admits up to the maximum, then refuses without charging any other scope', async () => {
         const store = await harness.createStore();
         const limited = interviewCounter(2);
         const shared = interviewCounter(3);
@@ -803,7 +802,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(exhausted.rejectedIndex).toBe(1);
       });
 
-      it('ST-06: concurrent admissions never exceed the maximum', async () => {
+      it('concurrent admissions never exceed the maximum', async () => {
         const store = await harness.createStore();
         const counter = interviewCounter(3);
         const outcomes = await Promise.all(Array.from({ length: 8 }, () =>
@@ -812,7 +811,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(outcomes.filter(outcome => outcome.status === 'limited')).toHaveLength(5);
       });
 
-      it('RT-07: every request mapped to one shared client bucket draws on the same budget', async () => {
+      it('every request mapped to one shared client bucket draws on the same budget', async () => {
         const store = await harness.createStore();
         const sharedClient: ParticipantRateLimitCounter = {
           key: `rate-limit:greeting:client:60:${uid()}:unknown-bucket`,
@@ -832,11 +831,11 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
       });
     });
 
-    describe('researcher AI admission (D15)', () => {
+    describe('researcher AI admission', () => {
       const researcherCounter = (maximum: number): ResearcherAiCounter =>
         ({ key: `researcher-ai:aggregate:session:3600:${uid()}`, maximum, windowSeconds: 3_600 });
 
-      it('D15: admits up to the maximum, then refuses without charging any other scope', async () => {
+      it('admits up to the maximum, then refuses without charging any other scope', async () => {
         const store = await harness.createStore();
         const limited = researcherCounter(1);
         const shared = researcherCounter(2);
@@ -853,7 +852,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(expectStatus(await admit([researcherCounter(5), shared]), 'limited').rejectedIndex).toBe(1);
       });
 
-      it('D15: concurrent admissions never exceed the maximum', async () => {
+      it('concurrent admissions never exceed the maximum', async () => {
         const store = await harness.createStore();
         const counter = researcherCounter(3);
         const outcomes = await Promise.all(Array.from({ length: 8 }, () =>
@@ -862,7 +861,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(outcomes.filter(outcome => outcome.status === 'limited')).toHaveLength(5);
       });
 
-      it('D15: a participant key is never charged as a researcher budget, and the two budgets are separate', async () => {
+      it('a participant key is never charged as a researcher budget, and the two budgets are separate', async () => {
         const store = await harness.createStore();
         const subject = uid();
         const participant = { key: `rate-limit:greeting:session:600:${subject}`, maximum: 1, windowSeconds: 600 };
@@ -878,7 +877,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('completion', () => {
-      it('ST-02: completion creates once, an identical replay is a duplicate, and a different fingerprint conflicts', async () => {
+      it('completion creates once, an identical replay is a duplicate, and a different fingerprint conflicts', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -925,7 +924,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(listed.items.map(item => item.id)).toEqual([input.interview.id]);
       });
 
-      it('ST-02: concurrent identical completions store one transcript, charge the save budget once and count once', async () => {
+      it('concurrent identical completions store one transcript, charge the save budget once and count once', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -951,7 +950,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(expectStatus(await store.getStudy(study.id), 'found').study.interviewCount).toBe(2);
       });
 
-      it('ST-02: concurrent completions of one session with different content keep exactly one immutable transcript', async () => {
+      it('concurrent completions of one session with different content keep exactly one immutable transcript', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -985,7 +984,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(expectStatus(await store.getStudy(study.id), 'found').study.interviewCount).toBe(1);
       });
 
-      it('ST-03: completion refuses a stale revision, then disabled links, even for a replay of a committed save', async () => {
+      it('completion refuses a stale revision, then disabled links, even for a replay of a committed save', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -1013,7 +1012,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(current.interviewCount).toBe(1);
       });
 
-      it('ST-03: completion into a deleted study is refused', async () => {
+      it('completion into a deleted study is refused', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -1024,7 +1023,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(await store.getInterview(input.interview.id)).toEqual({ status: 'not-found' });
       });
 
-      it('ST-06: save admission refuses past a budget without charging any row, and a duplicate never charges twice', async () => {
+      it('save admission refuses past a budget without charging any row, and a duplicate never charges twice', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -1060,7 +1059,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
 
     describe('concurrent save admission', () => {
       it.skipIf(!capabilities.atomicSaveAdmission)(
-        'ST-06: concurrent completions against one remaining unit admit exactly one',
+        'concurrent completions against one remaining unit admit exactly one',
         async () => {
           const store = await harness.createStore();
           const study = await createStudy(store);
@@ -1078,7 +1077,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('interview reads', () => {
-      it('ST-01: interview reads distinguish a miss; lists are per study or global, newest first and bounded', async () => {
+      it('interview reads distinguish a miss; lists are per study or global, newest first and bounded', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const other = await createStudy(store);
@@ -1116,7 +1115,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('aggregate', () => {
-      it('ST-01: aggregate saves replace the latest value, reads distinguish a miss, and oversize is refused', async () => {
+      it('aggregate saves replace the latest value, reads distinguish a miss, and oversize is refused', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { link } = await createLink(store, study);
@@ -1139,7 +1138,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
     });
 
     describe('sample workspace', () => {
-      it('ST-07: sample seed writes the set once, refuses a second seed, and clear removes it with its aggregate', async () => {
+      it('sample seed writes the set once, refuses a second seed, and clear removes it with its aggregate', async () => {
         const store = await harness.createStore();
         const now = Date.now();
         const studyId = `demo-contract-${uid()}`;

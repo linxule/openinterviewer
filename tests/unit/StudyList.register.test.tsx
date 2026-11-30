@@ -12,7 +12,6 @@ const storageMock = vi.hoisted(() => ({
   deleteStudy: vi.fn(),
   getAllStudies: vi.fn(),
   readStudy: vi.fn(),
-  reconcileStudyOperations: vi.fn(),
 }));
 vi.mock('@/services/storageService', async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import('@/services/storageService');
@@ -21,7 +20,6 @@ vi.mock('@/services/storageService', async (importOriginal) => {
     deleteStudy: storageMock.deleteStudy,
     getAllStudies: storageMock.getAllStudies,
     readStudy: storageMock.readStudy,
-    reconcileStudyOperations: storageMock.reconcileStudyOperations,
   };
 });
 
@@ -42,18 +40,12 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ mode: 'standalone' }), {
+      new Response(JSON.stringify({}), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
     )
   );
-  storageMock.reconcileStudyOperations.mockResolvedValue({
-    success: true,
-    completed: 0,
-    rolledBack: 0,
-    stillPending: 0,
-  });
 });
 
 describe('StudyList register table', () => {
@@ -132,14 +124,14 @@ describe('StudyList register table', () => {
     expect(router.push).toHaveBeenCalledWith(`/setup?prefill=edit&studyId=${study.id}`);
   });
 
-  it('ST-08: whole studies from a server that ignores ?view=summary still render their question count', async () => {
+  it('whole studies from a server that ignores ?view=summary still render their question count', async () => {
     const actual = await vi.importActual<typeof import('@/services/storageService')>('@/services/storageService');
     storageMock.getAllStudies.mockImplementation(actual.getAllStudies);
     const study = makeStoredStudy({
       config: makeStudyConfig({ name: 'Study Alpha', coreQuestions: ['One?', 'Two?', 'Three?', 'Four?'] }),
     });
     const fetchMock = vi.fn(async (url: string) => new Response(
-      JSON.stringify(url.startsWith('/api/studies') ? { studies: [study] } : { mode: 'standalone' }),
+      JSON.stringify(url.startsWith('/api/studies') ? { studies: [study] } : {}),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     ));
     vi.stubGlobal('fetch', fetchMock);

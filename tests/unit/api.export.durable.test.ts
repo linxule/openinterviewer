@@ -1,29 +1,17 @@
 // @vitest-environment node
 //
-// Researcher export on the Cloudflare target (RT-09, ST-08, gap F1) at the
-// route boundary. The Node reference is the same route over the real Redis
-// workspace store (mocked kv reads) building its archive with JSZip; the
-// Cloudflare side is the same route over the real Durable Object client whose
-// WorkspaceStore object is an in-memory fake paging exactly as
-// cloudflare/workspace/exports.ts does (newest interview first, then each
-// captured aggregate in first-seen study order).
+// Researcher export at the route boundary: the route over the real Durable
+// Object client, whose WorkspaceStore object is an in-memory fake paging
+// exactly as cloudflare/workspace/exports.ts does (newest interview first,
+// then each captured aggregate in first-seen study order).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import type { StoredAggregateSynthesis, StoredInterview } from '@/types';
 import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
-import { standaloneTestContext } from '../helpers/workspaceStoreFixture';
-import type { RedisPort } from '@/lib/redisPort';
 
-const contextMock = vi.hoisted(() => ({ getRequestContext: vi.fn(), getHostedResearcherIdentity: vi.fn() }));
+const contextMock = vi.hoisted(() => ({ getRequestContext: vi.fn() }));
 vi.mock('@/lib/researcherContext', () => contextMock);
-vi.mock('@/lib/storage/redisExploration', () => ({ createRedisExplorationStore: () => undefined }));
-
-const kvMock = vi.hoisted(() => ({
-  getAllInterviewsChecked: vi.fn(),
-  getStudyAggregateChecked: vi.fn(),
-}));
-vi.mock('@/lib/kv', () => kvMock);
 
 // Pass-through: records what the route hands the stream builder and lets a
 // test shrink the archive budget without building a 32 MiB fixture.
@@ -76,13 +64,14 @@ const workspaceStub = new Proxy({}, {
 });
 
 function durableContext() {
-  const store = createDurableWorkspaceStore({
-    namespace: { getByName: () => workspaceStub },
-    workspaceId: WORKSPACE_ID,
-    jurisdiction: '',
-    rateLimitSalt: 'synthetic-rate-limit-salt-0123456789abcdef',
-  });
-  return standaloneTestContext({} as RedisPort, { store });
+  return {
+    store: createDurableWorkspaceStore({
+      namespace: { getByName: () => workspaceStub },
+      workspaceId: WORKSPACE_ID,
+      jurisdiction: '',
+      rateLimitSalt: 'synthetic-rate-limit-salt-0123456789abcdef',
+    }),
+  };
 }
 
 function aggregateFor(studyId: string, interviewIds: string[], overrides: Partial<StoredAggregateSynthesis> = {}): StoredAggregateSynthesis {
@@ -104,7 +93,7 @@ function aggregateFor(studyId: string, interviewIds: string[], overrides: Partia
   };
 }
 
-/** Newest first, as both the Redis collection and the object's snapshot order them. */
+/** Newest first, as the object's snapshot orders them. */
 function fixtures(): { interviews: StoredInterview[]; aggregates: StoredAggregateSynthesis[] } {
   const base = Date.UTC(2026, 8, 20, 9, 0, 0);
   const interviews = [
@@ -304,35 +293,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
-  it('ST-08: the streamed archive reproduces every Node JSZip entry name, order and content', async () => {
+describe('GET /api/interviews/export', () => {
+  it('streams one snapshot as a complete archive with a fixed entry order', async () => {
     const data = fixtures();
-
-    // Node reference: the same route over the Redis workspace store.
-    contextMock.getRequestContext.mockResolvedValueOnce({ authorized: true, context: standaloneTestContext({} as RedisPort) });
-    kvMock.getAllInterviewsChecked.mockResolvedValue({ status: 'ok', items: data.interviews });
-    kvMock.getStudyAggregateChecked.mockImplementation(async (studyId: string) => {
-      const aggregate = data.aggregates.find((candidate) => candidate.studyId === studyId);
-      return aggregate ? { status: 'found', aggregate } : { status: 'not-found' };
-    });
-    const node = await GET();
-    expect(node.status).toBe(200);
-    const reference = await entriesOf(await node.arrayBuffer());
-    expect(kvMock.getAllInterviewsChecked).toHaveBeenCalledWith({}, 500);
-
     scriptExport(data);
     const streamed = await GET();
 
     expect(streamed.status).toBe(200);
-    expect(streamed.headers.get('content-type')).toBe(node.headers.get('content-type'));
+    expect(streamed.headers.get('content-type')).toBe('application/zip');
     expect(streamed.headers.get('content-disposition')).toMatch(/^attachment; filename=interviews-export-\d+\.zip$/);
     expect(streamed.headers.get('cache-control')).toBe('no-store');
     const { bytes, error } = await collect(streamed);
     expect(error).toBeNull();
     const entries = await entriesOf(bytes);
 
-    expect(entries.map((entry) => entry.name)).toEqual(reference.map((entry) => entry.name));
-    expect(entries).toEqual(reference);
     expect(entries.map((entry) => entry.name)).toEqual([
       'analysis/', 'analysis/turns/',
       '001_2026-09-20_session-.json', '001_2026-09-20_session-.md', 'analysis/turns/001.csv',
@@ -373,7 +347,7 @@ describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
     ['more than 500 interviews', { status: 'too-large', count: 501, maximum: 500 }, 413,
       { error: 'This export is too large for an interactive download. Export a smaller study set.' }],
     ['unavailable storage', { status: 'unavailable' }, 503, { error: 'Interview storage is temporarily unavailable.', retryable: true }],
-  ])('ST-08: %s keeps the Node response (%#)', async (_label, begun, status, body) => {
+  ])('%s is refused before any page is read (%#)', async (_label, begun, status, body) => {
     handlers.beginExport = () => begun;
 
     const response = await GET();
@@ -397,7 +371,7 @@ describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
     expect(methods()).not.toContain('verifyExportSequence');
   });
 
-  it('F1/ST-08: a snapshot change before the response starts is 409 EXPORT_CHANGED, retryable', async () => {
+  it('a snapshot change before the response starts is 409 EXPORT_CHANGED, retryable', async () => {
     scriptExport(fixtures(), { pageHook: (cursor) => (cursor === null ? { status: 'changed' } : null) });
 
     const response = await GET();
@@ -408,7 +382,7 @@ describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
     expect(methods()).toEqual(['beginExport', 'readExportPage']);
   });
 
-  it('ST-08: an unreadable first page is 503 before any archive byte', async () => {
+  it('an unreadable first page is 503 before any archive byte', async () => {
     scriptExport(fixtures(), { pageHook: (cursor) => (cursor === null ? { status: 'unavailable' } : null) });
 
     const response = await GET();
@@ -427,7 +401,7 @@ describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
     }],
     ['the final sequence check reports a change', { verify: 'changed' }],
     ['the final sequence check is unavailable', { verify: 'unavailable' }],
-  ])('ST-08: after the headers, %s errors the stream and never finalizes the archive', async (_label, options) => {
+  ])('after the headers, %s errors the stream and never finalizes the archive', async (_label, options) => {
     scriptExport(fixtures(), options);
 
     const response = await GET();
@@ -439,7 +413,7 @@ describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
     await expect(JSZip.loadAsync(bytes)).rejects.toThrow();
   });
 
-  it('ST-08: a ZIP limit reached mid-stream errors the stream and is logged as too-large; the route sets no byte cap of its own', async () => {
+  it('a ZIP limit reached mid-stream errors the stream and is logged as too-large; the route sets no byte cap of its own', async () => {
     scriptExport(fixtures());
     exportStreamSpy.limitsOverride = { maxArchiveBytes: 512 };
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -468,8 +442,8 @@ describe('GET /api/interviews/export on Cloudflare (RT-09, ST-08, F1)', () => {
   });
 });
 
-describe('researcher export client (ST-08)', () => {
-  it('ST-08: an archive stream that errors after the headers is a failure, never a partial download', async () => {
+describe('researcher export client', () => {
+  it('an archive stream that errors after the headers is a failure, never a partial download', async () => {
     scriptExport(fixtures(), { verify: 'changed' });
     const response = await GET();
     expect(response.status).toBe(200);
@@ -482,7 +456,7 @@ describe('researcher export client (ST-08)', () => {
     });
   });
 
-  it('F1: 409 EXPORT_CHANGED is reported as a retryable failure with the server message', async () => {
+  it('409 EXPORT_CHANGED is reported as a retryable failure with the server message', async () => {
     scriptExport(fixtures(), { pageHook: (cursor) => (cursor === null ? { status: 'changed' } : null) });
     const response = await GET();
     vi.stubGlobal('fetch', vi.fn(async () => response));
@@ -494,7 +468,7 @@ describe('researcher export client (ST-08)', () => {
     });
   });
 
-  it('ST-08: a complete streamed archive is returned whole', async () => {
+  it('a complete streamed archive is returned whole', async () => {
     scriptExport(fixtures());
     const response = await GET();
     vi.stubGlobal('fetch', vi.fn(async () => response));
@@ -510,7 +484,7 @@ describe('researcher export client (ST-08)', () => {
     ['the final sequence check reports a change', { verify: 'changed' }],
     ['a later page reports the snapshot changed', { pageHook: (cursor) => (cursor !== null ? { status: 'changed' } : null) }],
     ['a later page is unavailable', { pageHook: (cursor) => (cursor?.startsWith('["a"') ? { status: 'unavailable' } : null) }],
-  ])('F1/ST-08: when %s after the headers and the platform ends the body cleanly, the partial archive is refused', async (_label, options) => {
+  ])('when %s after the headers and the platform ends the body cleanly, the partial archive is refused', async (_label, options) => {
     scriptExport(fixtures(), options);
     const routed = await GET();
     expect(routed.status).toBe(200);
@@ -521,7 +495,7 @@ describe('researcher export client (ST-08)', () => {
     await expect(exportAllInterviewsChecked()).resolves.toEqual(INCOMPLETE_EXPORT);
   });
 
-  it('F1/ST-08: the Dashboard entry point raises the retryable failure instead of returning the truncated blob', async () => {
+  it('the Dashboard entry point raises the retryable failure instead of returning the truncated blob', async () => {
     scriptExport(fixtures(), { verify: 'changed' });
     const delivered = cleanCloseOnError(await GET());
     vi.stubGlobal('fetch', vi.fn(async () => delivered));
@@ -532,42 +506,17 @@ describe('researcher export client (ST-08)', () => {
     expect((failure as Error).message).toBe(INCOMPLETE_EXPORT.error);
   });
 
-  it('ST-08: the Node JSZip archive passes the same completeness check (Node and hosted downloads unchanged)', async () => {
-    const data = fixtures();
-    contextMock.getRequestContext.mockResolvedValueOnce({ authorized: true, context: standaloneTestContext({} as RedisPort) });
-    kvMock.getAllInterviewsChecked.mockResolvedValue({ status: 'ok', items: data.interviews });
-    kvMock.getStudyAggregateChecked.mockImplementation(async (studyId: string) => {
-      const aggregate = data.aggregates.find((candidate) => candidate.studyId === studyId);
-      return aggregate ? { status: 'found', aggregate } : { status: 'not-found' };
-    });
-    const node = await GET();
-    vi.stubGlobal('fetch', vi.fn(async () => node));
+  it('no strict prefix of a complete archive passes the completeness check', async () => {
+    scriptExport(fixtures());
+    const archive = (await collect(await GET())).bytes as Uint8Array<ArrayBuffer>;
 
-    const outcome = await exportAllInterviewsChecked();
-
-    expect(outcome.status).toBe('ok');
-    if (outcome.status !== 'ok') return;
-    expect((await entriesOf(await outcome.value.arrayBuffer())).map((entry) => entry.name)).toContain('aggregates/study-a.json');
-  });
-
-  it('F1: no strict prefix of a complete archive, from either writer, passes the completeness check', async () => {
-    const data = fixtures();
-    scriptExport(data);
-    const streamed = (await collect(await GET())).bytes;
-    contextMock.getRequestContext.mockResolvedValueOnce({ authorized: true, context: standaloneTestContext({} as RedisPort) });
-    kvMock.getAllInterviewsChecked.mockResolvedValue({ status: 'ok', items: data.interviews });
-    kvMock.getStudyAggregateChecked.mockResolvedValue({ status: 'not-found' });
-    const jszip = new Uint8Array(await (await GET()).arrayBuffer());
-
-    for (const archive of [streamed, jszip] as Uint8Array<ArrayBuffer>[]) {
-      expect(await isCompleteZipArchive(new Blob([archive]))).toBe(true);
-      for (let length = 0; length < archive.length; length += 1) {
-        if (await isCompleteZipArchive(new Blob([archive.subarray(0, length)]))) {
-          throw new Error(`a ${length}-byte prefix of a ${archive.length}-byte archive passed`);
-        }
+    expect(await isCompleteZipArchive(new Blob([archive]))).toBe(true);
+    for (let length = 0; length < archive.length; length += 1) {
+      if (await isCompleteZipArchive(new Blob([archive.subarray(0, length)]))) {
+        throw new Error(`a ${length}-byte prefix of a ${archive.length}-byte archive passed`);
       }
-      // Anything after the closing record is not an archive either writer produced.
-      expect(await isCompleteZipArchive(new Blob([archive, new Uint8Array([0])]))).toBe(false);
     }
+    // Anything after the closing record is not an archive the writer produced.
+    expect(await isCompleteZipArchive(new Blob([archive, new Uint8Array([0])]))).toBe(false);
   });
 });

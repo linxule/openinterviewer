@@ -1,9 +1,8 @@
 // @vitest-environment node
 
-// D11: provenance records a synthesis made through Cloudflare AI Gateway as
+// Provenance records a synthesis made through Cloudflare AI Gateway as
 // `aiTransport: 'cloudflare-gateway'`, accepted only as that exact literal.
-// Records without it (direct, Vercel AI Gateway, everything older) keep
-// validating unchanged, and a Vercel AI Gateway route never combines with it.
+// Records without it keep validating unchanged.
 
 import { describe, expect, it } from 'vitest';
 import { aggregateProvenance, validateProvenance } from '@/lib/synthesisProvenance';
@@ -11,7 +10,7 @@ import type { AggregateSynthesisResult } from '@/types';
 
 const direct = { aiProvider: 'claude' as const, aiModel: 'claude-sonnet-5-20260901', requestedAiModel: 'claude-sonnet-5' };
 
-describe('synthesis provenance aiTransport (D11)', () => {
+describe('synthesis provenance aiTransport', () => {
   it('keeps the gateway literal', () => {
     expect(validateProvenance({ ...direct, aiTransport: 'cloudflare-gateway' }))
       .toEqual({ ...direct, aiTransport: 'cloudflare-gateway' });
@@ -33,20 +32,9 @@ describe('synthesis provenance aiTransport (D11)', () => {
     expect(validateProvenance({ ...direct, aiTransport: value })).toBeNull();
   });
 
-  it('refuses a Vercel AI Gateway route combined with Cloudflare AI Gateway', () => {
-    expect(validateProvenance({
-      aiProvider: 'claude',
-      aiModel: 'claude-sonnet-5.5',
-      requestedAiModel: 'anthropic/claude-sonnet-5.5',
-      routedProvider: 'anthropic',
-    })).not.toBeNull();
-    expect(validateProvenance({
-      aiProvider: 'claude',
-      aiModel: 'claude-sonnet-5.5',
-      requestedAiModel: 'anthropic/claude-sonnet-5.5',
-      routedProvider: 'anthropic',
-      aiTransport: 'cloudflare-gateway',
-    })).toBeNull();
+  it.each([undefined, 'cloudflare-gateway'])('refuses a routed provider on a native provider (transport %j)', (aiTransport) => {
+    expect(validateProvenance({ ...direct, routedProvider: 'anthropic', aiTransport })).toBeNull();
+    expect(aggregateProvenance({ ...direct, routedProvider: 'anthropic', aiTransport } as AggregateSynthesisResult, 'stored')).toBeNull();
   });
 
   it('gates stored aggregates the same way', () => {
@@ -61,10 +49,7 @@ describe('synthesis provenance aiTransport (D11)', () => {
 
   it.each([
     { aiProvider: 'gemini', aiModel: 'gemini-2.5-flash-001', requestedAiModel: 'gemini-2.5-flash' },
-    {
-      aiProvider: 'claude', aiModel: 'claude-sonnet-4-5-20250929',
-      requestedAiModel: 'anthropic/claude-sonnet-4.5', routedProvider: 'anthropic',
-    },
+    { aiProvider: 'claude', aiModel: 'claude-sonnet-4-5-20250929', requestedAiModel: 'claude-sonnet-4-5' },
   ] as const)('reads historic $requestedAiModel without accepting it for new outputs', (provenance) => {
     const stored: AggregateSynthesisResult = {
       ...provenance,
@@ -76,8 +61,5 @@ describe('synthesis provenance aiTransport (D11)', () => {
     expect(aggregateProvenance(stored)).toBeNull();
     expect(validateProvenance(provenance)).toBeNull();
     expect(aggregateProvenance({ ...stored, requestedAiModel: 'not-a-known-model' }, 'stored')).toBeNull();
-    if ('routedProvider' in provenance) {
-      expect(aggregateProvenance({ ...stored, routedProvider: 'google' }, 'stored')).toBeNull();
-    }
   });
 });

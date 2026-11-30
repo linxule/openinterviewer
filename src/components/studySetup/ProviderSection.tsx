@@ -16,10 +16,8 @@ export interface ProviderSectionProps {
   selectedModelValid: boolean;
   providerOptions: ReadonlyArray<{ id: AIProviderType; label: string; desc: string }>;
   selectedProviderName: string;
-  selectedProviderEnvName: string;
   selectedProviderModels: readonly AIModelOption[];
   isCustomOpenRouterModel: boolean;
-  onOpenSettings: () => void;
   onOpenSelfHost: () => void;
 }
 
@@ -47,7 +45,7 @@ function NoProviderConfiguredNotice({ providerOptions }: { providerOptions: Read
   return (
     <Notice tone="error" eyebrow="No provider configured">
       <p className="mt-1 text-[13px] text-ink-700">
-        No AI provider keys are configured for this hosted account. Add one in Account &amp; connections.
+        No AI provider keys are configured for this installation.
       </p>
     </Notice>
   );
@@ -90,8 +88,6 @@ function ProviderUnavailableNotice({
   selectedProviderConfigured,
   selectedProviderId,
   selectedProviderName,
-  selectedProviderEnvName,
-  onOpenSettings,
   onOpenSelfHost,
 }: {
   isAuthenticated: boolean | null;
@@ -100,8 +96,6 @@ function ProviderUnavailableNotice({
   selectedProviderConfigured: boolean;
   selectedProviderId: AIProviderType;
   selectedProviderName: string;
-  selectedProviderEnvName: string;
-  onOpenSettings: () => void;
   onOpenSelfHost: () => void;
 }) {
   if (!(isAuthenticated === true && (configStatusError || (configStatus && !selectedProviderConfigured)))) return null;
@@ -113,24 +107,9 @@ function ProviderUnavailableNotice({
       <p className="mt-1 text-[13px] text-ink-700">
         {configStatusError
           ? configStatusError
-          : configStatus?.aiTransport === 'gateway'
-            ? `${selectedProviderName} is not enabled for this Vercel AI Gateway deployment. Choose Gemini, Claude, or OpenAI.`
-          : configStatus?.mode === 'hosted'
-            ? `This account does not have a ${selectedProviderName} key. Add one in Account & connections or finish onboarding before saving or sharing this study.`
-          : configStatus?.target === 'cloudflare'
-            ? <>This installation has no {selectedProviderName} key. The operator adds it with <code className="font-mono text-ink-900">npm run setup:cloudflare -- update --add-provider-key {selectedProviderId} --yes</code>; no redeploy is needed. Choose another provider meanwhile.</>
-            : <>This deployment does not have <code className="font-mono text-ink-900">{selectedProviderEnvName}</code>. Add it server-side, run <code className="font-mono text-ink-900">npm run setup:check</code>, and redeploy before saving or sharing this study.</>}
+          : <>This installation has no {selectedProviderName} key. The operator adds it with <code className="font-mono text-ink-900">npm run setup:cloudflare -- update --add-provider-key {selectedProviderId} --yes</code>; no redeploy is needed. Choose another provider meanwhile.</>}
       </p>
-      {!configStatusError && configStatus?.mode === 'hosted' && (
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="mt-3 font-sans text-[13px] font-medium text-action underline underline-offset-2"
-        >
-          Account &amp; connections
-        </button>
-      )}
-      {!configStatusError && configStatus?.mode === 'standalone' && (
+      {!configStatusError && configStatus && (
         <button
           type="button"
           onClick={onOpenSelfHost}
@@ -154,16 +133,14 @@ export function ProviderSection({
   selectedModelValid,
   providerOptions,
   selectedProviderName,
-  selectedProviderEnvName,
   selectedProviderModels,
   isCustomOpenRouterModel,
-  onOpenSettings,
   onOpenSelfHost,
 }: ProviderSectionProps) {
-  const showReasoningControl = draft.aiProvider === 'gemini' && configStatus?.aiTransport !== 'gateway';
+  const showReasoningControl = draft.aiProvider === 'gemini';
 
-  // The four fail-closed status blocks are not editing affordances (M5.6):
-  // they render byte-identically in both read and edit mode.
+  // The four fail-closed status blocks are not editing affordances: they
+  // render byte-identically in both read and edit mode.
   const statusBlocks = (
     <>
       <NoProviderConfiguredNotice providerOptions={providerOptions} />
@@ -184,8 +161,6 @@ export function ProviderSection({
         selectedProviderConfigured={selectedProviderConfigured}
         selectedProviderId={draft.aiProvider}
         selectedProviderName={selectedProviderName}
-        selectedProviderEnvName={selectedProviderEnvName}
-        onOpenSettings={onOpenSettings}
         onOpenSelfHost={onOpenSelfHost}
       />
     </>
@@ -200,11 +175,7 @@ export function ProviderSection({
       description={
         <>
           Choose which AI model powers your interviews
-          {configStatus?.aiTransport === 'gateway'
-            ? ' through Vercel AI Gateway.'
-            : configStatus?.aiTransport === 'cloudflare-gateway'
-              ? ' through Cloudflare AI Gateway.'
-              : '.'}
+          {configStatus?.aiTransport === 'cloudflare-gateway' ? ' through Cloudflare AI Gateway.' : '.'}
         </>
       }
       read={
@@ -386,8 +357,6 @@ export function ProviderSection({
         selectedProviderConfigured={selectedProviderConfigured}
         selectedProviderId={draft.aiProvider}
         selectedProviderName={selectedProviderName}
-        selectedProviderEnvName={selectedProviderEnvName}
-        onOpenSettings={onOpenSettings}
         onOpenSelfHost={onOpenSelfHost}
       />
     </Section>

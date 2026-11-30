@@ -3,18 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StoredInterview } from '@/types';
 import {
-  analyzeInterview,
   getInterviewAnalysisStatus,
   startInterviewAnalysisV2,
   type AnalysisRequestFailureKind,
 } from '@/services/analysisApi';
-import { loadAnalysisExecution, type AnalysisExecutionMode } from '@/services/analysisExecution';
 import {
-  analysisStatus,
   confirmedAnalysisFromRecord,
   confirmedAnalysisFromStatus,
   isActiveAnalysis,
-  isDurableAnalysisRecord,
   isTerminalAnalysis,
   sameConfirmedAnalysis,
   type ConfirmedAnalysis,
@@ -25,22 +21,14 @@ import { AnalysisStatusPoller, type PollerSnapshot } from './statusPoller';
 export type AnalysisRequestError = {
   kind: AnalysisRequestFailureKind;
   message: string;
-  /** The server may have accepted the start; only a read can tell (API-03). */
+  /** The server may have accepted the start; only a read can tell. */
   uncertain: boolean;
 };
 
-export type AnalysisProtocol = 'synchronous' | 'queued-v2';
-
 export type InterviewAnalysisController = {
-  /**
-   * How the state is presented; null until the deployment's protocol is known.
-   * A durable record is presented durably even when the capability could not
-   * be read, so active work is never offered a new start.
-   */
-  protocol: AnalysisProtocol | null;
-  /** Durable presentation only: the last confirmed state, merged monotonically. */
+  /** The last confirmed state, merged monotonically. */
   confirmed: ConfirmedAnalysis | null;
-  /** Durable protocol only: automatic polling ended while work is still pending. */
+  /** Automatic polling ended while work is still pending. */
   pollingEnded: boolean;
   submitting: boolean;
   checking: boolean;
@@ -68,17 +56,11 @@ const ANNOUNCEMENTS: Record<AnnouncedKind, string> = {
 };
 
 function announcedKind(
-  protocol: AnalysisProtocol,
-  interview: StoredInterview,
   confirmed: ConfirmedAnalysis | null,
   pollingEnded: boolean,
   statusError: string | null,
 ): { kind: AnnouncedKind; generation: number } {
   if (statusError) return { kind: 'status-error', generation: confirmed?.generation ?? 0 };
-  if (protocol === 'synchronous') {
-    const status = analysisStatus(interview);
-    return { kind: status === 'running' || status === 'complete' ? status : 'quiet', generation: 0 };
-  }
   if (!confirmed) return { kind: 'quiet', generation: 0 };
   if (confirmed.status === 'complete') return { kind: 'complete', generation: confirmed.generation };
   if (confirmed.status === 'pending' && confirmed.phase !== 'not-scheduled') {
@@ -93,14 +75,13 @@ function scopeOf(record: Pick<StoredInterview, 'id' | 'studyId'>): string {
 
 type ScopedRequestError = AnalysisRequestError & {
   scope: string;
-  /** The generation the action was taken on (durable starts only). */
+  /** The generation the action was taken on. */
   generation?: number;
 };
 
 /**
- * Researcher analysis state for one interview (UI-CF-02/03). Chooses the
- * legacy synchronous or the durable queued protocol from the deployment's
- * public capability, and never lets browser time or a read start paid work.
+ * Researcher analysis state for one interview: a versioned start plus
+ * read-only status polling. Browser time or a read never starts paid work.
  *
  * Everything that arrives asynchronously is tagged with the interview it
  * belongs to. The App Router keeps this component mounted across interviews,
@@ -115,7 +96,6 @@ export function useInterviewAnalysis({
   refreshRecord: () => Promise<boolean>;
 }): InterviewAnalysisController {
   const scope = interview ? scopeOf(interview) : null;
-  const [mode, setMode] = useState<AnalysisExecutionMode | null>(null);
   const [polled, setPolled] = useState<{ scope: string; snapshot: PollerSnapshot } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [refreshingScope, setRefreshingScope] = useState<string | null>(null);
@@ -144,29 +124,11 @@ export function useInterviewAnalysis({
     refreshRecordRef.current = refreshRecord;
   });
 
-  useEffect(() => {
-    let live = true;
-    void loadAnalysisExecution().then((resolved) => {
-      if (live) setMode(resolved);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const polling = mode === 'queued-v2';
-  const durableRecord = interview ? isDurableAnalysisRecord(interview) : false;
-  // `unknown` starts work the legacy way and never polls (analysisExecution.ts);
-  // a record only a durable server writes is still presented durably.
-  const protocol: AnalysisProtocol | null = mode === null
-    ? null
-    : polling || (mode === 'unknown' && durableRecord) ? 'queued-v2' : 'synchronous';
-  const durableView = protocol === 'queued-v2';
   const interviewId = interview?.id ?? null;
   const studyId = interview?.studyId ?? null;
 
   useEffect(() => {
-    if (!polling || !interviewId || !studyId) return;
+    if (!interviewId || !studyId) return;
     const pollerScope = scopeOf({ id: interviewId, studyId });
     const poller = new AnalysisStatusPoller({
       read: (signal) => getInterviewAnalysisStatus({ studyId, interviewId, signal }),
@@ -184,7 +146,7 @@ export function useInterviewAnalysis({
       if (pollerRef.current === poller) pollerRef.current = null;
       setPolled((current) => (current?.scope === pollerScope ? null : current));
     };
-  }, [polling, interviewId, studyId]);
+  }, [interviewId, studyId]);
 
   useEffect(() => {
     const poller = pollerRef.current;
@@ -205,9 +167,9 @@ export function useInterviewAnalysis({
 
   const snapshot = polled && polled.scope === scope ? polled.snapshot : null;
   const recordConfirmed = interview ? confirmedAnalysisFromRecord(interview) : null;
-  const confirmed = durableView ? snapshot?.status ?? recordConfirmed : null;
+  const confirmed = snapshot?.status ?? recordConfirmed;
   // A persisted outcome the loaded record does not show yet: reload it once.
-  const recordLagKey = durableView && confirmed && isTerminalAnalysis(confirmed)
+  const recordLagKey = confirmed && isTerminalAnalysis(confirmed)
     && !(recordConfirmed && sameConfirmedAnalysis(recordConfirmed, confirmed))
     ? `${scope}:${confirmed.status}:${confirmed.generation}`
     : null;
@@ -218,14 +180,10 @@ export function useInterviewAnalysis({
     void reloadRecord();
   }, [recordLagKey, reloadRecord]);
 
-  const pollingEnded = Boolean(polling && snapshot?.budgetEnded && isActiveAnalysis(confirmed));
-  // Without the capability no status read is sent, so unfinished durable work
-  // is shown as last confirmed, never as current.
-  const statusUnchecked = mode === 'unknown' && durableView && confirmed?.status !== 'complete';
-  const statusError = (polling ? snapshot?.error?.error : undefined)
-    ?? (refreshFailedScope !== null && refreshFailedScope === scope ? STATUS_NOT_CHECKED : null)
-    ?? (statusUnchecked ? STATUS_NOT_CHECKED : null);
-  const checking = (refreshingScope !== null && refreshingScope === scope) || (polling && snapshot?.phase === 'reading');
+  const pollingEnded = Boolean(snapshot?.budgetEnded && isActiveAnalysis(confirmed));
+  const statusError = snapshot?.error?.error
+    ?? (refreshFailedScope !== null && refreshFailedScope === scope ? STATUS_NOT_CHECKED : null);
+  const checking = (refreshingScope !== null && refreshingScope === scope) || snapshot?.phase === 'reading';
 
   const scopedError = requestError && requestError.scope === scope ? requestError : null;
   // A read showing a later generation answers an unconfirmed start.
@@ -239,9 +197,7 @@ export function useInterviewAnalysis({
     ? { kind: scopedError.kind, message: scopedError.message, uncertain: scopedError.uncertain }
     : null;
 
-  const announced = protocol && interview
-    ? announcedKind(protocol, interview, confirmed, pollingEnded, statusError)
-    : null;
+  const announced = interview ? announcedKind(confirmed, pollingEnded, statusError) : null;
   const announcedKey = announced ? `${announced.kind}:${announced.generation}` : null;
   const announcedText = announced ? ANNOUNCEMENTS[announced.kind] : '';
 
@@ -259,21 +215,13 @@ export function useInterviewAnalysis({
 
   const run = useCallback(() => {
     const record = recordRef.current;
-    if (!record || busyRef.current || mode === null) return;
+    if (!record || busyRef.current) return;
     const runScope = scopeOf(record);
     busyRef.current = true;
     setSubmitting(true);
     setRequestError(null);
     void (async () => {
       try {
-        if (mode !== 'queued-v2') {
-          // `unknown` included: a durable server refuses this before any work.
-          const result = await analyzeInterview(record.id, record.studyId);
-          if (recordRef.current?.id !== record.id) return;
-          if (result.ok) await reloadRecord();
-          else setRequestError({ scope: runScope, kind: result.kind, message: result.error, uncertain: false });
-          return;
-        }
         const current = pollerRef.current?.snapshot().status ?? confirmedAnalysisFromRecord(record);
         if (isActiveAnalysis(current)) return;
         const action = keys.actionFor(record.id, current.generation);
@@ -308,25 +256,20 @@ export function useInterviewAnalysis({
         setSubmitting(false);
       }
     })();
-  }, [keys, mode, reloadRecord]);
+  }, [keys]);
 
   const recordRefreshFailed = refreshFailedScope !== null && refreshFailedScope === scope;
   const checkStatus = useCallback(() => {
     const poller = pollerRef.current;
-    if (polling && poller) {
+    if (poller) {
       poller.refresh();
       if (recordRefreshFailed || recordLagKey) void reloadRecord();
       return;
     }
-    if (mode === 'unknown') {
-      // Ask again: a confirmed answer moves this page onto its real protocol.
-      void loadAnalysisExecution().then(setMode);
-    }
     void reloadRecord();
-  }, [mode, polling, recordLagKey, recordRefreshFailed, reloadRecord]);
+  }, [recordLagKey, recordRefreshFailed, reloadRecord]);
 
   return {
-    protocol,
     confirmed,
     pollingEnded,
     submitting,

@@ -4,22 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeStoredInterview, makeStoredStudy } from '../fixtures/models';
 import type { ResearcherContext } from '@/lib/researcherContext';
 import type { WorkspaceStorePort } from '@/lib/storage/types';
-import type { RedisPort } from '@/lib/redisPort';
 import type { CompleteExplorationInput, ExplorationAnswer, ExplorationReservation, FailExplorationInput } from '@/lib/exploration/types';
 import { MAX_EXPLORATION_CORPUS_BYTES } from '@/lib/exploration/types';
 import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
+import * as jose from 'jose';
+import { getResearcherArtifactSigningSecret, TOKEN_ISSUER } from '@/lib/auth';
 
 const authorized = vi.hoisted(() => vi.fn());
 const exploreStudy = vi.hoisted(() => vi.fn());
 const getInterviewProvider = vi.hoisted(() => vi.fn());
-const hostedBudget = vi.hoisted(() => vi.fn());
 const researcherBudget = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/researcherContext', () => ({
-  getAuthorizedResearcherStudyContext: authorized,
+  getRequestContext: authorized,
   providerKeysFromContext: (context: ResearcherContext) => ({ geminiApiKey: context.geminiApiKey, route: context.providerRoute }),
 }));
 vi.mock('@/lib/providers', () => ({ getInterviewProvider }));
-vi.mock('@/lib/platformAiRateLimit', () => ({ hostedAiRateLimitResponse: hostedBudget }));
 vi.mock('@/lib/researcherAiBudget', () => ({ researcherAiBudgetResponse: researcherBudget }));
 vi.mock('@/lib/runtime/readinessGate', () => ({ deploymentNotReadyResponse: () => null }));
 
@@ -54,6 +53,7 @@ const lookup = vi.fn();
 const list = vi.fn();
 const getStudy = vi.fn();
 const listInterviews = vi.fn();
+const readiness = vi.fn();
 
 function ask(body: Record<string, unknown> = { question, selection: {} }, idempotencyKey: string = key) {
   return askQuestion(new Request(`http://localhost/api/studies/${studyId}/exploration`, {
@@ -68,8 +68,6 @@ function save(id: string, receipt: unknown, extra: Record<string, unknown> = {})
 
 beforeEach(() => {
   vi.stubEnv('SESSION_SECRET', 'synthetic-exploration-signing-secret-only-for-tests');
-  vi.stubEnv('DEPLOYMENT_TARGET', 'node');
-  vi.stubEnv('DEPLOYMENT_MODE', 'standalone');
   vi.spyOn(console, 'error').mockImplementation(() => {});
   answers = new Map(); keys = new Map(); deleted = false; events = [];
   study = makeStoredStudy({ id: studyId, revision: 2 });
@@ -124,12 +122,14 @@ beforeEach(() => {
     return input.requestFingerprint === answer.requestFingerprint ? { status: 'found', answer } : { status: 'key-reuse' };
   });
   list.mockImplementation(async () => ({ status: 'ok', answers: [...answers.values()] }));
-  context = { researcherId: 'researcher-a', kvClient: {} as RedisPort,
-    store: { backend: 'redis', getStudy, listInterviews, exploration: { lookup, reserve, get: readAnswer, list, complete, fail } } as unknown as WorkspaceStorePort,
-    geminiApiKey: 'synthetic-fixture-key', anthropicApiKey: null, openaiApiKey: null, openrouterApiKey: null, onboardingComplete: true };
+  readiness.mockImplementation(async () => ({ status: 'ready', maintenance: 'open' }));
+  context = {
+    store: { readiness, getStudy, listInterviews, exploration: { lookup, reserve, get: readAnswer, list, complete, fail } } as unknown as WorkspaceStorePort,
+    geminiApiKey: 'synthetic-fixture-key', anthropicApiKey: null, openaiApiKey: null, openrouterApiKey: null,
+    providerRoute: { transport: 'direct' },
+  };
   authorized.mockResolvedValue({ authorized: true, context });
   getInterviewProvider.mockReturnValue({ exploreStudy });
-  hostedBudget.mockImplementation(async () => { events.push('hosted-budget'); return null; });
   researcherBudget.mockImplementation(async () => { events.push('researcher-budget'); return null; });
   exploreStudy.mockImplementation(async () => { events.push('provider'); return { value: result, execution }; });
 });
@@ -142,7 +142,6 @@ describe('durable exploration request boundary', () => {
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ code: 'EXPLORATION_PROMPT_TOO_LARGE' });
     expect(reserve).not.toHaveBeenCalled();
-    expect(hostedBudget).not.toHaveBeenCalled();
     expect(researcherBudget).not.toHaveBeenCalled();
     expect(getInterviewProvider).not.toHaveBeenCalled();
     expect(exploreStudy).not.toHaveBeenCalled();
@@ -153,8 +152,7 @@ describe('durable exploration request boundary', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     const body = await response.json();
-    expect(events).toEqual(['reserve', 'hosted-budget', 'researcher-budget', 'provider', 'complete']);
-    expect(authorized).toHaveBeenCalledWith(studyId, 'read');
+    expect(events).toEqual(['reserve', 'researcher-budget', 'provider', 'complete']);
     expect(exploreStudy).toHaveBeenCalledWith({ question, studyConfig: study.config, interviews }, { kind: 'exploration', deadlineMs: 120_000 });
     expect(body.answer).toMatchObject({ status: 'complete', execution, scope: { selectedCount: 1, pendingAnalysisCount: 1,
       sources: [{ interviewId: interviews[0].id, studyRevision: 1 }] }, result: { findings: [{ supporting: [{ interviewId: interviews[0].id, turnIndex: 2, quote: 'Speed helped me.' }] }] } });
@@ -172,7 +170,6 @@ describe('durable exploration request boundary', () => {
     expect(second.answer).toEqual(first.answer);
     expect(second.answer.scope.selectedCount).toBe(1);
     expect(exploreStudy).toHaveBeenCalledTimes(1);
-    expect(hostedBudget).toHaveBeenCalledTimes(1);
     expect(researcherBudget).toHaveBeenCalledTimes(1);
   });
 
@@ -221,7 +218,7 @@ describe('durable exploration request boundary', () => {
     reserve.mockResolvedValueOnce({ status });
     const response = await ask();
     expect(response.status).toBe({ unavailable: 503, 'revision-stale': 409, quota: 429, 'study-not-found': 404 }[status]);
-    expect(hostedBudget).not.toHaveBeenCalled(); expect(researcherBudget).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
+    expect(researcherBudget).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
 
   it('records a budget refusal as a failed durable attempt and replays it without another charge', async () => {
@@ -269,8 +266,8 @@ describe('durable exploration request boundary', () => {
 });
 
 describe('preflight fails closed before paid admission', () => {
-  it('honors a Durable Object maintenance/schema hold before notebook reads or provider admission', async () => {
-    context.store = { ...context.store, backend: 'durable-object', readiness: vi.fn(async () => ({ status: 'held', reason: 'schema-hold' })) } as WorkspaceStorePort;
+  it('honors a schema hold before notebook reads or provider admission', async () => {
+    readiness.mockResolvedValueOnce({ status: 'held', reason: 'schema-hold' });
     const response = await ask();
     expect(response.status).toBe(503);
     expect(getStudy).not.toHaveBeenCalled(); expect(lookup).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
@@ -281,12 +278,12 @@ describe('preflight fails closed before paid admission', () => {
     const response = await ask();
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe('PROVIDER_NOT_CONFIGURED');
-    expect(reserve).not.toHaveBeenCalled(); expect(hostedBudget).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled(); expect(researcherBudget).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
-  it('denies another researcher before reading records or touching the notebook', async () => {
-    authorized.mockResolvedValueOnce({ authorized: false, statusCode: 404, error: 'Study not found' });
-    expect((await ask()).status).toBe(404);
-    expect(listInterviews).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
+  it('refuses a request without a researcher session before reading records or touching the notebook', async () => {
+    authorized.mockResolvedValueOnce({ authorized: false, context: null, error: 'Unauthorized' });
+    expect((await ask()).status).toBe(401);
+    expect(readiness).not.toHaveBeenCalled(); expect(getStudy).not.toHaveBeenCalled(); expect(listInterviews).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
 
   it('checks fixed source provider/model commitments without silently excluding incompatible interviews', async () => {
@@ -298,7 +295,6 @@ describe('preflight fails closed before paid admission', () => {
   });
 
   it('checks each source transport disclosure before any gateway request', async () => {
-    vi.stubEnv('DEPLOYMENT_TARGET', 'cloudflare');
     context.providerRoute = { transport: 'cloudflare-gateway', accountId: '0123456789abcdef0123456789abcdef', gatewayId: 'fixture', token: 'synthetic-run-token' };
     const response = await ask();
     expect(response.status).toBe(409);
@@ -311,7 +307,7 @@ describe('preflight fails closed before paid admission', () => {
     const response = await ask();
     expect(response.status).toBe(413);
     expect((await response.json()).code).toBe('EXPLORATION_CORPUS_TOO_LARGE');
-    expect(reserve).not.toHaveBeenCalled(); expect(hostedBudget).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled(); expect(researcherBudget).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
 
   it('refuses unknown source ids and oversized questions before provider use', async () => {
@@ -338,7 +334,7 @@ describe('save-only recovery and deletion fencing', () => {
     const response = await save(first.answer.id, first.saveReceipt);
     expect(response.status).toBe(200);
     expect((await response.json()).answer).toEqual(first.answer);
-    expect(exploreStudy).toHaveBeenCalledTimes(1); expect(researcherBudget).toHaveBeenCalledTimes(1); expect(hostedBudget).toHaveBeenCalledTimes(1);
+    expect(exploreStudy).toHaveBeenCalledTimes(1); expect(researcherBudget).toHaveBeenCalledTimes(1);
     expect(complete).toHaveBeenCalledTimes(2);
   });
 
@@ -363,13 +359,17 @@ describe('save-only recovery and deletion fencing', () => {
     expect(exploreStudy).toHaveBeenCalledTimes(1); expect(researcherBudget).toHaveBeenCalledTimes(1);
   });
 
-  it('binds save authority to researcher, study, answer, signature and result rather than browser-supplied provenance', async () => {
+  it('binds save authority to the workspace, study, answer, signature and result rather than browser-supplied provenance', async () => {
     complete.mockResolvedValueOnce({ status: 'unavailable' });
     const first = await (await ask()).json();
     const calls = complete.mock.calls.length;
-    context.researcherId = 'researcher-b';
-    expect((await save(first.answer.id, first.saveReceipt)).status).toBe(400);
-    context.researcherId = 'researcher-a';
+    // A receipt correctly signed for the same completion under a named
+    // researcher identity is not this workspace's receipt.
+    const [completion] = complete.mock.calls[0] as [CompleteExplorationInput];
+    const named = await new jose.SignJWT({ type: 'exploration-save', version: 1, input: completion, researcherId: 'researcher-a' })
+      .setProtectedHeader({ alg: 'HS256' }).setIssuer(TOKEN_ISSUER).setAudience('openinterviewer:exploration-save')
+      .setSubject(completion.studyId).setIssuedAt().setExpirationTime('1h').sign(getResearcherArtifactSigningSecret());
+    expect((await save(first.answer.id, named)).status).toBe(400);
     expect((await save('another-answer', first.saveReceipt)).status).toBe(400);
     expect((await save(first.answer.id, first.saveReceipt.slice(0, -8) + 'tampered')).status).toBe(400);
     expect((await save(first.answer.id, first.saveReceipt, { result: { answer: 'Invented' } })).status).toBe(400);

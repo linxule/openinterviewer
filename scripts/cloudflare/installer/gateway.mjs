@@ -1,5 +1,4 @@
-// The installation's Cloudflare AI Gateway (RT-11, SETUP-08, gw-final D7 and
-// D13). The installer creates one gateway per installation, named after its
+// The installation's Cloudflare AI Gateway. The installer creates one gateway per installation, named after its
 // Worker, through the Cloudflare API with an operator-supplied management
 // token (CF_AI_GATEWAY_ADMIN_TOKEN) that lives only in this process: it is
 // never bound, passed to a child process, written or logged. It adopts an
@@ -39,7 +38,7 @@ const refuse = (message, hints = []) => new InstallerError(message, { exitCode: 
 const now = () => new Date().toISOString();
 
 /**
- * The settings a new gateway is created with (D7): authentication on, logs
+ * The settings a new gateway is created with: authentication on, logs
  * off, caching off, rate limiting 0, provider credentials required. Retries,
  * DLP, Guardrails, Logpush, OTel, `store_id` and `zdr` are left unset.
  */
@@ -250,7 +249,7 @@ function hasContent(value) {
 }
 
 /**
- * The installation policy for a gateway (D7). `refusals` must be empty for the
+ * The installation policy for a gateway. `refusals` must be empty for the
  * installer to use it; `warnings` are reported. The installer never corrects
  * a refused setting itself.
  *
@@ -431,7 +430,7 @@ export async function runGatewayProbe({ receipt, runToken, out, fetchImpl = defa
 /**
  * The `ai-gateway` phase, also run by update --change-ai-transport:
  *  1. read the gateway; adopt it only on evidence, otherwise record an
- *     attempt, create it with the D7 settings and read it back (a recorded
+ *     attempt, create it with GATEWAY_CREATE_SETTINGS and read it back (a recorded
  *     gateway that no longer exists is superseded first);
  *  2. refuse (exit 2) when its settings break the policy; never PUT;
  *  3. record the settings digest;
@@ -477,7 +476,7 @@ export async function ensureGateway({ receipt, api, runToken, save, out, fetchIm
   const policy = gatewaySettingsPolicy(gateway, { id });
   for (const warning of policy.warnings) out.line(`Warning: AI Gateway ${id}: ${warning}.`);
   if (policy.refusals.length > 0) {
-    throw refuse(`AI Gateway ${id} breaks the installation's gateway policy (RT-11); nothing further was changed:\n  - ${policy.refusals.join('\n  - ')}`, [
+    throw refuse(`AI Gateway ${id} breaks the installation's gateway policy; nothing further was changed:\n  - ${policy.refusals.join('\n  - ')}`, [
       'The installer never changes (PUT) or deletes a gateway. Correct these settings deliberately (dashboard: AI → AI Gateway → the gateway → Settings), then rerun.',
     ]);
   }

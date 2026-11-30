@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// preview:cloudflare (RT-04). Runs the prebuilt production artifact from
+// preview:cloudflare. Runs the prebuilt production artifact from
 // dist/cloudflare/artifact in local workerd, through the same harness as the
 // Cloudflare browser lane: real OpenNext handlers, WorkspaceStore SQLite,
 // alarms and a local Queue consumer. It needs no credentials and makes no

@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-// RT-11 at the network boundary: the four native adapters, built by the
+// at the network boundary: the four native adapters, built by the
 // Cloudflare provider factory on the Cloudflare AI Gateway route, with the
 // real SDKs. Only global fetch is stubbed; it records every request and
 // answers with a synthetic provider body. Each call must reach exactly its
@@ -85,7 +85,7 @@ let nextStatus = 200;
 let nextErrorBody: unknown = null;
 let nextServedModel: string | undefined;
 const saved: Record<string, string | undefined> = {};
-const TOUCHED = ['DEPLOYMENT_TARGET', 'DEPLOYMENT_MODE', 'AI_TRANSPORT', 'ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_CUSTOM_HEADERS'];
+const TOUCHED = ['AI_TRANSPORT', 'ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_CUSTOM_HEADERS'];
 
 function providerOf(url: string): AIProviderType {
   const slug = new URL(url).pathname.split('/')[4];
@@ -145,8 +145,6 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  process.env.DEPLOYMENT_TARGET = 'cloudflare';
-  process.env.DEPLOYMENT_MODE = 'standalone';
   process.env.AI_TRANSPORT = 'cloudflare-gateway';
   captured = [];
   nextText = PAYLOADS.synthesis;
@@ -270,7 +268,7 @@ function expectGatewayRequest(provider: AIProviderType, request: Captured): void
     .toEqual(['cf-aig-authorization']);
 }
 
-describe.each(PROVIDERS)('RT-11 %s through Cloudflare AI Gateway', (provider) => {
+describe.each(PROVIDERS)('%s through Cloudflare AI Gateway', (provider) => {
   it.each<Operation>(['greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'])(
     '%s: one request to the native gateway path with the provider key and exactly the six cf-aig headers',
     async (operation) => {
@@ -304,10 +302,10 @@ describe.each(PROVIDERS)('RT-11 %s through Cloudflare AI Gateway', (provider) =>
     expectGatewayRequest(provider, captured[0]);
   });
 
-  it('D12: a 401 AiGatewayError is a known configuration failure, sent once, logged with origin gateway only', async () => {
+  it('a 401 AiGatewayError is a known configuration failure, sent once, logged with origin gateway only', async () => {
     nextStatus = 401;
-    // The members recorded from a live unauthenticated probe (gw-cfDocs §8);
-    // the rest of the live body is a remote gate (DEVIATIONS).
+    // The members recorded from a live unauthenticated probe; the rest of the
+    // live body is checked only against the real gateway.
     nextErrorBody = {
       success: false,
       name: 'AiGatewayError',
@@ -361,7 +359,7 @@ describe('new native model parameters through Cloudflare AI Gateway', () => {
   });
 });
 
-describe('RT-11 header set is exact whatever the SDK environment says', () => {
+describe('header set is exact whatever the SDK environment says', () => {
   it.each([
     ['claude', 'ANTHROPIC_CUSTOM_HEADERS'],
     ['openai', 'OPENAI_CUSTOM_HEADERS'],
@@ -378,7 +376,7 @@ describe('RT-11 header set is exact whatever the SDK environment says', () => {
   });
 });
 
-describe('RT-11 the direct route carries no cf-aig header and records no transport', () => {
+describe('the direct route carries no cf-aig header and records no transport', () => {
   it.each(PROVIDERS)('%s', async (provider) => {
     process.env.AI_TRANSPORT = 'direct';
     const keys = {
@@ -404,7 +402,7 @@ describe('RT-11 the direct route carries no cf-aig header and records no transpo
   });
 });
 
-// RT-11: a gateway request is never retried by the SDK, whatever the call
+// a gateway request is never retried by the SDK, whatever the call
 // site. The Cloudflare AI Gateway already sends each request at most once
 // (cf-aig-max-attempts: 1); an SDK retry would be a second paid, logged
 // provider attempt with the participant's content. The stub fails the first
@@ -429,7 +427,7 @@ function failFirstRequest(failure: FirstFailure, answer: (url: string) => AIProv
 
 const ALL_OPERATIONS: Operation[] = ['greeting', 'interview', 'synthesis', 'queued-synthesis', 'aggregate', 'followup', 'exploration'];
 
-describe.each(PROVIDERS)('RT-11 %s: no SDK retry on the Cloudflare AI Gateway transport', (provider) => {
+describe.each(PROVIDERS)('%s: no SDK retry on the Cloudflare AI Gateway transport', (provider) => {
   it.each(ALL_OPERATIONS.flatMap((operation) => (['503', 'connection'] as const).map((failure) => [operation, failure] as const)))(
     '%s after a %s failure: exactly one request and a failure, never a second attempt',
     async (operation, failure) => {
@@ -443,7 +441,7 @@ describe.each(PROVIDERS)('RT-11 %s: no SDK retry on the Cloudflare AI Gateway tr
   );
 });
 
-describe.each(PROVIDERS)('RT-11 control: %s on the direct transport keeps the SDK retry policy', (provider) => {
+describe.each(PROVIDERS)('control: %s on the direct transport keeps the SDK retry policy', (provider) => {
   function directAdapter(): AIProvider {
     process.env.AI_TRANSPORT = 'direct';
     return getInterviewProvider(config(provider), {

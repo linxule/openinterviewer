@@ -21,7 +21,7 @@
 import { StudyConfig, ParticipantProfile, QuestionProgress } from '@/types';
 import { hasLanguageSetting, LANGUAGE_ENGLISH_NAMES, LANGUAGE_NATIVE_NAMES, studyLanguages } from '@/lib/i18n/languages';
 
-// Slice Q wording lives in single constants so it can be reviewed and edited directly.
+// The interviewer's wording lives in single constants so it can be reviewed and edited directly.
 export const QUESTION_CRAFT = `QUESTION CRAFT:
 - Ask ONE question per turn. Never stack two questions, and never offer either/or alternatives inside a question. (Exception: a profile field that has preset options may be asked as a closed question listing those options.)
 - Keep each turn short: at most one brief sentence before the question, then the question in a single sentence.

@@ -1,12 +1,11 @@
-// Canonical study resolution for participant-facing routes
-// Authority (provider/model/prompts/study identity) always comes from the saved
-// study record loaded server-side through the request's workspace store,
-// never from request bodies. The participant token's studyId is authoritative;
-// a legacy body studyConfig may carry only the study id, and solely for
-// authenticated admin previews.
+// Canonical study resolution for participant-facing routes.
+// Authority (provider, model, prompts, study identity) always comes from the
+// saved study record loaded server-side through the request's workspace
+// store, never from request bodies. The participant token's studyId is
+// authoritative; a body may name a study id only for a researcher preview.
 //
-// Also the shared HTTP translation for a held durable workspace (Cloudflare
-// target) used by the participant and preview routes.
+// Also the shared HTTP translation for a held workspace, used by the
+// participant and preview routes.
 
 import { NextResponse } from 'next/server';
 import type { StoredStudy } from '@/types';
@@ -15,12 +14,7 @@ import { logRequestEvent, type RequestLogReason } from './requestLog';
 import { participantStoreAdmissionResponse } from './rateLimit';
 import { isProviderType, resolveSynthesisModel } from './providers/synthesisModel';
 import { ANALYSIS_INPUT_SCHEMA_VERSION, type FrozenAnalysisInput } from './storage/analysisProtocol';
-import { studyMutationReadiness } from './studyMutationReadiness';
-import {
-  isDurableWorkspaceStore,
-  type WorkspaceHoldReason,
-  type WorkspaceStorePort,
-} from './storage/types';
+import type { WorkspaceHoldReason, WorkspaceStorePort } from './storage/types';
 
 const STUDY_ID_PATTERN = /^[a-zA-Z0-9-]+$/;
 
@@ -36,7 +30,7 @@ function malformedStudyResponse(): NextResponse {
 }
 
 export async function loadCanonicalStudy(opts: {
-  store: Pick<WorkspaceStorePort, 'getStudy' | 'studyMutationStatus'>;
+  store: Pick<WorkspaceStorePort, 'getStudy'>;
   tokenStudyId?: string;
   legacyBodyStudyId?: string;
   isAdmin?: boolean;
@@ -53,13 +47,6 @@ export async function loadCanonicalStudy(opts: {
 
   let loaded: Awaited<ReturnType<WorkspaceStorePort['getStudy']>>;
   try {
-    // Recheck after context resolution: deletion may have started since the
-    // participant token or researcher preview was admitted.
-    const mutationStatus = await studyMutationReadiness(opts.store, studyId);
-    if (mutationStatus === 'deleting' || mutationStatus === 'missing') {
-      return { ok: false, response: NextResponse.json({ error: 'Study not found or no longer active' }, { status: 404 }) };
-    }
-    if (mutationStatus !== 'ready') throw new Error('Study mutation status is unavailable');
     loaded = await opts.store.getStudy(studyId);
   } catch {
     loaded = { status: 'unavailable' };
@@ -94,7 +81,7 @@ export async function loadCanonicalStudy(opts: {
 }
 
 /**
- * Initial-generation analysis inputs frozen at save time (JOB-02). The model
+ * Initial-generation analysis inputs frozen at save time. The model
  * is resolved here, before persistence, and is always the study's explicit
  * choice: an implicit environment or provider default is never persisted.
  */
@@ -126,7 +113,7 @@ export function frozenAnalysisInput(
   };
 }
 
-// ---------- Held durable workspace (Cloudflare target) ----------
+// ---------- Held workspace ----------
 
 /**
  * Public reason codes for a held workspace. `maintenance` is an operator
@@ -163,7 +150,7 @@ export type WorkspaceHeldCopy = {
 };
 
 /**
- * The one HTTP translation of a durable workspace hold, used by every
+ * The one HTTP translation of a workspace hold, used by every
  * researcher and participant route: a no-store 503 carrying only the public
  * reason. Policy: `maintenance` is retryable (the operator state ends on its
  * own schedule); every other hold, including an unrecognized reason, is
@@ -209,7 +196,7 @@ export const PARTICIPANT_INTERVIEW_HELD_COPY: WorkspaceHeldCopy = {
 };
 
 // Link exchange: a draining, frozen or recovering workspace starts no new
-// collection (OPS-01); other holds need operator action.
+// collection; other holds need operator action.
 export const PARTICIPANT_EXCHANGE_HELD_COPY: WorkspaceHeldCopy = {
   error: 'New interviews cannot start right now. Please try again later.',
   unavailableError: 'Unable to verify participant link.',
@@ -237,9 +224,9 @@ export function researcherHeldCopy(action: string): WorkspaceHeldCopy {
 
 /**
  * The refusal for a participant or preview request whose context could not be
- * resolved. A 503 forwards the resolver's `retryable`; a durable workspace
- * hold reported by the resolver (`holdReason`) is mapped like every other
- * held outcome, with the route's copy and only the public reason.
+ * resolved. A 503 forwards the resolver's `retryable`; a workspace hold
+ * reported by the resolver (`holdReason`) is mapped like every other held
+ * outcome, with the route's copy and only the public reason.
  */
 export function participantContextRefusal(
   result: { error?: string; statusCode?: number; retryable?: boolean; holdReason?: WorkspaceHoldReason },
@@ -266,16 +253,14 @@ export function participantContextRefusal(
  * failure.
  */
 export async function participantStoreAdmission(input: {
-  request: Request;
   route: string;
   studyId: string;
   operation: 'greeting' | 'interview' | 'transcribe';
   store: Pick<WorkspaceStorePort, 'admitParticipantRequest'>;
-  authority: Parameters<typeof participantStoreAdmissionResponse>[4];
+  authority: Parameters<typeof participantStoreAdmissionResponse>[3];
 }): Promise<NextResponse | null> {
   const observed: { hold?: WorkspaceHoldReason } = {};
   const limited = await participantStoreAdmissionResponse(
-    input.request,
     input.studyId,
     input.operation,
     {
@@ -294,15 +279,14 @@ export async function participantStoreAdmission(input: {
 }
 
 /**
- * Researcher preview is a paid no-write call (gap review F26): allowed while
- * the durable workspace is open or draining, refused while frozen, in
- * recovery or otherwise held. Always null for the Redis store.
+ * Researcher preview is a paid call that writes nothing: allowed while the
+ * workspace is open or draining, refused while frozen, in recovery or
+ * otherwise held.
  */
 export async function researcherPreviewHoldResponse(
   store: WorkspaceStorePort,
   route: string,
 ): Promise<NextResponse | null> {
-  if (!isDurableWorkspaceStore(store)) return null;
   const copy: WorkspaceHeldCopy = {
     error: 'Researcher preview is unavailable while this workspace is under maintenance.',
     unavailableError: 'Researcher preview cannot run because this workspace is unavailable. Its operator must restore it.',

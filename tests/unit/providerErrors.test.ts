@@ -202,7 +202,7 @@ describe('providerErrorResponse', () => {
   });
 });
 
-describe('D12: Cloudflare AI Gateway error origin (log-only)', () => {
+describe('Cloudflare AI Gateway error origin (log-only)', () => {
   const gatewayBody = (httpCode: number) => ({ success: false, name: 'AiGatewayError', httpCode, internalCode: 2009, message: 'synthetic gateway detail' });
 
   function loggedFailure(err: unknown): Record<string, unknown> {

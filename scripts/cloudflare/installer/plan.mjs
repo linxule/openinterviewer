@@ -1,4 +1,4 @@
-// plan (SETUP-01): read-only. Lists resources to create or reuse, vars,
+// plan: read-only. Lists resources to create or reuse, vars,
 // secret names, billing and jurisdiction notes and artifact readiness.
 // Writes nothing locally or remotely.
 
@@ -33,7 +33,7 @@ export const BILLING_NOTES = [
   'AI provider usage is billed separately by the provider, to the API key you supply.',
 ];
 
-/** Printed for the Cloudflare AI Gateway transport (RT-11, SETUP-08). */
+/** Printed for the Cloudflare AI Gateway transport. */
 export const GATEWAY_NOTES = [
   'AI Gateway is not covered by --jurisdiction: Cloudflare may process requests at any location, including outside the EU (the consent notice says so).',
   'The AI Gateway Run token (CF_AI_GATEWAY_TOKEN) can send through every gateway in this account; create it for this account only.',
@@ -182,8 +182,6 @@ export async function planCommand(ctx) {
   ];
   const bootstrap = receipt?.bootstrap ?? (options['import-target'] ? 'recovery' : 'open');
   const vars = {
-    DEPLOYMENT_TARGET: 'cloudflare',
-    DEPLOYMENT_MODE: 'standalone',
     AI_TRANSPORT: aiTransport,
     AI_PROVIDER: provider ?? '<--provider>',
     CF_AI_GATEWAY_ACCOUNT_ID: gatewayTransport ? account.id : '',

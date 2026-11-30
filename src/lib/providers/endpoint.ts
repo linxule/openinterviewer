@@ -1,7 +1,7 @@
-// Provider endpoints on the Cloudflare target (RT-05, RT-11). Every native
-// adapter there receives an explicit endpoint, so no SDK ever falls back to
-// an environment default for its base URL, credentials or headers. Pure: no
-// Next, Redis or process.env; callers pass the Worker env.
+// Provider endpoints. Every native adapter receives an explicit endpoint, so
+// no SDK ever falls back to an environment default for its base URL,
+// credentials or headers. Pure: no Next and no process.env; callers pass the
+// Worker env.
 //
 // resolveProviderRoute() is shared by the fetch path, the Queue consumer and
 // readiness, so the three cannot drift; providerEndpoint(provider, route) and
@@ -54,7 +54,7 @@ export const GATEWAY_SLUG: Readonly<Record<AIProviderType, string>> = {
  * Appended to the OpenRouter gateway base. The Cloudflare page shows both
  * `…/openrouter/chat/completions` (prose) and `…/openrouter/v1/chat/completions`
  * (curl); the prose form is used, and was confirmed live on 24 September 2026
- * (spike S2: requests and `openrouterMetadata` pass through).
+ * (requests and `openrouterMetadata` pass through).
  */
 export const OPENROUTER_GATEWAY_SUFFIX = '';
 
@@ -207,7 +207,7 @@ export function resolveProviderRoute(env: RouteEnv): ProviderRouteResolution {
 /**
  * The transport a request for `provider` actually uses on `route`. Per
  * provider so that a provider the gateway cannot serve can stay direct and
- * still be disclosed truthfully (gw-final D14); today every provider follows
+ * still be disclosed truthfully; today every provider follows
  * the route.
  */
 export function effectiveTransport(route: ProviderRoute, provider: AIProviderType): EffectiveTransport {
@@ -234,7 +234,7 @@ export function isEffectiveTransport(value: unknown): value is EffectiveTranspor
 
 /**
  * Whether participant content consented under `disclosed` may be sent on
- * `current` (D9). Direct is always covered: it sends to the named provider
+ * `current`. Direct is always covered: it sends to the named provider
  * only, which every disclosure names. Anything else must match exactly.
  */
 export function covers(disclosed: EffectiveTransport, current: EffectiveTransport): boolean {

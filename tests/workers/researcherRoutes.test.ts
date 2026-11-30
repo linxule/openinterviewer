@@ -1,5 +1,5 @@
 // Researcher paid routes and collection routes against the real WorkspaceStore
-// object (gap F26, OPS-01, ST-08, RT-09). Every RPC crosses the real durable
+// object. Every RPC crosses the real durable
 // client into the production object on local SQLite. Only the provider
 // factory and the researcher's cookie store are doubles; no provider request
 // is ever made. A forwarding namespace lets a test change the workspace state
@@ -30,9 +30,9 @@ import { POST as followupPOST } from '../../src/app/api/studies/[id]/generate-fo
 import { GET as interviewsGET } from '../../src/app/api/interviews/route';
 import { GET as studiesGET } from '../../src/app/api/studies/route';
 import { createSessionToken, SESSION_COOKIE_NAME } from '../../src/lib/auth';
-import { forEachEligibleAggregateInput, loadDurableAggregateInputs } from '../../src/lib/ownedStudies';
+import { forEachEligibleAggregateInput, loadAggregateInputs } from '../../src/lib/aggregateInputs';
 import { createDurableWorkspaceStore, hmacSha256Hex, MAX_LIST_INTERVIEWS_BYTES } from '../../src/lib/storage/durableObject';
-import { WORKER_INVOCATION_ACCESSOR, WORKER_RUNTIME_MARKER, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
+import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
 import type { StoredInterview, StoredStudy } from '../../src/types';
 import { createStudy, DAY, sampleInterview, setMaintenance, sha256Hex, sql, studyConfig, T0, testEnv } from './fixtures';
 
@@ -90,7 +90,6 @@ beforeEach(async () => {
   await reset();
   cookieJar.clear();
   vi.stubEnv('ADMIN_PASSWORD', ADMIN_PASSWORD);
-  runtime[WORKER_RUNTIME_MARKER] = true;
   useInvocation(testEnv.WORKSPACE_STORE);
   providerFactory.mockReturnValue(provider);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -98,7 +97,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   delete runtime[WORKER_INVOCATION_ACCESSOR];
-  delete runtime[WORKER_RUNTIME_MARKER];
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   providerFactory.mockReset();
@@ -162,18 +160,18 @@ function realStore(namespace: unknown = testEnv.WORKSPACE_STORE) {
   return createDurableWorkspaceStore({ namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
 }
 
-describe('aggregate and follow-up inputs carry their route purpose to the object (F26, OPS-01)', () => {
-  it('F26: the aggregate helper is refused while draining and the follow-up helper is served', async () => {
+describe('aggregate and follow-up inputs carry their route purpose to the object', () => {
+  it('the aggregate helper is refused while draining and the follow-up helper is served', async () => {
     const study = await createStudy();
     await insertAnalyzed(study.id, 'session-a', T0 - 1);
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
     const { namespace, calls } = forwardingNamespace();
     const store = realStore(namespace);
 
-    expect(await loadDurableAggregateInputs(store, study)).toMatchObject({ status: 'ok' });
+    expect(await loadAggregateInputs(store, study)).toMatchObject({ status: 'ok' });
 
     await setMaintenance('draining');
-    expect(await loadDurableAggregateInputs(store, study)).toEqual({ status: 'unavailable' });
+    expect(await loadAggregateInputs(store, study)).toEqual({ status: 'unavailable' });
     const seen: string[] = [];
     const pass = await forEachEligibleAggregateInput(store, study, (page) => {
       seen.push(...page.map((interview) => interview.id));
@@ -185,7 +183,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     expect(calls.map(({ input }) => (input as { purpose?: unknown }).purpose)).toEqual(['aggregate', 'aggregate', 'follow-up']);
   });
 
-  it('F26/OPS-01: aggregate synthesis is refused before any provider call when draining begins after its readiness check', async () => {
+  it('aggregate synthesis is refused before any provider call when draining begins after its readiness check', async () => {
     const study = await createStudy();
     await insertAnalyzed(study.id, 'session-a', T0 - 1);
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
@@ -208,7 +206,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     expect(provider.synthesizeAggregate).not.toHaveBeenCalled();
   });
 
-  it('F26: aggregate synthesis while draining throughout is refused by readiness before any input read', async () => {
+  it('aggregate synthesis while draining throughout is refused by readiness before any input read', async () => {
     const study = await createStudy();
     await setMaintenance('draining');
     const { namespace, calls } = forwardingNamespace();
@@ -222,7 +220,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     expect(providerFactory).not.toHaveBeenCalled();
   });
 
-  it('F26: follow-up generation is served while draining, reading its inputs with the follow-up purpose', async () => {
+  it('follow-up generation is served while draining, reading its inputs with the follow-up purpose', async () => {
     const study = await createStudy();
     await insertAnalyzed(study.id, 'session-a', T0 - 1);
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
@@ -244,7 +242,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
     expect(provider.generateFollowupStudy).toHaveBeenCalledTimes(1);
   });
 
-  it('F26: follow-up generation is refused before the provider when frozen begins after its readiness check', async () => {
+  it('follow-up generation is refused before the provider when frozen begins after its readiness check', async () => {
     const study = await createStudy();
     await insertAnalyzed(study.id, 'session-a', T0 - 1);
     await insertAnalyzed(study.id, 'session-b', T0 - 2);
@@ -264,7 +262,7 @@ describe('aggregate and follow-up inputs carry their route purpose to the object
   });
 });
 
-describe('researcher AI budget through the real object (D15)', () => {
+describe('researcher AI budget through the real object', () => {
   const workspaceKey = (operation: string, windowSeconds: number) =>
     hmacSha256Hex(SALT, `researcher-ai:${operation}:researcher:${windowSeconds}:workspace`);
 
@@ -279,7 +277,7 @@ describe('researcher AI budget through the real object (D15)', () => {
     );
   }
 
-  it('D15: a served follow-up charges the salted session and workspace windows once', async () => {
+  it('a served follow-up charges the salted session and workspace windows once', async () => {
     const followup = await preparedFollowup();
 
     expect((await followup()).status).toBe(200);
@@ -293,7 +291,7 @@ describe('researcher AI budget through the real object (D15)', () => {
     ]);
   });
 
-  it('D15: an exhausted workspace budget answers 429 before the provider, whatever the session', async () => {
+  it('an exhausted workspace budget answers 429 before the provider, whatever the session', async () => {
     const followup = await preparedFollowup();
     await sql(
       `INSERT INTO budget_windows (scope_key, count, window_seconds, expires_at) VALUES (?, 100, 86400, ?)`,
@@ -310,8 +308,8 @@ describe('researcher AI budget through the real object (D15)', () => {
   });
 });
 
-describe('interview lists past the Worker byte ceiling (ST-08)', () => {
-  it('ST-08: /api/interviews and the study-scoped list answer 413 when the records exceed the ceiling, never a partial list', async () => {
+describe('interview lists past the Worker byte ceiling', () => {
+  it('/api/interviews and the study-scoped list answer 413 when the records exceed the ceiling, never a partial list', async () => {
     const study = await createStudy();
     // 34 records near the 512,000-byte save cap: about 17 MB, over the 16 MiB ceiling.
     const recordBytes = 500_000;
@@ -330,7 +328,7 @@ describe('interview lists past the Worker byte ceiling (ST-08)', () => {
   });
 });
 
-describe('study lists past one RPC response (ST-08)', () => {
+describe('study lists past one RPC response', () => {
   function largeStudyConfig(id: string) {
     return studyConfig(id, {
       description: 'd'.repeat(10_000),
@@ -353,7 +351,7 @@ describe('study lists past one RPC response (ST-08)', () => {
     }
   }
 
-  it('ST-08: ?view=summary lists 300 maximum-size studies (over 32 MiB stored) as list items, never a 503 or a 413', async () => {
+  it('?view=summary lists 300 maximum-size studies (over 32 MiB stored) as list items, never a 503 or a 413', async () => {
     await researcherRequest(`${ORIGIN}/api/studies`, 'GET');
     await insertLargeStudies(300);
 
@@ -365,7 +363,7 @@ describe('study lists past one RPC response (ST-08)', () => {
     expect(Object.keys(body.studies[0].config).sort()).toEqual(['description', 'name']);
   });
 
-  it('ST-08: without a view the same 300 studies answer 413 (whole studies past the Worker ceiling), never a 503 or a partial list', async () => {
+  it('without a view the same 300 studies answer 413 (whole studies past the Worker ceiling), never a 503 or a partial list', async () => {
     await researcherRequest(`${ORIGIN}/api/studies`, 'GET');
     await insertLargeStudies(300);
 
@@ -376,7 +374,7 @@ describe('study lists past one RPC response (ST-08)', () => {
     }
   });
 
-  it('ST-08: without a view, studies that fit are listed whole (the legacy response)', async () => {
+  it('without a view, studies that fit are listed whole (the legacy response)', async () => {
     await researcherRequest(`${ORIGIN}/api/studies`, 'GET');
     await insertLargeStudies(40);
 
@@ -388,7 +386,7 @@ describe('study lists past one RPC response (ST-08)', () => {
     expect(body.studies[0]).not.toHaveProperty('coreQuestionCount');
   });
 
-  it('ST-08: an unknown or repeated view is a 400', async () => {
+  it('an unknown or repeated view is a 400', async () => {
     for (const query of ['view=compact', 'view=', 'view=summary&view=full']) {
       const response = await studiesGET(await researcherRequest(`${ORIGIN}/api/studies?${query}`, 'GET'));
       expect(response.status).toBe(400);

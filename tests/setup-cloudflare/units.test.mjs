@@ -73,7 +73,7 @@ test('names are derived once per environment and staging never shares a name', (
   assert.equal(validateInstallName('lab-2'), 'lab-2');
 });
 
-test('origins follow the RT-06 rules', () => {
+test('origins are HTTPS origins without credentials, path, query or fragment, and not local', () => {
   assert.equal(validateOrigin('https://interviews.example.org'), 'https://interviews.example.org');
   assert.equal(validateOrigin('https://Oi-Acme.Sub.workers.dev/'), 'https://oi-acme.sub.workers.dev');
   for (const bad of [
@@ -137,7 +137,8 @@ test('generated installation configs pass the real deploy.mjs configDrift()', ()
       assert.equal(config.vars.WORKSPACE_BOOTSTRAP, bootstrap);
       assert.equal(config.vars.WORKSPACE_ID, receipt.workspaceId);
       assert.equal(config.vars.WORKSPACE_JURISDICTION, 'eu');
-      assert.equal(config.vars.DEPLOYMENT_TARGET, 'cloudflare');
+      assert.deepEqual(Object.keys(config.vars).sort(), Object.keys(template.vars).sort());
+      for (const name of ['DEPLOYMENT_TARGET', 'DEPLOYMENT_MODE']) assert.equal(Object.hasOwn(config.vars, name), false, name);
       assert.deepEqual(config.queues.producers.map((entry) => entry.queue), [receipt.names.queue]);
       assert.deepEqual(config.queues.consumers.map((entry) => [entry.queue, entry.dead_letter_queue]), [[receipt.names.queue, receipt.names.deadLetterQueue]]);
       // Everything that is not installation-owned is the template's.
@@ -237,9 +238,9 @@ test('an ADMIN_PASSWORD whose sign-in body exceeds 1 KiB is refused, measured in
   assert.equal(validateSuppliedSecret('GEMINI_API_KEY', 'k'.repeat(2000)), 'k'.repeat(2000));
 });
 
-test('the placeholder pattern matches check-setup.mjs and hostedConfig.ts', () => {
+test('the placeholder pattern matches check-setup.mjs and deploymentConfig.ts', () => {
   const literal = SECRET_PLACEHOLDERS.toString();
-  for (const file of ['scripts/check-setup.mjs', 'src/lib/hostedConfig.ts']) {
+  for (const file of ['scripts/check-setup.mjs', 'src/lib/deploymentConfig.ts']) {
     assert.ok(readFileSync(path.join(ROOT, file), 'utf8').includes(`SECRET_PLACEHOLDERS = ${literal}`), file);
   }
 });
@@ -341,84 +342,66 @@ test('account selection is explicit and consistent', () => {
   assert.throws(() => resolveAccount(one, { requested: 'c'.repeat(32) }), /not accessible/);
 });
 
-test('readiness evaluation distinguishes ready, held, not-ready and Redis leakage', () => {
+test('readiness evaluation distinguishes ready, held, not-ready and unreachable', () => {
   const ok = (body, status = 200) => ({ status, body });
-  const view = (extra = {}) => ({ mode: 'standalone', aiTransport: 'direct', ready: true, errors: [], analysisExecution: 'queued-v2', ...extra });
-  const health = (extra = {}, status = 200) => ok({ ready: status === 200, target: 'cloudflare', checks: { configuration: true, workspaceStore: true, analysisQueue: true, ...extra } }, status);
-  assert.equal(evaluateProbe({ health: health(), readiness: ok(view()), mode: ok(view()) }).status, 'ready');
+  const view = (extra = {}) => ({ aiTransport: 'direct', ready: true, errors: [], ...extra });
+  const health = (extra = {}, status = 200) => ok({ ready: status === 200, checks: { configuration: true, workspaceStore: true, analysisQueue: true, ...extra } }, status);
+  assert.equal(evaluateProbe({ health: health(), readiness: ok(view()) }).status, 'ready');
   const held = view({ ready: false, errors: ['workspace_maintenance'] });
-  assert.equal(evaluateProbe({ health: health({ workspaceStore: false }, 503), readiness: ok(held), mode: ok(held) }).status, 'held-maintenance');
+  assert.equal(evaluateProbe({ health: health({ workspaceStore: false }, 503), readiness: ok(held) }).status, 'held-maintenance');
   const notReady = view({ ready: false, errors: ['missing_app_base_url'] });
-  const evaluation = evaluateProbe({ health: health({ configuration: false }, 503), readiness: ok(notReady), mode: ok(notReady) });
+  const evaluation = evaluateProbe({ health: health({ configuration: false }, 503), readiness: ok(notReady) });
   assert.equal(evaluation.status, 'not-ready');
   assert.deepEqual(evaluation.errors, ['missing_app_base_url']);
-  const redis = evaluateProbe({ health: health({ platformDatabase: true }), readiness: ok(view()), mode: ok(view()) });
-  assert.equal(redis.status, 'not-ready');
-  assert.equal(redis.checks.find((check) => check.id === 'health.noRedis').ok, false);
-  const redisErrors = view({ ready: false, errors: ['missing_standalone_redis_url'] });
-  assert.equal(evaluateProbe({ health: health({}, 503), readiness: ok(redisErrors), mode: ok(redisErrors) }).checks.find((check) => check.id === 'readiness.noRedisErrors').ok, false);
   const down = { status: 0, body: null, error: 'unreachable' };
-  assert.equal(evaluateProbe({ health: down, readiness: down, mode: down }).status, 'unreachable');
+  assert.equal(evaluateProbe({ health: down, readiness: down }).status, 'unreachable');
+  // One endpoint answering is a deployment that is up and not ready.
+  assert.equal(evaluateProbe({ health: health(), readiness: down }).status, 'not-ready');
+  assert.equal(evaluateProbe({ health: down, readiness: ok(view()) }).status, 'not-ready');
   const terminal = view({ ready: false, errors: ['workspace_identity_mismatch'] });
-  assert.equal(evaluateProbe({ health: health({ workspaceStore: false }, 503), readiness: ok(terminal), mode: ok(terminal) }).terminal, 'workspace_identity_mismatch');
+  assert.equal(evaluateProbe({ health: health({ workspaceStore: false }, 503), readiness: ok(terminal) }).terminal, 'workspace_identity_mismatch');
   // A version without its configuration yet settles by itself: not terminal.
   const unconfigured = view({ ready: false, errors: ['workspace_unconfigured'] });
-  const settling = evaluateProbe({ health: health({ workspaceStore: false }, 503), readiness: ok(unconfigured), mode: ok(unconfigured) });
+  const settling = evaluateProbe({ health: health({ workspaceStore: false }, 503), readiness: ok(unconfigured) });
   assert.equal(settling.status, 'not-ready');
   assert.equal(settling.terminal, null);
 
-  // Each identity claim is checked on its own: a ready Node, hosted or
-  // synchronous deployment is not this installation.
-  const failed = (probe) => evaluateProbe(probe).checks.filter((check) => !check.ok).map((check) => check.id);
-  const nodeHealth = ok({ ready: true, target: 'node', checks: { configuration: true, workspaceStore: true, analysisQueue: true } });
-  assert.deepEqual(failed({ health: nodeHealth, readiness: ok(view()), mode: ok(view()) }), ['health.target']);
-  const noTarget = ok({ ready: true, checks: { configuration: true, workspaceStore: true, analysisQueue: true } });
-  assert.deepEqual(failed({ health: noTarget, readiness: ok(view()), mode: ok(view()) }), ['health.target']);
-  assert.deepEqual(failed({ health: health(), readiness: ok(view({ mode: 'hosted' })), mode: ok(view()) }), ['readiness.mode']);
-  assert.deepEqual(failed({ health: health(), readiness: ok(view()), mode: ok(view({ mode: 'hosted' })) }), ['mode.matches']);
-  for (const execution of ['synchronous', null, undefined]) {
-    assert.deepEqual(failed({ health: health(), readiness: ok(view({ analysisExecution: execution })), mode: ok(view()) }), ['readiness.analysisExecution'], String(execution));
-    assert.deepEqual(failed({ health: health(), readiness: ok(view()), mode: ok(view({ analysisExecution: execution })) }), ['mode.matches'], String(execution));
-  }
-  assert.deepEqual(failed({ health: health(), readiness: ok(view()), mode: ok(view({ aiTransport: 'gateway' })) }), ['mode.matches']);
-  // Readiness and mode must agree about readiness.
-  assert.deepEqual(failed({ health: health(), readiness: ok(view()), mode: ok(view({ ready: false })) }), ['mode.matches']);
-  for (const probe of [
-    { health: nodeHealth, readiness: ok(view()), mode: ok(view()) },
-    { health: health(), readiness: ok(view({ mode: 'hosted' })), mode: ok(view({ mode: 'hosted' })) },
-    { health: health(), readiness: ok(view({ analysisExecution: 'synchronous' })), mode: ok(view({ analysisExecution: 'synchronous' })) },
-  ]) assert.equal(evaluateProbe(probe).status, 'not-ready');
-  // A held workspace on the wrong target or mode is not "held", it is not ready.
-  assert.equal(evaluateProbe({ health: ok({ ready: false, target: 'node', checks: { configuration: true, workspaceStore: false, analysisQueue: true } }, 503), readiness: ok(held), mode: ok(held) }).status, 'not-ready');
+  // Each check fails on its own.
+  const failed = (probe, options) => evaluateProbe(probe, options).checks.filter((check) => !check.ok).map((check) => check.id);
+  assert.deepEqual(failed({ health: health(), readiness: ok(view()) }), []);
+  assert.deepEqual(failed({ health: health({ analysisQueue: false }), readiness: ok(view()) }), ['health.analysisQueue']);
+  assert.deepEqual(failed({ health: health(), readiness: ok(view({ ready: false })) }), ['readiness.ready']);
+  assert.deepEqual(failed({ health: health(), readiness: ok(view({ aiTransport: 'gateway' })) }), ['readiness.aiTransport']);
+  assert.deepEqual(failed({ health: health(), readiness: ok({ error: 'not found' }, 404) }), ['readiness.response', 'readiness.ready', 'readiness.aiTransport']);
+  // The check ids are the whole contract: nothing reads a mode, target or analysis-execution constant.
+  assert.deepEqual(evaluateProbe({ health: health(), readiness: ok(view()) }).checks.map((check) => check.id), [
+    'health.response', 'health.ready', 'health.configuration', 'health.workspaceStore', 'health.analysisQueue',
+    'readiness.response', 'readiness.ready', 'readiness.aiTransport',
+  ]);
 });
 
-test('a held workspace is held-maintenance only when the mode endpoint reports the expected installation', () => {
+test('a held workspace is held-maintenance only when readiness reports the recorded transport', () => {
   const ok = (body, status = 200) => ({ status, body });
-  const view = (extra = {}) => ({ mode: 'standalone', aiTransport: 'direct', ready: true, errors: [], analysisExecution: 'queued-v2', ...extra });
-  const heldHealth = ok({ ready: false, target: 'cloudflare', checks: { configuration: true, workspaceStore: false, analysisQueue: true } }, 503);
+  const view = (extra = {}) => ({ aiTransport: 'direct', ready: true, errors: [], ...extra });
+  const heldHealth = ok({ ready: false, checks: { configuration: true, workspaceStore: false, analysisQueue: true } }, 503);
   const heldReadiness = (extra = {}) => ok(view({ ready: false, errors: ['workspace_maintenance'], ...extra }));
-  // /api/config/mode reports configuration readiness only, so on the real
-  // Worker it says ready while /api/config/readiness reports the hold.
-  const heldMode = (extra = {}) => ok(view(extra));
   const status = (probe, options) => evaluateProbe(probe, options).status;
 
   for (const aiTransport of ['direct', 'cloudflare-gateway']) {
-    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport }), mode: heldMode({ aiTransport }) }, { aiTransport }), 'held-maintenance', aiTransport);
-    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport }), mode: heldMode({ aiTransport, ready: false, errors: ['workspace_maintenance'] }) }, { aiTransport }), 'held-maintenance', aiTransport);
+    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport }) }, { aiTransport }), 'held-maintenance', aiTransport);
   }
-  // A transport the installation does not expect is not ready, held or not (RT-11).
-  for (const [expected, reported] of [['direct', 'cloudflare-gateway'], ['cloudflare-gateway', 'direct'], ['direct', null], ['direct', 'gateway']]) {
-    const held = { health: heldHealth, readiness: heldReadiness({ aiTransport: reported }), mode: heldMode({ aiTransport: reported }) };
-    assert.equal(status(held, { aiTransport: expected }), 'not-ready', `held: expected ${expected}, reported ${reported}`);
-    const ready = { health: ok({ ready: true, target: 'cloudflare', checks: { configuration: true, workspaceStore: true, analysisQueue: true } }), readiness: ok(view({ aiTransport: reported })), mode: ok(view({ aiTransport: reported })) };
+  // A transport the installation does not expect is not ready, held or not.
+  for (const [expected, reported] of [['direct', 'cloudflare-gateway'], ['cloudflare-gateway', 'direct'], ['direct', null], ['direct', 'gateway'], ['direct', undefined]]) {
+    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport: reported }) }, { aiTransport: expected }), 'not-ready', `held: expected ${expected}, reported ${reported}`);
+    const ready = { health: ok({ ready: true, checks: { configuration: true, workspaceStore: true, analysisQueue: true } }), readiness: ok(view({ aiTransport: reported })) };
     assert.equal(status(ready, { aiTransport: expected }), 'not-ready', `ready: expected ${expected}, reported ${reported}`);
   }
-  // So is any other mode mismatch reported by the mode endpoint, or no mode answer at all.
-  for (const extra of [{ mode: 'hosted' }, { analysisExecution: 'synchronous' }, { analysisExecution: null }]) {
-    assert.equal(status({ health: heldHealth, readiness: heldReadiness(), mode: heldMode(extra) }), 'not-ready', JSON.stringify(extra));
-  }
-  assert.equal(status({ health: heldHealth, readiness: heldReadiness(), mode: { status: 0, body: null, error: 'unreachable' } }), 'not-ready');
-  assert.equal(status({ health: heldHealth, readiness: heldReadiness(), mode: ok({ error: 'not found' }, 404) }), 'not-ready');
+  // A hold with another error beside it, a missing Queue binding or a failed configuration check is not "held".
+  assert.equal(status({ health: heldHealth, readiness: heldReadiness({ errors: ['workspace_maintenance', 'missing_app_base_url'] }) }), 'not-ready');
+  assert.equal(status({ health: ok({ ready: false, checks: { configuration: true, workspaceStore: false, analysisQueue: false } }, 503), readiness: heldReadiness() }), 'not-ready');
+  assert.equal(status({ health: ok({ ready: false, checks: { configuration: false, workspaceStore: false, analysisQueue: true } }, 503), readiness: heldReadiness() }), 'not-ready');
+  // No health answer at all: the hold cannot be confirmed.
+  assert.equal(status({ health: { status: 0, body: null, error: 'unreachable' }, readiness: heldReadiness() }), 'not-ready');
 });
 
 test('ownership evidence: a receipt attempt alone never adopts an existing resource', () => {

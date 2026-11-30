@@ -1,7 +1,7 @@
-// Snapshot-fenced researcher export paging in the real WorkspaceStore (ST-08,
-// RT-09; gap decision F1): the export reproduces the state captured at its
-// start, is not invalidated by collection or analysis progress, and fails
-// when a captured interview is deleted or a captured aggregate replaced.
+// Snapshot-fenced researcher export paging in the real WorkspaceStore: the
+// export reproduces the state captured at its start, is not invalidated by
+// collection or analysis progress, and fails when a captured interview is
+// deleted or a captured aggregate replaced.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import JSZip from 'jszip';
@@ -165,8 +165,8 @@ function jsonBytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 
-describe('researcher export paging (ST-08, RT-09)', () => {
-  it('ST-08: beginExport reports empty, too-large and the captured mutation sequence', async () => {
+describe('researcher export paging', () => {
+  it('beginExport reports empty, too-large and the captured mutation sequence', async () => {
     const stub = workspaceStub();
     expect(await stub.beginExport({ maximum: 500 })).toEqual({ status: 'empty' });
     await withSql((sql) => {
@@ -188,7 +188,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.beginExport({ maximum: 500 })).toEqual({ status: 'ok', sequence, count: 3, studyIds: ['study-b', 'study-a'] });
   });
 
-  it('ST-08/RT-09: pages newest first by (created_at, id), then aggregates in first-seen order, into a JSZip-readable archive', async () => {
+  it('pages newest first by (created_at, id), then aggregates in first-seen order, into a JSZip-readable archive', async () => {
     await withSql((sql) => {
       insertStudy(sql, 'study-a');
       insertStudy(sql, 'study-b');
@@ -251,7 +251,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(csv).toContain('"complete"');
   });
 
-  it('ST-08: honours pageSize and maxPageBytes (measured) and still progresses past an oversized record', async () => {
+  it('honours pageSize and maxPageBytes (measured) and still progresses past an oversized record', async () => {
     const body = 'x'.repeat(300_000);
     await withSql((sql) => {
       insertStudy(sql, 'study-big');
@@ -279,7 +279,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(bySize.filter((page) => page.interviews.length > 0).map((page) => page.interviews.length)).toEqual([2, 2, 2, 1]);
   });
 
-  it('ST-08/F1: completions, claims, starts and attaches through the real RPCs between pages neither invalidate the export nor reach it', async () => {
+  it('completions, claims, starts and attaches through the real RPCs between pages neither invalidate the export nor reach it', async () => {
     const stub = workspaceStub();
     const study = await createStudy();
     const oldest = await completeInterview(study, T0 - 3 * HOUR);
@@ -322,7 +322,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(current.find((interview) => interview.id === middle.interviewId)).toMatchObject({ analysis: { status: 'running' } });
   });
 
-  it('ST-08/F1: a captured complete analysis keeps its synthesis while later work continues', async () => {
+  it('a captured complete analysis keeps its synthesis while later work continues', async () => {
     const stub = workspaceStub();
     const study = await createStudy();
     const analyzed = await completeInterview(study, T0 - 2 * HOUR);
@@ -337,7 +337,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.verifyExportSequence({ sequence: begun.sequence })).toEqual({ status: 'unchanged' });
   });
 
-  it('ST-08/F1: deleting a captured interview (sample clear RPC) makes the next page and the final check report changed', async () => {
+  it('deleting a captured interview (sample clear RPC) makes the next page and the final check report changed', async () => {
     const stub = workspaceStub();
     const study = sampleStudy();
     const fixtures = [sampleInterview(study.id, 'interview-demo-one', T0 - 3 * DAY), sampleInterview(study.id, 'interview-demo-two', T0 - 2 * DAY)];
@@ -352,7 +352,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.verifyExportSequence({ sequence: begun.sequence })).toEqual({ status: 'changed' });
   });
 
-  it('ST-08/F1: replacing a captured aggregate (saveAggregate RPC) invalidates; an aggregate for an uncaptured study does not', async () => {
+  it('replacing a captured aggregate (saveAggregate RPC) invalidates; an aggregate for an uncaptured study does not', async () => {
     const stub = workspaceStub();
     const withAggregate = await createStudy();
     const without = await createStudy();
@@ -379,7 +379,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.verifyExportSequence({ sequence: begun.sequence })).toEqual({ status: 'changed' });
   });
 
-  it('ST-08: a streamed export survives concurrent collection, and a captured-row deletion errors it without finalizing', async () => {
+  it('a streamed export survives concurrent collection, and a captured-row deletion errors it without finalizing', async () => {
     const stub = workspaceStub();
     const study = await createStudy();
     await completeInterview(study, T0 - 2 * HOUR);
@@ -443,7 +443,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     await expect(JSZip.loadAsync(failed.bytes)).rejects.toThrow();
   });
 
-  it('ST-08: a discarded snapshot is recaptured only while the sequence is unchanged', async () => {
+  it('a discarded snapshot is recaptured only while the sequence is unchanged', async () => {
     const stub = workspaceStub();
     const study = await createStudy();
     await completeInterview(study, T0 - HOUR);
@@ -470,7 +470,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.verifyExportSequence({ sequence: latest.sequence })).toEqual({ status: 'changed' });
   });
 
-  it('ST-08: stored snapshots are bounded in number and the capture ceiling is enforced', async () => {
+  it('stored snapshots are bounded in number and the capture ceiling is enforced', async () => {
     const stub = workspaceStub();
     const study = await createStudy();
     await completeInterview(study, T0 - HOUR);
@@ -482,7 +482,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.beginExport({ maximum: EXPORT_MAX_INTERVIEWS + 1 })).toEqual({ status: 'unavailable' });
   });
 
-  it('ST-08: a corrupt interview record fails the page instead of silently dropping it; malformed input is refused', async () => {
+  it('a corrupt interview record fails the page instead of silently dropping it; malformed input is refused', async () => {
     const stub = workspaceStub();
     await withSql((sql) => {
       insertStudy(sql, 'study-x');
@@ -502,7 +502,7 @@ describe('researcher export paging (ST-08, RT-09)', () => {
     expect(await stub.beginExport({ maximum: 0 })).toEqual({ status: 'unavailable' });
   });
 
-  it('ST-08: exports stay readable in every maintenance state and under a recovery-epoch mismatch', async () => {
+  it('exports stay readable in every maintenance state and under a recovery-epoch mismatch', async () => {
     const stub = workspaceStub();
     await withSql((sql) => {
       insertStudy(sql, 'study-r');

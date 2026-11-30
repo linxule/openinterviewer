@@ -2,7 +2,7 @@
 // network access: only explicitly registered synthetic fixtures answer; any
 // other destination (including *.upstash.io) is recorded and refused. Before
 // wrangler is loaded it removes credential-like variables from this process's
-// environment (VERIFY-01), so no inherited provider or cloud credential can
+// environment, so no inherited provider or cloud credential can
 // reach wrangler, the runtime or a fixture; the Worker receives only the
 // synthetic bindings passed below.
 import type { createTestHarness as CreateTestHarness } from 'wrangler';
@@ -22,7 +22,7 @@ export const SYNTHETIC_SECRETS = {
   OPENAI_API_KEY: 'sk-synthetic-artifact-openai',
 };
 
-// VERIFY-01: one rule for every launcher (scripts/cloudflare/credential-env.mjs).
+// one rule for every launcher (scripts/cloudflare/credential-env.mjs).
 export { CREDENTIAL_NAME };
 
 /** Names (never values) of credential-like variables in `environment`. */

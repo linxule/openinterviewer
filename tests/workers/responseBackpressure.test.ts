@@ -1,7 +1,7 @@
 // The OpenNext response body used by the Worker (cloudflare/opennext/
 // backpressureWrapper.ts) in workerd: a producer that honors write()/drain
 // the way Next's pipe does stalls while the client does not read, resumes as
-// it reads, and stops on cancel or error (ST-08 export memory).
+// it reads, and stops on cancel or error, which keeps export memory bounded.
 import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
