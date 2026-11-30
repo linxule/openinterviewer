@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
-import { studyGround, type Ground } from './grounds'
+import { studyGround, type Ground } from '@/lib/protocol/ground'
 import { Verbatim } from './Verbatim'
 import { PLACES, STUDY_STATE_WORDS, type Place } from './words'
 

@@ -75,7 +75,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | **Frame** | | |
 | `StudyFrame` | Every place in a study, on the study's colour (`ground`, or `groundOf(studyId)`): the five place links (they wrap at 375 px), the study's name (a cover on the Overview, a running head elsewhere) and state, "You can read this project" for a reader, the place's `PageHeading` on the white sheet. A bar of the colour stays at the top of the window and, once the head has scrolled away, says the study's name and the place. `unsaved` for a new study not stored yet: the Protocol is its only place and the frame says "Not saved yet". `placeTitle()` gives the browser title. | Pages outside a study. |
 | `StudyRow`, `Ground` | A study in a list of studies: a band of its colour, its name large in serif (`StudyRow`). `Ground` is the bare field, for anything else that should say whose it is. | Colouring anything that is not a study's. |
-| `GroundChoice` | The study's colour, chosen from the palette: swatches as one radio group. Every colour offered has passed the rule. | Any other choice (`Choice`). |
+| `GroundChoice` | The study's colour, chosen from the palette: swatches as one radio group. Every colour offered has passed the rule. The Protocol place shows it under the study's name; a change saves as a new version. | Any other choice (`Choice`). |
 | `ParticipantPage` | A participant's own page: Paper, on the study's colour. | A researcher's screen (`PaperFrame`). |
 | `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
 | `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
@@ -161,6 +161,8 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 - The marker only through `Mark`, `MarkNote` and `MarkedName` (the `mark-made`, `mark-open` and `mark-name`
   looks); words being chosen for a mark take `mark-choosing`, anywhere. The dashed disclosure only in
   `Disclosure`. A study's colour and its surfaces (`data-ground`, `data-surface`) only inside the parts.
+- A study's colour is decided by one function, `studyGround(studyId, protocol.ground)`
+  (`src/lib/protocol/ground.ts`); `groundOf` is not called anywhere else.
 - No success colour.
 - No `framer-motion`.
 

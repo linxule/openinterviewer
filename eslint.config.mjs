@@ -62,6 +62,14 @@ const GROUND_LAW = {
     'A study’s colour comes through the frame parts: StudyFrame, PaperFrame, ParticipantPage, Ground or StudyRow (docs/design/DIRECTION.md).',
 };
 
+// A study is one colour everywhere because one function decides it. Calling
+// the id's colour directly skips the study's own choice.
+const STUDY_GROUND = 'src/lib/protocol/ground.ts';
+const STUDY_GROUND_LAW = {
+  selector: "CallExpression[callee.name='groundOf']",
+  message: 'A study’s colour is studyGround(studyId, protocol.ground), never groundOf alone, so it is the same in every place (docs/design/DIRECTION.md).',
+};
+
 const DIALOG_MESSAGE =
   'Browser dialogs are banned. Ask in place with ConfirmInPlace; say a failure in a Notice (docs/design/SYSTEM.md, Laws).';
 const dialogRules = {
@@ -101,11 +109,12 @@ function syntaxRule(file) {
       { selector: `TemplateElement[value.raw=/${regex}/]`, message },
     ]),
     ...(file.startsWith(UI) || breaks.includes(GROUND_LAW.name) ? [] : [{ selector: GROUND_LAW.selector, message: GROUND_LAW.message }]),
+    ...(file === STUDY_GROUND ? [] : [STUDY_GROUND_LAW]),
   ];
 }
 
 const ownerFiles = [...new Set(laws.flatMap((law) => (law.only ?? []).map((name) => `${UI}${name}`)))];
-const exceptionFiles = [...new Set([...ownerFiles, ...Object.keys(listedBreaks)])];
+const exceptionFiles = [...new Set([...ownerFiles, ...Object.keys(listedBreaks), STUDY_GROUND])];
 
 export default defineConfig([
   ...nextCoreWebVitals,

@@ -123,7 +123,7 @@ function OpenInterview({ handle, open, conversation }: {
   const lastAnswer = outgoing ? undefined : answers.at(-1);
 
   return (
-    <Sheet language={language} title={page.name}>
+    <Sheet language={language} title={page.name} ground={page.ground}>
       <header>
         <Label>{m.heading}</Label>
         <Verbatim as="h1" size="display" className="mt-2 text-ink-900">{page.name}</Verbatim>

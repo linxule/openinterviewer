@@ -2,8 +2,8 @@
 // WCAG 2.2 contrast of every text and control pairing the system uses, in
 // Paper and Night and on every study colour, read from the tokens in
 // src/app/globals.css. It also checks that each study colour in the CSS is the
-// one src/components/ui/grounds.ts hands out, with the type and the marking
-// ink that file's rule derives from it, so the CSS cannot drift from the rule
+// one src/lib/protocol/ground.ts hands out, in its order, with the value,
+// the type and the marking ink src/components/ui/grounds.ts derives, so the CSS cannot drift from the rule
 // a researcher's own colour goes through. Prints the Markdown tables that
 // docs/design/DIRECTION.md carries; exits 1 on any failure.
 //
@@ -11,6 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { GROUNDS } from '../../src/lib/protocol/ground.ts';
 import { GROUND_COLOURS, MARK_LUMINANCE, markOf, parseHex, typeOn } from '../../src/components/ui/grounds.ts';
 
 const css = readFileSync(fileURLToPath(new URL('../../src/app/globals.css', import.meta.url)), 'utf8');
@@ -83,8 +84,9 @@ const studyRows = [
   '| Study | Field | Type on it (4.5) | Marking ink | Luminance | Band on white (3) | Words on the band (4.5) | Band on Night (3) | Night sheet on the ink (4.5) |',
   '|---|---|---|---|---|---|---|---|---|',
 ];
-const order = Object.keys(GROUND_COLOURS);
-if (order.join() !== Object.keys(grounds).join()) problems.push(`globals.css lists ${Object.keys(grounds).join(', ')}; grounds.ts lists ${order.join(', ')}`);
+const order = [...GROUNDS];
+if (order.join() !== Object.keys(GROUND_COLOURS).join()) problems.push(`ui/grounds.ts lists ${Object.keys(GROUND_COLOURS).join(', ')}; lib/protocol/ground.ts hands out ${order.join(', ')}`);
+if (order.join() !== Object.keys(grounds).join()) problems.push(`globals.css lists ${Object.keys(grounds).join(', ')}; lib/protocol/ground.ts hands out ${order.join(', ')}`);
 for (const [name, g] of Object.entries(grounds)) {
   const source = GROUND_COLOURS[name];
   if (!source) {

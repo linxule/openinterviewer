@@ -7,6 +7,7 @@ import type * as Port from '../../src/lib/storage/types';
 import type { LinkListItem } from '../../src/lib/storage/methods';
 import { defaultLinkLabel, MAX_LINK_LABEL_CHARS } from '../../src/lib/storage/types';
 import { renderConsentPage } from '../../src/lib/protocol/consentPage';
+import { studyGround } from '../../src/lib/protocol/ground';
 import type * as Rpc from './rpcTypes';
 import { gate, type OperationClass, type WorkspaceContext } from './context';
 import {
@@ -553,6 +554,7 @@ export const enterLink: OpenStep<'enterLink', Rpc.EnterLinkRpcInput> = async (ws
         linkId,
         studyId: link.studyId,
         revision: found.study.revision,
+        ground: studyGround(link.studyId, protocol.ground),
         languages: protocol.languages,
         page: protocol.languages.map((language) => renderConsentPage(protocol, language)),
         ...(open ? { resumable: { sessionDigest: open.id_digest, startedAt: open.accepted_at } } : {}),

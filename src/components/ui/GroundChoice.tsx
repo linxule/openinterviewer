@@ -2,7 +2,8 @@
 
 import { useId } from 'react'
 import { cn } from '@/lib/cn'
-import { GROUNDS, GROUND_WORDS, type Ground } from './grounds'
+import { GROUNDS, type Ground } from '@/lib/protocol/ground'
+import { GROUND_WORDS } from './grounds'
 import { Label } from './Label'
 
 export interface GroundChoiceProps {

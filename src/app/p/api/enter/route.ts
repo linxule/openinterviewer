@@ -26,11 +26,12 @@ export function POST(request: Request) {
     if (isShared(reply)) return sharedResponse(ROUTE, reply);
     if (reply.status !== 'offered') return replied<EnterBody>(reply, HTTP);
 
-    const { linkId, studyId, revision, languages, page, resumable, closed } = reply;
+    const { linkId, studyId, revision, ground, languages, page, resumable, closed } = reply;
     const open = resumable && presented.find((session) => session.digest === resumable.sessionDigest);
     return replied<EnterBody>({
       status: 'offered',
       offer: await signOffer({ sessionId: crypto.randomUUID(), linkId, studyId, revision, languages }),
+      ground,
       languages,
       page,
       ...(open ? { resumable: { handle: open.handle, startedAt: resumable.startedAt } } : {}),

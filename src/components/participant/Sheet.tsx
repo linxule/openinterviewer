@@ -1,21 +1,29 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
-import { Measure, Page } from '@/components/ui';
+import { Measure, Page, ParticipantPage } from '@/components/ui';
+import type { Ground } from '@/lib/protocol/ground';
 import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, preferredStudyLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 
 /**
  * A participant's page: Paper, one column at the reading measure, in the
- * language the participant reads. The document takes that language and, when
- * the study is known, its name.
+ * language the participant reads. Once the study is known the page stands on
+ * the study's colour, and the document takes the study's name.
  */
-export function Sheet({ language, title, children }: { language: InterviewLanguage; title?: string; children: ReactNode }) {
+export function Sheet({ language, title, ground, children }: { language: InterviewLanguage; title?: string; ground?: Ground; children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = LANGUAGE_TAGS[language];
   }, [language]);
   useEffect(() => {
     if (title) document.title = title;
   }, [title]);
+  if (ground) {
+    return (
+      <ParticipantPage ground={ground}>
+        <main lang={LANGUAGE_TAGS[language]} className="space-y-8">{children}</main>
+      </ParticipantPage>
+    );
+  }
   return (
     <main lang={LANGUAGE_TAGS[language]} className="min-h-dvh bg-paper-0">
       <Page>

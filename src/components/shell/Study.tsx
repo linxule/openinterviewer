@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Empty, PLACES, STUDY_STATE_WORDS, StudyFrame, placeTitle, type Place, type StudyFrameProps } from '@/components/ui';
 import type { Person, ProjectRole } from '@/lib/people/types';
+import { studyGround } from '@/lib/protocol/ground';
 import type { StudyRevision } from '@/lib/protocol/types';
 import type { MethodReply, ProjectView } from '@/lib/storage/methods';
 import { useMe } from './me';
@@ -106,6 +107,7 @@ export function StudyPlace({ place, heading: asked = PLACE_HEADING[place], child
       frame: {
         studyId: study.id,
         studyName: current.protocol.name,
+        ground: studyGround(study.id, current.protocol.ground),
         project: { name: project.name, href: `/projects/${project.id}` },
         place,
         heading,

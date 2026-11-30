@@ -161,6 +161,7 @@ export const S = {
     title: 'About this study',
     intro: 'Given to the interviewer and to readings. Participants see only the name, as the consent page heading.',
     name: 'Study name',
+    colour: 'Colour',
     researchQuestion: 'Research question',
     description: 'Description',
     topics: 'Topics',

@@ -3,6 +3,7 @@
 // step runs inside the transaction that authorized it; a step that throws
 // rolls that transaction back.
 
+import { isGround, studyGround } from '../../src/lib/protocol/ground';
 import { validateProtocol } from '../../src/lib/protocol/validate';
 import type { Code, Protocol, StudyRevision } from '../../src/lib/protocol/types';
 import type * as Methods from '../../src/lib/storage/methods';
@@ -40,6 +41,7 @@ type SummaryRow = {
   created_at: number;
   updated_at: number;
   name: string;
+  ground: string | null;
   interviews: number;
   in_progress: number;
 };
@@ -50,6 +52,7 @@ export const listStudies: ResearcherStep<'listStudies'> = (ws, _grant, input) =>
     .exec<SummaryRow>(
       `SELECT s.id, s.project_id, s.revision, s.collecting, s.created_at, s.updated_at,
               json_extract(r.protocol_json, '$.name') AS name,
+              json_extract(r.protocol_json, '$.ground') AS ground,
               (SELECT COUNT(*) FROM interviews i WHERE i.study_id = s.id AND i.number IS NOT NULL) AS interviews,
               (SELECT COUNT(*) FROM sessions o WHERE o.study_id = s.id AND o.ended_at IS NULL) AS in_progress
          FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
@@ -65,6 +68,8 @@ export const listStudies: ResearcherStep<'listStudies'> = (ws, _grant, input) =>
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       name: row.name,
+      // Projected as projectProtocol does: a colour this release does not offer is read as none.
+      ground: studyGround(row.id, isGround(row.ground) ? row.ground : null),
       interviews: row.interviews,
       inProgress: row.in_progress,
     }));

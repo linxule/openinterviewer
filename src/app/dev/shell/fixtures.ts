@@ -7,6 +7,7 @@
 // participant. Imported by page.dev.tsx, which is a route under `next dev`
 // alone (next.config.js), so a build never includes it.
 
+import { studyGround } from '@/lib/protocol/ground';
 import { STUDIES as INTERVIEWS } from '@/app/dev/interviews/fixtures';
 import { memoryPort as interviewsPort, type MemoryStudy as InterviewRecords } from '@/app/dev/interviews/memoryPort';
 import { memoryStudy, type MemoryStudy as OverviewStudy } from '@/app/dev/overview/memoryStudy';
@@ -146,9 +147,10 @@ function classroomRecords(): InterviewRecords {
   return records;
 }
 
+// The same id as the Overview, Protocol, Interviews and participant fixtures: one study, so one colour.
 const CLASSROOM = (projectId: string, by: Person) =>
   study(
-    'classroom-ai',
+    'study-classroom',
     projectId,
     by,
     { collecting: 'open', inProgress: 3, version: 5, daysAgo: 3 },
@@ -318,7 +320,7 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
     ]);
     if (counted.status !== 'counted' || listed.status !== 'interviews') throw new Error(`the fixture study ${study.id} did not answer`);
     const read = study.overview.found();
-    return { ...read.study, name: read.current.protocol.name, interviews: listed.interviews.length, inProgress: counted.open };
+    return { ...read.study, name: read.current.protocol.name, ground: studyGround(read.study.id, read.current.protocol.ground), interviews: listed.interviews.length, inProgress: counted.open };
   };
 
   const listProjects: ResearcherPorts['shell']['listProjects'] = async () =>

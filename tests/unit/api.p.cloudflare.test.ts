@@ -54,6 +54,7 @@ const offered: Extract<EnterLinkReply, { status: 'offered' }> = {
   linkId: LINK_ID,
   studyId: STUDY_ID,
   revision: REVISION,
+  ground: 'teal',
   languages: protocol.languages,
   page: protocol.languages.map((language) => renderConsentPage(protocol, language)),
 };
@@ -72,7 +73,7 @@ const REPLY: Turn = {
   execution: { release: '6.0.0+test', model: 'gemini-4-carbon-001', routedProvider: null },
 };
 
-const PAGE: SessionPage = { name: protocol.name, language: 'fr', voice: 'installation', thankYou: 'Merci.', researcherContact: 'ana@uni.example' };
+const PAGE: SessionPage = { name: protocol.name, ground: 'teal', language: 'fr', voice: 'installation', thankYou: 'Merci.', researcherContact: 'ana@uni.example' };
 
 /** The budget the object receives for `operation` on the session `handle`: the participant limits, their keys salted. */
 async function budgetOf(operation: 'greeting' | 'interview' | 'save' | 'transcribe', handle: string) {
@@ -132,7 +133,7 @@ describe('POST /p/api/enter', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     const body = await response.json();
-    expect(body).toEqual({ status: 'offered', offer: expect.any(String), languages: ['en', 'fr'], page: offered.page });
+    expect(body).toEqual({ status: 'offered', offer: expect.any(String), ground: 'teal', languages: ['en', 'fr'], page: offered.page });
     expect(workspace.inputs('enterLink')).toEqual([{ linkId: LINK_ID, now: expect.any(Number), presentedSessions: [] }]);
   });
 

@@ -25,7 +25,7 @@ describe('the Studies list', () => {
     expect(within(teachers).getByRole('link', { name: 'Teachers and AI' })).toHaveAttribute('href', '/projects/teachers-and-ai');
     expect(within(teachers).getByRole('link', { name: 'People in Teachers and AI' })).toHaveAttribute('href', '/projects/teachers-and-ai#people');
     const row = within(teachers).getByRole('link', { name: /Classroom AI, spring/ });
-    expect(row).toHaveAttribute('href', '/studies/classroom-ai');
+    expect(row).toHaveAttribute('href', '/studies/study-classroom');
     expect(row).toHaveTextContent('Taking participants · 3 in progress · 59 interviews');
 
     await vi.waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Studies' })).toHaveFocus());

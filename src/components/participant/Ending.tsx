@@ -29,7 +29,7 @@ export function Ending({ page, how, reference, closing }: {
   useEffect(() => heading.current?.focus(), []);
 
   return (
-    <Sheet language={page.language} title={page.name}>
+    <Sheet language={page.language} title={page.name} ground={page.ground}>
       <h1 ref={heading} tabIndex={-1} className="font-sans text-title text-ink-900 outline-none">
         {how === 'withdrawn' ? m.deletedTitle : complete ? m.thankYou : m.endedTitle}
       </h1>

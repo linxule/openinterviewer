@@ -3,11 +3,13 @@
 // (validateProtocol), so a field a later release adds or removes never makes a
 // stored revision unreadable. The compiler ties each list to its type.
 import type { ProfileField } from '@/types';
+import { isGround } from './ground';
 import { JOBS, type Code, type GuideItem, type ModelChoice, type Protocol, type StudyRevision } from './types';
 
 const REVISION_KEYS = { studyId: true, revision: true, createdAt: true, createdBy: true, protocol: true } as const satisfies Record<keyof StudyRevision, true>;
 const PROTOCOL_KEYS = {
   name: true,
+  ground: true,
   description: true,
   researchQuestion: true,
   topicAreas: true,
@@ -49,6 +51,8 @@ function projectGuideItem(item: unknown): Stored {
 /** Called only on a value with the protocol's shape: a stored revision's, or one validateProtocol has checked. */
 export function projectProtocol(stored: object): Protocol {
   const protocol = pick(stored, PROTOCOL_KEYS);
+  // A colour this release does not offer is read as none: the study takes the one its id gives it.
+  if (!isGround(protocol.ground)) delete protocol.ground;
   const consent = pick(protocol.consent, CONSENT_KEYS);
   consent.blocks = (consent.blocks as unknown[]).map((block) => pick(block, CONSENT_BLOCK_KEYS));
   protocol.consent = consent;

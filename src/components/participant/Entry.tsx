@@ -94,7 +94,7 @@ export function Entry({ api, code, open }: {
     const { resumable, closed } = stage.offered;
     const started = m.started(moment(resumable.startedAt, language, false));
     return (
-      <Sheet language={language} title={title}>
+      <Sheet language={language} title={title} ground={stage.offered.ground}>
         <Verbatim as="h1" size="display" className="text-ink-900">{title}</Verbatim>
         <div className="space-y-2 font-sans text-body text-ink-700">
           {closed ? <p>{closed === 'paused' ? m.paused : m.expired}</p> : null}
@@ -108,10 +108,10 @@ export function Entry({ api, code, open }: {
     );
   }
 
-  const { languages, page } = stage.offered;
+  const { languages, page, ground } = stage.offered;
   const { trouble } = stage;
   return (
-    <Sheet language={language} title={title}>
+    <Sheet language={language} title={title} ground={ground}>
       {languages.length > 1 ? (
         <div className="space-y-2">
           <Choice

@@ -18,6 +18,7 @@ import {
 import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
 import { MODEL_INPUT_CHARS, renderTurns } from '../../src/lib/prompts/interview';
 import { textIn } from '../../src/lib/protocol/consentPage';
+import { studyGround } from '../../src/lib/protocol/ground';
 import type { Protocol } from '../../src/lib/protocol/types';
 import { resolveProviderRoute } from '../../src/lib/providers/endpoint';
 import { INTERVIEW_DEADLINE_MS } from '../../src/lib/providers/shared';
@@ -581,9 +582,10 @@ export const finishSession: OpenStep<'finishSession'> = async (ws, input) => end
 export const leaveSession: OpenStep<'leaveSession'> = async (ws, input) => endByParticipant(ws, input, 'withdrawn') ?? { status: 'deleted' };
 
 /** What the participant's pages show beyond the conversation, from the session's version in its language. */
-function pageOf(protocol: Protocol, language: InterviewLanguage): Methods.SessionPage {
+function pageOf(protocol: Protocol, language: InterviewLanguage, studyId: string): Methods.SessionPage {
   return {
     name: protocol.name,
+    ground: studyGround(studyId, protocol.ground),
     language,
     voice: protocol.voice,
     thankYou: textIn(protocol.thankYou, language),
@@ -606,7 +608,7 @@ export const sessionState: OpenStep<'sessionState'> = async (ws, input) => {
       if (!session) return notFound;
       const protocol = readStoredRevision(ws, session.study_id, session.revision)?.protocol;
       if (!protocol) return unavailable;
-      const page = pageOf(protocol, session.language);
+      const page = pageOf(protocol, session.language, session.study_id);
       const interviewId = interviewIdOf(session.id_digest);
       if (session.ended_how !== null) {
         return { status: 'ended', page, how: session.ended_how, interviewId: wasKept(ws, session.id_digest) ? interviewId : null };

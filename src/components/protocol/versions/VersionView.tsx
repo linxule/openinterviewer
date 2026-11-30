@@ -62,7 +62,7 @@ function Stood({ revision, current, people, personId, back }: {
         <p className="max-w-measure font-sans text-body text-ink-700">{S.versions.asItStood(current)}</p>
         {back}
       </div>
-      <ProtocolDocument draft={revision.protocol} change={noChange} canEdit={false} personId={personId} state={state} />
+      <ProtocolDocument studyId={revision.studyId} draft={revision.protocol} change={noChange} canEdit={false} personId={personId} state={state} />
     </div>
   );
 }

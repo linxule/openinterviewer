@@ -9,6 +9,7 @@ import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
 import ProtocolPage from '@/app/(researcher)/studies/[id]/protocol/page';
 import { ANA, fixturePorts } from '@/app/dev/shell/fixtures';
 import { NewStudy } from '@/components/shell/NewStudy';
+import { nextGround } from '@/lib/protocol/ground';
 import { navigation } from './navigation';
 import { inStudy, renderPage, renderStudyPage } from './render';
 
@@ -26,7 +27,7 @@ const landedOn = (name: string) => vi.waitFor(() => expect(screen.getByRole('hea
 beforeEach(() => {
   // The root layout gives every page this title; a place keeps its own over it.
   document.title = 'OpenInterviewer';
-  navigation.pathname = '/studies/classroom-ai';
+  navigation.pathname = '/studies/study-classroom';
   navigation.search = '';
   window.sessionStorage.clear();
   window.localStorage.clear();
@@ -43,7 +44,7 @@ describe('a study’s places', () => {
   ])('%s has its own title and heading, focus lands on the heading, and its link is the current one', async (name, page, link) => {
     // The interview's page waits for its address inside the render, so the render is awaited.
     await act(async () => {
-      renderStudyPage('classroom-ai', page, fixturePorts('one', 'owner'));
+      renderStudyPage('study-classroom', page, fixturePorts('one', 'owner'));
     });
     await landedOn(name);
     expect(document.title).toBe(`${name} · Classroom AI, spring`);
@@ -59,9 +60,9 @@ describe('a study’s places', () => {
     const ports = fixturePorts('one', 'owner');
     const readStudy = vi.fn(ports.shell.readStudy);
     const counted = { ...ports, shell: { ...ports.shell, readStudy } };
-    const { rerender } = renderStudyPage('classroom-ai', <OverviewPage key="overview" />, counted);
+    const { rerender } = renderStudyPage('study-classroom', <OverviewPage key="overview" />, counted);
     await heading('Overview');
-    rerender(inStudy('classroom-ai', <FilesPage key="files" />, counted));
+    rerender(inStudy('study-classroom', <FilesPage key="files" />, counted));
     await landedOn('Files');
     expect(readStudy).toHaveBeenCalledTimes(1);
   });
@@ -76,7 +77,7 @@ describe('a study’s places', () => {
   });
 
   it('shows the Protocol place to an editor, and the frame takes the study’s new name when a version is saved', async () => {
-    renderStudyPage('classroom-ai', <ProtocolPage />, fixturePorts('one', 'owner'));
+    renderStudyPage('study-classroom', <ProtocolPage />, fixturePorts('one', 'owner'));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Study name' }), { target: { value: 'Classroom AI, summer' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(document.title).toBe('Protocol · Classroom AI, summer'));
@@ -85,7 +86,7 @@ describe('a study’s places', () => {
   });
 
   it('says a place is not built yet inside the study’s frame', async () => {
-    renderStudyPage('classroom-ai', <FilesPage />, fixturePorts('one', 'owner'));
+    renderStudyPage('study-classroom', <FilesPage />, fixturePorts('one', 'owner'));
     await heading('Files');
     expect(screen.getByText('This place is not built yet.')).toBeInTheDocument();
     expect(screen.getByText('Taking participants')).toBeInTheDocument();
@@ -93,10 +94,10 @@ describe('a study’s places', () => {
 
   it('shows the Overview place, and a study paused there is "Paused" on the frame of its other places', async () => {
     const ports = fixturePorts('one', 'owner');
-    const { rerender } = renderStudyPage('classroom-ai', <OverviewPage key="overview" />, ports);
+    const { rerender } = renderStudyPage('study-classroom', <OverviewPage key="overview" />, ports);
     fireEvent.click(await screen.findByRole('button', { name: 'Pause new interviews' }));
     await screen.findByRole('button', { name: 'Take participants again' });
-    rerender(inStudy('classroom-ai', <FilesPage key="files" />, ports));
+    rerender(inStudy('study-classroom', <FilesPage key="files" />, ports));
     await landedOn('Files');
     const frame = screen.getByRole('navigation', { name: 'Study' }).closest('header') as HTMLElement;
     await vi.waitFor(() => expect(within(frame).getByText('Paused')).toBeInTheDocument());
@@ -104,10 +105,10 @@ describe('a study’s places', () => {
 
   it('shows the Interviews place and one interview in the study’s frame, each at its own address', async () => {
     const ports = fixturePorts('one', 'reader');
-    const { rerender } = renderStudyPage('classroom-ai', <InterviewsPage key="interviews" />, ports);
-    expect((await screen.findByText('Interview 12')).closest('a')).toHaveAttribute('href', '/studies/classroom-ai/interviews/12');
+    const { rerender } = renderStudyPage('study-classroom', <InterviewsPage key="interviews" />, ports);
+    expect((await screen.findByText('Interview 12')).closest('a')).toHaveAttribute('href', '/studies/study-classroom/interviews/12');
     await act(async () => {
-      rerender(inStudy('classroom-ai', interview('12'), ports));
+      rerender(inStudy('study-classroom', interview('12'), ports));
     });
     await landedOn('Interview 12');
     expect(await screen.findByText(/I teach English at a secondary school/)).toBeInTheDocument();
@@ -115,20 +116,20 @@ describe('a study’s places', () => {
   });
 
   it('shows the study’s memos on its Overview, with "Add a memo" only for someone who can edit', async () => {
-    const { unmount } = renderStudyPage('classroom-ai', <OverviewPage />, fixturePorts('one', 'editor'));
+    const { unmount } = renderStudyPage('study-classroom', <OverviewPage />, fixturePorts('one', 'editor'));
     const memos = (await screen.findByText('Memos on this study')).closest('section') as HTMLElement;
     expect(within(memos).getByText('Over to you for coding 13 to 20. I’ve done 1 to 12.')).toBeInTheDocument();
     expect(within(memos).getByRole('button', { name: 'Add a memo' })).toBeInTheDocument();
     unmount();
 
-    renderStudyPage('classroom-ai', <OverviewPage />, fixturePorts('one', 'reader'));
+    renderStudyPage('study-classroom', <OverviewPage />, fixturePorts('one', 'reader'));
     const read = (await screen.findByText('Memos on this study')).closest('section') as HTMLElement;
     expect(within(read).getByText('Over to you for coding 13 to 20. I’ve done 1 to 12.')).toBeInTheDocument();
     expect(within(read).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('keeps its title when the page’s title is written again after it', async () => {
-    renderStudyPage('classroom-ai', <FilesPage />, fixturePorts('one', 'owner'));
+    renderStudyPage('study-classroom', <FilesPage />, fixturePorts('one', 'owner'));
     await landedOn('Files');
     // Next writes the layout's title into the document after a navigation, later than the page's own effects.
     document.title = 'OpenInterviewer';
@@ -137,10 +138,10 @@ describe('a study’s places', () => {
 
   it('opens an earlier version at its own address, under its own title and heading', async () => {
     navigation.search = 'version=3';
-    renderStudyPage('classroom-ai', <ProtocolPage />, fixturePorts('one', 'owner'));
+    renderStudyPage('study-classroom', <ProtocolPage />, fixturePorts('one', 'owner'));
     await landedOn('Protocol, version 3');
     expect(document.title).toBe('Protocol, version 3 · Classroom AI, spring');
-    expect(await screen.findByRole('link', { name: 'Back to the current version' })).toHaveAttribute('href', '/studies/classroom-ai/protocol');
+    expect(await screen.findByRole('link', { name: 'Back to the current version' })).toHaveAttribute('href', '/studies/study-classroom/protocol');
   });
 
   it('gives the same sentence for a study that is not there and one in a project the person is not in, naming neither', async () => {
@@ -165,7 +166,7 @@ describe('a study’s places', () => {
   it('says when a study could not be loaded, and loads it on "Try again"', async () => {
     const ports = fixturePorts('one', 'owner');
     const readStudy = vi.fn(ports.shell.readStudy).mockResolvedValueOnce({ status: 'unavailable' });
-    renderStudyPage('classroom-ai', <OverviewPage />, { ...ports, shell: { ...ports.shell, readStudy } });
+    renderStudyPage('study-classroom', <OverviewPage />, { ...ports, shell: { ...ports.shell, readStudy } });
     expect(await screen.findByText('This study could not be loaded.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await landedOn('Overview');
@@ -182,6 +183,9 @@ describe('a new study', () => {
     expect(document.title).toBe('New study · OpenInterviewer');
     expect(screen.getByRole('link', { name: 'Teachers and AI' })).toHaveAttribute('href', '/projects/teachers-and-ai');
     expect(screen.getByRole('textbox', { name: 'Study name' })).toHaveValue('Untitled study');
+    // The project's first study starts on the first colour, which the researcher can change before saving.
+    expect(screen.getByRole('radio', { name: 'Vermilion' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Cobalt' }));
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     // A study that is not stored has no other place to go to.
     expect(within(screen.getByRole('navigation', { name: 'Study' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Protocol']);
@@ -192,9 +196,21 @@ describe('a new study', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     const listed = await ports.studies.listStudies({ projectId: 'teachers-and-ai' });
-    expect(listed.status === 'studies' && listed.studies.map((study) => [study.id, study.name, study.revision])).toEqual([
-      [onSaved.mock.calls[0][0], 'Marking with AI', 1],
+    expect(listed.status === 'studies' && listed.studies.map((study) => [study.id, study.name, study.revision, study.ground])).toEqual([
+      [onSaved.mock.calls[0][0], 'Marking with AI', 1, 'cobalt'],
     ]);
+  });
+
+  it('starts on a colour no other study in the project stands on', async () => {
+    const ports = fixturePorts('one', 'owner');
+    const listed = await ports.studies.listStudies({ projectId: 'teachers-and-ai' });
+    if (listed.status !== 'studies') throw new Error(listed.status);
+    const taken = listed.studies.map((study) => study.ground);
+    renderPage(<NewStudy projectId="teachers-and-ai" onSaved={() => {}} />, ports);
+    await landedOn('New study');
+    const checked = screen.getAllByRole('radio').filter((radio) => (radio as HTMLInputElement).checked);
+    expect(checked.map((radio) => (radio as HTMLInputElement).value)).toEqual([nextGround(taken)]);
+    expect(taken).not.toContain(nextGround(taken));
   });
 
   it('is not offered to a reader, or for a project the person is not in', async () => {

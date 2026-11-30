@@ -272,7 +272,7 @@
 
   /*
     The study's colours, in the order a project hands them out
-    (src/components/ui/grounds.ts holds the same list and the rule). Each is
+    (src/lib/protocol/ground.ts holds the order, src/components/ui/grounds.ts the colours and the rule). Each is
     a flat field, the ink that reads on it (ink or paper, whichever reaches
     4.5:1), and its marking ink: the same hue at the one luminance (0.285)
     that reads against the white sheet at 3.1:1 and holds ink words at 6:1.

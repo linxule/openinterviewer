@@ -306,6 +306,7 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
 
       <div className="mt-8 space-y-10">
         <ProtocolDocument
+          studyId={studyId}
           draft={draft}
           change={change}
           canEdit={canEdit}

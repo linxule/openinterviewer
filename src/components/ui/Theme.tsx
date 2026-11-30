@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
-import type { Ground } from './grounds'
+import type { Ground } from '@/lib/protocol/ground'
 
 const KEY = 'oi-theme'
 const CHANGED = 'oi-theme-changed'

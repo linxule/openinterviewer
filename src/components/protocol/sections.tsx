@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { Button, Choice, ChoiceList, Facts, Label, Section, Verbatim, type SectionFold } from '@/components/ui';
+import { Button, Choice, ChoiceList, Facts, GroundChoice, Label, Section, Verbatim, type SectionFold } from '@/components/ui';
 import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
+import { studyGround } from '@/lib/protocol/ground';
 import { splitConsent, splitGuide } from '@/lib/protocol/paste';
 import {
   inLanguages,
@@ -75,6 +76,22 @@ export function NameField({ draft, change, canEdit }: Common) {
       voice="words"
       value={draft.name}
       onChange={(name) => change((d) => ({ ...d, name }))}
+    />
+  );
+}
+
+/**
+ * The study's colour: its frame's ground and the ground of the participant's
+ * pages. It shows the colour the study stands on now (the one it was handed
+ * if it never chose); a change is saved as a new version, like a new name.
+ */
+export function ColourField({ draft, change, canEdit, studyId }: Common & { studyId: string }) {
+  if (!canEdit) return null;
+  return (
+    <GroundChoice
+      legend={S.about.colour}
+      value={studyGround(studyId, draft.ground)}
+      onChange={(ground) => change((d) => ({ ...d, ground }))}
     />
   );
 }

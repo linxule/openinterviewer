@@ -36,6 +36,12 @@ const SHOTS = [
   // Halfway down the protocol: the bar at its foot stays in the window.
   { name: 'protocol-scrolled', path: '/dev/protocol?fixture=day10&as=owner', viewport: true, scroll: 1400 },
   { name: 'protocol', path: '/dev/protocol?fixture=day10&as=owner' },
+  { name: 'shell-studies', path: '/dev/shell?fixture=three&as=owner' },
+  { name: 'shell-overview', path: '/dev/shell?fixture=three&as=owner&at=/studies/study-classroom' },
+  { name: 'p-consent', path: '/dev/participant?screen=consent' },
+  { name: 'p-conversation', path: '/dev/participant?screen=conversation' },
+  { name: 'p-ended', path: '/dev/participant?screen=ended-complete' },
+  { name: 'p-not-open', path: '/dev/participant?screen=not-open' },
   {
     name: 'someone-saved',
     path: '/dev/protocol?fixture=day10&as=owner&someone-first',

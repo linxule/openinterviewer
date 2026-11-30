@@ -27,7 +27,7 @@ const WIDTHS = [1280, 375];
 const THEMES = ['paper', 'night'];
 
 const shown = (fixture, at, as = 'owner') => `/dev/shell?fixture=${fixture}&as=${as}&at=${encodeURIComponent(at)}`;
-const STUDY = '/studies/classroom-ai';
+const STUDY = '/studies/study-classroom';
 
 /** Each shot: a page, the heading it waits for, the region or words that show it has loaded, and what a person does on it before the picture is taken. */
 const SHOTS = [

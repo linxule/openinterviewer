@@ -1,6 +1,6 @@
 import type { HTMLAttributes } from 'react'
 import { cn } from '@/lib/cn'
-import type { Ground as GroundName } from './grounds'
+import type { Ground as GroundName } from '@/lib/protocol/ground'
 
 export interface GroundProps extends HTMLAttributes<HTMLElement> {
   /** The study's colour: its stored choice, or `groundOf(studyId)`. */

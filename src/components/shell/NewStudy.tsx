@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { ProtocolPlace } from '@/components/protocol/ProtocolPlace';
 import { placeTitle } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
+import { nextGround } from '@/lib/protocol/ground';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
+import type { Protocol } from '@/lib/protocol/types';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
 import type { ProjectView } from '@/lib/storage/methods';
 import { useMe } from './me';
@@ -13,7 +15,7 @@ import { usePorts } from './ports';
 import { S } from './strings';
 import { useTitle } from './title';
 
-type Opening = { status: 'loading' } | { status: 'project'; project: ProjectView & { role: 'write' | 'owner' } } | Blocking;
+type Opening = { status: 'loading' } | { status: 'project'; project: ProjectView & { role: 'write' | 'owner' }; protocol: Protocol } | Blocking;
 
 export interface NewStudyProps {
   /** The project the address names. */
@@ -53,7 +55,8 @@ function forgetPending(projectId: string) {
 /**
  * "New study": a named study with the starting words, open in the Protocol
  * place and stored nowhere until its first save, which puts it in the project
- * the address names.
+ * the address names. It starts on the colour no other study in the project
+ * stands on yet (`nextGround`), which the researcher sees and can change.
  */
 export function NewStudy({ projectId, onSaved }: NewStudyProps) {
   const { me, reload } = useMe();
@@ -64,7 +67,7 @@ export function NewStudy({ projectId, onSaved }: NewStudyProps) {
 }
 
 function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Person }) {
-  const { shell, protocol, requestTurn } = usePorts();
+  const { shell, studies, protocol, requestTurn } = usePorts();
   const { signedOut } = useMe();
   const [opening, setOpening] = useState<Opening>({ status: 'loading' });
   const [studyId] = useState(() => pendingStudyId(projectId));
@@ -88,12 +91,15 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
     if (listed.status === 'held') return setOpening({ status: 'not-available', onRetry: retry });
     if (listed.status !== 'projects') return setOpening({ status: 'not-loaded', words: S.studyNotLoaded, onRetry: retry });
     const project = listed.projects.find((candidate) => candidate.id === projectId);
-    setOpening(
-      project && (project.role === 'write' || project.role === 'owner')
-        ? { status: 'project', project: { ...project, role: project.role } }
-        : { status: 'not-open', words: S.noProjectHere(person.email) }
-    );
-  }, [shell, signedOut, projectId, person.email]);
+    if (!project || (project.role !== 'write' && project.role !== 'owner')) {
+      return setOpening({ status: 'not-open', words: S.noProjectHere(person.email) });
+    }
+    // The project's studies only decide the starting colour: without them it is the first in the order.
+    const siblings = await studies.listStudies({ projectId: project.id });
+    if (siblings.status === 'signed-out') return signedOut();
+    const taken = siblings.status === 'studies' ? siblings.studies.map((study) => study.ground) : [];
+    setOpening({ status: 'project', project: { ...project, role: project.role }, protocol: { ...starting, ground: nextGround(taken) } });
+  }, [shell, studies, signedOut, projectId, person.email, starting]);
 
   useEffect(() => {
     void load();
@@ -101,7 +107,7 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
 
   if (opening.status === 'loading') return <Loading />;
   if (opening.status !== 'project') return <Stopped heading={S.newStudy} why={opening} />;
-  const { project } = opening;
+  const { project, protocol: opened } = opening;
   return (
     <ProtocolPlace
       frame={{
@@ -115,7 +121,7 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
       }}
       projectId={project.id}
       person={person}
-      start={{ status: 'new', protocol: starting }}
+      start={{ status: 'new', protocol: opened }}
       // The place calls this once the study is stored.
       refresh={() => {
         forgetPending(project.id);

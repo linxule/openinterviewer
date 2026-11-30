@@ -5,6 +5,7 @@ import { isProviderType } from '@/lib/providers/synthesisModel';
 import { isWellFormedModelId } from '@/lib/providerRegistry';
 import { serializedBytes } from '@/lib/byteSize';
 import { isRecord } from '@/lib/studyConfigFields';
+import { isGround } from './ground';
 import { projectProtocol } from './project';
 import { GUIDE_PROMPT_KINDS, JOBS, UNFINISHED_RETENTION, type LocalizedText, type Protocol } from './types';
 
@@ -120,6 +121,7 @@ export function validateProtocol(value: unknown): ProtocolValidation {
   });
 
   text(p.name, ['name'], PROTOCOL_LIMITS.name);
+  if (p.ground !== undefined && !isGround(p.ground)) invalid(['ground']);
   text(p.description, ['description'], PROTOCOL_LIMITS.description);
   text(p.researchQuestion, ['researchQuestion'], PROTOCOL_LIMITS.researchQuestion);
   list(p.topicAreas, ['topicAreas'], PROTOCOL_LIMITS.topics, (topic, path) => text(topic, path, PROTOCOL_LIMITS.topic));

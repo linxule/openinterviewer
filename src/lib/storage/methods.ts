@@ -5,6 +5,7 @@
 // or nothing there: the project's existence is not revealed). A shape only the
 // object sees, such as a link's digested id, lives in cloudflare/workspace/rpcTypes.ts.
 
+import type { Ground } from '@/lib/protocol/ground';
 import type { StoredInterview, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
@@ -129,6 +130,8 @@ export type StudyView = {
 
 export type StudySummary = StudyView & {
   name: string;
+  /** The study's colour, from `studyGround`. */
+  ground: Ground;
   /** Kept interviews. */
   interviews: number;
   /** Sessions open now, at any revision. */
@@ -455,6 +458,8 @@ export type EnterLinkReply = Reply<
     linkId: string;
     studyId: string;
     revision: number;
+    /** The study's colour, from `studyGround`: the participant's pages stand on it. */
+    ground: Ground;
     languages: InterviewLanguage[];
     page: ConsentPageView[];
     /** The one of `presentedSessions` that is open on this link, for "Continue". */
@@ -538,6 +543,8 @@ export type LeaveSessionReply = Reply<{ status: 'deleted' } | AlreadyEnded | Not
 export type SessionPage = {
   /** The study's name, the page heading. */
   name: string;
+  /** The study's colour, from `studyGround`: the page stands on it. */
+  ground: Ground;
   language: InterviewLanguage;
   voice: VoiceInputMode;
   /** Null when the version has no thank-you text in this language. */

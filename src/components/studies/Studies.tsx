@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Blocked, Loading } from '@/components/shell/notices';
-import { Button, Empty, Facts, Field, Notice, Register, RegisterRow, STUDY_STATE_WORDS } from '@/components/ui';
+import { Button, Empty, Facts, Field, Notice, Register, STUDY_STATE_WORDS, StudyRow } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { MethodReply, ProjectView, StudySummary } from '@/lib/storage/methods';
 import type { StudiesPort } from './port';
@@ -149,10 +149,11 @@ function ProjectSection({ project, studies, onRetry }: {
       {studies?.status === 'studies' && studies.studies.length > 0 ? (
         <Register label={project.name} className="mt-3">
           {studies.studies.map((study) => (
-            <RegisterRow
+            <StudyRow
               key={study.id}
               href={`/studies/${study.id}`}
-              title={study.name}
+              name={study.name}
+              ground={study.ground}
               facts={[
                 STUDY_STATE_WORDS[study.collecting],
                 ...(study.inProgress > 0 ? [S.inProgress(study.inProgress)] : []),

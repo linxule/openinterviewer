@@ -13,6 +13,7 @@ import {
   ConsentSection,
   GuideSection,
   InstructionsSection,
+  ColourField,
   NameField,
   SettingsSection,
   settingsSummary,
@@ -47,12 +48,13 @@ export function useDocumentState(languages: readonly InterviewLanguage[]): Docum
 }
 
 /**
- * The protocol as a document: name, consent page, interview guide,
+ * The protocol as a document: name and colour, consent page, interview guide,
  * interviewer instructions, thank-you page, then the folded sections. The
  * same sections show the current draft to an editor, and a version as it
  * was saved (or the current one) to a reader, without controls.
  */
-export function ProtocolDocument({ draft, change, canEdit, personId, state, offers }: {
+export function ProtocolDocument({ studyId, draft, change, canEdit, personId, state, offers }: {
+  studyId: string;
   draft: Protocol;
   change: Change;
   canEdit: boolean;
@@ -92,6 +94,7 @@ export function ProtocolDocument({ draft, change, canEdit, personId, state, offe
   return (
     <div className="space-y-10">
       <NameField {...common} />
+      <ColourField {...common} studyId={studyId} />
       <ConsentSection {...common} language={consentLanguage} setLanguage={state.setConsentLanguage} />
       <GuideSection {...common} consentLanguage={consentLanguage} />
       <InstructionsSection {...common} />

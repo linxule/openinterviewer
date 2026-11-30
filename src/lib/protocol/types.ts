@@ -1,6 +1,7 @@
 import type { AIProviderType, ProfileField, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { ReasoningEffort } from '@/lib/providers/effort';
+import type { Ground } from './ground';
 
 /** Words for each study language. Keys are exactly the revision's `languages`, each non-empty. */
 export type LocalizedText = Partial<Record<InterviewLanguage, string>>;
@@ -34,6 +35,12 @@ export const UNFINISHED_RETENTION = ['discard', 'keep'] as const;
 export interface Protocol {
   /** The consent page heading and the researcher's study list. */
   name: string;
+  /**
+   * The study's colour, chosen or handed out when the study was made; changing
+   * it is a new version, like a new name. Absent on a study from 5.x: read it
+   * through `studyGround` (`./ground`), never on its own.
+   */
+  ground?: Ground;
   /** Given to the interviewer. */
   description: string;
   /** Given to the interviewer and to readings. */

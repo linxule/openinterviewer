@@ -1,6 +1,7 @@
 // The participant's conversation in the object: an answer is stored before the
 // one interviewer call, the call is made and recorded by the object, and every
 // way a call can go wrong leaves the answer kept and nobody paying twice.
+import { studyGround } from '../../src/lib/protocol/ground';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { MAX_ANSWER_CHARS, type Turn } from '../../src/lib/conversation/types';
@@ -248,7 +249,7 @@ describe('an ending', () => {
     });
     expect(await state(sitting)).toEqual({
       status: 'ended', how: 'concluded', interviewId: `session-${sitting.sessionDigest}`,
-      page: { name: protocol().name, language: 'en', voice: 'off', thankYou: 'Thank you.' },
+      page: { name: protocol().name, ground: studyGround(studyId), language: 'en', voice: 'off', thankYou: 'Thank you.' },
     });
     expect(await answer(sitting, 'One more thing.', 'message-2')).toEqual({ status: 'ended', how: 'concluded', kept: true });
     expect(await sql('SELECT id, number, ending FROM interviews WHERE study_id = ?', studyId))

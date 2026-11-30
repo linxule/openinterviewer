@@ -1,14 +1,15 @@
 /**
- * A study's colour. The tool has none of its own: each study stands on one of
- * these, and what a person marks while reading takes the same colour as an
- * ink. `docs/design/DIRECTION.md` has the rule; `docs/design/contrast.mjs`
- * checks every colour here against `src/app/globals.css`.
+ * What each study colour looks like, and the rule any colour goes through to
+ * be one. Which colour a study stands on is data: `src/lib/protocol/ground.ts`.
+ * `docs/design/DIRECTION.md` has the rule; `docs/design/contrast.mjs` checks
+ * every colour here against `src/app/globals.css`.
  *
- * This file imports nothing and uses only syntax Node can strip, so the
+ * This file imports only a type and uses only syntax Node can strip, so the
  * contrast script reads it as it is.
  */
+import type { Ground } from '@/lib/protocol/ground'
 
-/** The colours in the order a project hands them out, round the spectrum, with light and deep ones alternating. */
+/** Each colour, in the order `GROUNDS` hands them out. */
 export const GROUND_COLOURS = {
   vermilion: '#F5532F',
   forest: '#0B6B45',
@@ -22,13 +23,9 @@ export const GROUND_COLOURS = {
   plum: '#641A52',
   sky: '#4CC3F5',
   lime: '#BFE030',
-} as const
+} as const satisfies Record<Ground, string>
 
-export type Ground = keyof typeof GROUND_COLOURS
-
-export const GROUNDS = Object.keys(GROUND_COLOURS) as Ground[]
-
-/** What the words on a study's name are for people: "Vermilion", "Forest". */
+/** Each colour's name for people: "Vermilion", "Forest". */
 export const GROUND_WORDS: Record<Ground, string> = {
   vermilion: 'Vermilion',
   forest: 'Forest',
@@ -42,45 +39,6 @@ export const GROUND_WORDS: Record<Ground, string> = {
   plum: 'Plum',
   sky: 'Sky',
   lime: 'Lime',
-}
-
-export function isGround(value: unknown): value is Ground {
-  return typeof value === 'string' && Object.hasOwn(GROUND_COLOURS, value)
-}
-
-/**
- * The colour of a study that holds none: always the same one for the same
- * study, so a study from 5.x has a colour the moment it is opened and nothing
- * needs writing to give it one.
- */
-export function groundOf(studyId: string): Ground {
-  let hash = 2166136261
-  for (let index = 0; index < studyId.length; index += 1) {
-    hash ^= studyId.charCodeAt(index)
-    hash = Math.imul(hash, 16777619)
-  }
-  return GROUNDS[(hash >>> 0) % GROUNDS.length]
-}
-
-/**
- * A study's colour: the one it holds, or the one its id gives it. Every part
- * and every page asks this one function, so a study is one colour everywhere.
- */
-export function studyGround(studyId: string, stored?: Ground | null): Ground {
-  return stored ?? groundOf(studyId)
-}
-
-/**
- * The colour a new study starts on: the first in the palette's order that no
- * other study in the project stands on, so twelve studies are twelve colours.
- * After twelve, the one used least, earliest in the order.
- */
-export function nextGround(taken: readonly Ground[]): Ground {
-  const count = new Map<Ground, number>(GROUNDS.map((ground) => [ground, 0]))
-  for (const ground of taken) count.set(ground, (count.get(ground) ?? 0) + 1)
-  let best = GROUNDS[0]
-  for (const ground of GROUNDS) if ((count.get(ground) ?? 0) < (count.get(best) ?? 0)) best = ground
-  return best
 }
 
 // The rule a colour goes through. Everything below is arithmetic on one colour.

@@ -31,6 +31,8 @@ describe('validateProtocol refuses', () => {
       { kind: 'duplicate-id', path: ['guide', 1, 'id'] }],
     ['a provider the app cannot call', (p: Protocol) => { (p.models.reading as { provider: string }).provider = 'mistral'; },
       { kind: 'invalid', path: ['models', 'reading', 'provider'] }],
+    ['a colour that is not one of the palette\'s', (p: Protocol) => { (p as { ground: string }).ground = '#FF00FF'; },
+      { kind: 'invalid', path: ['ground'] }],
   ])('%s', (_name, change, problem) => {
     const result = validateProtocol(draft(change));
     expect(result.ok).toBe(false);
@@ -57,6 +59,7 @@ describe('validateProtocol accepts what the researcher decides', () => {
     ['a model the study form does not list', (p: Protocol) => { p.models.interview = { provider: 'openai', model: 'gpt-unlisted-9' }; }],
     ['readings in a language participants are not offered', (p: Protocol) => { p.reading.language = 'ko'; }],
     ['keeping unfinished interviews without saying so on the consent page', (p: Protocol) => { p.unfinished = 'keep'; }],
+    ['a colour of its own', (p: Protocol) => { p.ground = 'plum'; }],
   ])('%s', (_name, change) => {
     expect(validateProtocol(draft(change))).toMatchObject({ ok: true });
   });

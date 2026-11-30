@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runDurableObjectAlarm } from 'cloudflare:test';
 import { defaultLinkLabel } from '../../src/lib/storage/types';
+import { studyGround } from '../../src/lib/protocol/ground';
 import { targetKey } from '../../src/lib/reading/types';
 import { alarmAt, count, DAY, HOUR, randomHex64, setMaintenance, sql, T0 } from './fixtures';
 import { workspaceStub } from './helpers';
@@ -112,6 +113,53 @@ describe('saving a version', () => {
   });
 });
 
+describe('a study\'s colour', () => {
+  it('is the one its version holds wherever the study is shown, a change is a new version, and a session keeps the page it accepted', async () => {
+    const studyId = await saveStudy({ ground: 'teal' });
+    const link = await makeLink(studyId);
+    const sitting = await opened(provider, studyId);
+    const listed = async () => {
+      const reply = await workspaceStub().listStudies({ actor: READER, projectId: NIGHT });
+      if (reply.status !== 'studies') throw new Error(reply.status);
+      return reply.studies.find((study) => study.id === studyId)?.ground;
+    };
+    const offered = () => workspaceStub().enterLink({ linkId: link, now: T0, presentedSessions: [] });
+
+    expect(await listed()).toBe('teal');
+    expect(await offered()).toMatchObject({ status: 'offered', revision: 1, ground: 'teal' });
+    expect(await state(sitting)).toMatchObject({ status: 'open', page: { ground: 'teal' } });
+
+    expect(await saveNext(studyId, 1, { ground: 'plum' })).toEqual({ status: 'saved', revision: 2 });
+    expect(await listed()).toBe('plum');
+    expect(await offered()).toMatchObject({ revision: 2, ground: 'plum' });
+    expect(await state(sitting)).toMatchObject({ status: 'open', page: { ground: 'teal' } });
+  });
+
+  it('is the one the id gives a study that holds none, or holds a colour this release does not offer', async () => {
+    const studyId = await saveStudy();
+    // A version a later release wrote, with a colour this one does not know.
+    await sql(
+      `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json)
+       SELECT study_id, 2, created_at, created_by, json_set(protocol_json, '$.ground', 'chartreuse') FROM study_revisions WHERE study_id = ? AND revision = 1`,
+      studyId,
+    );
+    await sql('UPDATE studies SET revision = 2 WHERE id = ?', studyId);
+    const reply = await workspaceStub().listStudies({ actor: READER, projectId: NIGHT });
+    if (reply.status !== 'studies') throw new Error(reply.status);
+    expect(reply.studies.find((study) => study.id === studyId)?.ground).toBe(studyGround(studyId));
+    const read = await workspaceStub().readStudy({ actor: READER, studyId });
+    if (read.status !== 'found') throw new Error(read.status);
+    expect(read.current.protocol.ground).toBeUndefined();
+  });
+
+  it('refuses a colour that is not one of the palette\'s', async () => {
+    expect(await workspaceStub().saveRevision({
+      actor: EDITOR, studyId: crypto.randomUUID(), projectId: NIGHT, expectedRevision: 0,
+      protocol: { ...protocol(), ground: 'chartreuse' as never }, idempotencyKey: crypto.randomUUID(), now: T0,
+    })).toMatchObject({ status: 'invalid' });
+  });
+});
+
 describe('adding a code', () => {
   it('keeps both codes when two people add one from the same version', async () => {
     const studyId = await saveStudy();
@@ -163,7 +211,7 @@ describe('links', () => {
     const enter = (linkId: string, now = T0) => stub.enterLink({ linkId, now, presentedSessions: [] });
 
     expect(await enter(live)).toEqual({
-      status: 'offered', linkId: live, studyId, revision: 2, languages: ['en', 'fr'],
+      status: 'offered', linkId: live, studyId, revision: 2, ground: studyGround(studyId), languages: ['en', 'fr'],
       page: [
         { language: 'en', label: 'Research consent', name: 'Renamed', blocks: ['You can stop at any time.'], acceptLabel: 'I agree' },
         { language: 'fr', label: 'Consentement', name: 'Renamed', blocks: ['Vous pouvez arrêter à tout moment.'], acceptLabel: "J'accepte" },
@@ -267,7 +315,7 @@ describe('interviews in progress', () => {
       status: 'studies',
       studies: [{
         id: studyId, projectId: NIGHT, revision: 2, collecting: 'open', createdAt: T0, updatedAt: T0,
-        name: protocol().name, interviews: 1, inProgress: 3,
+        name: protocol().name, ground: studyGround(studyId), interviews: 1, inProgress: 3,
       }],
     });
     expect(await workspaceStub().listStudies({ actor: READER, projectId: OTHER })).toEqual({ status: 'studies', studies: [] });

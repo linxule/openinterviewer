@@ -6,7 +6,7 @@
 //
 //   /dev/shell?fixture=none|one|three|empty|stranger|signed-out&as=owner|editor|reader&at=<6.0 address>
 //
-// `at` is the address being shown (`/studies`, `/studies/classroom-ai/protocol`,
+// `at` is the address being shown (`/studies`, `/studies/study-classroom/protocol`,
 // `/studies/new` with `&project=`). Links to those addresses stay on this page,
 // so the shell can be walked; everything is forgotten on reload.
 

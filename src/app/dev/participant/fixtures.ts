@@ -7,6 +7,7 @@
 import type { SessionEnd } from '@/lib/conversation/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
+import { studyGround } from '@/lib/protocol/ground';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
 import type { SessionPage, TurnRequest } from '@/lib/storage/methods';
@@ -31,9 +32,13 @@ export const PROTOCOL: Protocol = {
   researcherContact: 'a.silva@uni.example',
 };
 
+/** The same study as the Overview, Protocol and Interviews fixtures, so it stands on the same colour. */
+export const GROUND = studyGround('study-classroom', PROTOCOL.ground);
+
 export function sessionPage(language: InterviewLanguage, voice: SessionPage['voice'] = 'off'): SessionPage {
   return {
     name: PROTOCOL.name,
+    ground: GROUND,
     language,
     voice,
     thankYou: textIn(PROTOCOL.thankYou, language),
@@ -229,6 +234,7 @@ export function offered(extra: Partial<Extract<EnterBody, { status: 'offered' }>
   return {
     status: 'offered',
     offer: 'offer-0',
+    ground: GROUND,
     languages: PROTOCOL.languages,
     page: PROTOCOL.languages.map((language) => renderConsentPage(PROTOCOL, language)),
     ...extra,

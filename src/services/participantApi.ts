@@ -7,6 +7,7 @@
 
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
+import type { Ground } from '@/lib/protocol/ground';
 import type {
   BeginTurnReply,
   EnterLinkReply,
@@ -30,6 +31,8 @@ export type EnterBody =
     status: 'offered';
     /** Signed; names the link, the version offered and the session accepting it would start. */
     offer: string;
+    /** The study's colour: the page stands on it. */
+    ground: Ground;
     languages: InterviewLanguage[];
     page: ConsentPageView[];
     /** A session this browser holds the cookie of is open on the link. */

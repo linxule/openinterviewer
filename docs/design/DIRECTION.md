@@ -29,9 +29,17 @@ if `globals.css` drifts from it, and a test runs 400 random colours through it.
    the dark.
 
 So any colour a researcher picks passes by construction, not by a warning. Twelve colours ship, handed
-out in an order that alternates light and deep round the spectrum (`nextGround`: a project's first
-twelve studies get twelve colours). A study that holds none, including every upgraded 5.x study, gets
-`groundOf(studyId)`: the same colour every time, with nothing written.
+out in an order that alternates light and deep round the spectrum.
+
+**Where a study's colour comes from.** It is stored as `Protocol.ground`, one of the twelve names
+(`src/lib/protocol/ground.ts`). A new study starts on `nextGround` of the project's other studies (a
+project's first twelve studies get twelve colours), shown under its name in the Protocol place, where the
+researcher can change it; a change is a new version, like a new name, because participants see it. A
+study that holds none, every upgraded 5.x study among them, takes the colour its id gives it, with
+nothing written. One function decides, `studyGround(studyId, protocol.ground)`, and every reply and page
+asks it: the frame, the list of studies (`StudySummary.ground`), the participant's consent page (the
+`offered` reply's `ground`) and interview (`SessionPage.ground`). Lint forbids calling `groundOf` anywhere
+else. A stored name a later release no longer offers is read as none (`projectProtocol`).
 
 | Study | Field | Type on it | Marking ink | Band on white | Words on the band | Band in Night |
 |---|---|---|---|---|---|---|
@@ -71,7 +79,8 @@ other. That costs nothing on one page (only one study is on a page) and is what 
   place, in Paper and Night, on a phone and a desk (`StudyFrame`, `aria-hidden`: the `h1` and the
   title say it to a screen reader). Focus scrolls clear of it (`scroll-padding-top`).
 - **A participant's page** is always Paper: the white sheet on a thin edge of the study's colour on a
-  phone, wider on a desk. Calm is the brief; nothing else there carries colour.
+  phone, wider on a desk, from the consent page to the thank-you. Before the study is known (loading, a
+  link that no longer works) it is plain white. Calm is the brief; nothing else there carries colour.
 
 ## Type
 
