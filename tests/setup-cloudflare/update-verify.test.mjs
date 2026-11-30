@@ -44,7 +44,6 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     assert.equal(Object.keys(after.objects).length, 1);
 
     const receipt = sandbox.receipt();
-    assert.equal(receipt.epochFingerprint, receiptBefore.epochFingerprint);
     assert.equal(receipt.workspaceId, receiptBefore.workspaceId);
     assert.deepEqual(receipt.deployments.at(-1).purpose, 'update');
     assert.equal(receipt.deployments.at(-1).commit, NEXT_COMMIT);

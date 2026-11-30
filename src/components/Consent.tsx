@@ -162,9 +162,6 @@ const Consent: React.FC = () => {
               <p className="text-[13px] leading-[20px] text-ink-500">{m.feedbackHint}</p>
             </li>
           </ol>
-          <p className="border-t border-ink-300 pt-4 font-sans text-[15px] leading-[24px] text-ink-700">
-            {m.estimatedTime}
-          </p>
         </section>
 
         <div className="bg-paper-2 p-4 font-sans text-[13px] leading-[20px] text-ink-700">

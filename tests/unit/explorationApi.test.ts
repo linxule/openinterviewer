@@ -3,7 +3,7 @@ import { askStudyQuestion, describeStudyDataset, listStudyExplorations, listStud
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 
 const scope = { studyId: 'study-api', selection: {}, sources: [{ interviewId: 'source-a', studyRevision: 1, contentHash: 'a'.repeat(64) }], totalSaved: 1, selectedCount: 1, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 1, sourceFingerprint: 'b'.repeat(64) };
-const answer: ExplorationAnswer = { id: 'answer-api', studyId: scope.studyId, question: 'What is supported?', scope, createdAt: 100, updatedAt: 101, status: 'complete', requestFingerprint: 'c'.repeat(64), promptVersion: 1, execution: { provider: 'gemini', requestedModel: 'fixture', model: 'fixture' }, result: { answer: 'A bounded answer.', findings: [], limitations: ['One source.'] } };
+const answer: ExplorationAnswer = { id: 'answer-api', studyId: scope.studyId, question: 'What is supported?', scope, createdAt: 100, updatedAt: 101, status: 'complete', requestFingerprint: 'c'.repeat(64), execution: { provider: 'gemini', requestedModel: 'fixture', model: 'fixture' }, result: { answer: 'A bounded answer.', findings: [], limitations: ['One source.'] } };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 beforeEach(() => vi.unstubAllGlobals());
 

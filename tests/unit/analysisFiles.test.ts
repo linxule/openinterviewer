@@ -4,7 +4,7 @@ import {
   analysisJsonLine, analysisProfileRows, analysisReadme, analysisTurnsCsv, analysisTurnsName,
   collectProfileColumns, DEFINITION_UNAVAILABLE, PROFILE_COLUMNS, sortedProfileColumns, type ProfileColumns,
 } from '@/lib/export/analysisFiles';
-import { AI_SHARING_WARNING, transcriptsMarkdownHeader } from '@/lib/export/transcriptsMarkdown';
+import { AI_RECORD_NOTE, transcriptsMarkdownHeader } from '@/lib/export/transcriptsMarkdown';
 import { interviewTranscriptMarkdown } from '@/lib/export/interviewExport';
 import { resolveEvidenceRef } from '@/lib/evidence';
 import { makeStoredInterview, makeStoredStudy, makeStudyConfig } from '../fixtures/models';
@@ -182,10 +182,13 @@ describe('analysis file builders', () => {
     expect(parseCsv(analysisTurnsCsv(interview))[1][8]).toBe(language);
   });
 
-  it('README reuses the exact Markdown sharing warning and defines all static CSV columns', () => {
+  it('README states what each record says about the AI, as the Markdown does, with no instruction, and defines all static CSV columns', () => {
     const readme = analysisReadme([]);
-    expect(readme).toContain(AI_SHARING_WARNING);
-    expect(transcriptsMarkdownHeader(makeStoredStudy(), 1, new Date(base))).toContain(AI_SHARING_WARNING);
+    const header = transcriptsMarkdownHeader(makeStoredStudy(), 1, new Date(base));
+    expect(AI_RECORD_NOTE).toBe('Each interview records the model requested for the conversation and, for interviews collected before 6.0, what that version\'s consent notice named.');
+    expect(readme).toContain(AI_RECORD_NOTE);
+    expect(header).toContain(AI_RECORD_NOTE);
+    for (const text of [readme, header]) expect(text).not.toMatch(/Before sharing|check it against/);
     for (const header of [analysisInterviewsHeader([]), analysisCsvHeader(PROFILE_COLUMNS), analysisTurnsCsv(fixture())]) {
       for (const column of parseCsv(header)[0]) expect(readme).toContain(column);
     }

@@ -206,6 +206,7 @@ const LINK_LOAD: StatusTable<LinkLoadOutcome> = {
   'not-found': true,
   expired: true,
   revoked: true,
+  paused: true,
   held: true,
   unavailable: true,
 };

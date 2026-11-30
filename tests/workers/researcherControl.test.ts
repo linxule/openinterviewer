@@ -19,8 +19,7 @@ async function notebook() {
     id: crypto.randomUUID(), studyId: study.id, question: 'What synthetic concern is overlooked?',
     scope: { studyId: study.id, selection: {}, sources: [{ interviewId: input.interview.id, studyRevision: 1, contentHash: randomHex64() }],
       totalSaved: 1, selectedCount: 1, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 1, sourceFingerprint: randomHex64() },
-    createdAt: T0, updatedAt: T0, status: 'running', requestFingerprint: randomHex64(), promptVersion: 1,
-  };
+    createdAt: T0, updatedAt: T0, status: 'running', requestFingerprint: randomHex64(),   };
   const reservation: ExplorationReservation = { answer, keyDigest: randomHex64(), expectedStudyRevision: 1 };
   return { study, participant, input, answer, reservation };
 }
@@ -57,7 +56,9 @@ describe('researcher control and durable notebooks', () => {
     await workspaceStub().revokeParticipantLink({ studyId: study.id, linkId: revoked.linkId, now: T0 });
     await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 + 1 });
     expect((await currentStudy(study.id)).revision).toBe(1);
-    expect(await workspaceStub().getParticipantLink({ linkId: participant.linkId, purpose: 'exchange', now: T0 + 1 })).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().getParticipantLink({ linkId: participant.linkId, purpose: 'exchange', now: T0 + 1 })).toEqual({ status: 'paused' });
+    expect(await workspaceStub().getParticipantLink({ linkId: participant.linkId, purpose: 'session', now: T0 + 1 })).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().getParticipantLink({ linkId: revoked.linkId, purpose: 'exchange', now: T0 + 1 })).toEqual({ status: 'revoked' });
     expect(await workspaceStub().recordConsent({ participantSessionId: participant.sessionId, studyId: study.id,
       studyRevision: 1, consentHash: participant.consentHash, now: T0 + 1 })).toEqual({ status: 'conflict' });
     expect(await workspaceStub().persistCompletedInterview(await persistInput(participant))).toEqual({ status: 'links-disabled' });

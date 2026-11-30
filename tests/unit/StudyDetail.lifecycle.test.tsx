@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 describe('study-local lifecycle controls', () => {
-  it('opens a populated study danger zone from its list link and requires both confirmations', async () => {
+  it('opens a populated study danger zone from its list link and deletes in one confirmed step', async () => {
     window.history.replaceState({}, '', `/studies/${study.id}?tab=settings#danger-zone`);
     storage.deleteStudy.mockResolvedValueOnce({ success: true });
     renderStudy();
@@ -29,10 +29,11 @@ describe('study-local lifecycle controls', () => {
     expect(screen.getByRole('tab', { name: 'Study settings' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Delete study' }));
     expect(storage.deleteStudy).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to permanent deletion' }));
-    const permanent = screen.getByRole('button', { name: 'Permanently delete study and data' });
-    expect(permanent).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: /I understand that this permanently removes/ }));
+    expect(screen.getByText('Delete “Retained research” and 2 associated interviews?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export before deletion' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByText(/confirmed revision/)).not.toBeInTheDocument();
+    const permanent = screen.getByRole('button', { name: 'Delete study and 2 interviews' });
     expect(router.push).not.toHaveBeenCalled();
     fireEvent.click(permanent);
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/studies'));
@@ -56,8 +57,8 @@ describe('study-local lifecycle controls', () => {
   it('targets canonical edit and a study-only checked export', async () => {
     storage.exportAllInterviewsChecked.mockResolvedValue({ status: 'too-large', error: 'This study exceeds the archive limit.' });
     renderStudy(); await screen.findByRole('heading', { name: 'Retained research' });
-    expect(screen.getByText('Collected data')).toBeInTheDocument();
-    expect(screen.queryByText('Locked')).not.toBeInTheDocument();
+    expect(screen.queryByText('Collected data')).not.toBeInTheDocument();
+    expect(screen.queryByText('Editable')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Study settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit study' }));
     expect(router.push).toHaveBeenCalledWith(`/setup?prefill=edit&studyId=${study.id}`);
@@ -66,9 +67,10 @@ describe('study-local lifecycle controls', () => {
     expect(storage.exportAllInterviewsChecked).toHaveBeenCalledWith(study.id);
   });
 
-  it('labels the legacy locked flag as collected data while keeping canonical editing available', async () => {
+  it('never calls a study with interviews uneditable, whatever the legacy locked flag says', async () => {
     storage.readStudy.mockResolvedValue(ok({ ...study, isLocked: true }));
-    renderStudy(); await screen.findByText('Collected data');
+    renderStudy(); await screen.findByRole('heading', { name: 'Retained research' });
+    expect(screen.queryByText('Collected data')).not.toBeInTheDocument();
     expect(screen.queryByText('Locked')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Study settings' }));
     const edit = screen.getByRole('button', { name: 'Edit study' });

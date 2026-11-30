@@ -112,11 +112,12 @@ describe('StudyList register table', () => {
     expect(sessionStorage.getItem('prefillStudyConfig')).toBeNull();
   });
 
-  it.each([true, false])('calls a populated study Collected data and leaves canonical edit available (legacy flag %s)', async isLocked => {
+  it.each([true, false])('shows a populated study by its interview count and leaves canonical edit available (legacy flag %s)', async isLocked => {
     const study = makeStoredStudy({ config: makeStudyConfig({ name: 'Collected study' }), interviewCount: 2, isLocked });
     storageMock.getAllStudies.mockResolvedValue({ studies: [toStudyListItem(study)], outcome: { status: 'ok' } });
     render(<StudyList />); await screen.findByRole('table');
-    expect(screen.getByText('Collected data')).toBeInTheDocument();
+    expect(screen.queryByText('Collected data')).not.toBeInTheDocument();
+    expect(screen.queryByText('Editable')).not.toBeInTheDocument();
     expect(screen.queryByText('Locked')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open actions for Collected study' }));
     const edit = screen.getByRole('button', { name: 'Edit & Generate Link' });

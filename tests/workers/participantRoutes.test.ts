@@ -243,6 +243,7 @@ describe('participant routes against the real WorkspaceStore', () => {
     expect(refusedEntry.headers.get('set-cookie')).toBeNull();
     await expect(refusedEntry.json()).resolves.toEqual({
       valid: false,
+      code: 'held',
       error: 'New interviews cannot start right now. Please try again later.',
       retryable: true,
       reason: 'maintenance',
@@ -428,6 +429,7 @@ describe('a link follows its study', () => {
     const { response } = await exchange(code);
     expect(response.status).toBe(403);
     expect(response.headers.get('set-cookie')).toBeNull();
+    await expect(response.json()).resolves.toMatchObject({ valid: false, code: 'invalid' });
   });
 
   it("a study whose provider has no key admits no new entrant and stops an admitted session before any budget is charged", async () => {
@@ -443,7 +445,7 @@ describe('a link follows its study', () => {
 
     const { response, session: entrant } = await exchange(code);
     expect(response.status).toBe(403);
-    await expect(response.json()).resolves.toMatchObject({ error: 'This study is not available yet.' });
+    await expect(response.json()).resolves.toMatchObject({ valid: false, code: 'closed', error: 'This study is not available yet.' });
     expect(entrant).toBeNull();
     for (const refused of [
       await consentPOST(participantRequest('/api/consent', session, { studyId: study.id })),
@@ -456,12 +458,16 @@ describe('a link follows its study', () => {
     expect(await sql('SELECT COUNT(*) AS n FROM budget_windows')).toEqual([{ n: 0 }]);
   });
 
-  it('pausing participant access stops an admitted session', async () => {
+  it('pausing participant access tells a new entrant the study is not open and stops an admitted session', async () => {
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
     const code = await mintCode(study.id);
     const session = await consentedSession(code, study.id);
 
     expect((await editStudy(study.id, { linksEnabled: false })).status).toBe(200);
+    const { response: entry } = await exchange(code);
+    expect(entry.status).toBe(403);
+    expect(entry.headers.get('set-cookie')).toBeNull();
+    await expect(entry.json()).resolves.toMatchObject({ valid: false, code: 'closed' });
     expect((await interviewPOST(participantRequest('/api/interview', session, interviewBody))).status).toBe(403);
     expect((await savePOST(participantRequest('/api/interviews/save', session, saveBody(study.id)))).status).toBe(403);
     expect(await sql('SELECT COUNT(*) AS n FROM interviews')).toEqual([{ n: 0 }]);

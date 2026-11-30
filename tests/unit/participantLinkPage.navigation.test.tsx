@@ -122,8 +122,26 @@ describe('participant link page during a delayed route change', () => {
     render(<ParticipantPage />);
 
     expect(await screen.findByText('Invalid or expired link')).toBeInTheDocument();
+    expect(screen.getByText('Please check that you have the correct link or contact the researcher.')).toBeInTheDocument();
     expect(handover.leaveLinkPage).not.toHaveBeenCalled();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['held', 503, 'This study is briefly unavailable. Please try again in a few minutes.'],
+    ['closed', 403, 'This study is not open at the moment. If you expected it to be open, please contact the researcher.'],
+  ])('says plainly why a link cannot open now (%s), without asking the participant to check the link', async (code, status, message) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ valid: false, code, error: 'server copy' }), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    })));
+
+    render(<ParticipantPage />);
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('Invalid or expired link')).not.toBeInTheDocument();
+    expect(screen.queryByText(/check that you have the correct link/)).not.toBeInTheDocument();
+    expect(screen.queryByText('server copy')).not.toBeInTheDocument();
   });
 });
 

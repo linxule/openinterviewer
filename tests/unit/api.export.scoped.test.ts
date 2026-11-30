@@ -15,8 +15,7 @@ function answer(studyId = 'study-a'): ExplorationAnswer {
   return {
     id: 'answer-a', studyId, question: 'What challenges the hypothesis?', status: 'complete',
     scope: { studyId, selection: { revisions: [1] }, sources: [{ interviewId: 'interview-a', studyRevision: 1, contentHash: 'a'.repeat(64) }], totalSaved: 1, selectedCount: 1, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 0, sourceFingerprint: 'b'.repeat(64) },
-    createdAt: 1, updatedAt: 2, requestFingerprint: 'c'.repeat(64), promptVersion: 1,
-    result: { answer: 'A source-bound answer.', findings: [], limitations: ['One interview.'] },
+    createdAt: 1, updatedAt: 2, requestFingerprint: 'c'.repeat(64),     result: { answer: 'A source-bound answer.', findings: [], limitations: ['One interview.'] },
     execution: { provider: 'gemini', requestedModel: 'fixture', model: 'fixture' },
   };
 }

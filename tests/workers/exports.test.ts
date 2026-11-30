@@ -245,7 +245,7 @@ describe('researcher export paging', () => {
     expect(analysis.map(interview => interview.interview.id)).toEqual(['iv-b2', 'iv-a2', 'iv-b1', 'iv-a1']);
     expect(analysis[3].analysis.model).toBe('gpt-fixture-2026');
     expect((await zip.file('analysis/interviews.csv')!.async('uint8array')).slice(0, 3)).toEqual(new Uint8Array([239, 187, 191]));
-    expect(await zip.file('analysis/README.md')!.async('string')).toContain('Before sharing this file with an AI tool');
+    expect(await zip.file('analysis/README.md')!.async('string')).toContain('Each interview records the model requested for the conversation');
     const csv = await zip.file('summary.csv')!.async('string');
     expect(csv.split('\n')).toHaveLength(5);
     expect(csv).toContain('"complete"');

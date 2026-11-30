@@ -127,8 +127,7 @@ describe('clearSampleWorkspace', () => {
       id: 'sample-answer', studyId: STUDY_ID, question: 'Which synthetic concern is present?',
       scope: { studyId: STUDY_ID, selection: {}, sources: [{ interviewId: input.interviews[0].id, studyRevision: 1, contentHash: 'a'.repeat(64) }],
         totalSaved: 2, selectedCount: 1, excludedCount: 1, unknownProfileCount: 0, pendingAnalysisCount: 0, sourceFingerprint: 'b'.repeat(64) },
-      status: 'running', requestFingerprint: 'c'.repeat(64), createdAt: T0, updatedAt: T0, promptVersion: 1,
-    };
+      status: 'running', requestFingerprint: 'c'.repeat(64), createdAt: T0, updatedAt: T0,     };
     expect((await workspaceStub().reserveExploration({ answer: notebook, keyDigest: 'd'.repeat(64), expectedStudyRevision: 1 })).status).toBe('created');
     expect(await workspaceStub().saveAggregate({
       aggregate: {

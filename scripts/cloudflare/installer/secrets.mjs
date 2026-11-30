@@ -1,7 +1,7 @@
 // Credential generation and protected input. Values live only in
 // memory: they are never logged, written into state files or passed in argv.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants as fsConstants,
@@ -35,9 +35,6 @@ import {
 export const generateWorkspaceId = () => `ws_${randomBytes(16).toString('hex')}`;
 export const generateEpoch = () => `ep_${randomBytes(16).toString('hex')}`;
 export const generateSecret = () => randomBytes(32).toString('base64url');
-
-/** Non-secret fingerprint recorded in the receipt instead of the epoch. */
-export const epochFingerprint = (epoch) => `sha256:${createHash('sha256').update(epoch).digest('hex').slice(0, 16)}`;
 
 function refuse(message) {
   return new InstallerError(message, { exitCode: REFUSED });

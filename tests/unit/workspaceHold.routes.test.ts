@@ -348,7 +348,7 @@ const CASES: HeldCase[] = [
     call: () => exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`)),
     heldRpc: 'getParticipantLink',
     copy: EXCHANGE_COPY,
-    body: { valid: false },
+    body: { valid: false, code: 'held' },
   },
   // Researcher preview (paid; the researcher AI budget admission is its gate).
   {

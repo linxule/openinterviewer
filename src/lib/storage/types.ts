@@ -193,6 +193,8 @@ export type LinkLoadOutcome =
   | { status: 'not-found' }
   | { status: 'expired' }
   | { status: 'revoked' }
+  /** Exchange only: the link is live but the study's participant access is off. */
+  | { status: 'paused' }
   | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' };
 

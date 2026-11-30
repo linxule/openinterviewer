@@ -291,6 +291,7 @@ describe('participant link exchange', () => {
     expect(response.headers.get('set-cookie')).toBeNull();
     await expect(response.json()).resolves.toEqual({
       valid: false,
+      code: 'held',
       error: 'New interviews cannot start right now. Please try again later.',
       retryable: true,
       reason: 'maintenance',

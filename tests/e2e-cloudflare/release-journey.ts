@@ -46,12 +46,9 @@ export async function deletePopulatedStudy(page: Page, studyId: string, intervie
   page.on('request', request => { if (request.method() === 'DELETE') deletions.push(request.url()); });
   await page.getByRole('button', { name: 'Delete study', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Export before deletion', exact: true })).toBeVisible();
+  const permanent = page.getByRole('button', { name: /^Delete study and \d+ interviews?$/ });
+  await expect(permanent).toBeEnabled();
   expect(deletions).toEqual([]);
-  await page.getByRole('button', { name: 'Continue to permanent deletion', exact: true }).click();
-  const permanent = page.getByRole('button', { name: 'Permanently delete study and data', exact: true });
-  await expect(permanent).toBeDisabled();
-  expect(deletions).toEqual([]);
-  await page.getByRole('checkbox', { name: 'I understand that this permanently removes the study and all its live research data.', exact: true }).check();
   if (screenshots) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: screenshots.desktop, fullPage: true });

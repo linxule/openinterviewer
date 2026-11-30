@@ -91,7 +91,7 @@ describe('transcripts Markdown builder', () => {
     expect(participantTermsLine(interview({ conductedByProvider: 'gemini', conductedByModel: 'gemini-2.5-flash' })))
       .toContain('gemini-2.5-flash (Google Gemini)');
     const markdown = buildTranscriptsMarkdown(study, [interview()], exportedAt);
-    expect(markdown).toContain('check it against the consent text your');
+    expect(markdown).not.toContain('Before sharing');
     expect(markdown).toContain('records the model requested for the conversation');
     expect(markdown).not.toContain('which AI held the conversation');
     expect(markdown).toContain('- Exported: 2026-10-08T12:00:00Z');

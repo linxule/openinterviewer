@@ -13,11 +13,7 @@ import { PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_NATIVE_NAMES } from '@/lib/i18n/languages';
 import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
 
-export const AI_SHARING_WARNING = [
-    '> **Before sharing this file with an AI tool:** check it against the consent text your',
-    '> participants accepted. Each interview below records the model requested for the conversation',
-    '> and, for interviews collected before 6.0, what that version\'s consent notice named.',
-].join('\n');
+export const AI_RECORD_NOTE = 'Each interview records the model requested for the conversation and, for interviews collected before 6.0, what that version\'s consent notice named.';
 
 export const TRANSCRIPTS_MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
 
@@ -105,7 +101,7 @@ export function transcriptsMarkdownHeader(study: StoredStudy, count: number, exp
     `- Exported: ${isoUtc(exportedAt.getTime())}`,
     `- Interviews: ${count}`,
     '',
-    AI_SHARING_WARNING,
+    AI_RECORD_NOTE,
     '',
     'Transcript text is quoted exactly as saved. Times are UTC.',
     '',

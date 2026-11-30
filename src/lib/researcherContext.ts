@@ -141,6 +141,8 @@ export const STUDY_CHANGED = {
 export interface ParticipantContextResult {
   valid: boolean;
   code?: typeof STUDY_CHANGED_CODE;
+  /** Set when the study is paused or not runnable yet: the link is fine, the study is not open. */
+  closed?: true;
   context: ResearcherContext | null;
   studyId?: string;
   isAdmin?: boolean;
@@ -308,12 +310,13 @@ async function participantStudyContext(
         context: null,
         error: 'Participant links have been disabled for this study.',
         statusCode: 403,
+        closed: true,
       };
     }
     // Nothing can run an interview without a provider, a model and that
     // provider's key, so no participant consents or spends budget first.
     if (!study.config.aiProvider || !study.config.aiModel || !hasProviderCredential(context, study)) {
-      return { valid: false, context: null, error: 'This study is not available yet.', statusCode: 403 };
+      return { valid: false, context: null, error: 'This study is not available yet.', statusCode: 403, closed: true };
     }
     // The store keeps only the current configuration: a session never
     // continues under prompts or consent text it did not join.

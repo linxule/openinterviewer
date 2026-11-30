@@ -25,7 +25,7 @@ const OPTIONS: { value: VoiceInputMode; label: string; detail: string }[] = [
   {
     value: 'browser',
     label: 'The browser’s own dictation',
-    detail: 'No setup. Chrome sends the audio to Google and Safari to Apple, under their terms, and Firefox does not support it. Use only where your ethics approval allows these processors.',
+    detail: 'No setup. Chrome sends the audio to Google and Safari to Apple, under their terms, and Firefox does not support it.',
   },
 ];
 

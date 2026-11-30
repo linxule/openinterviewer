@@ -9,6 +9,7 @@ import { leaveLinkPage } from '@/lib/participantLinkHandover';
 import { participantLinkCode } from '@/lib/participantLinkPath';
 import { browserMessages } from '@/lib/i18n/useParticipantLanguage';
 import { messagesFor } from '@/lib/i18n/messages';
+import { linkRefusalCode, type LinkRefusalCode } from '@/lib/linkRefusal';
 
 /**
  * Resolves a participant link and hands over to `/consent`. It never renders
@@ -32,7 +33,8 @@ export default function ParticipantPage() {
 
   const beginParticipantSession = useStore((state) => state.beginParticipantSession);
 
-  const [error, setError] = useState<string | null>(null);
+  // A refusal of the link itself asks the participant to check it; any other error is one plain message.
+  const [error, setError] = useState<{ message: string; checkLink: boolean } | null>(null);
   // No study yet, so the browser's language when it is one the app offers;
   // chosen after mount so the server and first client render agree.
   const [copy, setCopy] = useState(() => messagesFor('en').link);
@@ -46,7 +48,7 @@ export default function ParticipantPage() {
     const text = browserMessages().link;
     const loadStudyFromLink = async () => {
       if (!linkCode) {
-        setError(text.noCode);
+        setError({ message: text.noCode, checkLink: true });
         return;
       }
 
@@ -58,7 +60,9 @@ export default function ParticipantPage() {
         if (cancelled) return;
 
         if (!result.valid || !result.data) {
-          setError(text.invalid);
+          const refusal = linkRefusalCode(result.code);
+          const messages: Record<LinkRefusalCode, string> = { held: text.held, closed: text.closed, invalid: text.invalid };
+          setError({ message: messages[refusal], checkLink: refusal === 'invalid' });
           return;
         }
 
@@ -67,7 +71,7 @@ export default function ParticipantPage() {
           sessionHandle?: string;
         };
         if (!resolvedLink.sessionHandle) {
-          setError(text.noSession);
+          setError({ message: text.noSession, checkLink: true });
           return;
         }
         beginParticipantSession(resolvedLink.studyConfig, resolvedLink.sessionHandle);
@@ -76,7 +80,7 @@ export default function ParticipantPage() {
       } catch (err) {
         if (cancelled) return;
         console.error('Error loading study from participant link:', err);
-        setError(text.loadFailed);
+        setError({ message: text.loadFailed, checkLink: true });
       }
     };
 
@@ -91,10 +95,12 @@ export default function ParticipantPage() {
           <Verbatim as="h1" className="text-[28px] font-normal leading-[36px] text-ink-900">
             {copy.unableTitle}
           </Verbatim>
-          <p className="mt-4 font-sans text-[15px] text-ink-700">{error}</p>
-          <p className="mt-2 font-sans text-[13px] text-ink-500">
-            {copy.checkLink}
-          </p>
+          <p className="mt-4 font-sans text-[15px] text-ink-700">{error.message}</p>
+          {error.checkLink && (
+            <p className="mt-2 font-sans text-[13px] text-ink-500">
+              {copy.checkLink}
+            </p>
+          )}
         </div>
       </main>
     );

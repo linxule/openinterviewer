@@ -342,9 +342,6 @@ export default function StudyList() {
                   Questions
                 </th>
                 <th scope="col" className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
-                  Status
-                </th>
-                <th scope="col" className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -352,7 +349,6 @@ export default function StudyList() {
             <tbody>
               {group.studies.map((study) => {
                 const name = study.config.name;
-                const hasCollectedData = study.isLocked || study.interviewCount > 0;
                 return (
                   <tr
                     key={study.id}
@@ -383,11 +379,6 @@ export default function StudyList() {
                     </td>
                     <td className="hidden px-3 py-3 align-top text-[13px] text-ink-700 md:table-cell">
                       <Coordinate>{study.coreQuestionCount}</Coordinate>
-                    </td>
-                    <td className="px-3 py-3 align-top text-[13px] text-ink-700">
-                      <span className={hasCollectedData ? 'text-ink-500' : 'text-success'}>
-                        {hasCollectedData ? 'Collected data' : 'Editable'}
-                      </span>
                     </td>
                     <td
                       className="relative px-3 py-3 align-top text-[13px]"

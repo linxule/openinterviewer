@@ -262,7 +262,6 @@ export function newReceipt({ install, environment, accountId, names, workspaceId
     origin,
     originSource: origin ? 'explicit' : 'workers.dev',
     workersDevUrl: null,
-    epochFingerprint: null,
     resources: {},
     secrets: { attemptedAt: null, epochGeneratedAt: null },
     operatorToken: null,

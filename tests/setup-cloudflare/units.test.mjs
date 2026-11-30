@@ -20,7 +20,6 @@ import {
 } from '../../scripts/cloudflare/installer/model.mjs';
 import {
   assertIndependent,
-  epochFingerprint,
   generateEpoch,
   generateSecret,
   generateWorkspaceId,
@@ -249,8 +248,6 @@ test('generated identities and secrets have the required shapes', () => {
   assert.match(generateWorkspaceId(), /^ws_[a-f0-9]{32}$/);
   const epoch = generateEpoch();
   assert.match(epoch, /^ep_[a-f0-9]{32}$/);
-  assert.match(epochFingerprint(epoch), /^sha256:[a-f0-9]{16}$/);
-  assert.ok(!epochFingerprint(epoch).includes(epoch.slice(3)));
   const secrets = Array.from({ length: 50 }, generateSecret);
   assert.equal(new Set(secrets).size, 50);
   for (const secret of secrets) assert.match(secret, /^[A-Za-z0-9_-]{43}$/);

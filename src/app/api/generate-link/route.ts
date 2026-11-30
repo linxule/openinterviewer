@@ -24,6 +24,7 @@ import { PARTICIPANT_EXCHANGE_HELD_COPY, researcherHeldCopy, workspaceHeldRespon
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { resolveWorkspaceStore } from '@/lib/storage/resolve';
 import type { LinkLoadOutcome, WorkspaceStorePort } from '@/lib/storage/types';
+import type { LinkRefusalCode } from '@/lib/linkRefusal';
 
 const STUDY_ID_PATTERN = /^[a-zA-Z0-9-]+$/;
 const ROUTE = '/api/generate-link';
@@ -190,7 +191,7 @@ export async function GET(request: Request) {
     }
 
     const loaded = await exchangeLink(code);
-    const linkDenied = linkStorageFailureResponse(loaded, 'participant', { valid: false }, NO_STORE);
+    const linkDenied = linkStorageFailureResponse(loaded, 'participant', { valid: false, code: 'held' satisfies LinkRefusalCode }, NO_STORE);
     if (linkDenied) return linkDenied;
     // A draining, frozen or recovering workspace starts no new collection;
     // other holds need operator action.
@@ -199,12 +200,18 @@ export async function GET(request: Request) {
         route: ROUTE,
         reason: loaded.reason,
         ...PARTICIPANT_EXCHANGE_HELD_COPY,
-        body: { valid: false },
+        body: { valid: false, code: 'held' satisfies LinkRefusalCode },
       });
+    }
+    if (loaded.status === 'paused') {
+      return NextResponse.json(
+        { valid: false, code: 'closed' satisfies LinkRefusalCode, error: 'Participant links have been disabled for this study.' },
+        { status: 403, headers: NO_STORE },
+      );
     }
     if (loaded.status !== 'found') {
       return NextResponse.json(
-        { valid: false, error: 'This participant link is invalid, expired, or revoked.' },
+        { valid: false, code: 'invalid' satisfies LinkRefusalCode, error: 'This participant link is invalid, expired, or revoked.' },
         { status: 403, headers: NO_STORE },
       );
     }
@@ -212,8 +219,9 @@ export async function GET(request: Request) {
     const sessionHandle = crypto.randomUUID();
     const live = await participantEntryContext(loaded.link, sessionHandle);
     if (!live.valid || !live.study) {
+      const refusal: LinkRefusalCode = live.statusCode === 503 ? 'held' : live.closed ? 'closed' : 'invalid';
       return NextResponse.json(
-        { valid: false, error: live.error || 'Participant link is no longer active', retryable: live.retryable },
+        { valid: false, code: refusal, error: live.error || 'Participant link is no longer active', retryable: live.retryable },
         { status: live.statusCode ?? 403, headers: NO_STORE }
       );
     }
@@ -250,7 +258,7 @@ export async function GET(request: Request) {
       requestId: createRequestId(request.headers.get('x-request-id')),
     }, error);
     return NextResponse.json(
-      { valid: false, error: 'Invalid or expired token' },
+      { valid: false, code: 'invalid' satisfies LinkRefusalCode, error: 'Invalid or expired token' },
       { status: 400, headers: NO_STORE }
     );
   }

@@ -3,7 +3,7 @@ import type { StoredInterview } from '@/types';
 import { analysisStatus } from '@/lib/analysisState';
 import { csvCell } from '@/lib/csv';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
-import { AI_SHARING_WARNING, escapeMarkdownInline } from './transcriptsMarkdown';
+import { AI_RECORD_NOTE, escapeMarkdownInline } from './transcriptsMarkdown';
 
 export const ANALYSIS_SCHEMA = 'openinterviewer.analysis.v1';
 export const DEFINITION_UNAVAILABLE = '(definition unavailable)';
@@ -187,7 +187,7 @@ export function analysisReadme(columns: ProfileColumn[]): string {
 export function* analysisReadmeParts(columns: ProfileColumn[]): Generator<string> {
   yield `# Analysis files
 
-${AI_SHARING_WARNING}
+${AI_RECORD_NOTE}
 
 These views use each interview's own saved collectionConfig and consent/provider records, never today's study configuration. See consent in JSONL for what was recorded for each participant. Unknown optional values are omitted from JSONL and blank in CSV; explicit null profile values remain null in JSONL. Missing history is not reconstructed. All timestamps are ISO UTC.
 

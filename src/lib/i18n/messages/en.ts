@@ -12,6 +12,10 @@ export interface Messages {
     checkLink: string;
     noCode: string;
     invalid: string;
+    /** The installation is briefly held: try again later. */
+    held: string;
+    /** The study is paused or not runnable yet. */
+    closed: string;
     noSession: string;
     loadFailed: string;
   };
@@ -28,7 +32,6 @@ export interface Messages {
     followUpsHint: string;
     feedback: string;
     feedbackHint: string;
-    estimatedTime: string;
     dataNoticeLabel: string;
     /** Always shown in the data notice: the interviewer is an AI, run on services the researcher chose. */
     aiProcessing: string;
@@ -119,6 +122,8 @@ export const en: Messages = {
     checkLink: 'Please check that you have the correct link or contact the researcher.',
     noCode: 'No participant link code provided',
     invalid: 'Invalid or expired link',
+    held: 'This study is briefly unavailable. Please try again in a few minutes.',
+    closed: 'This study is not open at the moment. If you expected it to be open, please contact the researcher.',
     noSession: 'The participant session could not be established',
     loadFailed: 'Failed to load study configuration',
   },
@@ -142,7 +147,6 @@ export const en: Messages = {
     followUpsHint: 'To better understand your perspective',
     feedback: 'A final question for your feedback',
     feedbackHint: 'Your thoughts on the interview itself',
-    estimatedTime: 'Estimated time: 10-15 minutes',
     dataNoticeLabel: 'Data notice:',
     aiProcessing: 'The interviewer is an AI system. Your responses are processed by AI services the researcher has chosen.',
     controller: 'The researcher is the study\'s data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details.',
@@ -183,7 +187,7 @@ export const en: Messages = {
     completePreviewBody: 'Continue to generate the preview analysis. Preview responses will not be added to study data.',
     continueSave: 'Continue to save interview',
     continuePreview: 'Continue preview',
-    greetingFailed: 'The interviewer could not start. This is not an AI reply — please try again.',
+    greetingFailed: 'The interviewer could not start. Please try again.',
     replyFailed: 'The interviewer could not reply. Please try sending again.',
     studyChanged: 'This study was updated, so this interview cannot continue. Reopen your study link and start again.',
     tryAgain: 'Try again',

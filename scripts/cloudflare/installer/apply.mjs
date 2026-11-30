@@ -34,7 +34,6 @@ import {
 import {
   assertIndependent,
   composeSecretSet,
-  epochFingerprint,
   generateEpoch,
   generateWorkspaceId,
   readProtectedInput,
@@ -247,7 +246,6 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
       bootstrap: options['import-target'] ? 'recovery' : 'open',
       analysisLanguage: options['analysis-language'] !== undefined ? validateAnalysisLanguage(options['analysis-language']) : null,
     });
-    receipt.epochFingerprint = epochFingerprint(epoch);
     receipt.secrets.epochGeneratedAt = now();
     markPhase(receipt, 'preflight');
     markPhase(receipt, 'identity');
@@ -407,7 +405,6 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
         // Rule: until the secrets phase completes, the epoch exists only in
         // memory; an interrupted apply therefore gets a fresh one here.
         epoch = registry.add(generateEpoch());
-        receipt.epochFingerprint = epochFingerprint(epoch);
         receipt.secrets.epochGeneratedAt = now();
       }
       const values = composeSecretSet({ supplied: secretInput.supplied, providerKeys, epoch });

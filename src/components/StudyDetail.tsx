@@ -66,8 +66,7 @@ function ConductingModelsNotice({
     <Notice tone="neutral" eyebrow={`Conducted with ${recordedModelCount} models`} className="mb-6">
       <Coordinate className="mt-1 block">{countsLine}</Coordinate>
       <p className="mt-1 text-[13px] text-ink-700">
-        Switching models is recorded on each interview, not blocked. Keeping one model across a study
-        makes interviews easier to compare.
+        Switching models is recorded on each interview, not blocked.
       </p>
     </Notice>
   );
@@ -139,9 +138,8 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingTranscripts, setIsExportingTranscripts] = useState(false);
-  const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0);
+  // The revision the deletion was opened at; null while it is closed.
   const [deleteRevision, setDeleteRevision] = useState<number | null>(null);
-  const [deleteAcknowledged, setDeleteAcknowledged] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const activeStudyId = useRef(studyId);
   useEffect(() => { activeStudyId.current = studyId; }, [studyId]);
@@ -377,7 +375,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   };
 
   useEffect(() => {
-    setDeleteStep(0); setExplorationVisited(false);
+    setDeleteRevision(null); setExplorationVisited(false);
     setIsTogglingLinks(false); setIsGeneratingAggregate(false); setIsGeneratingFollowup(false);
     setIsExporting(false); setIsDeleting(false); setGeneratingLink(false); setParticipantLink(null); setCopied(false);
     setSelectedDataset(null); setDatasetSelection(undefined); setLifecycleError(null);
@@ -658,7 +656,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
     );
   }
 
-  const hasCollectedData = study.isLocked || study.interviewCount > 0;
   const tabs: { id: TabType; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'explore', label: 'Explore' },
@@ -692,9 +689,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
             {pendingAnalysisInterviews.length > 0 ? ` · ${pendingAnalysisInterviews.length} awaiting analysis` : ''}
           </span>
           <Coordinate>Created {formatDate(study.createdAt)}</Coordinate>
-          <span className={`font-sans text-[13px] ${hasCollectedData ? 'text-ink-500' : 'text-success'}`}>
-            {hasCollectedData ? 'Collected data' : 'Editable'}
-          </span>
         </div>
       </div>
 
@@ -1018,7 +1012,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
           <section className="border-y border-ink-300 py-4">
             <h3 className="font-sans text-[15px] font-semibold text-ink-900">Study controls</h3>
             <Coordinate className="mt-2 block">{`Collection revision ${study.revision}`}</Coordinate>
-            <p className="mt-2 max-w-measure text-[13px] text-ink-700">A collection-configuration edit advances the revision and invalidates earlier participant authority. Retained interviews remain available; choose their revisions explicitly for analysis. Pausing access does not change the protocol revision.</p>
+            <p className="mt-2 max-w-measure text-[13px] text-ink-700">Editing advances the revision. Links keep working; anyone in the middle of an interview has to start again. Retained interviews remain available; choose their revisions explicitly for analysis. Pausing access does not change the protocol revision.</p>
             <div className="mt-3 flex flex-wrap gap-3">
               <Button variant="primary" onClick={() => router.push(`/setup?prefill=edit&studyId=${encodeURIComponent(studyId)}`)}>Edit study</Button>
               <Button variant="quiet" disabled={isExporting} onClick={() => void handleExportStudy()} title="ZIP with raw records, transcripts, saved analyses, and analysis JSONL/CSV files with a data dictionary">{isExporting ? 'Preparing study export…' : 'Export this study'}</Button>
@@ -1274,9 +1268,8 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
           <section id="danger-zone" tabIndex={-1} className="scroll-mt-8 border-t border-ink-300 pt-5">
             <h3 className="font-sans text-[17px] font-semibold text-error">Danger Zone</h3>
             <p className="mt-2 max-w-measure text-[13px] text-ink-700">Permanently delete this study, all associated interviews, analyses, participant links and notebook answers from the application’s live store. Downloaded exports, external backups and already-started provider requests cannot be recalled.</p>
-            {deleteStep === 0 && <Button variant="quiet" className="mt-3" onClick={() => { setDeleteStep(1); setDeleteRevision(study.revision); setDeleteAcknowledged(false); }}>Delete study</Button>}
-            {deleteStep === 1 && <div className="mt-4 border-t border-ink-300 pt-4"><p className="text-[15px] text-ink-900">{`Delete “${study.config.name}” and ${study.interviewCount} associated interviews?`}</p><p className="mt-2 text-[13px] text-ink-700">Export this study first if you want a copy. Deletion cannot be undone.</p><div className="mt-3 flex flex-wrap gap-3"><Button variant="quiet" disabled={isExporting} onClick={() => void handleExportStudy()}>Export before deletion</Button><Button variant="primary" onClick={() => setDeleteStep(2)}>Continue to permanent deletion</Button><Button variant="quiet" onClick={() => setDeleteStep(0)}>Cancel deletion</Button></div></div>}
-            {deleteStep === 2 && <div className="mt-4 border-t border-ink-300 pt-4"><Coordinate className="block">{`Study ${studyId} · confirmed revision ${deleteRevision}`}</Coordinate><label className="mt-3 flex min-h-11 items-start gap-2 text-[13px] text-ink-900"><input type="checkbox" checked={deleteAcknowledged} disabled={isDeleting} onChange={event => setDeleteAcknowledged(event.target.checked)} className="mt-1" />I understand that this permanently removes the study and all its live research data.</label><div className="mt-3 flex flex-wrap gap-3"><Button variant="primary" disabled={!deleteAcknowledged || isDeleting} onClick={() => void handleDeleteStudy()}>{isDeleting ? 'Confirming deletion…' : 'Permanently delete study and data'}</Button><Button variant="quiet" disabled={isDeleting} onClick={() => setDeleteStep(0)}>Cancel deletion</Button></div></div>}
+            {deleteRevision === null && <Button variant="quiet" className="mt-3" onClick={() => setDeleteRevision(study.revision)}>Delete study</Button>}
+            {deleteRevision !== null && <div className="mt-4 border-t border-ink-300 pt-4"><p className="text-[15px] text-ink-900">{`Delete “${study.config.name}” and ${study.interviewCount} associated interviews?`}</p><p className="mt-2 text-[13px] text-ink-700">Export this study first if you want a copy. Deletion cannot be undone.</p><div className="mt-3 flex flex-wrap gap-3"><Button variant="quiet" disabled={isExporting || isDeleting} onClick={() => void handleExportStudy()}>Export before deletion</Button><Button variant="primary" disabled={isDeleting} onClick={() => void handleDeleteStudy()}>{isDeleting ? 'Deleting…' : `Delete study and ${study.interviewCount} interview${study.interviewCount === 1 ? '' : 's'}`}</Button><Button variant="quiet" disabled={isDeleting} onClick={() => setDeleteRevision(null)}>Cancel deletion</Button></div></div>}
           </section>
         </div>
       )}

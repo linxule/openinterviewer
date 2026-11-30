@@ -82,7 +82,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.equal(receipt.lastVerification.status, 'ready');
 
     const [uploaded] = sandbox.capturedSecrets();
-    assert.equal(receipt.epochFingerprint, `sha256:${digest(uploaded.ANALYSIS_RECOVERY_EPOCH).slice(0, 16)}`);
+    assert.equal(Object.hasOwn(receipt, 'epochFingerprint'), false);
     assert.match(uploaded.ANALYSIS_RECOVERY_EPOCH, /^ep_[a-f0-9]{32}$/);
     for (const name of ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN']) {
       assert.match(uploaded[name], /^[A-Za-z0-9_-]{43}$/);
@@ -235,8 +235,6 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.equal(state.secretBulkCalls.length, 1);
     const receipt = sandbox.receipt();
     const [uploaded] = sandbox.capturedSecrets();
-    assert.notEqual(receipt.epochFingerprint, interrupted.epochFingerprint, 'an epoch that was never set is regenerated on resume');
-    assert.equal(receipt.epochFingerprint, `sha256:${digest(uploaded.ANALYSIS_RECOVERY_EPOCH).slice(0, 16)}`);
     assert.equal(state.workers['oi-acme'].secrets.ANALYSIS_RECOVERY_EPOCH, digest(uploaded.ANALYSIS_RECOVERY_EPOCH));
     assert.equal(readFileSync(sandbox.tokenFile, 'utf8').trim(), uploaded.OPERATOR_TOKEN);
     assertNoSecretLeak(sandbox, [first, resumed]);
@@ -246,7 +244,6 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     const sandbox = await createSandbox(t, { state: { failures: [{ at: 'secret bulk', when: 'after' }] } });
     const first = await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets() });
     assert.notEqual(first.code, 0);
-    const interrupted = sandbox.receipt();
     const hashes = { ...sandbox.state().workers['oi-acme'].secrets };
     assert.equal(sandbox.state().secretBulkCalls.length, 1);
 
@@ -257,7 +254,6 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     const state = sandbox.state();
     assert.equal(state.secretBulkCalls.length, 1);
     assert.deepEqual(state.workers['oi-acme'].secrets, hashes);
-    assert.equal(sandbox.receipt().epochFingerprint, interrupted.epochFingerprint);
     assertNoSecretLeak(sandbox, [first, resumed]);
   });
 
@@ -353,7 +349,6 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.deepEqual(stagingReceipt.names, { worker: 'oi-acme-staging', queue: 'oi-acme-staging-analysis', deadLetterQueue: 'oi-acme-staging-analysis-dlq' });
     assert.equal(stagingReceipt.origin, 'https://oi-acme-staging.fixture-sub.workers.dev');
     assert.notEqual(stagingReceipt.workspaceId, prodReceipt.workspaceId);
-    assert.notEqual(stagingReceipt.epochFingerprint, prodReceipt.epochFingerprint);
     const state = sandbox.state();
     assert.deepEqual(state.queueCreates, ['oi-acme-analysis', 'oi-acme-analysis-dlq', 'oi-acme-staging-analysis', 'oi-acme-staging-analysis-dlq']);
     assert.deepEqual(state.secretBulkCalls.map((call) => call.worker), ['oi-acme', 'oi-acme-staging']);

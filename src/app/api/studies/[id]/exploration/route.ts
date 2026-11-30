@@ -54,7 +54,7 @@ export async function POST(request: Request, params: Params) {
     const question = input.question.trim();
     const selection = normalizeDatasetSelection(input.selection);
     const parentAnswerId = input.parentAnswerId;
-    const requestFingerprint = await datasetDigest({ question, selection, parentAnswerId: parentAnswerId ?? null, promptVersion: 1 });
+    const requestFingerprint = await datasetDigest({ question, selection, parentAnswerId: parentAnswerId ?? null });
     // `researcherId: null` is a fixed member of the digest input: stored
     // request-key receipts were hashed with it.
     const keyDigest = await datasetDigest({ studyId: id, researcherId: null, key });
@@ -88,7 +88,7 @@ export async function POST(request: Request, params: Params) {
     const now = Date.now();
     const answer: ExplorationAnswer = { id: crypto.randomUUID(), studyId: id, question,
       ...(parentAnswerId ? { parentAnswerId } : {}), scope: dataset.description.manifest,
-      createdAt: now, updatedAt: now, status: 'running', requestFingerprint, promptVersion: 1 };
+      createdAt: now, updatedAt: now, status: 'running', requestFingerprint };
     const reserved = await notebook.reserve({ answer, expectedStudyRevision: study.revision, keyDigest });
     if (reserved.status === 'replay') return noStoreJson({ answer: await recoverInterruptedAnswer(notebook, reserved.answer) });
     if (reserved.status !== 'created') {

@@ -38,4 +38,14 @@ describe('Consent pluralization', () => {
 
     expect(screen.getByText(/2 core questions about your experiences/)).toBeInTheDocument();
   });
+
+  it('states no duration of its own: only the researcher\'s consent text can say how long it takes', () => {
+    useStore.getState().beginParticipantSession(
+      makeStudyConfig({ id: 'study-duration', coreQuestions: Array.from({ length: 20 }, (_, i) => `Question ${i + 1}?`) }),
+      'participant-handle-duration-123456'
+    );
+    render(<Consent />);
+
+    expect(document.body).not.toHaveTextContent(/minutes/);
+  });
 });

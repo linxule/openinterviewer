@@ -170,6 +170,7 @@ export function isExplorationProviderPayload(value: unknown): value is Explorati
   return response(value, isExplorationQuoteClaim);
 }
 
+/** A stored answer may still carry `promptVersion`, which nothing reads. */
 export function isExplorationAnswer(value: unknown): value is ExplorationAnswer {
   if (!record(value) || !closed(value, [
     'id', 'studyId', 'question', 'parentAnswerId', 'scope', 'createdAt', 'updatedAt',
@@ -180,7 +181,7 @@ export function isExplorationAnswer(value: unknown): value is ExplorationAnswer 
     || !isDatasetManifest(value.scope) || value.scope.studyId !== value.studyId
     || value.scope.selectedCount < 1 || value.scope.selectedCount > MAX_EXPLORATION_SELECTED_INTERVIEWS
     || !integer(value.createdAt) || !integer(value.updatedAt, value.createdAt)
-    || !isExplorationDigest(value.requestFingerprint) || value.promptVersion !== 1) return false;
+    || !isExplorationDigest(value.requestFingerprint)) return false;
   if (value.status === 'complete') {
     if (!isExplorationResponse(value.result) || !isProviderExecution(value.execution) || value.failureKind !== undefined) return false;
     const sourceIds = new Set(value.scope.sources.map(source => source.interviewId));

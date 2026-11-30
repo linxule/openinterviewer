@@ -12,7 +12,7 @@ const response: ExplorationResponse = { answer: 'A provisional interpretation, n
     quote: 'I could not open it.' }], challenging: [], uncertain: [] }], limitations: ['One synthetic source.'] };
 const execution = { provider: 'gemini' as const, requestedModel: 'fixture-requested', model: 'fixture-served' };
 const answer: ExplorationAnswer = { id: 'answer-a', studyId: 'study-a', question: 'What challenged access?', createdAt: 1,
-  updatedAt: 1, status: 'running', requestFingerprint: digest, promptVersion: 1,
+  updatedAt: 1, status: 'running', requestFingerprint: digest,
   scope: { studyId: 'study-a', selection: {}, sources: [{ interviewId: 'interview-a', studyRevision: 1, contentHash: digest }],
     totalSaved: 1, selectedCount: 1, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 1, sourceFingerprint: digest },
 };
@@ -27,6 +27,11 @@ describe('portable closed exploration validators', () => {
       expect(parseDatasetSelection(value)).toBeNull();
     }
     expect(parseDatasetSelection({ interviewIds: [], revisions: [], filters: [] })).toEqual({ interviewIds: [], revisions: [], filters: [] });
+  });
+
+  it('reads a stored answer that carries the retired promptVersion stamp as before', () => {
+    expect(isExplorationAnswer(answer)).toBe(true);
+    expect(isExplorationAnswer({ ...answer, promptVersion: 1 })).toBe(true);
   });
 
   it('checks attempt state and study/scope identity rather than merely accepting JSON', () => {

@@ -88,7 +88,6 @@ export interface ExplorationAnswer {
   result?: ExplorationResponse;
   execution?: RecordedExecution;
   failureKind?: string;
-  promptVersion: 1;
 }
 
 export interface ExplorationReservation {

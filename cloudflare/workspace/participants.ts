@@ -176,7 +176,8 @@ export async function getParticipantLink(ws: WorkspaceContext, input: Rpc.GetLin
       if (state.status === 'found' && purpose !== 'researcher') {
         const row = readStudyRow(ws, state.link.studyId);
         const study = row ? decodeStudyRow(row) : null;
-        if (!study || study.config.linksEnabled === false) return { status: 'not-found' };
+        if (!study) return { status: 'not-found' };
+        if (study.config.linksEnabled === false) return purpose === 'exchange' ? { status: 'paused' } : { status: 'not-found' };
       }
       return state;
     });
