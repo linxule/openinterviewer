@@ -1,10 +1,122 @@
-// Memos on a study, an interview, a passage, a code or a pattern; only the
-// author edits or deletes one. Until this module is built, each method replies
-// `unavailable`.
+// Memos: a person's notes on a study, an interview, a passage, a code or a
+// pattern of a comparison. Anyone who can edit writes one; only its author
+// edits or deletes it; two people's memos on one target are two rows. A
+// memo's text is stored as written.
 
-import { notBuilt, type ResearcherStep } from './access';
+import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '../../src/lib/reading/types';
+import type { ResearcherStep } from './access';
+import { bumpMutationSeq } from './context';
+import { peopleByIds } from './names';
+import { deletePassages, inCodebook, studyOf } from './passages';
 
-export const listMemos: ResearcherStep<'listMemos'> = notBuilt;
-export const addMemo: ResearcherStep<'addMemo'> = notBuilt;
-export const editMemo: ResearcherStep<'editMemo'> = notBuilt;
-export const deleteMemo: ResearcherStep<'deleteMemo'> = notBuilt;
+export type MemoRow = { id: string; study_id: string; target_json: string; author_id: string; at: number; edited_at: number | null; text: string };
+const COLUMNS = 'id, study_id, target_json, author_id, at, edited_at, text';
+
+/** The one row-to-memo mapping. */
+export function memoOf(row: MemoRow): Memo {
+  return {
+    id: row.id,
+    studyId: row.study_id,
+    target: JSON.parse(row.target_json),
+    by: row.author_id,
+    at: row.at,
+    editedAt: row.edited_at,
+    text: row.text,
+  };
+}
+
+function readMemo(sql: SqlStorage, memoId: string): Memo | null {
+  const row = sql.exec<MemoRow>(`SELECT ${COLUMNS} FROM memos WHERE id = ?`, memoId).toArray()[0];
+  return row ? memoOf(row) : null;
+}
+
+/**
+ * The target as stored, when it is in the study: an interview or a passage
+ * that has been deleted takes no new memo, so none outlives it.
+ */
+function targetIn(sql: SqlStorage, studyId: string, target: MemoTarget): MemoTarget | null {
+  switch (target.kind) {
+    case 'study':
+      return { kind: 'study' };
+    case 'code':
+      return inCodebook(sql, studyId, target.codeId) ? { kind: 'code', codeId: target.codeId } : null;
+    case 'interview': {
+      const stored = { kind: 'interview', interviewId: target.interviewId } as const;
+      return studyOf(sql, stored) === studyId ? stored : null;
+    }
+    case 'passage': {
+      const stored = { kind: 'passage', passageId: target.passageId } as const;
+      return studyOf(sql, stored) === studyId ? stored : null;
+    }
+    case 'pattern': {
+      const stored = { kind: 'pattern', crossCaseId: target.crossCaseId, patternId: target.patternId } as const;
+      return studyOf(sql, stored) === studyId ? stored : null;
+    }
+  }
+}
+
+/** The reply for a text outside 1 to MAX_MEMO_CHARS, which the table refuses. */
+function outOfBounds(text: string): { status: 'too-long' } | { status: 'unavailable' } | null {
+  if (text.length > MAX_MEMO_CHARS) return { status: 'too-long' };
+  return text.length === 0 ? { status: 'unavailable' } : null;
+}
+
+export const listMemos: ResearcherStep<'listMemos'> = (ws, _grant, input) => {
+  const memos = ws.sql
+    .exec<MemoRow>(`SELECT ${COLUMNS} FROM memos WHERE study_id = ? AND target_key = ? ORDER BY at, id`, input.studyId, targetKey(input.target))
+    .toArray()
+    .map(memoOf);
+  return { status: 'memos', memos, people: peopleByIds(ws, memos.map((memo) => memo.by)) };
+};
+
+export const addMemo: ResearcherStep<'addMemo'> = (ws, grant, input) => {
+  if (!grant.person) return { status: 'forbidden' };
+  const refused = outOfBounds(input.text);
+  if (refused) return refused;
+  const target = targetIn(ws.sql, input.studyId, input.target);
+  if (!target) return { status: 'not-found' };
+  const memo: Memo = { id: crypto.randomUUID(), studyId: input.studyId, target, by: grant.person.id, at: input.now, editedAt: null, text: input.text };
+  ws.sql.exec(
+    'INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    memo.id, memo.studyId, targetKey(target), JSON.stringify(target), memo.by, memo.at, memo.text,
+  );
+  bumpMutationSeq(ws.sql, input.now);
+  return { status: 'added', memo };
+};
+
+export const editMemo: ResearcherStep<'editMemo'> = (ws, grant, input) => {
+  const memo = readMemo(ws.sql, input.memoId);
+  if (!memo) return { status: 'not-found' };
+  if (memo.by !== grant.person?.id) return { status: 'not-yours' };
+  const refused = outOfBounds(input.text);
+  if (refused) return refused;
+  const shown = memo.editedAt ?? memo.at;
+  if (shown !== input.expectedAt) return { status: 'conflict', current: memo };
+  // The edit time is what the next edit is compared with, so it always moves forward.
+  const saved: Memo = { ...memo, text: input.text, editedAt: Math.max(input.now, shown + 1) };
+  ws.sql.exec('UPDATE memos SET text = ?, edited_at = ? WHERE id = ?', saved.text, saved.editedAt, saved.id);
+  bumpMutationSeq(ws.sql, input.now);
+  return { status: 'saved', memo: saved };
+};
+
+export const deleteMemo: ResearcherStep<'deleteMemo'> = (ws, grant, input) => {
+  const memo = readMemo(ws.sql, input.memoId);
+  if (!memo) return { status: 'not-found' };
+  if (memo.by !== grant.person?.id) return { status: 'not-yours' };
+  ws.sql.exec('DELETE FROM memos WHERE id = ?', memo.id);
+  bumpMutationSeq(ws.sql, Date.now());
+  return { status: 'deleted' };
+};
+
+/**
+ * Everything people and models marked on one interview: its passages, the
+ * decisions on them, and the memos on it and on them. `deleteInterview` calls
+ * this in the transaction that removes the interview.
+ */
+export function deleteInterviewMarks(ws: { sql: SqlStorage }, studyId: string, interviewId: string): void {
+  const targets: MemoTarget[] = [
+    { kind: 'interview', interviewId },
+    ...deletePassages(ws.sql, interviewId).map((passageId) => ({ kind: 'passage' as const, passageId })),
+  ];
+  for (const target of targets) ws.sql.exec('DELETE FROM memos WHERE study_id = ? AND target_key = ?', studyId, targetKey(target));
+}
