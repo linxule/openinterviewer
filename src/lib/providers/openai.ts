@@ -136,7 +136,6 @@ export class OpenAIProvider implements AIProvider {
     studyConfig: StudyConfig,
     participantProfile: ParticipantProfile | null,
     questionProgress: QuestionProgress,
-    currentContext: string,
   ): Promise<AIInterviewResponse> {
     const response = await this.createResponse({
       model: this.model,
@@ -145,7 +144,6 @@ export class OpenAIProvider implements AIProvider {
         studyConfig,
         participantProfile,
         questionProgress,
-        currentContext,
       ),
       schema: interviewResponseSchema,
       schemaName: 'interview_response',

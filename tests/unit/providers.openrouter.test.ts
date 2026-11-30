@@ -80,7 +80,6 @@ describe('OpenRouterProvider', () => {
       studyConfig(),
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     );
 
     const request = sendMock.mock.calls[0][0];
@@ -107,7 +106,7 @@ describe('OpenRouterProvider', () => {
     sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson()), { model: custom }));
     const progress = { questionsAsked: [], total: 1, currentPhase: 'background' as const, isComplete: false };
     const turn = (model: string) => new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter'))
-      .generateInterviewResponse([], makeStudyConfig({ aiProvider: 'openrouter', aiModel: model, enableReasoning: true }), null, progress, '');
+      .generateInterviewResponse([], makeStudyConfig({ aiProvider: 'openrouter', aiModel: model, enableReasoning: true }), null, progress);
 
     await turn(custom);
     await turn(DEFAULT_OPENROUTER_MODEL);
@@ -162,7 +161,6 @@ describe('OpenRouterProvider', () => {
       makeStudyConfig({ aiProvider: 'openrouter', aiModel: model }),
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     );
 
     const nullableEnums: unknown[] = [];
@@ -247,7 +245,6 @@ describe('OpenRouterProvider', () => {
       studyConfig(),
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     )).rejects.toMatchObject({ kind: 'config' });
     expect(sendMock).toHaveBeenCalledTimes(1);
   });

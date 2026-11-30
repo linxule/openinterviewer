@@ -48,7 +48,6 @@ export const generateInterviewResponse = async (
   studyConfig: StudyConfig,
   participantProfile: ParticipantProfile | null,
   questionProgress: QuestionProgress,
-  currentContext: string,
   researcherPreview = false,
   participantSessionHandle?: string | null,
   language?: InterviewLanguage
@@ -65,7 +64,6 @@ export const generateInterviewResponse = async (
         studyConfig,
         participantProfile,
         questionProgress,
-        currentContext,
         ...(language ? { language } : {})
       })
     });

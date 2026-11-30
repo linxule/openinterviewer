@@ -30,7 +30,6 @@ function seedStore(overrides: Partial<ReturnType<typeof useStore.getState>> = {}
       { id: 'm-1', role: 'ai', content: 'Hello, tell me about yourself.', timestamp: 1000 },
       { id: 'm-2', role: 'user', content: 'I am a fixture participant.', timestamp: 2000 },
     ],
-    contextEntries: [],
     isAiThinking: false,
     ...overrides,
   });

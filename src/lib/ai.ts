@@ -32,7 +32,6 @@ export interface AIProvider {
     studyConfig: StudyConfig,
     participantProfile: ParticipantProfile | null,
     questionProgress: QuestionProgress,
-    currentContext: string
   ): Promise<AIInterviewResponse>;
 
   getInterviewGreeting(studyConfig: StudyConfig): Promise<string>;

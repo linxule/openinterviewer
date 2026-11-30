@@ -164,7 +164,6 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
       const turn = await adapter.generateInterviewResponse(
         TRANSCRIPT.slice(0, 2), study, null,
         { questionsAsked: [0], total: study.coreQuestions.length, currentPhase: 'core-questions', isComplete: false },
-        '',
       );
       console.log(JSON.stringify({
         smoke: 'conversation-turn', provider, requestedModel: model, greetingEffort: 'low', turnEffort: process.env.SMOKE_TURN,

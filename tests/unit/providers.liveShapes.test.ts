@@ -119,7 +119,6 @@ describe('claudeOutputSchema', () => {
       makeStudyConfig({ aiProvider: 'claude', aiModel: DEFAULT_CLAUDE_MODEL }),
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     );
     expect(providerRequest.mock.calls[0][0].output_config.format.schema).toEqual(claudeOutputSchema(interviewResponseSchema));
   });

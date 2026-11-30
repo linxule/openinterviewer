@@ -79,7 +79,6 @@ async function callInterview(preview: boolean, handle?: string | null) {
     makeStudyConfig(),
     profile,
     progress,
-    '',
     preview,
     handle,
   );

@@ -104,10 +104,10 @@ describe('prompts', () => {
 
   it('tells the interviewer the participant\'s language, and leaves studies without the setting unchanged', () => {
     const legacy = makeStudyConfig();
-    expect(buildInterviewSystemPrompt(legacy, null, progress, '')).not.toContain('INTERVIEW LANGUAGE');
+    expect(buildInterviewSystemPrompt(legacy, null, progress)).not.toContain('INTERVIEW LANGUAGE');
     expect(buildGreetingPrompt(legacy)).not.toContain('INTERVIEW LANGUAGE');
     const japanese = configForParticipantLanguage(multilingual, 'ja');
-    expect(buildInterviewSystemPrompt(japanese, null, progress, '')).toContain('INTERVIEW LANGUAGE: Japanese (日本語).');
+    expect(buildInterviewSystemPrompt(japanese, null, progress)).toContain('INTERVIEW LANGUAGE: Japanese (日本語).');
     expect(buildGreetingPrompt(japanese)).toContain('Conduct the whole interview in Japanese');
   });
 

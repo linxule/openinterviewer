@@ -150,7 +150,7 @@ describe.each(cases)('$provider per-call deadline and attempts', (testCase) => {
     reply('Hello and welcome.');
     await provider.getInterviewGreeting(config);
     reply(turn);
-    await provider.generateInterviewResponse(history, config, null, progress, '');
+    await provider.generateInterviewResponse(history, config, null, progress);
     expect(testCase.mock).toHaveBeenCalledTimes(2);
     for (const call of testCase.mock.mock.calls) {
       const options = call[testCase.optionsArg] as Record<string, unknown>;

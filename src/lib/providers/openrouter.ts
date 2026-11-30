@@ -203,7 +203,6 @@ export class OpenRouterProvider implements AIProvider {
     studyConfig: StudyConfig,
     participantProfile: ParticipantProfile | null,
     questionProgress: QuestionProgress,
-    currentContext: string,
   ): Promise<AIInterviewResponse> {
     const response = await this.send({
       model: this.model,
@@ -212,7 +211,6 @@ export class OpenRouterProvider implements AIProvider {
         studyConfig,
         participantProfile,
         questionProgress,
-        currentContext,
       ),
       schema: interviewResponseSchema,
       schemaName: 'interview_response',

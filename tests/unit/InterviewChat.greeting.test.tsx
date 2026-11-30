@@ -46,7 +46,6 @@ function seedStore() {
     participantProfile: null,
     questionProgress: { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
     interviewHistory: [],
-    contextEntries: [],
     isAiThinking: false,
   });
 }
@@ -180,7 +179,6 @@ describe('InterviewChat greeting lifecycle', () => {
       expect.objectContaining({ id: 'study-g' }),
       null,
       expect.any(Object),
-      '',
       false,
       'participant-handle-a-123456'
     );

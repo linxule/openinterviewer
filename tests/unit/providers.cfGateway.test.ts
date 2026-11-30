@@ -211,7 +211,7 @@ async function run(provider: AIProviderType, operation: Operation): Promise<Prov
       return null;
     case 'interview':
       nextText = PAYLOADS.interview;
-      await p.generateInterviewResponse(history, config(provider), null, progress, '');
+      await p.generateInterviewResponse(history, config(provider), null, progress);
       return null;
     case 'synthesis':
       nextText = PAYLOADS.synthesis;

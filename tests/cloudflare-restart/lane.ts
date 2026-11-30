@@ -330,7 +330,6 @@ export async function participantReadyToSave(base: string): Promise<{ researcher
     history,
     participantProfile: null,
     questionProgress: { questionsAsked: [], total: 1, currentPhase: 'core-questions', isComplete: false },
-    currentContext: '',
   });
   expect(turn.status).toBe(200);
   expect(await readJson(turn)).toMatchObject({ message: CLOSING, shouldConclude: true });

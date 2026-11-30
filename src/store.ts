@@ -10,7 +10,6 @@ import {
   InterviewMessage,
   BehaviorData,
   SynthesisResult,
-  ContextEntry,
   QuestionProgress,
   InterviewPhase,
   ProfileFieldStatus,
@@ -104,8 +103,6 @@ interface ResearchState {
   // Synthesis
   synthesis: SynthesisResult | null;
 
-  // Context
-  contextEntries: ContextEntry[];
   streamingMessage: string | null;
   isAiThinking: boolean;
 
@@ -138,10 +135,6 @@ interface ResearchState {
   markQuestionAsked: (questionIndex: number) => void;
   completeInterview: () => void;
   addMessage: (message: InterviewMessage) => void;
-
-  // Actions - Context
-  appendContext: (text: string, source: 'text' | 'system') => void;
-  clearContext: () => void;
 
   // Actions - AI State
   setStreamingMessage: (msg: string | null) => void;
@@ -182,7 +175,6 @@ export const useStore = create<ResearchState>()(
       interviewHistory: [],
       behaviorData: initialBehaviorData,
       synthesis: null,
-      contextEntries: [],
       streamingMessage: null,
       isAiThinking: false,
       participantSessionHandle: null,
@@ -295,18 +287,6 @@ export const useStore = create<ResearchState>()(
         };
       }),
 
-      appendContext: (text, source) => set((state) => {
-        const newEntry: ContextEntry = {
-          id: `ctx-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-          text: text.trim(),
-          source,
-          timestamp: Date.now()
-        };
-        return { contextEntries: [...state.contextEntries, newEntry] };
-      }),
-
-      clearContext: () => set({ contextEntries: [] }),
-
       setStreamingMessage: (msg) => set({ streamingMessage: msg }),
       setAiThinking: (thinking) => set({ isAiThinking: thinking }),
 
@@ -328,7 +308,6 @@ export const useStore = create<ResearchState>()(
         interviewHistory: [],
         behaviorData: initialBehaviorData,
         synthesis: null,
-        contextEntries: [],
         streamingMessage: null,
         isAiThinking: false
       }),
@@ -345,7 +324,6 @@ export const useStore = create<ResearchState>()(
         interviewHistory: [],
         behaviorData: initialBehaviorData,
         synthesis: null,
-        contextEntries: [],
         streamingMessage: null,
         isAiThinking: false,
         participantSessionHandle: null,
@@ -362,7 +340,6 @@ export const useStore = create<ResearchState>()(
         interviewHistory: [],
         behaviorData: initialBehaviorData,
         synthesis: null,
-        contextEntries: [],
         streamingMessage: null,
         isAiThinking: false,
         currentStep: state.studyConfig ? 'consent' : 'setup'
@@ -393,7 +370,6 @@ export const useStore = create<ResearchState>()(
         interviewHistory: state.interviewHistory,
         behaviorData: state.behaviorData,
         synthesis: state.synthesis,
-        contextEntries: state.contextEntries,
         currentStep: state.currentStep,
         participantSessionHandle: state.participantSessionHandle,
         participantLanguage: state.participantLanguage

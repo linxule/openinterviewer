@@ -166,7 +166,6 @@ export class GeminiProvider implements AIProvider {
     studyConfig: StudyConfig,
     participantProfile: ParticipantProfile | null,
     questionProgress: QuestionProgress,
-    currentContext: string,
   ): Promise<AIInterviewResponse> {
     const response = await this.createInteraction({
       model: this.model,
@@ -175,7 +174,6 @@ export class GeminiProvider implements AIProvider {
         studyConfig,
         participantProfile,
         questionProgress,
-        currentContext,
       ),
       schema: interviewResponseSchema,
       effort: conversationEffort(studyConfig),

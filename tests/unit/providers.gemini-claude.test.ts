@@ -89,7 +89,7 @@ describe('GeminiProvider Interactions API', () => {
       timestamp: index,
     }));
 
-    await provider.generateInterviewResponse(history, config, null, progress, '');
+    await provider.generateInterviewResponse(history, config, null, progress);
 
     const request = geminiCreateMock.mock.calls[0][0];
     expect(request).toMatchObject({
@@ -188,7 +188,7 @@ describe('ClaudeProvider native structured output', () => {
     const result = await provider.generateInterviewResponse(
       [{ id: 'm1', role: 'user', content: 'Hello', timestamp: 1 }],
       makeStudyConfig({ aiProvider: 'claude', aiModel: model, enableReasoning }),
-      null, progress, '',
+      null, progress,
     );
 
     expect(result).toEqual(interview);
@@ -252,7 +252,6 @@ describe('ClaudeProvider native structured output', () => {
       config,
       null,
       progress,
-      '',
     );
 
     const request = claudeCreateMock.mock.calls[0][0];

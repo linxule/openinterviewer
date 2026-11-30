@@ -43,7 +43,6 @@ function seed(voiceInput?: VoiceInputMode, extra: Parameters<typeof makeStudyCon
     participantProfile: null,
     questionProgress: { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
     interviewHistory: [{ id: 'g', role: 'ai', content: 'Welcome. What do you do?', timestamp: 1 }],
-    contextEntries: [],
     isAiThinking: false,
   });
 }

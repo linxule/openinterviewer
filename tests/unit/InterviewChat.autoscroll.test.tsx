@@ -29,7 +29,6 @@ function seedStore() {
     interviewHistory: [
       { id: 'm-1', role: 'ai', content: 'Hello.', timestamp: 1000 },
     ],
-    contextEntries: [],
     isAiThinking: false,
   });
 }

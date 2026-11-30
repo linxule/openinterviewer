@@ -127,7 +127,6 @@ export const buildInterviewSystemPrompt = (
   studyConfig: StudyConfig,
   participantProfile: ParticipantProfile | null,
   questionProgress: QuestionProgress,
-  currentContext: string
 ): string => {
   // Build list of remaining questions
   const remainingQuestions = studyConfig.coreQuestions
@@ -174,7 +173,5 @@ ${QUESTION_CRAFT}
 ${buildLanguageBlock(studyConfig)}${buildInterviewerMannerBlock(studyConfig)}OUTPUT CONTRACT:
 - When a core question is substantially addressed, note its index
 - Extract profile data from user responses when mentioned
-- Signal shouldConclude=true only after feedback phase is complete
-
-${currentContext ? `ADDITIONAL CONTEXT:\n${currentContext}` : ''}`;
+- Signal shouldConclude=true only after feedback phase is complete`;
 };

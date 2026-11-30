@@ -263,13 +263,6 @@ export type AppStep =
 
 export type ViewMode = 'researcher' | 'participant' | 'preview';
 
-export interface ContextEntry {
-  id: string;
-  text: string;
-  source: 'text' | 'system';
-  timestamp: number;
-}
-
 // ============================================
 // AI Response Structure (for API routes)
 // ============================================

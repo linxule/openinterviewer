@@ -85,7 +85,6 @@ describe('OpenAIProvider', () => {
       studyConfig(),
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      ''
     );
 
     expect(result.message).toBe('Tell me about your role.');
@@ -123,7 +122,6 @@ describe('OpenAIProvider', () => {
       config,
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      ''
     );
     expect(createMock.mock.calls[0][0].reasoning).toEqual({ effort: 'low' });
 
@@ -133,7 +131,6 @@ describe('OpenAIProvider', () => {
       config,
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      ''
     );
     expect(createMock.mock.calls[1][0].reasoning).toEqual({ effort: 'medium' });
   });
@@ -143,7 +140,7 @@ describe('OpenAIProvider', () => {
     const provider = new OpenAIProvider(model, 'sk-test', directEndpoint('openai'));
     await provider.generateInterviewResponse(
       [], makeStudyConfig({ aiProvider: 'openai', aiModel: model, enableReasoning: false }), null,
-      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false }, '',
+      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
     );
 
     expect(createMock).toHaveBeenCalledTimes(1);
@@ -169,7 +166,6 @@ describe('OpenAIProvider', () => {
     const result = await provider.generateInterviewResponse(
       [], studyConfig(), null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     );
 
     expect(result.message).toBe(message);
@@ -184,7 +180,6 @@ describe('OpenAIProvider', () => {
     const result = await provider.generateInterviewResponse(
       [], studyConfig(), null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     );
 
     expect(result.message).toBe(message);
@@ -200,7 +195,6 @@ describe('OpenAIProvider', () => {
     await expect(provider.generateInterviewResponse(
       [], studyConfig(), null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      '',
     )).rejects.toMatchObject({ kind: 'invalid-response' });
   });
 
@@ -268,7 +262,6 @@ describe('OpenAIProvider', () => {
       studyConfig(),
       null,
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-      ''
     )).rejects.toMatchObject({ kind: 'invalid-response' });
   });
 

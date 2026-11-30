@@ -168,7 +168,6 @@ const interviewBody = {
   history,
   participantProfile: null,
   questionProgress: { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-  currentContext: '',
 };
 
 function saveBody() {

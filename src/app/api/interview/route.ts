@@ -38,7 +38,6 @@ const ROUTE = '/api/interview';
 
 // Payload size limits to prevent abuse
 const MAX_HISTORY_MESSAGES = 100;
-const MAX_CONTEXT_LENGTH = 10000;
 
 export async function POST(request: Request) {
   // A not-ready deployment and a Workers subrequest are refused before any
@@ -72,13 +71,11 @@ export async function POST(request: Request) {
       history,
       participantProfile,
       questionProgress,
-      currentContext
     } = body as {
       history: InterviewMessage[];
       studyConfig?: StudyConfig; // Legacy display payload — never authoritative
       participantProfile: ParticipantProfile | null;
       questionProgress: QuestionProgress;
-      currentContext: string;
     };
 
     // Validate required fields
@@ -92,9 +89,6 @@ export async function POST(request: Request) {
     try {
       history = validateTranscript(history).slice(-MAX_HISTORY_MESSAGES);
       participantProfile = validateProfile(participantProfile);
-      if (typeof currentContext !== 'string' || currentContext.length > MAX_CONTEXT_LENGTH) {
-        throw new Error('invalid context');
-      }
       if (
         !questionProgress
         || !Array.isArray(questionProgress.questionsAsked)
@@ -176,7 +170,6 @@ export async function POST(request: Request) {
         participantConfig,
         participantProfile,
         questionProgress,
-        currentContext
       );
       return NextResponse.json(result);
     } catch (providerError) {

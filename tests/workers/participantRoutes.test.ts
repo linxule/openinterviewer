@@ -69,7 +69,6 @@ const interviewBody = {
   history,
   participantProfile: null,
   questionProgress: { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-  currentContext: '',
 };
 const saveBody = (studyId: string) => ({
   id: 'browser-id',
@@ -230,6 +229,27 @@ describe('participant routes against the real WorkspaceStore', () => {
     expect(replay.status).toBe(200);
     await expect(replay.json()).resolves.toEqual({ success: true, id: interviewId, created: false, duplicate: true });
     expect(await sql('SELECT COUNT(*) AS n FROM analysis_jobs')).toEqual([{ n: 1 }]);
+  });
+
+  it('with more than 10,000 characters of earlier answers the next reply is requested and succeeds', async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
+    const session = await consentedSession(await mintCode(study.id), study.id);
+    provider.generateInterviewResponse.mockClear();
+    const answers = Array.from({ length: 11 }, (_, index) => `${index}`.padEnd(1_000, ' answer'));
+    const long = answers.flatMap((content, index) => [
+      { id: `q${index}`, role: 'ai', content: 'And then?', timestamp: T0 - 30_000 + index * 2 },
+      { id: `a${index}`, role: 'user', content, timestamp: T0 - 30_000 + index * 2 + 1 },
+    ]);
+    // A tab opened before this release still sends every earlier answer as `currentContext`.
+    const turn = await interviewPOST(participantRequest('/api/interview', session!, {
+      ...interviewBody,
+      history: long,
+      currentContext: answers.join('\n'),
+    }));
+    expect(turn.status).toBe(200);
+    await expect(turn.json()).resolves.toMatchObject({ message: 'A synthetic follow-up.' });
+    expect(provider.generateInterviewResponse).toHaveBeenCalledOnce();
+    expect((provider.generateInterviewResponse.mock.calls[0] as unknown[])[0]).toHaveLength(long.length);
   });
 
   it('draining refuses new collection and link creation but lets a started session continue; frozen refuses the session', async () => {

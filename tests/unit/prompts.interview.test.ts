@@ -17,7 +17,7 @@ const progress: QuestionProgress = {
 
 describe('interview question craft and researcher manner', () => {
   it('keeps the exact default craft without a researcher block or precedence override', () => {
-    const prompt = buildInterviewSystemPrompt(makeStudyConfig(), null, progress, '');
+    const prompt = buildInterviewSystemPrompt(makeStudyConfig(), null, progress);
     expect(prompt).toContain(QUESTION_CRAFT);
     expect(prompt).not.toContain('INTERVIEWER MANNER (written by the researcher');
     expect(prompt).not.toContain(INTERVIEWER_MANNER_PRECEDENCE);
@@ -32,7 +32,7 @@ describe('interview question craft and researcher manner', () => {
 
   it('injects verbatim instructions strictly between question craft and output contract', () => {
     const interviewerInstructions = '  Speak slowly.\nUse [their terms] exactly.  ';
-    const prompt = buildInterviewSystemPrompt(makeStudyConfig({ interviewerInstructions }), null, progress, '');
+    const prompt = buildInterviewSystemPrompt(makeStudyConfig({ interviewerInstructions }), null, progress);
     expect(prompt).toContain(`${INTERVIEWER_MANNER_HEADER}\n${interviewerInstructions}\n\n${INTERVIEWER_MANNER_PRECEDENCE}`);
     expect(prompt.indexOf(INTERVIEWER_MANNER_HEADER)).toBeGreaterThan(prompt.indexOf('QUESTION CRAFT:'));
     expect(prompt.indexOf(INTERVIEWER_MANNER_HEADER)).toBeLessThan(prompt.indexOf('OUTPUT CONTRACT:'));

@@ -194,7 +194,6 @@ export class ClaudeProvider implements AIProvider {
     studyConfig: StudyConfig,
     participantProfile: ParticipantProfile | null,
     questionProgress: QuestionProgress,
-    currentContext: string,
   ): Promise<AIInterviewResponse> {
     const response = await this.createStructured({
       model: this.model,
@@ -204,7 +203,6 @@ export class ClaudeProvider implements AIProvider {
         studyConfig,
         participantProfile,
         questionProgress,
-        currentContext,
       ),
       effort: conversationEffort(studyConfig),
       maxTokens: 4096,
