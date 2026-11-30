@@ -152,14 +152,15 @@ export type DeleteStudyOutcome =
 
 // ---------- Participant links ----------
 
-export interface ParticipantLinkRecord {
-  id: string;
-  version: 1;
-  studyId: string;
-  studyRevision: number;
-  createdAt: number;
-  expiresAt: number | null;
-  revokedAt: number | null;
+/** A link label's length bound, in UTF-16 code units. */
+export const MAX_LINK_LABEL_CHARS = 80;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/** The label a link gets when the researcher leaves it blank, and every 5.x link's label: "Link made 2 Dec 2026" (UTC). */
+export function defaultLinkLabel(createdAt: number): string {
+  const date = new Date(createdAt);
+  return `Link made ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
 /**
@@ -169,7 +170,7 @@ export interface ParticipantLinkRecord {
 export interface ParticipantLink {
   id: string;
   studyId: string;
-  /** The researcher's name for the link, at most 80 characters. */
+  /** The researcher's name for the link, 1 to MAX_LINK_LABEL_CHARS. */
   label: string;
   createdAt: number;
   /** Chosen when the link is made; null when it does not expire. */
@@ -195,7 +196,7 @@ export type CreateLinkInput = {
 };
 
 export type CreateLinkOutcome =
-  | { status: 'created'; code: string; link: ParticipantLinkRecord }
+  | { status: 'created'; code: string; link: ParticipantLink }
   | { status: 'quota-exceeded' }
   | { status: 'study-not-found' }
   | { status: 'links-disabled' }
@@ -204,7 +205,7 @@ export type CreateLinkOutcome =
   | { status: 'ambiguous' };
 
 export type LinkLoadOutcome =
-  | { status: 'found'; link: ParticipantLinkRecord }
+  | { status: 'found'; link: ParticipantLink }
   | { status: 'not-found' }
   | { status: 'expired' }
   | { status: 'revoked' }

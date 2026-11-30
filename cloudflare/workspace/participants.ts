@@ -4,6 +4,7 @@
 // access, independent of cleanup.
 
 import type * as Port from '../../src/lib/storage/types';
+import { defaultLinkLabel } from '../../src/lib/storage/types';
 import type * as Rpc from './rpcTypes';
 import { gate, type OperationClass, type WorkspaceContext } from './context';
 import {
@@ -32,20 +33,20 @@ const CONSENT_STUDY_ID = /^[A-Za-z0-9_-]{1,120}$/;
 type LinkRow = {
   id: string;
   study_id: string;
-  study_revision: number;
+  label: string;
   created_at: number;
   expires_at: number | null;
   revoked_at: number | null;
 };
 
-const LINK_COLUMNS = 'id, study_id, study_revision, created_at, expires_at, revoked_at';
+const LINK_COLUMNS = 'id, study_id, label, created_at, expires_at, revoked_at';
 
-function decodeLinkRow(row: LinkRow): Port.ParticipantLinkRecord | null {
+function decodeLinkRow(row: LinkRow): Port.ParticipantLink | null {
   if (
     !isHex64(row.id)
     || typeof row.study_id !== 'string'
     || row.study_id.length === 0
-    || !isRevision(row.study_revision)
+    || typeof row.label !== 'string'
     || !isSafeTime(row.created_at)
     || (row.expires_at !== null && !isSafeTime(row.expires_at))
     || (row.revoked_at !== null && !isSafeTime(row.revoked_at))
@@ -54,9 +55,8 @@ function decodeLinkRow(row: LinkRow): Port.ParticipantLinkRecord | null {
   }
   return {
     id: row.id,
-    version: 1,
     studyId: row.study_id,
-    studyRevision: row.study_revision,
+    label: row.label,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     revokedAt: row.revoked_at,
@@ -68,7 +68,7 @@ export function readLinkRow(ws: WorkspaceContext, linkId: string): LinkRow | nul
 }
 
 export type LinkState =
-  | { status: 'found'; link: Port.ParticipantLinkRecord }
+  | { status: 'found'; link: Port.ParticipantLink }
   | { status: 'not-found' }
   | { status: 'expired' }
   | { status: 'revoked' }
@@ -123,26 +123,20 @@ export async function createParticipantLink(
         .one().n;
       if (active >= MAX_ACTIVE_LINKS) return { status: 'quota-exceeded' };
       if (readLinkRow(ws, linkId)) return { status: 'id-collision' };
+      const label = defaultLinkLabel(now);
       ws.sql.exec(
-        `INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, revoked_at)
-         VALUES (?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, revoked_at, label)
+         VALUES (?, ?, ?, ?, ?, NULL, ?)`,
         linkId,
         studyId,
         study.revision,
         now,
         expiresAt,
+        label,
       );
       return {
         status: 'created',
-        link: {
-          id: linkId,
-          version: 1,
-          studyId,
-          studyRevision: study.revision,
-          createdAt: now,
-          expiresAt,
-          revokedAt: null,
-        },
+        link: { id: linkId, studyId, label, createdAt: now, expiresAt, revokedAt: null },
       };
     });
   } catch (error) {

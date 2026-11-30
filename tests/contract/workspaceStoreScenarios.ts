@@ -26,7 +26,7 @@ import type {
 } from '@/types';
 import type {
   ParticipantConsentRecord,
-  ParticipantLinkRecord,
+  ParticipantLink,
   ParticipantRateLimitCounter,
   PersistRatePlanRow,
 } from '@/lib/storage/types';
@@ -120,7 +120,7 @@ async function createLink(
   store: WorkspaceStorePort,
   study: StoredStudy,
   expiresAt: number | null = null,
-): Promise<{ code: string; link: ParticipantLinkRecord }> {
+): Promise<{ code: string; link: ParticipantLink }> {
   const created = expectStatus(
     await store.createParticipantLink({
       studyId: study.id,
@@ -568,7 +568,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(enabled.study.revision).toBe(1);
         expect(enabled.study.config.linksEnabled).toBe(true);
         expect(expectStatus(await store.getParticipantLinkById({ linkId: link.id, now: Date.now() }), 'found').link)
-          .toMatchObject({ id: link.id, studyId: study.id, studyRevision: 1 });
+          .toMatchObject({ id: link.id, studyId: study.id });
         // The save handler re-resolves the current canonical config on each
         // request. Resuming can explicitly store linksEnabled:true without
         // changing collection revision, so refresh only that server-owned
@@ -621,7 +621,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
         expect(link).toMatchObject({
           studyId: study.id,
-          studyRevision: 1,
+          label: expect.stringMatching(/^Link made \d{1,2} [A-Z][a-z]{2} \d{4}$/),
           expiresAt: null,
           revokedAt: null,
         });

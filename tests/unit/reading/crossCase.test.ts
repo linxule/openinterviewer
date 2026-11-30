@@ -61,7 +61,7 @@ describe('a cross-case reading', () => {
 
     expect(patternCounts(pattern, sources, [])).toEqual({ supported: 2, challenged: 2, noPassageCited: 1 });
 
-    const excluded: ResearcherDecision = { target: 'c1', change: { kind: 'exclude' }, version: 1, by: 'person-b', at: 1 };
+    const excluded: ResearcherDecision = { target: { kind: 'passage', passageId: 'c1' }, change: { kind: 'exclude' }, version: 1, by: 'person-b', at: 1 };
     expect(patternCounts(pattern, sources, [excluded])).toEqual({ supported: 2, challenged: 1, noPassageCited: 2 });
   });
 

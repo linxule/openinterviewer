@@ -591,8 +591,8 @@ describe('alarm failure and bounded cleanup', () => {
     await sqlRun(`INSERT INTO budget_windows (scope_key, count, window_seconds, expires_at) VALUES ('w-old', 1, 60, ?), ('w-new', 1, 60, ?)`, past, future);
     await sqlRun(`INSERT INTO budget_members (plan_key, member, expires_at) VALUES ('p', 'm-old', ?), ('p', 'm-new', ?)`, past, future);
     await sqlRun(`INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at) VALUES ('study', 'f-old', ?, ?), ('study', 'f-new', ?, ?)`, past, past, now, future);
-    await sqlRun(`INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at) VALUES
-      ('l-old', 's', 1, ?, ?), ('l-recent', 's', 1, ?, ?), ('l-never', 's', 1, ?, NULL)`,
+    await sqlRun(`INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, label) VALUES
+      ('l-old', 's', 1, ?, ?, 'Old'), ('l-recent', 's', 1, ?, ?, 'Recent'), ('l-never', 's', 1, ?, NULL, 'Never')`,
       past, now - LINK_CLEANUP_GRACE_MS - 1, past, past, past);
 
     const old = now - ANALYSIS_TERMINAL_JOB_RETENTION_MS - 1;

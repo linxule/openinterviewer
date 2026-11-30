@@ -1,4 +1,4 @@
-import { LINK_EXPIRATION_OPTIONS, type StudyConfig } from '@/types';
+import { LINK_EXPIRATION_OPTIONS, VOICE_INPUT_MODES, type StudyConfig } from '@/types';
 import { BODY_TOO_LARGE_ERROR, readBoundedJsonObject } from './requestBody';
 import { isWellFormedModelId } from './providerRegistry';
 import { isProviderType } from './providers/synthesisModel';
@@ -205,7 +205,7 @@ export function validateStudyConfig(value: unknown): ValidationResult {
   }
   const languages = validateInterviewLanguages(value);
   if (!languages.ok) return languages;
-  if (value.voiceInput !== undefined && !['off', 'installation', 'browser', 'device'].includes(value.voiceInput as string)) {
+  if (value.voiceInput !== undefined && !(VOICE_INPUT_MODES as readonly string[]).includes(value.voiceInput as string)) {
     return { ok: false, error: 'Invalid voice input setting' };
   }
   if (value.linksEnabled !== undefined && typeof value.linksEnabled !== 'boolean') {

@@ -119,7 +119,7 @@ function monolingualConfig(): StudyConfig {
   return config;
 }
 
-const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID });
 
 function consentRecord(hash: string, acceptedAt: number) {
   return { version: 1, participantSessionId: HANDLE, studyId: STUDY_ID, studyRevision: REVISION, consentHash: hash, acceptedAt };

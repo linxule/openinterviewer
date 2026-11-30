@@ -17,12 +17,18 @@
 // Self-contained (no imports, erasable TypeScript only) so a Node operator
 // script can load it with type stripping, and the Durable Object can share it.
 
-export const BACKUP_FORMAT_VERSION = 4;
+export const BACKUP_FORMAT_VERSION = 5;
 /** Rows per chunk the writer and importer accept. */
 export const BACKUP_MAX_CHUNK_ROWS = 500;
 
 export type BackupColumnType = 'text' | 'integer';
-export type BackupColumn = { name: string; type: BackupColumnType; nullable: boolean };
+export type BackupColumn = {
+  name: string;
+  type: BackupColumnType;
+  nullable: boolean;
+  /** The format that added the column; a row of an older format has no such member. */
+  since?: number;
+};
 export type BackupFamily = {
   name: string;
   /** Primary-key columns, in keyset paging order. */
@@ -30,18 +36,19 @@ export type BackupFamily = {
   columns: ReadonlyArray<BackupColumn>;
 };
 
-function text(name: string, nullable = false): BackupColumn {
-  return { name, type: 'text', nullable };
+function text(name: string, nullable = false, since?: number): BackupColumn {
+  return since === undefined ? { name, type: 'text', nullable } : { name, type: 'text', nullable, since };
 }
 
-function integer(name: string, nullable = false): BackupColumn {
-  return { name, type: 'integer', nullable };
+function integer(name: string, nullable = false, since?: number): BackupColumn {
+  return since === undefined ? { name, type: 'integer', nullable } : { name, type: 'integer', nullable, since };
 }
 
 /**
- * Every authoritative table of WorkspaceStore schema v4, in export/import
- * order (parents before children). `schema_migrations` travels as the
- * manifest's schemaVersion; `operator_audit` belongs to each object.
+ * Every authoritative table of WorkspaceStore schema v5, in export/import
+ * order (parents before children). `schema_migrations` and
+ * `schema_migration_progress` travel as the manifest's schemaVersion;
+ * `operator_audit` and `login_attempts` belong to each object.
  */
 export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
   {
@@ -56,17 +63,19 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'studies',
     key: ['id'],
     columns: [
-      text('id'), text('config_json'), integer('revision'), integer('created_at'), integer('updated_at'),
+      text('id'), text('config_json', true), integer('revision'), integer('created_at'), integer('updated_at'),
       integer('interview_count'), integer('is_locked'), integer('sample_fixture'),
+      text('project_id', true, 5), text('collecting', false, 5), integer('next_interview_number', false, 5),
     ],
   },
   {
     name: 'interviews',
     key: ['id'],
     columns: [
-      text('id'), text('study_id'), text('record_json'), text('fingerprint'), integer('created_at'),
+      text('id'), text('study_id'), text('record_json', true), text('fingerprint', true), integer('created_at'),
       integer('completed_at'), text('participant_session_id', true), text('link_id', true), integer('sample_fixture'),
       integer('study_revision', true),
+      integer('number', true, 5), text('session_digest', true, 5), text('ending', true, 5),
     ],
   },
   {
@@ -99,8 +108,8 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'participant_links',
     key: ['id'],
     columns: [
-      text('id'), text('study_id'), integer('study_revision'), integer('created_at'),
-      integer('expires_at', true), integer('revoked_at', true),
+      text('id'), text('study_id'), integer('study_revision', true), integer('created_at'),
+      integer('expires_at', true), integer('revoked_at', true), text('label', false, 5),
     ],
   },
   {
@@ -139,6 +148,85 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
   },
   { name: 'projects', key: ['id'], columns: [text('id'), text('name'), integer('created_at'), integer('updated_at')] },
   { name: 'study_projects', key: ['study_id'], columns: [text('study_id'), text('project_id')] },
+  {
+    name: 'people',
+    key: ['id'],
+    columns: [text('id'), text('email'), text('name', true), integer('installation_owner'), integer('created_at')],
+  },
+  { name: 'project_members', key: ['project_id', 'person_id'], columns: [text('project_id'), text('person_id'), text('role')] },
+  {
+    name: 'study_revisions',
+    key: ['study_id', 'revision'],
+    columns: [text('study_id'), integer('revision'), integer('created_at'), text('created_by', true), text('protocol_json')],
+  },
+  {
+    name: 'sessions',
+    key: ['id_digest'],
+    columns: [
+      text('id_digest'), text('study_id'), text('link_id'), integer('revision'), text('language'), integer('accepted_at'),
+      integer('last_turn_at'), integer('ends_by'), integer('ended_at', true), text('ended_how', true),
+    ],
+  },
+  {
+    name: 'turns',
+    key: ['session_digest', 'seq'],
+    columns: [
+      text('session_digest'), integer('seq'), integer('at'), text('role'), text('text'), text('message_id', true),
+      text('reply_json', true),
+    ],
+  },
+  {
+    name: 'turn_attempts',
+    key: ['session_digest', 'for_seq', 'attempt'],
+    columns: [
+      text('session_digest'), integer('for_seq'), integer('attempt'), integer('claimed_at'), text('outcome'),
+      text('request_id', true),
+    ],
+  },
+  {
+    name: 'analysis_runs',
+    key: ['id'],
+    columns: [
+      text('id'), text('kind'), text('study_id'), text('interview_id', true), integer('generation', true),
+      integer('spec_revision'), text('recovery_epoch'), text('state'), integer('allocated_at'), integer('updated_at'),
+      text('dispatch_state'), integer('dispatch_attempts'), integer('next_due_at', true), text('claim_nonce', true),
+      integer('claimed_at', true), integer('claim_expires_at', true), integer('started_at', true),
+      integer('terminal_at', true), text('failure_kind', true), text('terminal_receipt_json', true),
+    ],
+  },
+  {
+    name: 'run_sources',
+    key: ['run_id', 'ord'],
+    columns: [text('run_id'), integer('ord'), text('interview_id'), text('passage_id', true), text('code_id', true), text('code_proposed', true)],
+  },
+  { name: 'readings', key: ['id'], columns: [text('id'), text('interview_id'), text('run_id'), text('summary', true)] },
+  {
+    name: 'cross_case_readings',
+    key: ['id'],
+    columns: [text('id'), text('study_id'), text('run_id'), text('reading_json')],
+  },
+  {
+    name: 'passages',
+    key: ['id'],
+    columns: [
+      text('id'), text('interview_id'), text('reading_id', true), text('added_by', true), integer('span_turn', true),
+      integer('span_start', true), integer('span_end', true), text('text'), text('code_id', true),
+      text('code_proposed', true), text('model_reason', true),
+    ],
+  },
+  {
+    name: 'researcher_decisions',
+    key: ['target_key'],
+    columns: [text('target_key'), text('target_json'), text('change_json', true), integer('version'), text('author_id'), integer('at')],
+  },
+  {
+    name: 'memos',
+    key: ['id'],
+    columns: [
+      text('id'), text('study_id'), text('target_key'), text('target_json'), text('author_id'), integer('at'),
+      integer('edited_at', true), text('text'),
+    ],
+  },
 ]);
 
 // Released family sets are explicit: never infer legacy shape by subtraction.
@@ -147,12 +235,22 @@ const V1_FAMILIES = ['workspace_meta', 'studies', 'interviews', 'analysis', 'ana
   'budget_members', 'deletion_fences'];
 const V2_FAMILIES = [...V1_FAMILIES, 'exploration_answers'];
 const V3_FAMILIES = [...V2_FAMILIES, 'projects', 'study_projects'];
+const V5_FAMILIES = [...V3_FAMILIES, 'people', 'project_members', 'study_revisions', 'sessions', 'turns',
+  'turn_attempts', 'analysis_runs', 'run_sources', 'readings', 'cross_case_readings', 'passages',
+  'researcher_decisions', 'memos'];
+const RELEASED_FORMATS = [1, 2, 3, 4, 5] as const;
 /** Format 4 changed stored data (schema migration 4), not the family set. */
 export function backupFamiliesForVersion(version: unknown): readonly string[] | null {
   if (version === 1) return V1_FAMILIES;
   if (version === 2) return V2_FAMILIES;
   if (version === 3 || version === 4) return V3_FAMILIES;
+  if (version === 5) return V5_FAMILIES;
   return null;
+}
+
+/** A family's columns as a backup of `version` carries them. */
+export function backupColumnsFor(family: BackupFamily, version: number): ReadonlyArray<BackupColumn> {
+  return family.columns.filter((column) => (column.since ?? 1) <= version);
 }
 
 export const BACKUP_FAMILY_NAMES: ReadonlyArray<string> = Object.freeze(BACKUP_FAMILIES.map((family) => family.name));
@@ -211,12 +309,17 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Closed column set and SQL type per value; integers must be safe. */
-export function isValidBackupRow(family: BackupFamily, row: unknown): row is Record<string, string | number | null> {
+/** Closed column set of the backup's format and SQL type per value; integers must be safe. */
+export function isValidBackupRow(
+  family: BackupFamily,
+  row: unknown,
+  version: number = BACKUP_FORMAT_VERSION,
+): row is Record<string, string | number | null> {
   if (!isPlainObject(row)) return false;
+  const columns = backupColumnsFor(family, version);
   const keys = Object.keys(row);
-  if (keys.length !== family.columns.length) return false;
-  for (const column of family.columns) {
+  if (keys.length !== columns.length) return false;
+  for (const column of columns) {
     if (!Object.prototype.hasOwnProperty.call(row, column.name)) return false;
     const value = row[column.name];
     if (value === null) {
@@ -235,7 +338,7 @@ export type BackupWatermark = { maintenanceVersion: number; mutationSeq: number 
 export type BackupChunkDescriptor = { index: number; rows: number; sha256: string };
 
 export type BackupManifest = {
-  formatVersion: 1 | 2 | 3 | typeof BACKUP_FORMAT_VERSION;
+  formatVersion: 1 | 2 | 3 | 4 | typeof BACKUP_FORMAT_VERSION;
   schemaVersion: number;
   sourceWorkspaceId: string;
   exportedAt: number;
@@ -355,6 +458,12 @@ export type BackupWriterInput = {
   sourceWorkspaceId: string;
   exportedAt: number;
   watermark: BackupWatermark;
+  /**
+   * A released format to write instead of the current one, with its own
+   * families and columns: how a fixture reproduces an older installation's
+   * file. It must equal `schemaVersion`.
+   */
+  formatVersion?: number;
 };
 
 /**
@@ -368,15 +477,21 @@ export class BackupWriter {
   private lastFamilyIndex = -1;
   private finished = false;
 
+  private readonly formatVersion: number;
+
   constructor(input: BackupWriterInput) {
-    if (input.schemaVersion !== BACKUP_FORMAT_VERSION || !isWatermark(input.watermark)) throw new BackupFormatError('manifest-invalid');
+    const formatVersion = input.formatVersion ?? BACKUP_FORMAT_VERSION;
+    if (backupFamiliesForVersion(formatVersion) === null || input.schemaVersion !== formatVersion || !isWatermark(input.watermark)) {
+      throw new BackupFormatError('manifest-invalid');
+    }
     this.input = input;
+    this.formatVersion = formatVersion;
   }
 
   async chunk(familyName: string, rows: ReadonlyArray<unknown>, watermark: BackupWatermark): Promise<BackupChunkRecord> {
     if (this.finished) throw new BackupFormatError('record-after-trailer');
     const family = backupFamily(familyName);
-    if (!family) throw new BackupFormatError('family-unknown');
+    if (!family || !backupFamiliesForVersion(this.formatVersion)!.includes(family.name)) throw new BackupFormatError('family-unknown');
     if (!isWatermark(watermark) || !sameWatermark(watermark, this.input.watermark)) {
       throw new BackupFormatError('watermark-changed');
     }
@@ -384,7 +499,7 @@ export class BackupWriter {
     if (familyIndex < this.lastFamilyIndex) throw new BackupFormatError('family-order');
     this.lastFamilyIndex = familyIndex;
     if (rows.length === 0 || rows.length > BACKUP_MAX_CHUNK_ROWS) throw new BackupFormatError('chunk-invalid');
-    if (!rows.every((row) => isValidBackupRow(family, row))) throw new BackupFormatError('row-invalid');
+    if (!rows.every((row) => isValidBackupRow(family, row, this.formatVersion))) throw new BackupFormatError('row-invalid');
     if (family.name === 'workspace_meta') {
       const metaError = metaChunkError(rows as ReadonlyArray<Record<string, unknown>>, this.input.watermark, this.input.sourceWorkspaceId);
       if (metaError) throw new BackupFormatError(metaError);
@@ -409,13 +524,14 @@ export class BackupWriter {
   async finish(): Promise<{ manifest: BackupManifestRecord; trailer: BackupTrailerRecord }> {
     if (this.finished) throw new BackupFormatError('record-after-trailer');
     this.finished = true;
+    const released = backupFamiliesForVersion(this.formatVersion)!;
     const manifest: BackupManifest = {
-      formatVersion: BACKUP_FORMAT_VERSION,
+      formatVersion: this.formatVersion as BackupManifest['formatVersion'],
       schemaVersion: this.input.schemaVersion,
       sourceWorkspaceId: this.input.sourceWorkspaceId,
       exportedAt: this.input.exportedAt,
       watermark: { ...this.input.watermark },
-      families: BACKUP_FAMILIES.map((family) => {
+      families: BACKUP_FAMILIES.filter((family) => released.includes(family.name)).map((family) => {
         const entry = this.families.get(family.name) ?? { count: 0, chunks: [] };
         return { name: family.name, count: entry.count, chunks: entry.chunks };
       }),
@@ -485,7 +601,8 @@ export class BackupValidator {
   private records = 0;
   private chunkCount = 0;
   private rowCount = 0;
-  private readonly seen = new Map<string, Array<{ rows: number; sha256: string }>>();
+  /** Per chunk, the formats whose columns its rows have; the manifest, read last, must name one of them. */
+  private readonly seen = new Map<string, Array<{ rows: number; sha256: string; formats: number[] }>>();
   private lastFamilyIndex = -1;
   private watermark: BackupWatermark | null = null;
   private metaWorkspaceId: unknown = null;
@@ -530,13 +647,16 @@ export class BackupValidator {
       if (!Array.isArray(rows) || rows.length === 0 || rows.length > BACKUP_MAX_CHUNK_ROWS) return this.reject('chunk-invalid');
       if (typeof record.sha256 !== 'string' || !SHA256_HEX.test(record.sha256)) return this.reject('chunk-invalid');
       if ((await chunkChecksum(rows)) !== record.sha256) return this.reject('checksum-mismatch');
-      if (!rows.every((row) => isValidBackupRow(family, row))) return this.reject('row-invalid');
+      const formats = RELEASED_FORMATS.filter((version) => (
+        backupFamiliesForVersion(version)!.includes(family.name) && rows.every((row) => isValidBackupRow(family, row, version))
+      ));
+      if (formats.length === 0) return this.reject('row-invalid');
       if (family.name === 'workspace_meta') {
         const metaError = metaChunkError(rows as Array<Record<string, unknown>>, record.watermark, null);
         if (metaError) return this.reject(metaError);
         this.metaWorkspaceId = (rows[0] as Record<string, unknown>).workspace_id;
       }
-      chunks.push({ rows: rows.length, sha256: record.sha256 });
+      chunks.push({ rows: rows.length, sha256: record.sha256, formats });
       this.chunkCount += 1;
       this.rowCount += rows.length;
       return null;
@@ -564,6 +684,7 @@ export class BackupValidator {
           const actual = chunks[descriptor.index];
           if (actual.rows !== descriptor.rows) return this.reject('count-mismatch');
           if (actual.sha256 !== descriptor.sha256) return this.reject('checksum-mismatch');
+          if (!actual.formats.includes(manifest.formatVersion)) return this.reject('row-invalid');
         }
       }
       this.manifest = manifest;

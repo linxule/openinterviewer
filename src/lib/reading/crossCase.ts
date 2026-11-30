@@ -81,7 +81,9 @@ export function patternCounts(
   sources: readonly RunSource[],
   decisions: readonly ResearcherDecision[],
 ): PatternCounts {
-  const excluded = new Set(decisions.filter((decision) => decision.change?.kind === 'exclude').map((decision) => decision.target));
+  const excluded = new Set(decisions.flatMap((decision) => (
+    decision.target.kind === 'passage' && decision.change?.kind === 'exclude' ? [decision.target.passageId] : []
+  )));
   const interviewOf = new Map(sources.flatMap((source) => source.passageIds.map((id) => [id, source.interviewId] as const)));
   const interviews = (ids: readonly string[]) => new Set(ids.flatMap((id) => {
     const interviewId = interviewOf.get(id);

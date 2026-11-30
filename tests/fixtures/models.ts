@@ -1,5 +1,5 @@
 import { StudyConfig, StoredInterview, StoredStudy } from '@/types';
-import type { ParticipantLinkRecord } from '@/lib/storage/types';
+import type { ParticipantLink } from '@/lib/storage/types';
 
 /**
  * Fixture builders for tests. Keep these minimal and stable — they encode
@@ -61,12 +61,11 @@ export function makeStoredInterview(overrides: Partial<StoredInterview> = {}): S
 }
 
 /** A live participant link as the object stores it: no expiry, not revoked. */
-export function makeLinkRecord(link: Pick<ParticipantLinkRecord, 'id' | 'studyId' | 'studyRevision'>): ParticipantLinkRecord {
+export function makeLinkRecord(link: Pick<ParticipantLink, 'id' | 'studyId'>): ParticipantLink {
   return {
     id: link.id,
-    version: 1,
     studyId: link.studyId,
-    studyRevision: link.studyRevision,
+    label: 'Link made 9 Oct 2025',
     createdAt: 1_760_000_000_000,
     expiresAt: null,
     revokedAt: null,

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { codeMatrix, effectivePassages, type EffectivePassage, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
 import type { Code } from '@/lib/protocol/types';
-import type { PassageCode, ResearcherDecision } from '@/lib/reading/types';
+import type { PassageChange, PassageCode, ResearcherDecision } from '@/lib/reading/types';
 
 const codebook: Code[] = [
   { id: 'code-delay', label: 'Delay', addedBy: 'person-a' },
@@ -18,8 +18,8 @@ function personPassage(id: string, code: PersonPassage['code']): PersonPassage {
   return { id, interviewId: 'interview-1', text: 'marked words', source: 'person', by: 'person-b', span, code };
 }
 
-function decision(target: string, change: ResearcherDecision['change']): ResearcherDecision {
-  return { target, change, version: 1, by: 'person-b', at: 1 };
+function decision(passageId: string, change: PassageChange | null): ResearcherDecision {
+  return { target: { kind: 'passage', passageId }, change, version: 1, by: 'person-b', at: 1 };
 }
 
 function effective(id: string, code: PassageCode | null): EffectivePassage {
@@ -44,9 +44,8 @@ describe('effective passages of one interview', () => {
       modelPassage('model-3', 'reading-2', null),
     ], [personPassage('person-1', null)], [
       decision('model-2', { kind: 'exclude' }),
-      decision('model-3', { kind: 'edit', text: 'other words', code: { codeId: 'code-cost' } }),
-      decision('model-1', { kind: 'accept' }),
-      decision('person-1', { kind: 'edit', text: 'marked words', code: { codeId: 'code-delay' } }),
+      decision('model-3', { kind: 'set-code', code: { codeId: 'code-cost' } }),
+      decision('person-1', { kind: 'set-code', code: { codeId: 'code-delay' } }),
     ]);
     expect(passages).toEqual([
       { id: 'model-1', text: 'words', code: { codeId: 'code-delay' } },

@@ -98,7 +98,7 @@ function canonicalStudy(overrides: Partial<StoredStudy> = {}): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: REVISION, ...overrides });
 }
 
-const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID });
 
 const acceptedConsent = {
   status: 'accepted',

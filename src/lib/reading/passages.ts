@@ -2,29 +2,10 @@ import type { Code } from '@/lib/protocol/types';
 import { locateQuote, type TranscriptTurn } from './locate';
 import { fail, list, nullableText, record, text } from './replyShape';
 import { READING_BOUNDS } from './schemas';
-import type { PassageCode, Reading, ResearcherDecision, Span } from './types';
+import { targetKey, type Passage, type PassageCode, type Reading, type ResearcherDecision } from './types';
 
-// The stored passage's two forms. When `Passage` in ./types becomes this
-// union, these become `Extract<Passage, { source: 'reading' | 'person' }>`.
-interface StoredPassage {
-  id: string;
-  interviewId: string;
-  /** The words at `span`; the model's quote as given when a model passage's span is null. */
-  text: string;
-}
-export interface ModelPassage extends StoredPassage {
-  source: 'reading';
-  readingId: string;
-  span: Span | null;
-  code: PassageCode | null;
-  modelReason: string;
-}
-export interface PersonPassage extends StoredPassage {
-  source: 'person';
-  by: string;
-  span: Span;
-  code: { codeId: string } | null;
-}
+export type ModelPassage = Extract<Passage, { source: 'reading' }>;
+export type PersonPassage = Extract<Passage, { source: 'person' }>;
 
 /** A passage as counts, the code matrix and a comparison read it: its words, and its code after the researcher's decision. */
 export interface EffectivePassage {
@@ -98,11 +79,13 @@ export function effectivePassages(
   people: readonly PersonPassage[],
   decisions: readonly ResearcherDecision[],
 ): EffectivePassage[] {
-  const changes = new Map(decisions.map((decision) => [decision.target, decision.change]));
+  const changes = new Map(decisions.flatMap((decision) => (
+    decision.target.kind === 'passage' ? [[targetKey(decision.target), decision.change] as const] : []
+  )));
   return [...pinned, ...people].flatMap((passage) => {
-    const change = changes.get(passage.id);
+    const change = changes.get(targetKey({ kind: 'passage', passageId: passage.id }));
     if (change?.kind === 'exclude') return [];
-    return [{ id: passage.id, text: passage.text, code: change?.kind === 'edit' ? change.code : passage.code }];
+    return [{ id: passage.id, text: passage.text, code: change?.kind === 'set-code' ? change.code : passage.code }];
   });
 }
 

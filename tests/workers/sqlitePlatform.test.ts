@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { testEnv } from './helpers';
+import { rewindTo } from './migrationFixtures';
 
 /** A second object of the namespace: migrations run, but it never initializes as the workspace. */
 function scratchObject(label: string): DurableObjectStub {
@@ -48,6 +49,7 @@ describe('Durable Object SQLite', () => {
 
   it('drops config_json, is_locked and interview_count from the populated studies table and keeps its rows', async () => {
     await runInDurableObject(scratchObject('drop-column'), (_instance, state) => {
+      rewindTo(state, 4);
       const sql = state.storage.sql;
       const columns = () => sql.exec<{ name: string }>(`SELECT name FROM pragma_table_info('studies')`).toArray().map((row) => row.name);
       sql.exec(`INSERT INTO studies (id, config_json, revision, created_at, updated_at, interview_count, is_locked, sample_fixture)

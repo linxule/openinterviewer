@@ -1,9 +1,12 @@
 /** Someone who signs in. Every researcher request resolves its actor to one; readers show the name beside what they wrote. */
+/** A person's name length bound, in UTF-16 code units. */
+export const MAX_PERSON_NAME_CHARS = 200;
+
 export interface Person {
   id: string;
   /** Lowercased; the identity the sign-in layer vouches for. */
   email: string;
-  /** Set by the person at first sign-in. */
+  /** Set by the person at first sign-in; 1 to MAX_PERSON_NAME_CHARS. */
   name: string | null;
   /** May create projects, assign an owner to a project whose owner has left, and manage installation owners. */
   installationOwner: boolean;

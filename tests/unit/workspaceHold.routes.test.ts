@@ -120,7 +120,7 @@ function canonicalStudy(): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: REVISION });
 }
 
-const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID });
 
 function defaultHandlers(): RpcHandlers {
   return {

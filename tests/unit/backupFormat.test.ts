@@ -39,7 +39,7 @@ const metaRow = {
   updated_at: 1_700_000_000_500,
 };
 
-function studyRow(id: string) {
+function legacyStudyRow(id: string) {
   return {
     id,
     config_json: JSON.stringify({ id, name: `Étude ${id} — 研究`, coreQuestions: [], profileSchema: [] }),
@@ -52,6 +52,10 @@ function studyRow(id: string) {
   };
 }
 
+function studyRow(id: string) {
+  return { ...legacyStudyRow(id), project_id: null, collecting: 'open', next_interview_number: 1 };
+}
+
 function consentRow(index: number) {
   return {
     session_digest: `digest-${index}`,
@@ -62,11 +66,12 @@ function consentRow(index: number) {
   };
 }
 
-async function buildBackup(): Promise<{ records: BackupRecord[]; lines: string[] }> {
-  const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: WORKSPACE, exportedAt: 1_700_000_001_000, watermark: WATERMARK });
+async function buildBackup(formatVersion = 5): Promise<{ records: BackupRecord[]; lines: string[] }> {
+  const writer = new BackupWriter({ schemaVersion: formatVersion, formatVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1_700_000_001_000, watermark: WATERMARK });
   const records: BackupRecord[] = [];
+  const study = formatVersion < 5 ? legacyStudyRow : studyRow;
   records.push(await writer.chunk('workspace_meta', [metaRow], WATERMARK));
-  records.push(await writer.chunk('studies', [studyRow('study-1'), studyRow('study-2')], WATERMARK));
+  records.push(await writer.chunk('studies', [study('study-1'), study('study-2')], WATERMARK));
   records.push(await writer.chunk('consents', [consentRow(1), consentRow(2)], WATERMARK));
   records.push(await writer.chunk('consents', [consentRow(3)], WATERMARK));
   const { manifest, trailer } = await writer.finish();
@@ -81,9 +86,9 @@ async function rechecksum(line: string, mutate: (record: Record<string, unknown>
   return JSON.stringify(record);
 }
 
-describe('operational backup format v4 and legacy v1 to v3', () => {
-  it.each([1, 2, 3] as const)('accepts authentic format%s bytes without adding synthetic families before checksum validation', async version => {
-    const { records } = await buildBackup();
+describe('operational backup format v5 and legacy v1 to v4', () => {
+  it.each([1, 2, 3, 4] as const)('accepts authentic format%s bytes without adding synthetic families before checksum validation', async version => {
+    const { records } = await buildBackup(4);
     const manifest = records.find(record => record.kind === 'manifest');
     if (!manifest || manifest.kind !== 'manifest') throw new Error('missing fixture manifest');
     const legacy = { ...manifest.manifest, formatVersion: version, schemaVersion: version,
@@ -97,16 +102,37 @@ describe('operational backup format v4 and legacy v1 to v3', () => {
       { kind: 'trailer' as const, complete: true as const, manifestSha256: await backupManifestDigest(unsafe) }].map(encodeBackupRecord);
     expect(await validateBackupLines(invalid)).toMatchObject({ status: 'rejected', errorClass: 'manifest-invalid' });
   });
+  it('a chunk\'s rows must have exactly the columns of the format its manifest names', async () => {
+    const swapManifest = (lines: string[], other: string[]) => [...lines.slice(0, -2), ...other.slice(-2)];
+    const four = (await buildBackup(4)).lines;
+    const five = (await buildBackup(5)).lines;
+    expect(await validateBackupLines(four)).toMatchObject({ status: 'valid', manifest: { formatVersion: 4 } });
+    // Same families and counts, other columns: the manifest of one format over the rows of the other.
+    for (const [rows, manifest] of [[four, five], [five, four]]) {
+      const reread = JSON.parse(manifest[manifest.length - 2]) as { manifest: { families: Array<{ name: string; chunks: Array<{ sha256: string }> }> } };
+      const source = rows.slice(0, -2).map((line) => JSON.parse(line) as { family: string; index: number; sha256: string });
+      for (const family of reread.manifest.families) {
+        for (const [index, chunk] of family.chunks.entries()) {
+          chunk.sha256 = source.find((record) => record.family === family.name && record.index === index)!.sha256;
+        }
+      }
+      const digest = await backupManifestDigest(reread.manifest as never);
+      const mixed = swapManifest(rows, [JSON.stringify(reread), JSON.stringify({ kind: 'trailer', complete: true, manifestSha256: digest })]);
+      expect(await validateBackupLines(mixed)).toMatchObject({ status: 'rejected', errorClass: 'row-invalid' });
+    }
+  });
+
   it('accepts only truthful released format/schema pairs, and only the current pair for writers', async () => {
     const { records } = await buildBackup();
     const current = records.find(r => r.kind === 'manifest');
     if (!current || current.kind !== 'manifest') throw new Error('missing manifest');
-    for (const formatVersion of [1, 2, 3, 4, 5]) for (const schemaVersion of [1, 2, 3, 4, 5]) {
+    for (const formatVersion of [1, 2, 3, 4, 5, 6]) for (const schemaVersion of [1, 2, 3, 4, 5, 6]) {
       const manifest = { ...current.manifest, formatVersion, schemaVersion,
         families: current.manifest.families.filter(f => (backupFamiliesForVersion(formatVersion) ?? []).includes(f.name)) };
-      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 4);
+      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 5);
     }
-    for (const schemaVersion of [1, 2, 3, 5]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
+    for (const schemaVersion of [1, 2, 3, 4, 6]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
+    expect(() => new BackupWriter({ schemaVersion: 4, formatVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
   });
   it('canonical JSON sorts keys at every depth and drops no values', () => {
     expect(canonicalJson({ b: 1, a: [{ d: null, c: 'x' }], e: {} })).toBe('{"a":[{"c":"x","d":null}],"b":1,"e":{}}');
@@ -157,7 +183,7 @@ describe('operational backup format v4 and legacy v1 to v3', () => {
     });
     expect(await validateBackupLines([otherSource, ...lines.slice(1)])).toMatchObject({ status: 'rejected', errorClass: 'identity-mismatch' });
 
-    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: 5, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, maintenance_version: 2 }], WATERMARK)).rejects.toMatchObject({ errorClass: 'watermark-changed' });
     await expect(writer.chunk('workspace_meta', [metaRow, metaRow], WATERMARK)).rejects.toMatchObject({ errorClass: 'chunk-invalid' });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, workspace_id: `ws_${'c'.repeat(32)}` }], WATERMARK))
@@ -237,7 +263,7 @@ describe('operational backup format v4 and legacy v1 to v3', () => {
   });
 
   it('the writer refuses unknown families, invalid rows, oversized chunks, reordering and watermark drift', async () => {
-    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: 5, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('credentials', [{}], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
     await expect(writer.chunk('studies', [{ ...studyRow('s'), revision: '2' }], WATERMARK)).rejects.toMatchObject({ errorClass: 'row-invalid' });
     await expect(writer.chunk('studies', [studyRow('s')], { maintenanceVersion: 4, mutationSeq: 41 }))
@@ -252,6 +278,8 @@ describe('operational backup format v4 and legacy v1 to v3', () => {
     expect(BACKUP_FAMILY_NAMES).toEqual([
       'workspace_meta', 'studies', 'interviews', 'analysis', 'analysis_jobs', 'aggregates',
       'participant_links', 'consents', 'idempotency_receipts', 'budget_windows', 'budget_members', 'deletion_fences', 'exploration_answers', 'projects', 'study_projects',
+      'people', 'project_members', 'study_revisions', 'sessions', 'turns', 'turn_attempts', 'analysis_runs', 'run_sources',
+      'readings', 'cross_case_readings', 'passages', 'researcher_decisions', 'memos',
     ]);
     const columns = BACKUP_FAMILIES.flatMap((family) => family.columns.map((column) => column.name));
     for (const column of columns) {

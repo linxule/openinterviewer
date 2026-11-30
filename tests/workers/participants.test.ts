@@ -30,7 +30,7 @@ function linkInput(studyId: string, overrides: Partial<{ linkId: string; expires
 async function insertLink(studyId: string, values: { createdAt?: number; expiresAt?: number | null; revokedAt?: number | null } = {}) {
   const id = randomHex64();
   await sql(
-    `INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, revoked_at) VALUES (?, ?, 1, ?, ?, ?)`,
+    `INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, revoked_at, label) VALUES (?, ?, 1, ?, ?, ?, 'Link')`,
     id,
     studyId,
     values.createdAt ?? T0 - HOUR,
@@ -48,9 +48,8 @@ describe('participant links', () => {
       status: 'created',
       link: {
         id: input.linkId,
-        version: 1,
         studyId: study.id,
-        studyRevision: 1,
+        label: 'Link made 6 Jan 2031',
         createdAt: T0,
         expiresAt: T0 + 30 * DAY,
         revokedAt: null,
@@ -58,6 +57,7 @@ describe('participant links', () => {
     });
     expect(await sql(`SELECT * FROM participant_links`)).toEqual([{
       id: input.linkId, study_id: study.id, study_revision: 1, created_at: T0, expires_at: T0 + 30 * DAY, revoked_at: null,
+      label: 'Link made 6 Jan 2031',
     }]);
 
     expect(await workspaceStub().createParticipantLink(input)).toEqual({ status: 'id-collision' });

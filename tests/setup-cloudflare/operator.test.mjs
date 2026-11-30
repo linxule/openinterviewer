@@ -57,6 +57,19 @@ const ROW_COUNTS = {
   budget_members: 5,
   deletion_fences: 0,
   exploration_answers: 0,
+  people: 0,
+  project_members: 0,
+  study_revisions: 0,
+  sessions: 0,
+  turns: 0,
+  turn_attempts: 0,
+  analysis_runs: 0,
+  run_sources: 0,
+  readings: 0,
+  cross_case_readings: 0,
+  passages: 0,
+  researcher_decisions: 0,
+  memos: 0,
 };
 
 function syntheticRow(family, index, watermark) {
@@ -174,7 +187,7 @@ async function fakeInstallation(t, overrides = {}) {
     importedRows: new Map(),
     importManifest: null,
     finalized: null,
-    schemaVersion: 4,
+    schemaVersion: format.BACKUP_FORMAT_VERSION,
     rowCounts: ROW_COUNTS,
     faults: {},
     ...overrides,
@@ -550,8 +563,8 @@ test('backup export writes private chunk files, a manifest and a completion trai
     assert.equal(statSync(path.join(out, name)).mode & 0o777, 0o600, name);
   }
   const manifest = JSON.parse(readFileSync(path.join(out, 'manifest.json'), 'utf8')).manifest;
-  assert.equal(manifest.formatVersion, 4);
-  assert.equal(manifest.schemaVersion, 4);
+  assert.equal(manifest.formatVersion, format.BACKUP_FORMAT_VERSION);
+  assert.equal(manifest.schemaVersion, format.BACKUP_FORMAT_VERSION);
   assert.deepEqual(manifest.families.find((family) => family.name === 'exploration_answers'),
     { name: 'exploration_answers', count: 0, chunks: [] });
   assert.equal(manifest.sourceWorkspaceId, WORKSPACE_ID);
@@ -657,8 +670,8 @@ test('notebook artifacts round-trip through CLI backup export and import without
   const validation = await format.validateBackupLines(backupLines(out));
   assert.equal(validation.status, 'valid');
   assert.deepEqual(validation.counts, rowCounts);
-  assert.equal(validation.manifest.formatVersion, 4);
-  assert.equal(validation.manifest.schemaVersion, 4);
+  assert.equal(validation.manifest.formatVersion, format.BACKUP_FORMAT_VERSION);
+  assert.equal(validation.manifest.schemaVersion, format.BACKUP_FORMAT_VERSION);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
   const imported = await runCli(['backup', 'import', '--in', out, '--origin', target.origin]);
   assert.equal(imported.code, 0, imported.stderr);
@@ -671,7 +684,7 @@ test('notebook artifacts round-trip through CLI backup export and import without
   assertNoSecretsOrContent(imported);
 });
 
-test('format4 CLI exports and imports both project families without logging names', async (t) => {
+test('CLI exports and imports both project families without logging names', async (t) => {
   const rowCounts = { ...ROW_COUNTS, projects: 1, study_projects: 1 };
   const source = await fakeInstallation(t, { rowCounts });
   const out = path.join(tempDir(t, 'oi-operator-projects-'), 'backup');
@@ -679,8 +692,8 @@ test('format4 CLI exports and imports both project families without logging name
   assert.equal(exported.code, 0, exported.stderr);
   const validation = await format.validateBackupLines(backupLines(out));
   assert.equal(validation.status, 'valid');
-  assert.equal(validation.manifest.formatVersion, 4);
-  assert.equal(validation.manifest.schemaVersion, 4);
+  assert.equal(validation.manifest.formatVersion, format.BACKUP_FORMAT_VERSION);
+  assert.equal(validation.manifest.schemaVersion, format.BACKUP_FORMAT_VERSION);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
   const imported = await runCli(['backup', 'import', '--in', out, '--origin', target.origin]);
   assert.equal(imported.code, 0, imported.stderr);
@@ -695,8 +708,20 @@ for (const version of [1, 2]) test(`legacy format${version}/schema${version} imp
   const backup = await exportFixture(t);
   const manifestFile = path.join(backup, 'manifest.json');
   const { manifest: current } = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  // The same rows as that format wrote them: only the columns it had.
+  const sums = new Map();
+  for (const name of readdirSync(path.join(backup, 'chunks'))) {
+    const file = path.join(backup, 'chunks', name);
+    const record = JSON.parse(readFileSync(file, 'utf8'));
+    const columns = format.backupColumnsFor(format.backupFamily(record.family), version).map((column) => column.name);
+    record.rows = record.rows.map((row) => Object.fromEntries(columns.map((column) => [column, row[column]])));
+    record.sha256 = await format.chunkChecksum(record.rows);
+    sums.set(`${record.family}:${record.index}`, record.sha256);
+    writeFileSync(file, `${JSON.stringify(record)}\n`);
+  }
   const manifest = { ...current, formatVersion: version, schemaVersion: version,
-    families: current.families.filter((family) => format.backupFamiliesForVersion(version).includes(family.name)) };
+    families: current.families.filter((family) => format.backupFamiliesForVersion(version).includes(family.name))
+      .map((family) => ({ ...family, chunks: family.chunks.map((chunk) => ({ ...chunk, sha256: sums.get(`${family.name}:${chunk.index}`) })) })) };
   writeFileSync(manifestFile, `${JSON.stringify({ kind: 'manifest', manifest })}\n`);
   writeFileSync(path.join(backup, 'trailer.json'), `${JSON.stringify({ kind: 'trailer', complete: true,
     manifestSha256: await format.backupManifestDigest(manifest) })}\n`);

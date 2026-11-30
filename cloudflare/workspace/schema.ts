@@ -1,22 +1,103 @@
 // Numbered SQLite migrations for the WorkspaceStore Durable Object.
-// Rules: bound parameters only; additive changes; a migration is recorded only
-// after its statements succeed inside the same transactionSync; unknown newer
-// versions refuse service. Never edit a released migration: add a new one.
+// Rules: bound parameters only; a migration is recorded only after its
+// statements (or its last step) succeed inside the same transactionSync;
+// unknown newer versions refuse service. Never edit a released migration: add
+// a new one. A table that changes shape is rebuilt with its existing columns
+// first, in their order, and new columns after them.
+//
+// Self-contained (no imports): the build reads it in plain Node.
+
+/** The part of the object's SQL API a step uses; `ctx.storage.sql` is one. */
+export interface MigrationSql {
+  exec<T extends Record<string, ArrayBuffer | string | number | null>>(
+    query: string,
+    ...bindings: unknown[]
+  ): { toArray(): T[]; one(): T };
+}
+
+/** One bounded unit of a step migration (migrate.ts runs it in a transaction with the position it reaches). */
+export type MigrationStep = {
+  /** Part of the migration's checksum. */
+  name: string;
+  /** Does one bounded unit of work; returns the cursor to continue from, or null once the step is done. */
+  run(sql: MigrationSql, cursor: string | null, now: number): string | null;
+};
 
 export type Migration = {
   version: number;
   name: string;
-  statements: string[];
   /**
    * Oldest build, identified by its highest known migration, that may still
    * serve a database with this migration applied. Defaults to the migration's
    * own version, so older builds refuse it. Declare a lower value only for a
    * change older builds can ignore: new nullable or defaulted columns, or new
    * tables they never read. An N−1 build must keep serving N's pending jobs.
-   * Not part of the checksum, which covers the statements only.
+   * Not part of the checksum, which covers the statements or step names only.
    */
   minReaderVersion?: number;
-};
+} & (
+  | { statements: string[] }
+  /** Work too large for one transaction, done in bounded units that resume after a cut. */
+  | { steps: ReadonlyArray<MigrationStep> }
+);
+
+/** A step that runs fixed statements in one unit. */
+export function statementsStep(name: string, statements: ReadonlyArray<string>): MigrationStep {
+  return {
+    name,
+    run(sql) {
+      for (const statement of statements) sql.exec(statement);
+      return null;
+    },
+  };
+}
+
+/**
+ * The label of a link made before labels, from its `created_at`: the text
+ * defaultLinkLabel (src/lib/storage/types.ts) gives, "Link made 2 Dec 2026"
+ * in UTC. A test holds the two to the same text.
+ */
+export const LINK_LABEL_SQL = `'Link made ' || CAST(strftime('%d', created_at / 1000, 'unixepoch') AS INTEGER) || ' '
+  || substr('JanFebMarAprMayJunJulAugSepOctNovDec', 3 * CAST(strftime('%m', created_at / 1000, 'unixepoch') AS INTEGER) - 2, 3)
+  || ' ' || strftime('%Y', created_at / 1000, 'unixepoch')`;
+
+/** Rows copied per unit, at most; a unit also stops before it passes COPY_UNIT_BYTES of text. */
+export const COPY_UNIT_ROWS = 200;
+export const COPY_UNIT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Copies `from` into `to` in id order, a bounded unit at a time. Each unit
+ * copies the rows after the cursor up to the last one that fits, so a unit
+ * committed before a cut is never copied twice. `bytes` is an SQL expression
+ * for a row's stored text size; `values` the SQL that gives `columns`, when it
+ * is not the same columns of `from`.
+ */
+export function copyStep(name: string, from: string, to: string, columns: string, bytes: string, values = columns): MigrationStep {
+  return {
+    name,
+    run(sql, cursor) {
+      const rows = sql
+        .exec<{ id: string; bytes: number }>(
+          `SELECT id, ${bytes} AS bytes FROM ${from} WHERE ? IS NULL OR id > ? ORDER BY id LIMIT ?`,
+          cursor, cursor, COPY_UNIT_ROWS,
+        )
+        .toArray();
+      if (rows.length === 0) return null;
+      let last = rows[0].id;
+      let total = 0;
+      for (const row of rows) {
+        if (total > 0 && total + row.bytes > COPY_UNIT_BYTES) break;
+        total += row.bytes;
+        last = row.id;
+      }
+      sql.exec(
+        `INSERT INTO ${to} (${columns}) SELECT ${values} FROM ${from} WHERE (? IS NULL OR id > ?) AND id <= ? ORDER BY id`,
+        cursor, cursor, last,
+      );
+      return last;
+    },
+  };
+}
 
 /**
  * Below schema 4 a link behind its study's revision was unusable without
@@ -241,6 +322,278 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
     name: 'revoke participant links replaced by a study edit',
     statements: [REVOKE_REPLACED_LINKS],
   },
+  {
+    version: 5,
+    name: 'studies as revisions, sessions and turns, readings, people and memos',
+    steps: [
+      statementsStep('create the tables', [
+        // ---- Rebuilt tables: the 5.x columns first, in their order, then the new ones.
+        // A 5.x study keeps its configuration until the conversion writes it as a
+        // revision; a study saved by this release has none.
+        `CREATE TABLE studies_next (
+          id TEXT PRIMARY KEY,
+          config_json TEXT,
+          revision INTEGER NOT NULL CHECK (revision >= 1),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          interview_count INTEGER NOT NULL DEFAULT 0 CHECK (interview_count >= 0),
+          is_locked INTEGER NOT NULL DEFAULT 0 CHECK (is_locked IN (0, 1)),
+          sample_fixture INTEGER NOT NULL DEFAULT 0 CHECK (sample_fixture IN (0, 1)),
+          project_id TEXT,
+          collecting TEXT NOT NULL DEFAULT 'open' CHECK (collecting IN ('open', 'paused')),
+          next_interview_number INTEGER NOT NULL DEFAULT 1 CHECK (next_interview_number >= 1)
+        )`,
+        // One row per kept interview of either release. A 5.x row keeps the
+        // record it was saved with; a 6.0 row holds its ending, and its words
+        // are the session's turns. completed_at is when the interview ended.
+        `CREATE TABLE interviews_next (
+          id TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          record_json TEXT,
+          fingerprint TEXT,
+          created_at INTEGER NOT NULL,
+          completed_at INTEGER NOT NULL,
+          participant_session_id TEXT,
+          link_id TEXT,
+          sample_fixture INTEGER NOT NULL DEFAULT 0 CHECK (sample_fixture IN (0, 1)),
+          study_revision INTEGER,
+          number INTEGER CHECK (number >= 1),
+          session_digest TEXT,
+          ending TEXT CHECK (ending IN ('concluded', 'finished', 'lapsed', 'ended-by-researcher', 'link-revoked')),
+          CHECK ((record_json IS NULL) = (session_digest IS NOT NULL)),
+          CHECK ((record_json IS NULL) = (fingerprint IS NULL)),
+          CHECK ((session_digest IS NULL) = (ending IS NULL)),
+          CHECK (session_digest IS NULL OR (number IS NOT NULL AND participant_session_id IS NULL
+            AND link_id IS NULL AND study_revision IS NULL))
+        )`,
+        // study_revision is a 5.x link's revision, read only by the schema-4 rule.
+        `CREATE TABLE participant_links_next (
+          id TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          study_revision INTEGER CHECK (study_revision >= 1),
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER,
+          revoked_at INTEGER,
+          label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 80)
+        )`,
+
+        // ---- People and membership.
+        `CREATE TABLE people (
+          id TEXT PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE CHECK (email = lower(email) AND length(email) BETWEEN 3 AND 320),
+          name TEXT CHECK (name IS NULL OR length(name) BETWEEN 1 AND 200),
+          installation_owner INTEGER NOT NULL DEFAULT 0 CHECK (installation_owner IN (0, 1)),
+          created_at INTEGER NOT NULL
+        )`,
+        `CREATE TABLE project_members (
+          project_id TEXT NOT NULL,
+          person_id TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('read', 'write', 'owner')),
+          PRIMARY KEY (project_id, person_id)
+        )`,
+        `CREATE UNIQUE INDEX project_members_one_owner ON project_members (project_id) WHERE role = 'owner'`,
+        `CREATE INDEX project_members_by_person ON project_members (person_id, project_id)`,
+
+        // ---- Study revisions: insert-only. created_by is the person who saved
+        // it; NULL for the conversion of a 5.x study.
+        `CREATE TABLE study_revisions (
+          study_id TEXT NOT NULL,
+          revision INTEGER NOT NULL CHECK (revision >= 1),
+          created_at INTEGER NOT NULL,
+          created_by TEXT,
+          protocol_json TEXT NOT NULL,
+          PRIMARY KEY (study_id, revision)
+        )`,
+        `CREATE TRIGGER study_revisions_insert_only BEFORE UPDATE ON study_revisions
+          BEGIN SELECT RAISE(ABORT, 'study revisions are insert-only'); END`,
+
+        // ---- The conversation.
+        `CREATE TABLE sessions (
+          id_digest TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          link_id TEXT NOT NULL,
+          revision INTEGER NOT NULL CHECK (revision >= 1),
+          language TEXT NOT NULL,
+          accepted_at INTEGER NOT NULL,
+          last_turn_at INTEGER NOT NULL,
+          ends_by INTEGER NOT NULL,
+          ended_at INTEGER,
+          ended_how TEXT CHECK (ended_how IN ('concluded', 'finished', 'lapsed', 'ended-by-researcher', 'link-revoked', 'withdrawn')),
+          CHECK ((ended_at IS NULL) = (ended_how IS NULL))
+        )`,
+        `CREATE INDEX sessions_open_by_study ON sessions (study_id, revision) WHERE ended_at IS NULL`,
+        `CREATE INDEX sessions_open_by_link ON sessions (link_id) WHERE ended_at IS NULL`,
+        `CREATE INDEX sessions_open_by_last_turn ON sessions (last_turn_at) WHERE ended_at IS NULL`,
+        `CREATE INDEX sessions_open_by_ends_by ON sessions (ends_by) WHERE ended_at IS NULL`,
+        // An interviewer turn's reply_json holds covered, revisit, profile,
+        // concludes and execution; a participant turn has its message id.
+        `CREATE TABLE turns (
+          session_digest TEXT NOT NULL,
+          seq INTEGER NOT NULL CHECK (seq >= 1),
+          at INTEGER NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('participant', 'interviewer')),
+          text TEXT NOT NULL,
+          message_id TEXT,
+          reply_json TEXT,
+          PRIMARY KEY (session_digest, seq),
+          CHECK ((role = 'participant') = (message_id IS NOT NULL)),
+          CHECK ((role = 'interviewer') = (reply_json IS NOT NULL)),
+          CHECK (role = 'interviewer' OR length(text) <= 20000)
+        )`,
+        `CREATE UNIQUE INDEX turns_by_message ON turns (session_digest, message_id) WHERE message_id IS NOT NULL`,
+        // request_id is the participant's "Ask again" request, for replay.
+        `CREATE TABLE turn_attempts (
+          session_digest TEXT NOT NULL,
+          for_seq INTEGER NOT NULL CHECK (for_seq >= 0),
+          attempt INTEGER NOT NULL CHECK (attempt >= 1),
+          claimed_at INTEGER NOT NULL,
+          outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'replied', 'failed', 'uncertain')),
+          request_id TEXT,
+          PRIMARY KEY (session_digest, for_seq, attempt)
+        )`,
+        `CREATE UNIQUE INDEX turn_attempts_one_pending ON turn_attempts (session_digest) WHERE outcome = 'pending'`,
+        `CREATE UNIQUE INDEX turn_attempts_by_request ON turn_attempts (session_digest, request_id) WHERE request_id IS NOT NULL`,
+
+        // ---- Readings. A run is a reading of one interview (with its
+        // generation) or a reading across interviews; its codebook, focus and
+        // model are those of spec_revision. The job columns are analysis_jobs'.
+        `CREATE TABLE analysis_runs (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK (kind IN ('reading', 'crossCase')),
+          study_id TEXT NOT NULL,
+          interview_id TEXT,
+          generation INTEGER CHECK (generation >= 1),
+          spec_revision INTEGER NOT NULL CHECK (spec_revision >= 1),
+          recovery_epoch TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('pending','claimed','started','complete','failed','recovery-required','cancelled')),
+          allocated_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          dispatch_state TEXT NOT NULL CHECK (dispatch_state IN ('unsent','reserved','sent','none')),
+          dispatch_attempts INTEGER NOT NULL DEFAULT 0 CHECK (dispatch_attempts >= 0),
+          next_due_at INTEGER,
+          claim_nonce TEXT,
+          claimed_at INTEGER,
+          claim_expires_at INTEGER,
+          started_at INTEGER,
+          terminal_at INTEGER,
+          failure_kind TEXT,
+          terminal_receipt_json TEXT,
+          CHECK ((kind = 'reading') = (interview_id IS NOT NULL)),
+          CHECK ((kind = 'reading') = (generation IS NOT NULL)),
+          UNIQUE (interview_id, generation)
+        )`,
+        `CREATE UNIQUE INDEX analysis_runs_one_active_reading ON analysis_runs (interview_id)
+          WHERE kind = 'reading' AND state IN ('pending','claimed','started')`,
+        `CREATE INDEX analysis_runs_by_study ON analysis_runs (study_id, kind, allocated_at)`,
+        `CREATE INDEX analysis_runs_due ON analysis_runs (next_due_at) WHERE next_due_at IS NOT NULL`,
+        `CREATE INDEX analysis_runs_terminal ON analysis_runs (terminal_at) WHERE terminal_at IS NOT NULL`,
+        // What a reading across interviews read: each passage with its code at
+        // submission, and one row with no passage for an interview it read
+        // that had none. A passage's words never change, so they are not copied.
+        `CREATE TABLE run_sources (
+          run_id TEXT NOT NULL,
+          ord INTEGER NOT NULL CHECK (ord >= 0),
+          interview_id TEXT NOT NULL,
+          passage_id TEXT,
+          code_id TEXT,
+          code_proposed TEXT,
+          PRIMARY KEY (run_id, ord),
+          CHECK (code_id IS NULL OR code_proposed IS NULL),
+          CHECK (passage_id IS NOT NULL OR (code_id IS NULL AND code_proposed IS NULL))
+        )`,
+        `CREATE INDEX run_sources_by_interview ON run_sources (interview_id)`,
+        `CREATE TABLE readings (
+          id TEXT PRIMARY KEY,
+          interview_id TEXT NOT NULL,
+          run_id TEXT NOT NULL UNIQUE,
+          summary TEXT
+        )`,
+        `CREATE INDEX readings_by_interview ON readings (interview_id)`,
+        `CREATE TABLE cross_case_readings (
+          id TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          run_id TEXT NOT NULL UNIQUE,
+          reading_json TEXT NOT NULL
+        )`,
+        `CREATE INDEX cross_case_readings_by_study ON cross_case_readings (study_id)`,
+        // A model's passage belongs to its reading; a person's passage to the
+        // interview alone, always placed, and coded only from the codebook.
+        `CREATE TABLE passages (
+          id TEXT PRIMARY KEY,
+          interview_id TEXT NOT NULL,
+          reading_id TEXT,
+          added_by TEXT,
+          span_turn INTEGER,
+          span_start INTEGER,
+          span_end INTEGER,
+          text TEXT NOT NULL,
+          code_id TEXT,
+          code_proposed TEXT,
+          model_reason TEXT,
+          CHECK ((reading_id IS NULL) <> (added_by IS NULL)),
+          CHECK ((reading_id IS NULL) = (model_reason IS NULL)),
+          CHECK (added_by IS NULL OR (span_turn IS NOT NULL AND code_proposed IS NULL)),
+          CHECK ((span_turn IS NULL) = (span_start IS NULL) AND (span_turn IS NULL) = (span_end IS NULL)),
+          CHECK (span_turn IS NULL OR (span_turn >= 1 AND span_start >= 0 AND span_end > span_start)),
+          CHECK (code_id IS NULL OR code_proposed IS NULL)
+        )`,
+        `CREATE INDEX passages_by_interview ON passages (interview_id)`,
+        `CREATE INDEX passages_by_reading ON passages (reading_id) WHERE reading_id IS NOT NULL`,
+        // target_key comes from one function (decisionTargetKey, memoTargetKey);
+        // target_json is the structured target every reader decodes.
+        `CREATE TABLE researcher_decisions (
+          target_key TEXT PRIMARY KEY,
+          target_json TEXT NOT NULL,
+          change_json TEXT,
+          version INTEGER NOT NULL CHECK (version >= 1),
+          author_id TEXT NOT NULL,
+          at INTEGER NOT NULL
+        )`,
+        `CREATE TABLE memos (
+          id TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          target_json TEXT NOT NULL,
+          author_id TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          edited_at INTEGER,
+          text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 4000)
+        )`,
+        `CREATE INDEX memos_by_target ON memos (study_id, target_key, at)`,
+      ]),
+      copyStep('copy studies', 'studies', 'studies_next',
+        'id, config_json, revision, created_at, updated_at, interview_count, is_locked, sample_fixture',
+        'length(config_json)'),
+      copyStep('copy interviews', 'interviews', 'interviews_next',
+        'id, study_id, record_json, fingerprint, created_at, completed_at, participant_session_id, link_id, sample_fixture, study_revision',
+        'length(record_json)'),
+      copyStep('copy participant links with a label', 'participant_links', 'participant_links_next',
+        'id, study_id, study_revision, created_at, expires_at, revoked_at, label', '0',
+        `id, study_id, study_revision, created_at, expires_at, revoked_at, ${LINK_LABEL_SQL}`),
+      statementsStep('replace the copied tables', [
+        // Each index goes before its table.
+        'DROP INDEX studies_by_created',
+        'DROP TABLE studies',
+        'ALTER TABLE studies_next RENAME TO studies',
+        'CREATE INDEX studies_by_created ON studies (created_at, id)',
+        'CREATE INDEX studies_by_project ON studies (project_id, created_at, id)',
+        'DROP INDEX interviews_by_study',
+        'DROP INDEX interviews_by_created',
+        'DROP TABLE interviews',
+        'ALTER TABLE interviews_next RENAME TO interviews',
+        'CREATE INDEX interviews_by_study ON interviews (study_id, created_at, id)',
+        'CREATE INDEX interviews_by_created ON interviews (created_at, id)',
+        'CREATE UNIQUE INDEX interviews_by_number ON interviews (study_id, number)',
+        'CREATE UNIQUE INDEX interviews_by_session ON interviews (session_digest) WHERE session_digest IS NOT NULL',
+        'DROP INDEX participant_links_by_study',
+        'DROP INDEX participant_links_by_expiry',
+        'DROP TABLE participant_links',
+        'ALTER TABLE participant_links_next RENAME TO participant_links',
+        'CREATE INDEX participant_links_by_study ON participant_links (study_id, created_at, id)',
+        'CREATE INDEX participant_links_by_expiry ON participant_links (expires_at) WHERE expires_at IS NOT NULL',
+      ]),
+    ],
+  },
 ];
 
 /** Highest schema version this build can read and write. */
@@ -248,10 +601,12 @@ export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 /** Oldest stored schema version this build still reads (N−1 compatibility). */
 export const MIN_READABLE_SCHEMA_VERSION = 1;
 
-/** Stable checksum of a migration's statements (FNV-1a over the SQL text). */
+/** Stable checksum of a migration's statements or step names (FNV-1a). */
 export function migrationChecksum(migration: Migration): string {
   let hash = 0x811c9dc5;
-  const text = migration.statements.join('\u0000');
+  const text = 'statements' in migration
+    ? migration.statements.join('\u0000')
+    : `steps\u0000${migration.steps.map((step) => step.name).join('\u0000')}`;
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index);
     hash = Math.imul(hash, 0x01000193) >>> 0;

@@ -15,7 +15,7 @@ import type {
   LoginBudgetAdmitOutcome,
   LoginBudgetRefundOutcome,
   MaintenanceState,
-  ParticipantLinkRecord,
+  ParticipantLink,
   PersistCompletedInterviewInput,
   WorkspaceHoldReason,
 } from '../../src/lib/storage/types';
@@ -49,7 +49,7 @@ export type CreateLinkRecordInput = {
 };
 
 export type CreateLinkRecordOutcome =
-  | { status: 'created'; link: ParticipantLinkRecord }
+  | { status: 'created'; link: ParticipantLink }
   | { status: 'id-collision' }
   | { status: 'quota-exceeded' }
   | { status: 'study-not-found' }

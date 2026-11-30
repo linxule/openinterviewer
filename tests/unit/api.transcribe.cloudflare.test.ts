@@ -98,7 +98,7 @@ function storedStudy(config: StudyConfig = voiceConfig()): StoredStudy {
   return makeStoredStudy({ id: STUDY_ID, config, revision: REVISION });
 }
 
-const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION });
+const linkRecord = makeLinkRecord({ id: LINK_ID, studyId: STUDY_ID });
 
 /** What the real object answers for a consent recorded in `language`. */
 function consentRecordedIn(consentText: string) {

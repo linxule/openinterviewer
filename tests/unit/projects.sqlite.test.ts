@@ -20,7 +20,7 @@ import { BackupWriter, backupFamiliesForVersion, importManifestOf } from '@/lib/
 const workspaceId = 'ws_' + 'a'.repeat(32), epoch = 'ep_' + 'b'.repeat(32), oldEpoch = 'ep_' + 'c'.repeat(32);
 let db: DatabaseSync;
 let ws: ReturnType<typeof fixture>;
-function fixture() {
+function fixture(migrations = MIGRATIONS) {
   db = new DatabaseSync(':memory:');
   const sql = { exec(query: string, ...bindings: SQLInputValue[]) {
     const rows = db.prepare(query).all(...bindings);
@@ -35,13 +35,15 @@ function fixture() {
     try { const result = run(); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   } };
-  expect(applyMigrations(storage)).toMatchObject({ status: 'ready', applied: MIGRATIONS.map(migration => migration.version) });
+  expect(applyMigrations(storage, migrations)).toMatchObject({ status: 'ready', applied: migrations.map(migration => migration.version) });
   sql.exec('INSERT INTO workspace_meta VALUES (1, ?, ?, ?, 0, 0, 1, 1)', workspaceId, epoch, 'open');
   return { sql, storage, env: { WORKSPACE_ID: workspaceId, ANALYSIS_RECOVERY_EPOCH: epoch }, objectName: workspaceId };
 }
 beforeEach(() => { ws = fixture(); });
 afterEach(() => db.close());
-function seedStudy(id = 's') { ws.sql.exec('INSERT INTO studies VALUES (?, ?, 1, 1, 1, 0, 0, 0)', id, JSON.stringify({ id })); }
+function seedStudy(id = 's') {
+  ws.sql.exec('INSERT INTO studies (id, config_json, revision, created_at, updated_at) VALUES (?, ?, 1, 1, 1)', id, JSON.stringify({ id }));
+}
 async function create() {
   const p = await createProjectsStore(ws).create({ name: '  Research 🙂  ' });
   if (p.status !== 'created') throw new Error('create failed');
@@ -80,17 +82,20 @@ it('enforces maintenance on mutations but not reads', async () => {
 });
 it('the current schema refuses the schema2 runner; interrupted migration3 leaves neither table nor ledger', () => {
   expect(applyMigrations(ws.storage, MIGRATIONS.slice(0, 2))).toEqual({ status: 'schema-unsupported', storedVersion: CURRENT_SCHEMA_VERSION, reason: 'newer-incompatible' });
-  ws.sql.exec('DROP TABLE study_projects'); ws.sql.exec('DROP TABLE projects'); ws.sql.exec('DELETE FROM schema_migrations WHERE version >= 3');
+  db.close();
+  ws = fixture(MIGRATIONS.slice(0, 2));
+  const third = MIGRATIONS[2];
+  if (!('statements' in third)) throw new Error('migration 3 is a statement migration');
   expect(() => applyMigrations(ws.storage, [...MIGRATIONS.slice(0, 2), {
-    ...MIGRATIONS[2], statements: [...MIGRATIONS[2].statements, 'INSERT INTO missing_table VALUES (1)'],
+    ...third, statements: [...third.statements, 'INSERT INTO missing_table VALUES (1)'],
   }])).toThrow();
   expect(ws.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('projects', 'study_projects')").toArray()).toEqual([]);
-  expect(applyMigrations(ws.storage)).toMatchObject({ status: 'ready', applied: [3, 4] });
+  expect(applyMigrations(ws.storage)).toMatchObject({ status: 'ready', applied: [3, 4, 5] });
 });
 it.each([1, 2, 3] as const)('imports truthful format%s with exactly the legacy empty-family expectations', async version => {
   ws.sql.exec("UPDATE workspace_meta SET maintenance_state = 'recovery'");
   const watermark = { maintenanceVersion: 0, mutationSeq: 0 };
-  const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: workspaceId, exportedAt: 10, watermark });
+  const writer = new BackupWriter({ schemaVersion: CURRENT_SCHEMA_VERSION, sourceWorkspaceId: workspaceId, exportedAt: 10, watermark });
   const meta = await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: workspaceId, activated_epoch: oldEpoch,
     maintenance_state: 'frozen', maintenance_version: 0, mutation_seq: 0, created_at: 1, updated_at: 1 }], watermark);
   const current = (await writer.finish()).manifest.manifest;

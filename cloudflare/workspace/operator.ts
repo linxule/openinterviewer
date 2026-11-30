@@ -21,6 +21,7 @@
 import { isProject, isProjectId, isStudyId } from '../../src/lib/projects/validation';
 import type * as Port from '../../src/lib/storage/types';
 import {
+  defaultLinkLabel,
   isMaintenanceState,
   isRestoreBookmark,
   RESTORE_WINDOW_MS,
@@ -568,11 +569,14 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
       id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at,
     });
     if (family.name === 'study_projects') return isStudyId(row.study_id) && isProjectId(row.project_id);
+    // A study saved by 6.0 has no configuration and a 6.0 interview no record: their words are revisions and turns.
     if (family.name === 'studies') {
+      if (row.config_json === null) return true;
       const config = JSON.parse(row.config_json as string) as { id?: unknown } | null;
       return !!config && typeof config === 'object' && config.id === row.id;
     }
     if (family.name === 'interviews') {
+      if (row.record_json === null) return true;
       return parseRecord(row.record_json as string, row.id as string).studyId === row.study_id;
     }
     if (family.name === 'aggregates') {
@@ -611,6 +615,19 @@ const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
   { name: 'exploration_answers.study_id', query: `SELECT COUNT(*) AS n FROM exploration_answers c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
   { name: 'exploration_answers.sources', query: `SELECT COUNT(*) AS n FROM exploration_answers a, json_each(a.record_json, '$.scope.sources') s WHERE NOT EXISTS
       (SELECT 1 FROM interviews i WHERE i.id = json_extract(s.value, '$.interviewId') AND i.study_id = a.study_id)` },
+  { name: 'project_members.project_id', query: `SELECT COUNT(*) AS n FROM project_members c WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id)` },
+  { name: 'project_members.person_id', query: `SELECT COUNT(*) AS n FROM project_members c WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.person_id)` },
+  { name: 'study_revisions.study_id', query: `SELECT COUNT(*) AS n FROM study_revisions c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'sessions.study_id', query: `SELECT COUNT(*) AS n FROM sessions c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'turns.session_digest', query: `SELECT COUNT(*) AS n FROM turns c WHERE NOT EXISTS (SELECT 1 FROM sessions p WHERE p.id_digest = c.session_digest)` },
+  { name: 'turn_attempts.session_digest', query: `SELECT COUNT(*) AS n FROM turn_attempts c WHERE NOT EXISTS (SELECT 1 FROM sessions p WHERE p.id_digest = c.session_digest)` },
+  { name: 'analysis_runs.study_id', query: `SELECT COUNT(*) AS n FROM analysis_runs c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'run_sources.run_id', query: `SELECT COUNT(*) AS n FROM run_sources c WHERE NOT EXISTS (SELECT 1 FROM analysis_runs p WHERE p.id = c.run_id)` },
+  { name: 'readings.interview_id', query: `SELECT COUNT(*) AS n FROM readings c WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id)` },
+  { name: 'cross_case_readings.study_id', query: `SELECT COUNT(*) AS n FROM cross_case_readings c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'passages.interview_id', query: `SELECT COUNT(*) AS n FROM passages c WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id)` },
+  { name: 'passages.reading_id', query: `SELECT COUNT(*) AS n FROM passages c WHERE c.reading_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM readings p WHERE p.id = c.reading_id)` },
+  { name: 'memos.study_id', query: `SELECT COUNT(*) AS n FROM memos c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
   { name: 'exploration_answers.parent', query: `SELECT COUNT(*) AS n FROM exploration_answers a WHERE json_extract(a.record_json, '$.parentAnswerId') IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM exploration_answers p WHERE p.id = json_extract(a.record_json, '$.parentAnswerId') AND p.study_id = a.study_id)` },
 ];
@@ -707,7 +724,8 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
         if (family.name !== 'workspace_meta') return reject('family-order');
       }
       if (computed !== chunk.sha256) return reject('checksum-mismatch', { rows: chunk.rows.length });
-      const invalidRows = chunk.rows.filter((row) => !isValidBackupRow(family, row) || !rowIdentityValid(family, row)).length;
+      const invalidRows = chunk.rows
+        .filter((row) => !isValidBackupRow(family, row, manifest.formatVersion) || !rowIdentityValid(family, row)).length;
       if (invalidRows > 0) return reject('row-invalid', { rows: chunk.rows.length, invalid: invalidRows });
       const rows = chunk.rows as Array<Record<string, string | number | null>>;
       const oversized = rows.filter((row) => !rowWithinLimits(family, row)).length;
@@ -766,9 +784,13 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
           input.now,
         );
       } else {
-        const columns = family.columns.map((column) => column.name);
+        // A column newer than the backup takes its default, or the value 5.x rows were given by migration 5.
+        const filled: Array<Record<string, string | number | null>> = family.name === 'participant_links' && manifest.formatVersion < 5
+          ? rows.map((row) => ({ ...row, label: defaultLinkLabel(row.created_at as number) }))
+          : rows;
+        const columns = Object.keys(filled[0] ?? {});
         const statement = `INSERT INTO ${family.name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
-        for (const row of rows) ws.sql.exec(statement, ...columns.map((column) => row[column]));
+        for (const row of filled) ws.sql.exec(statement, ...columns.map((column) => row[column]));
         // Imported rows change what a backup or researcher export taken in
         // recovery would read: the watermark must move with them.
         bumpMutationSeq(ws.sql, input.now);

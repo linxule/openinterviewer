@@ -59,6 +59,9 @@ export interface ProfileUpdate {
   status: Exclude<ProfileFieldStatus, 'pending'>;
 }
 
+/** One answer's length bound, in UTF-16 code units: the answer box and the object both read it. */
+export const MAX_ANSWER_CHARS = 20_000;
+
 /**
  * One stored turn. The interviewer's prompt, resume, the transcript, readings
  * and the export read it; it is written once and never copied.
@@ -112,4 +115,6 @@ export interface Attempt {
   /** A `pending` claim older than the provider deadline plus 30 seconds reads as `uncertain`. */
   claimedAt: number;
   outcome: (typeof ATTEMPT_OUTCOMES)[number];
+  /** The participant's "Ask again" request that made this attempt; a repeat of it is replayed, not re-sent. */
+  requestId: string | null;
 }
