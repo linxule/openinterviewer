@@ -83,11 +83,16 @@ export async function seedV5Interview(id: string, transcript: Array<Pick<Intervi
     completedAt: T0,
     status: 'completed',
   };
+  await seedRecord(id, JSON.stringify(record), number);
+  return record;
+}
+
+/** A kept 5.x interview's row holding exactly this text as its record. */
+export async function seedRecord(id: string, recordJson: string, number: number): Promise<void> {
   await sql(
     `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number) VALUES (?, ?, ?, 'f', ?, ?, ?)`,
-    id, STUDY, JSON.stringify(record), T0, T0, number,
+    id, STUDY, recordJson, T0, T0, number,
   );
-  return record;
 }
 
 /** Something inside the object, with the context every domain function receives. */

@@ -61,12 +61,16 @@ function outOfBounds(text: string): { status: 'too-long' } | { status: 'unavaila
   return text.length === 0 ? { status: 'unavailable' } : null;
 }
 
+/** An interview and its passages, as what memos attach to. */
+function withPassageTargets(interviewId: string, passageIds: string[]): MemoTarget[] {
+  return [{ kind: 'interview', interviewId }, ...passageIds.map((passageId) => ({ kind: 'passage' as const, passageId }))];
+}
+
 /** A target's memos, oldest first; with `withPassages`, an interview's come with those on its passages. */
 export const listMemos: ResearcherStep<'listMemos'> = (ws, _grant, input) => {
-  const targets: MemoTarget[] = [input.target];
-  if (input.withPassages && input.target.kind === 'interview') {
-    targets.push(...passageIdsOf(ws.sql, input.target.interviewId).map((passageId) => ({ kind: 'passage' as const, passageId })));
-  }
+  const targets = input.withPassages && input.target.kind === 'interview'
+    ? withPassageTargets(input.target.interviewId, passageIdsOf(ws.sql, input.target.interviewId))
+    : [input.target];
   const memos = ws.sql
     .exec<MemoRow>(
       `SELECT ${COLUMNS} FROM memos WHERE study_id = ? AND target_key IN (SELECT value FROM json_each(?)) ORDER BY at, id`,
@@ -122,9 +126,5 @@ export const deleteMemo: ResearcherStep<'deleteMemo'> = (ws, grant, input) => {
  * this in the transaction that removes the interview.
  */
 export function deleteInterviewMarks(ws: { sql: SqlStorage }, studyId: string, interviewId: string): void {
-  const targets: MemoTarget[] = [
-    { kind: 'interview', interviewId },
-    ...deletePassages(ws.sql, interviewId).map((passageId) => ({ kind: 'passage' as const, passageId })),
-  ];
-  for (const target of targets) ws.sql.exec('DELETE FROM memos WHERE study_id = ? AND target_key = ?', studyId, targetKey(target));
+  for (const target of withPassageTargets(interviewId, deletePassages(ws.sql, interviewId))) ws.sql.exec('DELETE FROM memos WHERE study_id = ? AND target_key = ?', studyId, targetKey(target));
 }

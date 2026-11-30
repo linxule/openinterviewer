@@ -1,11 +1,14 @@
 // The one projection of a kept interview's stored words, and the positions
 // spans and model quotes number in it.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addPassage } from '../../cloudflare/workspace/passages';
 import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, positionsOf, searchInterviews, transcriptOf } from '../../cloudflare/workspace/transcript';
 import { ADA } from '../fixtures/workerRuntime';
-import { STUDY, act, inObject, seedInterview, seedStudy, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { T0, captureStoreEvents } from './fixtures';
+import { STUDY, act, inObject, seedInterview, seedRecord, seedStudy, seedV5Interview, seedWorkspace } from './marksFixtures';
 
 beforeEach(seedWorkspace);
+afterEach(() => vi.restoreAllMocks());
 
 describe('a kept interview\'s transcript', () => {
   it('is a 6.0 interview\'s turns in order, under the version and language its session ran in', async () => {
@@ -104,5 +107,31 @@ describe('searching a study\'s interviews for words', () => {
     expect(first.matches).toHaveLength(SEARCH_MATCHES_PER_CALL + 5);
     expect(first.next).toBe(1);
     expect((await search('no', 1)).matches).toEqual([{ number: 2, turn: 1, start: 0, end: 2, excerpt: 'no.' }]);
+  });
+});
+
+describe('a 5.x record that cannot be read', () => {
+  it('is told apart from no interview, takes no passage, and never fails the search of the rest of its study', async () => {
+    await seedInterview('session-a', [{ i: 'And then?' }, { p: 'We let it go.' }]);
+    await seedRecord('session-torn', '{"id":"session-torn","transcript":[{"role":"user","content":"We let it', 2);
+    // Parses, but is not the record 5.x wrote: the one message that is a message is still read, in its place.
+    await seedRecord('session-partial', JSON.stringify({ transcript: [7, { role: 'user', content: 'They let it go.' }, { role: 'user' }] }), 3);
+    await seedV5Interview('session-old', [{ role: 'user', content: 'I let it go too.' }], 4);
+    const events = captureStoreEvents();
+
+    expect(await inObject((ws) => transcriptOf(ws, 'session-torn'))).toEqual({ kind: 'unreadable' });
+    expect(events()).toEqual([expect.objectContaining({ reason: 'corrupt-record', operation: 'transcriptOf' })]);
+    expect(await act(addPassage, { actor: ADA, interviewId: 'session-torn', span: { turn: 1, start: 0, end: 2 }, code: null, now: T0 }))
+      .toEqual({ status: 'bad-span' });
+
+    const partial = await inObject((ws) => transcriptOf(ws, 'session-partial'));
+    expect(positionsOf(partial!)).toEqual([
+      { role: 'system', text: '' },
+      { role: 'participant', text: 'They let it go.' },
+      { role: 'system', text: '' },
+    ]);
+
+    expect((await act(searchInterviews, { actor: ADA, studyId: STUDY, words: 'let it go' })).matches.map(({ number, turn }) => ({ number, turn })))
+      .toEqual([{ number: 1, turn: 2 }, { number: 3, turn: 2 }, { number: 4, turn: 1 }]);
   });
 });
