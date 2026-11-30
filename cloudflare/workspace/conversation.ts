@@ -436,24 +436,25 @@ async function askInterviewer(env: WorkspaceEnv, claim: Claim, now: number): Pro
 /**
  * The last step of a turn, in one transaction: the claim settled and, for a
  * reply, the interviewer's turn recorded. A claim that is no longer this
- * call's to settle (the session ended, or the claim went stale and was read
- * as uncertain) records nothing, and the reply is what the record says.
+ * call's to settle (the session ended or its time passed, or the claim went
+ * stale and was read as uncertain) records nothing, and the reply is what the
+ * record says.
  */
 function settleTurn(ws: WorkspaceContext, claim: Claim, outcome: CallOutcome, at: number): BeginTurnReply {
   const held = holdFor(ws, 'participant-session');
   if (held) return held;
   const { sql } = ws;
   const digest = claim.session.id_digest;
+  const session = readSession(ws, digest);
+  if (!session) return notFound;
+  const ended = endedOrLapse(ws, session, at);
+  if (ended) return { status: 'ended', ...ended };
   const settled = sql.exec(
     `UPDATE turn_attempts SET outcome = ?
       WHERE session_digest = ? AND for_seq = ? AND attempt = ? AND outcome = 'pending' AND claimed_at >= ?`,
     typeof outcome === 'string' ? outcome : 'replied', digest, claim.forSeq, claim.attempt, at - CLAIM_STALE_MS,
   );
   if (settled.rowsWritten === 0) {
-    const session = readSession(ws, digest);
-    if (!session) return notFound;
-    const ended = endedOrLapse(ws, session, at);
-    if (ended) return { status: 'ended', ...ended };
     sql.exec(`UPDATE turn_attempts SET outcome = 'uncertain' WHERE session_digest = ? AND outcome = 'pending' AND claimed_at < ?`, digest, at - CLAIM_STALE_MS);
     return turnState(ws, digest, readTurns(ws, digest), claim.forSeq, claim.wrote);
   }
@@ -469,7 +470,7 @@ function settleTurn(ws: WorkspaceContext, claim: Claim, outcome: CallOutcome, at
   sql.exec(`UPDATE sessions SET last_turn_at = ? WHERE id_digest = ?`, at, digest);
   const turns = [...claim.wrote, reply];
   if (!concludes) return { status: 'recorded', turns };
-  endSession(ws, claim.session, 'concluded', at);
+  endSession(ws, session, 'concluded', at);
   return { status: 'recorded', turns, ended: { how: 'concluded' } };
 }
 

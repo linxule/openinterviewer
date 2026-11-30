@@ -12,6 +12,7 @@ import { beginTurn, SESSION_IDLE_MS } from '../../cloudflare/workspace/conversat
 import { workspaceStub } from './helpers';
 import {
   answer,
+  answered,
   budget,
   contextOf,
   finished,
@@ -233,6 +234,24 @@ describe('a call the participant does not wait for', () => {
     expect(await sql('SELECT seq, role FROM turns ORDER BY seq')).toEqual([{ seq: 1, role: 'interviewer' }, { seq: 2, role: 'participant' }]);
     expect(await count('turn_attempts', `outcome = 'pending'`)).toBe(0);
     expect(await sql('SELECT number, ending FROM interviews WHERE study_id = ?', studyId)).toEqual([{ number: 1, ending: 'finished' }]);
+  });
+
+  it('records no reply that arrives after the session\'s time is up, not even a farewell', async () => {
+    const studyId = await saveStudy({ unfinished: 'keep' });
+    const sitting = await answered(provider, studyId);
+    const held = provider.hold();
+    const running = answer(sitting, 'The hiring too.', 'message-2', T0 + MINUTE);
+    await held.reached;
+    // The session's latest end comes while the call runs.
+    await sql('UPDATE sessions SET ends_by = ? WHERE id_digest = ?', T0 + MINUTE, sitting.sessionDigest);
+    held.release(provider.says('Thank you for your time.', { ends: true }));
+
+    expect(await running).toEqual({ status: 'ended', how: 'lapsed', kept: true });
+    expect(await sql('SELECT seq, role FROM turns ORDER BY seq')).toEqual([
+      { seq: 1, role: 'interviewer' }, { seq: 2, role: 'participant' }, { seq: 3, role: 'interviewer' }, { seq: 4, role: 'participant' },
+    ]);
+    expect(await sql('SELECT ending, completed_at FROM interviews WHERE study_id = ?', studyId)).toEqual([{ ending: 'lapsed', completed_at: T0 + MINUTE }]);
+    expect(await count('turn_attempts', `outcome = 'pending'`)).toBe(0);
   });
 });
 
