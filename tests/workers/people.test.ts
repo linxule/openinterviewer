@@ -51,6 +51,19 @@ describe('the first owner', () => {
     expect(await count('people')).toBe(0);
   });
 
+  it('bootstrapOwner works in every maintenance state, and never under another recovery epoch', async () => {
+    for (const state of ['open', 'draining', 'frozen', 'recovery'] as const) {
+      await reset();
+      await setMaintenance(state);
+      expect({ state, reply: (await stub().bootstrapOwner({ email: 'admin@uni.test', now: T0 })).status }).toEqual({ state, reply: 'created' });
+    }
+    await reset();
+    await setMaintenance('frozen');
+    await sql(`UPDATE workspace_meta SET activated_epoch = ?`, `ep_${'0'.repeat(31)}f`);
+    expect(await stub().bootstrapOwner({ email: 'admin@uni.test', now: T0 })).toEqual({ status: 'held', reason: 'recovery-epoch-mismatch' });
+    expect(await count('people')).toBe(0);
+  });
+
   it('an installation owner creates a project and owns it; nobody else creates one', async () => {
     await seedInstallation();
     const reply = await stub().createProject({ actor: ROOT, name: '  Ward rounds  ', now: T0 + 5 });
@@ -96,6 +109,44 @@ describe('who is asking', () => {
   });
 });
 
+describe('what is taken as an address or a name', () => {
+  beforeEach(seedInstallation);
+
+  const NOT_ADDRESSES = [
+    'dana', 'dana@uni', '@uni.test', 'dana@.test', 'dana@uni.', 'dana@@uni.test', 'dana@uni@x.test', 'da na@uni.test',
+    'dana\u0000@uni.test', '\u0000dana@uni.test', 'dana@uni\u0007.test', 'dana\u200b@uni.test', 'dana@uni.test\u009f', `${'d'.repeat(320)}@uni.test`,
+  ];
+
+  it('an address nobody could sign in with is invalid wherever one is named, and no person is stored for it', async () => {
+    for (const email of NOT_ADDRESSES) {
+      const replies = [
+        await stub().addMember({ actor: OWNER, projectId: NIGHT, email, role: 'read', now: T0 }),
+        await stub().assignOwner({ actor: ROOT, projectId: NIGHT, email, now: T0 }),
+        await stub().setInstallationOwner({ actor: ROOT, email, value: true, now: T0 }),
+        await stub().setInstallationOwner({ actor: ROOT, email, value: false, now: T0 }),
+      ];
+      expect({ email, replies }).toEqual({ email, replies: replies.map(() => ({ status: 'invalid' })) });
+    }
+    expect(await count('people')).toBe(5);
+    expect(await membersOf(NIGHT)).toEqual({ [OWNER.email]: 'owner', [EDITOR.email]: 'write', [READER.email]: 'read' });
+
+    await sql(`UPDATE people SET installation_owner = 0`);
+    for (const email of NOT_ADDRESSES) {
+      expect({ email, reply: await stub().bootstrapOwner({ email, now: T0 }) }).toEqual({ email, reply: { status: 'invalid' } });
+    }
+    expect(await count('people', 'installation_owner = 1')).toBe(0);
+  });
+
+  it('a name with a control character is invalid; a name in any script is kept as written', async () => {
+    for (const name of ['\u0000Edie', 'Edie\u0000', 'Ed\nie', '\tEdie', 'Edie\u0085', 'Ed\ud800ie']) {
+      expect({ name, reply: await stub().setName({ actor: EDITOR, name, now: T0 }) }).toEqual({ name, reply: { status: 'invalid' } });
+    }
+    const name = 'Zoë O’Néill-निशा 👩‍🔬';
+    expect(await stub().setName({ actor: EDITOR, name, now: T0 })).toEqual({ status: 'saved' });
+    expect(await sql(`SELECT name FROM people WHERE id = ?`, idOf(EDITOR))).toEqual([{ name }]);
+  });
+});
+
 describe('members of a project', () => {
   beforeEach(seedInstallation);
 
@@ -135,10 +186,15 @@ describe('members of a project', () => {
     expect(await stub().removeMember({ actor: OWNER, projectId: NIGHT, personId: idOf(READER) })).toEqual({ status: 'not-member' });
   });
 
-  it('a changed role is in force on the next request', async () => {
-    expect(await stub().renameProject({ actor: EDITOR, projectId: NIGHT, name: 'Mine now', now: T0 })).toEqual(FORBIDDEN);
-    expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(EDITOR), role: 'read' })).toEqual({ status: 'saved' });
-    expect(await membersOf(NIGHT)).toEqual({ [OWNER.email]: 'owner', [EDITOR.email]: 'read', [READER.email]: 'read' });
+  it('a changed role is in force on the next request of the person it changed', async () => {
+    await seedResearch();
+    // OWNER edits in OTHER, which is what moving a study there takes.
+    expect(await stub().setRole({ actor: OUTSIDER, projectId: OTHER, personId: idOf(OWNER), role: 'read' })).toEqual({ status: 'saved' });
+    expect(await stub().moveStudy({ actor: OWNER, studyId: STUDY, projectId: OTHER, now: T0 })).toEqual(FORBIDDEN);
+    expect(await sql(`SELECT project_id FROM studies WHERE id = ?`, STUDY)).toEqual([{ project_id: NIGHT }]);
+    expect(await stub().setRole({ actor: OUTSIDER, projectId: OTHER, personId: idOf(OWNER), role: 'write' })).toEqual({ status: 'saved' });
+    expect(await stub().moveStudy({ actor: OWNER, studyId: STUDY, projectId: OTHER, now: T0 })).toEqual({ status: 'moved' });
+
     expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(OUTSIDER), role: 'write' })).toEqual({ status: 'not-member' });
     expect(await stub().setRole({ actor: OWNER, projectId: NIGHT, personId: idOf(EDITOR), role: 'owner' as never })).toEqual({ status: 'invalid' });
   });
@@ -212,6 +268,14 @@ describe('installation owners', () => {
     expect(await stub().setInstallationOwner({ actor: OPERATOR, email: ROOT.email, value: true, now: T0 })).toEqual({ status: 'saved' });
     expect(await count('people', 'installation_owner = 1')).toBe(2);
   });
+
+  it('only true makes one and only false unmakes one: anything else changes nobody', async () => {
+    for (const value of ['false', 'true', 1, 0, null, undefined]) {
+      expect({ value, reply: await stub().setInstallationOwner({ actor: ROOT, email: EDITOR.email, value: value as never, now: T0 }) })
+        .toEqual({ value, reply: { status: 'invalid' } });
+    }
+    expect(await sql(`SELECT email FROM people WHERE installation_owner = 1`)).toEqual([{ email: ROOT.email }]);
+  });
 });
 
 describe('projects', () => {
@@ -239,6 +303,16 @@ describe('projects', () => {
   it('moving a study takes the owner here and an editor there, and changes nothing else about the study', async () => {
     const before = await sql(`SELECT * FROM studies WHERE id = ?`, STUDY);
     expect(await stub().moveStudy({ actor: EDITOR, studyId: STUDY, projectId: OTHER, now: T0 + 9 })).toEqual(FORBIDDEN);
+
+    // The owner here, who is nobody there, then only a reader there.
+    const elsewhere = '33333333-3333-4333-8333-333333333333';
+    await sql(`INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'Elsewhere', 1, 1)`, elsewhere);
+    expect(await stub().moveStudy({ actor: OWNER, studyId: STUDY, projectId: elsewhere, now: T0 + 9 })).toEqual(NOT_FOUND);
+    expect(await stub().moveStudy({ actor: OWNER, studyId: STUDY, projectId: NOWHERE, now: T0 + 9 })).toEqual(NOT_FOUND);
+    await sql(`INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'read')`, elsewhere, idOf(OWNER));
+    expect(await stub().moveStudy({ actor: OWNER, studyId: STUDY, projectId: elsewhere, now: T0 + 9 })).toEqual(FORBIDDEN);
+    expect(await sql(`SELECT * FROM studies WHERE id = ?`, STUDY)).toEqual(before);
+
     expect(await stub().moveStudy({ actor: OWNER, studyId: STUDY, projectId: OTHER, now: T0 + 9 })).toEqual({ status: 'moved' });
     expect(await sql(`SELECT * FROM studies WHERE id = ?`, STUDY)).toEqual([{ ...before[0], project_id: OTHER }]);
     // An editor in the study's new project is not its owner.

@@ -13,11 +13,25 @@ import { personOf, type PersonRow } from './names';
 /** The `people` table's bound on an address. */
 const MAX_EMAIL_CHARS = 320;
 
-/** An address as it is stored and compared: trimmed and lowercased. Null when it is not an address. */
+/** One `@` with something before it and a dotted domain after it; no space, control or invisible character anywhere. */
+const ADDRESS = /^[^\s@\p{C}]+@[^\s@.\p{C}]+(\.[^\s@.\p{C}]+)+$/u;
+
+/**
+ * An address as it is stored and compared: trimmed and lowercased. Null when
+ * it is not one, so nobody is ever stored under an address no sign-in can
+ * assert.
+ */
 function emailOf(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const email = value.trim().toLowerCase();
-  return email.length <= MAX_EMAIL_CHARS && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
+  return email.length <= MAX_EMAIL_CHARS && ADDRESS.test(email) ? email : null;
+}
+
+/** A name as it is stored: trimmed, 1 to MAX_PERSON_NAME_CHARS, with no control character or unpaired surrogate. */
+function nameOf(value: unknown): string | null {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cs}]/u.test(value)) return null;
+  const name = value.trim();
+  return name.length >= 1 && name.length <= MAX_PERSON_NAME_CHARS ? name : null;
 }
 
 /** The role an invitation or a role change may give: any but the owner's, which only a hand-over gives. */
@@ -69,8 +83,8 @@ export const whoAmI: ResearcherStep<'whoAmI'> = (ws, { person }) => {
 
 export const setName: ResearcherStep<'setName'> = (ws, { person }, input) => {
   if (!person) return { status: 'not-found' };
-  const name = typeof input.name === 'string' ? input.name.trim() : '';
-  if (name.length < 1 || name.length > MAX_PERSON_NAME_CHARS) return { status: 'invalid' };
+  const name = nameOf(input.name);
+  if (name === null) return { status: 'invalid' };
   ws.sql.exec(`UPDATE people SET name = ? WHERE id = ?`, name, person.id);
   bumpMutationSeq(ws.sql, input.now);
   return { status: 'saved' };
@@ -132,7 +146,7 @@ export const assignOwner: ResearcherStep<'assignOwner'> = (ws, _grant, input) =>
 
 export const setInstallationOwner: ResearcherStep<'setInstallationOwner'> = (ws, _grant, input) => {
   const email = emailOf(input.email);
-  if (email === null) return { status: 'invalid' };
+  if (email === null || typeof input.value !== 'boolean') return { status: 'invalid' };
   if (input.value) {
     installationOwnerAt(ws, email, input.now);
   } else {
@@ -161,14 +175,16 @@ export const listMembers: ResearcherStep<'listMembers'> = (ws, _grant, { project
  * Operator only, and only while no installation owner exists. The person also
  * becomes the owner of every project that has none, which is every project of
  * an installation upgraded from 5.x. It runs in any maintenance state, because
- * the upgrade names its first owner while the workspace is frozen.
+ * the upgrade names its first owner while the workspace is frozen; like every
+ * other write, it never runs under another workspace or another recovery epoch.
  */
 export const bootstrapOwner: OpenStep<'bootstrapOwner'> = async (ws, input) => {
   const email = emailOf(input.email);
   if (email === null) return { status: 'invalid' };
   return ws.storage.transactionSync((): ObjectReply<'bootstrapOwner'> => {
-    const checked = gate(ws, 'read');
-    if (!checked.ok) return { status: 'held', reason: checked.reason };
+    // A write's whole gate except its last check, the maintenance state.
+    const checked = gate(ws, 'researcher-mutation');
+    if (!checked.ok && checked.reason !== 'maintenance') return { status: 'held', reason: checked.reason };
     if (installationOwners(ws) > 0) return { status: 'already-bootstrapped' };
     const person = installationOwnerAt(ws, email, input.now);
     ws.sql.exec(
