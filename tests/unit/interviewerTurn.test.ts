@@ -156,7 +156,7 @@ describe('what a turn records about the model that made it', () => {
   });
 
   it('a reply that breaks the format is an invalid response, after one request', async () => {
-    replyText = JSON.stringify({ message: 'Hello', covered: [], revisit: [0], profile: [], farewell: null });
+    replyText = JSON.stringify({ next: 'continue', text: 'Hello', asks: null, covered: [], revisit: [0], profile: [] });
 
     await expect(turn({ provider: 'openai', model: 'gpt-6.2-sol' })).rejects.toMatchObject({ kind: 'invalid-response' });
     expect(bodies).toHaveLength(1);
@@ -168,67 +168,36 @@ describe('how a turn ends the interview', () => {
   const LAST_QUESTION = "Is there anything else you'd like to add?";
   const FAREWELL = 'Thank you for talking with me. Goodbye.';
 
-  it('a farewell with no message ends it, and the farewell is what the participant reads', async () => {
-    replyText = interviewerReplyText(null, { farewell: FAREWELL });
+  it('a reply that says it ends ends the interview, and its text is the farewell the participant reads', async () => {
+    replyText = interviewerReplyText(FAREWELL, { ends: true, asks: 'closing' });
 
     const { value } = await turn(CHOICE);
 
-    expect(value).toMatchObject({ text: FAREWELL, concludes: true });
+    expect(value).toMatchObject({ text: FAREWELL, covered: [], concludes: true });
   });
 
-  it('a message only, even one that sounds final, never ends it: the participant can answer it', async () => {
-    replyText = interviewerReplyText(LAST_QUESTION);
+  it('a reply that says it continues never ends the interview, whatever its words: the participant can answer it', async () => {
+    replyText = interviewerReplyText(FAREWELL);
 
     const { value } = await turn(CHOICE);
 
-    expect(value).toMatchObject({ text: LAST_QUESTION, concludes: false });
+    expect(value).toMatchObject({ text: FAREWELL, concludes: false });
   });
 
-  it('a reply with both, while a closing item has not been asked, sends the message and records the closing items as covered', async () => {
-    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL, covered: ['set-aside'] });
+  it.each<[string, ModelChoice]>([
+    ['Claude', { provider: 'claude', model: 'claude-sonnet-5-5' }],
+    ['OpenAI', { provider: 'openai', model: 'gpt-6.2-sol' }],
+    ['Gemini', { provider: 'gemini', model: 'gemini-4-carbon' }],
+    ['OpenRouter to Google', { provider: 'openrouter', model: 'google/gemini-4-carbon' }],
+    ['OpenRouter to Anthropic', { provider: 'openrouter', model: 'anthropic/claude-sonnet-5-5' }],
+    ['OpenRouter to OpenAI', { provider: 'openrouter', model: 'openai/gpt-6.2-sol' }],
+  ])('%s: the decision to continue or end is the first field the schema asks for, before the words', async (_name, choice) => {
+    await turn(choice);
 
-    const { value } = await turn(CHOICE);
-
-    expect(value).toMatchObject({ text: LAST_QUESTION, covered: ['set-aside', 'closing'], concludes: false });
-  });
-
-  it('a reply with both, once every closing item is covered, ends on the farewell', async () => {
-    const asked: Turn = { seq: 3, at: 3, role: 'interviewer', text: LAST_QUESTION, covered: ['closing'], revisit: [], profile: [], concludes: false, execution: { release: 'r', model: 'm', routedProvider: null } };
-    const answered: Turn = { seq: 4, at: 4, role: 'participant', text: 'One more thing: the rota.', messageId: 'a2' };
-    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
-
-    const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), { ...input, turns: [...turns, asked, answered] });
-
-    expect(value).toMatchObject({ text: FAREWELL, concludes: true });
-  });
-
-  it('a reply with both, in a guide with no closing item, ends on the farewell', async () => {
-    const protocol = makeProtocol();
-    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
-
-    const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), {
-      ...input,
-      protocol: { ...protocol, guide: protocol.guide.filter((item) => item.kind !== 'closing') },
-    });
-
-    expect(value).toMatchObject({ text: FAREWELL, concludes: true });
-  });
-
-  it('a model that writes both on every turn and never marks anything covered still ends the interview, asking its last question once', async () => {
-    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
-    const session: Turn[] = [];
-    const execution = { release: 'r', model: 'm', routedProvider: null };
-
-    for (let i = 0; i < 20; i += 1) {
-      const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), { ...input, turns: session });
-      session.push({ seq: session.length + 1, at: session.length, role: 'interviewer', ...value, execution });
-      if (value.concludes) break;
-      session.push({ seq: session.length + 1, at: session.length, role: 'participant', text: 'And another thing.', messageId: `m${i}` });
-    }
-
-    const interviewer = session.filter((t) => t.role === 'interviewer');
-    expect(interviewer.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
-    expect(interviewer.filter((t) => t.text === LAST_QUESTION)).toHaveLength(1);
+    const schema = onTheWire(choice.provider, bodies[0]).schema as { properties: Record<string, { enum?: string[] }>; required: string[] };
+    expect(Object.keys(schema.properties)[0]).toBe('next');
+    expect(schema.required[0]).toBe('next');
+    expect(schema.properties.next.enum).toEqual(['continue', 'end']);
   });
 
   it('the guide item a message asks is recorded on that turn, so it is no longer outstanding', async () => {
@@ -245,7 +214,7 @@ describe('how a turn ends the interview', () => {
     respond = (prompt) => {
       prompts.push(prompt);
       const next = /^\[([^\]]+)\] not asked$/m.exec(prompt)?.[1];
-      return next ? interviewerReplyText(`Question for ${next}?`, { asks: next }) : interviewerReplyText(null, { farewell: FAREWELL });
+      return next ? interviewerReplyText(`Question for ${next}?`, { asks: next }) : interviewerReplyText(FAREWELL, { ends: true });
     };
     const session: Turn[] = [];
     const execution = { release: 'r', model: 'm', routedProvider: null };
@@ -264,10 +233,11 @@ describe('how a turn ends the interview', () => {
   });
 
   it.each([
-    ['neither', null, null],
-    ['only blanks', '', ' '],
-  ])('a reply with %s is an invalid response', async (_name, message, farewell) => {
-    replyText = interviewerReplyText(message, { farewell });
+    ['no decision', JSON.stringify({ text: 'Hello?', asks: null, covered: [], revisit: [], profile: [] })],
+    ['a decision that is neither continue nor end', JSON.stringify({ next: 'pause', text: 'Hello?', asks: null, covered: [], revisit: [], profile: [] })],
+    ['blank text', JSON.stringify({ next: 'end', text: '  ', asks: null, covered: [], revisit: [], profile: [] })],
+  ])('a reply with %s is an invalid response', async (_name, raw) => {
+    replyText = raw;
 
     await expect(turn(CHOICE)).rejects.toMatchObject({ kind: 'invalid-response' });
   });

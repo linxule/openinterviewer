@@ -60,8 +60,10 @@ export const interviewResponseSchema = {
 export const interviewerReplySchema = {
   type: 'object',
   additionalProperties: false,
+  // `next` first: providers generate fields in schema order, so the decision comes before the words.
   properties: {
-    message: { type: ['string', 'null'] },
+    next: { type: 'string', enum: ['continue', 'end'] },
+    text: { type: 'string' },
     asks: { type: ['string', 'null'] },
     covered: stringArray,
     revisit: {
@@ -83,9 +85,8 @@ export const interviewerReplySchema = {
         required: ['fieldId', 'value', 'status'],
       },
     },
-    farewell: { type: ['string', 'null'] },
   },
-  required: ['message', 'asks', 'covered', 'revisit', 'profile', 'farewell'],
+  required: ['next', 'text', 'asks', 'covered', 'revisit', 'profile'],
 } as const satisfies ProviderJsonSchema;
 
 export const synthesisResponseSchema = {

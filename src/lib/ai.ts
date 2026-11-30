@@ -20,7 +20,7 @@ import type { ExplorationProviderInput, ExplorationProviderPayload } from './exp
 import type { Execution, Turn } from './conversation/types';
 import type { ReasoningEffort } from './providers/effort';
 import { interviewerReplySchema, type ProviderJsonSchema } from './providerSchemas';
-import { buildInterviewerPrompt, foldGuideState, type InterviewerInput } from './prompts/interview';
+import { buildInterviewerPrompt, type InterviewerInput } from './prompts/interview';
 import { INTERVIEW_DEADLINE_MS } from './providers/shared';
 
 // Re-export prompts from centralized location
@@ -73,33 +73,19 @@ export async function interviewerTurn(adapter: AIProvider, input: InterviewerInp
     deadlineMs: INTERVIEW_DEADLINE_MS,
     operation: 'interviewer-turn',
   }, validateInterviewerReply);
-  return { value: settleInterviewerReply(value, input), execution };
+  return { value: settleInterviewerReply(value), execution };
 }
 
 /**
- * What the participant reads and what the turn records, from the guide state
- * the turns store and never from the model's words.
- *
- * A message is always answerable, so only a farewell ends an interview. The
- * item a message asks is recorded in the turn's `covered` with what the
- * participant explained unasked: either way it is not asked again. A reply
- * with both means the model is ready to end: its message is sent while a
- * closing item is still outstanding, and the turn records every closing item,
- * so the next reply with both ends on its farewell.
+ * The turn the store records. The model decides whether the reply continues
+ * or ends before it writes the words, and only that decision ends an
+ * interview: no code reads the text. The item a continuing message asks is
+ * recorded in the turn's `covered` with what the participant explained
+ * unasked, so either way it is not asked again.
  */
-export function settleInterviewerReply(
-  { message, asks, farewell, ...report }: InterviewerModelReply,
-  { protocol, turns }: Pick<InterviewerInput, 'protocol' | 'turns'>,
-): InterviewerReply {
-  if (message === null) return { text: farewell as string, ...report, concludes: true };
-  const settled = new Set([...report.covered, ...(asks === null ? [] : [asks])]);
-  if (farewell !== null) {
-    const done = foldGuideState(protocol.guide, turns).covered;
-    const closing = protocol.guide.filter((item) => item.kind === 'closing' && !done.has(item.id) && !settled.has(item.id));
-    if (closing.length === 0) return { text: farewell, ...report, concludes: true };
-    for (const item of closing) settled.add(item.id);
-  }
-  return { text: message, ...report, covered: [...settled], concludes: false };
+export function settleInterviewerReply({ ends, asks, ...reply }: InterviewerModelReply): InterviewerReply {
+  if (ends) return { ...reply, concludes: true };
+  return { ...reply, covered: [...new Set([...reply.covered, ...(asks === null ? [] : [asks])])], concludes: false };
 }
 
 // Provider interface for interview AI

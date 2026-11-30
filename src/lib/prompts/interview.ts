@@ -247,16 +247,16 @@ export function foldGuideState(guide: readonly GuideItem[], turns: readonly Prom
 
 const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
 Reply with one JSON object:
-- message: what you say to the participant next, which they answer. They see it as plain text. Null when you write a farewell.
-- asks: the id of the guide item your message asks, or null when it asks none of them (a follow-up on what was said).
+- next: decide this first. "continue" if the participant will answer what you write; "end" if it ends the interview.
+- text: what the participant reads, as plain text. When next is "continue", what you say next, which they answer. When next is "end", your farewell, thanking them: they cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, continues; the end comes after they have answered it.
+- asks: the id of the guide item your text asks, or null when it asks none of them (a follow-up on what was said, or the farewell).
 - covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
-- profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
-- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.`;
+- profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".`;
 
-const OPENING_STATE = 'Nothing yet. Your message opens the interview.';
-export const ALL_ASKED = 'Every guide item has been asked or answered, the closing ones included: ask none of them again. If there is more to learn from what the participant has just said, follow it up; otherwise write the farewell.';
-export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then write your farewell.';
+const OPENING_STATE = 'Nothing yet. What you write opens the interview.';
+export const ALL_ASKED = 'Every guide item has been asked or answered, the closing ones included: ask none of them again. If there is more to learn from what the participant has just said, follow it up; otherwise end the interview with your farewell.';
+export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then end the interview with your farewell.';
 
 function guideLine(item: GuideItem): string {
   if (item.kind === 'profile') {
@@ -293,10 +293,10 @@ function studyBlock(protocol: Protocol): string {
  * a plan: when to move on is the researcher's instructions' to say.
  */
 function guideRecord(guide: readonly GuideItem[], state: GuideState, minutes: number, nearLimit: boolean): string {
-  const items = guide.flatMap((item) => {
-    if (item.kind === 'profile') return [];
+  const questions = guide.filter((item) => item.kind !== 'profile');
+  const items = questions.map((item) => {
     const at = state.covered.get(item.id);
-    return [`[${item.id}] ${at === undefined ? 'not asked' : `asked or answered by turn ${at}`}`];
+    return `[${item.id}] ${at === undefined ? 'not asked' : `asked or answered by turn ${at}`}`;
   });
   const profile = guide.flatMap((item) => {
     if (item.kind !== 'profile') return [];
@@ -304,7 +304,7 @@ function guideRecord(guide: readonly GuideItem[], state: GuideState, minutes: nu
     if (!update) return [`[${item.id}] pending`];
     return [`[${item.id}] ${update.status}${update.value === null ? '' : `: "${update.value}"`}`];
   });
-  const allAsked = items.length > 0 && items.every((line) => !line.endsWith(' not asked'));
+  const allAsked = questions.length > 0 && questions.every((item) => state.covered.has(item.id));
   return [
     'THE GUIDE SO FAR',
     ...items,
@@ -328,7 +328,7 @@ export function buildInterviewerPrompt({ protocol, language, turns, minutesSince
   const system = [
     ...instructions,
     studyBlock(protocol),
-    ['THE GUIDE', 'In the researcher\'s order. Each item starts with its id. Closing items are your last questions, each a message the participant answers; the farewell comes after them.', ...protocol.guide.map(guideLine)].join('\n'),
+    ['THE GUIDE', 'In the researcher\'s order. Each item starts with its id. Closing items are your last questions, each one the participant answers; the end comes after them.', ...protocol.guide.map(guideLine)].join('\n'),
     languageLine(language),
     INTERVIEWER_REPLY_FORMAT,
   ].join('\n\n');

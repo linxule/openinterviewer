@@ -146,19 +146,12 @@ function interviewerReport(shape: string, prefix: string, input: UnknownRecord):
   };
 }
 
-/** Text the participant reads, or null for a field left empty. */
-function spoken(shape: string, field: string, value: unknown): string | null {
-  if (value === null || (typeof value === 'string' && value.trim() === '')) return null;
-  if (!isNonEmptyString(value)) fail(shape, field, 'must be text or null');
-  return value;
-}
-
-/** The interviewer's reply as the model wrote it: a message, a farewell, or both. `settleInterviewerReply` (ai.ts) decides which the participant reads. */
-export type InterviewerModelReply = Pick<InterviewerReply, 'covered' | 'revisit' | 'profile'> & {
-  message: string | null;
+/** The interviewer's reply as the model wrote it. `settleInterviewerReply` (ai.ts) turns it into the turn the store records. */
+export type InterviewerModelReply = Pick<InterviewerReply, 'text' | 'covered' | 'revisit' | 'profile'> & {
+  /** The model's decision, made before its words: this reply ends the interview. */
+  ends: boolean;
   /** The guide item the message asks, by id; null for a follow-up. Checked for shape only. */
   asks: string | null;
-  farewell: string | null;
 };
 
 export function validateInterviewerReply(input: unknown): InterviewerModelReply {
@@ -166,13 +159,17 @@ export function validateInterviewerReply(input: unknown): InterviewerModelReply 
   if (!isRecord(input)) {
     fail(shape, 'root', 'must be an object');
   }
-  const message = spoken(shape, 'message', input.message);
-  const farewell = spoken(shape, 'farewell', input.farewell);
-  const asks = spoken(shape, 'asks', input.asks);
-  if (asks !== null && asks.length > MAX_FIELD_ID) fail(shape, 'asks', 'must be a guide id or null');
-  const report = interviewerReport(shape, '', input);
-  if (message === null && farewell === null) fail(shape, 'message', 'a reply needs a message or a farewell');
-  return { message, asks, farewell, ...report };
+  if (input.next !== 'continue' && input.next !== 'end') {
+    fail(shape, 'next', 'must be "continue" or "end"');
+  }
+  if (!isNonEmptyString(input.text)) {
+    fail(shape, 'text', 'must be a non-empty string');
+  }
+  const asks = typeof input.asks === 'string' && input.asks.trim() === '' ? null : input.asks;
+  if (asks !== null && !(isNonEmptyString(asks) && asks.length <= MAX_FIELD_ID)) {
+    fail(shape, 'asks', 'must be a guide id or null');
+  }
+  return { ends: input.next === 'end', text: input.text, asks, ...interviewerReport(shape, '', input) };
 }
 
 const MAX_PRACTICE_TURNS = 400;

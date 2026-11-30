@@ -11,7 +11,7 @@ Description: How people in small teams handle work that grows faster than their 
 Topic areas: Workload change; Deciding what to set aside
 
 THE GUIDE
-In the researcher's order. Each item starts with its id. Closing items are your last questions, each a message the participant answers; the farewell comes after them.
+In the researcher's order. Each item starts with its id. Closing items are your last questions, each one the participant answers; the end comes after them.
 - [opening] (opening) Invite them to describe their own situation
 - [role] (profile, required) Role: Their job and the size of their team
 - [set-aside] (question) When there is more to do than time allows, how do they decide what to set aside?
@@ -26,12 +26,12 @@ Conduct the interview in French (Français). The instructions, the study and the
 
 YOUR REPLY
 Reply with one JSON object:
-- message: what you say to the participant next, which they answer. They see it as plain text. Null when you write a farewell.
-- asks: the id of the guide item your message asks, or null when it asks none of them (a follow-up on what was said).
+- next: decide this first. "continue" if the participant will answer what you write; "end" if it ends the interview.
+- text: what the participant reads, as plain text. When next is "continue", what you say next, which they answer. When next is "end", your farewell, thanking them: they cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, continues; the end comes after they have answered it.
+- asks: the id of the guide item your text asks, or null when it asks none of them (a follow-up on what was said, or the farewell).
 - covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
-- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.
 
 === input (the opening) ===
 
@@ -43,7 +43,7 @@ Profile: [role] pending; [seniority] pending.
 Minutes since the participant began: 0.
 
 THE CONVERSATION SO FAR
-Nothing yet. Your message opens the interview.
+Nothing yet. What you write opens the interview.
 
 === input (after four turns) ===
 
