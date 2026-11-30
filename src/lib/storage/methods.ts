@@ -189,11 +189,15 @@ export type EndInProgressReply = ResearcherReply<{ status: 'ended'; ended: numbe
 
 // ---------- Links ----------
 
-/** The client mints the code; the object stores only its digest. The route builds the URL from `code`. */
+/**
+ * The client mints the code; the object stores only its digest. The route
+ * builds the address from `code` and the installation's public origin, and
+ * the browser receives that address in place of the code. A link can be made
+ * while the study is paused: it opens when the study does.
+ */
 export type CreateLinkInput = { actor: Actor; studyId: string; label: string; expiresAt: number | null; now: number };
 export type CreateLinkReply = ResearcherReply<
   | { status: 'created'; link: ParticipantLink; code: string }
-  | { status: 'paused' }
   | { status: 'quota-exceeded' }
 >;
 

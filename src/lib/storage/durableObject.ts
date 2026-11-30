@@ -845,7 +845,7 @@ const REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']
   setCollecting: researcherReplies<Methods.SetCollectingReply>({ set: true }),
   countInProgress: researcherReplies<Methods.CountInProgressReply>({ counted: true }),
   endInProgress: researcherReplies<Methods.EndInProgressReply>({ ended: true }),
-  createLink: researcherReplies<Methods.CreateLinkReply>({ created: true, paused: true, 'quota-exceeded': true }),
+  createLink: researcherReplies<Methods.CreateLinkReply>({ created: true, 'quota-exceeded': true }),
   listLinks: researcherReplies<Methods.ListLinksReply>({ links: true }),
   revokeLink: researcherReplies<Methods.RevokeLinkReply>({ revoked: true }),
   listInterviews: researcherReplies<Methods.ListInterviewsReply>({ interviews: true }),
@@ -887,7 +887,7 @@ type CreateLinkObjectReply =
   | { status: 'created'; link: ParticipantLink }
   | { status: 'id-collision' };
 const CREATE_LINK_OBJECT_REPLY = researcherReplies<CreateLinkObjectReply>({
-  created: true, paused: true, 'quota-exceeded': true, 'id-collision': true,
+  created: true, 'quota-exceeded': true, 'id-collision': true,
 });
 
 /**
