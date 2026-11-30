@@ -120,18 +120,21 @@ function isComplete(how: SessionEnd): boolean {
 /**
  * A complete interview's first reading, queued with the ending: a pending run
  * due at once, under the study's current version and that version's reading
- * model, of an interview that ran under its session's version.
+ * model, of an interview that ran under its session's version, with the
+ * interview as what it reads.
  */
 export function queueFirstReading(ws: WorkspaceContext, interviewId: string, session: Pick<SessionRow, 'study_id' | 'revision'>, at: number): void {
   const epoch = readMeta(ws.sql)?.activatedEpoch;
   if (!epoch) throw new Error('workspace metadata is missing');
+  const runId = crypto.randomUUID();
   ws.sql.exec(
     `INSERT INTO analysis_runs (id, kind, study_id, interview_id, generation, spec_revision, collection_revision, model_json,
        recovery_epoch, state, allocated_at, updated_at, dispatch_state, next_due_at)
      SELECT ?, 'reading', s.id, ?, 1, s.revision, ?, json_extract(r.protocol_json, '$.models.reading'), ?, 'pending', ?, ?, 'unsent', ?
        FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision WHERE s.id = ?`,
-    crypto.randomUUID(), interviewId, session.revision, epoch, at, at, at, session.study_id,
+    runId, interviewId, session.revision, epoch, at, at, at, session.study_id,
   );
+  ws.sql.exec(`INSERT INTO run_sources (run_id, ord, interview_id) SELECT id, 0, interview_id FROM analysis_runs WHERE id = ?`, runId);
 }
 
 /**

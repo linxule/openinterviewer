@@ -259,6 +259,9 @@ describe('an ending', () => {
       kind: 'reading', interview_id: `session-${sitting.sessionDigest}`, generation: 1,
       spec_revision: 2, collection_revision: 1, model_json: JSON.stringify(reader), state: 'pending',
     }]);
+    // What the reading reads, recorded with it: the interview.
+    expect(await sql('SELECT s.ord, s.interview_id, s.passage_id FROM run_sources s JOIN analysis_runs r ON r.id = s.run_id'))
+      .toEqual([{ ord: 0, interview_id: `session-${sitting.sessionDigest}`, passage_id: null }]);
     expect(provider.requests).toHaveLength(2);
   });
 
