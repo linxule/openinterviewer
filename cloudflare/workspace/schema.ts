@@ -18,6 +18,18 @@ export type Migration = {
   minReaderVersion?: number;
 };
 
+/**
+ * Below schema 4 a link behind its study's revision was unusable without
+ * being revoked. This records those links as revoked, once, where the study
+ * still exists. Statements take no parameters, so the time is SQLite's clock in
+ * milliseconds. A backup below schema 4 holds the same state; its import runs this too.
+ */
+export const LINK_REVOCATION_SCHEMA = 4;
+export const REVOKE_REPLACED_LINKS = `UPDATE participant_links
+   SET revoked_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+ WHERE revoked_at IS NULL
+   AND study_revision < (SELECT revision FROM studies WHERE studies.id = participant_links.study_id)`;
+
 export const MIGRATIONS: ReadonlyArray<Migration> = [
   {
     version: 1,
@@ -223,6 +235,11 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
       `CREATE TABLE study_projects (study_id TEXT PRIMARY KEY, project_id TEXT NOT NULL)`,
       `CREATE INDEX study_projects_by_project ON study_projects (project_id, study_id)`,
     ],
+  },
+  {
+    version: LINK_REVOCATION_SCHEMA,
+    name: 'revoke participant links replaced by a study edit',
+    statements: [REVOKE_REPLACED_LINKS],
   },
 ];
 

@@ -5,9 +5,9 @@
 // synthetic migration applied with the production runner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
-import { CURRENT_SCHEMA_VERSION, MIGRATIONS, migrationChecksum, type Migration } from '../../cloudflare/workspace/schema';
+import { CURRENT_SCHEMA_VERSION, LINK_REVOCATION_SCHEMA, MIGRATIONS, migrationChecksum, type Migration } from '../../cloudflare/workspace/schema';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
-import { createStudyInput, candidateStudy } from './fixtures';
+import { createStudy, createStudyInput, candidateStudy, randomHex64, sql, T0 } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
 import {
   analysisRow,
@@ -84,7 +84,7 @@ describe('migration runner', () => {
     })));
   });
 
-  it('upgrades actual schema1 through schema2 to schema3 without changing study columns or notebook rows', async () => {
+  it('upgrades actual schema1 through schema2 to the current schema without changing study columns or notebook rows', async () => {
     await runInDurableObject(scratchObject('projects-upgrade'), (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec('DROP TABLE study_projects'); sql.exec('DROP TABLE projects'); sql.exec('DROP TABLE exploration_answers');
@@ -93,13 +93,13 @@ describe('migration runner', () => {
       sql.exec("INSERT INTO studies VALUES (?, ?, 1, 1, 1, 0, 0, 0)", "legacy", JSON.stringify({ id: "legacy" }));
       expect(applyMigrations(state.storage, MIGRATIONS.slice(0, 2))).toMatchObject({ status: 'ready', applied: [2] });
       sql.exec("INSERT INTO exploration_answers VALUES ('answer', 'legacy', '{}', 'fp', 1, 1, 'failed')");
-      expect(applyMigrations(state.storage)).toMatchObject({ status: 'ready', applied: [3] });
+      expect(applyMigrations(state.storage)).toMatchObject({ status: 'ready', applied: [3, 4] });
       expect(sql.exec("SELECT name FROM pragma_table_info('studies')").toArray()).toEqual(before);
       expect(sql.exec('SELECT id FROM studies').toArray()).toEqual([{ id: 'legacy' }]);
       expect(sql.exec('SELECT id FROM exploration_answers').toArray()).toEqual([{ id: 'answer' }]);
       expect(sql.exec('SELECT * FROM study_projects').toArray()).toEqual([]);
       expect(applyMigrations(state.storage, MIGRATIONS.slice(0, 2)))
-        .toEqual({ status: 'schema-unsupported', storedVersion: 3, reason: 'newer-incompatible' });
+        .toEqual({ status: 'schema-unsupported', storedVersion: CURRENT_SCHEMA_VERSION, reason: 'newer-incompatible' });
     });
   });
 
@@ -107,14 +107,14 @@ describe('migration runner', () => {
     await runInDurableObject(scratchObject('projects-interrupted'), (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec('DROP TABLE study_projects'); sql.exec('DROP TABLE projects');
-      sql.exec('DELETE FROM schema_migrations WHERE version = 3');
+      sql.exec('DELETE FROM schema_migrations WHERE version >= 3');
       const migration = MIGRATIONS[2];
       expect(() => applyMigrations(state.storage, [...MIGRATIONS.slice(0, 2),
         { ...migration, statements: [...migration.statements, 'INSERT INTO missing_table VALUES (1)'] }])).toThrow();
       expect(tableExists(state, 'projects')).toBe(false);
       expect(tableExists(state, 'study_projects')).toBe(false);
       expect(ledger(state).map(row => row.version)).toEqual([1, 2]);
-      expect(applyMigrations(state.storage)).toMatchObject({ status: 'ready', applied: [3] });
+      expect(applyMigrations(state.storage)).toMatchObject({ status: 'ready', applied: [3, 4] });
     });
   });
 
@@ -252,5 +252,49 @@ describe('WorkspaceStore across schema versions', () => {
     await runInDurableObject(stub, (_instance, state) => {
       expect(applyMigrations(state.storage, [...MIGRATIONS, ADDITIVE_N])).toEqual({ status: 'ready', storedVersion: N, applied: [] });
     });
+  });
+});
+
+describe('migration 4: links an edit had replaced', () => {
+  async function link(studyId: string, studyRevision: number, values: { expiresAt?: number; revokedAt?: number } = {}) {
+    const id = randomHex64();
+    await sql(
+      'INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id, studyId, studyRevision, T0 - 10_000, values.expiresAt ?? null, values.revokedAt ?? null,
+    );
+    return id;
+  }
+  const revokedAt = async (id: string) => (await sql<{ revoked_at: number | null }>('SELECT revoked_at FROM participant_links WHERE id = ?', id))[0].revoked_at;
+
+  it('revokes links behind their study, once, and leaves current, already revoked and orphaned links alone', async () => {
+    await resetWorkspace();
+    const study = await createStudy();
+    await sql('UPDATE studies SET revision = 3 WHERE id = ?', study.id);
+    const current = await link(study.id, 3);
+    const behind = await link(study.id, 2);
+    const revokedBehind = await link(study.id, 1, { revokedAt: T0 - 5_000 });
+    const expiredBehind = await link(study.id, 1, { expiresAt: T0 - 1 });
+    const orphan = await link('study-that-was-deleted', 1);
+    await sql('DELETE FROM schema_migrations WHERE version = ?', LINK_REVOCATION_SCHEMA);
+    await evictDurableObject(workspaceStub());
+
+    const before = Date.now();
+    const exchange = (linkId: string) => workspaceStub().getParticipantLink({ linkId, now: T0, purpose: 'exchange' });
+    expect((await exchange(current)).status).toBe('found');
+    expect(await sql('SELECT version FROM schema_migrations WHERE version = ?', LINK_REVOCATION_SCHEMA)).toHaveLength(1);
+    expect(await revokedAt(current)).toBeNull();
+    for (const replaced of [behind, expiredBehind]) {
+      expect(await exchange(replaced)).toEqual({ status: 'revoked' });
+      const at = await revokedAt(replaced);
+      expect(Number.isSafeInteger(at)).toBe(true);
+      expect(Math.abs(at! - before)).toBeLessThan(60_000);
+    }
+    expect(await revokedAt(revokedBehind)).toBe(T0 - 5_000);
+    expect(await revokedAt(orphan)).toBeNull();
+    const listed = await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 10, now: T0 });
+    if (listed.status !== 'ok') throw new Error('list failed');
+    expect(new Map(listed.links.map(item => [item.id, item.revokedAt !== null]))).toEqual(new Map([
+      [current, false], [behind, true], [revokedBehind, true],
+    ]));
   });
 });

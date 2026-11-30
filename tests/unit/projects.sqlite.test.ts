@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const { applyMigrations } = await vi.importActual<{
   applyMigrations(storage: unknown, migrations?: unknown): unknown;
 }>('../../cloudflare/workspace/migrate');
-import { MIGRATIONS } from '../../cloudflare/workspace/schema';
+import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from '../../cloudflare/workspace/schema';
 import type { ProjectsStorePort } from '@/lib/projects/types';
 const { createProjectsStore } = await vi.importActual<{
   createProjectsStore(ws: unknown): ProjectsStorePort;
@@ -35,7 +35,7 @@ function fixture() {
     try { const result = run(); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   } };
-  expect(applyMigrations(storage)).toMatchObject({ status: 'ready', applied: [1, 2, 3] });
+  expect(applyMigrations(storage)).toMatchObject({ status: 'ready', applied: MIGRATIONS.map(migration => migration.version) });
   sql.exec('INSERT INTO workspace_meta VALUES (1, ?, ?, ?, 0, 0, 1, 1)', workspaceId, epoch, 'open');
   return { sql, storage, env: { WORKSPACE_ID: workspaceId, ANALYSIS_RECOVERY_EPOCH: epoch }, objectName: workspaceId };
 }
@@ -78,19 +78,19 @@ it('enforces maintenance on mutations but not reads', async () => {
   expect((await store.list()).status).toBe('ok');
   expect(await store.create({ name: 'Held' })).toEqual({ status: 'held', reason: 'maintenance' });
 });
-it('actual schema3 refuses the schema2 runner; interrupted migration3 leaves neither table nor ledger', () => {
-  expect(applyMigrations(ws.storage, MIGRATIONS.slice(0, 2))).toEqual({ status: 'schema-unsupported', storedVersion: 3, reason: 'newer-incompatible' });
-  ws.sql.exec('DROP TABLE study_projects'); ws.sql.exec('DROP TABLE projects'); ws.sql.exec('DELETE FROM schema_migrations WHERE version = 3');
+it('the current schema refuses the schema2 runner; interrupted migration3 leaves neither table nor ledger', () => {
+  expect(applyMigrations(ws.storage, MIGRATIONS.slice(0, 2))).toEqual({ status: 'schema-unsupported', storedVersion: CURRENT_SCHEMA_VERSION, reason: 'newer-incompatible' });
+  ws.sql.exec('DROP TABLE study_projects'); ws.sql.exec('DROP TABLE projects'); ws.sql.exec('DELETE FROM schema_migrations WHERE version >= 3');
   expect(() => applyMigrations(ws.storage, [...MIGRATIONS.slice(0, 2), {
     ...MIGRATIONS[2], statements: [...MIGRATIONS[2].statements, 'INSERT INTO missing_table VALUES (1)'],
   }])).toThrow();
   expect(ws.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('projects', 'study_projects')").toArray()).toEqual([]);
-  expect(applyMigrations(ws.storage)).toMatchObject({ status: 'ready', applied: [3] });
+  expect(applyMigrations(ws.storage)).toMatchObject({ status: 'ready', applied: [3, 4] });
 });
 it.each([1, 2, 3] as const)('imports truthful format%s with exactly the legacy empty-family expectations', async version => {
   ws.sql.exec("UPDATE workspace_meta SET maintenance_state = 'recovery'");
   const watermark = { maintenanceVersion: 0, mutationSeq: 0 };
-  const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: workspaceId, exportedAt: 10, watermark });
+  const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: workspaceId, exportedAt: 10, watermark });
   const meta = await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: workspaceId, activated_epoch: oldEpoch,
     maintenance_state: 'frozen', maintenance_version: 0, mutation_seq: 0, created_at: 1, updated_at: 1 }], watermark);
   const current = (await writer.finish()).manifest.manifest;

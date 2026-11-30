@@ -63,7 +63,7 @@ function consentRow(index: number) {
 }
 
 async function buildBackup(): Promise<{ records: BackupRecord[]; lines: string[] }> {
-  const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1_700_000_001_000, watermark: WATERMARK });
+  const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: WORKSPACE, exportedAt: 1_700_000_001_000, watermark: WATERMARK });
   const records: BackupRecord[] = [];
   records.push(await writer.chunk('workspace_meta', [metaRow], WATERMARK));
   records.push(await writer.chunk('studies', [studyRow('study-1'), studyRow('study-2')], WATERMARK));
@@ -81,8 +81,8 @@ async function rechecksum(line: string, mutate: (record: Record<string, unknown>
   return JSON.stringify(record);
 }
 
-describe('operational backup format v3 and legacy v1/v2', () => {
-  it.each([1, 2] as const)('accepts authentic format%s bytes without adding synthetic families before checksum validation', async version => {
+describe('operational backup format v4 and legacy v1 to v3', () => {
+  it.each([1, 2, 3] as const)('accepts authentic format%s bytes without adding synthetic families before checksum validation', async version => {
     const { records } = await buildBackup();
     const manifest = records.find(record => record.kind === 'manifest');
     if (!manifest || manifest.kind !== 'manifest') throw new Error('missing fixture manifest');
@@ -101,12 +101,12 @@ describe('operational backup format v3 and legacy v1/v2', () => {
     const { records } = await buildBackup();
     const current = records.find(r => r.kind === 'manifest');
     if (!current || current.kind !== 'manifest') throw new Error('missing manifest');
-    for (const formatVersion of [1, 2, 3, 4]) for (const schemaVersion of [1, 2, 3, 4]) {
+    for (const formatVersion of [1, 2, 3, 4, 5]) for (const schemaVersion of [1, 2, 3, 4, 5]) {
       const manifest = { ...current.manifest, formatVersion, schemaVersion,
         families: current.manifest.families.filter(f => (backupFamiliesForVersion(formatVersion) ?? []).includes(f.name)) };
-      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 3);
+      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 4);
     }
-    for (const schemaVersion of [1, 2, 4]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
+    for (const schemaVersion of [1, 2, 3, 5]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
   });
   it('canonical JSON sorts keys at every depth and drops no values', () => {
     expect(canonicalJson({ b: 1, a: [{ d: null, c: 'x' }], e: {} })).toBe('{"a":[{"c":"x","d":null}],"b":1,"e":{}}');
@@ -157,7 +157,7 @@ describe('operational backup format v3 and legacy v1/v2', () => {
     });
     expect(await validateBackupLines([otherSource, ...lines.slice(1)])).toMatchObject({ status: 'rejected', errorClass: 'identity-mismatch' });
 
-    const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, maintenance_version: 2 }], WATERMARK)).rejects.toMatchObject({ errorClass: 'watermark-changed' });
     await expect(writer.chunk('workspace_meta', [metaRow, metaRow], WATERMARK)).rejects.toMatchObject({ errorClass: 'chunk-invalid' });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, workspace_id: `ws_${'c'.repeat(32)}` }], WATERMARK))
@@ -237,7 +237,7 @@ describe('operational backup format v3 and legacy v1/v2', () => {
   });
 
   it('the writer refuses unknown families, invalid rows, oversized chunks, reordering and watermark drift', async () => {
-    const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('credentials', [{}], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
     await expect(writer.chunk('studies', [{ ...studyRow('s'), revision: '2' }], WATERMARK)).rejects.toMatchObject({ errorClass: 'row-invalid' });
     await expect(writer.chunk('studies', [studyRow('s')], { maintenanceVersion: 4, mutationSeq: 41 }))

@@ -299,6 +299,11 @@ record families do not match the deployed schema); `setup:cloudflare -- update`,
 which exits 3 (held) because the workspace is frozen; `maintenance open`; then
 `verify`.
 
+Version 6.0 adds migration 4 with the default minimum reader 4 (backup format
+4, the same record families as format 3), so it is forward-fix in the same way
+and the same order applies. The migration revokes, once, every link that a
+study edit had replaced; links that worked before the upgrade keep working.
+
 For a minute or two after any deploy, requests can still reach a workspace
 object running the previous code: routes the new release adds answer 503 and
 `status` reports the previous schema. Wait until `status` reports the new schema
@@ -423,7 +428,8 @@ is not the application schema version and is unchanged.
 | --- | --- |
 | Format 1 / schema 1 | Accept; notebooks, projects and memberships empty |
 | Format 2 / schema 2 | Accept; projects and memberships empty |
-| Format 3 / schema 3 | Accept, including projects and memberships |
+| Format 3 / schema 3 | Accept, including projects and memberships; on 6.0 or later, links a study edit had replaced are revoked |
+| Format 4 / schema 4 | Accept on 6.0 or later |
 | Mismatched format/schema or unsupported future version | Refuse |
 
 Rollback is a compatible forward deployment. A pre-upgrade backup can be restored

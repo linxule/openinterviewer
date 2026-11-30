@@ -30,8 +30,8 @@ import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/
 import {
   BACKUP_FAMILIES,
   BACKUP_FAMILY_NAMES,
-  BACKUP_FORMAT_VERSION,
   BACKUP_MAX_CHUNK_ROWS,
+  backupFamiliesForVersion,
   backupFamily,
   backupManifestDigest,
   chunkChecksum,
@@ -43,6 +43,7 @@ import {
 import { MAX_ATTACHED_SYNTHESIS_BYTES } from '../../src/lib/storage/analysisProtocol';
 import { MAX_STORED_AGGREGATE_BYTES } from './reads';
 import { MAX_ROW_BYTES } from './studies';
+import { LINK_REVOCATION_SCHEMA, REVOKE_REPLACED_LINKS } from './schema';
 import { logRequestEvent } from '../../src/lib/requestLog';
 import type * as Rpc from './rpcTypes';
 import {
@@ -635,8 +636,9 @@ function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifest
     if (count > 0) dangling[check.name] = count;
   }
   if (Object.keys(dangling).length > 0) return reject('reference-invalid', dangling);
+  const revokedLinks = manifest.schemaVersion < LINK_REVOCATION_SCHEMA ? ws.sql.exec(REVOKE_REPLACED_LINKS).rowsWritten : 0;
   const counts = Object.fromEntries(manifest.families.map((family) => [family.name, family.count]));
-  audit(ws.sql, now, 'import.finalize', { manifestDigest, counts });
+  audit(ws.sql, now, 'import.finalize', { manifestDigest, counts, revokedLinks });
   logOperator('backup.import');
   return { status: 'finalized', counts };
 }
@@ -650,15 +652,12 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
     const presented = input.manifest as unknown;
     if (!presented || typeof presented !== 'object') return reject('manifest-invalid');
     const presentedVersion = (presented as { formatVersion?: unknown }).formatVersion;
-    if (presentedVersion !== BACKUP_FORMAT_VERSION && presentedVersion !== 1 && presentedVersion !== 2) return reject('format-unsupported');
+    if (backupFamiliesForVersion(presentedVersion) === null) return reject('format-unsupported');
     // The complete manifest (watermark, export time and every chunk
     // descriptor): an import is bound to exactly one backup file.
     const manifest = manifestFromImport(presented);
     if (!manifest) return reject('manifest-invalid');
-    if (manifest.schemaVersion !== storedSchemaVersion(ws.sql)
-      && !(manifest.schemaVersion < storedSchemaVersion(ws.sql) && storedSchemaVersion(ws.sql) === 3)) {
-      return reject('schema-unsupported');
-    }
+    if (manifest.schemaVersion > storedSchemaVersion(ws.sql)) return reject('schema-unsupported');
     if (!isValidWorkspaceId(manifest.sourceWorkspaceId)) return reject('manifest-invalid');
     const chunk = input.chunk;
     if ((chunk === null || chunk === undefined) === !input.finalize) return reject('request-invalid');

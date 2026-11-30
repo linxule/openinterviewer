@@ -17,7 +17,7 @@
 // Self-contained (no imports, erasable TypeScript only) so a Node operator
 // script can load it with type stripping, and the Durable Object can share it.
 
-export const BACKUP_FORMAT_VERSION = 3;
+export const BACKUP_FORMAT_VERSION = 4;
 /** Rows per chunk the writer and importer accept. */
 export const BACKUP_MAX_CHUNK_ROWS = 500;
 
@@ -39,7 +39,7 @@ function integer(name: string, nullable = false): BackupColumn {
 }
 
 /**
- * Every authoritative table of WorkspaceStore schema v3, in export/import
+ * Every authoritative table of WorkspaceStore schema v4, in export/import
  * order (parents before children). `schema_migrations` travels as the
  * manifest's schemaVersion; `operator_audit` belongs to each object.
  */
@@ -146,10 +146,12 @@ const V1_FAMILIES = ['workspace_meta', 'studies', 'interviews', 'analysis', 'ana
   'aggregates', 'participant_links', 'consents', 'idempotency_receipts', 'budget_windows',
   'budget_members', 'deletion_fences'];
 const V2_FAMILIES = [...V1_FAMILIES, 'exploration_answers'];
+const V3_FAMILIES = [...V2_FAMILIES, 'projects', 'study_projects'];
+/** Format 4 changed stored data (schema migration 4), not the family set. */
 export function backupFamiliesForVersion(version: unknown): readonly string[] | null {
   if (version === 1) return V1_FAMILIES;
   if (version === 2) return V2_FAMILIES;
-  if (version === 3) return [...V2_FAMILIES, 'projects', 'study_projects'];
+  if (version === 3 || version === 4) return V3_FAMILIES;
   return null;
 }
 
@@ -233,7 +235,7 @@ export type BackupWatermark = { maintenanceVersion: number; mutationSeq: number 
 export type BackupChunkDescriptor = { index: number; rows: number; sha256: string };
 
 export type BackupManifest = {
-  formatVersion: 1 | 2 | typeof BACKUP_FORMAT_VERSION;
+  formatVersion: 1 | 2 | 3 | typeof BACKUP_FORMAT_VERSION;
   schemaVersion: number;
   sourceWorkspaceId: string;
   exportedAt: number;

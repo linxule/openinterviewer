@@ -234,7 +234,7 @@ describe('operational backup export', () => {
     for (const family of BACKUP_FAMILY_NAMES) {
       expect(validation.counts[family], family).toBe(sourceRows[family].length);
     }
-    expect(validation.manifest).toMatchObject({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, watermark: { maintenanceVersion: 5, mutationSeq: 12 } });
+    expect(validation.manifest).toMatchObject({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, watermark: { maintenanceVersion: 5, mutationSeq: 12 } });
     expect(manifestOf(backup.records).families.find((family) => family.name === 'budget_members')!.chunks).toHaveLength(2);
     const links = chunksOf(backup.records).filter((chunk) => chunk.family === 'participant_links').flatMap((chunk) => chunk.rows);
     expect(links.map((row) => row.expires_at)).toEqual([PAST, FUTURE, null]);
@@ -385,12 +385,12 @@ describe('operational backup import', () => {
       maintenance_version: 1, mutation_seq: 1, created_at: NOW, updated_at: NOW,
     });
 
-    const sameEpoch = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const sameEpoch = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
     const sameEpochMeta = await sameEpoch.chunk('workspace_meta', [metaFor(testEnv.ANALYSIS_RECOVERY_EPOCH)], watermark);
     const sameEpochManifest = (await sameEpoch.finish()).manifest.manifest;
     expect(await importChunk(sameEpochManifest, sameEpochMeta)).toEqual({ status: 'rejected', errorClass: 'epoch-not-rotated' });
 
-    const dangling = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const dangling = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
     const danglingMeta = await dangling.chunk('workspace_meta', [metaFor(OLD_EPOCH)], watermark);
     const orphan = await dangling.chunk('interviews', [{
       id: 'iv-orphan', study_id: 's-missing', record_json: interviewRecord('iv-orphan', 's-missing'), fingerprint: 'a'.repeat(64),
@@ -409,7 +409,7 @@ describe('operational backup import', () => {
     const study = { id: 's-mix', config_json: JSON.stringify({ id: 's-mix', name: 'Mix' }), revision: 1, created_at: NOW, updated_at: NOW, interview_count: 0, is_locked: 0, sample_fixture: 0 };
     async function backupAt(mutationSeq: number, consentExpiry: number) {
       const watermark = { maintenanceVersion: 1, mutationSeq };
-      const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+      const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
       const meta = await writer.chunk('workspace_meta', [{
         singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH, maintenance_state: 'frozen',
         maintenance_version: 1, mutation_seq: mutationSeq, created_at: NOW, updated_at: NOW,
@@ -455,7 +455,7 @@ describe('operational backup import', () => {
       maintenance_version: 1, mutation_seq: 1, created_at: NOW, updated_at: NOW,
     };
     const study = (id: string, revision = 1): Row => ({ id, config_json: JSON.stringify({ id, name: 'Size' }), revision, created_at: NOW, updated_at: NOW, interview_count: 0, is_locked: 0, sample_fixture: 0 });
-    const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
     const meta = await writer.chunk('workspace_meta', [metaRow], watermark);
     const studies = await writer.chunk('studies', [study('s-size')], watermark);
     const zeroRevision = await writer.chunk('studies', [study('s-zero', 0)], watermark);
@@ -483,11 +483,36 @@ describe('operational backup import', () => {
     expect(await withSql((sql) => sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews`).one().n)).toBe(0);
   });
 
-  it.each([1, 2] as const)('legacy format%s imports into schema3 with absent families empty', async version => {
+  it.each([3, 4] as const)('format%s import: links an edit had replaced before 6.0 are revoked only in a pre-6.0 backup', async version => {
     await reset();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
     const watermark = { maintenanceVersion: 1, mutationSeq: 0 };
-    const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+    const meta = await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
+      maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 0, created_at: NOW, updated_at: NOW }], watermark);
+    const studies = await writer.chunk('studies', [{ id: 'link-study', config_json: JSON.stringify({ id: 'link-study', name: 'Link synthetic study' }),
+      revision: 2, created_at: NOW, updated_at: NOW, interview_count: 0, is_locked: 0, sample_fixture: 0 }], watermark);
+    const current = 'a'.repeat(64), behind = 'b'.repeat(64);
+    const links = await writer.chunk('participant_links', [current, behind].map(id => ({
+      id, study_id: 'link-study', study_revision: id === current ? 2 : 1, created_at: NOW, expires_at: null, revoked_at: null,
+    })), watermark);
+    const written = (await writer.finish()).manifest.manifest;
+    const manifest: BackupManifest = { ...written, formatVersion: version, schemaVersion: version };
+    for (const chunk of [meta, studies, links]) expect(await importChunk(manifest, chunk)).toMatchObject({ status: 'accepted' });
+    expect(await importChunk(manifest, null, true)).toMatchObject({ status: 'finalized' });
+    const revoked = await withSql(sql => sql.exec<{ id: string; revoked_at: number | null }>(
+      'SELECT id, revoked_at FROM participant_links ORDER BY id').toArray());
+    expect(revoked.map(row => [row.id, row.revoked_at !== null])).toEqual([[current, false], [behind, version === 3]]);
+    const finalized = await withSql(sql => sql.exec<{ detail_json: string }>(
+      "SELECT detail_json FROM operator_audit WHERE action = 'import.finalize'").one().detail_json);
+    expect(JSON.parse(finalized)).toMatchObject({ revokedLinks: version === 3 ? 1 : 0 });
+  });
+
+  it.each([1, 2] as const)('legacy format%s imports into the current schema with absent families empty', async version => {
+    await reset();
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    const watermark = { maintenanceVersion: 1, mutationSeq: 0 };
+    const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
     const meta = await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
       maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 0, created_at: NOW, updated_at: NOW }], watermark);
     const studies = await writer.chunk('studies', [{ id: 'legacy-study', config_json: JSON.stringify({ id: 'legacy-study', name: 'Legacy synthetic study' }),
@@ -509,7 +534,7 @@ describe('operational backup import', () => {
       await reset();
       expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
       const watermark = { maintenanceVersion: 1, mutationSeq: 0 };
-      const writer = new BackupWriter({ schemaVersion: 3, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
+      const writer = new BackupWriter({ schemaVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
       const chunks: BackupChunkRecord[] = [];
       chunks.push(await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
         maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 0, created_at: NOW, updated_at: NOW }], watermark));

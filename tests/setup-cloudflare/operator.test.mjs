@@ -174,7 +174,7 @@ async function fakeInstallation(t, overrides = {}) {
     importedRows: new Map(),
     importManifest: null,
     finalized: null,
-    schemaVersion: 3,
+    schemaVersion: 4,
     rowCounts: ROW_COUNTS,
     faults: {},
     ...overrides,
@@ -550,8 +550,8 @@ test('backup export writes private chunk files, a manifest and a completion trai
     assert.equal(statSync(path.join(out, name)).mode & 0o777, 0o600, name);
   }
   const manifest = JSON.parse(readFileSync(path.join(out, 'manifest.json'), 'utf8')).manifest;
-  assert.equal(manifest.formatVersion, 3);
-  assert.equal(manifest.schemaVersion, 3);
+  assert.equal(manifest.formatVersion, 4);
+  assert.equal(manifest.schemaVersion, 4);
   assert.deepEqual(manifest.families.find((family) => family.name === 'exploration_answers'),
     { name: 'exploration_answers', count: 0, chunks: [] });
   assert.equal(manifest.sourceWorkspaceId, WORKSPACE_ID);
@@ -644,8 +644,8 @@ test('notebook artifacts round-trip through CLI backup export and import without
   const validation = await format.validateBackupLines(backupLines(out));
   assert.equal(validation.status, 'valid');
   assert.deepEqual(validation.counts, rowCounts);
-  assert.equal(validation.manifest.formatVersion, 3);
-  assert.equal(validation.manifest.schemaVersion, 3);
+  assert.equal(validation.manifest.formatVersion, 4);
+  assert.equal(validation.manifest.schemaVersion, 4);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
   const imported = await runCli(['backup', 'import', '--in', out, '--origin', target.origin]);
   assert.equal(imported.code, 0, imported.stderr);
@@ -658,7 +658,7 @@ test('notebook artifacts round-trip through CLI backup export and import without
   assertNoSecretsOrContent(imported);
 });
 
-test('format3 CLI exports and imports both project families without logging names', async (t) => {
+test('format4 CLI exports and imports both project families without logging names', async (t) => {
   const rowCounts = { ...ROW_COUNTS, projects: 1, study_projects: 1 };
   const source = await fakeInstallation(t, { rowCounts });
   const out = path.join(tempDir(t, 'oi-operator-projects-'), 'backup');
@@ -666,8 +666,8 @@ test('format3 CLI exports and imports both project families without logging name
   assert.equal(exported.code, 0, exported.stderr);
   const validation = await format.validateBackupLines(backupLines(out));
   assert.equal(validation.status, 'valid');
-  assert.equal(validation.manifest.formatVersion, 3);
-  assert.equal(validation.manifest.schemaVersion, 3);
+  assert.equal(validation.manifest.formatVersion, 4);
+  assert.equal(validation.manifest.schemaVersion, 4);
   const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
   const imported = await runCli(['backup', 'import', '--in', out, '--origin', target.origin]);
   assert.equal(imported.code, 0, imported.stderr);
