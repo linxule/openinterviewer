@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, transcriptOf } from '../../cloudflare/workspace/transcript';
 import { MAX_SEARCH_CHARS } from '../../src/lib/reading/locate';
 import { positionsOf } from '../../src/lib/reading/positions';
+import { SEARCH_REPLIES, SEARCHED_INTERVIEWS } from '../fixtures/objectSearchReply';
 import { T0, captureStoreEvents } from './fixtures';
 import { workspaceStub } from './helpers';
 import { OTHER_STUDY, STUDY, inObject, seedInterview, seedRecord, seedV5Interview, seedWorkspace } from './marksFixtures';
@@ -117,6 +118,12 @@ describe('searching a study\'s interviews for words', () => {
     expect((await search('没人注意')).matches.map((match) => match.excerpt)).toEqual([
       { before: unspaced.slice(11, 71), found: '没人注意', after: '静'.repeat(60), cutBefore: true, cutAfter: true },
     ]);
+  });
+
+  it('replies with the matches the Interviews list is tested against', async () => {
+    for (const { number, said } of SEARCHED_INTERVIEWS) await seedInterview(`session-${number}`, said, { number });
+
+    for (const { words, reply } of SEARCH_REPLIES) expect({ words, reply: await search(words) }).toEqual({ words, reply });
   });
 
   it('reads a bounded number of interviews a call, and says where the next call starts', async () => {
