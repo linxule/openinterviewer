@@ -67,7 +67,7 @@ const KEY_OPERATIONS = ['add-provider-key', 'rotate-provider-key', 'rotate-ai-ga
  */
 export const ADMIN_PASSWORD_SESSION_NOTES = [
   'Researcher sessions signed in before this rotation stay valid until they expire (up to 7 days after sign-in): a session is signed with SESSION_SECRET, not the password, and sign-out only clears the cookie in that browser.',
-  'The installer never rotates SESSION_SECRET. To end every researcher session after a leaked password, see docs/operations/runbook.md, administrator password.',
+  'The installer never rotates SESSION_SECRET. To end every researcher session after a leaked password, see docs/operations/runbook.md, change the administrator password.',
 ];
 
 /** The one operation this run performs (see the header). */
@@ -587,7 +587,7 @@ export async function updateCommand(ctx) {
         'Run verify after reopening it (docs/operations/runbook.md, maintenance states).',
       ],
       failure: `update deployed ${artifact.commit.slice(0, 12)}`,
-      onFailureHints: ['Roll forward with a fix, or follow the rollback procedure in docs/operations/runbook.md (release classification and application rollback).'],
+      onFailureHints: ['Roll forward with a fix, or follow docs/operations/runbook.md, roll back a release.'],
       doneLine: `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}.`,
     });
   } finally {
