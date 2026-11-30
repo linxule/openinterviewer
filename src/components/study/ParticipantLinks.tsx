@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Time } from '@/components/ui';
+import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Section, Time } from '@/components/ui';
 import { useAnnounce } from '@/components/protocol/Announcer';
 import { cn } from '@/lib/cn';
 import type { LinkListItem } from '@/lib/storage/methods';
@@ -33,7 +33,7 @@ export interface ParticipantLinksProps {
  */
 export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade, reread }: ParticipantLinksProps) {
   const announce = useAnnounce();
-  const titleId = useId();
+  const sectionId = useId();
   /** The open form; `fallback` is the name the link gets if the field is left empty. */
   const [form, setForm] = useState<{ fallback: string } | null>(null);
   /** The link just made: the one time its address is on screen. */
@@ -109,16 +109,11 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
   const newestFirst = [...links].sort((a, b) => b.createdAt - a.createdAt);
 
   return (
-    <section aria-labelledby={titleId}>
-      <div className="flex items-baseline justify-between gap-4">
-        <h2 id={titleId} className="font-sans text-heading text-ink-900">{S.links.title}</h2>
-        {links.length > 0 ? makeLink : null}
-      </div>
-
+    <Section id={sectionId} title={S.links.title} actions={links.length > 0 ? makeLink : undefined}>
       {form ? (
         <form
           onSubmit={(event) => void make(event, form.fallback)}
-          className="mt-3 max-w-measure space-y-4 border-l-2 border-ink-900 py-1 pl-4 motion-safe:animate-settle"
+          className="max-w-measure space-y-4 border-l-2 border-ink-900 py-1 pl-4 motion-safe:animate-settle"
         >
           <Field label={S.links.name} hint={S.links.nameHint(form.fallback)}>
             <input
@@ -139,7 +134,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       ) : null}
 
       {made ? (
-        <div ref={madeRef} tabIndex={-1} role="group" aria-label={S.links.made(made.link.label)} className="mt-3 outline-none focus-visible:outline-2">
+        <div ref={madeRef} tabIndex={-1} role="group" aria-label={S.links.made(made.link.label)} className="outline-none focus-visible:outline-2">
           <LinkMade key={made.link.id} name={made.link.label} url={made.url} />
         </div>
       ) : null}
@@ -149,7 +144,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
           ref={saidRef}
           tabIndex={-1}
           className={cn(
-            'mt-3 font-sans text-body outline-none focus-visible:outline-2 motion-safe:animate-settle',
+            'font-sans text-body outline-none focus-visible:outline-2 motion-safe:animate-settle',
             said.failed ? 'text-error' : 'text-ink-900',
           )}
         >
@@ -160,7 +155,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       {links.length === 0 ? (
         form ? null : <Empty action={makeLink}>{S.links.none}</Empty>
       ) : (
-        <ul aria-label={S.links.title} className={cn('border-t border-ink-300', form || made || said ? 'mt-6' : 'mt-3')}>
+        <ul aria-label={S.links.title} className="border-t border-ink-300">
           {newestFirst.map((link) => (
             <LinkLine
               key={link.id}
@@ -188,6 +183,6 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   );
 }

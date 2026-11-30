@@ -9,6 +9,7 @@ import {
   Notice,
   Register,
   RegisterRow,
+  Section,
   StudyFrame,
   Time,
   VersionLine,
@@ -188,14 +189,16 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
         </div>
 
         {latest.length > 0 ? (
-          <section aria-labelledby={latestId}>
-            <div className="flex items-baseline justify-between gap-4">
-              <h2 id={latestId} className="font-sans text-heading text-ink-900">{S.latest.title}</h2>
+          <Section
+            id={latestId}
+            title={S.latest.title}
+            actions={(
               <Link href={`/studies/${studyId}/interviews`} className="px-1 font-sans text-meta font-medium text-action underline-offset-4 hover:underline">
                 {S.latest.all}
               </Link>
-            </div>
-            <Register label={S.latest.title} className="mt-3">
+            )}
+          >
+            <Register label={S.latest.title}>
               {latest.map((interview) => (
                 <RegisterRow
                   key={interview.id}
@@ -208,7 +211,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
                 />
               ))}
             </Register>
-          </section>
+          </Section>
         ) : null}
 
         <ParticipantLinks

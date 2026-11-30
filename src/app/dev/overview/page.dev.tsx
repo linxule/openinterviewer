@@ -8,7 +8,7 @@
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo } from 'react';
 import { OverviewPlace, type OverviewPlaceProps } from '@/components/study/OverviewPlace';
-import { Button, Empty, Memo, NightToggle, Page, ResearcherScope } from '@/components/ui';
+import { Button, Empty, Memo, NightToggle, Page, ResearcherScope, Section } from '@/components/ui';
 import { FIXTURES, FRAME, PERSON, PROJECT_ROLE, ROLES, fixtureStudy, type Fixture, type FixtureRole, type StudyMemo } from './fixtures';
 import { memoryStudy, useShell, type MemoryStudy } from './memoryStudy';
 
@@ -18,25 +18,23 @@ const pick = <T extends string>(allowed: readonly T[], value: string | null, fal
   allowed.includes(value as T) ? value as T : fallback;
 
 /**
- * Stands in for the memos component, which the Interviews place is building:
- * the study's memos under their own heading, with the box only for someone
- * who can edit.
+ * Stands in for `Memos`, which the Interviews place is building and which
+ * owns its whole section: the heading, "Add a memo" for someone who can
+ * write, and nothing at all for a reader of a study with no memo.
  */
-function StudyMemos({ memos, canEdit }: { memos: StudyMemo[]; canEdit: boolean }) {
+function StudyMemos({ memos, canWrite }: { memos: StudyMemo[]; canWrite: boolean }) {
+  if (memos.length === 0 && !canWrite) return null;
+  const add = canWrite ? <Button variant="text">Add a memo</Button> : undefined;
   return (
-    <section aria-labelledby="study-memos">
-      <div className="flex items-baseline justify-between gap-4">
-        <h2 id="study-memos" className="font-sans text-heading text-ink-900">Memos on this study</h2>
-        {canEdit && memos.length > 0 ? <Button variant="text">Add a memo</Button> : null}
-      </div>
+    <Section id="memos" title="Memos on this study" actions={memos.length > 0 ? add : undefined}>
       {memos.length === 0 ? (
-        <Empty action={canEdit ? <Button variant="text">Add a memo</Button> : undefined}>No memo on this study yet.</Empty>
+        <Empty action={add}>No memos yet.</Empty>
       ) : (
-        <div className="mt-4 space-y-6">
+        <div className="space-y-6">
           {memos.map((memo) => <Memo key={memo.at} author={memo.author} at={memo.at}>{memo.text}</Memo>)}
         </div>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -72,7 +70,7 @@ function DevOverview() {
           study={study}
           frame={{ ...FRAME, role: PROJECT_ROLE[as] }}
           port={port}
-          memos={<StudyMemos memos={memos} canEdit={as !== 'reader'} />}
+          memos={<StudyMemos memos={memos} canWrite={as !== 'reader'} />}
         />
       </Page>
     </ResearcherScope>
