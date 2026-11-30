@@ -635,8 +635,12 @@ describe('alarm failure and bounded cleanup', () => {
     for (let index = 0; index < CLEANUP_BATCH + 5; index += 1) {
       await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES (?, 's', '{}', ?)`, `c-${index}`, past);
     }
-    await runInDurableObject(workspaceStub(), (_instance, state) => runAlarm(workspaceContext(state), undefined));
-    expect(await sqlRows(`SELECT session_digest FROM consents`)).toHaveLength(5);
+    // Counted before the callback yields: the alarm re-armed for now cannot run until it does.
+    const left = await runInDurableObject(workspaceStub(), async (_instance, state) => {
+      await runAlarm(workspaceContext(state), undefined);
+      return state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM consents`).one().n;
+    });
+    expect(left).toBe(5);
     await vi.waitFor(async () => expect(await sqlRows(`SELECT session_digest FROM consents`)).toHaveLength(0), { timeout: 5_000, interval: 25 });
   });
 });
