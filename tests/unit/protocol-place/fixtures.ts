@@ -1,12 +1,16 @@
+import { heldInMemory, memoryPort, type MemoryStudy, type SaveRecord } from '@/components/protocol/memoryPort';
+import type { Person } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import { upgradeProtocol } from '@/lib/protocol/upgrade';
-import type { Protocol } from '@/lib/protocol/types';
-import type { ProtocolStore, SaveReply, ShownVersion } from '@/components/protocol/store';
+import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { makeStudyConfig } from '../../fixtures/models';
 
 export const STUDY_ID = 'study-classroom';
-export const ANA = { id: 'person-ana', name: 'Ana Silva' };
-export const BEN = { id: 'person-ben', name: 'Ben Okafor' };
+export const PROJECT_ID = 'project-teachers';
+const person = (id: string, name: string, email: string): Person => ({ id, name, email, installationOwner: false });
+export const ANA = person('person-ana', 'Ana Silva', 'a.silva@uni.edu');
+export const BEN = person('person-ben', 'Ben Okafor', 'b.okafor@uni.edu');
+export const MEI = person('person-mei', 'Mei Tan', 'm.tan@uni.edu');
 
 /** A 5.4 study in English and French, as the 6.0 upgrade writes it out. */
 export const upgradedProtocol = (): Protocol => upgradeProtocol(makeStudyConfig({
@@ -29,28 +33,37 @@ export const newProtocol = (): Protocol => startingProtocol({
   readingLanguage: 'en',
 });
 
-export function upgradedVersion(protocol = upgradedProtocol()): ShownVersion {
+/** Version 1, written by the upgrade. */
+export function upgradedRevision(protocol = upgradedProtocol()): StudyRevision {
+  return { studyId: STUDY_ID, revision: 1, createdAt: Date.UTC(2026, 10, 1, 9), createdBy: 'upgrade', protocol };
+}
+
+/** One study's versions, shared by everyone who opens it, saved with compare-and-set as `saveRevision` does. */
+export function sharedStudy(revisions: StudyRevision[] = [upgradedRevision()], interviews?: MemoryStudy['interviews']) {
+  const holder = heldInMemory({
+    studyId: STUDY_ID,
+    projectId: PROJECT_ID,
+    revisions,
+    members: [{ person: ANA, role: 'owner' }, { person: BEN, role: 'write' }, { person: MEI, role: 'read' }],
+    interviews,
+  });
+  const saves: SaveRecord[] = [];
   return {
-    revision: { studyId: STUDY_ID, revision: 3, createdAt: Date.UTC(2026, 10, 1, 9), createdBy: 'upgrade', protocol },
-    savedBy: null,
+    portFor: (who: Person) => memoryPort(holder, who.id, saves),
+    saves,
+    current: () => holder.get().revisions.at(-1)!,
   };
 }
 
-/** One study's versions, saved with compare-and-set as `saveRevision` does, shared by everyone who opens it. */
-export function sharedStudy(start: ShownVersion) {
-  let current = start;
-  const saves: { by: string; expectedRevision: number; protocol: Protocol }[] = [];
-  const asPerson = (person: { id: string; name: string }): ProtocolStore => ({
-    async save({ expectedRevision, protocol }): Promise<SaveReply> {
-      saves.push({ by: person.id, expectedRevision, protocol });
-      if (expectedRevision !== current.revision.revision) return { status: 'stale', current };
-      const revision = current.revision.revision + 1;
-      current = { revision: { studyId: STUDY_ID, revision, createdAt: Date.now(), createdBy: { by: person.id }, protocol }, savedBy: person.name };
-      return { status: 'saved', revision };
-    },
-    async current() {
-      return { status: 'current', version: current };
-    },
-  });
-  return { asPerson, saves, current: () => current };
+/** A tab's sessionStorage: each tab has its own. */
+export function tabStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() { return items.size; },
+    clear: () => items.clear(),
+    getItem: (key) => items.get(key) ?? null,
+    key: (index) => [...items.keys()][index] ?? null,
+    removeItem: (key) => { items.delete(key); },
+    setItem: (key, value) => { items.set(key, String(value)); },
+  };
 }

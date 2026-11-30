@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { Button, Label, Verbatim } from '@/components/ui';
+import { Button, Choice, Label, Verbatim } from '@/components/ui';
 import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { splitConsent, splitGuide } from '@/lib/protocol/paste';
@@ -12,15 +12,15 @@ import {
   VOICE_SENTENCES,
   type StartingText,
 } from '@/lib/protocol/startingTexts';
-import { GUIDE_PROMPT_KINDS, JOBS, type Code, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
-import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
+import { GUIDE_PROMPT_KINDS, type Code, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
-import { VOICE_INPUT_MODES, type AIProviderType } from '@/types';
+import { VOICE_INPUT_MODES } from '@/types';
 import { BlockList } from './BlockList';
 import { useAnnounce } from './Announcer';
-import { AddMenu, Choice, LanguageSwitch, PasteTarget, Section, TextArea, TextField } from './controls';
+import { AddMenu, LanguageSwitch, PasteTarget, Section, Select, TextArea, TextField, type Fold } from './controls';
 import type { SentenceOffer } from './draftStore';
-import { ConsentPage, PreviewFrame, ThankYouPage } from './ParticipantPages';
+import { modelName, Models, oneModel } from './Models';
+import { ConsentPage, Preview, ThankYouPage } from './ParticipantPages';
 import { S } from './strings';
 
 export type Change = (update: (draft: Protocol) => Protocol) => void;
@@ -37,13 +37,13 @@ interface Common {
   list: (name: string) => ListFocus;
 }
 
-const muted = 'font-sans text-[15px] leading-[24px] text-ink-500';
-const body = 'font-sans text-[15px] leading-[24px] text-ink-900';
+const muted = 'font-sans text-body text-ink-500';
+const body = 'font-sans text-body text-ink-900';
 
 const withText = (text: LocalizedText, language: InterviewLanguage, words: string): LocalizedText => ({ ...text, [language]: words });
 
 /** An id for a new guide item or code that no item in the list has. */
-function freeId(prefix: string, taken: readonly { id: string }[]): string {
+export function freeId(prefix: string, taken: readonly { id: string }[]): string {
   const ids = new Set(taken.map((item) => item.id));
   let n = taken.length + 1;
   while (ids.has(`${prefix}-${n}`)) n++;
@@ -51,44 +51,31 @@ function freeId(prefix: string, taken: readonly { id: string }[]): string {
 }
 
 /** The participant's page, beside the words on wide screens; behind a button on narrow ones, so the words come first. */
-function Preview({ title, language, children }: { title: string; language: InterviewLanguage; children: ReactNode }) {
+function PreviewToggle({ title, language, children }: { title: string; language: InterviewLanguage; children: ReactNode }) {
   const [shown, setShown] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={shown}
-        onClick={() => setShown(!shown)}
-        className="min-h-11 font-sans text-[15px] font-medium text-action underline-offset-2 hover:underline lg:hidden"
-      >
+      <Button variant="text" aria-expanded={shown} onClick={() => setShown(!shown)} className="lg:hidden">
         {shown ? S.consent.hidePreview : S.consent.showPreview}
-      </button>
+      </Button>
       <div className={shown ? 'mt-3 lg:mt-0' : 'hidden lg:block'}>
-        <PreviewFrame title={title} language={language}>{children}</PreviewFrame>
+        <Preview title={title} language={language}>{children}</Preview>
       </div>
     </>
   );
 }
 
+/** The study's name, which a participant reads as the consent page's heading. A reader sees it in the study's frame. */
 export function NameField({ draft, change, canEdit }: Common) {
-  if (!canEdit) {
-    return (
-      <div>
-        <Label>{S.about.name}</Label>
-        <p className="mt-1 font-sans text-[24px] font-semibold leading-[32px] text-ink-900">{draft.name}</p>
-      </div>
-    );
-  }
+  if (!canEdit) return null;
   return (
-    <div className="space-y-1.5">
-      <label htmlFor="protocol-name" className="block"><Label>{S.about.name}</Label></label>
-      <input
-        id="protocol-name"
-        value={draft.name}
-        onChange={(event) => change((d) => ({ ...d, name: event.target.value }))}
-        className="w-full rounded-sm border border-ink-300 bg-paper-2 px-3 py-2 font-sans text-[22px] font-semibold leading-[30px] text-ink-900"
-      />
-    </div>
+    <TextField
+      id="protocol-name"
+      label={S.about.name}
+      voice="words"
+      value={draft.name}
+      onChange={(name) => change((d) => ({ ...d, name }))}
+    />
   );
 }
 
@@ -118,9 +105,9 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
   };
 
   const preview = (
-    <Preview title={S.consent.preview} language={language}>
+    <PreviewToggle title={S.consent.preview} language={language}>
       <ConsentPage page={renderConsentPage(draft, language)} />
-    </Preview>
+    </PreviewToggle>
   );
 
   return (
@@ -131,6 +118,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
           <TextField
             id="consent-label"
             label={S.consent.label}
+            voice="words"
             lang={tag}
             value={consent.label[language] ?? ''}
             onChange={(words) => change((d) => ({ ...d, consent: { ...d.consent, label: withText(d.consent.label, language, words) } }))}
@@ -138,6 +126,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
           <TextField
             id="consent-accept"
             label={S.consent.accept}
+            voice="words"
             lang={tag}
             value={consent.acceptLabel[language] ?? ''}
             onChange={(words) => change((d) => ({ ...d, consent: { ...d.consent, acceptLabel: withText(d.consent.acceptLabel, language, words) } }))}
@@ -156,13 +145,14 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
           const words = textIn(block.text, language);
           return words === null
             ? <span className={muted}>{S.consent.noText(language)}</span>
-            : <Verbatim lang={tag} className="whitespace-pre-wrap text-[17px] leading-[28px] text-ink-900">{words}</Verbatim>;
+            : <Verbatim lang={tag} size="prose" className="whitespace-pre-wrap text-ink-900">{words}</Verbatim>;
         }}
         renderEditor={({ item, update }) => (
           <TextArea
             label={`${S.consent.blockField} (${S.languageName(language)})`}
             lang={tag}
-            minRows={3}
+            voice="words"
+            rows={3}
             value={item.text[language] ?? ''}
             onChange={(words) => update({ ...item, text: withText(item.text, language, words) })}
           />
@@ -170,7 +160,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
         transfer={{ label: S.consent.toGuide, onTransfer: toGuide }}
       />
       {canEdit ? (
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-1">
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-1">
           <AddMenu
             label={S.consent.add}
             options={[
@@ -181,10 +171,12 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
               })),
             ]}
           />
-          <div className="pt-2">
+          <div>
             <PasteTarget
               label={S.paste.consent}
               hint={S.paste.consentHint(language)}
+              voice="words"
+              lang={tag}
               split={splitConsent}
               onAdd={(pieces) => {
                 change((d) => ({ ...d, consent: { ...d.consent, blocks: [...d.consent.blocks, ...pieces.map((words) => ({ text: { [language]: words } }))] } }));
@@ -218,7 +210,7 @@ function GuideItemEditor({ item, update }: { item: GuideItem; update: (next: Gui
       <div className="space-y-3">
         <TextField label={S.guide.profileLabel} value={field.label} onChange={(label) => set({ label })} />
         <TextArea label={S.guide.profileHint} value={field.extractionHint} onChange={(extractionHint) => set({ extractionHint })} />
-        <label className={`flex items-center gap-2 ${body}`}>
+        <label className={`flex min-h-11 items-center gap-2 md:min-h-9 ${body}`}>
           <input type="checkbox" checked={field.required} onChange={(event) => set({ required: event.target.checked })} className="size-4 accent-action" />
           {S.guide.profileRequired}
         </label>
@@ -282,7 +274,7 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
         transfer={{ label: S.guide.toConsent, onTransfer: toConsent }}
       />
       {canEdit ? (
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-1">
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-1">
           <AddMenu
             label={S.guide.add}
             options={[
@@ -295,7 +287,7 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
               },
             ]}
           />
-          <div className="pt-2">
+          <div>
             <PasteTarget
               label={S.paste.guide}
               hint={S.paste.guideHint}
@@ -335,13 +327,13 @@ export function InstructionsSection({ draft, change, canEdit, list }: Common) {
         renderView={(block) => (
           <span className="block space-y-0.5">
             <span className={`block font-semibold ${body}`}>{block.title}</span>
-            <span className={`line-clamp-3 whitespace-pre-wrap ${muted}`}>{block.text}</span>
+            <span className={`line-clamp-2 whitespace-pre-wrap ${muted}`}>{block.text}</span>
           </span>
         )}
         renderEditor={({ item, update }) => (
           <div className="space-y-3">
             <TextField label={S.instructions.titleField} value={item.title} onChange={(title) => update({ ...item, title })} />
-            <TextArea label={S.instructions.textField} minRows={4} value={item.text} onChange={(text) => update({ ...item, text })} />
+            <TextArea label={S.instructions.textField} rows={4} value={item.text} onChange={(text) => update({ ...item, text })} />
           </div>
         )}
       />
@@ -364,9 +356,9 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
 }) {
   const tag = LANGUAGE_TAGS[language];
   const preview = (
-    <Preview title={S.thankYou.preview} language={language}>
+    <PreviewToggle title={S.thankYou.preview} language={language}>
       <ThankYouPage text={textIn(draft.thankYou, language)} contact={draft.researcherContact} language={language} />
-    </Preview>
+    </PreviewToggle>
   );
   return (
     <Section id="thank-you" title={S.thankYou.title} intro={S.thankYou.intro} aside={preview}>
@@ -377,7 +369,8 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
             id="thank-you-text"
             label={`${S.thankYou.field} (${S.languageName(language)})`}
             lang={tag}
-            minRows={3}
+            voice="words"
+            rows={3}
             value={draft.thankYou[language] ?? ''}
             onChange={(words) => change((d) => ({ ...d, thankYou: withText(d.thankYou, language, words) }))}
           />
@@ -392,7 +385,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
         <div className="space-y-2">
           {textIn(draft.thankYou, language) === null
             ? <p className={muted}>{S.thankYou.noText(language)}</p>
-            : <Verbatim lang={tag} className="whitespace-pre-wrap text-[17px] leading-[28px] text-ink-900">{draft.thankYou[language]}</Verbatim>}
+            : <Verbatim lang={tag} size="prose" className="whitespace-pre-wrap text-ink-900">{draft.thankYou[language]}</Verbatim>}
           {draft.researcherContact ? <p className={body}>{S.thankYou.contact}: {draft.researcherContact}</p> : null}
         </div>
       )}
@@ -400,14 +393,14 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
   );
 }
 
-export function AboutSection({ draft, change, canEdit, list }: Common) {
+export function AboutSection({ draft, change, canEdit, list, fold }: Common & { fold: Fold }) {
   const focus = list('topics');
   return (
-    <Section id="about" title={S.about.title} intro={S.about.intro}>
+    <Section id="about" title={S.about.title} intro={S.about.intro} fold={fold}>
       {canEdit ? (
         <>
           <TextArea id="research-question" label={S.about.researchQuestion} value={draft.researchQuestion} onChange={(researchQuestion) => change((d) => ({ ...d, researchQuestion }))} />
-          <TextArea id="description" label={S.about.description} minRows={3} value={draft.description} onChange={(description) => change((d) => ({ ...d, description }))} />
+          <TextArea id="description" label={S.about.description} rows={3} value={draft.description} onChange={(description) => change((d) => ({ ...d, description }))} />
         </>
       ) : (
         <dl className="space-y-3">
@@ -439,12 +432,12 @@ export function AboutSection({ draft, change, canEdit, list }: Common) {
   );
 }
 
-export function CodebookSection({ draft, change, canEdit, list, personId }: Common & { personId: string }) {
+export function CodebookSection({ draft, change, canEdit, list, personId, fold }: Common & { personId: string; fold: Fold }) {
   const focus = list('codebook');
   const codebook = draft.reading.codebook;
   const setCodebook = (next: Code[]) => change((d) => ({ ...d, reading: { ...d.reading, codebook: next } }));
   return (
-    <Section id="codebook" title={S.codebook.title} intro={S.codebook.intro}>
+    <Section id="codebook" title={S.codebook.title} intro={S.codebook.intro} fold={fold}>
       {codebook.length === 0 ? <p className={muted}>{S.codebook.empty}</p> : null}
       <BlockList
         name="codebook"
@@ -514,18 +507,30 @@ function SentenceOfferLine({ draft, setting, used, onUse, added }: {
   return (
     <div className="mt-3 space-y-2 border-l border-ink-300 pl-3">
       <p className={muted}>{S.settings.sentence}</p>
-      <Verbatim lang={LANGUAGE_TAGS[first]} className="text-[15px] leading-[24px] text-ink-700">{offer.text[first]}</Verbatim>
-      <Button type="button" onClick={() => onUse(offer.offer, offer.text)}>
+      <Verbatim lang={LANGUAGE_TAGS[first]} size="prose" className="text-ink-700">{offer.text[first]}</Verbatim>
+      <Button onClick={() => onUse(offer.offer, offer.text)}>
         {S.settings.addSentence}
       </Button>
     </div>
   );
 }
 
-export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUseOffer, addedOffer }: Common & {
+/** What the settings hold, in one line, for the folded section. */
+export function settingsSummary(draft: Protocol): string {
+  const s = S.settings;
+  return s.summary([
+    draft.languages.map(S.languageName).join(' and '),
+    oneModel(draft) ? modelName(draft.models.interview) : `${modelName(draft.models.interview)} for the interviewer`,
+    s.voiceShort[draft.voice],
+    s.unfinishedShort[draft.unfinished],
+  ]);
+}
+
+export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUseOffer, addedOffer, fold }: Common & {
   usedOffers: readonly SentenceOffer[];
   onUseOffer: (offer: SentenceOffer, text: StartingText) => void;
   addedOffer: { offer: SentenceOffer; index: number } | null;
+  fold: Fold;
 }) {
   const [adding, setAdding] = useState<InterviewLanguage | ''>('');
   const focus = list('languages');
@@ -535,15 +540,12 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
 
   if (!canEdit) {
     return (
-      <Section id="settings" title={s.title}>
+      <Section id="settings" title={s.title} fold={fold}>
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
           <dt><Label>{s.languages}</Label></dt><dd className={body}>{draft.languages.map(S.languageName).join(', ')}</dd>
-          {JOBS.map((job) => (
-            <div key={job} className="contents">
-              <dt><Label>{s.job[job]}</Label></dt>
-              <dd className={body}>{draft.models[job].provider} · <span className="font-mono text-[13px]">{draft.models[job].model}</span></dd>
-            </div>
-          ))}
+        </dl>
+        <Models draft={draft} change={change} canEdit={false} />
+        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
           <dt><Label>{s.reasoning}</Label></dt><dd className={body}>{s.reasoningLevel[draft.conversationReasoning]}</dd>
           <dt><Label>{s.voice}</Label></dt><dd className={body}>{s.voiceMode[draft.voice]}</dd>
           <dt><Label>{s.unfinished}</Label></dt><dd className={body}>{s.unfinishedMode[draft.unfinished]}</dd>
@@ -555,9 +557,9 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
   }
 
   return (
-    <Section id="settings" title={s.title}>
+    <Section id="settings" title={s.title} fold={fold}>
       <div className="space-y-2">
-        <h3 className="font-sans text-[15px] font-semibold leading-[24px] text-ink-900">{s.languages}</h3>
+        <h3 className="font-sans text-body font-semibold text-ink-900">{s.languages}</h3>
         <p className={muted}>{s.languagesIntro}</p>
         <BlockList
           name="languages"
@@ -572,20 +574,15 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
           renderEditor={({ item }) => <p className={body}>{S.languageName(item)}</p>}
         />
         {notOffered.length > 0 ? (
-          <div className="flex flex-wrap items-end gap-2 pt-2">
-            <label className="space-y-1.5">
-              <Label className="block">{s.chooseLanguage}</Label>
-              <select
-                value={adding}
-                onChange={(event) => setAdding(event.target.value as InterviewLanguage)}
-                className="min-h-11 rounded-sm border border-ink-300 bg-paper-2 px-3 font-sans text-[15px] text-ink-900 sm:min-h-9"
-              >
-                <option value="">—</option>
-                {notOffered.map((language) => <option key={language} value={language}>{S.languageName(language)}</option>)}
-              </select>
-            </label>
+          <div className="flex flex-wrap items-end gap-3 pt-2">
+            <Select
+              label={s.chooseLanguage}
+              value={adding}
+              options={[{ value: '', label: '—' }, ...notOffered.map((language) => ({ value: language, label: S.languageName(language) }))]}
+              onChange={(language) => setAdding(language)}
+            />
             <Button
-              type="button"
+              disabled={adding === ''}
               onClick={() => {
                 if (adding === '') return;
                 change((d) => ({ ...d, languages: [...d.languages, adding] }));
@@ -598,44 +595,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         ) : null}
       </div>
 
-      <div className="space-y-3">
-        <h3 className="font-sans text-[15px] font-semibold leading-[24px] text-ink-900">{s.models}</h3>
-        {JOBS.map((job) => {
-          const choice = draft.models[job];
-          const listId = `models-${job}`;
-          return (
-            <fieldset key={job} className="grid gap-2 sm:grid-cols-[12rem_10rem_minmax(0,1fr)] sm:items-end">
-              <legend className="sr-only">{s.job[job]}</legend>
-              <p aria-hidden="true" className={`${body} sm:pb-2`}>{s.job[job]}</p>
-              <label className="space-y-1">
-                <Label className="block">{s.provider}</Label>
-                <select
-                  value={choice.provider}
-                  onChange={(event) => {
-                    const provider = event.target.value as AIProviderType;
-                    change((d) => ({ ...d, models: { ...d.models, [job]: { provider, model: DEFAULT_MODEL_BY_PROVIDER[provider] } } }));
-                  }}
-                  className="min-h-11 w-full rounded-sm border border-ink-300 bg-paper-2 px-3 font-sans text-[15px] text-ink-900 sm:min-h-9"
-                >
-                  {PROVIDER_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <Label className="block">{s.model}</Label>
-                <input
-                  list={listId}
-                  value={choice.model}
-                  onChange={(event) => change((d) => ({ ...d, models: { ...d.models, [job]: { ...choice, model: event.target.value } } }))}
-                  className="min-h-11 w-full rounded-sm border border-ink-300 bg-paper-2 px-3 font-mono text-[13px] text-ink-900 sm:min-h-9"
-                />
-                <datalist id={listId}>
-                  {PROVIDER_MODELS[choice.provider].map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
-                </datalist>
-              </label>
-            </fieldset>
-          );
-        })}
-      </div>
+      <Models draft={draft} change={change} canEdit />
 
       <Choice
         legend={s.reasoning}
@@ -665,18 +625,14 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
       </div>
 
       <div className="space-y-3">
-        <h3 className="font-sans text-[15px] font-semibold leading-[24px] text-ink-900">{s.reading}</h3>
-        <TextArea id="reading-focus" label={s.focus} minRows={4} value={draft.reading.focus} onChange={(focusText) => change((d) => ({ ...d, reading: { ...d.reading, focus: focusText } }))} />
-        <label className="block space-y-1.5">
-          <Label className="block">{s.readingLanguage}</Label>
-          <select
-            value={draft.reading.language}
-            onChange={(event) => change((d) => ({ ...d, reading: { ...d.reading, language: event.target.value as InterviewLanguage } }))}
-            className="min-h-11 rounded-sm border border-ink-300 bg-paper-2 px-3 font-sans text-[15px] text-ink-900 sm:min-h-9"
-          >
-            {INTERVIEW_LANGUAGES.map((language) => <option key={language} value={language}>{S.languageName(language)}</option>)}
-          </select>
-        </label>
+        <h3 className="font-sans text-body font-semibold text-ink-900">{s.reading}</h3>
+        <TextArea id="reading-focus" label={s.focus} rows={4} value={draft.reading.focus} onChange={(focusText) => change((d) => ({ ...d, reading: { ...d.reading, focus: focusText } }))} />
+        <Select
+          label={s.readingLanguage}
+          value={draft.reading.language}
+          options={INTERVIEW_LANGUAGES.map((language) => ({ value: language, label: S.languageName(language) }))}
+          onChange={(language) => change((d) => ({ ...d, reading: { ...d.reading, language } }))}
+        />
       </div>
     </Section>
   );

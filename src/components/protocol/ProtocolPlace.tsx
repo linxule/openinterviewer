@@ -1,41 +1,45 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Notice } from '@/components/ui';
-import { cn } from '@/lib/cn';
-import type { InterviewLanguage } from '@/lib/i18n/languages';
-import { inLanguages } from '@/lib/protocol/startingTexts';
-import type { Protocol } from '@/lib/protocol/types';
+import { ActionBar, Button, Notice, VersionLine } from '@/components/ui';
+import type { ProjectRole } from '@/lib/people/types';
+import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
 import { Announcer, useAnnounce } from './Announcer';
-import { clearDraft, readDraft, readUsedOffers, writeDraft, writeUsedOffers, type DraftKey, type SentenceOffer } from './draftStore';
-import { protocolDifferences } from './differences';
+import { clearDraft, readDraft, readUsedOffers, tabStorage, writeDraft, writeUsedOffers, type DraftKey, type SentenceOffer } from './draftStore';
 import { PracticeInterview } from './PracticeInterview';
 import { requestPracticeTurn, type RequestPracticeTurn } from './practiceApi';
-import {
-  AboutSection,
-  CodebookSection,
-  ConsentSection,
-  GuideSection,
-  InstructionsSection,
-  NameField,
-  SettingsSection,
-  ThankYouSection,
-  type Change,
-} from './sections';
-import type { ProtocolStore, SaveReply, ShownVersion } from './store';
+import { ProtocolDocument, useDocumentState, type DocumentState, type Folded } from './ProtocolDocument';
+import type { Change } from './sections';
+import type { ProtocolPort, SaveReply } from './store';
 import { S } from './strings';
+import { savedBy, usePeople } from './versions/people';
+import { SavedElsewhere } from './versions/SavedElsewhere';
+import { VersionsSection } from './versions/VersionsSection';
+import { VersionView } from './versions/VersionView';
 
 export interface ProtocolPlaceProps {
   studyId: string;
+  projectId: string;
   /** The signed-in person. */
   person: { id: string; name: string | null };
-  /** From the person's role in the study's project, after the sign-in is checked. A draft is restored only when true. */
-  canEdit: boolean;
+  /** The person's role in the study's project, after `whoAmI`. A draft is restored only for a role that can edit. */
+  role: ProjectRole;
   /** The study's current version, or a new study's starting words before its first save. */
-  start: { kind: 'saved'; version: ShownVersion } | { kind: 'new'; protocol: Protocol };
-  store: ProtocolStore;
+  start: { kind: 'saved'; revision: StudyRevision } | { kind: 'new'; protocol: Protocol };
+  port: ProtocolPort;
+  /** The address of a version of this protocol, or of the current one for null. */
+  versionHref: (version: number | null) => string;
+  /** An earlier version opened from the versions list. */
+  viewing?: number | null;
   requestTurn?: RequestPracticeTurn;
+  /** This tab's storage for the draft; sessionStorage when omitted. Two tabs never share it. */
+  drafts?: Storage | null;
+}
+
+/** The place's heading, for the study frame: "Protocol", or "Protocol, version 3" for an earlier version. */
+export function protocolHeading(viewing: number | null | undefined, current: number): string {
+  return viewing && viewing !== current ? S.versions.heading(viewing) : S.heading;
 }
 
 type NoticeState =
@@ -43,7 +47,7 @@ type NoticeState =
   | { kind: 'refused'; problems: ProtocolProblem[] }
   | { kind: 'reply'; status: Exclude<SaveReply['status'], 'saved' | 'stale'> }
   | { kind: 'not-saved' }
-  | { kind: 'stale'; current: ShownVersion };
+  | { kind: 'stale'; current: StudyRevision };
 
 /** Key-order-independent JSON, so a draft that says what the saved version says is not "changed". */
 function canonical(value: unknown): string {
@@ -57,29 +61,22 @@ function canonical(value: unknown): string {
 
 const when = (at: number) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
 
-function versionLine(version: ShownVersion): string {
-  const { revision } = version;
-  return revision.createdBy === 'upgrade'
-    ? S.version.upgraded(revision.revision, when(revision.createdAt))
-    : S.version.saved(revision.revision, version.savedBy, when(revision.createdAt));
-}
-
-/** Where a problem is, as the place's lists and fields name it. */
-function problemTarget(problem: ProtocolProblem): { list: string; index: number } | { field: string } | null {
-  if (!('path' in problem)) return problem.kind === 'no-languages' ? { list: 'languages', index: 0 } : null;
+/** Where a problem is, as the place's lists and fields name it, and the folded section that holds it. */
+function problemTarget(problem: ProtocolProblem): { target: { list: string; index: number } | { field: string }; section?: Folded } | null {
+  if (!('path' in problem)) return problem.kind === 'no-languages' ? { target: { list: 'languages', index: 0 }, section: 'settings' } : null;
   const [head, second, third] = problem.path;
-  if (head === 'consent' && second === 'blocks' && typeof third === 'number') return { list: 'consent', index: third };
-  if (head === 'consent' && second === 'label') return { field: 'consent-label' };
-  if (head === 'consent' && second === 'acceptLabel') return { field: 'consent-accept' };
-  if (head === 'thankYou') return { field: 'thank-you-text' };
-  if (head === 'researcherContact') return { field: 'researcher-contact' };
-  if ((head === 'guide' || head === 'instructions' || head === 'topicAreas') && typeof second === 'number') {
-    return { list: head === 'topicAreas' ? 'topics' : head, index: second };
-  }
-  if (head === 'reading' && second === 'codebook' && typeof third === 'number') return { list: 'codebook', index: third };
-  if (head === 'reading' && second === 'focus') return { field: 'reading-focus' };
-  if (head === 'name' || head === 'researchQuestion' || head === 'description') {
-    return { field: head === 'name' ? 'protocol-name' : head === 'researchQuestion' ? 'research-question' : 'description' };
+  if (head === 'consent' && second === 'blocks' && typeof third === 'number') return { target: { list: 'consent', index: third } };
+  if (head === 'consent' && second === 'label') return { target: { field: 'consent-label' } };
+  if (head === 'consent' && second === 'acceptLabel') return { target: { field: 'consent-accept' } };
+  if (head === 'thankYou') return { target: { field: 'thank-you-text' } };
+  if (head === 'researcherContact') return { target: { field: 'researcher-contact' } };
+  if ((head === 'guide' || head === 'instructions') && typeof second === 'number') return { target: { list: head, index: second } };
+  if (head === 'topicAreas' && typeof second === 'number') return { target: { list: 'topics', index: second }, section: 'about' };
+  if (head === 'reading' && second === 'codebook' && typeof third === 'number') return { target: { list: 'codebook', index: third }, section: 'codebook' };
+  if (head === 'reading' && second === 'focus') return { target: { field: 'reading-focus' }, section: 'settings' };
+  if (head === 'name') return { target: { field: 'protocol-name' } };
+  if (head === 'researchQuestion' || head === 'description') {
+    return { target: { field: head === 'researchQuestion' ? 'research-question' : 'description' }, section: 'about' };
   }
   return null;
 }
@@ -98,8 +95,10 @@ function refusalWords(problems: ProtocolProblem[]): string {
 /**
  * The Protocol place: the study as the researcher's words in blocks, with the
  * participant's own page beside the consent and thank-you text. One Save; the
- * draft is kept per person, study and starting version; when someone else
- * saved first, both texts are shown and the researcher chooses. Nothing merges.
+ * draft is kept per person, study and starting version, in this tab only;
+ * when someone else saved first, both texts are shown and the researcher
+ * chooses. Nothing merges. Its earlier versions open as they were saved.
+ * The study frame (`StudyFrame`) around it is the page's.
  */
 export function ProtocolPlace(props: ProtocolPlaceProps) {
   return (
@@ -109,23 +108,23 @@ export function ProtocolPlace(props: ProtocolPlaceProps) {
   );
 }
 
-function Place({ studyId, person, canEdit, start, store, requestTurn = requestPracticeTurn }: ProtocolPlaceProps) {
+function Place({ studyId, projectId, person, role, start, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
+  const canEdit = role !== 'read';
   const announce = useAnnounce();
-  const [base, setBase] = useState<{ number: number; protocol: Protocol; version: ShownVersion | null }>(() =>
+  const people = usePeople(port, projectId);
+  const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
+  const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null }>(() =>
     start.kind === 'saved'
-      ? { number: start.version.revision.revision, protocol: start.version.revision.protocol, version: start.version }
-      : { number: 0, protocol: start.protocol, version: null });
+      ? { number: start.revision.revision, protocol: start.revision.protocol, revision: start.revision }
+      : { number: 0, protocol: start.protocol, revision: null });
   const [draft, setDraft] = useState<Protocol>(base.protocol);
-  const [active, setActive] = useState<{ list: string; index: number } | null>(null);
-  const [consentLanguage, setConsentLanguage] = useState<InterviewLanguage>(base.protocol.languages[0]);
-  const [thankYouLanguage, setThankYouLanguage] = useState<InterviewLanguage>(base.protocol.languages[0]);
+  const documentState = useDocumentState(base.protocol.languages);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [kept, setKept] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [practice, setPractice] = useState<Protocol | null>(null);
   const [usedOffers, setUsedOffers] = useState<SentenceOffer[]>([]);
-  const [addedOffer, setAddedOffer] = useState<{ offer: SentenceOffer; index: number; blocks: Protocol['consent']['blocks'] } | null>(null);
   const attempt = useRef<{ key: string; body: string } | null>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const restoredFor = useRef<string | null>(null);
@@ -133,27 +132,27 @@ function Place({ studyId, person, canEdit, start, store, requestTurn = requestPr
   const draftKey = useMemo<DraftKey>(() => ({ personId: person.id, studyId, startingVersion: base.number }), [person.id, studyId, base.number]);
   const dirty = canonical(draft) !== canonical(base.protocol);
 
-  // Restore this person's draft from this starting version, once access to edit is known.
+  // Restore this person's draft from this starting version, in this tab, once the role is known to edit.
   useEffect(() => {
     if (!canEdit) return;
     const name = `${draftKey.personId}:${draftKey.studyId}:${draftKey.startingVersion}`;
     if (restoredFor.current === name) return;
     restoredFor.current = name;
     setUsedOffers(readUsedOffers(person.id, studyId));
-    const stored = readDraft(draftKey);
+    const stored = readDraft(storage, draftKey);
     if (stored && canonical(stored.protocol) !== canonical(base.protocol)) {
       setDraft(stored.protocol);
       setKept(true);
       setNotice({ kind: 'restored', at: stored.at });
     }
-  }, [canEdit, draftKey, base.protocol, person.id, studyId]);
+  }, [canEdit, draftKey, base.protocol, person.id, studyId, storage]);
 
-  // Keep the draft while it differs from the version it started from.
+  // Keep the draft while it differs from the version it started from. It is promised only once written.
   useEffect(() => {
     if (!canEdit || restoredFor.current === null) return;
-    if (dirty) setKept(writeDraft(draftKey, draft, Date.now()));
-    else { clearDraft(draftKey); setKept(null); }
-  }, [canEdit, dirty, draft, draftKey]);
+    if (dirty) setKept(writeDraft(storage, draftKey, draft, Date.now()));
+    else { clearDraft(storage, draftKey); setKept(null); }
+  }, [canEdit, dirty, draft, draftKey, storage]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -172,35 +171,27 @@ function Place({ studyId, person, canEdit, start, store, requestTurn = requestPr
     setNotice((current) => (current?.kind === 'restored' || current?.kind === 'refused' ? null : current));
   }, []);
 
-  const list = (name: string) => ({
-    active: active?.list === name ? active.index : null,
-    onActive: (index: number | null) => setActive(index === null ? (active?.list === name ? null : active) : { list: name, index }),
-  });
-
-  const showProblem = (problem: ProtocolProblem) => {
+  const showProblem = (problem: ProtocolProblem, state: DocumentState) => {
     if (problem.kind === 'missing-translation') {
-      if (problem.path[0] === 'thankYou') setThankYouLanguage(problem.language);
-      else setConsentLanguage(problem.language);
+      if (problem.path[0] === 'thankYou') state.setThankYouLanguage(problem.language);
+      else state.setConsentLanguage(problem.language);
     }
-    const target = problemTarget(problem);
-    if (!target) return;
-    if ('list' in target) setActive(target);
+    const found = problemTarget(problem);
+    if (!found) return;
+    if (found.section && !state.opened.has(found.section)) state.setOpened(new Set([...state.opened, found.section]));
+    const { target } = found;
+    if ('list' in target) state.setActive(target);
     else requestAnimationFrame(() => document.getElementById(target.field)?.focus());
   };
 
   const savedAs = (number: number, protocol: Protocol) => {
-    clearDraft(draftKey);
-    const version: ShownVersion = {
-      revision: { studyId, revision: number, createdAt: Date.now(), createdBy: { by: person.id }, protocol },
-      savedBy: person.name,
-    };
-    setBase({ number, protocol, version });
+    clearDraft(storage, draftKey);
+    const revision: StudyRevision = { studyId, revision: number, createdAt: Date.now(), createdBy: { by: person.id }, protocol };
+    setBase({ number, protocol, revision });
     setDraft(protocol);
     setNotice(null);
     setKept(null);
-    const words = S.save.saved(number);
-    setSavedMessage(words);
-    announce(words);
+    setSavedMessage(S.save.saved(number));
   };
 
   const save = async (expectedRevision: number) => {
@@ -212,7 +203,9 @@ function Place({ studyId, person, canEdit, start, store, requestTurn = requestPr
     const body = canonical(checked.protocol) + expectedRevision;
     if (attempt.current?.body !== body) attempt.current = { key: crypto.randomUUID(), body };
     setSaving(true);
-    const reply = await store.save({ expectedRevision, protocol: checked.protocol, idempotencyKey: attempt.current.key });
+    const reply = await port.saveRevision(expectedRevision === 0
+      ? { studyId, projectId, expectedRevision: 0, protocol: checked.protocol, idempotencyKey: attempt.current.key }
+      : { studyId, expectedRevision, protocol: checked.protocol, idempotencyKey: attempt.current.key });
     setSaving(false);
     if (reply.status === 'saved') {
       attempt.current = null;
@@ -226,21 +219,21 @@ function Place({ studyId, person, canEdit, start, store, requestTurn = requestPr
   };
 
   const check = async () => {
-    const reply = await store.current();
-    if (reply.status !== 'current') return setNotice({ kind: 'reply', status: 'unavailable' });
-    const { revision } = reply.version;
-    if (revision.revision === base.number) return setNotice({ kind: 'not-saved' });
+    const reply = await port.readStudy({ studyId });
+    if (reply.status !== 'found') return setNotice({ kind: 'reply', status: 'unavailable' });
+    const { current } = reply;
+    if (current.revision === base.number) return setNotice({ kind: 'not-saved' });
     const checked = validateProtocol(draft);
-    if (checked.ok && canonical(revision.protocol) === canonical(checked.protocol)) savedAs(revision.revision, checked.protocol);
-    else setNotice({ kind: 'stale', current: reply.version });
+    if (checked.ok && canonical(current.protocol) === canonical(checked.protocol)) savedAs(current.revision, checked.protocol);
+    else setNotice({ kind: 'stale', current });
   };
 
-  const useSaved = (current: ShownVersion) => {
-    clearDraft(draftKey);
-    setBase({ number: current.revision.revision, protocol: current.revision.protocol, version: current });
-    setDraft(current.revision.protocol);
+  const takeSaved = (current: StudyRevision) => {
+    clearDraft(storage, draftKey);
+    setBase({ number: current.revision, protocol: current.protocol, revision: current });
+    setDraft(current.protocol);
     setNotice(null);
-    setActive(null);
+    documentState.setActive(null);
   };
 
   const tryIt = () => {
@@ -249,33 +242,51 @@ function Place({ studyId, person, canEdit, start, store, requestTurn = requestPr
     else setPractice(checked.protocol);
   };
 
+  if (viewing !== null && viewing !== base.number) {
+    return (
+      <VersionView
+        port={port}
+        studyId={studyId}
+        number={viewing}
+        current={base.number}
+        people={people}
+        personId={person.id}
+        versionHref={versionHref}
+      />
+    );
+  }
+
   if (practice) {
     return <PracticeInterview studyId={studyId} protocol={practice} requestTurn={requestTurn} onBack={() => setPractice(null)} />;
   }
 
-  const common = { draft, change, canEdit, list };
-  const expected = notice?.kind === 'stale' ? notice.current.revision.revision : base.number;
+  const expected = notice?.kind === 'stale' ? notice.current.revision : base.number;
+  const mine = base.revision !== null && base.revision.createdBy !== 'upgrade' && base.revision.createdBy.by === person.id;
+  const by = !base.revision ? null : mine && person.name ? person.name : savedBy(base.revision.createdBy, people);
+  const status = savedMessage ?? (!dirty ? S.status.noChanges : kept === true ? S.status.keptInTab : kept === false ? S.status.notKept : S.status.unsaved);
 
   return (
-    <div className="mx-auto max-w-264 px-4 pt-8 sm:px-8">
-      <header className="space-y-1">
-        <h1 tabIndex={-1} className="font-sans text-[24px] font-semibold leading-[32px] text-ink-900 outline-none">{S.heading}</h1>
-        <p className="font-sans text-[13px] leading-[20px] text-ink-500">
-          {base.version ? versionLine(base.version) : S.version.notSaved}
-        </p>
-        {!canEdit ? <p className="font-sans text-[15px] leading-[24px] text-ink-700">{S.readOnly}</p> : null}
-      </header>
+    <div>
+      {base.revision && by !== null ? (
+        <VersionLine version={base.number} by={by} at={base.revision.createdAt} />
+      ) : base.revision ? (
+        <p className="font-sans text-meta text-ink-500">{S.versions.row(base.number)}</p>
+      ) : (
+        <p className="font-sans text-meta text-ink-500">{S.version.notSaved}</p>
+      )}
 
       {notice ? (
         <div ref={noticeRef} tabIndex={-1} className="mt-6 outline-none">
           <PlaceNotice
             notice={notice}
             draft={draft}
-            onShow={showProblem}
-            onDiscard={() => { clearDraft(draftKey); setDraft(base.protocol); setNotice(null); }}
+            personId={person.id}
+            people={people}
+            onShow={(problem) => showProblem(problem, documentState)}
+            onDiscard={() => { clearDraft(storage, draftKey); setDraft(base.protocol); setNotice(null); }}
             onCheck={() => void check()}
             onRetry={() => void save(expected)}
-            onUseSaved={useSaved}
+            onUseSaved={takeSaved}
             onSaveMine={() => void save(expected)}
             saving={saving}
           />
@@ -283,89 +294,68 @@ function Place({ studyId, person, canEdit, start, store, requestTurn = requestPr
       ) : null}
 
       <div className="mt-8 space-y-10">
-        <NameField {...common} />
-        <ConsentSection {...common} language={consentLanguage} setLanguage={setConsentLanguage} />
-        <GuideSection {...common} consentLanguage={consentLanguage} />
-        <InstructionsSection {...common} />
-        <ThankYouSection {...common} language={thankYouLanguage} setLanguage={setThankYouLanguage} />
-        <AboutSection {...common} />
-        <CodebookSection {...common} personId={person.id} />
-        <SettingsSection
-          {...common}
-          usedOffers={usedOffers}
-          addedOffer={addedOffer && addedOffer.blocks === draft.consent.blocks ? addedOffer : null}
-          onUseOffer={(offer, text) => {
-            const blocks = [...draft.consent.blocks, { text: inLanguages(text, draft.languages) }];
-            change((d) => ({ ...d, consent: { ...d.consent, blocks } }));
-            const used = [...usedOffers, offer];
-            setUsedOffers(used);
-            writeUsedOffers(person.id, studyId, used);
-            // "Added as block n" holds until the consent page next changes.
-            setAddedOffer({ offer, index: blocks.length - 1, blocks });
-            announce(S.settings.addedSentence(blocks.length - 1));
-          }}
+        <ProtocolDocument
+          draft={draft}
+          change={change}
+          canEdit={canEdit}
+          personId={person.id}
+          state={documentState}
+          offers={canEdit ? {
+            used: usedOffers,
+            onUsed: (offer) => {
+              const used = [...usedOffers, offer];
+              setUsedOffers(used);
+              writeUsedOffers(person.id, studyId, used);
+            },
+          } : undefined}
         />
+        <VersionsSection port={port} studyId={studyId} current={base.number} people={people} versionHref={versionHref} />
       </div>
 
       {canEdit ? (
-        <div data-save-bar className="sticky bottom-0 z-10 -mx-4 mt-12 border-t border-ink-300 bg-paper-0 px-4 sm:-mx-8 sm:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-            <p className="min-w-0 flex-1 basis-60 font-sans text-[13px] leading-[20px] text-ink-700">
-              {savedMessage ?? (!dirty ? S.status.noChanges : kept === true ? S.status.keptInTab : kept === false ? S.status.notKept : S.status.unsaved)}
-            </p>
-            <div className="flex gap-2">
-              <Button type="button" onClick={tryIt}>{S.actions.tryIt}</Button>
-              <Button
-                type="button"
-                variant="primary"
-                aria-disabled={!dirty || saving}
-                className={cn((!dirty || saving) && 'opacity-50')}
-                onClick={() => { if (dirty && !saving) void save(base.number); }}
-              >
-                {saving ? S.actions.saving : S.actions.save}
-              </Button>
-            </div>
-          </div>
+        <div className="mt-12">
+          <ActionBar status={status}>
+            <Button onClick={tryIt}>{S.actions.tryIt}</Button>
+            <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
+              {saving ? S.actions.saving : S.actions.save}
+            </Button>
+          </ActionBar>
         </div>
-      ) : null}
+      ) : (
+        <div className="h-12" />
+      )}
     </div>
   );
 }
 
-function PlaceNotice({ notice, draft, onShow, onDiscard, onCheck, onRetry, onUseSaved, onSaveMine, saving }: {
+function PlaceNotice({ notice, draft, personId, people, onShow, onDiscard, onCheck, onRetry, onUseSaved, onSaveMine, saving }: {
   notice: NoticeState;
   draft: Protocol;
+  personId: string;
+  people: ReadonlyMap<string, string> | null;
   onShow: (problem: ProtocolProblem) => void;
   onDiscard: () => void;
   onCheck: () => void;
   onRetry: () => void;
-  onUseSaved: (current: ShownVersion) => void;
+  onUseSaved: (current: StudyRevision) => void;
   onSaveMine: () => void;
   saving: boolean;
 }) {
-  const text = 'font-sans text-[15px] leading-[24px] text-ink-900';
-  const link = 'min-h-11 font-sans text-[15px] font-medium text-action underline underline-offset-2 sm:min-h-0';
   switch (notice.kind) {
     case 'restored':
       return (
-        <Notice>
-          <p className={text}>
-            {S.save.restored(when(notice.at))}{' '}
-            <button type="button" className={link} onClick={onDiscard}>{S.actions.discard}</button>
-          </p>
+        <Notice actions={<Button variant="text" onClick={onDiscard}>{S.actions.discard}</Button>}>
+          <p>{S.save.restored(when(notice.at))}</p>
         </Notice>
       );
     case 'refused':
       return (
-        <Notice tone="error">
-          <p className={text}>
-            {refusalWords(notice.problems)}{' '}
-            <button type="button" className={link} onClick={() => onShow(notice.problems[0])}>{S.actions.showMe}</button>
-          </p>
+        <Notice tone="error" actions={<Button variant="text" onClick={() => onShow(notice.problems[0])}>{S.actions.showMe}</Button>}>
+          <p>{refusalWords(notice.problems)}</p>
         </Notice>
       );
     case 'not-saved':
-      return <Notice><p className={text}>{S.save.notSavedAfterCheck}</p></Notice>;
+      return <Notice><p>{S.save.notSavedAfterCheck}</p></Notice>;
     case 'reply': {
       const words = {
         'key-reused': S.save.unavailable,
@@ -375,73 +365,28 @@ function PlaceNotice({ notice, draft, onShow, onDiscard, onCheck, onRetry, onUse
         unavailable: S.save.unavailable,
         ambiguous: S.save.ambiguous,
       }[notice.status];
+      const action = notice.status === 'ambiguous'
+        ? <Button variant="text" onClick={onCheck}>{S.actions.check}</Button>
+        : notice.status === 'unavailable' || notice.status === 'key-reused'
+          ? <Button variant="text" onClick={onRetry}>{S.actions.tryAgain}</Button>
+          : undefined;
+      return <Notice tone="error" actions={action}><p>{words}</p></Notice>;
+    }
+    case 'stale': {
+      const { current } = notice;
+      const self = current.createdBy !== 'upgrade' && current.createdBy.by === personId;
+      const by = savedBy(current.createdBy, people);
       return (
-        <Notice tone="error">
-          <p className={text}>
-            {words}{' '}
-            {notice.status === 'ambiguous' ? <button type="button" className={link} onClick={onCheck}>{S.actions.check}</button> : null}
-            {notice.status === 'unavailable' || notice.status === 'key-reused'
-              ? <button type="button" className={link} onClick={onRetry}>{S.actions.tryAgain}</button>
-              : null}
-          </p>
-        </Notice>
+        <SavedElsewhere
+          current={current}
+          by={by === 'upgrade' ? null : by}
+          self={self}
+          draft={draft}
+          onUseSaved={() => onUseSaved(current)}
+          onSaveMine={onSaveMine}
+          saving={saving}
+        />
       );
     }
-    case 'stale':
-      return <SavedElsewhere current={notice.current} draft={draft} onUseSaved={onUseSaved} onSaveMine={onSaveMine} saving={saving} />;
   }
-}
-
-/** Someone else saved first: what their version and this draft each say where they differ, then a choice. */
-function SavedElsewhere({ current, draft, onUseSaved, onSaveMine, saving }: {
-  current: ShownVersion;
-  draft: Protocol;
-  onUseSaved: (current: ShownVersion) => void;
-  onSaveMine: () => void;
-  saving: boolean;
-}) {
-  const number = current.revision.revision;
-  const differences = protocolDifferences(current.revision.protocol, draft);
-  const side = (title: string, lines: { position: number | null; text: string }[]) => (
-    <div>
-      <h4 className="font-sans text-[13px] font-semibold leading-[20px] text-ink-900">{title}</h4>
-      {lines.length === 0 ? (
-        <p className="font-sans text-[15px] leading-[24px] text-ink-500">{S.stale.nothing}</p>
-      ) : (
-        <ul className="space-y-1">
-          {lines.map((line, index) => (
-            <li key={index} className="flex gap-2 font-sans text-[15px] leading-[24px] text-ink-900">
-              {line.position !== null ? <span className="w-6 shrink-0 tabular-nums text-ink-500">{line.position}</span> : null}
-              <span className="min-w-0 whitespace-pre-wrap">{line.text}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-  return (
-    <section aria-labelledby="saved-elsewhere" className="space-y-5 border-l-2 border-ink-500 bg-paper-1 px-4 py-4">
-      <h2 id="saved-elsewhere" className="font-sans text-[17px] font-semibold leading-[26px] text-ink-900">
-        {S.stale.lead(current.savedBy, number)}
-      </h2>
-      {differences.length === 0 ? (
-        <p className="font-sans text-[15px] leading-[24px] text-ink-700">{S.stale.same}</p>
-      ) : (
-        <div className="space-y-5">
-          <h3 className="sr-only">{S.stale.lists}</h3>
-          {differences.map((difference) => (
-            <div key={difference.section} className="space-y-2 border-t border-ink-300 pt-3">
-              <p className="font-sans text-[13px] font-semibold uppercase leading-[20px] tracking-[0.08em] text-ink-500">{difference.section}</p>
-              {side(S.stale.savedVersion(number), difference.saved)}
-              {side(S.stale.myDraft, difference.draft)}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={() => onUseSaved(current)}>{S.stale.useSaved}</Button>
-        <Button type="button" variant="primary" aria-disabled={saving} onClick={() => { if (!saving) onSaveMine(); }}>{S.stale.saveMine}</Button>
-      </div>
-    </section>
-  );
 }

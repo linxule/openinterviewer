@@ -1,33 +1,26 @@
-// What the Protocol place needs from the study's store, in the browser. The
-// page that renders the place supplies it over the researcher routes; the
-// replies are section 3.2's `saveRevision` replies as the browser sees them,
-// with the saving person's id resolved to their current name.
+// What the Protocol place asks of the study's store, in the browser: the 6.0
+// methods it calls, with their own inputs and replies (`src/lib/storage/methods.ts`).
+// The route adds the signed-in actor and the time; nothing else is reshaped.
+// The page that renders the place supplies it; tests and the dev page use
+// `memoryPort`.
 
-import type { Protocol, StudyRevision } from '@/lib/protocol/types';
+import type { MethodInput, MethodName, MethodReply } from '@/lib/storage/methods';
 
-/** A saved version as the place shows it: the revision and the name of whoever saved it. */
-export interface ShownVersion {
-  revision: StudyRevision;
-  /** The saving person's current name; null when unknown or for the 5.4 conversion. */
-  savedBy: string | null;
+/** Omit that keeps each member of a union (an input such as `saveRevision`'s is one). */
+type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** One method as the browser calls it. */
+export type PortCall<M extends MethodName> = (input: Without<MethodInput<M>, 'actor' | 'now'>) => Promise<MethodReply<M>>;
+
+export interface ProtocolPort {
+  saveRevision: PortCall<'saveRevision'>;
+  /** The study's version now: after an ambiguous save, and for "Use saved version". */
+  readStudy: PortCall<'readStudy'>;
+  listRevisions: PortCall<'listRevisions'>;
+  /** One version as it was saved. */
+  readRevision: PortCall<'readRevision'>;
+  /** The project's people: the names beside each version. */
+  listMembers: PortCall<'listMembers'>;
 }
 
-export type SaveReply =
-  | { status: 'saved'; revision: number }
-  /** Someone saved first; `current` is the study's version now. */
-  | { status: 'stale'; current: ShownVersion }
-  | { status: 'key-reused' }
-  | { status: 'forbidden' }
-  | { status: 'not-found' }
-  | { status: 'held' }
-  | { status: 'unavailable' }
-  /** The request may have been stored; only a read can tell. */
-  | { status: 'ambiguous' };
-
-export type CurrentReply = { status: 'current'; version: ShownVersion } | { status: 'unavailable' };
-
-export interface ProtocolStore {
-  save(input: { expectedRevision: number; protocol: Protocol; idempotencyKey: string }): Promise<SaveReply>;
-  /** The study's version now, after an ambiguous save. */
-  current(): Promise<CurrentReply>;
-}
+export type SaveReply = MethodReply<'saveRevision'>;

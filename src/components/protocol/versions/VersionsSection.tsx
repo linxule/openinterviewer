@@ -1,0 +1,76 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Empty, Register, RegisterRow, Time } from '@/components/ui';
+import type { RevisionSummary } from '@/lib/storage/methods';
+import { Section } from '../controls';
+import type { ProtocolPort } from '../store';
+import { S } from '../strings';
+import { savedBy } from './people';
+
+/**
+ * The study's versions, newest first: who saved each and when, and the
+ * interviews that ran under it. Each row opens that version as it was saved.
+ * Folded like the other sections a researcher does not need on every visit;
+ * the list is asked for when it is opened, and again after a save.
+ */
+export function VersionsSection({ port, studyId, current, people, versionHref }: {
+  port: ProtocolPort;
+  studyId: string;
+  /** The current version's number; 0 before the first save. */
+  current: number;
+  people: ReadonlyMap<string, string> | null;
+  versionHref: (version: number | null) => string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [listed, setListed] = useState<{ for: number; revisions: RevisionSummary[] } | 'failed' | null>(null);
+
+  useEffect(() => {
+    if (!open || current === 0) return;
+    let live = true;
+    void port.listRevisions({ studyId }).then((reply) => {
+      if (live) setListed(reply.status === 'revisions' ? { for: current, revisions: reply.revisions } : 'failed');
+    });
+    return () => { live = false; };
+  }, [open, port, studyId, current]);
+
+  if (current === 0) return null;
+  const revisions = listed && listed !== 'failed' && listed.for === current
+    ? [...listed.revisions].sort((a, b) => b.revision - a.revision)
+    : null;
+
+  return (
+    <Section
+      id="versions"
+      title={S.versions.title}
+      intro={S.versions.intro}
+      fold={{ open, onToggle: () => setOpen(!open), summary: S.versions.summary(current) }}
+    >
+      {listed === 'failed' ? (
+        <Empty>{S.versions.failed}</Empty>
+      ) : !revisions ? (
+        <p className="font-sans text-body text-ink-500">{S.versions.loading}</p>
+      ) : (
+        <Register label={S.versions.list}>
+          {revisions.map((revision) => {
+            const by = savedBy(revision.createdBy, people);
+            return (
+              <RegisterRow
+                key={revision.revision}
+                href={versionHref(revision.revision === current ? null : revision.revision)}
+                title={S.versions.row(revision.revision)}
+                facts={[
+                  ...(revision.revision === current ? [S.versions.current] : []),
+                  ...(by === null ? [] : [by === 'upgrade' ? S.versions.upgrade : S.versions.by(by)]),
+                  <Time key="at" at={revision.createdAt} format="datetime" />,
+                  ...(revision.interviews > 0 ? [S.versions.interviews(revision.interviews)] : []),
+                  ...(revision.inProgress > 0 ? [S.versions.inProgress(revision.inProgress)] : []),
+                ]}
+              />
+            );
+          })}
+        </Register>
+      )}
+    </Section>
+  );
+}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Disclosure, Turn } from '@/components/ui';
+import { Button, Choice, Disclosure, Field, Notice, Turn } from '@/components/ui';
 import { messagesFor } from '@/lib/i18n/messages';
 import { LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
@@ -75,7 +75,8 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
   };
 
   return (
-    <div className="min-h-dvh bg-paper-0">
+    // A participant's page is Paper, also inside a researcher's Night.
+    <div data-theme="paper" className="min-h-dvh bg-paper-0 text-ink-700">
       <Disclosure className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <p ref={heading} tabIndex={-1} className="outline-none">{S.practice.band}</p>
         <button type="button" onClick={onBack} className="min-h-11 font-semibold underline underline-offset-2">
@@ -87,21 +88,12 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
         {stage === 'consent' ? (
           <>
             {protocol.languages.length > 1 ? (
-              <fieldset className="space-y-2 font-sans">
-                <legend className="text-[13px] font-semibold leading-[20px] text-ink-900">{messages.language.label}</legend>
-                <div className="flex flex-wrap gap-2">
-                  {protocol.languages.map((option) => (
-                    <label
-                      key={option}
-                      lang={LANGUAGE_TAGS[option]}
-                      className={`cursor-pointer rounded-sm border px-3 py-1.5 text-[15px] ${option === language ? 'border-ink-900 bg-paper-2 text-ink-900' : 'border-ink-300 text-ink-700 hover:bg-paper-2'}`}
-                    >
-                      <input type="radio" name="practice-language" value={option} checked={option === language} onChange={() => setLanguage(option)} className="sr-only" />
-                      {LANGUAGE_NATIVE_NAMES[option]}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+              <Choice
+                legend={messages.language.label}
+                value={language}
+                onChange={setLanguage}
+                options={protocol.languages.map((option) => ({ value: option, label: LANGUAGE_NATIVE_NAMES[option], lang: LANGUAGE_TAGS[option] }))}
+              />
             ) : null}
             <ConsentPage page={renderConsentPage(protocol, language)} onAccept={accept} />
           </>
@@ -115,17 +107,18 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
                 <span className="whitespace-pre-wrap">{turn.text}</span>
               </Turn>
             ))}
-            {waiting ? <p className="font-sans text-[13px] leading-[20px] text-ink-500" lang="en">{S.practice.waiting}</p> : null}
+            {waiting ? <p className="font-sans text-meta text-ink-500" lang="en">{S.practice.waiting}</p> : null}
           </div>
         ) : null}
 
         {trouble ? (
-          <div className="space-y-3 border-l-2 border-error bg-paper-2 px-4 py-3 font-sans text-[15px] leading-[24px] text-ink-900" lang="en">
+          <Notice
+            tone="error"
+            lang="en"
+            actions={trouble === 'failed' ? <Button onClick={() => void ask(turns)}>{S.practice.askAgain}</Button> : undefined}
+          >
             <p>{trouble === 'limited' ? S.practice.limited : trouble === 'refused' ? S.practice.refused : S.practice.failed}</p>
-            {trouble === 'failed' ? (
-              <Button type="button" onClick={() => void ask(turns)}>{S.practice.askAgain}</Button>
-            ) : null}
-          </div>
+          </Notice>
         ) : null}
 
         {stage === 'interview' ? (
@@ -133,16 +126,15 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
             className="space-y-3"
             onSubmit={(event) => { event.preventDefault(); send(); }}
           >
-            <label className="block">
-              <span className="sr-only">{messages.interview.responseLabel}</span>
+            <Field label={messages.interview.responseLabel} voice="words">
               <textarea
                 value={answer}
                 onChange={(event) => setAnswer(event.target.value)}
                 placeholder={messages.interview.placeholder}
                 rows={3}
-                className="w-full rounded-sm border border-ink-300 bg-paper-2 px-3 py-2 font-sans text-[17px] leading-[28px] text-ink-900"
+                className="max-h-[24rem] resize-y"
               />
-            </label>
+            </Field>
             <div className="flex flex-wrap justify-between gap-3">
               <Button type="button" onClick={() => setStage('ended')}>{S.practice.finish}</Button>
               <Button type="submit" variant="primary" disabled={waiting || answer.trim() === ''}>{messages.interview.send}</Button>

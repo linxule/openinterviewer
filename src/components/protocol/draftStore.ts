@@ -15,13 +15,22 @@ export interface DraftKey {
   startingVersion: number;
 }
 
+/** This tab's sessionStorage, or null where the browser refuses it. Two tabs never share it. */
+export function tabStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 const draftName = ({ personId, studyId, startingVersion }: DraftKey) =>
   `oi:protocol-draft:${personId}:${studyId}:${startingVersion}`;
 
 /** A stored draft with the protocol's shape. A draft may lack words a save needs, but not be a different kind of value. */
-export function readDraft(key: DraftKey): { protocol: Protocol; at: number } | null {
+export function readDraft(storage: Storage | null, key: DraftKey): { protocol: Protocol; at: number } | null {
   try {
-    const stored = JSON.parse(window.sessionStorage.getItem(draftName(key)) ?? 'null') as unknown;
+    const stored = JSON.parse(storage?.getItem(draftName(key)) ?? 'null') as unknown;
     if (typeof stored !== 'object' || stored === null) return null;
     const { protocol, at } = stored as { protocol?: unknown; at?: unknown };
     if (typeof at !== 'number') return null;
@@ -34,19 +43,20 @@ export function readDraft(key: DraftKey): { protocol: Protocol; at: number } | n
 }
 
 /** True only when the draft is stored. */
-export function writeDraft(key: DraftKey, protocol: Protocol, at: number): boolean {
+export function writeDraft(storage: Storage | null, key: DraftKey, protocol: Protocol, at: number): boolean {
+  if (!storage) return false;
   try {
-    window.sessionStorage.setItem(draftName(key), JSON.stringify({ protocol, at }));
+    storage.setItem(draftName(key), JSON.stringify({ protocol, at }));
     return true;
   } catch {
-    clearDraft(key);
+    clearDraft(storage, key);
     return false;
   }
 }
 
-export function clearDraft(key: DraftKey): void {
+export function clearDraft(storage: Storage | null, key: DraftKey): void {
   try {
-    window.sessionStorage.removeItem(draftName(key));
+    storage?.removeItem(draftName(key));
   } catch {
     // Nothing more can be done; a draft that stays behind is only ever read by this person in this tab.
   }

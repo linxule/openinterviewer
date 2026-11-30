@@ -13,14 +13,16 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 export const S = {
   heading: 'Protocol',
-  readOnly: 'You can read this project',
   languageName,
 
   version: {
     notSaved: 'Not saved yet',
-    saved: (number: number, by: string | null, when: string) =>
-      `Version ${number} · saved ${by ? `by ${by}, ` : ''}${when}`,
-    upgraded: (number: number, when: string) => `Version ${number} · converted from the 5.4 study, ${when}`,
+    formerMember: 'someone no longer in this project',
+  },
+
+  fold: {
+    show: 'Show',
+    hide: 'Hide',
   },
 
   actions: {
@@ -54,6 +56,31 @@ export const S = {
     removeControl: (what: string) => `Remove, ${what}`,
     open: (what: string) => `Edit ${what}`,
     restored: 'Brought back.',
+  },
+
+  models: {
+    title: 'Models',
+    allSame: (label: string) => `The interviewer and every reading use ${label}.`,
+    one: {
+      interview: (label: string) => `The interviewer uses ${label}.`,
+      reading: (label: string) => `Reading each interview uses ${label}.`,
+      crossCase: (label: string) => `Comparing interviews uses ${label}.`,
+      explore: (label: string) => `Answering your questions about transcripts uses ${label}.`,
+    } satisfies Record<Job, (label: string) => string>,
+    chooseFor: {
+      all: 'Model for the interviewer and every reading',
+      interview: 'Model for the interviewer',
+      reading: 'Model for reading each interview',
+      crossCase: 'Model for comparing interviews',
+      explore: 'Model for answering your questions',
+    } satisfies Record<Job | 'all', string>,
+    change: 'Change',
+    eachPart: 'Choose a model for each part',
+    oneForAll: 'Use one model for everything',
+    other: 'A model not listed',
+    otherProvider: 'Service',
+    otherId: 'Model identifier, exactly as the service names it',
+    unlisted: 'a model not in this list',
   },
 
   consent: {
@@ -140,6 +167,7 @@ export const S = {
     topic: (index: number) => `topic ${index + 1}`,
     topicField: 'Topic',
     addTopic: 'Add a topic',
+    summary: (researchQuestion: string) => researchQuestion.trim() === '' ? 'No research question yet.' : researchQuestion.trim(),
   },
 
   codebook: {
@@ -150,6 +178,7 @@ export const S = {
     label: 'Code',
     definition: 'Definition (optional)',
     add: 'Add a code',
+    summary: (labels: string[]) => (labels.length === 0 ? 'No codes yet.' : `${plural(labels.length, 'code', 'codes')}: ${labels.join(', ')}`),
   },
 
   settings: {
@@ -159,18 +188,17 @@ export const S = {
     language: (index: number) => `language ${index + 1}`,
     addLanguage: 'Add a language',
     chooseLanguage: 'Language to add',
-    models: 'Models',
-    job: {
-      interview: 'Interviewer',
-      reading: 'Reading one interview',
-      crossCase: 'Comparing interviews',
-      explore: 'Asking about transcripts',
-    } satisfies Record<Job, string>,
-    provider: 'Provider',
-    model: 'Model',
-    reasoning: 'Interviewer reasoning',
-    reasoningLevel: { low: 'Low', medium: 'Medium' },
-    voice: 'Voice',
+    summary: (parts: string[]) => parts.join(' · '),
+    reasoning: 'Before each reply, the interviewer thinks',
+    reasoningLevel: { low: 'Briefly: quicker replies', medium: 'Longer: slower, more considered replies' },
+    reasoningShort: { low: 'brief thinking', medium: 'longer thinking' },
+    voice: 'Speaking instead of typing',
+    voiceShort: {
+      off: 'participants type',
+      installation: 'speech turned into text by Cloudflare',
+      browser: 'speech turned into text by the browser',
+      device: 'speech turned into text on the computer',
+    } satisfies Record<VoiceInputMode, string>,
     voiceMode: {
       off: 'Off: participants type',
       installation: 'Cloudflare turns speech into text',
@@ -182,6 +210,7 @@ export const S = {
       discard: 'Discard what was said if someone stops partway',
       keep: 'Keep what they said, marked Unfinished',
     },
+    unfinishedShort: { discard: 'unfinished interviews discarded', keep: 'unfinished interviews kept' },
     sentence: 'The matching sentence for the consent page:',
     addSentence: 'Add this sentence to the consent page',
     addedSentence: (index: number) => `Added as block ${index + 1}.`,
@@ -215,6 +244,8 @@ export const S = {
   stale: {
     lead: (by: string | null, number: number) =>
       `${by ?? 'Someone'} saved version ${number} while you were editing; your draft is still here.`,
+    leadSelf: (number: number) =>
+      `You saved version ${number} in another tab while you were editing here; this draft is still here.`,
     savedVersion: (number: number) => `Saved version (${number})`,
     myDraft: 'My draft',
     nothing: 'Nothing here',
@@ -222,6 +253,26 @@ export const S = {
     saveMine: 'Save my draft as the next version',
     same: 'Your draft and the saved version say the same thing.',
     lists: 'Where they differ',
+  },
+
+  versions: {
+    title: 'Versions',
+    intro: 'Each save is a version. An interview keeps the version it started under.',
+    summary: (count: number) => (count === 1 ? 'One version.' : `${count} versions.`),
+    loading: 'Getting the versions…',
+    failed: 'The versions could not be listed just now.',
+    list: 'Versions of this protocol',
+    row: (number: number) => `Version ${number}`,
+    current: 'current',
+    by: (name: string) => `saved by ${name}`,
+    upgrade: 'written by the upgrade to 6.0',
+    interviews: (count: number) => `${count} ${count === 1 ? 'interview' : 'interviews'}`,
+    inProgress: (count: number) => `${count} in progress`,
+    heading: (number: number) => `Protocol, version ${number}`,
+    asItStood: (current: number) => `The current version is ${current}. An earlier version stays as it was saved and cannot be changed.`,
+    back: 'Back to the current version',
+    notThere: (number: number) => `There is no version ${number} of this study.`,
+    readFailed: 'This version could not be opened just now.',
   },
 
   practice: {

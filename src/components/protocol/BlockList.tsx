@@ -1,7 +1,7 @@
 'use client';
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { cn } from '@/lib/cn';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Block, BlockList as BlockChrome, Button } from '@/components/ui';
 import { S } from './strings';
 import { useAnnounce } from './Announcer';
 
@@ -31,11 +31,11 @@ let nextKey = 0;
 const newKey = () => `row-${++nextKey}`;
 
 /**
- * The one ordered-list editor: every row shows its words; the open row has a
- * field and its controls. Moving keeps focus on the moved row and announces
- * where it went; a removed row can be brought back with Undo until the next
- * change to the list. There is no dragging: buttons work the same for
- * keyboard, touch and screen readers.
+ * The one ordered-list editor, drawn with the system's `BlockList` and `Block`:
+ * every row shows its words; the open row has a field and its controls. Moving
+ * keeps focus on the moved row and announces where it went; a removed row can
+ * be brought back with Undo until the next change to the list. There is no
+ * dragging: buttons work the same for keyboard, touch and screen readers.
  */
 export function BlockList<T>({
   name,
@@ -52,7 +52,7 @@ export function BlockList<T>({
   canRemove = true,
 }: BlockListProps<T>) {
   const announce = useAnnounce();
-  const root = useRef<HTMLOListElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   // React keys follow a row through moves, so an open editor keeps its element.
   // A list replaced from outside (paste, a restored draft) gets new keys.
   const [tracked, setTracked] = useState(() => ({ items, keys: items.map(newKey) }));
@@ -65,18 +65,19 @@ export function BlockList<T>({
   const undoable = removed !== null && removed.after === items ? removed : null;
 
   const pendingFocus = useRef<{ index: number; target: FocusTarget } | null>(null);
-  const previousActive = useRef<number | null>(active);
+  // Null at first, so a list that mounts with a row to open (a section opened by "Show me") focuses it.
+  const previousActive = useRef<number | null>(null);
 
   useEffect(() => {
-    const list = root.current?.parentElement;
+    const list = root.current;
     const find = (index: number, target: FocusTarget) =>
       target === 'undo'
-        ? list?.querySelector<HTMLElement>(`[data-undo="${name}"]`)
-        : list?.querySelector<HTMLElement>(`[data-list="${name}"] > li[data-index="${index}"] [data-focus="${target}"]`);
+        ? list?.querySelector<HTMLElement>('[data-focus="undo"]')
+        : list?.querySelector<HTMLElement>(`li[data-index="${index}"] [data-focus="${target}"]`);
     const pending = pendingFocus.current;
     pendingFocus.current = null;
     if (pending) {
-      (find(pending.index, pending.target) ?? find(pending.index, 'row'))?.focus();
+      (find(pending.index, pending.target) ?? find(pending.index, 'row') ?? find(pending.index, 'open'))?.focus();
     } else if (active !== null && active !== previousActive.current) {
       const region = find(active, 'field');
       (region?.querySelector<HTMLElement>('input, textarea, select') ?? find(active, 'row'))?.focus();
@@ -138,110 +139,64 @@ export function BlockList<T>({
     onActive(null);
   };
 
-  const undoLine = (what: string) => (
-    <p className="flex flex-wrap items-baseline gap-x-3 py-2 font-sans text-[13px] leading-[20px] text-ink-500">
-      <span>{S.list.removed(what)}</span>
-      <button type="button" data-undo={name} onClick={undo} className="min-h-11 font-medium text-action underline underline-offset-2 sm:min-h-0">
-        {S.actions.undo}
-      </button>
-    </p>
-  );
-  const undoWhat = undoable ? describe(undoable.item, undoable.index) : '';
-
   return (
-    <>
-      <ol ref={root} data-list={name} aria-label={label} className="border-t border-ink-300">
+    <div ref={root} data-list={name}>
+      <BlockChrome label={label}>
         {items.map((item, index) => {
-          const key = keys[index];
           const open = canEdit && active === index;
           const what = describe(item, index);
-          const position = (
-            <span
-              data-focus="row"
-              tabIndex={-1}
-              className="w-7 shrink-0 pt-[2px] font-sans text-[13px] leading-[20px] tabular-nums text-ink-500 outline-none"
-            >
-              {index + 1}
-            </span>
-          );
           return (
-            <Fragment key={key}>
-              <li data-index={index} className={cn('border-b border-ink-300', open && 'bg-paper-1')}>
-                {undoable && undoable.index === index ? undoLine(undoWhat) : null}
-                {!canEdit ? (
-                  <div className="flex gap-2 py-3">{position}<div className="min-w-0 flex-1">{renderView(item, index)}</div></div>
-                ) : !open ? (
-                  <button
-                    type="button"
-                    data-focus="open"
-                    aria-expanded={false}
-                    onClick={() => onActive(index)}
-                    className="flex w-full gap-2 py-3 text-left transition-colors hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action"
-                  >
-                    <span aria-hidden="true" className="w-7 shrink-0 pt-[2px] font-sans text-[13px] leading-[20px] tabular-nums text-ink-500">{index + 1}</span>
-                    <span className="min-w-0 flex-1">{renderView(item, index)}</span>
-                  </button>
-                ) : (
-                  <div role="group" aria-label={what} className="flex gap-2 py-3 pr-2">
-                    {position}
-                    <div className="min-w-0 flex-1 space-y-3">
-                      <div data-focus="field">{renderEditor({ item, index, update: (next) => update(index, next) })}</div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {index > 0 ? (
-                          <ControlButton focus="up" label={S.list.moveControl('up', what)} onClick={() => move(index, index - 1)}>{S.actions.moveUp}</ControlButton>
-                        ) : null}
-                        {index < items.length - 1 ? (
-                          <ControlButton focus="down" label={S.list.moveControl('down', what)} onClick={() => move(index, index + 1)}>{S.actions.moveDown}</ControlButton>
-                        ) : null}
-                        {canRemove ? (
-                          <ControlButton label={S.list.removeControl(what)} onClick={() => remove(index)}>{S.actions.remove}</ControlButton>
-                        ) : null}
-                        {transfer ? (
-                          <ControlButton
-                            label={`${transfer.label}, ${what}`}
-                            onClick={() => {
-                              pendingFocus.current = { index: Math.min(index, items.length - 2), target: 'open' };
-                              onActive(null);
-                              transfer.onTransfer(index);
-                            }}
-                          >
-                            {transfer.label}
-                          </ControlButton>
-                        ) : null}
-                        <ControlButton className="ml-auto" onClick={() => close(index)}>{S.actions.done}</ControlButton>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </li>
-            </Fragment>
+            <Block
+              key={keys[index]}
+              position={index + 1}
+              count={items.length}
+              open={open}
+              onOpen={canEdit ? () => onActive(index) : undefined}
+              controls={open ? (
+                <>
+                  {index > 0 ? (
+                    <Button variant="text" data-focus="up" aria-label={S.list.moveControl('up', what)} onClick={() => move(index, index - 1)}>
+                      {S.actions.moveUp}
+                    </Button>
+                  ) : null}
+                  {index < items.length - 1 ? (
+                    <Button variant="text" data-focus="down" aria-label={S.list.moveControl('down', what)} onClick={() => move(index, index + 1)}>
+                      {S.actions.moveDown}
+                    </Button>
+                  ) : null}
+                  {canRemove ? (
+                    <Button variant="text" aria-label={S.list.removeControl(what)} onClick={() => remove(index)}>
+                      {S.actions.remove}
+                    </Button>
+                  ) : null}
+                  {transfer ? (
+                    <Button
+                      variant="text"
+                      aria-label={`${transfer.label}, ${what}`}
+                      onClick={() => {
+                        pendingFocus.current = { index: Math.min(index, items.length - 2), target: 'open' };
+                        onActive(null);
+                        transfer.onTransfer(index);
+                      }}
+                    >
+                      {transfer.label}
+                    </Button>
+                  ) : null}
+                  <Button variant="text" className="ml-auto" onClick={() => close(index)}>{S.actions.done}</Button>
+                </>
+              ) : undefined}
+            >
+              {open ? renderEditor({ item, index, update: (next) => update(index, next) }) : renderView(item, index)}
+            </Block>
           );
         })}
-      </ol>
-      {undoable && undoable.index >= items.length ? undoLine(undoWhat) : null}
-    </>
-  );
-}
-
-function ControlButton({ focus, label, className, onClick, children }: {
-  focus?: FocusTarget;
-  label?: string;
-  className?: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      data-focus={focus}
-      aria-label={label}
-      onClick={onClick}
-      className={cn(
-        'min-h-11 rounded-sm border border-ink-300 px-3 font-sans text-[13px] font-medium text-ink-900 transition-colors hover:bg-paper-2 sm:min-h-8',
-        className,
-      )}
-    >
-      {children}
-    </button>
+      </BlockChrome>
+      {undoable ? (
+        <p className="flex flex-wrap items-baseline gap-x-3 pt-2 font-sans text-meta text-ink-500">
+          <span>{S.list.removed(describe(undoable.item, undoable.index))}</span>
+          <Button variant="text" data-focus="undo" onClick={undo}>{S.actions.undo}</Button>
+        </p>
+      ) : null}
+    </div>
   );
 }

@@ -5,8 +5,9 @@
 // Nothing here merges.
 
 import { LANGUAGE_ENGLISH_NAMES } from '@/lib/i18n/languages';
-import type { GuideItem, LocalizedText, Protocol } from '@/lib/protocol/types';
-import { S } from './strings';
+import { JOBS, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
+import { modelName } from '../Models';
+import { S } from '../strings';
 
 export interface DifferenceLine {
   /** 1-based position in its list, or null for a setting. */
@@ -73,7 +74,7 @@ function sections(protocol: Protocol, languages: Protocol['languages']): { secti
       section: s.title,
       lines: [
         `${s.languages}: ${protocol.languages.map((language) => LANGUAGE_ENGLISH_NAMES[language]).join(', ')}`,
-        ...Object.entries(protocol.models).map(([job, choice]) => `${s.job[job as keyof typeof s.job]}: ${choice.provider} · ${choice.model}`),
+        ...JOBS.map((job) => S.models.one[job](`${modelName(protocol.models[job])} (${protocol.models[job].model})`)),
         `${s.reasoning}: ${s.reasoningLevel[protocol.conversationReasoning]}`,
         `${s.voice}: ${s.voiceMode[protocol.voice]}`,
         `${s.unfinished}: ${s.unfinishedMode[protocol.unfinished]}`,

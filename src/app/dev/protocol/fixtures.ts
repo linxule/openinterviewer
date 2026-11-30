@@ -2,24 +2,43 @@
 // real study, person or participant. Imported only by page.dev.tsx, which is a
 // route under `next dev` alone (next.config.js), so a build never includes it.
 
-import type { ProtocolPlaceProps } from '@/components/protocol/ProtocolPlace';
-import type { ProtocolStore, ShownVersion } from '@/components/protocol/store';
+import { heldInBrowser, heldInMemory, memoryPort, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
 import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
+import type { ProtocolPort } from '@/components/protocol/store';
+import type { Person, ProjectRole } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
+import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { upgradeProtocol } from '@/lib/protocol/upgrade';
-import type { Protocol } from '@/lib/protocol/types';
 import type { StudyConfig } from '@/types';
 
-export const FIXTURES = ['new', 'upgraded', 'reader'] as const;
+/** `new`: not saved yet. `day1`, `day10`, `day60`: a study on that day of its life. */
+export const FIXTURES = ['new', 'day1', 'day10', 'day60'] as const;
 export type Fixture = (typeof FIXTURES)[number];
+export const VIEWERS = ['owner', 'editor', 'reader'] as const;
+export type Viewer = (typeof VIEWERS)[number];
 
-const ANA = { id: 'person-ana', name: 'Ana Silva' };
-const BEN = { id: 'person-ben', name: 'Ben Okafor' };
-const STUDY_ID = 'study-dev-classroom';
+const DAY = 86_400_000;
+const TODAY = Date.UTC(2026, 10, 30, 9, 30);
+const PROJECT = { id: 'project-teachers', name: 'Teachers and AI', href: '#' };
+
+const person = (id: string, name: string, email: string): Person => ({ id, name, email, installationOwner: false });
+const ANA = person('person-ana', 'Ana Silva', 'a.silva@uni.example');
+const BEN = person('person-ben', 'Ben Okafor', 'b.okafor@uni.example');
+const MEI = person('person-mei', 'Mei Tan', 'm.tan@uni.example');
+const MEMBERS: MemoryStudy['members'] = [
+  { person: ANA, role: 'owner' },
+  { person: BEN, role: 'write' },
+  { person: MEI, role: 'read' },
+];
+const VIEWER: Record<Viewer, { person: Person; role: ProjectRole }> = {
+  owner: { person: ANA, role: 'owner' },
+  editor: { person: BEN, role: 'write' },
+  reader: { person: MEI, role: 'read' },
+};
 
 const V54_STUDY: StudyConfig = {
-  id: STUDY_ID,
-  createdAt: Date.UTC(2026, 8, 14),
+  id: 'study-classroom',
+  createdAt: TODAY - 70 * DAY,
   name: 'Classroom AI, spring',
   description: 'Secondary teachers in three schools talk about the first times they used AI tools with a class.',
   researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
@@ -47,50 +66,143 @@ const V54_STUDY: StudyConfig = {
   voiceInput: 'installation',
 };
 
-function upgraded(): ShownVersion {
-  const protocol = upgradeProtocol(V54_STUDY, { defaultModel: { provider: 'gemini', model: 'gemini-4-neon' }, transport: 'cloudflare-gateway', readingLanguage: 'en' });
-  return {
-    revision: { studyId: STUDY_ID, revision: 3, createdAt: Date.UTC(2026, 11, 1, 9, 30), createdBy: 'upgrade', protocol },
-    savedBy: null,
-  };
-}
+const upgraded = (): Protocol =>
+  upgradeProtocol(V54_STUDY, { defaultModel: { provider: 'gemini', model: 'gemini-4-neon' }, transport: 'cloudflare-gateway', readingLanguage: 'en' });
 
-/**
- * Saves are kept in this page's memory. With `someoneFirst`, Ben has saved a
- * version from the same starting version before the person's first save, so
- * that save is refused as stale and the comparison shows.
- */
-function memoryStore(start: ShownVersion | null, as: { id: string; name: string }, someoneFirst: boolean): ProtocolStore {
-  let current = start;
-  let pendingOther = someoneFirst;
-  const bump = (protocol: Protocol, by: { id: string; name: string }): ShownVersion => ({
-    revision: { studyId: STUDY_ID, revision: (current?.revision.revision ?? 0) + 1, createdAt: Date.now(), createdBy: { by: by.id }, protocol },
-    savedBy: by.name,
+const pilot = (): Protocol => startingProtocol({
+  name: 'Teachers and AI, pilot',
+  researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
+  languages: ['en'],
+  model: { provider: 'claude', model: 'claude-sonnet-5-5' },
+  readingLanguage: 'en',
+});
+
+/** A version saved by someone, `daysAgo` before today, with the words `edit` leaves. */
+function versions(studyId: string, first: Protocol, steps: { by: Person | 'upgrade'; daysAgo: number; edit?: (protocol: Protocol) => void }[]): StudyRevision[] {
+  let protocol = first;
+  return steps.map((step, index) => {
+    protocol = structuredClone(protocol);
+    step.edit?.(protocol);
+    return {
+      studyId,
+      revision: index + 1,
+      createdAt: TODAY - step.daysAgo * DAY + index * 3_600_000,
+      createdBy: step.by === 'upgrade' ? 'upgrade' : { by: step.by.id },
+      protocol,
+    };
   });
+}
+
+const dropFeedbackQuestion = (protocol: Protocol) => {
+  protocol.guide = protocol.guide.filter((item) => !(item.kind === 'closing' && /feedback/i.test(item.text)));
+};
+
+function study(fixture: Fixture): MemoryStudy {
+  const base = { projectId: PROJECT.id, members: MEMBERS };
+  switch (fixture) {
+    case 'new':
+      return { ...base, studyId: 'study-pilot', revisions: [] };
+    case 'day1':
+      return {
+        ...base,
+        studyId: 'study-pilot',
+        revisions: versions('study-pilot', pilot(), [{ by: ANA, daysAgo: 0 }]),
+      };
+    case 'day10':
+      return {
+        ...base,
+        studyId: 'study-classroom',
+        revisions: versions('study-classroom', upgraded(), [
+          { by: 'upgrade', daysAgo: 10 },
+          { by: ANA, daysAgo: 9, edit: dropFeedbackQuestion },
+          {
+            by: BEN,
+            daysAgo: 4,
+            edit: (protocol) => {
+              protocol.guide.push({ id: 'question-marking', kind: 'question', text: 'Has it changed how you mark or give feedback on work?', probes: [] });
+            },
+          },
+        ]),
+        interviews: { 1: { interviews: 4, inProgress: 0 }, 2: { interviews: 7, inProgress: 0 }, 3: { interviews: 2, inProgress: 1 } },
+      };
+    case 'day60':
+      return {
+        ...base,
+        studyId: 'study-classroom',
+        revisions: versions('study-classroom', upgraded(), [
+          { by: 'upgrade', daysAgo: 60 },
+          { by: ANA, daysAgo: 58, edit: dropFeedbackQuestion },
+          {
+            by: BEN,
+            daysAgo: 41,
+            edit: (protocol) => {
+              protocol.guide.push({ id: 'question-marking', kind: 'question', text: 'Has it changed how you mark or give feedback on work?', probes: [] });
+            },
+          },
+          {
+            by: ANA,
+            daysAgo: 30,
+            edit: (protocol) => {
+              protocol.reading.codebook = [
+                { id: 'code-1', label: 'Trial and error', definition: 'Learning what the tool does by trying it in a lesson', addedBy: ANA.id },
+                { id: 'code-2', label: 'Colleague as guide', definition: 'A colleague showed them, or they asked one', addedBy: ANA.id },
+                { id: 'code-3', label: 'Marking load', addedBy: BEN.id },
+                { id: 'code-4', label: 'Pupils’ reaction', addedBy: BEN.id },
+                { id: 'code-5', label: 'School policy', definition: 'A rule or guidance from the school or trust', addedBy: ANA.id },
+              ];
+            },
+          },
+          {
+            by: BEN,
+            daysAgo: 22,
+            edit: (protocol) => { protocol.topicAreas = [...protocol.topicAreas, 'School policy']; },
+          },
+          {
+            by: ANA,
+            daysAgo: 6,
+            edit: (protocol) => {
+              protocol.models.reading = { provider: 'gemini', model: 'gemini-4-carbon' };
+              protocol.models.crossCase = { provider: 'gemini', model: 'gemini-4-carbon' };
+            },
+          },
+        ]),
+        interviews: {
+          1: { interviews: 4, inProgress: 0 },
+          2: { interviews: 11, inProgress: 0 },
+          3: { interviews: 9, inProgress: 0 },
+          4: { interviews: 14, inProgress: 0 },
+          5: { interviews: 12, inProgress: 0 },
+          6: { interviews: 3, inProgress: 2 },
+        },
+      };
+  }
+}
+
+/** With `someoneFirst`, Ben saves a version before this person's first save, so that save meets the "someone else saved" screen. */
+function savingFirst(holder: StudyHolder, port: ProtocolPort): ProtocolPort {
+  let pending = true;
   return {
-    async save({ expectedRevision, protocol }) {
-      if (pendingOther && current) {
-        pendingOther = false;
-        const theirs = structuredClone(current.revision.protocol);
-        theirs.guide = theirs.guide.filter((item) => !(item.kind === 'closing' && /feedback|retour/i.test(item.text)));
-        theirs.consent.blocks[0].text.en = `${theirs.consent.blocks[0].text.en} Ben's sentence about recordings.`;
-        current = bump(theirs, BEN);
+    ...port,
+    async saveRevision(input) {
+      if (pending) {
+        pending = false;
+        const current = holder.get();
+        const latest = current.revisions.at(-1);
+        if (latest) {
+          const theirs = structuredClone(latest.protocol);
+          theirs.consent.blocks[0].text.en = `${theirs.consent.blocks[0].text.en} Recordings are not kept.`;
+          dropFeedbackQuestion(theirs);
+          current.revisions.push({ studyId: current.studyId, revision: latest.revision + 1, createdAt: Date.now(), createdBy: { by: BEN.id }, protocol: theirs });
+          holder.set(current);
+        }
       }
-      if (expectedRevision !== (current?.revision.revision ?? 0)) return { status: 'stale', current: current! };
-      current = bump(protocol, as);
-      return { status: 'saved', revision: current.revision.revision };
-    },
-    async current() {
-      return current ? { status: 'current', version: current } : { status: 'unavailable' };
+      return port.saveRevision(input);
     },
   };
 }
 
-/**
- * A scripted interviewer for "Try it", with no model. The guide holds instructions, not words to read
- * out, so it greets plainly and then asks only the guide's questions, as written, in order.
- */
-const scriptedTurn: RequestPracticeTurn = async ({ protocol, turns }) => {
+/** A scripted interviewer for "Try it", with no model: it greets plainly, then asks the guide's questions as written. */
+export const scriptedTurn: RequestPracticeTurn = async ({ protocol, turns }) => {
   const asked = turns.filter((turn) => turn.role === 'interviewer').length;
   const prompts = [
     'Thank you for taking part. To begin, could you tell me a little about your work?',
@@ -103,24 +215,32 @@ const scriptedTurn: RequestPracticeTurn = async ({ protocol, turns }) => {
   };
 };
 
-export function fixtureProps(fixture: Fixture, someoneFirst: boolean): ProtocolPlaceProps {
-  if (fixture === 'new') {
-    const protocol = startingProtocol({
-      name: 'Teachers and AI, pilot',
-      researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
-      languages: ['en'],
-      model: { provider: 'claude', model: 'claude-haiku-5-5' },
-      readingLanguage: 'en',
-    });
-    return { studyId: 'study-dev-new', person: ANA, canEdit: true, start: { kind: 'new', protocol }, store: memoryStore(null, ANA, false), requestTurn: scriptedTurn };
-  }
-  const version = upgraded();
+export interface DevStudy {
+  studyId: string;
+  project: typeof PROJECT;
+  person: Person;
+  role: ProjectRole;
+  port: ProtocolPort;
+  /** The current version when the page opened, or the new study's words. */
+  start: { kind: 'saved'; revision: StudyRevision } | { kind: 'new'; protocol: Protocol };
+}
+
+/**
+ * One fixture as one person sees it. With `run`, the versions live in this
+ * browser's localStorage under that name, so two tabs share them as two tabs
+ * share a real study; without it they live in this page's memory.
+ */
+export function devStudy(fixture: Fixture, viewer: Viewer, options: { run: string | null; someoneFirst: boolean }): DevStudy {
+  const holder = options.run ? heldInBrowser(`oi-dev-protocol:${options.run}:${fixture}`, () => study(fixture)) : heldInMemory(study(fixture));
+  const { person, role } = VIEWER[viewer];
+  const port = memoryPort(holder, person.id);
+  const latest = holder.get().revisions.at(-1);
   return {
-    studyId: STUDY_ID,
-    person: fixture === 'reader' ? BEN : ANA,
-    canEdit: fixture !== 'reader',
-    start: { kind: 'saved', version },
-    store: memoryStore(version, ANA, someoneFirst),
-    requestTurn: scriptedTurn,
+    studyId: holder.get().studyId,
+    project: PROJECT,
+    person,
+    role,
+    port: options.someoneFirst ? savingFirst(holder, port) : port,
+    start: latest ? { kind: 'saved', revision: latest } : { kind: 'new', protocol: pilot() },
   };
 }
