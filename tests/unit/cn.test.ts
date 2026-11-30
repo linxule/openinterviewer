@@ -11,6 +11,11 @@ describe('Tailwind 4 class overrides', () => {
     expect(cn('bg-paper-1', 'bg-paper-2')).toBe('bg-paper-2');
   });
 
+  it('knows the system\'s named sizes are sizes, not colours', () => {
+    expect(cn('text-meta', 'text-ink-900')).toBe('text-meta text-ink-900');
+    expect(cn('text-meta text-ink-500', 'text-body')).toBe('text-ink-500 text-body');
+  });
+
   it('keeps the Tailwind 4 hidden outline separate from an outline width', () => {
     expect(cn('focus:outline-hidden', 'focus:outline-2')).toBe('focus:outline-hidden focus:outline-2');
   });

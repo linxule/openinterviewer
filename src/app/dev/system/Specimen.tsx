@@ -1,0 +1,621 @@
+'use client'
+
+// Every part with synthetic content, then three composed screens. The names,
+// studies and words are invented.
+
+import { useState, type ReactNode } from 'react'
+import {
+  ActionBar,
+  Block,
+  BlockList,
+  Button,
+  Choice,
+  Citation,
+  Code,
+  ConfirmInPlace,
+  Coordinate,
+  Disclosure,
+  Empty,
+  ENDING_WORDS,
+  Field,
+  Gap,
+  Label,
+  Mark,
+  MarkNote,
+  Memo,
+  NightToggle,
+  Notice,
+  Page,
+  PaperFrame,
+  PersonLine,
+  Register,
+  RegisterRow,
+  ResearcherScope,
+  Rule,
+  StudyFrame,
+  Transcript,
+  Turn,
+  Verbatim,
+  VersionLine,
+} from '@/components/ui'
+
+const DAY = 86_400_000
+const NOW = Date.UTC(2026, 11, 2, 15, 20)
+const STUDY = { studyId: 'classroom-ai', studyName: 'Classroom AI, spring', project: { name: 'Teachers and AI', href: '#' } }
+const noop = () => {}
+
+export function Specimen() {
+  return (
+    <ResearcherScope>
+      <div className="border-b border-ink-300">
+        <Page className="flex min-h-12 items-center justify-between gap-4 font-sans">
+          <span className="text-body font-semibold text-ink-900">OpenInterviewer</span>
+          <span className="flex items-center gap-4 text-meta text-ink-500">
+            <span>Ana Silva</span>
+            <NightToggle />
+          </span>
+        </Page>
+      </div>
+      <div className="pb-24">
+        <Parts />
+        <Composed id="protocol" title="A protocol, beside the participant’s page">
+          <ProtocolExample />
+        </Composed>
+        <Composed id="interview" title="An interview, marked by a person and by the model">
+          <InterviewExample />
+        </Composed>
+        <Composed id="overview" title="A study’s overview on day 10">
+          <OverviewExample />
+        </Composed>
+      </div>
+    </ResearcherScope>
+  )
+}
+
+function Composed({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section id={id} aria-label={title} className="mt-12 border-t border-ink-300 py-10">
+      <Page>
+        <Label>Composed</Label>
+        <p className="mb-10 font-sans text-meta text-ink-500">{title}</p>
+        {children}
+      </Page>
+    </section>
+  )
+}
+
+function Part({ name, use, wide = false, children }: { name: string; use: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className={wide ? 'border-t border-ink-300 py-7' : 'border-t border-ink-300 py-7 lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12'}>
+      <div className="mb-4 font-sans lg:mb-0">
+        <p className="text-body font-semibold text-ink-900">{name}</p>
+        <p className="mt-1 text-meta text-ink-500">{use}</p>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  )
+}
+
+const SWATCHES = [
+  ['paper-0', 'bg-paper-0', 'The page'],
+  ['paper-1', 'bg-paper-1', 'Raised: the open row, a frame'],
+  ['paper-2', 'bg-paper-2', 'Recessed: fields, the notice'],
+  ['ink-900', 'bg-ink-900', 'Headings, a participant’s words'],
+  ['ink-700', 'bg-ink-700', 'Body'],
+  ['ink-500', 'bg-ink-500', 'Facts, the interviewer’s voice'],
+  ['ink-400', 'bg-ink-400', 'Edges of controls'],
+  ['ink-300', 'bg-ink-300', 'Rules'],
+  ['action', 'bg-action', 'Links, buttons, focus, the current place'],
+  ['error', 'bg-error', 'What failed'],
+] as const
+
+function Parts() {
+  return (
+    <section id="parts" aria-label="Parts" className="py-10">
+      <Page>
+      <h1 className="font-sans text-title text-ink-900">The design system</h1>
+      <p className="mt-2 max-w-measure font-sans text-body text-ink-700">
+        Serif is people writing for people. Sans is the interface and the model. A person’s mark is a solid line;
+        the model’s suggestion is dotted until a person stands behind it.
+      </p>
+
+      <div className="mt-10">
+        <Part name="Colour" use="Each hue has one job. Wine and ochre live only inside their parts.">
+          <ul className="grid grid-cols-2 gap-x-6 gap-y-3 font-sans sm:grid-cols-3 lg:grid-cols-4">
+            {SWATCHES.map(([token, swatch, job]) => (
+              <li key={token} className="flex items-start gap-3">
+                <span className={`mt-0.5 size-8 shrink-0 border border-ink-300 ${swatch}`} />
+                <span>
+                  <span className="block text-meta font-medium text-ink-900">{token}</span>
+                  <span className="block text-meta text-ink-500">{job}</span>
+                </span>
+              </li>
+            ))}
+            <li className="flex items-start gap-3">
+              <span className="mt-2 w-8 shrink-0"><Mark by={{ kind: 'person', name: 'Ana Silva' }}>{'  '}</Mark></span>
+              <span>
+                <span className="block text-meta font-medium text-ink-900">evidence</span>
+                <span className="block text-meta text-ink-500">Words located in a transcript</span>
+              </span>
+            </li>
+          </ul>
+        </Part>
+
+        <Part name="Type" use="Each size has one job. The model never speaks in serif.">
+          <div className="space-y-5">
+            <Verbatim size="display" className="text-ink-900">Classroom AI, spring</Verbatim>
+            <p className="font-sans text-title text-ink-900">Interview 12</p>
+            <p className="font-sans text-heading text-ink-900">Consent page</p>
+            <Verbatim size="words" className="max-w-measure text-ink-900">
+              It was for marking essays. Honestly, I hadn’t planned it; my colleague showed me on a Friday.
+            </Verbatim>
+            <p className="max-w-measure font-sans text-question font-medium text-ink-500">
+              What happened the first time you used it with a class?
+            </p>
+            <Verbatim size="prose" className="max-w-measure text-ink-700">
+              You can stop at any time. If you stop partway, what you said is deleted.
+            </Verbatim>
+            <p className="max-w-measure font-sans text-body text-ink-700">
+              The interface, and every word the model writes about the interviews.
+            </p>
+            <p className="font-sans text-meta text-ink-500">Version 5 · saved by Ana Silva · Dec 2, 2026</p>
+            <div className="flex flex-wrap items-baseline gap-6">
+              <Label>Accept button</Label>
+              <Coordinate>claude-haiku-5-5-20261001 · t. 14</Coordinate>
+            </div>
+          </div>
+        </Part>
+
+        <Part name="Button" use="Primary for the one thing the screen is for; quiet for the rest; text inside rows.">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary">Save</Button>
+            <Button>Try it</Button>
+            <Button variant="text">Move up</Button>
+            <Button variant="primary" disabled>Save</Button>
+            <Button variant="destructive">Delete interview 12</Button>
+          </div>
+        </Part>
+
+        <Part name="Field and Choice" use="Words a participant will read keep their serif while they are edited.">
+          <div className="grid max-w-measure gap-5">
+            <Field label="Study name">
+              <input defaultValue="Classroom AI, spring" />
+            </Field>
+            <Field label="Block text (French)" voice="words">
+              <textarea rows={3} lang="fr" defaultValue="Vous pouvez arrêter à tout moment. Si vous arrêtez en cours de route, ce que vous avez dit est supprimé." />
+            </Field>
+            <ChoiceDemo />
+          </div>
+        </Part>
+
+        <Part wide name="Transcript, Mark and MarkNote" use="Who marked what, at a glance: solid is a person, dotted is a suggestion.">
+          <Transcript>
+            <Turn speaker="interviewer" turnIndex={3} showCoordinate notes={null}>
+              How did you first come to use an AI tool in a lesson?
+            </Turn>
+            <Turn
+              speaker="participant"
+              turnIndex={4}
+              showCoordinate
+              notes={
+                <>
+                  <MarkNote by={{ kind: 'person', name: 'Ana Silva' }} code={<Code label="Origin of use" />} />
+                  <MarkNote
+                    by={{ kind: 'model' }}
+                    code={<Code label="Collegial route" proposed />}
+                    reason="Names a colleague as the way in."
+                  />
+                </>
+              }
+            >
+              <Mark by={{ kind: 'person', name: 'Ana Silva' }}>It was for marking essays.</Mark> Honestly, I hadn’t
+              planned it; <Mark by={{ kind: 'model' }}>my colleague showed me on a Friday</Mark>.
+            </Turn>
+          </Transcript>
+          <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:max-w-[40rem]">
+            <MarkNote
+              by={{ kind: 'model', decision: { kind: 'kept', name: 'Ben Okafor' } }}
+              code={<Code label="Trust in colleagues" />}
+              reason="The participant defers to a peer’s judgement."
+            />
+            <MarkNote
+              by={{ kind: 'model', decision: { kind: 'removed', name: 'Ana Silva' } }}
+              code={<Code label="Time pressure" />}
+              actions={<Button variant="text">Restore</Button>}
+            />
+            <MarkNote by={{ kind: 'model' }} code={<Code label="Origin of use" />} unlocated="my colleague told me to try it" />
+          </div>
+        </Part>
+
+        <Part name="Citation" use="From a claim to the exact words, and the question that drew them out.">
+          <p className="max-w-measure font-sans text-body text-ink-700">
+            Several teachers came to the tools through a colleague rather than through training
+            <Citation label="t.4" question="How did you first come to use an AI tool in a lesson?" open onOpenChange={noop} className="ml-1">
+              <span className="block text-words text-ink-900">“My colleague showed me on a Friday.”</span>
+              <Coordinate className="mt-2 block">Interview 12 · turn 4</Coordinate>
+            </Citation>
+          </p>
+        </Part>
+
+        <Part name="Memo" use="A person’s note, with their name. Serif: a person writing for people.">
+          <Memo author="Ben Okafor" at={NOW - 2 * DAY} editedAt={NOW - DAY} actions={<><Button variant="text">Edit</Button><Button variant="text">Delete</Button></>}>
+            Over to you for coding 13 to 20. I’ve done 1 to 12, and added “Trust in colleagues”.
+          </Memo>
+        </Part>
+
+        <Part name="Lines" use="A version, a person and their role, a register row that is a link, an empty state.">
+          <div className="space-y-6">
+            <VersionLine version={5} by="Ana Silva" at={NOW - 3 * DAY}>3 in progress on version 4</VersionLine>
+            <VersionLine version={1} by="upgrade" at={NOW - 30 * DAY} />
+            <ul className="border-t border-ink-300">
+              <PersonLine name="Ana Silva" email="ana@uni.example" role="owner" />
+              <PersonLine name="Ben Okafor" email="ben@uni.example" role="write" controls={<><Button variant="text">Change to Can read</Button><Button variant="text">Remove</Button></>} />
+              <PersonLine name={null} email="dana@uni.example" role="read" controls={<Button variant="text">Remove</Button>} />
+            </ul>
+            <Register label="Latest interviews">
+              <RegisterRow href="#" title="Interview 41" facts={['Dec 2, 2026', ENDING_WORDS.concluded]} />
+              <RegisterRow href="#" title="Interview 40" facts={['Dec 1, 2026', ENDING_WORDS.finished]} />
+            </Register>
+            <Empty action={<Button variant="text">Make a link</Button>}>No participant link yet.</Empty>
+          </div>
+        </Part>
+
+        <Part name="BlockList and Block" use="A paragraph with a handle. Controls open on the active row only.">
+          <BlockList label="Consent page (specimen)" status="Moved to position 2 of 3.">
+            <Block position={1} count={3} onOpen={noop}>
+              <Verbatim size="prose" className="text-ink-900">This study asks secondary teachers how they decide to use AI tools in their lessons.</Verbatim>
+            </Block>
+            <Block
+              position={2}
+              count={3}
+              open
+              onOpen={noop}
+              controls={<><Button variant="text">Move up</Button><Button variant="text">Move down</Button><Button variant="text">Remove</Button><Button variant="text" className="ml-auto">Done</Button></>}
+            >
+              <Field label="Block text" voice="words">
+                <textarea rows={2} defaultValue="You can stop at any time. If you stop partway, what you said is deleted." />
+              </Field>
+            </Block>
+            <Block position={3} count={3} onOpen={noop}>
+              <Gap>No French text for this block</Gap>
+            </Block>
+          </BlockList>
+        </Part>
+
+        <Part name="Notice" use="One per screen, for the thing that stops the person, with what they can do.">
+          <div className="max-w-measure space-y-4">
+            <Notice actions={<><Button variant="primary">Save my draft as the next version</Button><Button>Use saved version</Button></>}>
+              Ben saved version 6 while you were editing; your draft is still here.
+            </Notice>
+            <Notice tone="error" actions={<Button>Check</Button>}>
+              We couldn’t confirm whether that was saved.
+            </Notice>
+          </div>
+        </Part>
+
+        <Part name="ConfirmInPlace" use="A consequential action, said where it was asked for. Never a browser dialog.">
+          <ConfirmInPlace
+            trigger="End all interviews now"
+            question="End 3 interviews in progress now?"
+            confirm="End them now"
+            cancel="Keep them going"
+            onConfirm={noop}
+            defaultOpen
+          >
+            They end mid-conversation. Versions 4 and 5 discard unfinished interviews, so what these participants said
+            so far will be deleted.
+          </ConfirmInPlace>
+        </Part>
+
+        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper.">
+          <div className="max-w-[28rem]">
+            <Disclosure>This is a practice interview. It uses the study’s model and won’t appear in Interviews.</Disclosure>
+            <PaperFrame label="What a participant reads" aside="English" className="border-t-0">
+              <Verbatim size="prose" className="text-ink-900">Thank you for your time. If you want to add anything later, write to a.silva@uni.example.</Verbatim>
+            </PaperFrame>
+          </div>
+        </Part>
+      </div>
+      </Page>
+    </section>
+  )
+}
+
+function ChoiceDemo() {
+  const [value, setValue] = useState<'discard' | 'keep'>('discard')
+  return (
+    <Choice
+      legend="Unfinished interviews"
+      value={value}
+      onChange={setValue}
+      options={[
+        { value: 'discard', label: 'Discard what was said' },
+        { value: 'keep', label: 'Keep it, marked Unfinished' },
+      ]}
+    />
+  )
+}
+
+const CONSENT_FR = [
+  'Cette étude demande à des enseignants du secondaire comment ils décident d’utiliser des outils d’IA en classe. Elle est menée par la School of Education.',
+  'L’entretien est mené par une IA. Vos réponses sont traitées par les services d’IA choisis par la chercheuse.',
+  'Vous pouvez arrêter à tout moment. Si vous arrêtez en cours de route, ce que vous avez dit est supprimé.',
+  'Contact : a.silva@uni.example',
+]
+
+const GUIDE = [
+  ['Opening', 'Invite them to describe their own situation.'],
+  ['Question', 'How did you first come to use an AI tool in a lesson?'],
+  ['Question', 'Tell me about a lesson where it went differently from what you planned.'],
+  ['Closing', 'Ask whether there is anything else they want to add.'],
+] as const
+
+function ProtocolExample() {
+  const [language, setLanguage] = useState<'en' | 'fr'>('fr')
+  return (
+    <StudyFrame
+      {...STUDY}
+      place="protocol"
+      heading="Protocol"
+      role="write"
+      state="Taking participants"
+    >
+      <VersionLine version={5} by="Ana Silva" at={NOW - 3 * DAY}>3 in progress on version 4</VersionLine>
+
+      <section aria-labelledby="ex-consent" className="mt-10 lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-12">
+        <div className="min-w-0 space-y-4">
+          <div>
+            <h2 id="ex-consent" className="font-sans text-heading text-ink-900">Consent page</h2>
+            <p className="mt-1 max-w-measure font-sans text-body text-ink-500">What a participant reads and accepts before the interview starts.</p>
+          </div>
+          <Choice
+            legend="Showing"
+            value={language}
+            onChange={setLanguage}
+            options={[{ value: 'en', label: 'English' }, { value: 'fr', label: 'Français', lang: 'fr' }]}
+          />
+          <BlockList label="Consent page">
+            {CONSENT_FR.map((text, index) =>
+              index === 2 ? (
+                <Block
+                  key={index}
+                  position={index + 1}
+                  count={CONSENT_FR.length + 1}
+                  open
+                  onOpen={noop}
+                  controls={<><Button variant="text">Move up</Button><Button variant="text">Move down</Button><Button variant="text">Remove</Button><Button variant="text" className="ml-auto">Done</Button></>}
+                >
+                  <Field label="Block text (Français)" voice="words">
+                    <textarea lang="fr" rows={3} defaultValue={text} />
+                  </Field>
+                </Block>
+              ) : (
+                <Block key={index} position={index + 1} count={CONSENT_FR.length + 1} onOpen={noop}>
+                  <Verbatim size="prose" lang="fr" className="text-ink-900">{text}</Verbatim>
+                </Block>
+              )
+            )}
+            <Block position={5} count={5} onOpen={noop}>
+              <Gap>No French text for this block</Gap>
+            </Block>
+          </BlockList>
+          <div className="flex flex-wrap gap-x-5">
+            <Button variant="text">+ Add a block</Button>
+            <Button variant="text">Paste your consent text</Button>
+          </div>
+        </div>
+        <div className="mt-8 lg:sticky lg:top-6 lg:mt-0 lg:self-start">
+          <PaperFrame label="What a participant reads" aside="Français">
+            <div lang="fr" className="space-y-4">
+              <Label>Consentement à la recherche</Label>
+              <Verbatim as="h1" size="display" className="text-ink-900">Classroom AI, spring</Verbatim>
+              {CONSENT_FR.map((text) => (
+                <Verbatim key={text} size="prose" className="text-ink-700">{text}</Verbatim>
+              ))}
+              <Button variant="primary" className="w-full">J’accepte — commencer l’entretien</Button>
+            </div>
+          </PaperFrame>
+        </div>
+      </section>
+
+      <section aria-labelledby="ex-guide" className="mt-12 border-t border-ink-300 pt-7">
+        <h2 id="ex-guide" className="font-sans text-heading text-ink-900">Interview guide</h2>
+        <p className="mt-1 max-w-measure font-sans text-body text-ink-500">
+          Given to the interviewer as what to ask, in this order. The interviewer words each question in the conversation.
+        </p>
+        <BlockList label="Interview guide" className="mt-4 max-w-[44rem]">
+          {GUIDE.map(([kind, text], index) => (
+            <Block key={text} position={index + 1} count={GUIDE.length} onOpen={noop}>
+              <Label className="block">{kind}</Label>
+              <span className="block font-sans text-body text-ink-900">{text}</span>
+            </Block>
+          ))}
+        </BlockList>
+        <Button variant="text" className="mt-2">+ Add to the guide</Button>
+      </section>
+
+      <div className="mt-12">
+        <ActionBar status="Changes to 1 block, not saved">
+          <Button>Try it</Button>
+          <Button variant="primary">Save</Button>
+        </ActionBar>
+      </div>
+    </StudyFrame>
+  )
+}
+
+function InterviewExample() {
+  return (
+    <StudyFrame
+      {...STUDY}
+      place="interviews"
+      heading="Interview 12"
+      role="write"
+      state="Taking participants"
+      actions={<><Button>Previous</Button><Button>Next</Button></>}
+    >
+      <div className="space-y-1 font-sans text-meta text-ink-500">
+        <p>{ENDING_WORDS.concluded} · Dec 2, 2026 · 34 minutes · English · version 5</p>
+        <p>
+          Interviewer <Coordinate>claude-haiku-5-5-20261001</Coordinate> · Analysis by{' '}
+          <Coordinate>claude-sonnet-5-5-20261015</Coordinate>, Dec 2, 2026
+        </p>
+      </div>
+
+      <Transcript className="mt-10">
+        <Turn speaker="interviewer" turnIndex={3} showCoordinate notes={null}>
+          How did you first come to use an AI tool in a lesson?
+        </Turn>
+        <Turn
+          speaker="participant"
+          turnIndex={4}
+          showCoordinate
+          notes={
+            <>
+              <MarkNote by={{ kind: 'person', name: 'Ana Silva' }} code={<Code label="Origin of use" />}>
+                <Memo author="Ana Silva" at={NOW - DAY}>She names the head of department twice; compare with interview 19.</Memo>
+              </MarkNote>
+              <MarkNote
+                by={{ kind: 'model' }}
+                code={<Code label="Collegial route" proposed />}
+                reason="Names a colleague as the way in, not training."
+                actions={<><Button variant="text">Keep</Button><Button variant="text">Change</Button><Button variant="text">Remove</Button></>}
+              />
+            </>
+          }
+        >
+          <Mark by={{ kind: 'person', name: 'Ana Silva' }}>It was for marking essays, honestly. I hadn’t planned it at all.</Mark>{' '}
+          The head of department had asked us to cut our turnaround, and <Mark by={{ kind: 'model' }}>my colleague showed me on a
+          Friday afternoon how she fed the rubric in first</Mark>. By Monday I’d tried it on a set of thirty.
+        </Turn>
+        <Turn speaker="interviewer" turnIndex={5} showCoordinate notes={null}>
+          What happened when you handed those essays back?
+        </Turn>
+        <Turn
+          speaker="participant"
+          turnIndex={6}
+          showCoordinate
+          traced
+          notes={
+            <MarkNote
+              by={{ kind: 'model', decision: { kind: 'kept', name: 'Ben Okafor' } }}
+              code={<Code label="Trust in colleagues" />}
+              reason="Checks the tool against a peer’s judgement before trusting it."
+            />
+          }
+        >
+          Two students asked who had written the comments. I said I had, which was half true.{' '}
+          <Mark by={{ kind: 'model', decision: { kind: 'kept', name: 'Ben Okafor' } }}>I only kept going because my colleague read
+          a few and said they were fair</Mark>.
+        </Turn>
+        <Turn
+          speaker="participant"
+          turnIndex={8}
+          showCoordinate
+          notes={<MarkNote by={{ kind: 'model' }} code={<Code label="Time pressure" />} unlocated="I never have time to mark properly" />}
+        >
+          Time is the whole story, really. I mark on the train.
+        </Turn>
+      </Transcript>
+
+      <section aria-labelledby="ex-memos" className="mt-14 max-w-measure border-t border-ink-300 pt-7">
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 id="ex-memos" className="font-sans text-heading text-ink-900">Memos on this interview</h2>
+          <Button variant="text">Add a memo</Button>
+        </div>
+        <div className="mt-4 space-y-6">
+          <Memo author="Ben Okafor" at={NOW - DAY}>
+            Read 4 and 6 together: the colleague is both the route in and the check. Worth a code of its own?
+          </Memo>
+        </div>
+        <div className="mt-10">
+          <ConfirmInPlace
+            trigger="Delete interview 12"
+            question="Delete interview 12?"
+            confirm="Delete interview 12"
+            cancel="Keep it"
+            onConfirm={noop}
+          >
+            Its transcript, passages and memos are deleted. Number 12 is not given to another interview.
+          </ConfirmInPlace>
+        </div>
+      </section>
+    </StudyFrame>
+  )
+}
+
+function OverviewExample() {
+  return (
+    <StudyFrame
+      {...STUDY}
+      place="overview"
+      heading="Overview"
+      role="write"
+      state="Taking participants"
+      actions={<Button>Pause new interviews</Button>}
+    >
+      <div className="max-w-[44rem] space-y-12">
+        <div className="space-y-2 font-sans">
+          <p className="text-body text-ink-900">41 interviews: 37 complete, 4 kept unfinished.</p>
+          <p className="text-body text-ink-700">3 in progress (2 on version 5, 1 on version 4).</p>
+          <VersionLine version={5} by="Ana Silva" at={NOW - 3 * DAY} />
+          <div className="pt-2">
+            <ConfirmInPlace
+              trigger="End all interviews now"
+              question="End 3 interviews in progress now?"
+              confirm="End them now"
+              cancel="Keep them going"
+              onConfirm={noop}
+            >
+              They end mid-conversation. Versions 4 and 5 discard unfinished interviews.
+            </ConfirmInPlace>
+          </div>
+        </div>
+
+        <section aria-labelledby="ex-latest">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 id="ex-latest" className="font-sans text-heading text-ink-900">Latest interviews</h2>
+            <Button variant="text">All interviews</Button>
+          </div>
+          <Register label="Latest interviews" className="mt-3">
+            <RegisterRow href="#" title="Interview 41" facts={['Dec 2, 2026', ENDING_WORDS.concluded]} />
+            <RegisterRow href="#" title="Interview 40" facts={['Dec 2, 2026', ENDING_WORDS.finished]} />
+            <RegisterRow href="#" title="Interview 39" facts={['Dec 1, 2026', ENDING_WORDS.concluded]} />
+            <RegisterRow href="#" title="Interview 38" facts={['Dec 1, 2026', ENDING_WORDS.lapsed]} />
+          </Register>
+        </section>
+
+        <section aria-labelledby="ex-links">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 id="ex-links" className="font-sans text-heading text-ink-900">Participant links</h2>
+            <Button variant="text">Make a link</Button>
+          </div>
+          <ul className="mt-3 border-t border-ink-300 font-sans">
+            {[
+              ['Panel A', 'Made Nov 20 · no expiry · 31 interviews', true],
+              ['Pilot', 'Made Nov 12 · expired Nov 19 · 10 interviews', false],
+            ].map(([name, facts, live]) => (
+              <li key={String(name)} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-ink-200 py-3">
+                <span className="min-w-40 text-body font-medium text-ink-900">{name}</span>
+                <span className="text-meta text-ink-500">{facts}</span>
+                {live ? <Button variant="text" className="ml-auto">Revoke</Button> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section aria-labelledby="ex-study-memos">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 id="ex-study-memos" className="font-sans text-heading text-ink-900">Memos on this study</h2>
+            <Button variant="text">Add a memo</Button>
+          </div>
+          <div className="mt-4 space-y-6">
+            <Memo author="Ben Okafor" at={NOW - 2 * DAY}>Over to you for coding 13 to 20. I’ve done 1 to 12.</Memo>
+            <Memo author="Ana Silva" at={NOW - 6 * DAY}>The French consent page now says 45 minutes; version 5.</Memo>
+          </div>
+        </section>
+      </div>
+      <Rule className="mt-14" />
+    </StudyFrame>
+  )
+}

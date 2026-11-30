@@ -58,7 +58,7 @@ What reviews of this codebase keep finding. Check a change against it before han
 - Installer contract and operator runbook: `docs/operations/installer.md`, `docs/operations/runbook.md`
 - CI gates: `.github/workflows/ci.yml`
 - Shared domain shapes: `src/types.ts`
-- Design direction and UI vocabulary: `docs/design/DIRECTION-final.md` (decided). The design law is lint-enforced in `eslint.config.mjs`: no Tailwind default palette, no raw `font-serif`, and the wine/ochre custom properties reach the UI only through primitives in `src/components/ui/`.
+- Design system, vocabulary and laws: `docs/design/SYSTEM.md`; the parts are in `src/components/ui/` and shown at `/dev/system` under `next dev`. The mechanical laws are lint-enforced in `eslint.config.mjs`: no browser dialogs, no Tailwind default palette, serif only through the voice parts, wine and ochre only inside their parts.
 
 Production is external state. Verify it through the deployment provider and public readiness endpoints; do not preserve a live snapshot in repository guidance.
 
@@ -162,7 +162,7 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 | Researcher UI | components, services, page entry | paired component/API tests; inspect 375px when layout changes |
 | Runtime/storage | `cloudflare/`, `src/lib/runtime/`, `src/lib/storage/`, `researcherContext.ts` | `npm run test:cloudflare` + `npm run typecheck` + `node scripts/cloudflare/check-import-boundary.mjs` + `npm run check` |
 | Artifact, installer and operations | `scripts/cloudflare/`, `wrangler.jsonc`, `src/app/api/operator/`, `docs/operations/` | `npm run build:cloudflare` + `npm run test:cloudflare:artifact` + `npm run test:e2e:cloudflare` + `npm run test:setup:cloudflare` |
-| Design system | `src/components/ui/`, `src/app/globals.css`, `src/fonts/`, `eslint.config.mjs` | `tests/unit/ui.*.test.tsx`; new visual vocabulary is added as a primitive here, never inline in a screen; changes follow `docs/design/DIRECTION-final.md` |
+| Design system | `src/components/ui/`, `src/app/globals.css`, `src/fonts/`, `eslint.config.mjs` | `tests/unit/ui.*.test.tsx`; new visual vocabulary is added as a primitive here, never inline in a screen; changes follow `docs/design/SYSTEM.md`; `node docs/design/contrast.mjs` after a token change |
 
 Every test tier is credential-free except the smoke tier.
 

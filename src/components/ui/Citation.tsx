@@ -6,7 +6,9 @@ import { cn } from '@/lib/cn'
 export interface CitationProps {
   /** e.g. "t.4" */
   label: string
-  /** Note content: quote + coordinate. */
+  /** The question that drew the words out, in the interviewer's voice, above them. */
+  question?: ReactNode
+  /** Note content: the located words and their coordinate. */
   children: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -19,7 +21,7 @@ export interface CitationProps {
  * placement, use the controlled open/onOpenChange mode and render the note
  * inside a WithMargin margin slot instead of relying on this in-flow layout.
  */
-export function Citation({ label, children, open, onOpenChange, className }: CitationProps) {
+export function Citation({ label, question, children, open, onOpenChange, className }: CitationProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const isControlled = open !== undefined
   const isOpen = isControlled ? open : uncontrolledOpen
@@ -49,8 +51,7 @@ export function Citation({ label, children, open, onOpenChange, className }: Cit
         aria-expanded={isOpen}
         aria-controls={regionId}
         onClick={() => setOpen(!isOpen)}
-        className="rounded-[2px] border px-1 align-super font-mono text-[11px]"
-        style={{ borderColor: 'rgb(var(--evidence))', color: 'rgb(var(--evidence))' }}
+        className="rounded-xs border border-evidence px-1 align-super font-mono text-[11px] text-evidence"
       >
         {label}
       </button>
@@ -59,9 +60,11 @@ export function Citation({ label, children, open, onOpenChange, className }: Cit
           id={regionId}
           role="region"
           aria-labelledby={triggerId}
-          className="citation-note block border-l-2 bg-paper-1 p-3 font-serif shadow-note"
-          style={{ borderLeftColor: 'rgb(var(--evidence))' }}
+          className="citation-note block border-l-2 border-evidence bg-paper-1 p-3 font-serif shadow-note"
         >
+          {question ? (
+            <span className="mb-2 block font-sans text-question font-medium text-ink-500">{question}</span>
+          ) : null}
           {children}
         </span>
       ) : null}

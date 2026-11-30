@@ -126,7 +126,7 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
     render(<StudySetup />);
 
     const status = await screen.findByRole('status');
-    expect(status).toHaveClass('border-l-2', 'border-ink-500', 'bg-paper-2', 'px-4', 'py-3');
+    expect(status).toHaveClass('border-l-2', 'border-ink-900', 'bg-paper-2', 'px-4', 'py-3');
     expect(status).toHaveTextContent('Checking configured AI providers…');
 
     // The status renders before the config request is issued; on a slow
@@ -157,7 +157,7 @@ describe('StudySetup notice blocks (Notice primitive, C3)', () => {
 
     const notice = screen.getByText('Follow-up Study').closest('div')!;
     expect(notice).not.toHaveAttribute('role');
-    expect(notice).toHaveClass('border-l-2', 'border-ink-500', 'bg-paper-2', 'px-4', 'py-3');
+    expect(notice).toHaveClass('border-l-2', 'border-ink-900', 'bg-paper-2', 'px-4', 'py-3');
 
     sessionStorage.removeItem('prefillStudyConfig');
   });

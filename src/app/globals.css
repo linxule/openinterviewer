@@ -1,28 +1,90 @@
 @import 'tailwindcss';
 
-@theme {
-  --font-sans: var(--typeface-sans), system-ui, sans-serif;
-  --font-serif: var(--typeface-serif), Georgia, serif;
-  --font-mono: var(--typeface-mono), ui-monospace, monospace;
+/*
+  The design system's tokens. docs/design/SYSTEM.md is the reference; the
+  contrast of every pairing below is computed by docs/design/contrast.mjs.
+*/
 
+/*
+  Colours are inline: each utility reads its token where it is used, so a
+  nested [data-theme] (Night on the researcher scope, Paper in a PaperFrame)
+  changes everything inside it. A plain @theme would resolve them once at :root.
+*/
+@theme inline {
   --color-paper-0: rgb(var(--paper-0));
   --color-paper-1: rgb(var(--paper-1));
   --color-paper-2: rgb(var(--paper-2));
-  --color-paper-pop: rgb(var(--paper-pop));
 
   --color-ink-200: rgb(var(--ink-200));
   --color-ink-300: rgb(var(--ink-300));
+  --color-ink-400: rgb(var(--ink-400));
   --color-ink-500: rgb(var(--ink-500));
   --color-ink-700: rgb(var(--ink-700));
   --color-ink-900: rgb(var(--ink-900));
 
   --color-action: rgb(var(--action));
-  --color-success: rgb(var(--success));
   --color-error: rgb(var(--error));
+  /* Lint keeps these two inside their parts: evidence in Citation, Mark and Turn; disclosure in Disclosure. */
+  --color-evidence: rgb(var(--evidence));
+  --color-disclosure: rgb(var(--disclosure));
+  --color-disclosure-ink: rgb(var(--disclosure-ink));
+  /* Retired: say success in words. Kept only for the screens eslint.config.mjs lists. */
+  --color-success: rgb(var(--success));
+}
+
+@theme {
+  --font-sans: var(--typeface-sans), system-ui, sans-serif;
+  --font-serif: var(--typeface-serif), Georgia, serif;
+  --font-mono: var(--typeface-mono), ui-monospace, monospace;
+
+
+  /* Type: each size has one job. */
+  --text-display: 1.75rem;
+  --text-display--line-height: 2.25rem;
+  --text-title: 1.5rem;
+  --text-title--line-height: 2rem;
+  --text-title--font-weight: 600;
+  --text-heading: 1.0625rem;
+  --text-heading--line-height: 1.75rem;
+  --text-heading--font-weight: 600;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.5rem;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.25rem;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1rem;
+  --text-label--letter-spacing: 0.08em;
+  --text-label--font-weight: 600;
+  --text-coord: 0.75rem;
+  --text-coord--line-height: 1rem;
+  --text-words: 1.125rem;
+  --text-words--line-height: 1.8125rem;
+  --text-question: 1rem;
+  --text-question--line-height: 1.625rem;
+  --text-prose: 1.0625rem;
+  --text-prose--line-height: 1.75rem;
 
   --container-measure: 34rem;
+  --container-margin: 18rem;
 
   --shadow-note: var(--note-shadow);
+
+  --animate-settle: settle 180ms ease-out;
+}
+
+/* A participant's words grow one step on a wider screen. */
+@media (width >= 48rem) {
+  :root {
+    --text-words: 1.1875rem;
+    --text-words--line-height: 1.9375rem;
+  }
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 
 /*
@@ -59,38 +121,112 @@
   --font-mono: 'OI CJK Punctuation JP', var(--typeface-mono), ui-monospace, monospace;
 }
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
-
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
 @layer base {
+  /*
+    Paper is the identity and the only participant palette. Night is the
+    researcher's toggle: it applies inside ResearcherScope only, and a
+    PaperFrame inside it (the participant's page) returns to Paper.
+    RGB triples, so Tailwind's opacity modifiers work.
+  */
+  :root,
+  [data-theme='paper'] {
+    color-scheme: light;
+    --paper-0: 247 243 234; /* #F7F3EA page ground */
+    --paper-1: 251 248 241; /* #FBF8F1 raised: the active row, a frame */
+    --paper-2: 239 233 218; /* #EFE9DA recessed: fields, the notice, wells */
+    --ink-900: 32 29 23; /* #201D17 headings, a participant's words */
+    --ink-700: 59 54 43; /* #3B362B body */
+    --ink-500: 108 101 81; /* #6C6551 meta, the interviewer's voice */
+    --ink-400: 140 131 107; /* #8C836B control boundaries (3:1) */
+    --ink-300: 222 213 190; /* #DED5BE hairline rules */
+    --ink-200: 234 227 210; /* #EAE3D2 row dividers inside a register */
+    --action: 30 88 81; /* #1E5851 teal: links, buttons, focus, current place */
+    --error: 180 67 42; /* #B4432A terracotta */
+    --evidence: 122 53 72; /* #7A3548 wine: words located in a transcript */
+    --disclosure: 138 90 24; /* #8A5A18 ochre: preview and synthetic */
+    --disclosure-ink: 251 248 241;
+    --success: 63 107 59; /* #3F6B3B retired */
+    --note-shadow: 0 1px 2px rgb(32 29 23 / 0.08);
+  }
+
+  [data-theme='night'] {
+    color-scheme: dark;
+    --paper-0: 26 24 21; /* #1A1815 */
+    --paper-1: 34 31 26; /* #221F1A */
+    --paper-2: 20 18 15; /* #14120F */
+    --ink-900: 236 230 214; /* #ECE6D6 */
+    --ink-700: 207 199 180; /* #CFC7B4 */
+    --ink-500: 167 158 136; /* #A79E88 */
+    --ink-400: 113 106 87; /* #716A57 */
+    --ink-300: 55 51 42; /* #37332A */
+    --ink-200: 45 42 35; /* #2D2A23 */
+    --action: 95 168 158; /* #5FA89E */
+    --error: 217 138 117; /* #D98A75 */
+    --evidence: 201 122 139; /* #C97A8B */
+    --disclosure: 217 168 76; /* #D9A84C */
+    --disclosure-ink: 26 24 21;
+    --success: 140 186 135; /* #8CBA87 retired */
+    --note-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  }
+
   *,
   ::after,
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
+    border-color: rgb(var(--ink-300));
   }
 
-  /* Tailwind 4 placeholders default to the text colour at half opacity; keep v3's gray-400. */
   input::placeholder,
   textarea::placeholder {
-    color: #9ca3af;
+    color: rgb(var(--ink-500));
   }
 
-  /* Tailwind 4 preflight no longer gives buttons a pointer cursor; keep v3's. */
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;
   }
+
+  :is(input, textarea, select, button, summary, [role='button'], a, [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--action));
+    outline-offset: 2px;
+  }
 }
 
+/*
+  The trace, the one meaningful motion: a wine rule draws itself down the
+  left of the turn a citation points to. Used only by Turn.
+*/
+@utility trace-draw {
+  position: relative;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -0.875rem;
+    width: 2px;
+    background: rgb(var(--evidence));
+    transform-origin: top;
+    animation: trace-draw 400ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::before {
+      animation: none;
+    }
+  }
+}
+
+@keyframes trace-draw {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* The ring the 5.x interview page and the demo draw; eslint.config.mjs lists both. */
 @utility trace-ring {
-  /* Evidence trace ring — src/components/DemoSimulation.tsx */
   --tw-ring-color: rgb(var(--evidence));
   --tw-ring-offset-color: rgb(var(--paper-0));
 }
@@ -136,81 +272,22 @@
   }
 }
 
-@layer utilities {
-  /* Verbatim design tokens — RGB triples for Tailwind's <alpha-value> pattern. */
-  :root {
-    --paper-0: 247 243 234; /* #F7F3EA page ground */
-    --paper-1: 251 248 241; /* #FBF8F1 raised sheet */
-    --paper-2: 239 233 218; /* #EFE9DA recessed well */
-    --paper-pop: 255 255 255; /* #FFFFFF rare index-card pop */
-    --ink-900: 32 29 23; /* #201D17 headings/primary */
-    --ink-700: 59 54 43; /* #3B362B body */
-    --ink-500: 116 108 88; /* #746C58 secondary/meta */
-    --ink-300: 222 213 190; /* #DED5BE hairlines */
-    --ink-200: 234 227 210; /* #EAE3D2 faint dividers */
-    --action: 30 88 81; /* #1E5851 teal: links, primary buttons, focus, active nav */
-    --success: 63 107 59; /* #3F6B3B moss */
-    --error: 180 67 42; /* #B4432A terracotta */
-    --evidence: 122 53 72; /* #7A3548 wine — NOT exposed to Tailwind */
-    --disclosure: 150 99 28; /* #96631C ochre — NOT exposed to Tailwind */
-    --disclosure-ink: 251 248 241;
-    --note-shadow: 0 1px 2px rgb(32 29 23 / 0.08);
+@keyframes composing-grow {
+  from {
+    width: 0%;
   }
-  [data-theme='night'] {
-    --paper-0: 26 24 21; /* #1A1815 */
-    --paper-1: 34 31 26; /* #221F1A */
-    --paper-2: 20 18 15; /* #14120F */
-    --paper-pop: 34 31 26;
-    --ink-900: 236 230 214; /* #ECE6D6 */
-    --ink-700: 207 199 180; /* #CFC7B4 */
-    --ink-500: 167 158 136; /* #A79E88 */
-    --ink-300: 55 51 42; /* #37332A */
-    --ink-200: 45 42 35; /* #2D2A23 */
-    --action: 95 168 158; /* #5FA89E */
-    --success: 140 186 135; /* #8CBA87 */
-    --error: 217 138 117; /* #D98A75 */
-    --evidence: 201 122 139; /* #C97A8B */
-    --disclosure: 217 168 76; /* #D9A84C */
-    --disclosure-ink: 26 24 21;
-    --note-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  }
-
-  /* Token focus ring */
-  :is(input, textarea, select, button, [role='button'], a):focus-visible {
-    outline: 2px solid rgb(var(--action));
-    outline-offset: 2px;
-  }
-
-  /* Citation note unfold — src/components/ui/Citation.tsx */
-  .citation-note {
-    animation: citation-unfold 240ms cubic-bezier(0.2, 0, 0, 1);
-  }
-
-  @keyframes citation-unfold {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .citation-note {
-      animation: none;
-    }
+  to {
+    width: 100%;
   }
 }
 
-@layer components {
-  @keyframes composing-grow {
-    from {
-      width: 0%;
-    }
-    to {
-      width: 100%;
-    }
+/* Citation note unfold — src/components/ui/Citation.tsx */
+.citation-note {
+  animation: settle 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .citation-note {
+    animation: none;
   }
 }

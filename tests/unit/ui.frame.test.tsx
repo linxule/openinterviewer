@@ -1,0 +1,51 @@
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { StudyFrame } from '@/components/ui';
+
+function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
+  return (
+    <StudyFrame
+      studyId="s1"
+      studyName="Classroom AI, spring"
+      project={{ name: 'Teachers and AI', href: '/projects/p1' }}
+      place="interviews"
+      heading="Interview 12"
+      role="write"
+      {...props}
+    >
+      <p>Body</p>
+    </StudyFrame>
+  );
+}
+
+describe('StudyFrame', () => {
+  it('links the five places, marks the current one, and lands focus on the heading', () => {
+    render(frame());
+    const nav = screen.getByRole('navigation', { name: 'Study' });
+    const links = within(nav).getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Overview', '/studies/s1'],
+      ['Protocol', '/studies/s1/protocol'],
+      ['Interviews', '/studies/s1/interviews'],
+      ['Analysis', '/studies/s1/analysis'],
+      ['Files', '/studies/s1/files'],
+    ]);
+    expect(within(nav).getByRole('link', { name: 'Interviews' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('heading', { level: 1, name: 'Interview 12' })).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Teachers and AI' })).toHaveAttribute('href', '/projects/p1');
+  });
+
+  it('moves focus to the new heading when the place changes', () => {
+    const { rerender } = render(frame());
+    screen.getByRole('link', { name: 'Teachers and AI' }).focus();
+    rerender(frame({ place: 'analysis', heading: 'Analysis' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Analysis' })).toHaveFocus();
+  });
+
+  it('says once that a reader can read, and says nothing to an editor', () => {
+    const { rerender } = render(frame({ role: 'read' }));
+    expect(screen.getByText('You can read this project')).toBeInTheDocument();
+    rerender(frame({ role: 'write' }));
+    expect(screen.queryByText(/You can read/)).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,33 @@
+import type { Ending } from '@/lib/conversation/types';
+import type { ProjectRole } from '@/lib/people/types';
+
+/** A study's five places, in the order the frame shows them. `segment` is the path after `/studies/[id]`. */
+export const PLACES = [
+  { id: 'overview', label: 'Overview', segment: '' },
+  { id: 'protocol', label: 'Protocol', segment: '/protocol' },
+  { id: 'interviews', label: 'Interviews', segment: '/interviews' },
+  { id: 'analysis', label: 'Analysis', segment: '/analysis' },
+  { id: 'files', label: 'Files', segment: '/files' },
+] as const;
+export type Place = (typeof PLACES)[number]['id'];
+
+/** The role as a person reads it: by what it lets them do. */
+export const ROLE_WORDS: Record<ProjectRole, string> = {
+  read: 'Can read',
+  write: 'Can edit',
+  owner: 'Owner',
+};
+
+/** How an interview ended, in words that claim no intent. */
+export const ENDING_WORDS: Record<Ending, string> = {
+  concluded: 'Complete',
+  finished: 'Participant chose Finish',
+  lapsed: 'Time limit reached',
+  'ended-by-researcher': 'Ended from the study page',
+  'link-revoked': 'Link revoked',
+};
+
+/** The browser tab's title for a place: "Interviews · Classroom AI, spring". */
+export function placeTitle(heading: string, studyName: string): string {
+  return `${heading} · ${studyName}`;
+}

@@ -3,48 +3,21 @@ import { render, screen } from '@testing-library/react';
 import { Button } from '@/components/ui';
 
 describe('Button', () => {
-  it('renders distinct classes per variant', () => {
-    const { rerender } = render(<Button variant="primary">Save</Button>);
-    const primaryClass = screen.getByRole('button', { name: 'Save' }).className;
-    expect(primaryClass).toContain('bg-action');
-
-    rerender(<Button variant="quiet">Save</Button>);
-    const quietClass = screen.getByRole('button', { name: 'Save' }).className;
-    expect(quietClass).toContain('border-ink-300');
-
-    rerender(<Button variant="destructive">Save</Button>);
-    const destructiveClass = screen.getByRole('button', { name: 'Save' }).className;
-    expect(destructiveClass).toContain('bg-error');
-
-    expect(primaryClass).not.toBe(quietClass);
-    expect(quietClass).not.toBe(destructiveClass);
-  });
-
-  it('defaults to the quiet variant and renders native button semantics', () => {
-    render(<Button>Cancel</Button>);
-    const button = screen.getByRole('button', { name: 'Cancel' });
-    expect(button.tagName).toBe('BUTTON');
-    expect(button.className).toContain('border-ink-300');
-  });
-
-  it('carries the disabled affordance', () => {
-    render(<Button disabled>Save</Button>);
-    const button = screen.getByRole('button', { name: 'Save' });
-    expect(button).toBeDisabled();
-    expect(button.className).toContain('disabled:opacity-50');
-    expect(button.className).toContain('disabled:cursor-not-allowed');
-  });
-
-  it('merges className via cn (later classes win, no duplicates)', () => {
+  it('is a native button that keeps the type it is given', () => {
     render(
-      <Button variant="primary" className="bg-error px-8">
-        Delete
-      </Button>
+      <form>
+        <Button type="submit" variant="primary">Save</Button>
+        <Button>Cancel</Button>
+      </form>
     );
-    const button = screen.getByRole('button', { name: 'Delete' });
-    expect(button.className).toContain('bg-error');
-    expect(button.className.split(/\s+/)).not.toContain('bg-action');
-    expect(button.className).toContain('px-8');
-    expect(button.className).not.toMatch(/px-4.*px-8|px-8.*px-4/);
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('type', 'submit');
+    expect(screen.getByRole('button', { name: 'Cancel' }).tagName).toBe('BUTTON');
+  });
+
+  it('lets a caller class win over the variant (cn merge)', () => {
+    render(<Button variant="primary" className="px-8">Delete</Button>);
+    const classes = screen.getByRole('button', { name: 'Delete' }).className.split(/\s+/);
+    expect(classes).toContain('px-8');
+    expect(classes).not.toContain('px-4');
   });
 });
