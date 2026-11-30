@@ -89,10 +89,6 @@ Every researcher-initiated provider call (preview greeting, turn and analysis, a
 
 There is no fallback: with any of these codes no participant or researcher provider call runs, and queued jobs finish failed/provider (`provider-route-invalid`) without a provider request.
 
-### Gateway disclosure and consent
-
-The transport disclosed at consent (Cloudflare AI Gateway) is recorded with the consent, the saved interview and each analysis generation. A consent page rendered for another transport gets 409 `DISCLOSURE_CHANGED` and must be reopened. The sample workspace's seeded interviews are synthetic and need no disclosure; a participant interview saved in the sample study is checked like any other.
-
 ### AI Gateway operations
 
 - **Before relying on the gateway:** its live behaviour was observed on 24 September 2026: checks on throwaway gateways, every provider end to end on staging, the production acceptance run, and zero stored gateway logs. Repeat the staging procedure after a Cloudflare-side change to AI Gateway or before relying on a provider path that was not exercised.
