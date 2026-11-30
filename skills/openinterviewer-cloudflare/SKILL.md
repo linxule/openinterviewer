@@ -1,106 +1,78 @@
 ---
 name: openinterviewer-cloudflare
-description: Install, update or verify an OpenInterviewer installation on Cloudflare (one Worker + WorkspaceStore Durable Object + analysis Queue) by running the repository's checked-in installer. Use when someone asks to deploy, install, set up, update, redeploy or check OpenInterviewer on Cloudflare or Workers. Not for DNS changes or deleting infrastructure.
+description: Install, update, back up or verify an OpenInterviewer installation on Cloudflare (one Worker, its workspace store Durable Object, an analysis Queue and its own AI Gateway) by running the repository's installer and operator CLI. Use when someone asks to deploy, install, set up, update, upgrade, redeploy or check OpenInterviewer on Cloudflare or Workers. Not for DNS changes or deleting infrastructure.
 ---
 
 # OpenInterviewer on Cloudflare
 
-You operate the checked-in installer. You never improvise a second deployment path: no hand-written `wrangler deploy`, no `wrangler rollback` or `wrangler versions deploy`, no dashboard edits, no resource creation outside `npm run setup:cloudflare`. The authoritative references are `docs/operations/installer.md` (commands, phases, state files) and `docs/operations/runbook.md` (maintenance, backup, restore, rollback).
+You run the repository's installer (`npm run setup:cloudflare`) and operator CLI (`npm run operator:cloudflare`). Never use another way to deploy or change an installation.
+
+Read the document for the task before you act:
+
+- first installation: `docs/install.md`
+- every installer command, option, refusal and exit code: `docs/operations/installer.md`
+- updates, backups, restores, maintenance states, keys, the password, readiness codes and deleting an installation: `docs/operations/runbook.md`
+- moving an installation from 5.4.x: `docs/operations/upgrade-to-6.md`
 
 ## Hard rules
 
-- Obtain explicit authorization from the person before any action that touches their Cloudflare account, creates billable resources, deploys, or uses a provider key. A plan is read-only and needs no authorization beyond running it.
-- Credentials: follow the person's credential policy. Fetch a secret only when they explicitly ask you to, never enumerate a vault, and pass secrets to the installer only through `--secrets-stdin` (JSON on stdin). Never put a secret in a command-line argument, environment dump, file in the repository, log or chat message.
-- Never delete resources, change DNS or custom domains, rotate secrets or the recovery epoch, change the storage jurisdiction, or run a paid provider smoke test unless the person asks for that specific action.
-- Never run `wrangler rollback` or `wrangler versions deploy`. Your shell has no TTY, so wrangler answers its own confirmation prompts yes, including the one that lists a changed `ANALYSIS_RECOVERY_EPOCH`. A rollback across an epoch rotation can bring a restored workspace back to life without the recovery reconciliation. Roll back through `update` from the older commit (runbook, release classification and application rollback).
-- The project's own production installation (the maintained instance) is deployed with this installer from the owner's workstation, like any other installation: `update --install <install> --env production --state-dir <dir> --yes` from a clean checkout of the release commit after `npm ci` and `npm run check:cloudflare` ([section 2](#2-prepare-the-checked-artifact)). Its receipt is in a state directory outside the checkout: use the `--state-dir` the owner names. Deploy it, or run any other `update` operation on it, only on the owner's explicit go-ahead for that run. The `promote-cloudflare` CI job is not its deployment owner and stays unconfigured: do not dispatch it or configure it for this instance ("Maintained instance" in INSTALLER.md).
-- Use the existing `wrangler login` session (`node_modules/.bin/wrangler whoami` shows it) or a `CLOUDFLARE_API_TOKEN` the person already exported. If there is neither, ask the person to run `node_modules/.bin/wrangler login` themselves. When the session reaches several accounts, ask which one and pass `--account-id`.
-- Report unverified things as unverified. `verify` proves configuration and readiness only; it does not prove Queue consumption after inactivity, protected logs, restores, live provider compatibility, or that a custom domain routes to this Worker.
+- Get the person's explicit go-ahead before any action that touches their Cloudflare account, creates billable resources, deploys or uses a provider key. `plan` and `verify` are read-only and need none.
+- Never delete resources, change DNS or custom domains, replace secrets or the recovery epoch, change the jurisdiction or make a paid provider request unless the person asks for that specific action.
+- Pass secrets only on standard input with `--secrets-stdin`, or let the person type them at the hidden prompt. Never put a secret in a command-line argument, a file in the repository, a log or a chat message. Fetch a secret only when the person asks you to. Never read the operator token file.
+- `CF_AI_GATEWAY_ADMIN_TOKEN` goes in the installer's environment only.
+- Never run `wrangler deploy`, `wrangler rollback` or `wrangler versions deploy`, and never edit the Worker in the dashboard. Your shell has no terminal, so `wrangler` answers its own prompts yes, including the one that lists a changed `ANALYSIS_RECOVERY_EPOCH`. Roll back with `update` from the previous release's checkout (runbook, "Roll back a release").
+- Use the existing `wrangler login` session (`node_modules/.bin/wrangler whoami` shows it) or a `CLOUDFLARE_API_TOKEN` the person already set. If there is neither, ask the person to run `node_modules/.bin/wrangler login`. If the session reaches several accounts, ask which one and pass `--account-id`.
+- Treat every refusal as a reason to stop and ask: a collision, drift, a resource the installer cannot show it created, or a gateway that breaks the policy. Never delete, rename, adopt or correct something to get past one.
+- Report what `verify` does not check as unchecked (installer reference, "What verify does not check").
 
-## 1. Establish intent and target
+## Establish the task
 
-Ask only what you cannot determine:
+Ask only what you cannot find out:
 
-- Install or update? For an update, the installation name and environment must match an existing receipt in `cloudflare/installations/<install>-<env>/receipt.json` (or `<dir>/<install>-<env>/receipt.json` with `--state-dir <dir>`).
-- Installation name (`[a-z0-9-]`, 1–24 characters) and environment (`production` or `staging`). Staging is always a separate Worker, Queue, Durable Object namespace, secrets and origin.
-- For an update or rollback: is this the project's maintained instance? If so, get the owner's explicit go-ahead for this run and the `--state-dir` that holds its receipt (Hard rules).
-- Fresh install only: the default AI provider (`gemini`, `claude`, `openai` or `openrouter`) and which other providers' keys to bind now (`--provider-keys`, default only the default provider's; more can be added later without a redeploy), the Durable Object jurisdiction (`eu` recommended, `fedramp`, or `none`; it cannot be changed later without a migration), and whether a final HTTPS origin already exists (otherwise the `workers.dev` origin is discovered from the first deploy). A custom domain is attached by the person in the dashboard after the first deploy; the installer never changes DNS or routes.
-- Cloudflare AI Gateway: every installation sends its provider requests through its own gateway, which the installer creates with logging, caching and retries off. The person creates two credentials in the Cloudflare dashboard: a management token with AI Gateway Read and Edit, and an AI Gateway Run token. The participant consent notice names the gateway (the person should confirm the wording is approved for their studies). The runbook's AI Gateway operations section says what was observed live and when. A result for one installation and model does not certify another.
-- For an update, which one operation (one per run): deploy the current release; switch the default provider (`--change-provider`); add or replace provider keys (`--add-provider-key`, `--rotate-provider-key`); replace the Run token (`--rotate-ai-gateway-token`); replace the administrator password (`--rotate-admin-password`); record a key the person deleted by hand (`--forget-provider-key`; the installer never deletes a secret: point the person to the runbook's provider keys section).
-- Restoring data into a new installation is a separate path: install with `--import-target` and follow the runbook (import into a fresh workspace, then recovery activation).
+- Install, update, or one operation on an existing installation? An existing installation has a receipt at `cloudflare/installations/<install>-<env>/receipt.json`, or under the folder given with `--state-dir`.
+- The installation name and environment (`production` or `staging`).
+- For a first installation: the default provider, other provider keys, the jurisdiction and whether a web address exists. The install guide explains each. The jurisdiction cannot be changed later, and it does not cover AI Gateway processing: where participants must be told, the researcher says so in the consent text.
+- For an update: which one operation. Each run does one thing: deploy the release, change the default provider, add, replace or forget provider keys, replace the Run token or change the administrator password.
 
-## 2. Prepare the checked artifact
+## Prepare the release
 
-From a clean checkout of the intended commit: no uncommitted changes and no untracked files that `.gitignore` does not cover. Otherwise:
-
-- `build:cloudflare` still builds, but records `"dirty": true` in `dist/cloudflare/artifact/manifest.json` and its `Artifact ready` line shows `source <commit> dirty`. That artifact can never be deployed.
-- `check:cloudflare` refuses before running any lane: `error: check:cloudflare requires a clean checkout: commit, stash (git stash -u) or remove uncommitted and untracked files first`.
-- `deploy:cloudflare` lists `✗ checkout has uncommitted or untracked files`, then stops with `error: deploy preconditions failed; nothing was uploaded`.
-- `plan` reports the artifact as `not ready` with the line `checkout has uncommitted or untracked files`. `apply`, `resume` and `update` refuse (exit 2) before any remote write: `error: the release artifact is not ready for deployment`, followed by that line.
-
-Ask the person to commit, stash (`git stash -u`) or remove them; never do it yourself. A file the person keeps for this task, such as an `op inject` template, belongs outside the checkout.
-
-`check:cloudflare` runs every lane without credential-like environment variables, including an exported `CLOUDFLARE_API_TOKEN`, and prints the removed names, never values. You do not need to unset anything first.
+The checkout must be clean, with no uncommitted or untracked files. Never commit, stash or delete the person's files: ask them to.
 
 ```bash
 npm ci
-npm run build:cloudflare      # never provisions or deploys
-npm run check:cloudflare      # full local matrix (rebuilds unless -- --skip-build); writes the receipt deploy requires
+npm run build:cloudflare
+npm run check:cloudflare -- --skip-build
 ```
 
-`build:cloudflare` refuses to run while any `.env*` or `.dev.vars*` file other than the `.example` templates is in the repository root (OpenNext would embed its values). Ask the person to move it out of the checkout; never delete or read it yourself. `npm run preview:cloudflare` runs the built artifact locally with synthetic provider responses and no credentials if the person wants to look before installing.
+`build:cloudflare` refuses while a `.env*` or `.dev.vars*` file other than the examples is in the repository root. Ask the person to move it. Never read it.
 
-## 3. Plan (read-only)
+`check:cloudflare` removes credential-like environment variables from its own runs and prints their names.
 
-```bash
-npm run setup:cloudflare -- plan --install <name> --env <env> [--provider <p>] [--jurisdiction <j>] [--origin https://…]
-```
+## Run the installer
 
-Show the person the resources, variables, secret names, billing notes and any collision or drift the plan reports. A reported collision means a resource with the derived name exists without a matching receipt: stop and ask; never adopt it.
+1. Run `plan` and show the person the resources, vars, secret names, notes and any collision.
+2. With the person's go-ahead, run `apply`, `resume` or `update` as the installer reference describes.
+3. Run `verify --install <name> --env <env>`.
 
-## 4. Apply, resume or update (after authorization)
+Exit codes: 0 done, 1 failed, 2 refused before any change, 3 deployed but held in a maintenance state. On exit 3, report it and run `verify` after the person reopens the workspace store.
 
-Fresh install:
+An installation from 5.4.x without its AI Gateway is refused by every command with the 5.4.6 command to run first. Point the person to the upgrade page. This release never adds a gateway to a deployed Worker.
 
-```bash
-<password and provider key JSON> | npm run setup:cloudflare -- apply --install <name> --env <env> \
-  --provider <p> [--provider-keys <p[,p]|all>] --jurisdiction <j> \
-  [--origin https://…] --secrets-stdin --yes --operator-token-file <path outside the repository>
-```
+If an `update` operation stops part way, the same command finishes it. Every other command refuses until it does.
 
-The JSON on stdin is `{"ADMIN_PASSWORD": "…", "<PROVIDER>_API_KEY": "…"}`, with one key per `--provider-keys` entry and `"CF_AI_GATEWAY_TOKEN"` (for example from `op inject` with a template of `op://` references kept outside the checkout, run by the person or with their explicit authorization), piped straight in, never written to a file in the checkout. The password must be at least 16 characters, and its sign-in body `JSON.stringify({ password })` must fit in 1,024 bytes: at most 1,009 ASCII characters. The installer refuses a longer one without printing it; ask the person for a shorter password. The installer generates the session, participant, rate-limit and operator secrets and the recovery epoch itself. Tell the person where the operator token file was written and that it is needed for maintenance, backup and restore; suggest moving it into their password manager. Never read the token file.
+## Run the operator CLI
 
-Interrupted install: `npm run setup:cloudflare -- resume --install <name> --env <env> [--secrets-stdin --operator-token-file <path>] --yes`. The credentials and an operator-token destination are needed again only if the secrets phase had not completed. It continues from the first incomplete phase without duplicating resources or rotating secrets that were already set, and refuses any resource it cannot prove it created. A refusal is a stop-and-ask, never a reason to delete or rename something.
+The operator CLI changes maintenance states, backs up, imports and restores. It reads the administrator password and the operator token from standard input as JSON, or asks for them. Only the person supplies them.
 
-Update an existing installation (same commit rules: build and check first):
+A state change, restore or activation whose reply is lost exits 1 with `outcome unknown`. Never repeat it: run `status` first (runbook, "When the outcome is unknown").
 
-```bash
-npm run setup:cloudflare -- update --install <name> --env <env> --yes
-```
+## Report back
 
-Update refuses configuration drift, identity or jurisdiction changes and an unready artifact before deploying. Switching providers needs `--change-provider --provider <p>`, the new key on stdin (`--secrets-stdin`) when it is not already bound, and the person's explicit request. An interrupted provider change stays recorded as pending in the receipt; rerun the same `update --provider <p> --change-provider` to finish it (other `update`, `resume`, `apply` and `config` runs refuse until it is finished). To bind another provider's key, `update --add-provider-key <p[,p]> --secrets-stdin --yes` with only those keys on stdin; to replace one, `update --rotate-provider-key <p> --secrets-stdin --yes`. Both are one secret upload with no deploy, need the person's explicit request, and finish the same way when rerun after an interruption. To remove a non-default key, the person runs `wrangler secret delete <NAME> --name <worker>` (never do this for them without their explicit request), then `update --forget-provider-key <p[,p]> --yes` records it: no upload, no deploy; it refuses while the key is still bound and prints the delete command, and refuses the default provider. After the delete, a plain `update` must run before the next key operation. `apply` and `resume` need `CF_AI_GATEWAY_ADMIN_TOKEN` in the installer's environment only (for example `op run --env-file <file outside the checkout> -- npm run setup:cloudflare -- …`, run by the person or with their explicit authorization; never pass it on stdin, in argv or in a file in the checkout); `update` and `verify` read the gateway with it when it is present. An installation from 5.4.x without a gateway is refused by every command that acts on it, with the 5.4.6 command that switches it: tell the person to run that from a 5.4.6 checkout first (the installer guide's "Before you upgrade from 5.4.x"); this release never adds a gateway to a deployed Worker. A gateway refusal (collision, settings drift, a failed probe) is a stop-and-ask: never change or delete a gateway. `update --rotate-ai-gateway-token --secrets-stdin --yes` replaces the Run token. `update --rotate-admin-password --secrets-stdin --yes` with `{"ADMIN_PASSWORD": "…"}` replaces the administrator password (one upload, no deploy, only on the person's explicit request); tell the person that researcher sessions signed in before it stay valid until they expire (up to 7 days) and point to the runbook's administrator password section after a leak. Exit 3 means the new version is deployed but the workspace is held by an operator (`draining`, `frozen` or `recovery`); report it and run `verify` after they reopen it.
+Report:
 
-## 5. Verify and hand off
+- the web address and the deployed commit
+- the receipt path and the resource names, never secret values
+- each `verify` result, and whether it read the gateway settings and logs, which needs `CF_AI_GATEWAY_ADMIN_TOKEN`
+- what `verify` does not check
 
-```bash
-npm run setup:cloudflare -- verify --install <name> --env <env> --json
-```
-
-Report, concisely:
-
-- canonical URL (`APP_BASE_URL`) and the deployed commit / artifact hash from the receipt;
-- the receipt path and resource names (no secret values);
-- verification results, and what `verify` does not check (the list under "Verify" in `docs/operations/installer.md`). The runbook's opening section says which procedures have run against a real account and which have not. Do not report a procedure as never exercised, or as certified, beyond what it says;
-- whether `verify` read the gateway settings and stored-log count (only with the management token), and that pass-through to each provider is not verified by `verify`.
-
-For a deploy made outside the installer, such as a CI promotion on an installation that chose CI ownership, `npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>]` checks the config and the readiness of its `APP_BASE_URL` without a receipt. It exits 0 when ready, 1 when not ready, 2 when refused and 3 when held.
-
-An installation deployed by the optional `promote-cloudflare` CI job (not the maintained instance; "Optional: CI-owned deployment" in `docs/operations/installer.md`) needs its installation config stored as the GitHub variable `CLOUDFLARE_INSTALL_CONFIG`. Produce it with:
-
-```bash
-npm run setup:cloudflare -- config --install <name> --env production [--json]
-```
-
-It rewrites `cloudflare/installations/<install>-<env>/wrangler.jsonc` from `receipt.json` and the current `wrangler.jsonc`, and prints that path as its last line (`path` with `--json`). It reads only the receipt and the template and writes only that git-ignored file: no wrangler, deploy, git or network call, and nothing in the person's account. It refuses (exit 2) without a receipt, before the installation cleared its bootstrap (`installation <name> (<env>) is not complete: WORKSPACE_BOOTSTRAP has not been cleared`), with any option that asks for a change (`--provider`, `--yes`, `--secrets-stdin` and the like), and while any installer change is pending. Give the person the path; the file holds names, vars and queue names only. Run it again after `update --change-provider` (key, token and password operations need no rerun), and after any release that changes `wrangler.jsonc` outside the installation-owned fields (`name`, var values, `routes`, `workers_dev`, `account_id`, queue names), for example the compatibility date or flags, Durable Object migrations or bindings, var names or queue settings.
-
-If `verify` fails, report the failing check and the installer's suggested next step. Do not retry deploys in a loop, and do not re-bootstrap a workspace yourself: `docs/operations/installer.md` describes the only safe re-bootstrap case, and it requires the person's decision.
+If `verify` fails, report the failing check and the installer's next step. Do not retry deploys in a loop. Never re-bootstrap a workspace store yourself: the installer reference describes the one safe case, and it needs the person's decision.
