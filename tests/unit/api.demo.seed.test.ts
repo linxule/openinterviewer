@@ -53,7 +53,7 @@ describe('authenticated sample-workspace seed', () => {
     )).toBe(true);
   });
 
-  it('seeds copies of the fixtures on the default provider and keeps its reasoning option', async () => {
+  it('seeds copies of the fixtures on the default provider', async () => {
     handlers.seedSampleWorkspace = () => ({ status: 'seeded', studiesSeeded: 1, interviewsSeeded: 3 });
 
     const response = await POST();
@@ -69,7 +69,7 @@ describe('authenticated sample-workspace seed', () => {
     const input = rpcCalls[1].input as { studies: StoredStudy[]; interviews: Array<{ id: string; studyRevision: number }> };
     expect(input.studies[0]).not.toBe(DEMO_STUDIES[0]);
     expect(input.studies[0].config).not.toBe(DEMO_STUDIES[0].config);
-    expect(input.studies[0].config).toMatchObject({ aiProvider: 'gemini', enableReasoning: true });
+    expect(input.studies[0].config).toMatchObject({ aiProvider: 'gemini' });
     expect(input.interviews.map((interview) => interview.id)).toEqual(DEMO_INTERVIEWS.map((interview) => interview.id));
     expect(input.interviews.every((interview) => interview.studyRevision === input.studies[0].revision)).toBe(true);
   });

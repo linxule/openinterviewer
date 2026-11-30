@@ -5,6 +5,20 @@ import type { EffectiveTransport } from './endpoint';
 import { ProviderFailure } from '../providerErrors';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
 
+/**
+ * How much a model reasons before it answers. The operation and the study
+ * decide it, never the model: a participant waits on a conversation turn, so
+ * it runs low unless the study asks for more; analysis is queued and runs
+ * medium. Every catalog model accepts both levels.
+ */
+export type ReasoningEffort = 'low' | 'medium';
+
+export const ANALYSIS_EFFORT: ReasoningEffort = 'medium';
+
+export function conversationEffort(study: Pick<StudyConfig, 'enableReasoning'>): ReasoningEffort {
+  return study.enableReasoning === true ? 'medium' : 'low';
+}
+
 export const GREETING_DEADLINE_MS = 30_000;
 export const INTERVIEW_DEADLINE_MS = 60_000;
 export const SYNTHESIS_DEADLINE_MS = 120_000;

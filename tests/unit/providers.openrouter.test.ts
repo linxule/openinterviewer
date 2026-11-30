@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OpenRouterProvider, openRouterReasoningEffort } from '@/lib/providers/openrouter';
+import { OpenRouterProvider } from '@/lib/providers/openrouter';
 import { DEFAULT_OPENROUTER_MODEL } from '@/types';
 import { directEndpoint } from './directEndpoint';
 import { makeStudyConfig } from '../fixtures/models';
@@ -52,23 +52,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('openRouterReasoningEffort', () => {
-  it.each([
-    ['openai/gpt-6.2-sol', 'low'],
-    ['openai/gpt-6.1-sol', 'low'],
-    ['anthropic/claude-sonnet-5.5', 'low'],
-    ['google/gemini-3.8-flash', 'low'],
-    ['google/gemini-4-hydrogen', 'low'],
-    ['anthropic/claude-haiku-5.5', 'none'],
-    ['openai/gpt-6-luna', 'none'],
-    ['anthropic/claude-sonnet-5', 'none'],
-    ['anthropic/claude-opus-5', 'none'],
-  ])('%s with reasoning off asks for %s', (model, effort) => {
-    expect(openRouterReasoningEffort(model, false)).toBe(effort);
-    expect(openRouterReasoningEffort(model, true)).toBe('medium');
-  });
-});
-
 describe('OpenRouterProvider', () => {
   it('uses the official OpenRouter SDK and refuses an empty key instead of falling back to env', () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'or-env');
@@ -103,6 +86,7 @@ describe('OpenRouterProvider', () => {
     expect(request.xOpenRouterMetadata).toBe('enabled');
     expect(request.chatRequest.model).toBe(DEFAULT_OPENROUTER_MODEL);
     expect(request.chatRequest.stream).toBe(false);
+    expect(request.chatRequest.reasoning).toEqual({ effort: 'low' });
     expect(request.chatRequest.provider).toEqual({
       requireParameters: true,
       dataCollection: 'deny',

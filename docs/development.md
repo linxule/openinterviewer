@@ -88,13 +88,15 @@ OpenRouter is a routing service. Interview content is sent to the selected upstr
 
 No adapter sends sampling parameters (`temperature`, `top_p`, `top_k`), repairs a response, switches model or falls back to another provider. A Claude refusal fails the call even when the returned text would match the schema.
 
+### Reasoning effort
+
+The operation and the study decide how much a model reasons, never the model. A greeting and a conversation turn run at `low`, because a participant is waiting; a study's "Interviewer reasoning" setting raises its turns to `medium`. Analysis (synthesis, aggregate, exploration, follow-up studies) is queued and always runs at `medium`. Each adapter sends that one value in its provider's field. Claude Haiku 4.5 has no effort setting and runs without thinking.
+
 ### Default models
 
-The defaults shown in study setup are `gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol`, and `openai/gpt-6.2-sol`. A saved study's explicit model takes precedence over environment defaults. For callers without a study, adapters can fall back to the provider-specific `*_MODEL` variable, then `AI_MODEL`, then their built-in default. See the [5.4.6 release notes](releases/v5.4.6.md) for removed picker options and how to migrate a saved study.
+The defaults shown in study setup are `gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol`, and `openai/gpt-6.2-sol`. A study stores its provider and model explicitly; adapters take them as arguments and read nothing from the environment.
 
 - GPT-6 Luna is available as a lower-cost OpenAI choice.
-- GPT-6.1 Sol and GPT-6.2 Sol require reasoning: turning extra reasoning off selects `low`, not the unsupported `none`.
-- Sonnet 5.5 uses `between_tools` when extra reasoning is off.
 - OpenRouter offers curated entries plus a bounded `provider/model` slug. It does not support `openrouter/auto` or promise that every catalog model satisfies this application's strict-schema and zero-data-retention requirements.
 
 ## Project structure

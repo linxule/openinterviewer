@@ -21,7 +21,7 @@ export interface StudyDraft {
   coreQuestions: string[]; topicAreas: string[]; profileSchema: ProfileField[];
   aiBehavior: AIBehavior; aiProvider: AIProviderType; aiModel: string;
   aiProviderCommitment: ProviderCommitment;
-  enableReasoning: boolean | undefined; linkExpiration: LinkExpirationOption;
+  enableReasoning: boolean; linkExpiration: LinkExpirationOption;
   consentText: string; researcherContact: string; thankYouText: string;
   interviewerInstructions: string;
   /** In order; the first is the default and uses consentText/thankYouText. */
@@ -42,7 +42,7 @@ export interface StudyDraft {
   setAiModel(value: string): void;
   setAiProviderCommitment(value: ProviderCommitment): void;
   setAiBehavior(value: AIBehavior): void;
-  setEnableReasoning(value: boolean | undefined): void;
+  setEnableReasoning(value: boolean): void;
   setLinkExpiration(value: LinkExpirationOption): void;
   setConsentText(value: string): void;
   setThankYouText(value: string): void;
@@ -98,9 +98,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
   const [aiProviderCommitment, setAiProviderCommitmentState] = useState<ProviderCommitment>(
     studyConfig?.aiProviderCommitment ?? DEFAULT_PROVIDER_COMMITMENT
   );
-  const [enableReasoning, setEnableReasoningState] = useState<boolean | undefined>(
-    studyConfig?.enableReasoning
-  );
+  const [enableReasoning, setEnableReasoningState] = useState(studyConfig?.enableReasoning === true);
   const [linkExpiration, setLinkExpirationState] = useState<LinkExpirationOption>(
     studyConfig?.linkExpiration || '30days'
   );
@@ -137,7 +135,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
   };
   const setAiModel = (value: string) => { setAiModelState(value); setIsDirty(true); };
   const setAiBehavior = (value: AIBehavior) => { setAiBehaviorState(value); setIsDirty(true); };
-  const setEnableReasoning = (value: boolean | undefined) => { setEnableReasoningState(value); setIsDirty(true); };
+  const setEnableReasoning = (value: boolean) => { setEnableReasoningState(value); setIsDirty(true); };
   const setAiProviderCommitment = (value: ProviderCommitment) => { setAiProviderCommitmentState(value); setIsDirty(true); };
   const setLinkExpiration = (value: LinkExpirationOption) => { setLinkExpirationState(value); setIsDirty(true); };
   const setConsentText = (value: string) => { setConsentTextState(value); setIsDirty(true); };
@@ -263,7 +261,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     setAiProvider(provider);
     setAiModelState(config.aiModel || DEFAULT_MODEL_BY_PROVIDER[provider]);
     setAiProviderCommitmentState(config.aiProviderCommitment ?? DEFAULT_PROVIDER_COMMITMENT);
-    setEnableReasoningState(config.enableReasoning);
+    setEnableReasoningState(config.enableReasoning === true);
     setLinkExpirationState(config.linkExpiration || 'never');
     setConsentTextState(config.consentText);
     setResearcherContactState(config.researcherContact ?? '');
@@ -310,7 +308,7 @@ export function useStudyDraft(studyConfig: StudyConfig | null): StudyDraft {
     aiProvider,
     aiModel,
     aiProviderCommitment,
-    enableReasoning: aiProvider === 'gemini' ? enableReasoning : undefined,
+    enableReasoning: enableReasoning ? true : undefined,
     linkExpiration,
     linksEnabled: mode === 'update' ? baseConfig?.linksEnabled ?? true : true,
     consentText: consentText.trim() || defaultConsentText(researchQuestion, interviewLanguages[0]),

@@ -58,6 +58,9 @@ import {
   providerResult,
   singleAttempt,
   SYNTHESIS_DEADLINE_MS,
+  ANALYSIS_EFFORT,
+  conversationEffort,
+  type ReasoningEffort,
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
@@ -117,34 +120,10 @@ function convertForClaude(node: unknown): unknown {
   return out;
 }
 
-function supportsAdaptiveThinking(model: string): boolean {
-  return /^claude-(?:sonnet|opus|haiku|fable|mythos)-5(?:$|-)/.test(model)
-    || /^claude-(?:sonnet|opus)-4-[678](?:$|-)/.test(model);
-}
-
-function usesBetweenToolsThinking(model: string): boolean {
-  return /^claude-sonnet-5-5(?:$|-)/.test(model);
-}
-
-// Opus 5.5 and every Fable and Mythos 5 model reject both `disabled` and
-// `between_tools`: their thinking cannot be turned off.
-function thinkingAlwaysOn(model: string): boolean {
-  return /^claude-(?:opus-5-5|(?:fable|mythos)-5)(?:$|-)/.test(model);
-}
-
-// SDK 0.127.0 has not yet added Sonnet 5.5's documented wire variant. Keep
-// the extension local to request construction; old models retain their types.
-type ClaudeThinkingConfig = Anthropic.ThinkingConfigParam | { type: 'between_tools' };
-
-export function getClaudeThinkingConfig(
-  model: string,
-  enableReasoning?: boolean,
-): ClaudeThinkingConfig | undefined {
-  if (enableReasoning === false && !thinkingAlwaysOn(model)) {
-    return { type: usesBetweenToolsThinking(model) ? 'between_tools' : 'disabled' };
-  }
-  if (supportsAdaptiveThinking(model)) return { type: 'adaptive', display: 'omitted' };
-  return undefined;
+// Haiku 4.5 is the one catalog model with neither adaptive thinking nor an
+// effort setting; it runs without thinking.
+function takesEffort(model: string): boolean {
+  return !/^claude-haiku-4-5(?:$|-)/.test(model);
 }
 
 export class ClaudeProvider implements AIProvider {
@@ -180,13 +159,13 @@ export class ClaudeProvider implements AIProvider {
     messages: Anthropic.MessageParam[];
     schema: ProviderJsonSchema;
     system?: string;
-    enableReasoning?: boolean;
+    effort: ReasoningEffort;
     maxTokens: number;
     deadlineMs: number;
     operation: string;
     policy?: ProviderExecutionPolicy;
   }) {
-    const thinking = getClaudeThinkingConfig(options.model, options.enableReasoning);
+    const reasons = takesEffort(options.model);
     try {
       return await withProviderDeadline(options.deadlineMs, (signal) =>
         this.client.messages.create({
@@ -194,8 +173,9 @@ export class ClaudeProvider implements AIProvider {
           max_tokens: options.maxTokens,
           messages: options.messages,
           ...(options.system ? { system: options.system } : {}),
-          ...(thinking ? { thinking: thinking as Anthropic.ThinkingConfigParam } : {}),
+          ...(reasons ? { thinking: { type: 'adaptive' as const, display: 'omitted' as const } } : {}),
           output_config: {
+            ...(reasons ? { effort: options.effort } : {}),
             format: {
               type: 'json_schema',
               schema: claudeOutputSchema(options.schema),
@@ -231,7 +211,7 @@ export class ClaudeProvider implements AIProvider {
         questionProgress,
         currentContext,
       ),
-      enableReasoning: studyConfig.enableReasoning,
+      effort: conversationEffort(studyConfig),
       maxTokens: 4096,
       deadlineMs: INTERVIEW_DEADLINE_MS,
       operation: 'interview',
@@ -247,6 +227,7 @@ export class ClaudeProvider implements AIProvider {
           model: this.model,
           max_tokens: 300,
           messages: [{ role: 'user', content: buildGreetingPrompt(studyConfig) }],
+          ...(takesEffort(this.model) ? { output_config: { effort: 'low' as const } } : {}),
         }, {
           signal,
           timeout: GREETING_DEADLINE_MS,
@@ -278,7 +259,7 @@ export class ClaudeProvider implements AIProvider {
         content: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
       }],
       schema: synthesisResponseSchema,
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxTokens: 8192,
       deadlineMs: synthesisDeadlineMs(policy),
       operation: 'synthesis',
@@ -301,7 +282,7 @@ export class ClaudeProvider implements AIProvider {
         content: buildAggregateSynthesisPrompt(studyConfig, syntheses, interviewCount),
       }],
       schema: aggregateSynthesisResponseSchema,
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxTokens: 12_000,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'aggregate-synthesis',
@@ -325,7 +306,7 @@ export class ClaudeProvider implements AIProvider {
       messages: [{ role: 'user', content: buildExplorationPrompt(input) }],
       system: explorationSystemPrompt,
       schema: explorationResponseSchema,
-      enableReasoning: input.studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxTokens: 12_000,
       deadlineMs: attemptPolicy.deadlineMs,
       operation: 'exploration',
@@ -344,7 +325,7 @@ export class ClaudeProvider implements AIProvider {
       model: requestedModel,
       messages: [{ role: 'user', content: buildFollowupPrompt(parentConfig, synthesis) }],
       schema: followupStudyResponseSchema,
-      enableReasoning: parentConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxTokens: 4096,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'follow-up',

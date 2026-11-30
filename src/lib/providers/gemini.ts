@@ -59,20 +59,14 @@ import {
   providerResult,
   singleAttempt,
   SYNTHESIS_DEADLINE_MS,
+  ANALYSIS_EFFORT,
+  conversationEffort,
+  type ReasoningEffort,
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
 import { isKnownProviderModel } from '../providerRegistry';
 import { resolveSynthesisModel } from './synthesisModel';
-
-type GeminiThinkingLevel = 'low' | 'high';
-
-export function getGeminiInteractionThinkingLevel(
-  enableReasoning?: boolean,
-): GeminiThinkingLevel | undefined {
-  if (enableReasoning === undefined) return undefined;
-  return enableReasoning ? 'high' : 'low';
-}
 
 // Gemini's Interactions API response_format.schema rejects these JSON Schema
 // keywords (maxItems confirmed by live bisect 2026-09-05 on gemini-3.8-flash)
@@ -137,14 +131,12 @@ export class GeminiProvider implements AIProvider {
     input: string;
     systemInstruction?: string;
     schema?: ProviderJsonSchema;
-    enableReasoning?: boolean;
+    effort: ReasoningEffort;
     maxOutputTokens?: number;
     deadlineMs: number;
     operation: string;
     policy?: ProviderExecutionPolicy;
   }) {
-    const thinkingLevel = getGeminiInteractionThinkingLevel(options.enableReasoning);
-
     try {
       return await withProviderDeadline(options.deadlineMs, (signal) =>
         this.ai.interactions.create({
@@ -163,12 +155,10 @@ export class GeminiProvider implements AIProvider {
                 },
               }
             : {}),
-          ...(thinkingLevel || options.maxOutputTokens !== undefined
-            ? { generation_config: {
-                ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
-                ...(options.maxOutputTokens !== undefined ? { max_output_tokens: options.maxOutputTokens } : {}),
-              } }
-            : {}),
+          generation_config: {
+            thinking_level: options.effort,
+            ...(options.maxOutputTokens !== undefined ? { max_output_tokens: options.maxOutputTokens } : {}),
+          },
         }, {
           timeout: options.deadlineMs,
           fetchOptions: { signal },
@@ -200,7 +190,7 @@ export class GeminiProvider implements AIProvider {
         currentContext,
       ),
       schema: interviewResponseSchema,
-      enableReasoning: studyConfig.enableReasoning,
+      effort: conversationEffort(studyConfig),
       deadlineMs: INTERVIEW_DEADLINE_MS,
       operation: 'interview',
     });
@@ -212,6 +202,7 @@ export class GeminiProvider implements AIProvider {
     const response = await this.createInteraction({
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
+      effort: 'low',
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',
     });
@@ -233,7 +224,7 @@ export class GeminiProvider implements AIProvider {
       model: requestedModel,
       input: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
       schema: synthesisResponseSchema,
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       deadlineMs: synthesisDeadlineMs(policy),
       operation: 'synthesis',
       policy,
@@ -252,7 +243,7 @@ export class GeminiProvider implements AIProvider {
       model: requestedModel,
       input: buildAggregateSynthesisPrompt(studyConfig, syntheses, interviewCount),
       schema: aggregateSynthesisResponseSchema,
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'aggregate-synthesis',
     });
@@ -275,7 +266,7 @@ export class GeminiProvider implements AIProvider {
       input: buildExplorationPrompt(input),
       systemInstruction: explorationSystemPrompt,
       schema: explorationResponseSchema,
-      enableReasoning: input.studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxOutputTokens: 12_000,
       deadlineMs: attemptPolicy.deadlineMs,
       operation: 'exploration',
@@ -294,7 +285,7 @@ export class GeminiProvider implements AIProvider {
       model: requestedModel,
       input: buildFollowupPrompt(parentConfig, synthesis),
       schema: followupStudyResponseSchema,
-      enableReasoning: parentConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'follow-up',
     });

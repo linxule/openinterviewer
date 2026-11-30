@@ -11,14 +11,14 @@
 //   body, never a raw response, never a key.
 // - Exactly one HTTP attempt per test: explicit single-attempt execution
 //   disables SDK retries. SMOKE_EXPLORATION=1 adds one separate exploration
-//   call, so that opt-in requires authorization for two paid calls in total.
+//   call. SMOKE_TURN=low|medium adds a greeting and one conversation turn at
+//   that reasoning effort (synthesis always runs at medium): two more calls.
 // - On failure the original error is never rethrown: see smokeFailure.ts.
 //
 // Usage (one provider, one credential):
 //   SMOKE_PROVIDER=openai OPENAI_API_KEY=<injected-in-environment> \
 //     npx vitest run --config vitest.smoke.config.mts
-// Optional: SMOKE_MODEL to override the provider's default model;
-// SMOKE_REASONING=off to send the study's "extra reasoning off" setting.
+// Optional: SMOKE_MODEL to override the provider's default model.
 
 import { describe, expect, it } from 'vitest';
 import { getInterviewProvider, isProviderType, type AIProviderKeys } from '@/lib/providers';
@@ -69,7 +69,7 @@ function syntheticStudy(aiProvider: StudyConfig['aiProvider'], aiModel: string):
     aiBehavior: 'standard',
     aiProvider,
     aiModel,
-    ...(process.env.SMOKE_REASONING === 'off' ? { enableReasoning: false } : {}),
+    ...(process.env.SMOKE_TURN === 'medium' ? { enableReasoning: true } : {}),
     consentText: 'Synthetic consent.',
     createdAt: 1_700_000_000_000,
   };
@@ -141,6 +141,31 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
       // detect; do not retry, bring the class back.
       const failure = classifySmokeFailure(error);
       console.log(JSON.stringify({ smoke: 'provider-provenance', provider, requestedModel: model, failure }));
+      throw sanitizedSmokeError(failure);
+    }
+  });
+
+  it.skipIf(!['low', 'medium'].includes(process.env.SMOKE_TURN ?? ''))(`${provider ?? '(none)'}: a greeting and a conversation turn are accepted at the study's reasoning effort`, async () => {
+    if (!provider) return;
+    const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
+    const study = syntheticStudy(provider, model);
+    const adapter = getInterviewProvider(study, directKeys(provider));
+    try {
+      const greeting = await adapter.getInterviewGreeting(study);
+      const turn = await adapter.generateInterviewResponse(
+        TRANSCRIPT.slice(0, 2), study, null,
+        { questionsAsked: [0], total: study.coreQuestions.length, currentPhase: 'core-questions', isComplete: false },
+        '',
+      );
+      console.log(JSON.stringify({
+        smoke: 'conversation-turn', provider, requestedModel: model, effort: process.env.SMOKE_TURN,
+        greeted: greeting.trim().length > 0, replied: turn.message.trim().length > 0,
+      }));
+      expect(greeting.trim().length).toBeGreaterThan(0);
+      expect(turn.message.trim().length).toBeGreaterThan(0);
+    } catch (error) {
+      const failure = classifySmokeFailure(error);
+      console.log(JSON.stringify({ smoke: 'conversation-turn', provider, requestedModel: model, failure }));
       throw sanitizedSmokeError(failure);
     }
   });

@@ -113,7 +113,7 @@ describe('OpenAIProvider', () => {
     expect(body.input).toContain('INTERVIEWER: Hello!');
   });
 
-  it('maps enableReasoning to a Responses API reasoning effort', async () => {
+  it('a conversation turn reasons low, and medium when the study asks for more', async () => {
     createMock.mockResolvedValue(response(JSON.stringify(interviewJson())));
     const provider = new OpenAIProvider(DEFAULT_OPENAI_MODEL, 'sk-test', directEndpoint('openai'));
     const config = studyConfig();
@@ -125,7 +125,7 @@ describe('OpenAIProvider', () => {
       { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
       ''
     );
-    expect(createMock.mock.calls[0][0].reasoning).toBeUndefined();
+    expect(createMock.mock.calls[0][0].reasoning).toEqual({ effort: 'low' });
 
     config.enableReasoning = true;
     await provider.generateInterviewResponse(
@@ -138,12 +138,7 @@ describe('OpenAIProvider', () => {
     expect(createMock.mock.calls[1][0].reasoning).toEqual({ effort: 'medium' });
   });
 
-  it.each([
-    ['gpt-6.2-sol', 'low'],
-    ['gpt-6.1-sol', 'low'],
-    ['gpt-6-sol', 'none'],
-    ['gpt-6-luna', 'none'],
-  ])('%s keeps lower-latency reasoning compatible without sampling overrides', async (model, effort) => {
+  it.each(['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna'])('%s gets the same low effort as every model, without sampling overrides', async (model) => {
     createMock.mockResolvedValue(response(JSON.stringify(interviewJson()), model));
     const provider = new OpenAIProvider(model, 'sk-test', directEndpoint('openai'));
     await provider.generateInterviewResponse(
@@ -154,7 +149,7 @@ describe('OpenAIProvider', () => {
     expect(createMock).toHaveBeenCalledTimes(1);
     const body = createMock.mock.calls[0][0];
     expect(body.model).toBe(model);
-    expect(body.reasoning).toEqual({ effort });
+    expect(body.reasoning).toEqual({ effort: 'low' });
     expect(body).not.toHaveProperty('temperature');
     expect(body).not.toHaveProperty('top_p');
     expect(body).not.toHaveProperty('tools');

@@ -195,8 +195,12 @@ export interface StudyConfig {
   // Link management
   linksEnabled?: boolean;         // Whether participant links are active (default: true)
   linkExpiration?: LinkExpirationOption;  // When links expire (default: 'never')
-  // AI Reasoning
-  enableReasoning?: boolean;      // undefined=auto, true=force on, false=force off
+  /**
+   * true: conversation turns reason at medium instead of low. Absent and
+   * false mean the same. Analysis always runs at medium
+   * (lib/providers/shared.ts).
+   */
+  enableReasoning?: boolean;
 }
 
 // ============================================

@@ -59,6 +59,9 @@ import {
   providerResult,
   singleAttempt,
   SYNTHESIS_DEADLINE_MS,
+  ANALYSIS_EFFORT,
+  conversationEffort,
+  type ReasoningEffort,
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
@@ -91,18 +94,10 @@ type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & 
  * @openrouter/sdk 1.2.117 types `attempts` as optional). None, or more than
  * one selected endpoint, identifies nothing.
  */
-// These models require reasoning: OpenRouter lists no `none` among their
-// supported efforts, so "off" asks for the lowest one they accept.
-const REASONING_REQUIRED = /^(?:openai\/gpt-6\.[12]-sol|anthropic\/claude-sonnet-5\.5|google\/gemini-(?:3\.8-flash|4-[a-z]+))(?:$|[-:])/;
-
 /** Google's models reject the same JSON Schema keywords behind OpenRouter as they do natively. */
 function wireSchema(model: string, schema: ProviderJsonSchema): ProviderJsonSchema {
-  return model.startsWith('google/') ? toGeminiResponseSchema(schema) : schema;
-}
-
-export function openRouterReasoningEffort(model: string, enableReasoning: boolean): 'medium' | 'low' | 'none' {
-  if (enableReasoning) return 'medium';
-  return REASONING_REQUIRED.test(model) ? 'low' : 'none';
+  if (model.startsWith('google/')) return toGeminiResponseSchema(schema);
+  return schema;
 }
 
 export function upstreamProvider(metadata: OpenRouterChatResponse['openrouterMetadata']): string | null {
@@ -153,7 +148,7 @@ export class OpenRouterProvider implements AIProvider {
     system?: string;
     schema?: ProviderJsonSchema;
     schemaName?: string;
-    enableReasoning?: boolean;
+    effort: ReasoningEffort;
     maxCompletionTokens: number;
     deadlineMs: number;
     operation: string;
@@ -174,9 +169,7 @@ export class OpenRouterProvider implements AIProvider {
             stream: false,
             maxCompletionTokens: options.maxCompletionTokens,
             provider: ROUTING_POLICY,
-            ...(options.enableReasoning !== undefined
-              ? { reasoning: { effort: openRouterReasoningEffort(options.model, options.enableReasoning) } }
-              : {}),
+            reasoning: { effort: options.effort },
             ...(options.schema
               ? {
                   responseFormat: {
@@ -225,7 +218,7 @@ export class OpenRouterProvider implements AIProvider {
       ),
       schema: interviewResponseSchema,
       schemaName: 'interview_response',
-      enableReasoning: studyConfig.enableReasoning,
+      effort: conversationEffort(studyConfig),
       maxCompletionTokens: 4096,
       deadlineMs: INTERVIEW_DEADLINE_MS,
       operation: 'interview',
@@ -238,6 +231,7 @@ export class OpenRouterProvider implements AIProvider {
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
       maxCompletionTokens: 500,
+      effort: 'low',
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',
     });
@@ -259,7 +253,7 @@ export class OpenRouterProvider implements AIProvider {
       input: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
       schema: synthesisResponseSchema,
       schemaName: 'interview_synthesis',
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 8192,
       deadlineMs: synthesisDeadlineMs(policy),
       operation: 'synthesis',
@@ -280,7 +274,7 @@ export class OpenRouterProvider implements AIProvider {
       input: buildAggregateSynthesisPrompt(studyConfig, syntheses, interviewCount),
       schema: aggregateSynthesisResponseSchema,
       schemaName: 'aggregate_synthesis',
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 12_000,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'aggregate-synthesis',
@@ -305,7 +299,7 @@ export class OpenRouterProvider implements AIProvider {
       system: explorationSystemPrompt,
       schema: explorationResponseSchema,
       schemaName: 'study_exploration',
-      enableReasoning: input.studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 12_000,
       deadlineMs: attemptPolicy.deadlineMs,
       operation: 'exploration',
@@ -325,7 +319,7 @@ export class OpenRouterProvider implements AIProvider {
       input: buildFollowupPrompt(parentConfig, synthesis),
       schema: followupStudyResponseSchema,
       schemaName: 'followup_study',
-      enableReasoning: parentConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 4096,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'follow-up',

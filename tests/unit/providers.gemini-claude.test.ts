@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeminiProvider } from '@/lib/providers/gemini';
-import { ClaudeProvider, getClaudeThinkingConfig } from '@/lib/providers/claude';
+import { ClaudeProvider } from '@/lib/providers/claude';
 import {
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
@@ -81,7 +81,6 @@ describe('GeminiProvider Interactions API', () => {
     const config = makeStudyConfig({
       aiProvider: 'gemini',
       aiModel: DEFAULT_GEMINI_MODEL,
-      enableReasoning: false,
     });
     const history = Array.from({ length: 12 }, (_, index) => ({
       id: `m${index}`,
@@ -166,36 +165,17 @@ describe('GeminiProvider Interactions API', () => {
   });
 });
 
-describe('getClaudeThinkingConfig', () => {
-  it.each([
-    'claude-opus-5-5',
-    'claude-fable-5',
-    'claude-fable-5-2',
-    'claude-mythos-5-1',
-  ])('%s keeps adaptive thinking when reasoning is off, because it cannot be turned off', (model) => {
-    expect(getClaudeThinkingConfig(model, false)).toEqual({ type: 'adaptive', display: 'omitted' });
-  });
-
-  it('Haiku 5.5 thinks adaptively when reasoning is on or unset, and accepts off', () => {
-    expect(getClaudeThinkingConfig('claude-haiku-5-5', true)).toEqual({ type: 'adaptive', display: 'omitted' });
-    expect(getClaudeThinkingConfig('claude-haiku-5-5')).toEqual({ type: 'adaptive', display: 'omitted' });
-    expect(getClaudeThinkingConfig('claude-haiku-5-5', false)).toEqual({ type: 'disabled' });
-    expect(getClaudeThinkingConfig('claude-haiku-4-5', true)).toBeUndefined();
-  });
-
-  it('still turns thinking off on a dated Opus 5 snapshot', () => {
-    expect(getClaudeThinkingConfig('claude-opus-5-20260801', false)).toEqual({ type: 'disabled' });
-  });
-});
-
 describe('ClaudeProvider native structured output', () => {
   it.each([
-    ['claude-sonnet-5-5', { type: 'between_tools' }],
-    ['claude-sonnet-5', { type: 'disabled' }],
-    ['claude-haiku-4-5', { type: 'disabled' }],
-    // Thinking cannot be turned off on these models.
-    ['claude-fable-5', { type: 'adaptive', display: 'omitted' }],
-  ])('%s uses compatible reasoning-off semantics without forced tools or sampling', async (model, thinking) => {
+    ['claude-sonnet-5-5', undefined, { type: 'adaptive', display: 'omitted' }, 'low'],
+    ['claude-sonnet-5-5', false, { type: 'adaptive', display: 'omitted' }, 'low'],
+    ['claude-sonnet-5-5', true, { type: 'adaptive', display: 'omitted' }, 'medium'],
+    ['claude-opus-5-5', undefined, { type: 'adaptive', display: 'omitted' }, 'low'],
+    ['claude-haiku-5-5', undefined, { type: 'adaptive', display: 'omitted' }, 'low'],
+    ['claude-fable-5', true, { type: 'adaptive', display: 'omitted' }, 'medium'],
+    // The one catalog model with neither adaptive thinking nor an effort setting.
+    ['claude-haiku-4-5', true, undefined, undefined],
+  ])('%s with the study switch %s sends thinking %j at effort %s, without forced tools or sampling', async (model, enableReasoning, thinking, effort) => {
     claudeCreateMock.mockResolvedValue({
       content: [
         { type: 'redacted_thinking', data: 'opaque synthetic block' },
@@ -206,7 +186,7 @@ describe('ClaudeProvider native structured output', () => {
     const provider = new ClaudeProvider(model, 'claude-test', directEndpoint('claude'));
     const result = await provider.generateInterviewResponse(
       [{ id: 'm1', role: 'user', content: 'Hello', timestamp: 1 }],
-      makeStudyConfig({ aiProvider: 'claude', aiModel: model, enableReasoning: false }),
+      makeStudyConfig({ aiProvider: 'claude', aiModel: model, enableReasoning }),
       null, progress, '',
     );
 
@@ -214,6 +194,7 @@ describe('ClaudeProvider native structured output', () => {
     expect(claudeCreateMock).toHaveBeenCalledTimes(1);
     const request = claudeCreateMock.mock.calls[0][0];
     expect(request.thinking).toEqual(thinking);
+    expect(request.output_config.effort).toBe(effort);
     expect(request.output_config.format.type).toBe('json_schema');
     expect(request.output_config.format.schema.additionalProperties).toBe(false);
     expect(request.messages).toEqual([{ role: 'user', content: 'Hello' }]);
@@ -266,6 +247,7 @@ describe('ClaudeProvider native structured output', () => {
     expect(request.output_config.format).toMatchObject({ type: 'json_schema' });
     expect(request.output_config.format.schema.additionalProperties).toBe(false);
     expect(request.thinking).toEqual({ type: 'adaptive', display: 'omitted' });
+    expect(request.output_config.effort).toBe('medium');
     expect(request.tools).toBeUndefined();
     expect(request.tool_choice).toBeUndefined();
   });

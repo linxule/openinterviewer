@@ -137,8 +137,6 @@ export function ProviderSection({
   isCustomOpenRouterModel,
   onOpenSelfHost,
 }: ProviderSectionProps) {
-  const showReasoningControl = draft.aiProvider === 'gemini';
-
   // The four fail-closed status blocks are not editing affordances: they
   // render byte-identically in both read and edit mode.
   const statusBlocks = (
@@ -184,11 +182,7 @@ export function ProviderSection({
           <Coordinate className="block">
             participants told: {COMMITMENT_OPTIONS.find(option => option.id === draft.aiProviderCommitment)?.summary}
           </Coordinate>
-          {showReasoningControl ? (
-            <Coordinate className="block">
-              reasoning: {draft.enableReasoning === undefined ? 'automatic' : draft.enableReasoning ? 'more thinking' : 'minimize thinking'}
-            </Coordinate>
-          ) : null}
+          <Coordinate className="block">interviewer reasoning: {draft.enableReasoning ? 'medium' : 'low'}</Coordinate>
           {statusBlocks}
         </div>
       }
@@ -317,28 +311,20 @@ export function ProviderSection({
         })}
       </fieldset>
 
-      {/* Keep the legacy reasoning control Gemini-only until the stored
-          study contract supports provider-specific reasoning options. */}
-      {showReasoningControl && (
-        <Field
-          label="AI Reasoning Mode"
-          htmlFor="study-reasoning-mode"
-          hint="Automatic lets Gemini choose a supported interview budget and uses high thinking for synthesis. Minimize uses each model's lowest supported interview setting and the synthesis model's low setting."
+      <Field
+        label="Interviewer reasoning"
+        htmlFor="study-reasoning-mode"
+        hint="How much the AI reasons before each reply to a participant. Low keeps replies quick; medium can improve follow-up questions and makes each reply slower and costlier. Analysis always runs at medium."
+      >
+        <select
+          value={draft.enableReasoning ? 'medium' : 'low'}
+          onChange={(e) => draft.setEnableReasoning(e.target.value === 'medium')}
+          className="w-full"
         >
-          <select
-            value={draft.enableReasoning === undefined ? 'auto' : draft.enableReasoning ? 'on' : 'off'}
-            onChange={(e) => {
-              const v = e.target.value;
-              draft.setEnableReasoning(v === 'auto' ? undefined : v === 'on');
-            }}
-            className="w-full"
-          >
-            <option value="auto">Automatic (recommended)</option>
-            <option value="on">More thinking</option>
-            <option value="off">Minimize thinking</option>
-          </select>
-        </Field>
-      )}
+          <option value="low">Low (default)</option>
+          <option value="medium">Medium</option>
+        </select>
+      </Field>
 
       <InvalidModelNotice
         selectedModelValid={selectedModelValid}

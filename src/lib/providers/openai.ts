@@ -59,22 +59,14 @@ import {
   providerResult,
   singleAttempt,
   SYNTHESIS_DEADLINE_MS,
+  ANALYSIS_EFFORT,
+  conversationEffort,
+  type ReasoningEffort,
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
 import { isKnownProviderModel } from '../providerRegistry';
 import { resolveSynthesisModel } from './synthesisModel';
-
-export function getOpenAIReasoning(
-  enableReasoning?: boolean,
-  model?: string,
-): OpenAI.Responses.ResponseCreateParams['reasoning'] {
-  if (enableReasoning === undefined) return undefined;
-  // GPT-6.1/6.2 Sol and Astra require reasoning. The low setting honors the
-  // researcher's lower-latency intent without sending an unsupported `none`.
-  const requiresReasoning = /^gpt-6(?:\.[12]-sol|(?:\.2)?-astra)(?:$|-)/.test(model ?? '');
-  return { effort: enableReasoning ? 'medium' : requiresReasoning ? 'low' : 'none' };
-}
 
 export class OpenAIProvider implements AIProvider {
   private readonly client: OpenAI;
@@ -111,7 +103,7 @@ export class OpenAIProvider implements AIProvider {
     instructions?: string;
     schema?: ProviderJsonSchema;
     schemaName?: string;
-    enableReasoning?: boolean;
+    effort: ReasoningEffort;
     maxOutputTokens: number;
     deadlineMs: number;
     operation: string;
@@ -137,9 +129,7 @@ export class OpenAIProvider implements AIProvider {
                 },
               }
             : {}),
-          ...(getOpenAIReasoning(options.enableReasoning, options.model)
-            ? { reasoning: getOpenAIReasoning(options.enableReasoning, options.model) }
-            : {}),
+          reasoning: { effort: options.effort },
         }, {
           signal,
           timeout: options.deadlineMs,
@@ -171,7 +161,7 @@ export class OpenAIProvider implements AIProvider {
       ),
       schema: interviewResponseSchema,
       schemaName: 'interview_response',
-      enableReasoning: studyConfig.enableReasoning,
+      effort: conversationEffort(studyConfig),
       maxOutputTokens: 4096,
       deadlineMs: INTERVIEW_DEADLINE_MS,
       operation: 'interview',
@@ -184,6 +174,7 @@ export class OpenAIProvider implements AIProvider {
       model: this.model,
       input: buildGreetingPrompt(studyConfig),
       maxOutputTokens: 500,
+      effort: 'low',
       deadlineMs: GREETING_DEADLINE_MS,
       operation: 'greeting',
     });
@@ -206,7 +197,7 @@ export class OpenAIProvider implements AIProvider {
       input: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
       schema: synthesisResponseSchema,
       schemaName: 'interview_synthesis',
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxOutputTokens: 8192,
       deadlineMs: synthesisDeadlineMs(policy),
       operation: 'synthesis',
@@ -227,7 +218,7 @@ export class OpenAIProvider implements AIProvider {
       input: buildAggregateSynthesisPrompt(studyConfig, syntheses, interviewCount),
       schema: aggregateSynthesisResponseSchema,
       schemaName: 'aggregate_synthesis',
-      enableReasoning: studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxOutputTokens: 12_000,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'aggregate-synthesis',
@@ -252,7 +243,7 @@ export class OpenAIProvider implements AIProvider {
       instructions: explorationSystemPrompt,
       schema: explorationResponseSchema,
       schemaName: 'study_exploration',
-      enableReasoning: input.studyConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxOutputTokens: 12_000,
       deadlineMs: attemptPolicy.deadlineMs,
       operation: 'exploration',
@@ -272,7 +263,7 @@ export class OpenAIProvider implements AIProvider {
       input: buildFollowupPrompt(parentConfig, synthesis),
       schema: followupStudyResponseSchema,
       schemaName: 'followup_study',
-      enableReasoning: parentConfig.enableReasoning ?? true,
+      effort: ANALYSIS_EFFORT,
       maxOutputTokens: 4096,
       deadlineMs: SYNTHESIS_DEADLINE_MS,
       operation: 'follow-up',

@@ -192,11 +192,11 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.getByRole('radio', { name: /Anthropic Claude/ })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /^OpenAI/ })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /OpenRouter/ })).toBeInTheDocument();
-    expect(screen.getByLabelText('AI Reasoning Mode')).toBeInTheDocument();
+    expect(screen.getByLabelText('Interviewer reasoning')).toHaveValue('low');
 
     fireEvent.click(screen.getByRole('radio', { name: /^OpenAI/ }));
     expect(screen.getByLabelText('Model')).toHaveValue(DEFAULT_MODEL_BY_PROVIDER.openai);
-    expect(screen.queryByLabelText('AI Reasoning Mode')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Interviewer reasoning')).toHaveValue('low');
 
     fireEvent.click(screen.getByRole('radio', { name: /OpenRouter/ }));
     expect(screen.getByLabelText('Model')).toHaveValue(DEFAULT_MODEL_BY_PROVIDER.openrouter);
@@ -236,7 +236,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.queryByRole('radio', { name: /^OpenAI/ })).not.toBeInTheDocument();
   });
 
-  it('names Cloudflare AI Gateway, keeps every bound provider and the reasoning control', async () => {
+  it('names Cloudflare AI Gateway and keeps every bound provider and the reasoning control', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = {
       aiTransport: 'cloudflare-gateway',
@@ -257,7 +257,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
       expect(screen.getByRole('radio', { name })).toBeInTheDocument();
     }
     fireEvent.click(screen.getByRole('radio', { name: /Google Gemini/ }));
-    expect(screen.getByLabelText('AI Reasoning Mode')).toBeInTheDocument();
+    expect(screen.getByLabelText('Interviewer reasoning')).toBeInTheDocument();
   });
 
   it.each(['gateway', 'carrier-pigeon', undefined])('fails closed on the unsupported transport %j in the provider status', async (aiTransport) => {

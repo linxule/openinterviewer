@@ -117,10 +117,6 @@ export async function POST() {
     for (const study of studiesToSeed) {
       study.config.aiProvider = aiProvider;
       study.config.aiModel = DEFAULT_MODEL_BY_PROVIDER[aiProvider];
-      if (aiProvider !== 'gemini') {
-        // The reasoning toggle is a Gemini-only study option.
-        delete study.config.enableReasoning;
-      }
     }
 
     // One domain operation: the store refuses a collision with an already

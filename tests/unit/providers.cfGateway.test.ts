@@ -348,10 +348,10 @@ describe('new native model parameters through Cloudflare AI Gateway', () => {
     expect(captured[0].body).not.toHaveProperty('temperature');
     expect(captured[0].body).not.toHaveProperty('top_p');
     if (provider === 'claude') {
-      expect(captured[0].body.thinking).toEqual({ type: 'between_tools' });
-      expect(captured[0].body.output_config).toMatchObject({ format: { type: 'json_schema', schema: { additionalProperties: false } } });
+      expect(captured[0].body.thinking).toEqual({ type: 'adaptive', display: 'omitted' });
+      expect(captured[0].body.output_config).toMatchObject({ effort: 'medium', format: { type: 'json_schema', schema: { additionalProperties: false } } });
     } else {
-      expect(captured[0].body.reasoning).toEqual({ effort: 'low' });
+      expect(captured[0].body.reasoning).toEqual({ effort: 'medium' });
       expect(captured[0].body.store).toBe(false);
       expect(captured[0].body.text).toMatchObject({ format: { type: 'json_schema', strict: true } });
     }
