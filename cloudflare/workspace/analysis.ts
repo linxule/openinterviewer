@@ -910,7 +910,6 @@ export const requestReading: ResearcherStep<'requestReading'> = notBuilt;
 export const requestCrossCase: ResearcherStep<'requestCrossCase'> = notBuilt;
 export const listReadings: ResearcherStep<'listReadings'> = notBuilt;
 export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = notBuilt;
-export const setDecision: ResearcherStep<'setDecision'> = notBuilt;
 /** The queue consumer's fenced steps on one run. */
 export const claimRun: OpenStep<'claimRun'> = notBuilt;
 export const startRun: OpenStep<'startRun'> = notBuilt;

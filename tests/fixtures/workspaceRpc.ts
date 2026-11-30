@@ -85,6 +85,7 @@ export type WorkspaceRpc =
   | 'revokeLink'
   | 'listInterviews'
   | 'readInterview'
+  | 'searchInterviews'
   | 'deleteInterview'
   | 'listReadings'
   | 'listCrossCaseReadings'

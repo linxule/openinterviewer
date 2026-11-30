@@ -850,6 +850,7 @@ const REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']
   revokeLink: researcherReplies<Methods.RevokeLinkReply>({ revoked: true }),
   listInterviews: researcherReplies<Methods.ListInterviewsReply>({ interviews: true }),
   readInterview: researcherReplies<Methods.ReadInterviewReply>({ found: true }),
+  searchInterviews: researcherReplies<Methods.SearchInterviewsReply>({ matches: true }),
   deleteInterview: researcherReplies<Methods.DeleteInterviewReply>({ deleted: true }),
   listReadings: researcherReplies<Methods.ListReadingsReply>({ readings: true }),
   listCrossCaseReadings: researcherReplies<Methods.ListCrossCaseReadingsReply>({ 'cross-case-readings': true }),

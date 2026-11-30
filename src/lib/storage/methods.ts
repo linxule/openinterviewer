@@ -582,6 +582,7 @@ export type MethodTypes = {
   revokeLink: { input: RevokeLinkInput; reply: RevokeLinkReply };
   listInterviews: { input: ListInterviewsInput; reply: ListInterviewsReply };
   readInterview: { input: ReadInterviewInput; reply: ReadInterviewReply };
+  searchInterviews: { input: SearchInterviewsInput; reply: SearchInterviewsReply };
   deleteInterview: { input: DeleteInterviewInput; reply: DeleteInterviewReply };
   listReadings: { input: ListReadingsInput; reply: ListReadingsReply };
   listCrossCaseReadings: { input: ListCrossCaseReadingsInput; reply: ListCrossCaseReadingsReply };
@@ -645,6 +646,7 @@ export const METHOD_WRITES = {
   revokeLink: true,
   listInterviews: false,
   readInterview: false,
+  searchInterviews: false,
   deleteInterview: true,
   listReadings: false,
   listCrossCaseReadings: false,

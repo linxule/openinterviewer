@@ -35,6 +35,7 @@ import * as revisions from './revisions';
 import * as conversation from './conversation';
 import * as passages from './passages';
 import * as memos from './memos';
+import * as transcript from './transcript';
 import type { Actor } from '../../src/lib/people/types';
 
 type Held = { status: 'held'; reason: Port.WorkspaceHoldReason };
@@ -340,6 +341,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async readInterview(input: M.ReadInterviewInput): Promise<ObjectReply<'readInterview'>> {
     return this.researcher('readInterview', input, study, conversation.readInterview);
   }
+  async searchInterviews(input: M.SearchInterviewsInput): Promise<ObjectReply<'searchInterviews'>> {
+    return this.researcher('searchInterviews', input, study, transcript.searchInterviews);
+  }
   async deleteInterview(input: M.DeleteInterviewInput): Promise<ObjectReply<'deleteInterview'>> {
     return this.researcher('deleteInterview', input, interview, conversation.deleteInterview);
   }
@@ -374,7 +378,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return this.researcher('addPassage', input, interview, passages.addPassage);
   }
   async setDecision(input: M.SetDecisionInput): Promise<ObjectReply<'setDecision'>> {
-    return this.researcher('setDecision', input, decisionTarget, analysis.setDecision);
+    return this.researcher('setDecision', input, decisionTarget, passages.setDecision);
   }
   async listMemos(input: M.ListMemosInput): Promise<ObjectReply<'listMemos'>> {
     return this.researcher('listMemos', input, study, memos.listMemos);

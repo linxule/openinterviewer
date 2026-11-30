@@ -78,6 +78,7 @@ export const METHOD_ACTIONS = {
   revokeLink: 'collect',
   listInterviews: 'see',
   readInterview: 'see',
+  searchInterviews: 'see',
   deleteInterview: 'delete-interview',
   listReadings: 'see',
   listCrossCaseReadings: 'see',
