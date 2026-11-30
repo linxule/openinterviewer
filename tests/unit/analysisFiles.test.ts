@@ -154,6 +154,12 @@ describe('analysis file builders', () => {
     expect(analysisProfileRows(interview)).not.toContain('not-answered');
   });
 
+  it('reports direct transport only for a synthesis stored without a recorded route', () => {
+    const interview = fixture();
+    delete interview.aiTransport;
+    expect(analysisInterview(interview).analysis.transport).toBe('direct');
+  });
+
   it('never backfills absent snapshot, language, revision, consent or execution provenance', () => {
     const interview = makeStoredInterview({ createdAt: base, completedAt: base, participantProfile: fixture().participantProfile });
     const record = JSON.parse(analysisJsonLine(interview));
@@ -161,7 +167,8 @@ describe('analysis file builders', () => {
     expect(record.interview).not.toHaveProperty('voiceInput');
     expect(record.interview).not.toHaveProperty('language');
     expect(record.consent).toEqual({ conductedBy: {} });
-    expect(record.analysis).toEqual({ status: 'pending', transport: 'direct' });
+    expect(record.analysis).toEqual({ status: 'pending' });
+    expect(parseCsv(analysisInterviewsRow(interview, []))[0][parseCsv(analysisInterviewsHeader([]))[0].indexOf('analysis_transport')]).toBe('');
     expect(record.profile.fields.every((field: { label: string }) => field.label === DEFINITION_UNAVAILABLE)).toBe(true);
     interview.collectionConfig = makeStudyConfig();
     expect(analysisInterview(interview).interview.voiceInput).toBe('off');

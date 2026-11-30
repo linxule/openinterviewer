@@ -41,6 +41,15 @@ describe('new study project intent', () => {
     expect(writes.map(w => w.method)).toEqual(['POST', 'PUT']);
     expect(writes[0].body.config).not.toHaveProperty('projectId'); expect(writes[1].body).toEqual({ projectId });
   });
+  it('assigns the project when the provider status request failed', async () => {
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === '/api/config/status'
+      ? Promise.resolve(Response.json({ error: 'unavailable' }, { status: 503 }))
+      : original(url, init));
+    render(<StudySetup />); await save();
+    await waitFor(() => expect(routing.push).toHaveBeenCalledWith(`/studies/${studyId}`));
+    expect(writes.map(w => w.method)).toEqual(['POST', 'PUT']);
+  });
   it('navigates to the saved study with the failure notice after failed assignment, without a second POST or pending record', async () => {
     assignmentFails = true; render(<StudySetup />); await save();
     await waitFor(() => expect(routing.push).toHaveBeenCalledWith(`/studies/${studyId}?projectAssignmentFailed=1`));

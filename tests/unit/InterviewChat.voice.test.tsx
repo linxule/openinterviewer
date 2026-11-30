@@ -68,6 +68,21 @@ describe('participant voice input', () => {
     expect(screen.queryByRole('button', { name: 'Start voice input' })).not.toBeInTheDocument();
   });
 
+  it('a turn refused because the study changed disables the microphone with the answer box and Send', async () => {
+    const { ApiRequestError } = await vi.importActual<typeof import('@/services/interviewApi')>('@/services/interviewApi');
+    interviewApiMock.generateInterviewResponse.mockRejectedValue(new ApiRequestError(409, null, 'STUDY_CHANGED'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    seed('browser');
+    render(<InterviewChat />);
+    fireEvent.change(screen.getByLabelText('Your response'), { target: { value: 'An answer.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: 'Start voice input' })).toBeDisabled();
+    expect(screen.getByLabelText('Your response')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
   it('browser dictation adds the recognized text to the answer for review and never sends it', async () => {
     seed('browser', { interviewLanguages: ['en', 'ja'], consentTextTranslations: { ja: '同意' } });
     useStore.setState({ participantLanguage: 'ja' });

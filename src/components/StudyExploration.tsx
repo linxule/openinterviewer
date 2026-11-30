@@ -23,12 +23,22 @@ const SUGGESTIONS = [
 
 const MAX_LOCAL_RECOVERY_BYTES = 1024 * 1024;
 
-/** This tab's unsaved complete answers. A value in any other shape is dropped. */
+/**
+ * This tab's unsaved complete answers. The earlier `{ version: 1, copies: [{ answer, ... }] }`
+ * shape is projected onto its answers: it may hold the only copy of a paid answer.
+ * A value in any other shape is dropped.
+ */
 function readRecoveryCopies(key: string, studyId: string): ExplorationAnswer[] {
   const raw = sessionStorage.getItem(key);
   if (!raw) return [];
   if (new TextEncoder().encode(raw).byteLength > MAX_LOCAL_RECOVERY_BYTES) throw new Error('oversize local recovery');
-  const value: unknown = JSON.parse(raw);
+  const stored: unknown = JSON.parse(raw);
+  const earlier = typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+    ? (stored as { copies?: unknown }).copies
+    : undefined;
+  const value: unknown = Array.isArray(earlier)
+    ? earlier.map(copy => (typeof copy === 'object' && copy !== null ? (copy as { answer?: unknown }).answer : undefined))
+    : stored;
   if (!Array.isArray(value)) { sessionStorage.removeItem(key); return []; }
   if (!value.every((answer): answer is ExplorationAnswer => isExplorationAnswer(answer)
     && answer.studyId === studyId && answer.status === 'complete')) throw new Error('invalid local recovery');

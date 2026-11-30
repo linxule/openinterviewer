@@ -200,15 +200,15 @@ export async function listParticipantLinks(ws: WorkspaceContext, input: Rpc.List
     const maximum = Math.max(1, Math.min(input.maximum, MAX_ACTIVE_LINKS));
     return ws.storage.transactionSync((): Port.LinkListOutcome => {
       if (!gate(ws, 'read').ok) return { status: 'unavailable' };
-      // Revoked links stay listed; expired ones do not.
+      // Revoked and expired links stay listed until cleanup removes them: an
+      // admitted session outlives its link's expiry and can still be revoked.
       const rows = ws.sql
         .exec<LinkRow>(
           `SELECT ${LINK_COLUMNS} FROM participant_links
-            WHERE study_id = ? AND (expires_at IS NULL OR expires_at > ?)
+            WHERE study_id = ?
             ORDER BY created_at DESC, id ASC
             LIMIT ?`,
           input.studyId,
-          input.now,
           maximum + 1,
         )
         .toArray();
@@ -251,9 +251,7 @@ export async function revokeParticipantLink(ws: WorkspaceContext, input: Rpc.Rev
         logCorruptRecord('revokeParticipantLink');
         return { status: 'unavailable' };
       }
-      // Fixed order: owner, then expiry, then revocation.
       if (link.studyId !== studyId) return { status: 'owner-conflict' };
-      if (link.expiresAt !== null && link.expiresAt <= now) return { status: 'not-found' };
       if (link.revokedAt !== null) return { status: 'already-revoked' };
       ws.sql.exec(`UPDATE participant_links SET revoked_at = ? WHERE id = ?`, now, linkId);
       return { status: 'revoked', revokedAt: now };

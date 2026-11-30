@@ -10,6 +10,7 @@ import { StoredStudy } from '@/types';
 import type { AIProviderKeys } from './providers';
 import { resolveProviderRoute, type ProviderRoute } from './providers/endpoint';
 import { PROVIDER_KEY_NAMES } from './providerRegistry';
+import { missingProviderCredential } from './providerAvailability';
 import { logRequestFailure } from './requestLog';
 import { STUDY_CHANGED_CODE } from './studyChanged';
 
@@ -265,6 +266,14 @@ function participantWorkspace():
   }
 }
 
+function hasProviderCredential(context: ResearcherContext, study: StoredStudy): boolean {
+  try {
+    return missingProviderCredential(context, study.config) === null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The study checks every participant request passes: present, collecting,
  * runnable, and still at the revision the session joined (`null` at entry).
@@ -301,8 +310,9 @@ async function participantStudyContext(
         statusCode: 403,
       };
     }
-    // Nothing can run an interview without both, so no participant consents first.
-    if (!study.config.aiProvider || !study.config.aiModel) {
+    // Nothing can run an interview without a provider, a model and that
+    // provider's key, so no participant consents or spends budget first.
+    if (!study.config.aiProvider || !study.config.aiModel || !hasProviderCredential(context, study)) {
       return { valid: false, context: null, error: 'This study is not available yet.', statusCode: 403 };
     }
     // The store keeps only the current configuration: a session never

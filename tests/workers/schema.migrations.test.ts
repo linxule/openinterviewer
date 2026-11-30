@@ -294,7 +294,7 @@ describe('migration 4: links an edit had replaced', () => {
     const listed = await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 10, now: T0 });
     if (listed.status !== 'ok') throw new Error('list failed');
     expect(new Map(listed.links.map(item => [item.id, item.revokedAt !== null]))).toEqual(new Map([
-      [current, false], [behind, true], [revokedBehind, true],
+      [current, false], [behind, true], [revokedBehind, true], [expiredBehind, true],
     ]));
   });
 });

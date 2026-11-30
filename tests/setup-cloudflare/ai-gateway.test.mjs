@@ -22,7 +22,7 @@ import {
 import { deriveNames, requiredSecretNames } from '../../scripts/cloudflare/installer/model.mjs';
 import { gatewayOwnership } from '../../scripts/cloudflare/installer/ownership.mjs';
 import { suppliedSecretNames, validateSuppliedSecret } from '../../scripts/cloudflare/installer/secrets.mjs';
-import { buildInstallationConfig, newReceipt, readReceipt } from '../../scripts/cloudflare/installer/state.mjs';
+import { buildInstallationConfig, loadReceipt, newReceipt, readReceipt } from '../../scripts/cloudflare/installer/state.mjs';
 import { GATEWAY_CONFIG_UNCHECKED_LIMITATION, GATEWAY_LIMITATION, checkDeployedConfig } from '../../scripts/cloudflare/installer/verify.mjs';
 import { missingInstallationVars, realConfigDrift } from './fixtures/deploy-config-drift.mjs';
 import { ACCOUNT, digest } from './fixtures/fake-state.mjs';
@@ -598,6 +598,24 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
       deployedDirect(sandbox);
       return sandbox;
     }],
+    // A 5.x apply deployed the Worker before it recorded deploy-initial.
+    ['records aiTransport direct but not yet deploy-initial', async (t) => {
+      const sandbox = await directInstalled(t);
+      sandbox.editReceipt((receipt) => {
+        for (const phase of ['deploy-initial', 'secrets', 'origin', 'workspace-init', 'bootstrap-clear', 'verify']) delete receipt.phases[phase];
+      });
+      return sandbox;
+    }],
+    // A 5.x update deployed the direct Worker before it settled the receipt's transport.
+    ['has an unfinished switch to direct', async (t) => {
+      const sandbox = await gatewayInstalled(t);
+      sandbox.editReceipt((receipt) => {
+        receipt.aiTransport = 'cloudflare-gateway';
+        receipt.pendingChange = { kind: 'ai-transport', from: 'cloudflare-gateway', to: 'direct', startedAt: receipt.createdAt };
+      });
+      deployedDirect(sandbox);
+      return sandbox;
+    }],
   ]) {
     test(`an installation whose receipt ${label} is refused by update, resume, apply, config and verify, and nothing changes`, async (t) => {
       const sandbox = await prepare(t);
@@ -726,7 +744,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assert.ok(sandbox.state().gatewayApi.calls.every((call) => call.method === 'GET'));
   });
 
-  test('a stored aiTransport is projected away on read; direct and a receipt without its gateway record are refused', async (t) => {
+  test('a stored gateway aiTransport is projected away on read; direct, an unfinished transport change and a receipt without its gateway record are refused', async (t) => {
     const sandbox = await gatewayInstalled(t);
     const file = sandbox.receiptPath();
     const receipt = JSON.parse(readFileSync(file, 'utf8'));
@@ -735,11 +753,11 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
       return readReceipt(file);
     };
     assert.deepEqual(load({ ...receipt, aiTransport: 'cloudflare-gateway' }), receipt, 'a gateway receipt loads unchanged but for the field');
-    assert.deepEqual(load({ ...receipt, pendingChange: { kind: 'ai-transport', from: 'cloudflare-gateway', to: 'direct', startedAt: receipt.createdAt } }), receipt, 'an unfinished transport change is dropped');
+    assert.throws(() => load({ ...receipt, pendingChange: { kind: 'ai-transport', from: 'cloudflare-gateway', to: 'direct', startedAt: receipt.createdAt } }), GATEWAY_MISSING, 'an unfinished transport change is refused');
     // A receipt switched to direct kept its ai-gateway phase, but its Worker no longer uses the gateway.
     const switched = { ...receipt, aiTransport: 'direct' };
     assert.throws(() => load(switched), GATEWAY_MISSING);
-    const shown = readReceipt(file, { display: true });
+    const { receipt: shown } = loadReceipt(file);
     assert.equal(shown.phases['ai-gateway'], undefined);
     assert.deepEqual(shown.aiGateway, receipt.aiGateway);
 

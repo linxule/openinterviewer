@@ -1196,7 +1196,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                         : (study.config.linksEnabled ?? true)
                           ? 'Active'
                           : 'Globally disabled';
-                    const canRevoke = link.revokedAt === null && !expired;
 
                     return (
                       <div
@@ -1217,7 +1216,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                         <button
                           type="button"
                           onClick={() => void handleRevokeLink(link)}
-                          disabled={!canRevoke || revokingLinkId === link.id}
+                          disabled={link.revokedAt !== null || revokingLinkId === link.id}
                           aria-label={`Revoke participant link created ${formatDate(link.createdAt)}`}
                           className="min-h-11 font-sans text-[13px] text-error hover:text-ink-900 disabled:opacity-40"
                         >

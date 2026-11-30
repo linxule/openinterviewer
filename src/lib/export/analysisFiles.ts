@@ -59,7 +59,8 @@ export function analysisInterview(interview: StoredInterview) {
     },
     analysis: {
       status: analysisStatus(interview), provider: interview.aiProvider, model: interview.aiModel,
-      transport: interview.aiTransport ?? 'direct',
+      // A synthesis stored without a route ran direct; no synthesis has no transport.
+      transport: interview.aiTransport ?? (interview.synthesis ? 'direct' : undefined),
       bottomLine: interview.synthesis?.bottomLine, themes: interview.synthesis?.themes,
       requestedModel: interview.requestedAiModel, routedProvider: interview.routedProvider,
     },
@@ -100,7 +101,7 @@ const INTERVIEW_COLUMNS = [
   ['language', 'interview.language', 'Recorded participant language code; absent is not inferred as English.'],
   ['language_tag', 'interview.languageTag', 'BCP-47 tag from the shared language registry (zh becomes zh-Hans).'],
   ['voice_input', 'interview.voiceInput', 'Mode offered: off, browser or installation, not evidence that voice was used. A known snapshot with no setting means off.'],
-  ['provider_commitment', 'consent.providerCommitment', 'What a 5.x consent notice said about the provider: fixed (named the conducting model) or may-change. Not written since 6.0, and never enforced.'],
+  ['provider_commitment', 'consent.providerCommitment', 'What a 5.x consent notice said about the provider: fixed (named the conducting model) or may-change. Not written since 6.0.'],
   ['conducted_by_provider', 'consent.conductedBy.provider', 'Provider selected for the conversation, not synthesis.'],
   ['conducted_by_model', 'consent.conductedBy.model', 'Model requested for the conversation, not reported execution provenance.'],
   ['consent_transport', 'consent.transport', 'cloudflare-gateway when a 5.x consent notice named Cloudflare AI Gateway; empty otherwise. Not written since 6.0.'],
@@ -111,7 +112,7 @@ const INTERVIEW_COLUMNS = [
   ['analysis_routed_provider', 'analysis.routedProvider', 'Upstream provider a router reported serving the synthesis (routedProvider; OpenRouter reports one); blank when none was reported.'],
   ['analysis_requested_model', 'analysis.requestedModel', 'Model the synthesis request named (requestedAiModel); analysis_model is the model the provider reported. Blank for records saved before it was recorded.'],
   ['analysis_model', 'analysis.model', 'Recorded synthesis model (aiModel).'],
-  ['analysis_transport', 'analysis.transport', 'Synthesis transport: cloudflare-gateway, or direct when absent in storage; not proof a synthesis ran.'],
+  ['analysis_transport', 'analysis.transport', 'Synthesis transport: cloudflare-gateway, or direct for a synthesis stored without a recorded route; empty without a synthesis.'],
   ['bottom_line', 'analysis.bottomLine', 'Saved synthesis bottom line; missing without synthesis.'],
   ['themes', 'analysis.themes', 'CSV: theme names joined with "; ". JSONL: original theme objects, including frequency and any evidence/evidenceRefs.'],
   ['profile_context', 'profile.context', 'Saved participantProfile.rawContext, not raw transcript text.'],

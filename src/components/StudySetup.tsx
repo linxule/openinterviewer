@@ -593,7 +593,7 @@ const StudySetupForm: React.FC = () => {
         }
         setSaveSuccess(true);
         let assignmentFailed = false;
-        if (!isUpdate && configStatus && projectId && isProjectId(projectId)) {
+        if (!isUpdate && projectId && isProjectId(projectId)) {
           const assignment = await assignStudyProject(study.id, projectId);
           assignmentFailed = assignment.status !== 'ok';
         }
@@ -762,8 +762,7 @@ const StudySetupForm: React.FC = () => {
             <Coordinate className="mt-1 block">Study revision {studyRevision}</Coordinate>
           )}
           <p className="mt-2 max-w-measure font-sans text-[13px] leading-[20px] text-ink-700">
-            Editing a study advances its revision and invalidates links and participant sessions issued
-            for the previous revision. Generate and distribute a new link after a consequential edit.
+            Links already shared keep working and open the latest saved version.
           </p>
         </div>
       )}

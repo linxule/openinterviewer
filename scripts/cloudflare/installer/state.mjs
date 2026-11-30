@@ -32,12 +32,13 @@ export function installPaths(stateDir, install, environment) {
 }
 
 /**
- * The stored receipt, projected and checked. A receipt of a Worker deployed
- * without its Cloudflare AI Gateway is refused (gatewayMissingRefusal) unless
- * `display` is set: plan only shows that refusal as the next step.
+ * The stored receipt, projected and checked, and the refusal of a Worker
+ * that may run without its Cloudflare AI Gateway (gatewayMissing, decided on
+ * the receipt as stored), or null. Plan shows that refusal as the next step;
+ * every other command refuses through readReceipt.
  */
-export function readReceipt(file, { display = false } = {}) {
-  if (!existsSync(file)) return null;
+export function loadReceipt(file) {
+  if (!existsSync(file)) return { receipt: null, refusal: null };
   let receipt;
   try {
     receipt = JSON.parse(readFileSync(file, 'utf8'));
@@ -47,16 +48,23 @@ export function readReceipt(file, { display = false } = {}) {
   if (!SUPPORTED_RECEIPT_FORMATS.includes(receipt?.formatVersion)) {
     throw new InstallerError(`receipt ${file} has unsupported formatVersion ${receipt?.formatVersion}`, { exitCode: REFUSED });
   }
-  const migrated = projectReceipt(migrateReceipt(receipt));
-  const problem = receiptProblem(migrated);
+  const stored = migrateReceipt(receipt);
+  const projected = projectReceipt(stored);
+  const problem = receiptProblem(projected);
   if (problem) {
     throw new InstallerError(`receipt ${file} is inconsistent: ${problem}`, {
       exitCode: REFUSED,
       hints: ['Restore the receipt from your records before continuing.'],
     });
   }
-  if (!display && gatewayMissing(migrated)) throw gatewayMissingRefusal(migrated);
-  return migrated;
+  return { receipt: projected, refusal: gatewayMissing(stored) ? gatewayMissingRefusal(stored) : null };
+}
+
+/** The stored receipt, projected and checked; a Worker that may run without its gateway is refused. */
+export function readReceipt(file) {
+  const { receipt, refusal } = loadReceipt(file);
+  if (refusal) throw refusal;
+  return receipt;
 }
 
 /**
@@ -85,10 +93,10 @@ export function migrateReceipt(receipt) {
 }
 
 /**
- * A stored receipt on the current shape. Every installation uses its
+ * A stored receipt on the current shape. Every accepted installation uses its
  * Cloudflare AI Gateway, so `aiTransport` and an unfinished transport change
- * are dropped. A receipt that recorded `direct` also drops its `ai-gateway`
- * phase: its Worker runs without the gateway (gatewayMissing).
+ * are dropped. A receipt that recorded `direct` (refused, only displayed) also
+ * drops its `ai-gateway` phase: its Worker runs without the gateway.
  */
 function projectReceipt(receipt) {
   const { aiTransport, ...projected } = receipt;
@@ -123,16 +131,20 @@ export function receiptProblem(receipt) {
 }
 
 /**
- * A Worker deployed without its Cloudflare AI Gateway: the receipt records
- * `deploy-initial` but not `ai-gateway` (a format-1 receipt, or one that
- * records `aiTransport: "direct"`). This release never adds a gateway to a
- * deployed Worker; the 5.4.6 installer switches it.
+ * A stored receipt whose Worker may run without its Cloudflare AI Gateway:
+ * one that records the direct transport or an unfinished transport change,
+ * in any phase (a 5.x installer deployed before it recorded either), or one
+ * that records `deploy-initial` but not `ai-gateway` (format 1). This release
+ * never adds a gateway to such a Worker; the 5.4.6 installer finishes or
+ * switches it.
  */
-export function gatewayMissing(receipt) {
-  return Boolean(receipt.phases?.['deploy-initial']) && !receipt.phases?.['ai-gateway'];
+function gatewayMissing(stored) {
+  return stored.aiTransport === 'direct'
+    || stored.pendingChange?.kind === 'ai-transport'
+    || (Boolean(stored.phases?.['deploy-initial']) && !stored.phases?.['ai-gateway']);
 }
 
-export function gatewayMissingRefusal(receipt) {
+function gatewayMissingRefusal(receipt) {
   const { install, env } = receipt;
   return new InstallerError(`installation ${install} (${env}) does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6.0 requires one, and this installer does not add one to a deployed Worker`, {
     exitCode: REFUSED,

@@ -23,17 +23,17 @@ import {
   validateProviderKeys,
 } from './model.mjs';
 import { gatewayOwnership, queueOwnership, workerOwnership } from './ownership.mjs';
-import { firstIncompletePhase, gatewayMissing, gatewayMissingRefusal, listReceipts, readReceipt } from './state.mjs';
+import { firstIncompletePhase, listReceipts, loadReceipt } from './state.mjs';
 
 export const BILLING_NOTES = [
-  'Workers Paid is recommended: the Free plan limits CPU time to 10 ms per request, too little for this application.',
+  'Workers Paid is the supported plan: the Free plan limits CPU time to 10 ms per request, too little for this application.',
   'Durable Object (SQLite) requests/storage and Queue operations count against your Workers plan; existing account usage is not assumed unused.',
   'AI provider usage is billed separately by the provider, to the API key you supply.',
 ];
 
 /** Printed for the installation's Cloudflare AI Gateway. */
 export const GATEWAY_NOTES = [
-  'AI Gateway is not covered by --jurisdiction: Cloudflare may process requests at any location, including outside the EU (the consent notice says so).',
+  'AI Gateway is not covered by --jurisdiction: Cloudflare may process requests at any location, including outside the EU. If your approval or data-protection rules require it, say so in the study\'s consent text.',
   'The AI Gateway Run token (CF_AI_GATEWAY_TOKEN) can send through every gateway in this account; create it for this account only.',
   'Provider billing is unchanged: each request carries the installation\'s own provider key; no Unified Billing, stored keys or Cloudflare credits are used.',
   `The gateway is created and read with ${GATEWAY_ADMIN_TOKEN_ENV} (AI Gateway Read + Edit), held only in the installer's environment; it is never deleted by the installer.`,
@@ -55,7 +55,7 @@ export async function planCommand(ctx) {
   const { options, out } = ctx;
   if (options.provider !== undefined) validateProvider(options.provider);
   if (options.jurisdiction !== undefined) validateJurisdiction(options.jurisdiction);
-  const receipt = readReceipt(ctx.paths.receipt, { display: true });
+  const { receipt, refusal: missingGateway } = loadReceipt(ctx.paths.receipt);
   checkToolEnvironment(ctx);
   const wrangler = wranglerFor(ctx);
   const account = resolveAccount(await wrangler.whoami(), {
@@ -74,7 +74,6 @@ export async function planCommand(ctx) {
   const providerKeys = receipt?.providerKeys ?? requestedKeys ?? (provider ? [provider] : null);
   const jurisdiction = receipt?.jurisdiction ?? options.jurisdiction ?? null;
   const notes = [];
-  const missingGateway = receipt && gatewayMissing(receipt) ? gatewayMissingRefusal(receipt) : null;
   if (missingGateway) notes.push(`AI Gateway: ${missingGateway.message}. ${missingGateway.hints.join(' ')}`);
   if (receipt && requestedKeys && requestedKeys.join(',') !== receipt.providerKeys.join(',')) {
     notes.push(`provider keys: installed ${receipt.providerKeys.join(', ')}; add one with update --add-provider-key <provider> (no deploy)`);

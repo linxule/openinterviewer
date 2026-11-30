@@ -113,12 +113,12 @@ describe('participant links', () => {
     expect(await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 10, now: T0 })).toEqual({ status: 'unavailable' });
   });
 
-  it('listing keeps revoked links, drops expired and foreign ones, and orders newest first', async () => {
+  it('listing keeps revoked and expired links, drops foreign ones, and orders newest first', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const older = await insertLink(study.id, { createdAt: T0 - 3 * HOUR });
     const revoked = await insertLink(study.id, { createdAt: T0 - 2 * HOUR, revokedAt: T0 - HOUR });
-    await insertLink(study.id, { createdAt: T0 - HOUR, expiresAt: T0 });
+    const expired = await insertLink(study.id, { createdAt: T0 - HOUR, expiresAt: T0 });
     await insertLink(other.id, { createdAt: T0 - HOUR });
     const tieA = await insertLink(study.id, { createdAt: T0 - 10 });
     const tieB = await insertLink(study.id, { createdAt: T0 - 10 });
@@ -127,21 +127,25 @@ describe('participant links', () => {
     const listed = await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 10, now: T0 });
     if (listed.status !== 'ok') throw new Error(listed.status);
     expect(listed.truncated).toBe(false);
-    expect(listed.links.map((link) => link.id)).toEqual([first, second, revoked, older]);
-    expect(listed.links[2]).toEqual({ id: revoked, createdAt: T0 - 2 * HOUR, expiresAt: null, revokedAt: T0 - HOUR });
+    expect(listed.links.map((link) => link.id)).toEqual([first, second, expired, revoked, older]);
+    expect(listed.links[2]).toEqual({ id: expired, createdAt: T0 - HOUR, expiresAt: T0, revokedAt: null });
+    expect(listed.links[3]).toEqual({ id: revoked, createdAt: T0 - 2 * HOUR, expiresAt: null, revokedAt: T0 - HOUR });
 
     const bounded = await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 2, now: T0 });
     expect(bounded.status === 'ok' && [bounded.links.length, bounded.truncated]).toEqual([2, true]);
   });
 
-  it('revocation checks owner, then expiry, then prior revocation', async () => {
+  it('revocation checks owner, then prior revocation, and revokes an expired link an admitted session still holds', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const active = await insertLink(study.id);
     const expired = await insertLink(study.id, { expiresAt: T0 });
 
     expect(await workspaceStub().revokeParticipantLink({ studyId: other.id, linkId: active, now: T0 })).toEqual({ status: 'owner-conflict' });
-    expect(await workspaceStub().revokeParticipantLink({ studyId: study.id, linkId: expired, now: T0 })).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().getParticipantLink({ linkId: expired, now: T0, purpose: 'session' })).toMatchObject({ status: 'found' });
+    expect(await workspaceStub().revokeParticipantLink({ studyId: study.id, linkId: expired, now: T0 + 1 }))
+      .toEqual({ status: 'revoked', revokedAt: T0 + 1 });
+    expect(await workspaceStub().getParticipantLink({ linkId: expired, now: T0 + 2, purpose: 'session' })).toEqual({ status: 'revoked' });
     expect(await workspaceStub().revokeParticipantLink({ studyId: study.id, linkId: randomHex64(), now: T0 })).toEqual({ status: 'not-found' });
     expect(await workspaceStub().revokeParticipantLink({ studyId: study.id, linkId: active, now: T0 + 7 }))
       .toEqual({ status: 'revoked', revokedAt: T0 + 7 });

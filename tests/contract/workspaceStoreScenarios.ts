@@ -689,7 +689,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
           .toEqual({ status: 'not-found' });
       });
 
-      it('an expired link admits no new entrant and is no longer listed; an admitted session keeps it', async () => {
+      it('an expired link admits no new entrant, stays listed and revocable; an admitted session keeps it until revoked', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { code, link } = await createLink(store, study, Date.now() + 300);
@@ -701,7 +701,11 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(await store.getParticipantLinkById({ linkId: link.id, now })).toMatchObject({ status: 'found' });
 
         const listed = expectStatus(await store.listParticipantLinks({ studyId: study.id, maximum: 100, now }), 'ok');
-        expect(listed.links.some(entry => entry.id === link.id)).toBe(false);
+        expect(listed.links.map(entry => entry.id)).toEqual([link.id]);
+
+        expect(await store.revokeParticipantLink({ studyId: study.id, linkId: link.id, now: Date.now() }))
+          .toMatchObject({ status: 'revoked' });
+        expect(await store.getParticipantLinkById({ linkId: link.id, now: Date.now() })).toEqual({ status: 'revoked' });
       });
 
       it.skipIf(!capabilities.storeBoundaryLinkChecks)(

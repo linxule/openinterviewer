@@ -109,6 +109,8 @@ describe('InterviewChat greeting lifecycle', () => {
       'This study was updated, so this interview cannot continue. Reopen your study link and start again.',
     );
     expect(screen.getByText('My long answer in progress.')).toBeInTheDocument();
+    expect(input()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(screen.queryByText(/try sending again/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });

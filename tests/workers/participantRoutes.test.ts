@@ -430,6 +430,32 @@ describe('a link follows its study', () => {
     expect(response.headers.get('set-cookie')).toBeNull();
   });
 
+  it("a study whose provider has no key admits no new entrant and stops an admitted session before any budget is charged", async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
+    const { token: code } = await (await mintLink(study.id)).json() as { token: string };
+    const session = await consentedSession(code, study.id);
+
+    const keyless: WorkerInvocation = {
+      env: { ...testEnv, ADMIN_PASSWORD, OPENAI_API_KEY: '' },
+      identity: { kind: 'address', address: '203.0.113.7' },
+    };
+    runtime[WORKER_INVOCATION_ACCESSOR] = () => keyless;
+
+    const { response, session: entrant } = await exchange(code);
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ error: 'This study is not available yet.' });
+    expect(entrant).toBeNull();
+    for (const refused of [
+      await consentPOST(participantRequest('/api/consent', session, { studyId: study.id })),
+      await greetingPOST(participantRequest('/api/greeting', session, {})),
+      await interviewPOST(participantRequest('/api/interview', session, interviewBody)),
+    ]) {
+      expect(refused.status).toBe(403);
+    }
+    expect(providerFactory).not.toHaveBeenCalled();
+    expect(await sql('SELECT COUNT(*) AS n FROM budget_windows')).toEqual([{ n: 0 }]);
+  });
+
   it('pausing participant access stops an admitted session', async () => {
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
     const code = await mintCode(study.id);

@@ -15,8 +15,8 @@ import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
 
 export const AI_SHARING_WARNING = [
     '> **Before sharing this file with an AI tool:** check it against the consent text your',
-    '> participants accepted. Each interview below records which AI held the conversation and,',
-    '> for interviews collected before 6.0, what that version\'s consent notice named.',
+    '> participants accepted. Each interview below records the model requested for the conversation',
+    '> and, for interviews collected before 6.0, what that version\'s consent notice named.',
 ].join('\n');
 
 export const TRANSCRIPTS_MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
@@ -67,13 +67,13 @@ function modelName(provider: string | undefined, model: string | undefined): str
   return models.find((entry) => entry.id === model)?.label ?? model;
 }
 
-/** Which AI held the conversation, and what a 5.x consent notice named when the record carries it. */
+/** The model requested for the conversation, and what a 5.x consent notice named when the record carries it. */
 export function participantTermsLine(interview: StoredInterview): string {
   const conducted = interview.conductedByProvider && interview.conductedByModel
     ? `${modelName(interview.conductedByProvider, interview.conductedByModel)} (${providerName(interview.conductedByProvider)})`
     : 'not recorded';
   const notice = recordedConsentNotice(interview);
-  return escapeMarkdownInline(`AI interviewer: ${conducted}${notice ? `; ${notice}` : ''}.`);
+  return escapeMarkdownInline(`Model requested for the conversation: ${conducted}${notice ? `; ${notice}` : ''}.`);
 }
 
 /** The language the participant chose, for interviews of a study that offered languages; else null. */

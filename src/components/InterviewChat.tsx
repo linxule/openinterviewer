@@ -313,12 +313,14 @@ const InterviewChat: React.FC = () => {
   };
 
   const showVoice = voice.enabled && voice.supported;
+  // A study-changed refusal is terminal for this session: nothing more can be sent.
+  const answerClosed = isAiThinking || studyChanged;
   const sendButton = (
     <Button
       type="button"
       variant="primary"
       onClick={() => handleSend()}
-      disabled={!input.trim() || isAiThinking || voiceBusy}
+      disabled={!input.trim() || answerClosed || voiceBusy}
       className="min-h-11 w-full sm:w-auto"
     >
       {m.send}
@@ -418,7 +420,7 @@ const InterviewChat: React.FC = () => {
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={handleTextareaKeyDown}
                     placeholder={m.placeholder}
-                    disabled={isAiThinking}
+                    disabled={answerClosed}
                     rows={3}
                     className="input-verbatim w-full resize-none rounded-sm border border-ink-300 bg-paper-2 px-4 py-3 text-[19px] leading-[31px] text-ink-900 placeholder:text-ink-500 disabled:opacity-50"
                   />
@@ -430,7 +432,7 @@ const InterviewChat: React.FC = () => {
                       type="button"
                       variant="quiet"
                       onClick={voice.toggle}
-                      disabled={isAiThinking || voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
+                      disabled={answerClosed || voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
                       aria-pressed={voice.state.kind === 'recording' || voicePreviewVisible}
                       className="min-h-11 w-full sm:w-auto"
                     >

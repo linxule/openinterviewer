@@ -130,14 +130,16 @@ describe('transcript-backed study exploration', () => {
     expect(api.askStudyQuestion).toHaveBeenCalledTimes(1);
   });
 
-  it('drops a recovery copy stored in the earlier receipt shape', async () => {
+  it('reads a recovery copy stored in the earlier receipt shape and saves it from that copy', async () => {
     const key = `oi:study-exploration-unsaved:v1:${study.id}`;
     sessionStorage.setItem(key, JSON.stringify({ version: 1, copies: [{ answer, receipt: 'old-receipt', receiptExpiresAt: Date.now() + 60_000 }] }));
     renderExplore();
-    await waitFor(() => expect(api.listStudyExplorationsPage).toHaveBeenCalled());
-    expect(sessionStorage.getItem(key)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Retry saving this answer' })).not.toBeInTheDocument();
+    await screen.findByText('Offline access is an overlooked concern.');
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual([answer]));
     expect(screen.queryByText(/The browser recovery copy could not be stored or read/)).not.toBeInTheDocument();
+    api.saveStudyExploration.mockResolvedValue(answer);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry saving this answer' }));
+    await waitFor(() => expect(api.saveStudyExploration).toHaveBeenCalledWith(study.id, answer));
   });
 
   it('keeps memory and local export available if browser recovery storage fails', async () => {

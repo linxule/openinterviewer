@@ -95,6 +95,31 @@ describe('StudyDetail participant-link management', () => {
     expect(deleteCall?.[1]?.body).toBe(JSON.stringify({ linkId }));
   });
 
+  it('shows an expired link as expired and keeps revocation available for sessions it already admitted', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/studies/study-a/participant-links')) {
+        return new Response(JSON.stringify({
+          links: [{ id: linkId, createdAt, expiresAt: createdAt + 1_000, revokedAt: null }],
+          truncated: false,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/api/studies/study-a/aggregate')) {
+        return new Response(JSON.stringify({ aggregate: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    renderStudyDetail('study-a');
+    fireEvent.click((await screen.findByText('Study settings')).closest('button') as HTMLButtonElement);
+
+    expect(await screen.findByText('Expired')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /revoke participant link created/i })).toBeEnabled();
+  });
+
   it('Generate New Link posts only the saved study id, never the study configuration', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

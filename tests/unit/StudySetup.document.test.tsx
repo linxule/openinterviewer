@@ -221,7 +221,7 @@ describe('StudySetup document mode (read-mode for saved studies)', () => {
     expect(sawMeasure).toBe(false);
   });
 
-  it('renders the revision fact block in mono with the README sentences verbatim', async () => {
+  it('renders the revision fact block in mono and says shared links follow the edit', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const path = new URL(url, 'http://localhost').pathname;
       if (path === '/api/auth') {
@@ -243,8 +243,8 @@ describe('StudySetup document mode (read-mode for saved studies)', () => {
     const revisionText = await screen.findByText('Study revision 3');
     expect(revisionText.tagName).toBe('SPAN');
     expect(revisionText.className).toMatch(/font-mono/);
-    expect(screen.getByText(/Editing a study advances its revision and invalidates links and participant sessions issued/)).toBeInTheDocument();
-    expect(screen.getByText(/Generate and distribute a new link after a consequential edit\./)).toBeInTheDocument();
+    expect(screen.getByText('Links already shared keep working and open the latest saved version.')).toBeInTheDocument();
+    expect(screen.queryByText(/invalidates links|distribute a new link/)).not.toBeInTheDocument();
   });
 
   it('fails closed when the canonical saved study cannot be loaded', async () => {
