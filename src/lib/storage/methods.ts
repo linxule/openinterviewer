@@ -219,6 +219,19 @@ export type Transcript =
   | { kind: 'turns'; revision: number; language: InterviewLanguage; turns: Turn[] }
   | { kind: 'v5'; record: StoredInterview };
 
+/**
+ * Words in a study's transcripts, a page of interviews at a time in number
+ * order. A number or a reference is matched from `listInterviews`, not here.
+ * Every match is returned; nothing picks one.
+ */
+export type SearchInterviewsInput = { actor: Actor; studyId: string; words: string; afterNumber?: number };
+export type SearchInterviewsReply = ResearcherReply<{
+  status: 'matches';
+  matches: { number: number; turn: number; start: number; end: number; excerpt: string }[];
+  /** More interviews remain: ask again with this as `afterNumber`. */
+  next?: number;
+}>;
+
 export type ReadInterviewInput = { actor: Actor; studyId: string; number: number };
 export type ReadInterviewReply = ResearcherReply<{ status: 'found'; interview: InterviewListItem; transcript: Transcript }>;
 
@@ -230,7 +243,14 @@ export type DeleteInterviewReply = ResearcherReply<{ status: 'deleted' }>;
 export type ListReadingsInput = { actor: Actor; interviewId: string };
 export type ListReadingsReply = ResearcherReply<{
   status: 'readings';
-  readings: Array<Reading & { generation: number; specRevision: number; state: RunState }>;
+  /** `execution` and `completedAt` are null until the run completes: "Reading by <model>, 2 Dec". */
+  readings: Array<Reading & {
+    generation: number;
+    specRevision: number;
+    state: RunState;
+    execution: Execution | null;
+    completedAt: number | null;
+  }>;
   passages: Passage[];
   decisions: ResearcherDecision[];
   people: Person[];
@@ -340,7 +360,8 @@ export type SetDecisionInput = { actor: Actor; expectedVersion: number; now: num
 /** `conflict` carries the current decision with its author: "Ben changed this passage a moment ago". */
 export type SetDecisionReply = ResearcherReply<{ status: 'saved'; version: number } | { status: 'conflict'; current: ResearcherDecision; people: Person[] }>;
 
-export type ListMemosInput = { actor: Actor; studyId: string; target: MemoTarget };
+/** With `withPassages`, an interview's memos come with the memos on its passages: one read for the interview page. */
+export type ListMemosInput = { actor: Actor; studyId: string; target: MemoTarget; withPassages?: boolean };
 export type ListMemosReply = ResearcherReply<{ status: 'memos'; memos: Memo[]; people: Person[] }>;
 
 export type AddMemoInput = { actor: Actor; studyId: string; target: MemoTarget; text: string; now: number };
