@@ -1,0 +1,205 @@
+import { VOICE_INPUT_MODES } from '@/types';
+import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
+import { REASONING_EFFORTS } from '@/lib/providers/effort';
+import { isProviderType } from '@/lib/providers/synthesisModel';
+import { isWellFormedModelId } from '@/lib/providerRegistry';
+import { serializedBytes } from '@/lib/byteSize';
+import { isRecord } from '@/lib/studyConfigFields';
+import { projectProtocol } from './project';
+import { GUIDE_PROMPT_KINDS, JOBS, UNFINISHED_RETENTION, type LocalizedText, type Protocol } from './types';
+
+/** Characters per text and items per list, and the stored protocol's UTF-8 size. */
+export const PROTOCOL_LIMITS = {
+  name: 200,
+  description: 10_000,
+  researchQuestion: 4_000,
+  topics: 50,
+  topic: 500,
+  consentLabel: 200,
+  consentBlocks: 50,
+  consentBlock: 20_000,
+  acceptLabel: 200,
+  guideItems: 200,
+  guideId: 100,
+  guideText: 4_000,
+  probes: 20,
+  probe: 1_000,
+  profileLabel: 200,
+  profileHint: 1_000,
+  profileOptions: 20,
+  profileOption: 500,
+  instructions: 50,
+  instructionTitle: 200,
+  instructionText: 20_000,
+  thankYou: 4_000,
+  researcherContact: 200,
+  focus: 10_000,
+  codes: 500,
+  codeId: 200,
+  codeLabel: 200,
+  codeDefinition: 2_000,
+  personId: 200,
+  studyId: 200,
+  bytes: 512 * 1024,
+} as const;
+
+/** Where in the protocol a problem is: field names and list positions, outermost first. */
+export type ProtocolPath = (string | number)[];
+
+export type ProtocolProblem =
+  /** Participant text with no words in a language the study offers. */
+  | { kind: 'missing-translation'; path: ProtocolPath; language: InterviewLanguage }
+  | { kind: 'too-long'; path: ProtocolPath; max: number }
+  | { kind: 'too-many'; path: ProtocolPath; max: number }
+  | { kind: 'too-large'; max: number }
+  | { kind: 'duplicate-id'; path: ProtocolPath }
+  | { kind: 'no-languages' }
+  /** Not a value this field can hold. Only a client that does not build protocols with these types sends one. */
+  | { kind: 'invalid'; path: ProtocolPath };
+
+export type ProtocolValidation = { ok: true; protocol: Protocol } | { ok: false; problems: ProtocolProblem[] };
+
+const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * What a save refuses: a value that is not a protocol, a size past its bound,
+ * no language, an id used twice, and participant text missing in a language
+ * the study offers (that participant would read an empty page). Everything a
+ * researcher decides is theirs: which blocks the consent page has, whether
+ * there is a guide, which model, what is kept. Words for a language the study
+ * does not offer are not stored. Fields this version does not know are dropped.
+ */
+export function validateProtocol(value: unknown): ProtocolValidation {
+  const problems: ProtocolProblem[] = [];
+  const invalid = (path: ProtocolPath) => { problems.push({ kind: 'invalid', path }); };
+
+  const text = (v: unknown, path: ProtocolPath, max: number) => {
+    if (typeof v !== 'string') invalid(path);
+    else if (v.length > max) problems.push({ kind: 'too-long', path, max });
+  };
+  const list = (v: unknown, path: ProtocolPath, max: number, item: (entry: unknown, path: ProtocolPath) => void) => {
+    if (!Array.isArray(v)) return invalid(path);
+    if (v.length > max) problems.push({ kind: 'too-many', path, max });
+    v.forEach((entry, index) => item(entry, [...path, index]));
+  };
+  const record = (v: unknown, path: ProtocolPath, fields: (r: Record<string, unknown>) => void) => {
+    if (!isRecord(v)) return invalid(path);
+    fields(v);
+  };
+  const oneOf = (v: unknown, path: ProtocolPath, allowed: readonly string[]) => {
+    if (typeof v !== 'string' || !allowed.includes(v)) invalid(path);
+  };
+  const id = (v: unknown, path: ProtocolPath, max: number, seen: Set<string>) => {
+    text(v, path, max);
+    if (typeof v !== 'string') return;
+    if (!ID_PATTERN.test(v)) return invalid(path);
+    if (seen.has(v)) problems.push({ kind: 'duplicate-id', path });
+    seen.add(v);
+  };
+
+  if (!isRecord(value)) return { ok: false, problems: [{ kind: 'invalid', path: [] }] };
+  const p = value;
+
+  let languages: InterviewLanguage[] = [];
+  if (!Array.isArray(p.languages) || !p.languages.every(isInterviewLanguage) || new Set(p.languages).size !== p.languages.length) {
+    invalid(['languages']);
+  } else if (p.languages.length === 0) {
+    problems.push({ kind: 'no-languages' });
+  } else {
+    languages = p.languages;
+  }
+  const localized = (v: unknown, path: ProtocolPath, max: number) => record(v, path, (r) => {
+    for (const language of languages) {
+      const words = r[language];
+      if (words === undefined || (typeof words === 'string' && words.trim() === '')) {
+        problems.push({ kind: 'missing-translation', path, language });
+      } else {
+        text(words, [...path, language], max);
+      }
+    }
+  });
+
+  text(p.name, ['name'], PROTOCOL_LIMITS.name);
+  text(p.description, ['description'], PROTOCOL_LIMITS.description);
+  text(p.researchQuestion, ['researchQuestion'], PROTOCOL_LIMITS.researchQuestion);
+  list(p.topicAreas, ['topicAreas'], PROTOCOL_LIMITS.topics, (topic, path) => text(topic, path, PROTOCOL_LIMITS.topic));
+
+  record(p.consent, ['consent'], (consent) => {
+    localized(consent.label, ['consent', 'label'], PROTOCOL_LIMITS.consentLabel);
+    list(consent.blocks, ['consent', 'blocks'], PROTOCOL_LIMITS.consentBlocks, (block, path) =>
+      record(block, path, (b) => localized(b.text, [...path, 'text'], PROTOCOL_LIMITS.consentBlock)));
+    localized(consent.acceptLabel, ['consent', 'acceptLabel'], PROTOCOL_LIMITS.acceptLabel);
+  });
+
+  const guideIds = new Set<string>();
+  list(p.guide, ['guide'], PROTOCOL_LIMITS.guideItems, (item, path) => record(item, path, (g) => {
+    id(g.id, [...path, 'id'], PROTOCOL_LIMITS.guideId, guideIds);
+    if (g.kind === 'profile') {
+      record(g.field, [...path, 'field'], (f) => {
+        text(f.label, [...path, 'field', 'label'], PROTOCOL_LIMITS.profileLabel);
+        text(f.extractionHint, [...path, 'field', 'extractionHint'], PROTOCOL_LIMITS.profileHint);
+        if (typeof f.required !== 'boolean') invalid([...path, 'field', 'required']);
+        if (f.options !== undefined) {
+          list(f.options, [...path, 'field', 'options'], PROTOCOL_LIMITS.profileOptions, (option, optionPath) =>
+            text(option, optionPath, PROTOCOL_LIMITS.profileOption));
+        }
+      });
+      return;
+    }
+    oneOf(g.kind, [...path, 'kind'], GUIDE_PROMPT_KINDS);
+    text(g.text, [...path, 'text'], PROTOCOL_LIMITS.guideText);
+    list(g.probes, [...path, 'probes'], PROTOCOL_LIMITS.probes, (probe, probePath) => text(probe, probePath, PROTOCOL_LIMITS.probe));
+  }));
+
+  list(p.instructions, ['instructions'], PROTOCOL_LIMITS.instructions, (block, path) => record(block, path, (b) => {
+    text(b.title, [...path, 'title'], PROTOCOL_LIMITS.instructionTitle);
+    text(b.text, [...path, 'text'], PROTOCOL_LIMITS.instructionText);
+  }));
+
+  localized(p.thankYou, ['thankYou'], PROTOCOL_LIMITS.thankYou);
+  if (p.researcherContact !== undefined) text(p.researcherContact, ['researcherContact'], PROTOCOL_LIMITS.researcherContact);
+  oneOf(p.voice, ['voice'], VOICE_INPUT_MODES);
+  oneOf(p.unfinished, ['unfinished'], UNFINISHED_RETENTION);
+  record(p.models, ['models'], (models) => {
+    for (const job of JOBS) {
+      record(models[job], ['models', job], (choice) => {
+        if (!isProviderType(choice.provider)) invalid(['models', job, 'provider']);
+        else if (!isWellFormedModelId(choice.provider, choice.model)) invalid(['models', job, 'model']);
+      });
+    }
+  });
+  oneOf(p.conversationReasoning, ['conversationReasoning'], REASONING_EFFORTS);
+
+  const codeIds = new Set<string>();
+  record(p.reading, ['reading'], (reading) => {
+    text(reading.focus, ['reading', 'focus'], PROTOCOL_LIMITS.focus);
+    oneOf(reading.language, ['reading', 'language'], INTERVIEW_LANGUAGES);
+    list(reading.codebook, ['reading', 'codebook'], PROTOCOL_LIMITS.codes, (code, path) => record(code, path, (c) => {
+      id(c.id, [...path, 'id'], PROTOCOL_LIMITS.codeId, codeIds);
+      text(c.label, [...path, 'label'], PROTOCOL_LIMITS.codeLabel);
+      if (c.definition !== undefined) text(c.definition, [...path, 'definition'], PROTOCOL_LIMITS.codeDefinition);
+      text(c.addedBy, [...path, 'addedBy'], PROTOCOL_LIMITS.personId);
+    }));
+  });
+  if (p.parentStudyId !== undefined) {
+    text(p.parentStudyId, ['parentStudyId'], PROTOCOL_LIMITS.studyId);
+    if (typeof p.parentStudyId === 'string' && !/^[A-Za-z0-9-]+$/.test(p.parentStudyId)) invalid(['parentStudyId']);
+  }
+
+  if (problems.length > 0) return { ok: false, problems };
+
+  const protocol = projectProtocol(p);
+  const offered = (words: LocalizedText): LocalizedText =>
+    Object.fromEntries(languages.map((language) => [language, words[language]]));
+  protocol.consent = {
+    label: offered(protocol.consent.label),
+    blocks: protocol.consent.blocks.map((block) => ({ text: offered(block.text) })),
+    acceptLabel: offered(protocol.consent.acceptLabel),
+  };
+  protocol.thankYou = offered(protocol.thankYou);
+  if (protocol.researcherContact?.trim() === '') delete protocol.researcherContact;
+
+  return serializedBytes(protocol) > PROTOCOL_LIMITS.bytes
+    ? { ok: false, problems: [{ kind: 'too-large', max: PROTOCOL_LIMITS.bytes }] }
+    : { ok: true, protocol };
+}

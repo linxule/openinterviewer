@@ -1,0 +1,183 @@
+// Starting texts: words a new study begins with, and blocks the researcher can
+// insert and then edit. Nothing reads them while an interview runs; a study
+// runs on the words it stored. Where a starting text says what 5.4 said, it
+// takes 5.4's words (v5Words.ts); give it its own literal to change it.
+
+import { INTERVIEW_LANGUAGES, type InterviewLanguage } from '@/lib/i18n/languages';
+import type { VoiceInputMode } from '@/types';
+import { JOBS, type LocalizedText, type ModelChoice, type Protocol } from './types';
+import { V5_CONSENT, V5_QUESTION_CRAFT, V5_THANK_YOU } from './v5Words';
+
+/** Words in each language a starting text has been written in. */
+export type StartingText = Partial<Record<InterviewLanguage, string>>;
+
+/** The starting text in each of the study's languages it exists in; a language it lacks is left for the researcher. */
+export function inLanguages(text: StartingText, languages: readonly InterviewLanguage[]): LocalizedText {
+  return Object.fromEntries(languages.flatMap((language) => text[language] === undefined ? [] : [[language, text[language]]]));
+}
+
+const everyLanguage = (words: (language: InterviewLanguage) => string): StartingText =>
+  Object.fromEntries(INTERVIEW_LANGUAGES.map((language) => [language, words(language)]));
+
+const WELCOME: Record<InterviewLanguage, { thanks: string; question: string }> = {
+  en: { thanks: 'Thank you for participating in this research study.', question: 'Your responses will be used to answer the following research question:' },
+  zh: { thanks: '感谢您参与本项研究。', question: '您的回答将用于回答以下研究问题：' },
+  fr: { thanks: 'Merci de participer à cette étude.', question: 'Vos réponses serviront à répondre à la question de recherche suivante :' },
+  ja: { thanks: 'この研究にご参加いただきありがとうございます。', question: 'あなたの回答は、次の研究課題に答えるために使用されます。' },
+  ko: { thanks: '이 연구에 참여해 주셔서 감사합니다.', question: '참여자님의 응답은 다음 연구 질문에 답하는 데 사용됩니다.' },
+  es: { thanks: 'Gracias por participar en este estudio.', question: 'Tus respuestas se utilizarán para responder a la siguiente pregunta de investigación:' },
+};
+
+/** A new study's first consent block: thanks, and the research question when there is one. */
+function welcomeBlock(researchQuestion: string): StartingText {
+  const question = researchQuestion.trim();
+  return everyLanguage((language) => {
+    const { thanks, question: lead } = WELCOME[language];
+    return question ? `${thanks} ${lead}\n\n${question}` : thanks;
+  });
+}
+
+const STOP_AND_CONSENT: StartingText = {
+  en: 'You may stop at any time. Do you consent to participate?',
+  zh: '您可以随时停止。您是否同意参与？',
+  fr: 'Vous pouvez vous arrêter à tout moment. Acceptez-vous de participer ?',
+  ja: 'いつでも中止することができます。参加に同意しますか？',
+  ko: '언제든지 중단하실 수 있습니다. 참여에 동의하십니까?',
+  es: 'Puedes detenerte en cualquier momento. ¿Das tu consentimiento para participar?',
+};
+
+/** The blocks "Add a block" offers on the consent page, by the name it lists them under. */
+export const STARTING_CONSENT_BLOCKS = {
+  aboutAi: { title: 'About the AI interviewer', text: everyLanguage((language) => V5_CONSENT[language].aiProcessing) },
+  keepUnfinished: {
+    title: 'What happens if you stop partway',
+    text: {
+      en: 'If you stop before the end, what you have said so far is kept for the study, unless you choose to delete it.',
+      zh: '如果您在访谈结束前停止，您到目前为止所说的内容将保留用于本研究，除非您选择删除。',
+      fr: 'Si vous vous arrêtez avant la fin, ce que vous avez dit jusque-là est conservé pour l’étude, sauf si vous choisissez de le supprimer.',
+      ja: '途中でやめた場合も、それまでにお答えいただいた内容は、削除を選ばない限り研究のために保管されます。',
+      ko: '끝나기 전에 중단하더라도, 삭제를 선택하지 않는 한 그때까지 말씀하신 내용은 연구를 위해 보관됩니다.',
+      es: 'Si te detienes antes del final, lo que hayas dicho hasta ese momento se conserva para el estudio, salvo que elijas eliminarlo.',
+    } satisfies StartingText,
+  },
+  dataAndContact: { title: 'Data and contact', text: everyLanguage((language) => V5_CONSENT[language].controller) },
+} as const;
+
+/** The sentence that names who turns a participant's speech into text, for each voice mode. */
+export const VOICE_SENTENCES: Record<Exclude<VoiceInputMode, 'off'>, StartingText> = {
+  installation: everyLanguage((language) => V5_CONSENT[language].voice.installation),
+  browser: everyLanguage((language) => V5_CONSENT[language].voice.browser),
+  device: everyLanguage((language) => V5_CONSENT[language].voice.device),
+};
+
+/** A line naming the researcher's contact, as the consent page's last block. */
+export function contactBlock(contact: string): StartingText {
+  return everyLanguage((language) => `${V5_CONSENT[language].researcherContact} ${contact}`);
+}
+
+export const STARTING_CONSENT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].label);
+export const STARTING_ACCEPT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].accept);
+export const startingThankYou = (studyName: string): StartingText => everyLanguage((language) => V5_THANK_YOU[language](studyName));
+
+/** A new study's one instruction block. */
+export const DEFAULT_INSTRUCTIONS = {
+  title: 'How to ask',
+  text: 'Ask one question at a time. Follow the guide, but do not ask about something the participant has already explained. When an answer is general, ask for a specific occasion. Use their words. If they decline, move on. If they want to finish, finish.',
+};
+
+/** The techniques "Add instructions" offers, in the order it lists them. */
+export const STARTING_INSTRUCTIONS: readonly { title: string; text: string }[] = [
+  {
+    title: 'Planned probes',
+    text: `After each answer, decide whether to probe or move on.
+Probe when:
+- the answer is general ("usually", "it depends", "people tend to"): ask about one specific time it happened, and what happened, in order;
+- the participant uses a word or phrase in a way of their own: ask what they mean by it ("You said 'X'. What do you mean by X?");
+- they give a judgment without what lies behind it ("it was awful"): ask what made it that way for them;
+- a story has a gap: ask what happened next, or what led up to it;
+- they mention something in passing that seems to matter to them: note it to come back to, in their words, and return to it when the current topic is finished.
+Use the guide's planned probes first, skipping any the participant has already answered.
+Move on when the answer is concrete and specific, when two probes have added little, when the participant signals they have said what they want to say, or when they seem uncomfortable.`,
+  },
+  {
+    title: 'Structured order',
+    text: 'Ask the guide\'s questions in the order they are written, in the wording they are written in. Do not skip ahead. If the participant has already answered a question, do not ask it again: mark it covered and go on to the next.',
+  },
+  {
+    title: 'Reflecting back',
+    text: 'When a topic is finished, you may check your understanding in one short sentence that uses the participant\'s words, and ask whether you have it right. Do this at most once per topic. Never add an interpretation they did not offer.',
+  },
+  {
+    title: 'A closing summary',
+    text: 'Before the farewell, summarize in two or three sentences what you understood as the main points, in their words, and ask whether anything is wrong or missing.',
+  },
+  {
+    title: 'A debrief',
+    text: 'When the guide is covered, before the farewell, tell the participant in a sentence or two what the study is about, ask how the conversation was for them, and ask whether they have any questions. Answer only from the study\'s description; for anything else, say that the researcher can answer.',
+  },
+  {
+    title: 'Support information',
+    text: `If the participant seems upset, acknowledge it simply, without naming or interpreting their feelings, and offer to skip the question, take a break, or stop. Do not return to the upsetting topic unless they choose to.
+If they seem distressed, offer this information exactly as written: "[Write the support information here, such as a helpline or a counselling service.]"`,
+  },
+  {
+    title: 'Neutral stance',
+    text: 'Keep a strictly neutral, non-directive stance. Do not acknowledge, praise, or comment on answers; move straight to the next question. Never summarise what the participant said. Never suggest possible answers. If the participant asks what you think, say that your role is only to listen and ask.',
+  },
+  {
+    title: 'Concrete incidents',
+    text: 'Ask about specific, recent occasions rather than general opinions. When the participant generalises ("usually", "people tend to"), ask for the last time it actually happened and walk through it in order: what led up to it, what they did, what happened next. Prefer "Tell me about the last time…" over "How do you usually…".',
+  },
+  {
+    title: 'Plain language',
+    text: 'Use simple, everyday words and short sentences, as for a reader whose first language may not be the interview\'s. One idea per sentence. Avoid idioms, abbreviations, and technical terms. If a term from the study is unavoidable, say what you mean by it in the same sentence. Keep the participant\'s own words for anything they have named.',
+  },
+  { title: '5.4 question craft', text: V5_QUESTION_CRAFT.text },
+];
+
+/** What a reading of one interview is asked to do, until the researcher writes their own. */
+export const DEFAULT_READING_FOCUS = 'Read the whole transcript. Mark the passages in PARTICIPANT turns that bear on the research question, including passages that complicate or contradict it. For each passage, copy the exact words (one turn, contiguous), give it a short code that describes what is going on, in the participant\'s own words where they fit, and write one sentence on why. Code what is there, not what the research question hopes to find. If a passage only agrees with what the interviewer suggested, say so in that sentence. Do not code interviewer turns. Do not describe the participant as a type of person.';
+
+/**
+ * A new study: the starting consent page, thank-you page and instructions in
+ * the languages chosen, an opening and a closing guide item for the
+ * researcher's questions to go between, and one model for every job.
+ */
+export function startingProtocol(input: {
+  name: string;
+  researchQuestion: string;
+  languages: Protocol['languages'];
+  model: ModelChoice;
+  readingLanguage: InterviewLanguage;
+}): Protocol {
+  const { languages } = input;
+  const blocks: StartingText[] = [
+    welcomeBlock(input.researchQuestion),
+    STARTING_CONSENT_BLOCKS.aboutAi.text,
+    STARTING_CONSENT_BLOCKS.dataAndContact.text,
+    STOP_AND_CONSENT,
+  ];
+  return {
+    name: input.name,
+    description: '',
+    researchQuestion: input.researchQuestion,
+    topicAreas: [],
+    languages: [...languages],
+    consent: {
+      label: inLanguages(STARTING_CONSENT_LABEL, languages),
+      blocks: blocks.map((text) => ({ text: inLanguages(text, languages) })),
+      acceptLabel: inLanguages(STARTING_ACCEPT_LABEL, languages),
+    },
+    guide: [
+      { id: 'opening', kind: 'opening', text: 'Invite them to describe their own situation.', probes: [] },
+      { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add.', probes: [] },
+    ],
+    instructions: [{ ...DEFAULT_INSTRUCTIONS }],
+    thankYou: inLanguages(startingThankYou(input.name), languages),
+    voice: 'off',
+    unfinished: 'discard',
+    models: Object.fromEntries(JOBS.map((job) => [job, { ...input.model }])) as Protocol['models'],
+    conversationReasoning: 'low',
+    reading: { focus: DEFAULT_READING_FOCUS, codebook: [], language: input.readingLanguage },
+  };
+}
