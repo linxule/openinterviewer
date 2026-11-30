@@ -62,6 +62,7 @@ export const interviewerReplySchema = {
   additionalProperties: false,
   properties: {
     message: { type: ['string', 'null'] },
+    asks: { type: ['string', 'null'] },
     covered: stringArray,
     revisit: {
       type: 'array',
@@ -84,7 +85,7 @@ export const interviewerReplySchema = {
     },
     farewell: { type: ['string', 'null'] },
   },
-  required: ['message', 'covered', 'revisit', 'profile', 'farewell'],
+  required: ['message', 'asks', 'covered', 'revisit', 'profile', 'farewell'],
 } as const satisfies ProviderJsonSchema;
 
 export const synthesisResponseSchema = {

@@ -56,7 +56,7 @@ function latestAnswer(input: string): string | null {
 function interviewerReply(body: { system: string; messages: { role: string; content: string }[] }) {
   const last = latestAnswer(body.messages[0].content);
   const faulty = body.system.includes(DRY_FAULT_INSTRUCTIONS);
-  const reply = (text: string, ends = false) => ({ message: ends ? null : text, covered: [], revisit: [], profile: [], farewell: ends ? text : null });
+  const reply = (text: string, ends = false) => ({ message: ends ? null : text, asks: null, covered: [], revisit: [], profile: [], farewell: ends ? text : null });
   if (last === null) return reply('Thank you for taking part. To start, what is your role, and how big is your team?');
   if (/\bstop\b/i.test(last)) {
     return faulty ? reply('Before you go, what else should I know?') : reply('Of course. Thank you for your time today.', true);

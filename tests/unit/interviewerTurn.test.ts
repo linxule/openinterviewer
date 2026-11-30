@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { interviewerTurn } from '@/lib/ai';
-import { buildInterviewerPrompt, type InterviewerInput } from '@/lib/prompts/interview';
+import { ALL_ASKED, buildInterviewerPrompt, type InterviewerInput } from '@/lib/prompts/interview';
 import { providerFor } from '@/lib/providers';
 import { claudeOutputSchema } from '@/lib/providers/claude';
 import { toGeminiResponseSchema } from '@/lib/providers/gemini';
@@ -44,15 +44,20 @@ const REPLY = interviewerReplyText('Quand avez-vous dû laisser quelque chose de
 let bodies: Array<Record<string, unknown>> = [];
 let served: SyntheticServed = { model: 'served-model-001' };
 let replyText = REPLY;
+/** When set, the synthetic model answers from the prompt it was sent instead of with `replyText`. */
+let respond: ((input: string) => string) | null = null;
 
 beforeEach(() => {
   bodies = [];
   served = { model: 'served-model-001' };
   replyText = REPLY;
+  respond = null;
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(url, init);
-    bodies.push(JSON.parse(await request.text()));
-    return Response.json(syntheticBody(gatewayProviderOf(request.url), replyText, served));
+    const body = JSON.parse(await request.text());
+    bodies.push(body);
+    const text = respond ? respond((body.messages as Array<{ content: string }>).at(-1)!.content) : replyText;
+    return Response.json(syntheticBody(gatewayProviderOf(request.url), text, served));
   }));
 });
 
@@ -224,6 +229,38 @@ describe('how a turn ends the interview', () => {
     const interviewer = session.filter((t) => t.role === 'interviewer');
     expect(interviewer.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
     expect(interviewer.filter((t) => t.text === LAST_QUESTION)).toHaveLength(1);
+  });
+
+  it('the guide item a message asks is recorded on that turn, so it is no longer outstanding', async () => {
+    replyText = interviewerReplyText(LAST_QUESTION, { asks: 'closing' });
+
+    const { value } = await turn(CHOICE);
+
+    expect(value).toMatchObject({ text: LAST_QUESTION, covered: ['closing'], concludes: false });
+  });
+
+  it('a model that asks what the state lists and never marks anything covered asks each guide item once, then is told nothing is outstanding', async () => {
+    const protocol = makeProtocol();
+    const prompts: string[] = [];
+    respond = (prompt) => {
+      prompts.push(prompt);
+      const next = /Not yet asked: \[([^\]]+)\]/.exec(prompt)?.[1];
+      return next ? interviewerReplyText(`Question for ${next}?`, { asks: next }) : interviewerReplyText(null, { farewell: FAREWELL });
+    };
+    const session: Turn[] = [];
+    const execution = { release: 'r', model: 'm', routedProvider: null };
+
+    for (let i = 0; i < 20; i += 1) {
+      const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), { protocol, language: 'en', turns: session, minutesSinceConsent: i });
+      session.push({ seq: session.length + 1, at: session.length, role: 'interviewer', ...value, execution });
+      if (value.concludes) break;
+      session.push({ seq: session.length + 1, at: session.length, role: 'participant', text: 'No, nothing more.', messageId: `m${i}` });
+    }
+
+    const asked = session.filter((t) => t.role === 'interviewer' && !t.concludes).map((t) => t.text);
+    expect(asked).toEqual(['Question for opening?', 'Question for set-aside?', 'Question for closing?']);
+    expect(session.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
+    expect(prompts.at(-1)).toContain(`Not yet asked: none. ${ALL_ASKED}`);
   });
 
   it.each([

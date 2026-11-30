@@ -77,26 +77,29 @@ export async function interviewerTurn(adapter: AIProvider, input: InterviewerInp
 }
 
 /**
- * What the participant reads, from the guide state the turns store and never
- * from the model's words. A message is always answerable, so only a farewell
- * ends an interview. A reply with both means the model is ready to end: its
- * message is sent while a closing item is still uncovered, and the turn
- * records every closing item as covered, so the next reply with both ends on
- * its farewell. The closing question is asked at most once that way, whatever
- * the model marks.
+ * What the participant reads and what the turn records, from the guide state
+ * the turns store and never from the model's words.
+ *
+ * A message is always answerable, so only a farewell ends an interview. The
+ * item a message asks is recorded in the turn's `covered` with what the
+ * participant explained unasked: either way it is not asked again. A reply
+ * with both means the model is ready to end: its message is sent while a
+ * closing item is still outstanding, and the turn records every closing item,
+ * so the next reply with both ends on its farewell.
  */
 export function settleInterviewerReply(
-  { message, farewell, ...report }: InterviewerModelReply,
+  { message, asks, farewell, ...report }: InterviewerModelReply,
   { protocol, turns }: Pick<InterviewerInput, 'protocol' | 'turns'>,
 ): InterviewerReply {
-  if (farewell === null) return { text: message as string, ...report, concludes: false };
-  if (message === null) return { text: farewell, ...report, concludes: true };
-  const covered = foldGuideState(protocol.guide, turns).covered;
-  const closing = protocol.guide
-    .filter((item) => item.kind === 'closing' && !covered.has(item.id) && !report.covered.includes(item.id))
-    .map((item) => item.id);
-  if (closing.length === 0) return { text: farewell, ...report, concludes: true };
-  return { text: message, ...report, covered: [...report.covered, ...closing], concludes: false };
+  if (message === null) return { text: farewell as string, ...report, concludes: true };
+  const settled = new Set([...report.covered, ...(asks === null ? [] : [asks])]);
+  if (farewell !== null) {
+    const done = foldGuideState(protocol.guide, turns).covered;
+    const closing = protocol.guide.filter((item) => item.kind === 'closing' && !done.has(item.id) && !settled.has(item.id));
+    if (closing.length === 0) return { text: farewell, ...report, concludes: true };
+    for (const item of closing) settled.add(item.id);
+  }
+  return { text: message, ...report, covered: [...settled], concludes: false };
 }
 
 // Provider interface for interview AI

@@ -27,10 +27,13 @@ Conduct the interview in French (Français). The instructions, the study and the
 YOUR REPLY
 Reply with one JSON object:
 - message: what you say to the participant next, which they answer. They see it as plain text. Null when you write a farewell.
-- covered: the ids of the guide items the participant's latest answer covered. Empty if none.
+- asks: the id of the guide item your message asks, or null when it asks none of them (a follow-up on what was said).
+- covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
 - farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.
+
+Once every guide item has been asked, ask none of them again, the closing ones included: follow up on what the participant has just said if there is more to learn, or write the farewell.
 
 === input (the opening) ===
 
@@ -38,7 +41,8 @@ THE CONVERSATION SO FAR
 Nothing yet. Your message opens the interview.
 
 NOW
-Guide items covered: none. Not yet covered: [opening], [set-aside], [closing].
+Guide items asked or already answered: none.
+Not yet asked: [opening], [set-aside], [closing].
 Profile: [role] pending; [seniority] pending.
 Minutes since the participant began: 0.
 
@@ -54,7 +58,8 @@ THE CONVERSATION SO FAR
 [4] PARTICIPANT: Twice the classes. I stopped marking homework in detail.
 
 NOW
-Guide items covered: [opening]. Not yet covered: [set-aside], [closing].
+Guide items asked or already answered: [opening].
+Not yet asked: [set-aside], [closing].
 Profile: [role] extracted: "Maths teacher, team of four"; [seniority] pending.
 You meant to come back to: turn 2.
 Minutes since the participant began: 12.

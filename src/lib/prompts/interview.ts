@@ -221,6 +221,7 @@ export interface InterviewerPrompt {
 
 /** The guide's state, folded from the interviewer turns. Ids the guide does not hold and turns the transcript does not hold are ignored. */
 export interface GuideState {
+  /** Items asked, or explained without being asked: not to be asked again. */
   covered: ReadonlySet<string>;
   /** The latest update for each profile item. */
   profile: ReadonlyMap<string, ProfileUpdate>;
@@ -247,12 +248,16 @@ export function foldGuideState(guide: readonly GuideItem[], turns: readonly Prom
 const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
 Reply with one JSON object:
 - message: what you say to the participant next, which they answer. They see it as plain text. Null when you write a farewell.
-- covered: the ids of the guide items the participant's latest answer covered. Empty if none.
+- asks: the id of the guide item your message asks, or null when it asks none of them (a follow-up on what was said).
+- covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
-- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.`;
+- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.
+
+Once every guide item has been asked, ask none of them again, the closing ones included: follow up on what the participant has just said if there is more to learn, or write the farewell.`;
 
 const OPENING_STATE = 'Nothing yet. Your message opens the interview.';
+export const ALL_ASKED = 'Every guide item has been asked: do not ask any of them again.';
 export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then write your farewell.';
 
 function guideLine(item: GuideItem): string {
@@ -296,7 +301,8 @@ function stateBlock(guide: readonly GuideItem[], state: GuideState, minutes: num
   });
   return [
     'NOW',
-    `Guide items covered: ${covered.join(', ') || 'none'}. Not yet covered: ${open.join(', ') || 'none'}.`,
+    `Guide items asked or already answered: ${covered.join(', ') || 'none'}.`,
+    open.length ? `Not yet asked: ${open.join(', ')}.` : `Not yet asked: none. ${ALL_ASKED}`,
     ...(profile.length ? [`Profile: ${profile.join('; ')}.`] : []),
     ...(state.revisit.length ? [`You meant to come back to: turn ${state.revisit.join(', turn ')}.`] : []),
     `Minutes since the participant began: ${Math.max(0, Math.floor(minutes))}.`,

@@ -154,7 +154,12 @@ function spoken(shape: string, field: string, value: unknown): string | null {
 }
 
 /** The interviewer's reply as the model wrote it: a message, a farewell, or both. `settleInterviewerReply` (ai.ts) decides which the participant reads. */
-export type InterviewerModelReply = Pick<InterviewerReply, 'covered' | 'revisit' | 'profile'> & { message: string | null; farewell: string | null };
+export type InterviewerModelReply = Pick<InterviewerReply, 'covered' | 'revisit' | 'profile'> & {
+  message: string | null;
+  /** The guide item the message asks, by id; null for a follow-up. Checked for shape only. */
+  asks: string | null;
+  farewell: string | null;
+};
 
 export function validateInterviewerReply(input: unknown): InterviewerModelReply {
   const shape = 'interviewer reply';
@@ -163,9 +168,11 @@ export function validateInterviewerReply(input: unknown): InterviewerModelReply 
   }
   const message = spoken(shape, 'message', input.message);
   const farewell = spoken(shape, 'farewell', input.farewell);
+  const asks = spoken(shape, 'asks', input.asks);
+  if (asks !== null && asks.length > MAX_FIELD_ID) fail(shape, 'asks', 'must be a guide id or null');
   const report = interviewerReport(shape, '', input);
   if (message === null && farewell === null) fail(shape, 'message', 'a reply needs a message or a farewell');
-  return { message, farewell, ...report };
+  return { message, asks, farewell, ...report };
 }
 
 const MAX_PRACTICE_TURNS = 400;
