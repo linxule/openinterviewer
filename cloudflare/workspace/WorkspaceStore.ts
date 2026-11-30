@@ -8,7 +8,7 @@ import type * as Port from '../../src/lib/storage/types';
 import type * as Protocol from '../../src/lib/storage/analysisProtocol';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/analysisProtocol';
 import { applyMigrations } from './migrate';
-import { HELD_ALARM_RETRY_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
+import { gate, HELD_ALARM_RETRY_MS, readMeta, type OperationClass, type WorkspaceContext, type WorkspaceEnv } from './context';
 import { createProjectsStore } from './projects';
 import * as projectSteps from './projects';
 import type { ProjectsStorePort } from '../../src/lib/projects/types';
@@ -28,6 +28,7 @@ import type * as E from '../../src/lib/exploration/types';
 import type * as Rpc from './rpcTypes';
 import type { StudyListItem } from '../../src/types';
 import type * as M from '../../src/lib/storage/methods';
+import { METHOD_WRITES } from '../../src/lib/storage/methods';
 import { authorize, METHOD_ACTIONS, type AccessTarget, type Grant, type Granted, type ObjectReply, type ResearcherMethod } from './access';
 import * as people from './people';
 import * as revisions from './revisions';
@@ -57,6 +58,14 @@ type InitState =
   | { status: 'unconfigured' }
   | { status: 'identity-mismatch' }
   | { status: 'uninitialized' };
+
+/** A paid request may still be asked while the workspace drains; every other write needs it open. */
+const PAID_REQUESTS: ReadonlySet<ResearcherMethod> = new Set(['requestReading', 'requestCrossCase']);
+
+function researcherOperation(method: ResearcherMethod): OperationClass {
+  if (PAID_REQUESTS.has(method)) return 'researcher-ai';
+  return METHOD_WRITES[method] ? 'researcher-mutation' : 'read';
+}
 
 export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   private initState: InitState = { status: 'unconfigured' };
@@ -174,7 +183,11 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   // ---------- 6.0 methods ----------
   // The 5.x methods named v5… are the ones the switch-over deletes.
 
-  /** The hold, then one transaction that authorizes and runs the owning module's step. */
+  /**
+   * The hold, then one transaction that checks the workspace's maintenance
+   * state for this kind of work, authorizes, and runs the owning module's
+   * step. No step repeats either check.
+   */
   private async researcher<I extends { actor: Actor }, R>(
     method: ResearcherMethod,
     input: I,
@@ -184,6 +197,8 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
     return this.ctx.storage.transaction(async () => {
+      const open = gate(this.ws, researcherOperation(method));
+      if (!open.ok) return { status: 'held', reason: open.reason };
       const grant = authorize(this.ws, input.actor, METHOD_ACTIONS[method], target(input));
       return grant.status === 'granted' ? step(this.ws, grant, input) : grant;
     });

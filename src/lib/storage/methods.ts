@@ -5,7 +5,7 @@
 // or nothing there: the project's existence is not revealed). A shape only the
 // object sees, such as a link's digested id, lives in cloudflare/workspace/rpcTypes.ts.
 
-import type { StoredInterview } from '@/types';
+import type { StoredInterview, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
 import type { Code, Protocol, StudyRevision } from '@/lib/protocol/types';
@@ -395,8 +395,8 @@ export type EnterLinkReply = Reply<
     revision: number;
     languages: InterviewLanguage[];
     page: ConsentPageView[];
-    /** One of the presented sessions is open on this link. */
-    resumable?: { handle: string; startedAt: number };
+    /** The one of `presentedSessions` that is open on this link, for "Continue". */
+    resumable?: { sessionDigest: string; startedAt: number };
   }
   | NotFound
   | { status: 'expired' }
@@ -461,16 +461,39 @@ export type FinishSessionReply = Reply<{ status: 'finished' } | AlreadyEnded>;
 export type LeaveSessionInput = { sessionDigest: string; now: number };
 export type LeaveSessionReply = Reply<{ status: 'deleted' } | AlreadyEnded>;
 
+/**
+ * What the participant's pages show beyond the conversation, from the
+ * session's version in the session's language: the page reads it here and
+ * nowhere else, open or ended.
+ */
+export type SessionPage = {
+  /** The study's name, the page heading. */
+  name: string;
+  language: InterviewLanguage;
+  voice: VoiceInputMode;
+  /** Null when the version has no thank-you text in this language. */
+  thankYou: string | null;
+  researcherContact?: string;
+};
+
 export type SessionStateInput = { sessionDigest: string; now: number };
 export type SessionStateReply = Reply<
-  | { status: 'open'; turns: Turn[]; pending?: { since: number }; uncertain?: { forSeq: number }; endsBy: number }
-  | { status: 'ended'; how: SessionEnd; kept: boolean }
+  | { status: 'open'; page: SessionPage; turns: Turn[]; pending?: { since: number }; uncertain?: { forSeq: number }; endsBy: number }
+  /** `interviewId` is the kept interview, whose short form is the participant's reference; null when nothing was kept. */
+  | { status: 'ended'; page: SessionPage; how: SessionEnd; interviewId: string | null }
   | NotFound
 >;
 
 /** Today's transcription budgets and checks, keyed by session. */
 export type AdmitTranscriptionInput = { sessionDigest: string; budget: Budget; now: number };
-export type AdmitTranscriptionReply = Reply<{ status: 'admitted' } | Limited | { status: 'ended' }>;
+export type AdmitTranscriptionReply = Reply<
+  /** The language the session runs in, for the speech model. */
+  | { status: 'admitted'; language: InterviewLanguage }
+  /** The session's version does not take voice through the installation. */
+  | { status: 'not-offered' }
+  | Limited
+  | { status: 'ended' }
+>;
 
 // ---------- The port ----------
 

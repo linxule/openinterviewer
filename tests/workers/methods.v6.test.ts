@@ -3,10 +3,11 @@
 // slice builds it. The client keeps from the object what it must not see (a
 // link's code, a budget's key) and gives a lost write as `ambiguous`.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { reset } from 'cloudflare:test';
+import { reset, runInDurableObject } from 'cloudflare:test';
 import { createHash, createHmac } from 'node:crypto';
 import { METHOD_WRITES, type MethodName } from '../../src/lib/storage/methods';
 import { createDurableWorkspaceMethods, mintParticipantLinkCode } from '../../src/lib/storage/durableObject';
+import { METHOD_ACTIONS } from '../../cloudflare/workspace/access';
 import { testEnv, workspaceStub } from './helpers';
 import { T0 } from './fixtures';
 
@@ -41,6 +42,20 @@ describe('the 6.0 methods on the object', () => {
     const stub = workspaceStub();
     for (const method of METHODS) {
       expect({ method, reply: await call(stub, method) }).toEqual({ method, reply: { status: 'unavailable' } });
+    }
+  });
+
+  it('a frozen workspace holds every researcher write and still answers every researcher read', async () => {
+    const stub = workspaceStub();
+    await call(stub, 'listProjects');
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE workspace_meta SET maintenance_state = 'frozen'`);
+    });
+    for (const method of Object.keys(METHOD_ACTIONS) as MethodName[]) {
+      expect({ method, reply: await call(stub, method) }).toEqual({
+        method,
+        reply: METHOD_WRITES[method] ? { status: 'held', reason: 'maintenance' } : { status: 'unavailable' },
+      });
     }
   });
 });

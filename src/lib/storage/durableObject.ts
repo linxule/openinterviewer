@@ -878,7 +878,7 @@ const REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']
   finishSession: openReplies<Methods.FinishSessionReply>({ finished: true, 'already-ended': true }),
   leaveSession: openReplies<Methods.LeaveSessionReply>({ deleted: true, 'already-ended': true }),
   sessionState: openReplies<Methods.SessionStateReply>({ open: true, ended: true, 'not-found': true }),
-  admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, limited: true, ended: true }),
+  admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, 'not-offered': true, limited: true, ended: true }),
 };
 
 /** The object's link-creation reply: the port's, with the link alone, plus the digest collision the client retries. */
