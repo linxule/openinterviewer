@@ -50,18 +50,19 @@ type SummaryRow = {
   in_progress: number;
 };
 
-/** A project's studies, newest first, each with its current version's name. */
+/** A project's studies, newest first, each with its current version's name and the interviews open at `now`. */
 export const listStudies: ResearcherStep<'listStudies'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return invalid;
   const studies = ws.sql
     .exec<SummaryRow>(
       `SELECT s.id, s.project_id, s.revision, s.collecting, s.created_at, s.updated_at,
               json_extract(r.protocol_json, '$.name') AS name,
               json_extract(r.protocol_json, '$.ground') AS ground,
               (SELECT COUNT(*) FROM interviews i WHERE i.study_id = s.id AND i.number IS NOT NULL) AS interviews,
-              (SELECT COUNT(*) FROM sessions o WHERE o.study_id = s.id AND o.ended_at IS NULL) AS in_progress
+              (SELECT COUNT(*) FROM sessions o WHERE o.study_id = s.id AND ${OPEN_AT}) AS in_progress
          FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
         WHERE s.project_id = ? ORDER BY s.created_at DESC, s.id`,
-      input.projectId,
+      ...openAtBindings(input.now), input.projectId,
     )
     .toArray()
     .map((row): Methods.StudySummary => ({
@@ -92,9 +93,10 @@ export const readRevision: ResearcherStep<'readRevision'> = (ws, _grant, input) 
 };
 
 export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return invalid;
   const { sql } = ws;
-  const counted = (query: string): Map<number, number> => new Map(
-    sql.exec<{ revision: number; n: number }>(query, input.studyId).toArray().map((row) => [row.revision, row.n]),
+  const counted = (query: string, ...more: number[]): Map<number, number> => new Map(
+    sql.exec<{ revision: number; n: number }>(query, input.studyId, ...more).toArray().map((row) => [row.revision, row.n]),
   );
   // A 6.0 interview ran under its session's version; a 5.x one under the one its record names.
   const interviews = counted(
@@ -102,7 +104,7 @@ export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input
        FROM interviews i LEFT JOIN sessions s ON s.id_digest = i.session_digest
       WHERE i.study_id = ? GROUP BY 1`,
   );
-  const inProgress = counted(`SELECT revision, COUNT(*) AS n FROM sessions WHERE study_id = ? AND ended_at IS NULL GROUP BY revision`);
+  const inProgress = counted(`SELECT revision, COUNT(*) AS n FROM sessions WHERE study_id = ? AND ${OPEN_AT} GROUP BY revision`, ...openAtBindings(input.now));
   const revisions = sql
     .exec<{ revision: number; created_at: number; created_by: string | null }>(
       `SELECT revision, created_at, created_by FROM study_revisions WHERE study_id = ? ORDER BY revision DESC`,

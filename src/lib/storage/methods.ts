@@ -143,7 +143,7 @@ export type StudySummary = StudyView & {
  * something) carries `people`: exactly the people those ids name, from
  * `peopleByIds`. A screen never makes a second read to show a name.
  */
-export type ListStudiesInput = { actor: Actor; projectId: string };
+export type ListStudiesInput = { actor: Actor; projectId: string; now: number };
 export type ListStudiesReply = ResearcherReply<{ status: 'studies'; studies: StudySummary[] }>;
 
 export type ReadStudyInput = { actor: Actor; studyId: string };
@@ -162,7 +162,7 @@ export type RevisionSummary = {
   /** Sessions open now under it. */
   inProgress: number;
 };
-export type ListRevisionsInput = { actor: Actor; studyId: string };
+export type ListRevisionsInput = { actor: Actor; studyId: string; now: number };
 export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revisions: RevisionSummary[]; people: Person[] }>;
 
 /** Creating a study is saving its first version (`expectedRevision: 0`) in a project. */

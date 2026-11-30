@@ -344,7 +344,7 @@ describe('projects', () => {
         await stub().leaveProject({ actor: OUTSIDER, projectId }),
         await stub().renameProject({ actor: OUTSIDER, projectId, name: 'Taken', now: T0 }),
         await stub().deleteProject({ actor: OUTSIDER, projectId, now: T0 }),
-        await stub().listStudies({ actor: OUTSIDER, projectId }),
+        await stub().listStudies({ actor: OUTSIDER, projectId, now: T0 }),
       ];
       expect({ projectId, replies }).toEqual({ projectId, replies: replies.map(() => NOT_FOUND) });
     }

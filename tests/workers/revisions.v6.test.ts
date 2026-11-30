@@ -131,7 +131,7 @@ describe('a study\'s colour', () => {
     const link = await makeLink(studyId);
     const sitting = await opened(provider, studyId);
     const listed = async () => {
-      const reply = await workspaceStub().listStudies({ actor: READER, projectId: NIGHT });
+      const reply = await workspaceStub().listStudies({ actor: READER, projectId: NIGHT, now: T0 + HOUR });
       if (reply.status !== 'studies') throw new Error(reply.status);
       return reply.studies.find((study) => study.id === studyId)?.ground;
     };
@@ -156,7 +156,7 @@ describe('a study\'s colour', () => {
       studyId,
     );
     await sql('UPDATE studies SET revision = 2 WHERE id = ?', studyId);
-    const reply = await workspaceStub().listStudies({ actor: READER, projectId: NIGHT });
+    const reply = await workspaceStub().listStudies({ actor: READER, projectId: NIGHT, now: T0 + HOUR });
     if (reply.status !== 'studies') throw new Error(reply.status);
     expect(reply.studies.find((study) => study.id === studyId)?.ground).toBe(studyGround(studyId));
     const read = await workspaceStub().readStudy({ actor: READER, studyId });
@@ -320,7 +320,7 @@ describe('interviews in progress', () => {
         status: 'counted', open: 3,
         byRevision: [{ revision: 2, open: 2, unfinished: 'keep' }, { revision: 1, open: 1, unfinished: 'discard' }],
       });
-    expect(await workspaceStub().listRevisions({ actor: EDITOR, studyId })).toEqual({
+    expect(await workspaceStub().listRevisions({ actor: EDITOR, studyId, now: T0 + HOUR })).toEqual({
       status: 'revisions',
       revisions: [
         { revision: 2, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 1, inProgress: 2 },
@@ -329,14 +329,14 @@ describe('interviews in progress', () => {
       people: [asPerson(EDITOR)],
     });
     // The project's list says the same of the study, to a member who only reads.
-    expect(await workspaceStub().listStudies({ actor: READER, projectId: NIGHT })).toEqual({
+    expect(await workspaceStub().listStudies({ actor: READER, projectId: NIGHT, now: T0 + HOUR })).toEqual({
       status: 'studies',
       studies: [{
         id: studyId, projectId: NIGHT, revision: 2, collecting: 'open', createdAt: T0, updatedAt: T0,
         name: protocol().name, ground: studyGround(studyId), interviews: 1, inProgress: 3,
       }],
     });
-    expect(await workspaceStub().listStudies({ actor: READER, projectId: OTHER })).toEqual({ status: 'studies', studies: [] });
+    expect(await workspaceStub().listStudies({ actor: READER, projectId: OTHER, now: T0 + HOUR })).toEqual({ status: 'studies', studies: [] });
 
     const ended = await workspaceStub().endInProgress({ actor: EDITOR, studyId, now: T0 + HOUR });
 
@@ -366,6 +366,11 @@ describe('interviews in progress', () => {
     expect(await state(idle, lastTurnAt + DAY)).toMatchObject({ status: 'ended', how: 'lapsed', interviewId: `session-${idle.sessionDigest}` });
     expect(await workspaceStub().countInProgress({ actor: EDITOR, studyId, now: lastTurnAt + DAY }))
       .toEqual({ status: 'counted', open: 0, byRevision: [] });
+    // Every list says the same of it.
+    expect(await workspaceStub().listStudies({ actor: EDITOR, projectId: NIGHT, now: lastTurnAt + DAY }))
+      .toMatchObject({ studies: [{ id: studyId, inProgress: 0 }] });
+    expect(await workspaceStub().listRevisions({ actor: EDITOR, studyId, now: lastTurnAt + DAY }))
+      .toMatchObject({ revisions: [{ revision: 1, inProgress: 0 }] });
     expect(await count('sessions', 'ended_at IS NULL')).toBe(1);
 
     // The first write after its time records the lapse, and does not move it.
