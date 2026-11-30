@@ -26,7 +26,7 @@ export interface Plan {
 export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas'>): Plan {
   const study = evalStudy(setup.interviewer, setup.instructions);
   const state = new InterviewState(study, 0);
-  const system = buildInterviewSystemPrompt(study, state.profile, state.progress, '').length + JSON.stringify(interviewResponseSchema).length;
+  const system = buildInterviewSystemPrompt(study, state.profile, state.progress).length + JSON.stringify(interviewResponseSchema).length;
   const greeting = buildGreetingPrompt(study).length;
   const turns = setup.maxTurns;
   const personas = setup.personas.length;
@@ -35,7 +35,7 @@ export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 
   for (const persona of setup.personas) {
     const prompt = participantPrompt(persona, turns).length;
     for (let k = 1; k <= turns; k += 1) {
-      interviewerChars += system + k * ASSUMED_ANSWER_CHARS + k * (ASSUMED_ANSWER_CHARS + ASSUMED_QUESTION_CHARS);
+      interviewerChars += system + k * (ASSUMED_ANSWER_CHARS + ASSUMED_QUESTION_CHARS);
       participantChars += prompt + k * ASSUMED_QUESTION_CHARS + (k - 1) * ASSUMED_ANSWER_CHARS;
     }
   }

@@ -42,7 +42,6 @@ export class InterviewState {
   readonly history: InterviewMessage[] = [];
   profile: ParticipantProfile;
   progress: QuestionProgress = { questionsAsked: [], total: 0, currentPhase: 'background', isComplete: false };
-  private readonly context: string[] = [];
 
   constructor(study: StudyConfig, private readonly clock: number) {
     this.profile = {
@@ -55,12 +54,11 @@ export class InterviewState {
 
   add(role: InterviewMessage['role'], content: string): void {
     this.history.push({ id: `m${this.history.length + 1}`, role, content, timestamp: this.clock + this.history.length * 1_000 });
-    if (role === 'user') this.context.push(content);
   }
 
   /** The body InterviewChat sends, after the route's own validation. */
-  turnArguments(): [InterviewMessage[], ParticipantProfile | null, QuestionProgress, string] {
-    return [validateTranscript(this.history), validateProfile(this.profile), this.progress, this.context.join('\n')];
+  turnArguments(): [InterviewMessage[], ParticipantProfile | null, QuestionProgress] {
+    return [validateTranscript(this.history), validateProfile(this.profile), this.progress];
   }
 
   /** InterviewChat.handleSend's handling of a reply, in its order. */
@@ -96,8 +94,8 @@ export async function greet(adapter: AIProvider, study: StudyConfig, state: Inte
 /** One turn: the participant's answer, then the interviewer's reply to it. */
 export async function interviewerTurn(adapter: AIProvider, study: StudyConfig, state: InterviewState, answer: string): Promise<AIInterviewResponse> {
   state.add('user', answer);
-  const [history, profile, progress, context] = state.turnArguments();
-  const response = await adapter.generateInterviewResponse(history, study, profile, progress, context);
+  const [history, profile, progress] = state.turnArguments();
+  const response = await adapter.generateInterviewResponse(history, study, profile, progress);
   state.apply(response, answer);
   return response;
 }

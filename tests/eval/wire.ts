@@ -19,8 +19,9 @@ function strings(value: unknown, out: string[]): string[] {
 
 /**
  * The text of a request body outside its system prompt, in body order. The
- * system prompt is excluded because today it repeats the participant's words
- * (currentContext), which would hide a loss from the conversation itself.
+ * system prompt is excluded because it can repeat the participant's words
+ * (the profile's background context), which would hide a loss from the
+ * conversation itself.
  */
 export function conversationText(body: unknown): string {
   if (!body || typeof body !== 'object') return '';
