@@ -133,15 +133,20 @@ export type StudySummary = StudyView & {
   inProgress: number;
 };
 
+/**
+ * A reply that carries a person's id (an author, a creator, whoever changed
+ * something) carries `people`: exactly the people those ids name, from
+ * `peopleByIds`. A screen never makes a second read to show a name.
+ */
 export type ListStudiesInput = { actor: Actor; projectId: string };
 export type ListStudiesReply = ResearcherReply<{ status: 'studies'; studies: StudySummary[] }>;
 
 export type ReadStudyInput = { actor: Actor; studyId: string };
-export type ReadStudyReply = ResearcherReply<{ status: 'found'; study: StudyView; current: StudyRevision }>;
+export type ReadStudyReply = ResearcherReply<{ status: 'found'; study: StudyView; current: StudyRevision; people: Person[] }>;
 
 /** A version's protocol as it was saved. */
 export type ReadRevisionInput = { actor: Actor; studyId: string; revision: number };
-export type ReadRevisionReply = ResearcherReply<{ status: 'found'; revision: StudyRevision }>;
+export type ReadRevisionReply = ResearcherReply<{ status: 'found'; revision: StudyRevision; people: Person[] }>;
 
 export type RevisionSummary = {
   revision: number;
@@ -153,7 +158,7 @@ export type RevisionSummary = {
   inProgress: number;
 };
 export type ListRevisionsInput = { actor: Actor; studyId: string };
-export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revisions: RevisionSummary[] }>;
+export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revisions: RevisionSummary[]; people: Person[] }>;
 
 /** Creating a study is saving its first version (`expectedRevision: 0`) in a project. */
 export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Protocol; idempotencyKey: string; now: number } & (
@@ -163,7 +168,7 @@ export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Proto
 export type SaveRevisionReply = ResearcherReply<
   | { status: 'saved'; revision: number }
   /** Someone else saved first; `current` carries its author for the "someone else saved" screen. */
-  | { status: 'stale'; current: StudyRevision }
+  | { status: 'stale'; current: StudyRevision; people: Person[] }
   | { status: 'key-reused' }
 >;
 
@@ -228,6 +233,7 @@ export type ListReadingsReply = ResearcherReply<{
   readings: Array<Reading & { generation: number; specRevision: number; state: RunState }>;
   passages: Passage[];
   decisions: ResearcherDecision[];
+  people: Person[];
 }>;
 
 export type CrossCaseView = { reading: CrossCaseReading; sources: RunSource[]; specRevision: number };
@@ -236,6 +242,7 @@ export type ListCrossCaseReadingsReply = ResearcherReply<{
   status: 'cross-case-readings';
   readings: CrossCaseView[];
   decisions: ResearcherDecision[];
+  people: Person[];
 }>;
 
 // ---------- Paid analysis ----------
@@ -331,10 +338,10 @@ export type SetDecisionInput = { actor: Actor; expectedVersion: number; now: num
   | { target: Extract<DecisionTarget, { kind: 'pattern' }>; change: PatternChange | null }
 );
 /** `conflict` carries the current decision with its author: "Ben changed this passage a moment ago". */
-export type SetDecisionReply = ResearcherReply<{ status: 'saved'; version: number } | { status: 'conflict'; current: ResearcherDecision }>;
+export type SetDecisionReply = ResearcherReply<{ status: 'saved'; version: number } | { status: 'conflict'; current: ResearcherDecision; people: Person[] }>;
 
 export type ListMemosInput = { actor: Actor; studyId: string; target: MemoTarget };
-export type ListMemosReply = ResearcherReply<{ status: 'memos'; memos: Memo[] }>;
+export type ListMemosReply = ResearcherReply<{ status: 'memos'; memos: Memo[]; people: Person[] }>;
 
 export type AddMemoInput = { actor: Actor; studyId: string; target: MemoTarget; text: string; now: number };
 export type AddMemoReply = ResearcherReply<{ status: 'added'; memo: Memo } | { status: 'too-long' }>;

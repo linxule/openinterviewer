@@ -31,13 +31,13 @@ describe('6.0 method fixtures', () => {
     const workspace = scriptedWorkspace();
     const theirs = revisionBy(BEN, { studyId: 's-1', revision: 3 });
     scriptMethod(workspace, 'saveRevision', (input) =>
-      input.expectedRevision === 3 ? { status: 'saved', revision: 4 } : { status: 'stale', current: theirs });
+      input.expectedRevision === 3 ? { status: 'saved', revision: 4 } : { status: 'stale', current: theirs, people: [personFor(BEN)] });
 
     const reply = await methodsOver(workspace).saveRevision({
       actor: ADA, studyId: 's-1', expectedRevision: 2, protocol: theirs.protocol, idempotencyKey: 'k', now: 1,
     });
 
-    expect(reply).toEqual({ status: 'stale', current: theirs });
+    expect(reply).toEqual({ status: 'stale', current: theirs, people: [personFor(BEN)] });
     expect(theirs.createdBy).toEqual({ by: personFor(BEN).id });
     expect(workspace.inputs('saveRevision').map((input) => input.actor)).toEqual([ADA]);
   });
