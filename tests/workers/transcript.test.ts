@@ -54,6 +54,9 @@ async function search(words: string, afterNumber?: number, actor = EDITOR) {
   return reply;
 }
 
+/** An excerpt that reaches both ends of its turn. */
+const whole = (before: string, found: string, after: string) => ({ before, found, after, cutBefore: false, cutAfter: false });
+
 describe('searching a study\'s interviews for words', () => {
 
   it('finds the phrase in what both sides said, in either release, whatever its case and spacing, and nowhere else', async () => {
@@ -70,10 +73,10 @@ describe('searching a study\'s interviews for words', () => {
     expect(await search('  Let it  go ')).toEqual({
       status: 'matches',
       matches: [
-        { number: 1, turn: 1, start: 18, end: 27, excerpt: 'When did you last let it go?' },
-        { number: 1, turn: 2, start: 2, end: 12, excerpt: answer },
-        { number: 1, turn: 2, start: second, end: second + 9, excerpt: answer },
-        { number: 2, turn: 3, start: 9, end: 18, excerpt: 'We never let it go.' },
+        { number: 1, turn: 1, role: 'interviewer', start: 18, end: 27, excerpt: whole('When did you last ', 'let it go', '?') },
+        { number: 1, turn: 2, role: 'participant', start: 2, end: 12, excerpt: whole('I ', 'LET  it go', answer.slice(12)) },
+        { number: 1, turn: 2, role: 'participant', start: second, end: second + 9, excerpt: whole(answer.slice(0, second), 'let\nit go', ' again.') },
+        { number: 2, turn: 3, role: 'participant', start: 9, end: 18, excerpt: whole('We never ', 'let it go', '.') },
       ],
     });
     expect(await search('nothing anybody said')).toEqual({ status: 'matches', matches: [] });
@@ -87,15 +90,33 @@ describe('searching a study\'s interviews for words', () => {
     }
   });
 
-  it('shows the words around a match, cut between characters', async () => {
-    const answer = `${'🙂'.repeat(40)} nobody noticed ${'🙂'.repeat(40)}`;
+  it('cuts the words around a match between two words, and says on which sides the turn goes on', async () => {
+    const answer = `${'quietly '.repeat(20)}nobody noticed${' quietly'.repeat(20)}`;
     await seedInterview('session-a', [{ i: 'And then?' }, { p: answer }]);
 
+    // Sixty code units either side would start and end inside a word.
+    expect((await search('nobody noticed')).matches.map((match) => match.excerpt)).toEqual([
+      { before: 'quietly '.repeat(7), found: 'nobody noticed', after: ' quietly'.repeat(7), cutBefore: true, cutAfter: true },
+    ]);
+    expect((await search('quietly quietly nobody')).matches.map((match) => match.excerpt)).toEqual([
+      { before: 'quietly '.repeat(7), found: 'quietly quietly nobody', after: ` noticed${' quietly'.repeat(6)}`, cutBefore: true, cutAfter: true },
+    ]);
+  });
+
+  it('cuts between characters where there is no word edge near, in writing without spaces as in a run of emoji', async () => {
+    const emoji = `${'🙂'.repeat(40)} nobody noticed ${'🙂'.repeat(40)}`;
+    const unspaced = `${'静'.repeat(30)} ${'静'.repeat(40)}没人注意${'静'.repeat(80)}`;
+    await seedInterview('session-a', [{ p: emoji }, { p: unspaced }]);
+
     // Sixty code units either side would start and end inside an emoji.
-    expect(await search('nobody noticed')).toEqual({
-      status: 'matches',
-      matches: [{ number: 1, turn: 2, start: 81, end: 95, excerpt: answer.slice(20, 156) }],
-    });
+    expect((await search('nobody noticed')).matches).toEqual([{
+      number: 1, turn: 1, role: 'participant', start: 81, end: 95,
+      excerpt: { before: emoji.slice(20, 81), found: 'nobody noticed', after: emoji.slice(95, 156), cutBefore: true, cutAfter: true },
+    }]);
+    // One space far from the cut does not cost the words between.
+    expect((await search('没人注意')).matches.map((match) => match.excerpt)).toEqual([
+      { before: unspaced.slice(11, 71), found: '没人注意', after: '静'.repeat(60), cutBefore: true, cutAfter: true },
+    ]);
   });
 
   it('reads a bounded number of interviews a call, and says where the next call starts', async () => {
@@ -108,7 +129,7 @@ describe('searching a study\'s interviews for words', () => {
     expect(first.next).toBe(SEARCH_INTERVIEWS_PER_CALL);
     expect(await search('quiet', first.next)).toEqual({
       status: 'matches',
-      matches: [{ number: SEARCH_INTERVIEWS_PER_CALL + 1, turn: 1, start: 2, end: 7, excerpt: 'A quiet week.' }],
+      matches: [{ number: SEARCH_INTERVIEWS_PER_CALL + 1, turn: 1, role: 'participant', start: 2, end: 7, excerpt: whole('A ', 'quiet', ' week.') }],
     });
   });
 
@@ -119,7 +140,7 @@ describe('searching a study\'s interviews for words', () => {
     const first = await search('no');
     expect(first.matches).toHaveLength(SEARCH_MATCHES_PER_CALL + 5);
     expect(first.next).toBe(1);
-    expect((await search('no', 1)).matches).toEqual([{ number: 2, turn: 1, start: 0, end: 2, excerpt: 'no.' }]);
+    expect((await search('no', 1)).matches).toEqual([{ number: 2, turn: 1, role: 'participant', start: 0, end: 2, excerpt: whole('', 'no', '.') }]);
   });
 });
 

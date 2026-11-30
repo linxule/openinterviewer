@@ -9,7 +9,7 @@ import type { Turn } from '../../src/lib/conversation/types';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
 import { MAX_SEARCH_CHARS, phrasePattern } from '../../src/lib/reading/locate';
 import { positionsOf } from '../../src/lib/reading/positions';
-import type { SearchInterviewsInput, SearchInterviewsReply, Transcript } from '../../src/lib/storage/methods';
+import type { SearchInterviewsInput, SearchInterviewsReply, SearchMatch, Transcript } from '../../src/lib/storage/methods';
 import type { Granted } from './access';
 import type { StoredInterview } from '../../src/types';
 import { readAnalysisRow } from './analysis';
@@ -89,15 +89,28 @@ export function splitsCharacter(text: string, at: number): boolean {
 export const SEARCH_INTERVIEWS_PER_CALL = 50;
 /** A call also ends with the interview that takes it to this many matches, so a common word stays a bounded reply. */
 export const SEARCH_MATCHES_PER_CALL = 1_000;
-/** Code units of the turn shown on each side of a match. */
+/** Code units of the turn kept on each side of a match. */
 const EXCERPT_CONTEXT = 60;
+/** A cut moves in to a word's edge when one is this near; writing without spaces is cut where it stands. */
+const EXCERPT_WORD = 20;
 
-function excerptAround(text: string, start: number, end: number): string {
+/**
+ * The found words as stored, with the turn's words on each side. A cut falls
+ * between two words when a word's edge is near, and never inside a character.
+ */
+function excerptAround(text: string, start: number, end: number): SearchMatch['excerpt'] {
   let from = Math.max(0, start - EXCERPT_CONTEXT);
   let to = Math.min(text.length, end + EXCERPT_CONTEXT);
-  if (splitsCharacter(text, from)) from -= 1;
-  if (splitsCharacter(text, to)) to += 1;
-  return text.slice(from, to);
+  if (from > 0) {
+    const word = text.slice(from - 1, Math.min(start, from + EXCERPT_WORD)).search(/\s\S/);
+    from = word >= 0 ? from + word : from - Number(splitsCharacter(text, from));
+  }
+  if (to < text.length) {
+    const near = Math.max(end, to - EXCERPT_WORD);
+    const word = [...text.slice(near, to + 1).matchAll(/\S(?=\s)/g)].at(-1);
+    to = word ? near + word.index + 1 : to + Number(splitsCharacter(text, to));
+  }
+  return { before: text.slice(from, start), found: text.slice(start, end), after: text.slice(end, to), cutBefore: from > 0, cutAfter: to < text.length };
 }
 
 type Matches = Extract<SearchInterviewsReply, { status: 'matches' }>;
@@ -133,7 +146,7 @@ export function searchInterviews(ws: { sql: SqlStorage }, _grant: Granted, input
       if (said.role === 'system') return;
       for (const found of said.text.matchAll(phrase)) {
         const end = found.index + found[0].length;
-        matches.push({ number: interview.number, turn: position + 1, start: found.index, end, excerpt: excerptAround(said.text, found.index, end) });
+        matches.push({ number: interview.number, turn: position + 1, role: said.role, start: found.index, end, excerpt: excerptAround(said.text, found.index, end) });
       }
     });
   }
