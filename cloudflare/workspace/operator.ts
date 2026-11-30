@@ -64,6 +64,7 @@ import { projectProtocol } from '../../src/lib/protocol/project';
 import { targetKey, type DecisionTarget, type MemoTarget } from '../../src/lib/reading/types';
 import { readJob, settleJob, type JobRow } from './analysis';
 import { CONVERSION_VERSION } from './conversion';
+import { runningCalls } from './conversation';
 
 /** Bounded, write-free readiness: schema, identity, epoch and maintenance state. */
 export async function readiness(ws: WorkspaceContext): Promise<Port.StoreReadiness> {
@@ -204,9 +205,9 @@ function recordedTransition(sql: SqlStorage, version: number): { from: string; t
   return { from: detail.from, to: detail.to };
 }
 
-type InFlightCounts = { claimed: number; started: number; explorations?: number };
+type InFlightCounts = { claimed: number; started: number; explorations?: number; interviews?: number };
 
-function inFlightCounts(sql: SqlStorage): InFlightCounts {
+function inFlightCounts(sql: SqlStorage, now: number): InFlightCounts {
   const counts: InFlightCounts = { claimed: 0, started: 0 };
   for (const row of sql
     .exec<{ state: string; n: number }>(
@@ -218,6 +219,8 @@ function inFlightCounts(sql: SqlStorage): InFlightCounts {
   }
   const explorations = countRunningExplorations(sql);
   if (explorations > 0) counts.explorations = explorations;
+  const interviews = runningCalls(sql, now);
+  if (interviews > 0) counts.interviews = interviews;
   return counts;
 }
 
@@ -342,8 +345,8 @@ export async function transitionMaintenance(ws: WorkspaceContext, input: Rpc.Mai
       return { status: 'no-installation-owner' };
     }
     if (nextState === 'frozen' && !input.classifyInFlight) {
-      const inFlight = inFlightCounts(ws.sql);
-      if (inFlight.claimed + inFlight.started + (inFlight.explorations ?? 0) > 0) return { status: 'in-flight', ...inFlight };
+      const inFlight = inFlightCounts(ws.sql, now);
+      if (inFlight.claimed + inFlight.started + (inFlight.explorations ?? 0) + (inFlight.interviews ?? 0) > 0) return { status: 'in-flight', ...inFlight };
     }
     const version = expectedVersion + 1;
     const apply = (): Rpc.MaintenanceTransitionOutcome | null => {

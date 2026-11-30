@@ -254,6 +254,11 @@ function latestAttempt(ws: WorkspaceContext, sessionDigest: string, forSeq: numb
     .toArray()[0] ?? null;
 }
 
+/** Interviewer calls running at `now`: claims neither settled nor stale. */
+export function runningCalls(sql: SqlStorage, now: number): number {
+  return sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM turn_attempts WHERE outcome = 'pending' AND claimed_at >= ?`, now - CLAIM_STALE_MS).one().n;
+}
+
 function isStale(attempt: AttemptRow, now: number): boolean {
   return now - attempt.claimed_at > CLAIM_STALE_MS;
 }

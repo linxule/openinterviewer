@@ -236,6 +236,23 @@ describe('a call the participant does not wait for', () => {
     expect(await sql('SELECT number, ending FROM interviews WHERE study_id = ?', studyId)).toEqual([{ number: 1, ending: 'finished' }]);
   });
 
+  it('holds a freeze while its call runs, so the reply is recorded before the workspace stops', async () => {
+    const sitting = await opened(provider, await saveStudy());
+    const held = provider.hold();
+    const running = answer(sitting, 'The reporting.', 'message-1', T0 + MINUTE);
+    await held.reached;
+    const stub = workspaceStub();
+    const [{ version }] = await sql<{ version: number }>('SELECT maintenance_version AS version FROM workspace_meta');
+    const freeze = () => stub.transitionMaintenance({ expectedState: 'draining', expectedVersion: version + 1, nextState: 'frozen', now: T0 + MINUTE });
+    expect(await stub.transitionMaintenance({ expectedState: 'open', expectedVersion: version, nextState: 'draining', now: T0 + MINUTE }))
+      .toMatchObject({ status: 'transitioned' });
+
+    expect(await freeze()).toEqual({ status: 'in-flight', claimed: 0, started: 0, interviews: 1 });
+    held.release();
+    expect((await running).status).toBe('recorded');
+    expect(await freeze()).toMatchObject({ status: 'transitioned', state: 'frozen' });
+  });
+
   it('records no reply that arrives after the session\'s time is up, not even a farewell', async () => {
     const studyId = await saveStudy({ unfinished: 'keep' });
     const sitting = await answered(provider, studyId);
