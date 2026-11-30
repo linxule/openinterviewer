@@ -1,4 +1,3 @@
-import { BRACKETED_PLACEHOLDER } from './consentText';
 import type { InterviewLanguage } from './i18n/languages';
 import { messagesFor } from './i18n/messages';
 
@@ -11,16 +10,8 @@ export function defaultThankYouText(studyName: string, language: InterviewLangua
   return messagesFor(language).defaults.thankYouText(studyName);
 }
 
-/**
- * A starting point the researcher presses once and then edits: the only path
- * by which brackets enter a draft, and saving it unedited is refused.
- */
+/** A starting point the researcher inserts and then edits; participants read whatever is saved. */
 export const THANK_YOU_TEMPLATE = [
   'Thank you for taking part in [study name].',
   '[Say what happens next: when the study closes, whether you will share findings, how long the data is kept.]',
 ].join('\n\n');
-
-export const THANK_YOU_TEXT_PLACEHOLDER_ERROR =
-  'The thank-you screen cannot contain a bracketed placeholder such as [study name]. Replace it with the words participants should read.';
-
-export { BRACKETED_PLACEHOLDER };

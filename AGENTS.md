@@ -110,7 +110,7 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 - Provider endpoints (explicit per-adapter endpoints, direct or Cloudflare AI Gateway routes with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides): `src/lib/providers/endpoint.ts`
 - Provider result validation/errors: `src/lib/providerValidation.ts`, `src/lib/providerErrors.ts`
 - Evidence citation matching (render-time classification; verdicts never stored): `src/lib/evidence.ts`
-- Explicit study datasets, immutable source manifests, saved question protocol and save-only receipts: `src/lib/exploration/`; API entry points `src/app/api/studies/[id]/{dataset,exploration}`; researcher UI `StudyDatasetSelector.tsx`, `StudyExploration.tsx`
+- Explicit study datasets, immutable source manifests and saved question protocol: `src/lib/exploration/`; API entry points `src/app/api/studies/[id]/{dataset,exploration}`; researcher UI `StudyDatasetSelector.tsx`, `StudyExploration.tsx`
 - Participant limits: `src/lib/rateLimit.ts`; the researcher AI budget (`RESEARCHER_AI_POLICY`, charged before every researcher-initiated provider call): `src/lib/researcherAiBudget.ts`
 - Browser API clients: `src/services/`
 - Session-scoped workflow state: `src/store.ts`, persisted through `src/lib/tolerantSessionStorage.ts` (a failed write leaves the session in memory only)
@@ -135,7 +135,7 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 - Project membership is organization metadata, never study configuration or participant authority. Assignment does not advance study revision/timestamps; deleting a project only ungroups studies. Project export requires its distinct final marker, not an inner study marker.
 - Editing a study advances its revision and invalidates older participant authority.
 - Synthesis (per-interview synthesis, aggregate synthesis, follow-up generation) uses the study's own configured provider and model — never a fixed override. Synthesis provenance must record the provider and model actually used, which may differ from the requested model when the provider serves a specific dated snapshot.
-- Exploration uses the exact selected raw corpus, never a sampled or summary-only substitute. Reserve a durable attempt before admission/provider execution; lookup/replay and signed save-only receipts must never make another provider request. Located quotes are not semantic-entailment verdicts.
+- Exploration uses the exact selected raw corpus, never a sampled or summary-only substitute. Reserve a durable attempt before admission/provider execution; lookup/replay and the save-only route, which saves the completed answer the browser kept, must never make another provider request. Located quotes are not semantic-entailment verdicts.
 - Pausing collection changes access, not configuration revision. Only real configuration changes advance revision. Study deletion fences all late content writes and removes live derived artifacts.
 
 ## Change map and focused gates

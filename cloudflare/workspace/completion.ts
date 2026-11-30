@@ -110,7 +110,6 @@ async function prepare(input: Rpc.PersistInput): Promise<Prepared | null> {
   if (
     !isHex64(input.fingerprint)
     || !isRevision(input.expectedStudyRevision)
-    || typeof input.allowDisabledLinks !== 'boolean'
     || !isSafeTime(input.now)
     || typeof input.initialJobId !== 'string'
     || !JOB_ID.test(input.initialJobId)

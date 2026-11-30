@@ -14,7 +14,6 @@ import {
   validateStudyConfigForCreate,
 } from '@/lib/studyConfigValidation';
 import type { StudyConfig } from '@/types';
-import { providerCredentialRefusal } from '@/lib/providerAvailability';
 import {
   createFingerprint,
   hashCreateIdempotencyKey,
@@ -115,9 +114,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: validatedConfig.error }, { status: 400 });
     }
     const serverConfig = validatedConfig.config;
-
-    const credentialRefusal = providerCredentialRefusal(context, serverConfig, 'saving this study');
-    if (credentialRefusal) return credentialRefusal;
 
     const idempotencyKey = parseIdempotencyKey(request.headers.get('Idempotency-Key'));
     if (!idempotencyKey) {

@@ -3,8 +3,6 @@ import { readBoundedJsonObject } from './requestBody';
 import { isWellFormedModelId } from './providerRegistry';
 import { isProviderType } from './providers/synthesisModel';
 import { PROFILE_FIELD_FIELDS, STUDY_CONFIG_FIELDS } from './studyConfigFields';
-import { CONSENT_TEXT_PLACEHOLDER, CONSENT_TEXT_PLACEHOLDER_ERROR } from './consentText';
-import { BRACKETED_PLACEHOLDER, THANK_YOU_TEXT_PLACEHOLDER_ERROR } from './thankYouText';
 
 import { MAX_INTERVIEWER_INSTRUCTIONS_LENGTH } from './interviewerManner';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage } from './i18n/languages';
@@ -228,33 +226,13 @@ export function validateStudyConfig(value: unknown): ValidationResult {
   return { ok: true, config: value as unknown as StudyConfig };
 }
 
-/** Save-time only, like the checks above: an unfilled placeholder in any translation. */
-function translationPlaceholderRefusal(result: ValidationResult): ValidationResult {
-  if (!result.ok) return result;
-  if (Object.values(result.config.consentTextTranslations ?? {}).some((text) => text !== undefined && CONSENT_TEXT_PLACEHOLDER.test(text))) {
-    return { ok: false, error: CONSENT_TEXT_PLACEHOLDER_ERROR };
-  }
-  if (Object.values(result.config.thankYouTextTranslations ?? {}).some((text) => text !== undefined && BRACKETED_PLACEHOLDER.test(text))) {
-    return { ok: false, error: THANK_YOU_TEXT_PLACEHOLDER_ERROR };
-  }
-  return result;
-}
-
 /** Apply authoritative server identity before validating a create payload. */
 export function validateStudyConfigForCreate(
   value: unknown,
   serverOwned: { id: string; createdAt: number }
 ): ValidationResult {
   if (!isRecord(value)) return { ok: false, error: 'Missing required field: config' };
-  const result = validateStudyConfig({ ...value, ...serverOwned });
-  if (result.ok && CONSENT_TEXT_PLACEHOLDER.test(result.config.consentText)) {
-    return { ok: false, error: CONSENT_TEXT_PLACEHOLDER_ERROR };
-  }
-  if (result.ok && result.config.thankYouText !== undefined
-    && BRACKETED_PLACEHOLDER.test(result.config.thankYouText)) {
-    return { ok: false, error: THANK_YOU_TEXT_PLACEHOLDER_ERROR };
-  }
-  return translationPlaceholderRefusal(result);
+  return validateStudyConfig({ ...value, ...serverOwned });
 }
 
 /** Merge a partial edit into canonical state while protecting server-owned fields. */
@@ -287,15 +265,7 @@ export function validateStudyConfigUpdate(
     const sent = editable[field];
     if (isRecord(sent) && Object.keys(sent).length === 0) delete merged[field];
   }
-  const result = validateStudyConfig(merged);
-  if (result.ok && CONSENT_TEXT_PLACEHOLDER.test(result.config.consentText)) {
-    return { ok: false, error: CONSENT_TEXT_PLACEHOLDER_ERROR };
-  }
-  if (result.ok && result.config.thankYouText !== undefined
-    && BRACKETED_PLACEHOLDER.test(result.config.thankYouText)) {
-    return { ok: false, error: THANK_YOU_TEXT_PLACEHOLDER_ERROR };
-  }
-  return translationPlaceholderRefusal(result);
+  return validateStudyConfig(merged);
 }
 
 /** Bounded, strict parsing for researcher study create/update request bodies. */

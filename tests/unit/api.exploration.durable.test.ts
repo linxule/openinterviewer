@@ -8,8 +8,6 @@ import type { CompleteExplorationInput, ExplorationAnswer, ExplorationReservatio
 import { MAX_EXPLORATION_CORPUS_BYTES } from '@/lib/exploration/types';
 import { immutableSourceContentHash } from '@/lib/exploration/dataset';
 import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
-import * as jose from 'jose';
-import { getResearcherArtifactSigningSecret, TOKEN_ISSUER } from '@/lib/auth';
 
 const authorized = vi.hoisted(() => vi.fn());
 const exploreStudy = vi.hoisted(() => vi.fn());
@@ -61,14 +59,13 @@ function ask(body: Record<string, unknown> = { question, selection: {} }, idempo
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(body),
   }), params());
 }
-function save(id: string, receipt: unknown, extra: Record<string, unknown> = {}) {
+function save(id: string, answer: unknown, extra: Record<string, unknown> = {}) {
   return saveAnswer(new Request(`http://localhost/api/studies/${studyId}/exploration/${id}/save`, {
-    method: 'POST', body: JSON.stringify({ receipt, ...extra }),
+    method: 'POST', body: JSON.stringify({ answer, ...extra }),
   }), { params: Promise.resolve({ id: studyId, answerId: id }) });
 }
 
 beforeEach(() => {
-  vi.stubEnv('SESSION_SECRET', 'synthetic-exploration-signing-secret-only-for-tests');
   vi.spyOn(console, 'error').mockImplementation(() => {});
   answers = new Map(); keys = new Map(); deleted = false; events = [];
   study = makeStoredStudy({ id: studyId, revision: 2 });
@@ -191,7 +188,6 @@ describe('durable exploration request boundary', () => {
     const first = await (await ask()).json();
     interviews[0].transcript[1].content = 'x'.repeat(MAX_EXPLORATION_CORPUS_BYTES);
     getInterviewProvider.mockImplementation(() => { throw new Error('Synthetic missing provider key'); });
-    vi.stubEnv('SESSION_SECRET', '');
     const second = await ask();
     expect(second.status).toBe(200);
     expect((await second.json()).answer).toEqual(first.answer);
@@ -272,9 +268,8 @@ describe('preflight fails closed before paid admission', () => {
     expect(response.status).toBe(503);
     expect(getStudy).not.toHaveBeenCalled(); expect(lookup).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(exploreStudy).not.toHaveBeenCalled();
   });
-  it.each(['provider', 'signing'] as const)('refuses missing %s configuration before durable reserve or budget', async (prerequisite) => {
-    if (prerequisite === 'provider') getInterviewProvider.mockImplementationOnce(() => { throw new Error('Synthetic missing provider key'); });
-    else vi.stubEnv('SESSION_SECRET', '');
+  it('refuses a missing provider configuration before durable reserve or budget', async () => {
+    getInterviewProvider.mockImplementationOnce(() => { throw new Error('Synthetic missing provider key'); });
     const response = await ask();
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe('PROVIDER_NOT_CONFIGURED');
@@ -325,63 +320,59 @@ describe('preflight fails closed before paid admission', () => {
 });
 
 describe('save-only recovery and deletion fencing', () => {
-  it('returns a signed unsaved result after generation and saves the same answer without a provider call or budget', async () => {
+  it('returns an unsaved result after generation and saves the browser\'s copy without a provider call or budget', async () => {
     complete.mockResolvedValueOnce({ status: 'unavailable' });
     const first = await (await ask()).json();
-    expect(first).toMatchObject({ unsaved: true, answer: { status: 'complete' }, saveReceipt: expect.any(String) });
+    expect(first).toEqual({ unsaved: true, answer: expect.objectContaining({ status: 'complete' }) });
     expect(answers.get(first.answer.id)?.status).toBe('running');
-    const response = await save(first.answer.id, first.saveReceipt);
+    const response = await save(first.answer.id, first.answer);
     expect(response.status).toBe(200);
     expect((await response.json()).answer).toEqual(first.answer);
     expect(exploreStudy).toHaveBeenCalledTimes(1); expect(researcherBudget).toHaveBeenCalledTimes(1);
     expect(complete).toHaveBeenCalledTimes(2);
   });
 
-  it('preserves a confirmed generated result with save-only authority even when the completion adapter throws', async () => {
+  it('returns the generated result for a later save even when the completion adapter throws', async () => {
     complete.mockRejectedValueOnce(new Error('Synthetic store transport lost after generation'));
     const response = await ask();
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body).toMatchObject({ unsaved: true, answer: { status: 'complete', result: { answer: result.answer } }, saveReceipt: expect.any(String) });
-    expect((await save(body.answer.id, body.saveReceipt)).status).toBe(200);
+    expect(body).toMatchObject({ unsaved: true, answer: { status: 'complete', result: { answer: result.answer } } });
+    expect((await save(body.answer.id, body.answer)).status).toBe(200);
     expect(exploreStudy).toHaveBeenCalledTimes(1); expect(researcherBudget).toHaveBeenCalledTimes(1);
   });
 
-  it('turns a thrown save-only outage into a retryable response without losing receipt authority or regenerating', async () => {
+  it('turns a thrown save-only outage into a retryable response without regenerating', async () => {
     complete.mockResolvedValueOnce({ status: 'unavailable' });
     const first = await (await ask()).json();
     complete.mockRejectedValueOnce(new Error('Synthetic store transport outage'));
-    const failed = await save(first.answer.id, first.saveReceipt);
+    const failed = await save(first.answer.id, first.answer);
     expect(failed.status).toBe(503);
     expect(await failed.json()).toMatchObject({ retryable: true });
-    expect((await save(first.answer.id, first.saveReceipt)).status).toBe(200);
+    expect((await save(first.answer.id, first.answer)).status).toBe(200);
     expect(exploreStudy).toHaveBeenCalledTimes(1); expect(researcherBudget).toHaveBeenCalledTimes(1);
   });
 
-  it('binds save authority to the workspace, study, answer, signature and result rather than browser-supplied provenance', async () => {
+  it('saves only a complete answer for this study and answer id, and the object refuses another request fingerprint', async () => {
     complete.mockResolvedValueOnce({ status: 'unavailable' });
     const first = await (await ask()).json();
     const calls = complete.mock.calls.length;
-    // A receipt correctly signed for the same completion under a named
-    // researcher identity is not this workspace's receipt.
-    const [completion] = complete.mock.calls[0] as [CompleteExplorationInput];
-    const named = await new jose.SignJWT({ type: 'exploration-save', version: 1, input: completion, researcherId: 'researcher-a' })
-      .setProtectedHeader({ alg: 'HS256' }).setIssuer(TOKEN_ISSUER).setAudience('openinterviewer:exploration-save')
-      .setSubject(completion.studyId).setIssuedAt().setExpirationTime('1h').sign(getResearcherArtifactSigningSecret());
-    expect((await save(first.answer.id, named)).status).toBe(400);
-    expect((await save('another-answer', first.saveReceipt)).status).toBe(400);
-    expect((await save(first.answer.id, first.saveReceipt.slice(0, -8) + 'tampered')).status).toBe(400);
-    expect((await save(first.answer.id, first.saveReceipt, { result: { answer: 'Invented' } })).status).toBe(400);
+    expect((await save('another-answer', first.answer)).status).toBe(400);
+    expect((await save(first.answer.id, { ...first.answer, studyId: 'another-study' })).status).toBe(400);
+    expect((await save(first.answer.id, { ...first.answer, status: 'running', result: undefined, execution: undefined })).status).toBe(400);
+    expect((await save(first.answer.id, first.answer, { receipt: 'extra' })).status).toBe(400);
     expect(complete).toHaveBeenCalledTimes(calls);
+    const foreign = await save(first.answer.id, { ...first.answer, requestFingerprint: 'f'.repeat(64) });
+    expect(foreign.status).toBe(409);
     expect(exploreStudy).toHaveBeenCalledTimes(1);
   });
 
-  it('cannot attach a late result or replay its receipt into a deleted study', async () => {
+  it('cannot attach a late result into a deleted study', async () => {
     exploreStudy.mockImplementationOnce(async () => { deleted = true; answers.clear(); keys.clear(); return { value: result, execution }; });
     const first = await (await ask()).json();
     expect(first).toMatchObject({ unsaved: true, answer: { status: 'complete' } });
     expect(answers.size).toBe(0);
-    const response = await save(first.answer.id, first.saveReceipt);
+    const response = await save(first.answer.id, first.answer);
     expect(response.status).toBe(404);
     expect(answers.size).toBe(0); expect(exploreStudy).toHaveBeenCalledTimes(1);
   });

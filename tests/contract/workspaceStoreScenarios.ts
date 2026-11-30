@@ -209,7 +209,6 @@ function completion(
     interview: interviewFor(study, participant, linkId, options.createdAt),
     fingerprint: options.fingerprint ?? hex64(),
     expectedStudyRevision,
-    allowDisabledLinks: false,
     ratePlan: options.ratePlan ?? [saveRow(10)],
     identity: { participantSessionId: participant.sessionId, linkId },
     consent: {

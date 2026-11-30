@@ -192,8 +192,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
   it('accepts with 202 and freezes the canonical study config, revision, provider and explicit model', async () => {
     handlers.acceptAnalysisRetry = () => ({
       status: 'accepted',
-      // Fields outside the closed projection must never reach the response.
-      body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000, jobId: 'job-secret', claimNonce: 'nonce' },
+      body: { status: 'pending', generation: 2, phase: 'queued', pollAfterMs: 2000 },
     });
 
     const response = await post();
@@ -277,7 +276,7 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
   });
 
   it.each<[string, unknown, number, Record<string, unknown>]>([
-    ['existing active work', { status: 'existing', body: { status: 'pending', generation: 4, phase: 'running' } }, 202,
+    ['existing active work', { status: 'existing', body: { status: 'pending', generation: 4, phase: 'running', pollAfterMs: 2000 } }, 202,
       { status: 'pending', generation: 4, phase: 'running', pollAfterMs: 2000 }],
     ['a completed interview', { status: 'already-complete', body: { status: 'already-complete', generation: 1 } }, 200,
       { status: 'already-complete', generation: 1 }],
@@ -292,8 +291,6 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — acceptance', () =>
       { retryable: true, reason: 'workspace-unavailable' }],
     ['a corrupt record', { status: 'corrupt' }, 503, { retryable: true }],
     ['an unknown allocation commit', { status: 'unavailable' }, 503, { retryable: true }],
-    ['a reply outside the contract', { status: 'accepted', body: { status: 'pending', generation: 0, phase: 'not-scheduled' } }, 503,
-      { retryable: true }],
     ['a status an older object may still return', { status: 'provider-not-disclosed' }, 503, { retryable: true }],
   ])('maps %s', async (_label, outcome, status, body) => {
     handlers.acceptAnalysisRetry = () => outcome;
@@ -410,17 +407,13 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — researcher AI budg
 
 describe('GET /api/interviews/[id]/analyze on Cloudflare', () => {
   it.each<[string, unknown, Record<string, unknown>]>([
-    ['queued work', { status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000, jobId: 'job-secret' },
+    ['queued work', { status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000 },
       { status: 'pending', generation: 1, phase: 'queued', pollAfterMs: 2000 }],
-    ['running work', { status: 'pending', generation: 2, phase: 'running', claimToken: 'x', recoveryEpoch: 'ep_x' },
-      { status: 'pending', generation: 2, phase: 'running', pollAfterMs: 2000 }],
     ['an eligible legacy interview', { status: 'pending', generation: 0, phase: 'not-scheduled' },
       { status: 'pending', generation: 0, phase: 'not-scheduled' }],
-    ['an attached result', { status: 'complete', generation: 3, synthesis: { bottomLine: 'secret' } },
-      { status: 'complete', generation: 3 }],
-    ['a recorded failure', { status: 'failed', generation: 2, failureKind: 'provider', recoveryRequired: false, error: 'sdk text' },
+    ['a recorded failure', { status: 'failed', generation: 2, failureKind: 'provider', recoveryRequired: false },
       { status: 'failed', generation: 2, failureKind: 'provider', recoveryRequired: false }],
-  ])('returns the closed projection for %s, read-only and uncached', async (_label, body, expected) => {
+  ])('returns the object\'s status body for %s, read-only and uncached', async (_label, body, expected) => {
     handlers.readAnalysisStatus = () => ({ status: 'ok', body });
 
     const response = await get();
@@ -436,7 +429,6 @@ describe('GET /api/interviews/[id]/analyze on Cloudflare', () => {
     ['a foreign or missing interview', { status: 'not-found' }, 404],
     ['a corrupt record', { status: 'corrupt' }, 503],
     ['unavailable storage', { status: 'unavailable' }, 503],
-    ['a malformed projection', { status: 'ok', body: { status: 'already-complete', generation: 1 } }, 503],
   ])('maps %s without any mutation', async (_label, outcome, status) => {
     handlers.readAnalysisStatus = () => outcome;
 

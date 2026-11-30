@@ -44,7 +44,6 @@ export function projectOutcomeResponse(outcome: ProjectOutcome, route: string): 
     case 'held': return workspaceHeldResponse({ route, reason: outcome.reason, ...RESEARCHER_WORKSPACE_HELD_COPY });
     case 'not-found': return noStoreJson({ error: 'Project not found.', code: 'PROJECT_NOT_FOUND' }, 404);
     case 'study-not-found': return noStoreJson({ error: 'Study not found.', code: 'STUDY_NOT_FOUND' }, 404);
-    case 'persist-guard': return noStoreJson({ error: 'Study deletion is pending.', code: 'STUDY_PERSIST_PENDING' }, 409);
     case 'too-large': return noStoreJson({ error: 'Project collection is too large.', code: 'PROJECT_COLLECTION_TOO_LARGE' }, 413);
     case 'quota': return noStoreJson({ error: 'Project limit reached.', code: 'PROJECT_LIMIT_REACHED' }, 409);
     case 'conflict': return noStoreJson({ error: 'Project ID conflict.', code: 'PROJECT_ID_CONFLICT' }, 409);

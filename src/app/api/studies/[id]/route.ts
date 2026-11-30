@@ -1,5 +1,5 @@
 // GET /api/studies/[id] - Get study details
-// PUT /api/studies/[id] - Update study config (soft lock: warns if has interviews)
+// PUT /api/studies/[id] - Update study config
 // DELETE /api/studies/[id] - Delete empty study, or explicitly confirmed study data
 // Protected: Requires authenticated session
 
@@ -16,13 +16,13 @@ import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/can
 import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import {
   readStudyMutationBody,
+  STUDY_MUTATION_MAX_BYTES,
   validateStudyConfigUpdate,
 } from '@/lib/studyConfigValidation';
-import { providerCredentialRefusal } from '@/lib/providerAvailability';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
-import { jsonObjectFrom, readBoundedBytes } from '@/lib/requestBody';
+import { declaresMoreThan, jsonObjectFrom, readBoundedBytes } from '@/lib/requestBody';
 
 const ROUTE = '/api/studies/[id]';
 
@@ -30,6 +30,8 @@ const ROUTE = '/api/studies/[id]';
 const DELETABLE_STUDY_ID = /^[A-Za-z0-9-]{1,128}$/;
 
 type StudyDeleteConfirmation = { deleteInterviews: true; expectedRevision: number };
+const DELETE_CONFIRMATION_MAX_BYTES = 1024;
+const DELETE_CONFIRMATION_TOO_LARGE = 'Deletion confirmation is too large.';
 
 async function readDeleteConfirmation(request: Request, studyId: string): Promise<
   { ok: true; confirmation?: StudyDeleteConfirmation } | { ok: false; response: NextResponse }
@@ -39,12 +41,12 @@ async function readDeleteConfirmation(request: Request, studyId: string): Promis
   // No bytes is no body: a bodyless DELETE arrives with an empty stream
   // rather than a null body.
   if (request.body === null) return { ok: true };
-  const raw = await readBoundedBytes(request, 1024);
+  const raw = await readBoundedBytes(request, DELETE_CONFIRMATION_MAX_BYTES);
   if (raw.ok && raw.bytes.byteLength === 0) return { ok: true };
   const parsed = raw.ok ? jsonObjectFrom(raw.bytes) : null;
   if (!parsed) {
     const tooLarge = !raw.ok && raw.status === 413;
-    return { ok: false, response: NextResponse.json({ error: tooLarge ? 'Deletion confirmation is too large.' : 'Invalid deletion confirmation.' }, { status: tooLarge ? 413 : 400 }) };
+    return { ok: false, response: NextResponse.json({ error: tooLarge ? DELETE_CONFIRMATION_TOO_LARGE : 'Invalid deletion confirmation.' }, { status: tooLarge ? 413 : 400 }) };
   }
   const body = parsed;
   if (Object.keys(body).some(key => !['deleteInterviews', 'confirmStudyId', 'expectedRevision'].includes(key))
@@ -98,12 +100,9 @@ export async function PUT(
     if (notReady) return notReady;
 
     const { id } = await params;
-    const parsedBody = await readStudyMutationBody(request, 'update');
-    if (!parsedBody.ok) {
-      return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+    if (declaresMoreThan(request, STUDY_MUTATION_MAX_BYTES)) {
+      return NextResponse.json({ error: 'Request body is too large' }, { status: 413 });
     }
-    const { config, linksEnabled, expectedRevision } = parsedBody.body;
-    const isLinkOnlyUpdate = typeof linksEnabled === 'boolean' && config === undefined;
 
     const gated = await getRequestContext();
     const denied = workspaceUnavailableResponse(gated);
@@ -111,6 +110,13 @@ export async function PUT(
     if (!gated.authorized || !gated.context) {
       return NextResponse.json({ error: gated.error || 'Unauthorized' }, { status: 401 });
     }
+
+    const parsedBody = await readStudyMutationBody(request, 'update');
+    if (!parsedBody.ok) {
+      return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+    }
+    const { config, linksEnabled, expectedRevision } = parsedBody.body;
+    const isLinkOnlyUpdate = typeof linksEnabled === 'boolean' && config === undefined;
     const context = gated.context;
     const store = context.store;
 
@@ -163,8 +169,6 @@ export async function PUT(
       return NextResponse.json({ error: validatedConfig.error }, { status: 400 });
     }
     const updatedConfig = validatedConfig.config;
-    const credentialRefusal = providerCredentialRefusal(context, updatedConfig, 'updating this study');
-    if (credentialRefusal) return credentialRefusal;
 
     const update = await store.replaceStudyConfig({
       studyId: id,
@@ -214,9 +218,9 @@ function heldResponse(reason: WorkspaceHoldReason) {
 }
 
 /**
- * PUT/DELETE storage precheck: a workspace that cannot answer is temporarily
- * unreachable (retryable), and research mutations are refused outside the
- * open maintenance state before any validation work.
+ * PUT storage precheck. The update reads the study before it writes, and a
+ * read cannot report a hold, so the hold is answered here; DELETE is one
+ * write that reports its own hold.
  */
 async function storeNotWritable(store: WorkspaceStorePort) {
   const readiness = await store.readiness();
@@ -239,10 +243,9 @@ export async function DELETE(
     if (notReady) return notReady;
 
     const { id } = await params;
-
-    const parsed = await readDeleteConfirmation(request, id);
-    if (!parsed.ok) return parsed.response;
-    const confirmation = parsed.confirmation;
+    if (declaresMoreThan(request, DELETE_CONFIRMATION_MAX_BYTES)) {
+      return NextResponse.json({ error: DELETE_CONFIRMATION_TOO_LARGE }, { status: 413 });
+    }
 
     const access = await getRequestContext();
     const denied = workspaceUnavailableResponse(access);
@@ -252,8 +255,9 @@ export async function DELETE(
     }
     const store = access.context.store;
 
-    const unready = await storeNotWritable(store);
-    if (unready) return unready;
+    const parsed = await readDeleteConfirmation(request, id);
+    if (!parsed.ok) return parsed.response;
+    const confirmation = parsed.confirmation;
     if (!DELETABLE_STUDY_ID.test(id)) {
       return NextResponse.json({ error: 'Invalid study operation.' }, { status: 503 });
     }

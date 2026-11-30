@@ -57,11 +57,11 @@ export async function listStudyExplorations(studyId: string): Promise<Exploratio
   return (await listStudyExplorationsPage(studyId)).answers;
 }
 
-export interface ExplorationSubmission { answer: ExplorationAnswer; unsaved?: boolean; saveReceipt?: string }
+export interface ExplorationSubmission { answer: ExplorationAnswer; unsaved?: boolean }
 
 export async function askStudyQuestion(studyId: string, input: { question: string; selection: DatasetSelection; parentAnswerId?: string }, idempotencyKey: string): Promise<ExplorationSubmission> {
   const data = await request(`${base(studyId)}/exploration`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(input) });
-  if (!answer(data.answer, studyId) || (data.unsaved !== undefined && typeof data.unsaved !== 'boolean') || (data.saveReceipt !== undefined && typeof data.saveReceipt !== 'string')) throw new ExplorationApiError('This attempt returned an unreadable answer. Check the same attempt before starting another paid request.', 200);
+  if (!answer(data.answer, studyId) || (data.unsaved !== undefined && typeof data.unsaved !== 'boolean')) throw new ExplorationApiError('This attempt returned an unreadable answer. Check the same attempt before starting another paid request.', 200);
   return data as unknown as ExplorationSubmission;
 }
 
@@ -71,8 +71,9 @@ export async function readStudyExploration(studyId: string, answerId: string): P
   return data.answer;
 }
 
-export async function saveStudyExploration(studyId: string, answerId: string, receipt: string): Promise<ExplorationAnswer> {
-  const data = await request(`${base(studyId)}/exploration/${encodeURIComponent(answerId)}/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ receipt }) });
+export async function saveStudyExploration(studyId: string, unsaved: ExplorationAnswer): Promise<ExplorationAnswer> {
+  const answerId = unsaved.id;
+  const data = await request(`${base(studyId)}/exploration/${encodeURIComponent(answerId)}/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: unsaved }) });
   if (!answer(data.answer, studyId) || data.answer.id !== answerId || data.answer.status !== 'complete') throw new ExplorationApiError('Saving this answer could not be confirmed. Keep the local export and try saving again.', 200);
   return data.answer;
 }

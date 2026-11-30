@@ -44,7 +44,7 @@ export function ConsentSection({ draft, editing, onEdit }: ConsentSectionProps) 
       <Field
         label={draft.interviewLanguages.length > 1 ? `Consent Text (${LANGUAGE_ENGLISH_NAMES[language]})` : 'Consent Text'}
         htmlFor={isDefault ? 'study-consent-text' : `study-consent-text-${language}`}
-        hint="Leave blank to generate this from your research question when you save. Square brackets are not allowed — participants read this text exactly as written."
+        hint="Leave blank to generate this from your research question when you save. Participants read this text exactly as written."
       >
         <textarea
           lang={LANGUAGE_TAGS[language]}

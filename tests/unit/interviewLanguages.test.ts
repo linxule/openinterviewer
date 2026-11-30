@@ -14,7 +14,7 @@ import {
   thankYouTextFor,
 } from '@/lib/i18n/languages';
 import { MESSAGES, type Messages } from '@/lib/i18n/messages';
-import { validateStudyConfig, validateStudyConfigForCreate, validateStudyConfigUpdate } from '@/lib/studyConfigValidation';
+import { validateStudyConfig, validateStudyConfigUpdate } from '@/lib/studyConfigValidation';
 import { buildGreetingPrompt } from '@/lib/prompts/greeting';
 import { buildInterviewSystemPrompt } from '@/lib/prompts/interview';
 import { ANALYSIS_LANGUAGE_INSTRUCTION, buildAggregateSynthesisPrompt, buildSynthesisPrompt } from '@/lib/prompts/synthesis';
@@ -81,12 +81,6 @@ describe('study validation', () => {
     [{ consentTextTranslations: { ja: 'c' } }],
   ])('refuses %o', (overrides) => {
     expect(valid(overrides).ok).toBe(false);
-  });
-
-  it('refuses an unfilled placeholder in a translation at save time only', () => {
-    const config = { ...makeStudyConfig(), interviewLanguages: ['en', 'fr'], consentTextTranslations: { fr: 'Sujet : [sujet]' } };
-    expect(validateStudyConfig(config).ok).toBe(true);
-    expect(validateStudyConfigForCreate(config, { id: config.id, createdAt: config.createdAt }).ok).toBe(false);
   });
 
   it('an edit that sends empty translation maps clears them', () => {

@@ -350,21 +350,6 @@ describe('StudySetup Thank-You Screen section', () => {
     expect(textarea.value).toContain('[study name]');
   });
 
-  it('saving the template unedited surfaces the placeholder error', async () => {
-    stubAuthenticatedFetch();
-    seedSavedStudy();
-    render(<StudySetup />);
-    await waitFor(() => expect(screen.queryByText('Loading this study…')).not.toBeInTheDocument());
-
-    await waitFor(() => expect(screen.queryByText(/Checking configured AI providers/i)).not.toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Thank-You Screen' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Insert a template' }));
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Update Study' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Update Study' }));
-    expect(await screen.findByText(/cannot contain a bracketed placeholder/i)).toBeInTheDocument();
-  });
 });
 
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BRACKETED_PLACEHOLDER, defaultThankYouText, THANK_YOU_TEMPLATE } from '@/lib/thankYouText';
+import { defaultThankYouText, THANK_YOU_TEMPLATE } from '@/lib/thankYouText';
 
 describe('thankYouText: defaultThankYouText', () => {
   it('names the study and trims it', () => {
@@ -8,7 +8,7 @@ describe('thankYouText: defaultThankYouText', () => {
   });
 
   it('contains no bracketed placeholder', () => {
-    expect(BRACKETED_PLACEHOLDER.test(defaultThankYouText('A Study'))).toBe(false);
+    expect(defaultThankYouText('A Study')).not.toMatch(/\[[^\]]*\]/);
   });
 
   it('says it is safe to close the tab', () => {
@@ -17,10 +17,6 @@ describe('thankYouText: defaultThankYouText', () => {
 });
 
 describe('thankYouText: THANK_YOU_TEMPLATE', () => {
-  it('contains a bracketed placeholder', () => {
-    expect(BRACKETED_PLACEHOLDER.test(THANK_YOU_TEMPLATE)).toBe(true);
-  });
-
   it('is never equal to the default', () => {
     expect(THANK_YOU_TEMPLATE).not.toBe(defaultThankYouText('Any Study'));
   });

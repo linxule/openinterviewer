@@ -161,7 +161,7 @@ One request includes the full selected corpus, within these limits:
 
 Byte limits can refuse fewer than 100 interviews and do not guarantee a custom model's context capacity. Larger selections are refused before a provider request: narrow the dataset or export it. Nothing is silently sampled. There is no cross-study chat, vector index or web search.
 
-Every admitted question is durable and idempotent. Checking the same attempt does not call the provider again. A timeout or uncertain interruption becomes **Needs recovery**. Starting another attempt is an explicit action and may incur another provider charge. A generated answer that could not be saved remains downloadable. You can save it with its signed, save-only receipt for 24 hours, without another model call. Each study retains at most 500 attempts.
+Every admitted question is durable and idempotent. Checking the same attempt does not call the provider again. A timeout or uncertain interruption becomes **Needs recovery**. Starting another attempt is an explicit action and may incur another provider charge. A generated answer that could not be saved remains downloadable, and this browser tab keeps a copy you can save later without another model call. Each study retains at most 500 attempts.
 
 ## Export study data
 

@@ -369,41 +369,41 @@ const CASES: HeldCase[] = [
     copy: EXCHANGE_COPY,
     body: { valid: false },
   },
-  // Researcher preview (paid, no write).
+  // Researcher preview (paid; the researcher AI budget admission is its gate).
   {
     name: 'greeting preview',
     route: '/api/greeting',
-    hold: readinessHold,
+    hold: writeHold('admitResearcherAiRequest'),
     call: async () => greetingPOST(await researcherRequest('/api/greeting', {
       method: 'POST',
       preview: true,
       body: { studyId: STUDY_ID },
     })),
-    heldRpc: 'readiness',
+    heldRpc: 'admitResearcherAiRequest',
     copy: PREVIEW_COPY,
   },
   {
     name: 'interview preview',
     route: '/api/interview',
-    hold: readinessHold,
+    hold: writeHold('admitResearcherAiRequest'),
     call: async () => interviewPOST(await researcherRequest('/api/interview', {
       method: 'POST',
       preview: true,
       body: { ...interviewBody, studyId: STUDY_ID },
     })),
-    heldRpc: 'readiness',
+    heldRpc: 'admitResearcherAiRequest',
     copy: PREVIEW_COPY,
   },
   {
     name: 'synthesis preview',
     route: '/api/synthesis',
-    hold: readinessHold,
+    hold: writeHold('admitResearcherAiRequest'),
     call: async () => synthesisPOST(await researcherRequest('/api/synthesis', {
       method: 'POST',
       preview: true,
       body: { studyId: STUDY_ID, history, behaviorData, participantProfile: null },
     })),
-    heldRpc: 'readiness',
+    heldRpc: 'admitResearcherAiRequest',
     copy: PREVIEW_COPY,
   },
   // Researcher routes.
@@ -488,14 +488,6 @@ const CASES: HeldCase[] = [
       studyParams(),
     ),
     heldRpc: 'setStudyLinksEnabled',
-    copy: RESEARCHER_COPY,
-  },
-  {
-    name: 'delete study (readiness)',
-    route: '/api/studies/[id]',
-    hold: readinessHold,
-    call: async () => studyDELETE(await researcherRequest(`/api/studies/${STUDY_ID}`, { method: 'DELETE' }), studyParams()),
-    heldRpc: 'readiness',
     copy: RESEARCHER_COPY,
   },
   {
@@ -601,7 +593,7 @@ afterEach(() => {
 describe('one held-workspace response on every researcher and participant route', () => {
   it('covers every hold reason on every held branch', () => {
     expect(new Set(TABLE.map(([, reason]) => reason))).toEqual(new Set(HOLD_REASONS));
-    expect(CASES.length).toBeGreaterThanOrEqual(27);
+    expect(CASES.length).toBeGreaterThanOrEqual(26);
   });
 
   it.each(TABLE)('%s: a %s hold', async (_name, reason, entry) => {

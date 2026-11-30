@@ -265,7 +265,7 @@ describe('StudyDetail aggregate reading', () => {
     expect(screen.queryByText(/^Re-analyze first:/)).not.toBeInTheDocument();
   });
 
-  it('renders a stored aggregate with fewer than two interviews and explains why re-analysis is disabled', async () => {
+  it('renders a stored aggregate with no eligible interview and explains why re-analysis is disabled', async () => {
     storageMock.readStudyInterviews.mockResolvedValue(ok([
       makeStoredInterview({ id: 'interview-a', studyId: 'study-aggregate' }),
     ]));
@@ -278,7 +278,7 @@ describe('StudyDetail aggregate reading', () => {
     renderStudyDetail('study-aggregate');
     await screen.findByText('The aggregate bottom line.');
 
-    const reason = screen.getByText('Need at least 2 analyzed interviews in this dataset to generate aggregate analysis.');
+    const reason = screen.getByText('Aggregate analysis needs at least 1 analyzed interview in this dataset.');
     const reanalyze = screen.getByRole('button', { name: 'Re-analyze selected interviews' });
     expect(reanalyze).toBeDisabled();
     expect(reanalyze).toHaveAttribute('aria-describedby', reason.id);

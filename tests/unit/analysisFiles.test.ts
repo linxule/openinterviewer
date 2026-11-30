@@ -64,6 +64,18 @@ describe('analysis file builders', () => {
     expect(record.profile.context).toBe('@context');
   });
 
+  it('exports the requested model and the routed provider beside the reported model, in JSONL, CSV and the dictionary', () => {
+    const interview = { ...fixture(), aiProvider: 'openrouter' as const, aiModel: 'vendor/model-2026-10', requestedAiModel: 'vendor/model', routedProvider: 'Fixture Cloud' };
+    expect(analysisInterview(interview).analysis).toMatchObject({ model: 'vendor/model-2026-10', requestedModel: 'vendor/model', routedProvider: 'Fixture Cloud' });
+    const header = parseCsv(analysisInterviewsHeader([]))[0];
+    const row = parseCsv(analysisInterviewsRow(interview, []))[0];
+    expect(row[header.indexOf('analysis_requested_model')]).toBe('vendor/model');
+    expect(row[header.indexOf('analysis_routed_provider')]).toBe('Fixture Cloud');
+    expect(row[header.indexOf('analysis_model')]).toBe('vendor/model-2026-10');
+    expect(analysisReadme([])).toContain('- analysis_requested_model → analysis.requestedModel:');
+    expect(analysisReadme([])).toContain('- analysis_routed_provider → analysis.routedProvider:');
+  });
+
   it('JSONL has LF and no BOM, preserving exact text including mixed embedded line endings and CJK', () => {
     const interview = fixture();
     const line = analysisJsonLine(interview);

@@ -263,7 +263,6 @@ function decodeAggregate(json: string, studyId: string): StoredAggregateSynthesi
   }
   if (!isPlainObject(rec)) return null;
   if (rec.studyId !== studyId) return null;
-  if ('_receipt' in rec) return null;
   if (!Number.isSafeInteger(rec.studyRevision) || (rec.studyRevision as number) < 0) return null;
   if (rec.scope !== undefined && (!isDatasetManifest(rec.scope) || rec.scope.studyId !== studyId)) return null;
   if (!Number.isSafeInteger(rec.savedAt) || !Number.isSafeInteger(rec.generatedAt)) return null;

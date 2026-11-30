@@ -72,13 +72,8 @@ it('rolls back all project-delete statements and sequence on a mid-transaction e
   expect(await store.read({ projectId: p.id })).toEqual({ status: 'found', project: p, studyIds: ['s'] });
   expect(ws.sql.exec('SELECT mutation_seq FROM workspace_meta').one()).toEqual(seq);
 });
-it('fences assignment and all-member deletion, and enforces maintenance', async () => {
-  seedStudy();
-  const store = createProjectsStore(ws), p = await create();
-  await store.assignStudy({ studyId: 's', projectId: p.id });
-  ws.sql.exec("INSERT INTO deletion_fences VALUES ('study', 's', 1, ?, 0)", Date.now() + 100_000);
-  expect(await store.assignStudy({ studyId: 's', projectId: null })).toEqual({ status: 'persist-guard' });
-  expect(await store.delete({ projectId: p.id })).toEqual({ status: 'persist-guard' });
+it('enforces maintenance on mutations but not reads', async () => {
+  const store = createProjectsStore(ws);
   ws.sql.exec("UPDATE workspace_meta SET maintenance_state = 'frozen'");
   expect((await store.list()).status).toBe('ok');
   expect(await store.create({ name: 'Held' })).toEqual({ status: 'held', reason: 'maintenance' });

@@ -289,7 +289,6 @@ export type PersistCompletedInterviewInput = {
   interview: StoredInterview;
   fingerprint: string;
   expectedStudyRevision: number;
-  allowDisabledLinks: boolean;
   ratePlan: PersistRatePlanRow[];
   identity: { participantSessionId: string | null; linkId: string | null };
   /** The consent binding, re-verified at the write boundary. */

@@ -632,7 +632,6 @@ describe('immutable save with its initial durable job', () => {
     const [input] = persisted;
     expect(input).toMatchObject({
       expectedStudyRevision: REVISION,
-      allowDisabledLinks: false,
       identity: { participantSessionId: HANDLE, linkId: LINK_ID },
       consent: { participantSessionId: HANDLE, studyId: STUDY_ID, studyRevision: REVISION, consentHash: CONSENT_HASH },
       initialAnalysis: {
@@ -857,40 +856,15 @@ describe('researcher preview under maintenance', () => {
     });
   }
 
-  it('preview synthesis runs while draining and never persists', async () => {
-    handlers.readiness = () => ({ status: 'ready', maintenance: 'draining' });
-
+  // The researcher AI budget admission is the preview's maintenance gate: the
+  // object admits it while open or draining (tests/workers/researcherAi.test.ts),
+  // and the hold table covers the held responses.
+  it('preview synthesis reads no readiness, admits through the budget and never persists', async () => {
     const response = await synthesisPOST(await previewSynthesis());
 
     expect(response.status).toBe(200);
     expect(provider.synthesizeInterview).toHaveBeenCalledOnce();
-    expect(rpcMethods()).not.toContain('persistCompletedInterview');
-    expect(rpcMethods().every(method => ['getStudy', 'readiness', 'admitResearcherAiRequest'].includes(method))).toBe(true);
-  });
-
-  it.each(['frozen', 'recovery'] as const)('preview synthesis is refused while %s, before the provider', async (maintenance) => {
-    handlers.readiness = () => ({ status: 'ready', maintenance });
-
-    const response = await synthesisPOST(await previewSynthesis());
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toMatchObject({ retryable: true, reason: 'maintenance' });
-    expect(providerFactory).not.toHaveBeenCalled();
-  });
-
-  it('preview greeting is refused for a held workspace, before the provider', async () => {
-    handlers.readiness = () => ({ status: 'held', reason: 'recovery-epoch-mismatch' });
-
-    const response = await greetingPOST(await researcherRequest(`${ORIGIN}/api/greeting`, {
-      method: 'POST',
-      preview: true,
-      body: JSON.stringify({ studyId: STUDY_ID }),
-    }));
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toMatchObject({ retryable: false, reason: 'workspace-unavailable' });
-    expect(providerFactory).not.toHaveBeenCalled();
-    expect(rpcMethods()).not.toContain('admitParticipantRequest');
+    expect(rpcMethods()).toEqual(['getStudy', 'admitResearcherAiRequest']);
   });
 });
 

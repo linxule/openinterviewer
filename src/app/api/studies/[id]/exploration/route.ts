@@ -5,12 +5,10 @@ import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
 import { executionProvenance } from '@/lib/synthesisProvenance';
-import { getResearcherArtifactSigningSecret } from '@/lib/auth';
 import { assertExplorationCorpus, datasetDigest, loadStudyDataset, normalizeDatasetSelection } from '@/lib/exploration/dataset';
 import { resolveExplorationPayload } from '@/lib/exploration/evidence';
 import { explorationPromptBytes } from '@/lib/prompts/exploration';
 import { isDatasetSelection, isExplorationAnswer, isExplorationId, isExplorationQuestion, isProviderExecution } from '@/lib/exploration/validation';
-import { signExplorationReceipt } from '@/lib/exploration/receipt';
 import { explorationContext, recoverInterruptedAnswer, EXPLORATION_ROUTE } from '@/lib/exploration/server';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS, MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PROMPT_BYTES, type CompleteExplorationInput, type ExplorationAnswer } from '@/lib/exploration/types';
 import { noStoreJson } from '@/lib/noStoreJson';
@@ -85,9 +83,8 @@ export async function POST(request: Request, params: Params) {
     let provider;
     try {
       provider = getInterviewProvider(study.config, providerKeysFromContext(context));
-      getResearcherArtifactSigningSecret();
     } catch {
-      return noStoreJson({ error: 'The provider or result-recovery signing configuration is unavailable. No model request was made.', code: 'PROVIDER_NOT_CONFIGURED' }, 409);
+      return noStoreJson({ error: 'The provider is not configured on this installation. No model request was made.', code: 'PROVIDER_NOT_CONFIGURED' }, 409);
     }
     const now = Date.now();
     const answer: ExplorationAnswer = { id: crypto.randomUUID(), studyId: id, question,
@@ -125,9 +122,8 @@ export async function POST(request: Request, params: Params) {
     }
     const saved = await notebook.complete(completion).catch(() => ({ status: 'unavailable' as const }));
     if (saved.status === 'saved') return noStoreJson({ answer: saved.answer });
-    // Never recreate a deleted study or turn a save retry into another paid call.
-    const saveReceipt = await signExplorationReceipt(completion);
-    return noStoreJson({ answer: completed, unsaved: true, saveReceipt });
+    // The browser keeps this answer and posts it to the save-only route.
+    return noStoreJson({ answer: completed, unsaved: true });
   } catch (error) {
     logRequestFailure({ event: 'route.failure', route: EXPLORATION_ROUTE, method: 'POST', status: 500, requestId: createRequestId(request.headers.get('x-request-id')) }, error);
     return noStoreJson({ error: 'The question could not be confirmed. Check the same attempt before starting another paid request.', retryable: true }, 500);

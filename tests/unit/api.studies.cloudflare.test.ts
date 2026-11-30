@@ -365,16 +365,25 @@ describe('POST /api/studies on Cloudflare (create idempotency)', () => {
     await expect(response.json()).resolves.toMatchObject({ retryable: true, reason: 'maintenance' });
   });
 
-  it('keeps body, provider and Idempotency-Key checks before the store', async () => {
+  it('saves a draft whose provider has no key on this installation', async () => {
+    store.createStudy.mockImplementation(async (input: { candidate: StoredStudy }) => ({
+      status: 'created',
+      study: input.candidate,
+      replayed: false,
+    }));
     // A Gemini study on an installation with only an OpenAI key.
-    const unconfiguredProvider = await createStudy(jsonRequest(
+    const response = await createStudy(jsonRequest(
       'http://localhost/api/studies',
       'POST',
       { config: makeStudyConfig() },
       { 'Idempotency-Key': KEY },
     ));
-    expect(unconfiguredProvider.status).toBe(409);
-    await expect(unconfiguredProvider.json()).resolves.toMatchObject({ code: 'PROVIDER_NOT_CONFIGURED' });
+    expect(response.status).toBe(200);
+    expect((await response.json()).study.config).toMatchObject({ aiProvider: 'gemini' });
+    expect(store.createStudy).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the Idempotency-Key check before the store', async () => {
     const missingIdempotencyKey = await createStudy(jsonRequest(
       'http://localhost/api/studies',
       'POST',
@@ -538,27 +547,47 @@ describe('/api/studies/[id] on Cloudflare', () => {
     expect(store.setStudyLinksEnabled).toHaveBeenCalledWith({ studyId: STUDY_ID, enabled: false, now: expect.any(Number) });
   });
 
-  it('an unreachable workspace is a retryable 503 on PUT and DELETE, never "storage not configured"', async () => {
+  it('an unreachable workspace is a retryable 503 on PUT, never "storage not configured"', async () => {
     store.readiness.mockResolvedValue({ status: 'unavailable' });
 
     const put = await updateStudy(jsonRequest('http://localhost', 'PUT', { linksEnabled: false }), params);
-    const del = await deleteStudy(new Request('http://localhost', { method: 'DELETE' }), params);
 
-    for (const response of [put, del]) {
-      expect(response.status).toBe(503);
-      await expect(response.json()).resolves.toEqual({ error: 'Study storage is temporarily unavailable.', retryable: true });
-    }
+    expect(put.status).toBe(503);
+    await expect(put.json()).resolves.toEqual({ error: 'Study storage is temporarily unavailable.', retryable: true });
     expect(store.getStudy).not.toHaveBeenCalled();
-    expect(store.deleteStudy).not.toHaveBeenCalled();
   });
 
-  it('DELETE refuses a research mutation while draining before any delete', async () => {
-    store.readiness.mockResolvedValue(ready('draining'));
+  it('DELETE while draining is refused by the delete itself, with the held response and no readiness read', async () => {
+    store.deleteStudy.mockResolvedValue({ status: 'held', reason: 'maintenance', success: false });
 
     const response = await deleteStudy(new Request('http://localhost', { method: 'DELETE' }), params);
 
     expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toMatchObject({ retryable: true, reason: 'maintenance' });
+    await expect(response.json()).resolves.toEqual({
+      error: 'This workspace is paused for maintenance. Try again later.',
+      retryable: true,
+      reason: 'maintenance',
+    });
+    expect(store.readiness).not.toHaveBeenCalled();
+  });
+
+  it('PUT and DELETE answer 401 without a session before reading the body, after the size cut', async () => {
+    contextMock.getRequestContext.mockResolvedValue({ authorized: false, context: null, error: 'Unauthorized' });
+
+    const put = await updateStudy(jsonRequest('http://localhost', 'PUT', { secretField: true }), params);
+    const del = await deleteStudy(new Request('http://localhost', { method: 'DELETE', body: '{"guess":1}' }), params);
+    for (const response of [put, del]) {
+      expect(response.status).toBe(401);
+      await expect(response.json()).resolves.toEqual({ error: 'Unauthorized' });
+    }
+
+    const oversized = await updateStudy(new Request('http://localhost', {
+      method: 'PUT',
+      headers: { 'Content-Length': String(STUDY_MUTATION_MAX_BYTES + 1) },
+      body: '{}',
+    }), params);
+    expect(oversized.status).toBe(413);
+    expect(store.readiness).not.toHaveBeenCalled();
     expect(store.deleteStudy).not.toHaveBeenCalled();
   });
 
@@ -730,7 +759,7 @@ describe('aggregate read and aggregate synthesis on Cloudflare', () => {
     },
   );
 
-  it('keeps the count-based 413 and the fewer-than-two 400 without a provider call', async () => {
+  it('keeps the count-based 413 and the nothing-to-aggregate 400 without a provider call', async () => {
     const study = studyAt(3);
     store.readiness.mockResolvedValue(ready());
     store.getStudy.mockResolvedValue({ status: 'found', study });
@@ -744,14 +773,14 @@ describe('aggregate read and aggregate synthesis on Cloudflare', () => {
 
     store.readAggregateInputs.mockResolvedValueOnce({
       status: 'ok',
-      // An ineligible record from an older revision never counts toward the minimum.
-      interviews: [analyzed(study, 'current'), analyzed(study, 'old', { studyRevision: 2 })],
+      // A record from an older revision is not this revision's to aggregate.
+      interviews: [analyzed(study, 'old', { studyRevision: 2 })],
       nextCursor: null,
-      totalEligible: 2,
+      totalEligible: 1,
     });
-    const tooFew = await synthesizeAggregateRoute(aggregateRequest(study.id));
-    expect(tooFew.status).toBe(400);
-    await expect(tooFew.json()).resolves.toMatchObject({ studyRevision: 3, eligibleInterviewCount: 1 });
+    const none = await synthesizeAggregateRoute(aggregateRequest(study.id));
+    expect(none.status).toBe(400);
+    await expect(none.json()).resolves.toMatchObject({ studyRevision: 3, eligibleInterviewCount: 0 });
 
     store.readAggregateInputs.mockResolvedValueOnce({ status: 'unavailable' });
     const unavailable = await synthesizeAggregateRoute(aggregateRequest(study.id));
@@ -1082,8 +1111,8 @@ describe('researcher AI budget on aggregate synthesis and follow-up on Cloudflar
     expect(provider).not.toHaveBeenCalled();
   });
 
-  it('a refusal that makes no provider call (too few interviews, no aggregate) charges nothing', async () => {
-    store.readAggregateInputs.mockResolvedValueOnce({ status: 'ok', interviews: [analyzed(study, 'a')], nextCursor: null, totalEligible: 1 });
+  it('a refusal that makes no provider call (nothing to aggregate, no aggregate) charges nothing', async () => {
+    store.readAggregateInputs.mockResolvedValueOnce({ status: 'ok', interviews: [], nextCursor: null, totalEligible: 0 });
     expect((await synthesizeAggregateRoute(aggregateRequest())).status).toBe(400);
     store.getAggregate.mockResolvedValueOnce({ status: 'not-found' });
     expect((await generateFollowup(followupRequest(), params)).status).toBe(409);

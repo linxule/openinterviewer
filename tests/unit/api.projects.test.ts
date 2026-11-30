@@ -79,7 +79,7 @@ describe('projects API', () => {
     projects.create.mockResolvedValue({ status });
     expect((await POST(req('POST', '{"name":"Test"}'))).status).toBe(code);
   });
-  it.each([['persist-guard', 409], ['too-large', 413], ['ambiguous', 503]])('maps delete %s to %d', async (status, code) => {
+  it.each([['unavailable', 503], ['ambiguous', 503]])('maps delete %s to %d', async (status, code) => {
     projects.delete.mockResolvedValue({ status });
     expect((await DELETE(req('DELETE'), params)).status).toBe(code);
   });

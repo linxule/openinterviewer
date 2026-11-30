@@ -6,7 +6,7 @@ export const MAX_PROJECT_STUDIES = 1_000;
 export type Project = { id: string; name: string; createdAt: number; updatedAt: number };
 export type StudyProjectMembership = { studyId: string; projectId: string };
 export type ProjectFailure =
-  | { status: 'not-found' | 'study-not-found' | 'conflict' | 'persist-guard' | 'too-large' | 'quota' | 'unavailable' | 'ambiguous' }
+  | { status: 'not-found' | 'study-not-found' | 'conflict' | 'too-large' | 'quota' | 'unavailable' | 'ambiguous' }
   | { status: 'held'; reason: WorkspaceHoldReason };
 export type ProjectListOutcome = { status: 'ok'; projects: Project[]; memberships: StudyProjectMembership[]; studyIds: string[] } | ProjectFailure;
 export type ProjectReadOutcome = { status: 'found'; project: Project; studyIds: string[] } | ProjectFailure;

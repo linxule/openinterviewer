@@ -3,7 +3,7 @@ import type { Project, ProjectsStorePort, ProjectOutcome } from '../../src/lib/p
 import { MAX_PROJECTS, MAX_PROJECT_STUDIES } from '../../src/lib/projects/types';
 import { closed, isProject, isProjectId, isStudyId, normalizeProjectName } from '../../src/lib/projects/validation';
 import { bumpMutationSeq, gate, type WorkspaceContext } from './context';
-import { decodeStudyRow, isFenced, readStudyRow } from './studies';
+import { decodeStudyRow, readStudyRow } from './studies';
 
 type Row = { id: string; name: string; created_at: number; updated_at: number };
 function decode(row: Row): Project {
@@ -87,10 +87,7 @@ export function createProjectsStore(ws: WorkspaceContext): ProjectsStorePort {
       return run(ws, true, () => {
         if (!closed(input, ['projectId']) || !isProjectId(input.projectId)) return { status: 'unavailable' };
         if (!project(ws, input.projectId)) return { status: 'deleted' };
-        const snapshot = roster(ws);
-        if (!snapshot) return { status: 'too-large' };
         const now = Date.now();
-        if (snapshot.memberships.some(m => m.projectId === input.projectId && isFenced(ws, 'study', m.studyId, now))) return { status: 'persist-guard' };
         ws.sql.exec('DELETE FROM study_projects WHERE project_id = ?', input.projectId);
         ws.sql.exec('DELETE FROM projects WHERE id = ?', input.projectId);
         bumpMutationSeq(ws.sql, now);
@@ -102,7 +99,6 @@ export function createProjectsStore(ws: WorkspaceContext): ProjectsStorePort {
         if (!closed(input, ['studyId', 'projectId']) || !isStudyId(input.studyId)
           || (input.projectId !== null && !isProjectId(input.projectId))) return { status: 'unavailable' };
         const now = Date.now();
-        if (isFenced(ws, 'study', input.studyId, now)) return { status: 'persist-guard' };
         const row = readStudyRow(ws, input.studyId);
         if (!row) return { status: 'study-not-found' };
         if (!decodeStudyRow(row)) return { status: 'unavailable' };

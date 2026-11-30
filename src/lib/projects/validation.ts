@@ -33,8 +33,8 @@ const FAILURES: Record<string, string[]> = {
   list: ['too-large', 'unavailable'], read: ['not-found', 'too-large', 'unavailable'],
   create: ['quota', 'conflict', 'unavailable', 'ambiguous'],
   rename: ['not-found', 'unavailable', 'ambiguous'],
-  delete: ['persist-guard', 'too-large', 'unavailable', 'ambiguous'],
-  assignStudy: ['not-found', 'study-not-found', 'persist-guard', 'unavailable', 'ambiguous'],
+  delete: ['unavailable', 'ambiguous'],
+  assignStudy: ['not-found', 'study-not-found', 'unavailable', 'ambiguous'],
 };
 /** Closed, method-specific wire validation; uncertain writes never become success. */
 export function isProjectOutcome(value: unknown, method: string, input?: { projectId?: string | null; studyId?: string; name?: string }): value is ProjectOutcome {

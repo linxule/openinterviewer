@@ -160,6 +160,37 @@ function realStore(namespace: unknown = testEnv.WORKSPACE_STORE) {
   return createDurableWorkspaceStore({ namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
 }
 
+describe('aggregate analysis', () => {
+  it('a single analyzed interview is aggregated and saved', async () => {
+    const study = await createStudy();
+    await insertAnalyzed(study.id, 'session-a', T0 - 1);
+    provider.synthesizeAggregate.mockResolvedValue({
+      value: {
+        commonThemes: [{ theme: 'One voice', frequency: 1, quoteRefs: [] }],
+        divergentViews: [], keyFindings: ['A synthetic finding.'], researchImplications: [], bottomLine: 'One interview.',
+      },
+      execution: { provider: 'openai', requestedModel: 'gpt-6.1-sol', model: 'gpt-6.1-sol-2031-01-01' },
+    });
+
+    const response = await aggregatePOST(await researcherRequest(`${ORIGIN}/api/synthesis/aggregate`, 'POST', { studyId: study.id }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      synthesis: { interviewIds: ['session-a'], interviewCount: 1, savedAt: expect.any(Number) },
+    });
+    expect(provider.synthesizeAggregate).toHaveBeenCalledWith(expect.anything(), expect.any(Array), 1);
+  });
+
+  it('a study with no analyzed interview has nothing to aggregate and makes no provider call', async () => {
+    const study = await createStudy();
+
+    const response = await aggregatePOST(await researcherRequest(`${ORIGIN}/api/synthesis/aggregate`, 'POST', { studyId: study.id }));
+
+    expect(response.status).toBe(400);
+    expect(provider.synthesizeAggregate).not.toHaveBeenCalled();
+  });
+});
+
 describe('aggregate inputs and follow-up generation under maintenance', () => {
   it('the aggregate helper is served while open and refused while draining', async () => {
     const study = await createStudy();

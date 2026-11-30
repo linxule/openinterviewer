@@ -143,10 +143,10 @@ export async function POST(request: Request) {
       return NextResponse.json(aggregateInputTooLargeBody(), { status: 413 });
     }
 
-    if (selectedInterviews.length < 2) {
+    if (selectedInterviews.length === 0) {
       return NextResponse.json(
         {
-          error: scope ? 'Need at least 2 analyzed interviews in the selected dataset' : 'Need at least 2 completed interviews from the current study revision',
+          error: scope ? 'The selected dataset has no analyzed interview to aggregate' : 'The current study revision has no analyzed interview to aggregate',
           studyRevision: study.revision,
           eligibleInterviewCount: selectedInterviews.length,
           ...(scope ? { scope } : {}),

@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { NextResponse } from 'next/server';
 import { getCookieValue, SESSION_COOKIE_NAME, verifySessionToken } from './auth';
-import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from './canonicalStudy';
+import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse, type WorkspaceHeldCopy } from './canonicalStudy';
 import { logRequestEvent } from './requestLog';
 import {
   RESEARCHER_AI_KEY_PREFIX,
@@ -112,14 +112,14 @@ export function researcherAiIdentityResponse(route: string, operation: Researche
   return researcherAiUnavailableResponse();
 }
 
-function outcomeResponse(outcome: AdmissionOutcome, route: string): NextResponse | null {
+function outcomeResponse(outcome: AdmissionOutcome, route: string, heldCopy: WorkspaceHeldCopy): NextResponse | null {
   switch (outcome.status) {
     case 'admitted':
       return null;
     case 'limited':
       return researcherAiLimitedResponse(outcome.retryAfterSeconds);
     case 'held':
-      return workspaceHeldResponse({ route, reason: outcome.reason, ...RESEARCHER_WORKSPACE_HELD_COPY });
+      return workspaceHeldResponse({ route, reason: outcome.reason, ...heldCopy });
     default:
       return researcherAiUnavailableResponse();
   }
@@ -135,6 +135,7 @@ export async function researcherAiBudgetResponse(
   operation: ResearcherAiOperation,
   store: Pick<WorkspaceStorePort, 'admitResearcherAiRequest'>,
   route: string,
+  heldCopy: WorkspaceHeldCopy = RESEARCHER_WORKSPACE_HELD_COPY,
 ): Promise<NextResponse | null> {
   const counters = await researcherAiCounters(request, operation);
   if (!counters) return researcherAiIdentityResponse(route, operation);
@@ -144,5 +145,5 @@ export async function researcherAiBudgetResponse(
   } catch {
     outcome = { status: 'unavailable' };
   }
-  return outcomeResponse(outcome, route);
+  return outcomeResponse(outcome, route, heldCopy);
 }

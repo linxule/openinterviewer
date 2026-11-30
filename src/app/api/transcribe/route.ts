@@ -13,7 +13,7 @@ import {
   PARTICIPANT_INTERVIEW_HELD_COPY,
   participantContextRefusal,
   participantStoreAdmission,
-  researcherPreviewHoldResponse,
+  RESEARCHER_PREVIEW_HELD_COPY,
 } from '@/lib/canonicalStudy';
 import { participantAdmissionRefusal } from '@/lib/rateLimit';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
@@ -105,10 +105,8 @@ export async function POST(request: Request) {
       });
       if (limited) return limited;
     } else {
-      const previewHeld = await researcherPreviewHoldResponse(context.store, ROUTE);
-      if (previewHeld) return previewHeld;
       if (!voiceTranscriptionAvailable()) return refusal(503, 'VOICE_UNAVAILABLE', 'Voice transcription is not available right now.', true);
-      const budgetLimited = await researcherAiBudgetResponse(request, 'transcribe', context.store, ROUTE);
+      const budgetLimited = await researcherAiBudgetResponse(request, 'transcribe', context.store, ROUTE, RESEARCHER_PREVIEW_HELD_COPY);
       if (budgetLimited) return budgetLimited;
     }
 

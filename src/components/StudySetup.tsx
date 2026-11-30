@@ -16,8 +16,6 @@ import {
   PROVIDER_MODELS,
   PROVIDER_OPTIONS,
 } from '@/lib/providerRegistry';
-import { CONSENT_TEXT_PLACEHOLDER, CONSENT_TEXT_PLACEHOLDER_ERROR } from '@/lib/consentText';
-import { BRACKETED_PLACEHOLDER, THANK_YOU_TEXT_PLACEHOLDER_ERROR } from '@/lib/thankYouText';
 import { Button, Coordinate, Icon, Label, Notice, Rule } from '@/components/ui';
 import { useSetTrailingCrumb } from '@/components/shell/breadcrumb';
 import {
@@ -551,7 +549,6 @@ const StudySetupForm: React.FC = () => {
     if (isAuthenticated === null) {
       return; // Auth check in progress - button should be disabled anyway
     }
-    if (!requireConfiguredProvider(setSaveError)) return;
     if (!requireValidModel(setSaveError)) return;
 
     const ticket = actionGenerationRef.current;
@@ -571,14 +568,6 @@ const StudySetupForm: React.FC = () => {
 
     try {
       const config = draft.buildConfig(isUpdate ? 'update' : 'create');
-      if (CONSENT_TEXT_PLACEHOLDER.test(config.consentText)) {
-        setSaveError(CONSENT_TEXT_PLACEHOLDER_ERROR);
-        return;
-      }
-      if (config.thankYouText !== undefined && BRACKETED_PLACEHOLDER.test(config.thankYouText)) {
-        setSaveError(THANK_YOU_TEXT_PLACEHOLDER_ERROR);
-        return;
-      }
       const result = await saveStudy({
         config,
         updateStudyId: isUpdate ? draft.savedStudyId || undefined : undefined,
@@ -689,7 +678,7 @@ const StudySetupForm: React.FC = () => {
               <>
                 <Button
                   onClick={handleSaveStudy}
-                  disabled={!draftReady || restoredRevisionChanged || !isAuthenticated || !selectedProviderConfigured || !selectedModelValid || isSaving || (!!draft.savedStudyId && !draft.isDirty)}
+                  disabled={!draftReady || restoredRevisionChanged || !isAuthenticated || !selectedModelValid || isSaving || (!!draft.savedStudyId && !draft.isDirty)}
                   variant={saveVariant}
                   className={saveClassName}
                 >

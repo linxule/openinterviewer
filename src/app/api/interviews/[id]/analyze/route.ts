@@ -23,13 +23,8 @@ import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/reque
 import { readBoundedJsonObject, requestMediaType } from '@/lib/requestBody';
 import { parseIdempotencyKey } from '@/lib/uuid';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
-import {
-  ANALYSIS_POLL_AFTER_MS,
-  type AcceptAnalysisRetryOutcome,
-  type AnalysisStatusBody,
-} from '@/lib/storage/analysisProtocol';
+import type { AcceptAnalysisRetryOutcome } from '@/lib/storage/analysisProtocol';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
-import type { InterviewAnalysisFailureKind } from '@/types';
 import { noStoreJson } from '@/lib/noStoreJson';
 
 const ROUTE = '/api/interviews/[id]/analyze';
@@ -43,13 +38,6 @@ const MAX_ANALYSIS_BODY_BYTES = 256;
 
 const START_UNAVAILABLE = 'Analysis is temporarily unavailable. Please try again.';
 const STATUS_UNAVAILABLE = 'The analysis status is temporarily unavailable. Please try again.';
-const FAILURE_KINDS: ReadonlySet<InterviewAnalysisFailureKind> = new Set([
-  'provider',
-  'invalid-output',
-  'too-large',
-  'timeout',
-  'storage',
-]);
 
 type Method = 'POST' | 'GET';
 
@@ -110,36 +98,6 @@ function isGeneration(value: unknown): value is number {
 }
 
 /**
- * Rebuild the closed projection field by field: nothing the store returns
- * beyond these fields can reach the response. Null when the body is
- * outside the contract for this method.
- */
-function closedStatusBody(body: AnalysisStatusBody | undefined, method: Method): AnalysisStatusBody | null {
-  if (!body || typeof body !== 'object' || !isGeneration(body.generation)) return null;
-  const generation = body.generation;
-  switch (body.status) {
-    case 'pending':
-      if (body.phase === 'not-scheduled') {
-        // Unscheduled work exists only at generation 0 and only a read reports it.
-        return method === 'GET' && generation === 0 ? { status: 'pending', generation, phase: 'not-scheduled' } : null;
-      }
-      if ((body.phase === 'queued' || body.phase === 'running') && generation >= 1) {
-        return { status: 'pending', generation, phase: body.phase, pollAfterMs: ANALYSIS_POLL_AFTER_MS };
-      }
-      return null;
-    case 'complete':
-      return { status: 'complete', generation };
-    case 'already-complete':
-      return method === 'POST' ? { status: 'already-complete', generation } : null;
-    case 'failed':
-      if (!FAILURE_KINDS.has(body.failureKind) || typeof body.recoveryRequired !== 'boolean') return null;
-      return { status: 'failed', generation, failureKind: body.failureKind, recoveryRequired: body.recoveryRequired };
-    default:
-      return null;
-  }
-}
-
-/**
  * A held workspace (maintenance, recovery-epoch or identity mismatch,
  * uninitialized, unsupported schema) refused the retry without allocating.
  * Public reason `maintenance` or `workspace-unavailable`; the internal hold
@@ -163,10 +121,7 @@ function acceptOutcomeResponse(outcome: AcceptAnalysisRetryOutcome): NextRespons
     case 'already-complete': {
       // A receipt replay reports the referenced generation's current outcome,
       // which may already be terminal: 202 only while work is pending.
-      const body = closedStatusBody(outcome.body, 'POST');
-      if (body) return noStoreJson(body, body.status === 'pending' ? 202 : 200);
-      logRequestEvent({ event: 'route.failure', route: ROUTE, method: 'POST', status: 503, reason: 'invalid' });
-      return unavailable('POST');
+      return noStoreJson(outcome.body, outcome.body.status === 'pending' ? 202 : 200);
     }
     case 'state-changed':
       return noStoreJson(
@@ -267,12 +222,7 @@ export async function GET(request: Request, { params }: RouteParams): Promise<Ne
     const { interviewId, studyId, store } = resolved.target;
 
     const outcome = await store.readAnalysisStatus({ studyId, interviewId });
-    if (outcome.status === 'ok') {
-      const body = closedStatusBody(outcome.body, 'GET');
-      if (body) return noStoreJson(body, 200);
-      logRequestEvent({ event: 'route.failure', route: ROUTE, method: 'GET', status: 503, reason: 'invalid' });
-      return unavailable('GET');
-    }
+    if (outcome.status === 'ok') return noStoreJson(outcome.body, 200);
     if (outcome.status === 'not-found') return noStoreJson({ error: 'Interview not found' }, 404);
     logRequestEvent({ event: 'route.failure', route: ROUTE, method: 'GET', status: 503, reason: 'unavailable' });
     return unavailable('GET');

@@ -244,7 +244,6 @@ export async function persistInput(
     interview,
     fingerprint: await sha256Hex(JSON.stringify({ transcript: interview.transcript, id: interview.id })),
     expectedStudyRevision: options.expectedStudyRevision ?? participant.study.revision,
-    allowDisabledLinks: false,
     ratePlan: options.ratePlan ?? [],
     identity: { participantSessionId: participant.sessionId, linkId: participant.linkId },
     consent: {

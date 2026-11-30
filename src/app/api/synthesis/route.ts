@@ -16,7 +16,7 @@ import {
   resolveParticipantOrPreviewContext,
   selectedStudyIdFromParticipantBody,
 } from '@/lib/researcherContext';
-import { loadCanonicalStudy, researcherPreviewHoldResponse } from '@/lib/canonicalStudy';
+import { loadCanonicalStudy, RESEARCHER_PREVIEW_HELD_COPY } from '@/lib/canonicalStudy';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
@@ -106,12 +106,9 @@ export async function POST(request: Request) {
       return canonical.response;
     }
 
-    // Maintenance: the paid, non-persistent preview is allowed while the
-    // workspace drains and refused while it is frozen, in recovery or
-    // otherwise held.
-    const previewHeld = await researcherPreviewHoldResponse(context.store, ROUTE);
-    if (previewHeld) return previewHeld;
-    const budgetLimited = await researcherAiBudgetResponse(request, 'synthesis', context.store, ROUTE);
+    // The budget admission is the maintenance gate: the paid, non-persistent
+    // preview runs while the workspace is open or draining.
+    const budgetLimited = await researcherAiBudgetResponse(request, 'synthesis', context.store, ROUTE, RESEARCHER_PREVIEW_HELD_COPY);
     if (budgetLimited) return budgetLimited;
 
     let provider;

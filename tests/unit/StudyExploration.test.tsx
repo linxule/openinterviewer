@@ -90,7 +90,7 @@ describe('transcript-backed study exploration', () => {
   });
 
   it('keeps an unsaved generated answer across notebook refresh and retries only saving', async () => {
-    api.askStudyQuestion.mockResolvedValue({ answer, unsaved: true, saveReceipt: 'save-only-receipt' });
+    api.askStudyQuestion.mockResolvedValue({ answer, unsaved: true });
     api.listStudyExplorationsPage.mockResolvedValue({ answers: [], nextCursor: null });
     renderExplore(); await applyAndAsk();
     await screen.findByText('Offline access is an overlooked concern.');
@@ -100,7 +100,7 @@ describe('transcript-backed study exploration', () => {
     expect(screen.getByText('Offline access is an overlooked concern.')).toBeInTheDocument();
     api.saveStudyExploration.mockResolvedValue(answer);
     fireEvent.click(screen.getByRole('button', { name: 'Retry saving this answer' }));
-    await waitFor(() => expect(api.saveStudyExploration).toHaveBeenCalledWith(study.id, answer.id, 'save-only-receipt'));
+    await waitFor(() => expect(api.saveStudyExploration).toHaveBeenCalledWith(study.id, answer));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saving this answer' })).not.toBeInTheDocument());
     expect(api.askStudyQuestion).toHaveBeenCalledTimes(1);
   });
@@ -114,24 +114,34 @@ describe('transcript-backed study exploration', () => {
     expect(screen.queryByText('Offline access is an overlooked concern.')).not.toBeInTheDocument();
   });
 
-  it('restores a bounded unsaved answer and its save-only receipt after a page remount', async () => {
-    api.askStudyQuestion.mockResolvedValue({ answer, unsaved: true, saveReceipt: 'save-only-receipt' });
+  it('restores a bounded unsaved answer after a page remount and saves it from that copy', async () => {
+    api.askStudyQuestion.mockResolvedValue({ answer, unsaved: true });
     const first = renderExplore(); await applyAndAsk();
     await screen.findByRole('button', { name: 'Retry saving this answer' });
-    expect(sessionStorage.getItem(`oi:study-exploration-unsaved:v1:${study.id}`)).toContain('save-only-receipt');
+    expect(JSON.parse(sessionStorage.getItem(`oi:study-exploration-unsaved:v1:${study.id}`)!)).toEqual([answer]);
     first.unmount();
     api.listStudyExplorationsPage.mockResolvedValue({ answers: [{ ...answer, status: 'running', result: undefined, execution: undefined }], nextCursor: null });
     renderExplore();
     await screen.findByText('Offline access is an overlooked concern.');
     api.saveStudyExploration.mockResolvedValue(answer);
     fireEvent.click(screen.getByRole('button', { name: 'Retry saving this answer' }));
-    await waitFor(() => expect(api.saveStudyExploration).toHaveBeenCalledWith(study.id, answer.id, 'save-only-receipt'));
+    await waitFor(() => expect(api.saveStudyExploration).toHaveBeenCalledWith(study.id, answer));
     await waitFor(() => expect(sessionStorage.getItem(`oi:study-exploration-unsaved:v1:${study.id}`)).toBeNull());
     expect(api.askStudyQuestion).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a recovery copy stored in the earlier receipt shape', async () => {
+    const key = `oi:study-exploration-unsaved:v1:${study.id}`;
+    sessionStorage.setItem(key, JSON.stringify({ version: 1, copies: [{ answer, receipt: 'old-receipt', receiptExpiresAt: Date.now() + 60_000 }] }));
+    renderExplore();
+    await waitFor(() => expect(api.listStudyExplorationsPage).toHaveBeenCalled());
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry saving this answer' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/The browser recovery copy could not be stored or read/)).not.toBeInTheDocument();
+  });
+
   it('keeps memory and local export available if browser recovery storage fails', async () => {
-    api.askStudyQuestion.mockResolvedValue({ answer, unsaved: true, saveReceipt: 'save-only-receipt' });
+    api.askStudyQuestion.mockResolvedValue({ answer, unsaved: true });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota exceeded'); });
     renderExplore(); await applyAndAsk();
     await screen.findByText(/The browser recovery copy could not be stored or read/);

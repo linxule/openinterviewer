@@ -170,7 +170,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.getByRole('button', { name: 'Update Study' })).toBeEnabled();
   });
 
-  it('fails closed when provider availability cannot be verified', async () => {
+  it('says provider availability could not be verified and still saves a draft', async () => {
     fetchMock.authenticated = true;
     fetchMock.configStatusCode = 503;
 
@@ -178,7 +178,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     fillRequiredFields();
 
     expect(await screen.findByText('Provider availability could not be verified')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Study' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save Study' })).toBeEnabled();
   });
 
   it('shows all four configured providers and resets the model on provider changes', async () => {
@@ -256,7 +256,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     expect(screen.getByLabelText('Interviewer reasoning')).toBeInTheDocument();
   });
 
-  it.each(['gateway', 'carrier-pigeon', undefined])('fails closed on the unsupported transport %j in the provider status', async (aiTransport) => {
+  it.each(['gateway', 'carrier-pigeon', undefined])('reads the unsupported transport %j in the provider status as unverified', async (aiTransport) => {
     fetchMock.authenticated = true;
     fetchMock.configStatus = { ...fetchMock.configStatus, aiTransport };
 
@@ -264,7 +264,7 @@ describe('StudySetup auth gate (JSON body, not HTTP status)', () => {
     fillRequiredFields();
 
     expect(await screen.findByText('Provider availability could not be verified')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Study' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save Study' })).toBeEnabled();
   });
 
   it('hides unconfigured provider choices and reads an absent key boolean as not configured', async () => {

@@ -492,11 +492,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
   };
 
   const handleGenerateAggregateSynthesis = async () => {
-    if (eligibleInterviewCount < 2) {
-      alert('Need at least 2 analyzed interviews to generate aggregate analysis');
-      return;
-    }
-
     setIsGeneratingAggregate(true);
     try {
       const response = await fetch('/api/synthesis/aggregate', {
@@ -758,9 +753,9 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
               <Button
                 variant="primary"
                 onClick={handleGenerateAggregateSynthesis}
-                disabled={isGeneratingAggregate || eligibleInterviewCount < 2 || !!selectedDataset?.manifest.pendingAnalysisCount}
+                disabled={isGeneratingAggregate || eligibleInterviewCount === 0 || !!selectedDataset?.manifest.pendingAnalysisCount}
                 aria-describedby={[
-                  ...(eligibleInterviewCount < 2 ? [`${aggregateRequirementId}-minimum`] : []),
+                  ...(eligibleInterviewCount === 0 ? [`${aggregateRequirementId}-minimum`] : []),
                   ...(selectedDataset?.manifest.pendingAnalysisCount ? [`${aggregateRequirementId}-pending`] : []),
                 ].join(' ') || undefined}
                 className="w-full sm:w-auto"
@@ -771,7 +766,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
               </Button>
             </div>
 
-            {eligibleInterviewCount < 2 && <p id={`${aggregateRequirementId}-minimum`} className="mt-3 text-[13px] text-ink-500">Need at least 2 analyzed interviews in this dataset to generate aggregate analysis.</p>}
+            {eligibleInterviewCount === 0 && <p id={`${aggregateRequirementId}-minimum`} className="mt-3 text-[13px] text-ink-500">Aggregate analysis needs at least 1 analyzed interview in this dataset.</p>}
             {!!selectedDataset?.manifest.pendingAnalysisCount && <p id={`${aggregateRequirementId}-pending`} className="mt-3 text-[13px] text-ink-500">{`All selected interviews need complete individual analyses before generating this overview. ${selectedDataset.manifest.pendingAnalysisCount} selected interview${selectedDataset.manifest.pendingAnalysisCount === 1 ? ' still needs' : 's still need'} analysis; Explore can read their saved transcripts now.`}</p>}
             <p className="mt-3 text-[13px] text-ink-700">{selectedDataset
               ? `${selectedDataset.manifest.selectedCount} interviews are selected; ${selectedDataset.manifest.pendingAnalysisCount} need individual analysis before the overview can use this whole dataset. Exploration can read those pending and failed-analysis transcripts directly.`
@@ -824,7 +819,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                     </p>
                   </Notice>
                 )}
-                {eligibleInterviewCount >= 2 && !selectedDataset?.manifest.pendingAnalysisCount && !aggregateFailure && (
+                {eligibleInterviewCount > 0 && !selectedDataset?.manifest.pendingAnalysisCount && !aggregateFailure && (
                   <p className="mt-3 text-[13px] text-ink-500">
                     Analyze the selected, eligible interviews to generate cross-interview insights.
                   </p>

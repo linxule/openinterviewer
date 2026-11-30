@@ -233,8 +233,6 @@ describe('write-boundary authority', () => {
     expect((await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 })).status).toBe('updated');
 
     expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'links-disabled' });
-    expect(await workspaceStub().persistCompletedInterview({ ...input, allowDisabledLinks: true }))
-      .toEqual({ status: 'links-disabled' });
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 

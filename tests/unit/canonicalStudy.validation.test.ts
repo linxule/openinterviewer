@@ -12,7 +12,6 @@ import {
   participantContextRefusal,
   participantStoreAdmission,
   researcherHeldCopy,
-  researcherPreviewHoldResponse,
   workspaceHeldResponse,
 } from '@/lib/canonicalStudy';
 import { ANALYSIS_INPUT_SCHEMA_VERSION } from '@/lib/storage/analysisProtocol';
@@ -304,38 +303,6 @@ describe('participant admission through the workspace store', () => {
     expect(response?.status).toBe(503);
     await expect(response?.json()).resolves.toEqual({ error, retryable, reason: publicReason });
     expect(JSON.parse(String(errorSpy.mock.calls[0][0]))).toMatchObject({ event: 'workspace.store', route: '/api/greeting' });
-  });
-});
-
-describe('researcher preview maintenance gate', () => {
-  function durableStore(readiness: WorkspaceStorePort['readiness']) {
-    return { readiness: vi.fn(readiness) } as unknown as WorkspaceStorePort;
-  }
-
-  it.each(['open', 'draining'] as const)('allows preview while the durable workspace is %s', async (maintenance) => {
-    const store = durableStore(async () => ({ status: 'ready', maintenance }));
-    await expect(researcherPreviewHoldResponse(store, '/api/synthesis')).resolves.toBeNull();
-  });
-
-  it.each(['frozen', 'recovery'] as const)('refuses preview while the durable workspace is %s', async (maintenance) => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const store = durableStore(async () => ({ status: 'ready', maintenance }));
-    const response = await researcherPreviewHoldResponse(store, '/api/synthesis');
-    expect(response?.status).toBe(503);
-    await expect(response?.json()).resolves.toMatchObject({ retryable: true, reason: 'maintenance' });
-  });
-
-  it('refuses preview for a held or unreachable workspace', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const held = durableStore(async () => ({ status: 'held', reason: 'recovery-epoch-mismatch' }));
-    const heldResponse = await researcherPreviewHoldResponse(held, '/api/synthesis');
-    expect(heldResponse?.status).toBe(503);
-    await expect(heldResponse?.json()).resolves.toMatchObject({ reason: 'workspace-unavailable' });
-
-    const unreachable = durableStore(async () => { throw new Error('rpc failed'); });
-    const unreachableResponse = await researcherPreviewHoldResponse(unreachable, '/api/synthesis');
-    expect(unreachableResponse?.status).toBe(503);
-    await expect(unreachableResponse?.json()).resolves.toMatchObject({ retryable: true });
   });
 });
 

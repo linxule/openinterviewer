@@ -1,20 +1,29 @@
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { explorationContext } from '@/lib/exploration/server';
-import { verifyExplorationReceipt } from '@/lib/exploration/receipt';
-import { isExplorationId } from '@/lib/exploration/validation';
+import { isExplorationAnswer, isExplorationId, MAX_EXPLORATION_ARTIFACT_BYTES } from '@/lib/exploration/validation';
 import { noStoreJson } from '@/lib/noStoreJson';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * Save-only: the browser posts back the completed answer a generation returned
+ * when its save failed. The object accepts it only for the same running or
+ * recovery-required answer and request fingerprint; nothing here calls a provider.
+ */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string; answerId: string }> }) {
-  const body = await readBoundedJsonObject(request, 310_000);
-  if (!body.ok) return noStoreJson({ error: 'Invalid saved-result receipt.' }, body.status);
+  const body = await readBoundedJsonObject(request, MAX_EXPLORATION_ARTIFACT_BYTES + 1024);
+  if (!body.ok) return noStoreJson({ error: 'Invalid unsaved answer.' }, body.status);
   const { id, answerId } = await params;
-  if (!isExplorationId(answerId) || Object.keys(body.value).some(key => key !== 'receipt')) return noStoreJson({ error: 'Invalid saved-result receipt.' }, 400);
+  const answer = body.value.answer;
+  if (!isExplorationId(answerId) || Object.keys(body.value).some(key => key !== 'answer')
+    || !isExplorationAnswer(answer) || answer.status !== 'complete' || !answer.result || !answer.execution
+    || answer.studyId !== id || answer.id !== answerId) return noStoreJson({ error: 'Invalid unsaved answer.' }, 400);
   const gated = await explorationContext(id, true);
   if (!gated.ok) return gated.response;
-  const input = await verifyExplorationReceipt(body.value.receipt, { studyId: id, answerId });
-  if (!input) return noStoreJson({ error: 'This saved-result receipt is invalid or expired. Keep the local export; no provider request was made.' }, 400);
-  const saved = await gated.notebook.complete(input).catch(() => ({ status: 'unavailable' as const }));
+  const saved = await gated.notebook.complete({
+    studyId: id, answerId, requestFingerprint: answer.requestFingerprint,
+    result: answer.result, execution: answer.execution, now: answer.updatedAt,
+  }).catch(() => ({ status: 'unavailable' as const }));
   if (saved.status !== 'saved') return noStoreJson({ error: 'Saving this result could not be confirmed. No provider request was made.', retryable: ['unavailable', 'held'].includes(saved.status) }, ['not-found', 'study-not-found'].includes(saved.status) ? 404 : saved.status === 'conflict' ? 409 : 503);
   return noStoreJson({ answer: saved.answer });
 }

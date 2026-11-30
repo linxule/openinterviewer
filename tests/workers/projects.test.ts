@@ -48,13 +48,13 @@ describe('projects on SQLite', () => {
       expect(await mutationSeq()).toBe(seq);
     } finally { await sql('DROP TRIGGER project_delete_fail'); }
   });
-  it('rejects fenced no-op assignment and preflights every project member before deletion', async () => {
-    const p = await project(), s = await study(), other = await study();
-    for (const item of [s, other]) await workspaceStub().assignStudyProject({ studyId: item.id, projectId: p.id });
-    await sql("INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at, sample_fixture) VALUES ('study', ?, ?, ?, 0)", s.id, Date.now(), Date.now() + 60_000);
-    expect(await workspaceStub().assignStudyProject({ studyId: s.id, projectId: p.id })).toEqual({ status: 'persist-guard' });
-    expect(await workspaceStub().deleteProject({ projectId: p.id })).toEqual({ status: 'persist-guard' });
-    expect(await sql('SELECT * FROM study_projects')).toHaveLength(2);
+  it('a deleted study is not found for assignment, and its project membership went with it', async () => {
+    const p = await project(), s = await study();
+    await workspaceStub().assignStudyProject({ studyId: s.id, projectId: p.id });
+    expect((await workspaceStub().deleteStudy({ studyId: s.id, now: Date.now() })).status).toBe('deleted');
+    expect(await sql('SELECT * FROM study_projects')).toHaveLength(0);
+    expect(await workspaceStub().assignStudyProject({ studyId: s.id, projectId: p.id })).toEqual({ status: 'study-not-found' });
+    expect(await workspaceStub().deleteProject({ projectId: p.id })).toEqual({ status: 'deleted' });
   });
   it.each(['draining', 'frozen', 'recovery'] as const)('serves reads but refuses mutations while %s', async state => {
     const p = await project();
@@ -88,9 +88,11 @@ describe('projects on SQLite', () => {
     await sql('UPDATE projects SET updated_at = ? WHERE id = ?', p.updatedAt, p.id);
     await sql('INSERT INTO study_projects (study_id, project_id) VALUES (?, ?)', 'missing-study', p.id);
     expect(await workspaceStub().listProjects()).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().deleteProject({ projectId: p.id })).toEqual({ status: 'unavailable' });
+    // Deleting the project removes its memberships, dangling or not.
+    expect(await workspaceStub().deleteProject({ projectId: p.id })).toEqual({ status: 'deleted' });
+    expect(await sql('SELECT * FROM study_projects')).toHaveLength(0);
   });
-  it('bounds collections and create quota without truncation; individual unassignment remains available', async () => {
+  it('bounds collections and create quota without truncation; deletion and unassignment remain available', async () => {
     const p = await project(), s = await study();
     await workspaceStub().assignStudyProject({ studyId: s.id, projectId: p.id });
     await runInDurableObject(workspaceStub(), (_instance, state) => {
@@ -102,7 +104,7 @@ describe('projects on SQLite', () => {
       for (let i = 0; i < 1000; i++) state.storage.sql.exec('INSERT INTO studies (id, config_json, revision, created_at, updated_at, interview_count, is_locked, sample_fixture) VALUES (?, ?, 1, 0, 0, 0, 0, 0)', 'bound-' + i, JSON.stringify({ id: 'bound-' + i }));
     });
     expect(await workspaceStub().readProject({ projectId: p.id })).toEqual({ status: 'too-large' });
-    expect(await workspaceStub().deleteProject({ projectId: p.id })).toEqual({ status: 'too-large' });
     expect((await workspaceStub().assignStudyProject({ studyId: s.id, projectId: null })).status).toBe('assigned');
+    expect(await workspaceStub().deleteProject({ projectId: p.id })).toEqual({ status: 'deleted' });
   });
 });

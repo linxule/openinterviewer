@@ -24,8 +24,8 @@ describe('strict exploration browser API', () => {
     expect(fetch.mock.calls[1]).toEqual(first);
     expect(first[1].headers).toEqual({ 'Content-Type': 'application/json', 'Idempotency-Key': 'same-attempt' });
     expect(JSON.parse(first[1].body as string)).toEqual(input);
-    await saveStudyExploration(scope.studyId, answer.id, 'signed-save-only');
-    expect(fetch).toHaveBeenLastCalledWith(`/api/studies/${scope.studyId}/exploration/${answer.id}/save`, expect.objectContaining({ method: 'POST', body: JSON.stringify({ receipt: 'signed-save-only' }) }));
+    await saveStudyExploration(scope.studyId, answer);
+    expect(fetch).toHaveBeenLastCalledWith(`/api/studies/${scope.studyId}/exploration/${answer.id}/save`, expect.objectContaining({ method: 'POST', body: JSON.stringify({ answer }) }));
   });
 
   it('refuses a malformed dataset manifest rather than displaying fictional coverage', async () => {

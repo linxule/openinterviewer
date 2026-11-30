@@ -36,7 +36,7 @@ const START_UNAVAILABLE = 'Analysis is temporarily unavailable. Please try again
 const HELD_START_COPY = 'Analysis is paused while this workspace is under maintenance. Nothing was started; try again later.';
 const UNCONFIRMED_START_COPY =
   'The request may still have been accepted. Check the status before running it again. Running it again repeats this request rather than starting another.';
-const AGGREGATE_NEEDS_TWO = 'Need at least 2 analyzed interviews in this dataset to generate aggregate analysis.';
+const AGGREGATE_NEEDS_ONE = 'Aggregate analysis needs at least 1 analyzed interview in this dataset.';
 const OPERATOR_TOKEN = 'e2e-cloudflare-operator-token-00000000000001';
 const POLL_AFTER_MS = 2000;
 const ANALYZE_PATH = /^\/api\/interviews\/[^/]+\/analyze$/;
@@ -404,12 +404,12 @@ test('the batch works from the keyboard alone; its disabled states say why; a lo
   const failedId = interviewIdOf(await openInterviewAnalysis(page, studyUrl, 2));
   await expect(page.getByText(PROVIDER_FAILURE_COPY, { exact: true })).toBeVisible({ timeout: 60_000 });
 
-  // Overview: aggregate analysis is disabled with fewer than two analyzed
-  // interviews, and the reason is the next thing a screen reader reaches.
+  // Overview: aggregate analysis is disabled with no analyzed interview, and
+  // the reason is the next thing a screen reader reaches.
   await page.goto(studyUrl);
   const aggregate = page.getByRole('button', { name: 'Analyze selected interviews', exact: true });
   await expect(aggregate).toBeDisabled();
-  await expectReasonFollows(page.getByRole('tabpanel'), 'button "Analyze selected interviews" [disabled]', AGGREGATE_NEEDS_TWO);
+  await expectReasonFollows(page.getByRole('tabpanel'), 'button "Analyze selected interviews" [disabled]', AGGREGATE_NEEDS_ONE);
 
   // Keyboard only to the batch; the paid-retry consequence is its description.
   await selectTabByKeyboard(page, 'Overview', 'Interviews', 'ArrowRight', 'Enter');

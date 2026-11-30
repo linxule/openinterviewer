@@ -57,7 +57,7 @@ export function ThankYouSection({ draft, editing, onEdit }: ThankYouSectionProps
       <Field
         label={draft.interviewLanguages.length > 1 ? `Thank-You Screen (${LANGUAGE_ENGLISH_NAMES[language]})` : 'Thank-You Screen'}
         htmlFor={isDefault ? 'study-thank-you-text' : `study-thank-you-text-${language}`}
-        hint="Leave blank to use a default. Square brackets are not allowed — participants read this text exactly as written."
+        hint="Leave blank to use a default. Participants read this text exactly as written."
       >
         <textarea
           lang={LANGUAGE_TAGS[language]}

@@ -16,7 +16,7 @@ import {
   PARTICIPANT_INTERVIEW_HELD_COPY,
   participantContextRefusal,
   participantStoreAdmission,
-  researcherPreviewHoldResponse,
+  RESEARCHER_PREVIEW_HELD_COPY,
 } from '@/lib/canonicalStudy';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
 import { participantAdmissionRefusal } from '@/lib/rateLimit';
@@ -116,9 +116,7 @@ export async function POST(request: Request) {
       });
       if (limited) return limited;
     } else {
-      const previewHeld = await researcherPreviewHoldResponse(context.store, ROUTE);
-      if (previewHeld) return previewHeld;
-      const budgetLimited = await researcherAiBudgetResponse(request, 'greeting', context.store, ROUTE);
+      const budgetLimited = await researcherAiBudgetResponse(request, 'greeting', context.store, ROUTE, RESEARCHER_PREVIEW_HELD_COPY);
       if (budgetLimited) return budgetLimited;
     }
 

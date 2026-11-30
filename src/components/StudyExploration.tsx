@@ -21,28 +21,25 @@ const SUGGESTIONS = [
   'What unexpected themes were overlooked by the original interview questions?',
 ];
 
-type LocalRecoveryCopy = { answer: ExplorationAnswer; receipt?: string; receiptExpiresAt: number };
 const MAX_LOCAL_RECOVERY_BYTES = 1024 * 1024;
-const RECOVERY_RECEIPT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
-function readRecoveryCopies(key: string, studyId: string): LocalRecoveryCopy[] {
+/** This tab's unsaved complete answers. A value in any other shape is dropped. */
+function readRecoveryCopies(key: string, studyId: string): ExplorationAnswer[] {
   const raw = sessionStorage.getItem(key);
   if (!raw) return [];
   if (new TextEncoder().encode(raw).byteLength > MAX_LOCAL_RECOVERY_BYTES) throw new Error('oversize local recovery');
-  const value = JSON.parse(raw) as { version?: unknown; copies?: unknown };
-  if (value?.version !== 1 || !Array.isArray(value.copies)) throw new Error('unreadable local recovery');
-  if (!value.copies.every(copy => copy && typeof copy === 'object' && isExplorationAnswer(copy.answer)
-    && copy.answer.studyId === studyId && copy.answer.status === 'complete'
-    && (copy.receipt === undefined || typeof copy.receipt === 'string')
-    && Number.isSafeInteger(copy.receiptExpiresAt) && copy.receiptExpiresAt > 0)) throw new Error('invalid local recovery');
-  if (new Set(value.copies.map(copy => copy.answer.id)).size !== value.copies.length) throw new Error('duplicate local recovery');
-  return value.copies;
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value)) { sessionStorage.removeItem(key); return []; }
+  if (!value.every((answer): answer is ExplorationAnswer => isExplorationAnswer(answer)
+    && answer.studyId === studyId && answer.status === 'complete')) throw new Error('invalid local recovery');
+  if (new Set(value.map(answer => answer.id)).size !== value.length) throw new Error('duplicate local recovery');
+  return value;
 }
 
-function writeRecoveryCopies(key: string, copies: Map<string, LocalRecoveryCopy>): boolean {
+function writeRecoveryCopies(key: string, copies: Map<string, ExplorationAnswer>): boolean {
   try {
     if (!copies.size) { sessionStorage.removeItem(key); return true; }
-    const value = { version: 1, copies: [...copies.values()] };
+    const value = [...copies.values()];
     if (serializedBytes(value) > MAX_LOCAL_RECOVERY_BYTES) return false;
     sessionStorage.setItem(key, JSON.stringify(value));
     return true;
@@ -161,11 +158,11 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recoveryStorageFailed, setRecoveryStorageFailed] = useState(false);
-  const [unsaved, setUnsaved] = useState<Record<string, string | undefined>>({});
+  const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set());
   const [attempt, setAttempt] = useState<{ key: string; input: { question: string; selection: DatasetSelection; parentAnswerId?: string }; answerId?: string; uncertain: boolean } | null>(null);
   const live = useRef(true);
   const unsavedIds = useRef(new Set<string>());
-  const recoveryCopies = useRef(new Map<string, LocalRecoveryCopy>());
+  const recoveryCopies = useRef(new Map<string, ExplorationAnswer>());
   const recoveryHydrated = useRef(false);
   const recoveryKey = `oi:study-exploration-unsaved:v1:${study.id}`;
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -177,9 +174,9 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
       recoveryHydrated.current = true;
       try {
         const copies = readRecoveryCopies(recoveryKey, study.id);
-        copies.forEach(copy => { recoveryCopies.current.set(copy.answer.id, copy); unsavedIds.current.add(copy.answer.id); });
-        setUnsaved(Object.fromEntries(copies.map(copy => [copy.answer.id, copy.receipt])));
-        setAnswers(copies.map(copy => copy.answer).sort((a, b) => b.createdAt - a.createdAt));
+        copies.forEach(copy => { recoveryCopies.current.set(copy.id, copy); unsavedIds.current.add(copy.id); });
+        setUnsaved(new Set(recoveryCopies.current.keys()));
+        setAnswers(copies.sort((a, b) => b.createdAt - a.createdAt));
       } catch { setRecoveryStorageFailed(true); }
     }
     try {
@@ -187,17 +184,17 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
       const saved = page.answers;
       if (live.current) {
         // A successful save whose response was lost is confirmed by the saved artifact,
-        // not by a local receipt or persisted citation verdict.
+        // not by the local copy.
         for (const value of saved) {
           const copy = recoveryCopies.current.get(value.id);
-          if (copy && value.status === 'complete' && value.requestFingerprint === copy.answer.requestFingerprint
-            && value.scope.sourceFingerprint === copy.answer.scope.sourceFingerprint
-            && JSON.stringify(value.result) === JSON.stringify(copy.answer.result)
-            && JSON.stringify(value.execution) === JSON.stringify(copy.answer.execution)) {
+          if (copy && value.status === 'complete' && value.requestFingerprint === copy.requestFingerprint
+            && value.scope.sourceFingerprint === copy.scope.sourceFingerprint
+            && JSON.stringify(value.result) === JSON.stringify(copy.result)
+            && JSON.stringify(value.execution) === JSON.stringify(copy.execution)) {
             recoveryCopies.current.delete(value.id); unsavedIds.current.delete(value.id);
           }
         }
-        setUnsaved(Object.fromEntries([...recoveryCopies.current.values()].map(copy => [copy.answer.id, copy.receipt])));
+        setUnsaved(new Set(recoveryCopies.current.keys()));
         setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current));
         setNextCursor(page.nextCursor);
         setAnswers(previous => [...saved.filter(item => !unsavedIds.current.has(item.id)), ...previous.filter(item => unsavedIds.current.has(item.id) || (!!cursor && !saved.some(value => value.id === item.id)))].sort((a, b) => b.createdAt - a.createdAt));
@@ -213,8 +210,8 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
     mergeAnswer(response.answer);
     if (response.unsaved) {
       unsavedIds.current.add(response.answer.id);
-      recoveryCopies.current.set(response.answer.id, { answer: response.answer, ...(response.saveReceipt ? { receipt: response.saveReceipt } : {}), receiptExpiresAt: Date.now() + RECOVERY_RECEIPT_LIFETIME_MS });
-      setUnsaved(previous => ({ ...previous, [response.answer.id]: response.saveReceipt }));
+      recoveryCopies.current.set(response.answer.id, response.answer);
+      setUnsaved(new Set(recoveryCopies.current.keys()));
       setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current));
     }
     setAttempt(previous => previous ? { ...previous, answerId: response.answer.id, uncertain: response.answer.status === 'running' } : null);
@@ -237,9 +234,9 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
     finally { if (live.current) setBusy(false); }
   };
 
-  const retrySave = async (answerId: string, receipt: string) => {
+  const retrySave = async (copy: ExplorationAnswer) => {
     setBusy(true); setError(null);
-    try { const saved = await saveStudyExploration(study.id, answerId, receipt); if (live.current) { mergeAnswer(saved); unsavedIds.current.delete(answerId); recoveryCopies.current.delete(answerId); setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current)); setUnsaved(previous => { const next = { ...previous }; delete next[answerId]; return next; }); } }
+    try { const saved = await saveStudyExploration(study.id, copy); if (live.current) { mergeAnswer(saved); unsavedIds.current.delete(copy.id); recoveryCopies.current.delete(copy.id); setRecoveryStorageFailed(!writeRecoveryCopies(recoveryKey, recoveryCopies.current)); setUnsaved(new Set(recoveryCopies.current.keys())); } }
     catch (reason) { if (live.current) setError(reason instanceof Error ? reason.message : 'Saving could not be confirmed.'); }
     finally { if (live.current) setBusy(false); }
   };
@@ -265,8 +262,8 @@ export function StudyExploration({ study, interviews, initialSelection, initialD
       {!loading && !answers.length && <p className="mt-3 text-[13px] text-ink-500">No saved questions yet. Refreshing this notebook never calls a provider.</p>}
       {answers.map(value => <article key={value.id} className="mt-6 border-t border-ink-300 pt-5" aria-label={`Answer to ${value.question}`}>
         <h4 className="wrap-break-word font-sans text-[17px] font-semibold text-ink-900">{value.question}</h4>
-        {Object.hasOwn(unsaved, value.id) && <Notice tone="error" role="status" className="my-4"><p className="text-[13px]">Generated, but saving was not confirmed. Keep a local export. Retrying the save does not send another provider request.</p><p className="mt-2 text-[13px]">The save-only recovery receipt expires after 24 hours and requires your authenticated researcher session. The answer remains exportable after it expires.</p>{unsaved[value.id] && <Button variant="quiet" disabled={busy} onClick={() => void retrySave(value.id, unsaved[value.id]!)}>Retry saving this answer</Button>}</Notice>}
-        <div className="my-4 flex flex-wrap gap-3"><Button variant="quiet" onClick={() => downloadAnswer(value)}>Download answer</Button>{value.status === 'complete' && !Object.hasOwn(unsaved, value.id) && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => { setParentAnswerId(value.id); document.getElementById(questionId)?.focus(); }}>Continue from this question</Button>}{value.status === 'running' && <Button variant="quiet" disabled={busy} onClick={() => void checkAnswer(value.id)}>Check saved attempt</Button>}{(value.status === 'failed' || value.status === 'recovery-required') && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => void submit({ key: crypto.randomUUID(), input: { question: value.question, selection: value.scope.selection, ...(value.parentAnswerId ? { parentAnswerId: value.parentAnswerId } : {}) } })}>Start a new paid attempt</Button>}</div>
+        {unsaved.has(value.id) && <Notice tone="error" role="status" className="my-4"><p className="text-[13px]">Generated, but saving was not confirmed. Keep a local export. Retrying the save does not send another provider request.</p><Button variant="quiet" disabled={busy} onClick={() => void retrySave(value)}>Retry saving this answer</Button></Notice>}
+        <div className="my-4 flex flex-wrap gap-3"><Button variant="quiet" onClick={() => downloadAnswer(value)}>Download answer</Button>{value.status === 'complete' && !unsaved.has(value.id) && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => { setParentAnswerId(value.id); document.getElementById(questionId)?.focus(); }}>Continue from this question</Button>}{value.status === 'running' && <Button variant="quiet" disabled={busy} onClick={() => void checkAnswer(value.id)}>Check saved attempt</Button>}{(value.status === 'failed' || value.status === 'recovery-required') && <Button variant="quiet" disabled={busy || !!attempt?.uncertain} onClick={() => void submit({ key: crypto.randomUUID(), input: { question: value.question, selection: value.scope.selection, ...(value.parentAnswerId ? { parentAnswerId: value.parentAnswerId } : {}) } })}>Start a new paid attempt</Button>}</div>
         <ExplorationAnswerReading answer={value} retainedCount={interviews.length} />
       </article>)}
       {nextCursor && <Button variant="quiet" className="mt-5" disabled={loading || busy} onClick={() => void load(nextCursor)}>Load older saved answers</Button>}

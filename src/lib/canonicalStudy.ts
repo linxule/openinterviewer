@@ -266,33 +266,8 @@ export async function participantStoreAdmission(input: {
   return limited;
 }
 
-/**
- * Researcher preview is a paid call that writes nothing: allowed while the
- * workspace is open or draining, refused while frozen, in recovery or
- * otherwise held.
- */
-export async function researcherPreviewHoldResponse(
-  store: WorkspaceStorePort,
-  route: string,
-): Promise<NextResponse | null> {
-  const copy: WorkspaceHeldCopy = {
-    error: 'Researcher preview is unavailable while this workspace is under maintenance.',
-    unavailableError: 'Researcher preview cannot run because this workspace is unavailable. Its operator must restore it.',
-  };
-  let readiness: Awaited<ReturnType<WorkspaceStorePort['readiness']>>;
-  try {
-    readiness = await store.readiness();
-  } catch {
-    readiness = { status: 'unavailable' };
-  }
-  if (readiness.status === 'ready') {
-    if (readiness.maintenance === 'open' || readiness.maintenance === 'draining') return null;
-    return workspaceHeldResponse({ route, reason: 'maintenance', ...copy });
-  }
-  if (readiness.status === 'held') return workspaceHeldResponse({ route, reason: readiness.reason, ...copy });
-  logRequestEvent({ event: 'workspace.store', route, status: 503, reason: 'unavailable' });
-  return NextResponse.json(
-    { error: 'Study storage is temporarily unavailable. Please try again.', retryable: true },
-    { status: 503, headers: { 'Cache-Control': 'no-store' } },
-  );
-}
+/** Researcher preview refused by the researcher AI budget's own hold (open or draining only). */
+export const RESEARCHER_PREVIEW_HELD_COPY: WorkspaceHeldCopy = {
+  error: 'Researcher preview is unavailable while this workspace is under maintenance.',
+  unavailableError: 'Researcher preview cannot run because this workspace is unavailable. Its operator must restore it.',
+};

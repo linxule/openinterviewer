@@ -75,7 +75,7 @@ describe('StudyDetail — analysis batch action', () => {
     expect(screen.queryByText(/^Analyze \d+ pending$/)).not.toBeInTheDocument();
   });
 
-  it('disables Analyze selected interviews with one analyzed interview and names analyzed interviews in the prompt', async () => {
+  it('enables Analyze selected interviews with one analyzed interview', async () => {
     storageMock.readStudyInterviews.mockResolvedValue(ok([
       makeStoredInterview({
         id: 'interview-a', studyId: 'study-batch', studyRevision: 1, synthesis: analyzedSynthesis,
@@ -93,13 +93,8 @@ describe('StudyDetail — analysis batch action', () => {
     renderStudyDetail('study-batch');
     await screen.findByRole('heading', { name: 'Batch Study' });
 
-    const aggregate = screen.getByRole('button', { name: 'Analyze selected interviews' });
-    const reason = screen.getByText('Need at least 2 analyzed interviews in this dataset to generate aggregate analysis.');
-    const chooser = screen.getByRole('button', { name: 'Choose analysis dataset' });
-    expect(aggregate).toBeDisabled();
-    expect(aggregate).toHaveAttribute('aria-describedby', reason.id);
-    expect(aggregate.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(reason.compareDocumentPosition(chooser) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Analyze selected interviews' })).toBeEnabled();
+    expect(screen.queryByText('Aggregate analysis needs at least 1 analyzed interview in this dataset.')).not.toBeInTheDocument();
   });
 
   it('stops and explains a network failure without requesting the next interview', async () => {

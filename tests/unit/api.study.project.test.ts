@@ -24,7 +24,7 @@ it.each([id, null])('passes an absolute assignment %s to the atomic store', asyn
   expect(await response.json()).toEqual({ studyId: 's', projectId });
   expect(assignStudy).toHaveBeenCalledExactlyOnceWith({ studyId: 's', projectId });
 });
-it.each([['not-found', 404], ['study-not-found', 404], ['persist-guard', 409], ['unavailable', 503], ['ambiguous', 503]])('honors the final store fence %s', async (status, code) => {
+it.each([['not-found', 404], ['study-not-found', 404], ['unavailable', 503], ['ambiguous', 503]])('honors the final store fence %s', async (status, code) => {
   assignStudy.mockResolvedValue({ status });
   expect((await call({ projectId: id })).status).toBe(code);
 });

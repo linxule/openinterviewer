@@ -263,7 +263,6 @@ export async function POST(request: Request) {
       interview,
       fingerprint,
       expectedStudyRevision: canonical.study.revision,
-      allowDisabledLinks: false,
       ratePlan: rateLimits,
       identity: {
         participantSessionId: participantSessionId ?? null,

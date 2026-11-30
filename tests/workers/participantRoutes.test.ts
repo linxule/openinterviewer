@@ -386,6 +386,20 @@ describe('a link follows its study', () => {
     expect(JSON.parse(record.record_json)).toMatchObject({ studyRevision: 2 });
   });
 
+  it('consent and thank-you text with square brackets is saved and shown to the participant as written', async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
+    const consentText = 'Protocol [IRB 2026-12]. Contact [the research team](mailto:team@example.org).';
+    const thankYouText = 'Thank you, [Participant].';
+    const edited = await editStudy(study.id, { config: { consentText, thankYouText }, expectedRevision: 1 });
+    expect(edited.status).toBe(200);
+
+    const { token: code } = await (await mintLink(study.id)).json() as { token: string };
+    const { response, session } = await exchange(code);
+    expect(response.status).toBe(200);
+    await expect(response.clone().json()).resolves.toMatchObject({ data: { studyConfig: { consentText, thankYouText } } });
+    expect((await consentPOST(participantRequest('/api/consent', session!, consentBody(study.id)))).status).toBe(200);
+  });
+
   it('a session consented at revision 1 is refused on its next turn and at save after an edit, with its own code', async () => {
     const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
     const { token: code } = await (await mintLink(study.id)).json() as { token: string };
