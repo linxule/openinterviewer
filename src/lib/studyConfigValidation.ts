@@ -35,7 +35,6 @@ type ValidationResult =
 
 export type StudyMutationBody = {
   config?: unknown;
-  confirmed?: boolean;
   linksEnabled?: boolean;
   expectedRevision?: number;
 };
@@ -315,15 +314,12 @@ export async function readStudyMutationBody(
 
   const allowed = operation === 'create'
     ? new Set(['config'])
-    : new Set(['config', 'confirmed', 'linksEnabled', 'expectedRevision']);
+    : new Set(['config', 'linksEnabled', 'expectedRevision']);
   if (!hasOnlyFields(parsed.value, allowed)) {
     return { ok: false, status: 400, error: 'Invalid request body fields' };
   }
   if (operation === 'create' && parsed.value.config === undefined) {
     return { ok: false, status: 400, error: 'Missing required field: config' };
-  }
-  if (parsed.value.confirmed !== undefined && typeof parsed.value.confirmed !== 'boolean') {
-    return { ok: false, status: 400, error: 'Invalid confirmation value' };
   }
   if (parsed.value.linksEnabled !== undefined && typeof parsed.value.linksEnabled !== 'boolean') {
     return { ok: false, status: 400, error: 'Invalid participant link status' };
@@ -337,7 +333,6 @@ export async function readStudyMutationBody(
     ok: true,
     body: {
       config: parsed.value.config,
-      confirmed: parsed.value.confirmed as boolean | undefined,
       linksEnabled: parsed.value.linksEnabled as boolean | undefined,
       expectedRevision: parsed.value.expectedRevision as number | undefined,
     },

@@ -8,7 +8,10 @@ const interviewApiMock = vi.hoisted(() => ({
   getInterviewGreeting: vi.fn(),
   generateInterviewResponse: vi.fn(),
 }));
-vi.mock('@/services/interviewApi', () => interviewApiMock);
+vi.mock('@/services/interviewApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/interviewApi')>(),
+  ...interviewApiMock,
+}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 import InterviewChat from '@/components/InterviewChat';

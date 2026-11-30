@@ -249,18 +249,19 @@ describe('write-boundary authority', () => {
     expect(await writesFor(input.interview.id)).toEqual(NONE);
   });
 
-  it('a link past its absolute expiry refuses the save although no cleanup ran', async () => {
+  it('a session admitted before its link expired saves after the expiry; a revoked link refuses it', async () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study, { expiresAt: T0 + HOUR });
-    expect(await count('participant_links', 'id = ?', participant.linkId)).toBe(1);
+    const input = await persistInput(participant, { now: T0 + 2 * HOUR });
+    expect((await workspaceStub().persistCompletedInterview(input)).status).toBe('created');
 
-    const input = await persistInput(participant, { now: T0 + HOUR });
-    expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'link-inactive' });
-    const justBefore = await persistInput(participant, { now: T0 + HOUR - 1 });
-    expect((await workspaceStub().persistCompletedInterview(justBefore)).status).toBe('created');
+    const revoked = await enrolParticipant(study, { expiresAt: T0 + HOUR });
+    await sql('UPDATE participant_links SET revoked_at = ? WHERE id = ?', T0 + 1, revoked.linkId);
+    expect(await workspaceStub().persistCompletedInterview(await persistInput(revoked, { now: T0 + 2 * HOUR })))
+      .toEqual({ status: 'link-inactive' });
   });
 
-  it('a missing link or a link for another study or revision is inactive', async () => {
+  it('a missing link or a link for another study is inactive', async () => {
     const study = await createStudy();
     const other = await createStudy();
     const participant = await enrolParticipant(study);

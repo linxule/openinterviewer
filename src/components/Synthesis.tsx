@@ -56,7 +56,7 @@ const Synthesis: React.FC = () => {
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<'pending' | 'saved' | 'preview' | 'failed' | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'pending' | 'saved' | 'preview' | 'failed' | 'study-changed' | null>(null);
   // Researcher/preview-only: the participant path never calls /api/synthesis
   // and so never produces this error: a completion saves first and is
   // analyzed later on the server.
@@ -119,7 +119,7 @@ const Synthesis: React.FC = () => {
       }, viewMode === 'preview', participantSessionHandle, ...(participantLanguage ? [participantLanguage] : []));
 
       if (isCurrentAttempt(attempt)) {
-        setSaveStatus(saveResult.preview ? 'preview' : saveResult.success ? 'saved' : 'failed');
+        setSaveStatus(saveResult.preview ? 'preview' : saveResult.success ? 'saved' : saveResult.studyChanged ? 'study-changed' : 'failed');
       }
     } catch (error) {
       if (isCurrentAttempt(attempt)) {
@@ -232,7 +232,7 @@ const Synthesis: React.FC = () => {
   if (!studyConfig) return <NoSessionNotice />;
 
   if (viewMode === 'participant') {
-    const participantState = saveStatus === 'failed' || saveStatus === 'preview'
+    const participantState = saveStatus === 'failed' || saveStatus === 'preview' || saveStatus === 'study-changed'
       ? 'save-failed'
       : saveStatus === 'saved'
         ? 'saved'
@@ -300,16 +300,18 @@ const Synthesis: React.FC = () => {
               </Verbatim>
               <Notice tone="error">
                 <p className="font-sans text-[15px] leading-[24px] text-ink-700" role="alert">
-                  {f.saveFailedBody}
+                  {saveStatus === 'study-changed' ? messages.interview.studyChanged : f.saveFailedBody}
                 </p>
               </Notice>
               <div className="flex flex-col gap-3 sm:flex-row">
                 <Button variant="quiet" onClick={handleBack}>
                   {f.backToInterview}
                 </Button>
-                <Button variant="primary" disabled={isSaving} onClick={handleRetrySave}>
-                  {f.retrySave}
-                </Button>
+                {saveStatus !== 'study-changed' && (
+                  <Button variant="primary" disabled={isSaving} onClick={handleRetrySave}>
+                    {f.retrySave}
+                  </Button>
+                )}
               </div>
             </>
           ) : (

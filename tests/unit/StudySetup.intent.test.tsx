@@ -217,25 +217,25 @@ describe('researcher study identity and draft lifecycle', () => {
     expect(mutations[0]).toMatchObject({ method: 'PUT', body: { config: { name: 'Renamed B', aiProvider: 'claude', aiModel: 'claude-sonnet-4-5' } } });
   });
 
-  it('reports a confirmed update conflict instead of silently leaving the draft unsaved', async () => {
+  it('an edit states what saving does, sends one request and reports a conflict without leaving the draft', async () => {
     context.params = new URLSearchParams(`prefill=edit&studyId=${B}`);
     const original = fetch;
     let writes = 0;
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method !== 'PUT') return original(input, init);
       writes += 1;
-      return Promise.resolve(writes === 1
-        ? json({ requiresConfirmation: true, warning: 'Existing interviews will remain historical.' }, 409)
-        : json({ error: 'This study changed since you opened it. Reload before saving.' }, 409));
+      return Promise.resolve(json({ error: 'This study changed since you opened it. Reload before saving.' }, 409));
     }));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = vi.spyOn(window, 'confirm');
     render(<StudySetup />);
     await ready();
+    expect(screen.getByText('Saving changes keeps completed interviews as they were collected. Anyone in the middle of an interview will have to start again.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Study Details' }));
     fireEvent.change(screen.getByLabelText('Study Name *'), { target: { value: 'Changed B' } });
     fireEvent.click(screen.getByRole('button', { name: 'Update Study' }));
     expect(await screen.findByText('This study changed since you opened it. Reload before saving.')).toBeInTheDocument();
-    expect(writes).toBe(2);
+    expect(writes).toBe(1);
+    expect(confirm).not.toHaveBeenCalled();
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     expect(context.push).not.toHaveBeenCalled();
   });

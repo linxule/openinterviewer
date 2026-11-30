@@ -168,7 +168,6 @@ export interface ParticipantLinkRecord {
  */
 export interface ParticipantLinkMetadata {
   id: string;
-  studyRevision: number;
   createdAt: number;
   expiresAt: number | null;
   revokedAt: number | null;
@@ -176,8 +175,6 @@ export interface ParticipantLinkMetadata {
 
 export type CreateLinkInput = {
   studyId: string;
-  /** The revision the researcher's request observed; the store re-checks it. */
-  studyRevision: number;
   expiresAt: number | null;
   now: number;
 };
@@ -187,7 +184,6 @@ export type CreateLinkOutcome =
   | { status: 'quota-exceeded' }
   | { status: 'study-not-found' }
   | { status: 'links-disabled' }
-  | { status: 'revision-stale' }
   | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' }
   | { status: 'ambiguous' };

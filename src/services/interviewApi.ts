@@ -23,18 +23,23 @@ import type { InterviewLanguage } from '@/lib/i18n/languages';
 export class ApiRequestError extends Error {
   constructor(
     public readonly status: number,
-    public readonly retryAfterSeconds: number | null
+    public readonly retryAfterSeconds: number | null,
+    /** The response body's `code`, when it names the refusal. */
+    public readonly code: string | null
   ) {
     super(`API error: ${status}`);
     this.name = 'ApiRequestError';
   }
 }
 
-function retryAfterSecondsFromResponse(response: Response): number | null {
+export async function apiRequestError(response: Response): Promise<ApiRequestError> {
   const header = response.headers.get('Retry-After');
-  if (!header) return null;
-  const seconds = Number.parseInt(header, 10);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  const seconds = header ? Number.parseInt(header, 10) : Number.NaN;
+  const body: unknown = await response.json().catch(() => null);
+  const code = body && typeof body === 'object' && typeof (body as { code?: unknown }).code === 'string'
+    ? (body as { code: string }).code
+    : null;
+  return new ApiRequestError(response.status, Number.isFinite(seconds) && seconds >= 0 ? seconds : null, code);
 }
 
 // Generate AI interviewer response
@@ -66,7 +71,7 @@ export const generateInterviewResponse = async (
     });
 
     if (!response.ok) {
-      throw new ApiRequestError(response.status, retryAfterSecondsFromResponse(response));
+      throw await apiRequestError(response);
     }
 
     return await response.json();
@@ -94,7 +99,7 @@ export const getInterviewGreeting = async (
     });
 
     if (!response.ok) {
-      throw new ApiRequestError(response.status, retryAfterSecondsFromResponse(response));
+      throw await apiRequestError(response);
     }
 
     const data = await response.json();
@@ -130,7 +135,7 @@ export const synthesizeInterview = async (
     });
 
     if (!response.ok) {
-      throw new ApiRequestError(response.status, retryAfterSecondsFromResponse(response));
+      throw await apiRequestError(response);
     }
 
     return await response.json();

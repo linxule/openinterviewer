@@ -569,34 +569,6 @@ const StudySetupForm: React.FC = () => {
     setSaveSuccess(false);
     setSaveError(null);
 
-    const applyConfirmedUpdate = async (config: StudyConfig) => {
-      const retry = await saveStudy({
-        config,
-        updateStudyId: draft.savedStudyId || undefined,
-        confirmed: true,
-        ...(studyRevision !== null ? { expectedRevision: studyRevision } : {}),
-      });
-      if (!applySaveIfCurrent(ticket, intentKey, epoch, idempotencyKey)) return;
-      if (retry.classification.outcome === 'unauthorized') {
-        setIsAuthenticated(false);
-        router.push('/login');
-        return;
-      }
-      if (retry.classification.outcome === 'success' && retry.classification.body.study) {
-        const study = retry.classification.body.study;
-        draft.setSavedStudyId(study.id);
-        if (study.config) setStudyConfig(study.config as StudyConfig);
-        discardResearcherDraft(draftSessionKey);
-        setSaveSuccess(true);
-        draft.setIsDirty(false);
-        router.push(`/studies/${study.id}`);
-        return;
-      }
-      setSaveError(retry.classification.outcome === 'error'
-        ? retry.classification.body.error || 'The confirmed update could not be saved. Review the current study and try again.'
-        : 'The confirmed update did not return a saved study. Review the current study and try again.');
-    };
-
     try {
       const config = draft.buildConfig(isUpdate ? 'update' : 'create');
       if (CONSENT_TEXT_PLACEHOLDER.test(config.consentText)) {
@@ -641,14 +613,6 @@ const StudySetupForm: React.FC = () => {
         }
         if (!applySaveIfCurrent(ticket, intentKey, epoch, idempotencyKey)) return;
         router.push(`/studies/${study.id}${assignmentFailed ? '?projectAssignmentFailed=1' : ''}`);
-        return;
-      }
-
-      if (classification.outcome === 'confirm-required') {
-        const confirmed = window.confirm(
-          `${classification.warning}\n\nDo you want to continue?`
-        );
-        if (confirmed) await applyConfirmedUpdate(config);
         return;
       }
 
@@ -745,6 +709,11 @@ const StudySetupForm: React.FC = () => {
         <p className="font-sans text-[13px] text-ink-500">
           Configure your research interview study
         </p>
+        {draft.savedStudyId && (
+          <p className="mt-2 font-sans text-[13px] text-ink-700">
+            Saving changes keeps completed interviews as they were collected. Anyone in the middle of an interview will have to start again.
+          </p>
+        )}
       </div>
 
       {isSaving && (

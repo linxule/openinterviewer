@@ -18,7 +18,10 @@ const interviewApiMock = vi.hoisted(() => ({
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
 const markdownRender = vi.hoisted(() => vi.fn());
 
-vi.mock('@/services/interviewApi', () => interviewApiMock);
+vi.mock('@/services/interviewApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/interviewApi')>(),
+  ...interviewApiMock,
+}));
 
 vi.mock('react-markdown', async () => {
   const { default: Markdown } = await vi.importActual<typeof import('react-markdown')>('react-markdown');
@@ -89,6 +92,25 @@ describe('InterviewChat greeting lifecycle', () => {
     // No half-baked greeting message may be committed
     expect(useStore.getState().interviewHistory).toHaveLength(0);
     consoleError.mockRestore();
+  });
+
+  it('a turn refused because the study changed says so, keeps the typed answer on screen and offers no retry', async () => {
+    const { ApiRequestError } = await vi.importActual<typeof import('@/services/interviewApi')>('@/services/interviewApi');
+    interviewApiMock.getInterviewGreeting.mockResolvedValue('Welcome to the study!');
+    interviewApiMock.generateInterviewResponse.mockRejectedValue(new ApiRequestError(409, null, 'STUDY_CHANGED'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<InterviewChat />);
+    await screen.findByText('Welcome to the study!');
+
+    fireEvent.change(input(), { target: { value: 'My long answer in progress.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This study was updated, so this interview cannot continue. Reopen your study link and start again.',
+    );
+    expect(screen.getByText('My long answer in progress.')).toBeInTheDocument();
+    expect(screen.queryByText(/try sending again/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   it('keeps the input disabled and shows Thinking while the greeting is pending', async () => {

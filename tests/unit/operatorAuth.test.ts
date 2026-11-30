@@ -160,10 +160,10 @@ describe('operator authority', () => {
 
     // A participant session never grants researcher authority.
     cookieJar.set(SESSION_COOKIE_NAME, await createParticipantSessionToken({
-      id: 'a'.repeat(64),
+      linkId: 'a'.repeat(64),
       studyId: 'study-a',
       studyRevision: 1,
-      expiresAt: null,
+      sessionId: crypto.randomUUID(),
     }));
     expect((await refusal(`Bearer ${TOKEN}`))?.status).toBe(401);
   });

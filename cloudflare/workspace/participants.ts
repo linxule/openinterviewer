@@ -74,14 +74,17 @@ export type LinkState =
   | { status: 'revoked' }
   | { status: 'corrupt' };
 
-/** Resolve a link at `now`: revocation is checked before expiry. */
-export function resolveLink(ws: WorkspaceContext, linkId: string, now: number): LinkState {
+/**
+ * Resolve a link at `now`, revocation before expiry. Expiry stops new
+ * entrants only: an `admitted` session keeps its link after it expires.
+ */
+export function resolveLink(ws: WorkspaceContext, linkId: string, now: number, use: 'entry' | 'admitted'): LinkState {
   const row = readLinkRow(ws, linkId);
   if (!row) return { status: 'not-found' };
   const link = decodeLinkRow(row);
   if (!link || link.id !== linkId) return { status: 'corrupt' };
   if (link.revokedAt !== null) return { status: 'revoked' };
-  if (link.expiresAt !== null && link.expiresAt <= now) return { status: 'expired' };
+  if (use === 'entry' && link.expiresAt !== null && link.expiresAt <= now) return { status: 'expired' };
   return { status: 'found', link };
 }
 
@@ -94,13 +97,12 @@ export async function createParticipantLink(
       !isHex64(input?.linkId)
       || typeof input.studyId !== 'string'
       || !STUDY_ID.test(input.studyId)
-      || !isRevision(input.studyRevision)
       || !isSafeTime(input.now)
       || (input.expiresAt !== null && (!isSafeTime(input.expiresAt) || input.expiresAt <= input.now))
     ) {
       return { status: 'unavailable' };
     }
-    const { linkId, studyId, studyRevision, expiresAt, now } = input;
+    const { linkId, studyId, expiresAt, now } = input;
     return ws.storage.transactionSync((): Rpc.CreateLinkRecordOutcome => {
       const checked = gate(ws, 'researcher-mutation');
       if (!checked.ok) return { status: 'held', reason: checked.reason };
@@ -112,7 +114,6 @@ export async function createParticipantLink(
         return { status: 'unavailable' };
       }
       if (study.config.linksEnabled === false) return { status: 'links-disabled' };
-      if (study.revision !== studyRevision) return { status: 'revision-stale' };
       const active = ws.sql
         .exec<{ n: number }>(
           `SELECT COUNT(*) AS n FROM participant_links
@@ -127,7 +128,7 @@ export async function createParticipantLink(
          VALUES (?, ?, ?, ?, ?, NULL)`,
         linkId,
         studyId,
-        studyRevision,
+        study.revision,
         now,
         expiresAt,
       );
@@ -137,7 +138,7 @@ export async function createParticipantLink(
           id: linkId,
           version: 1,
           studyId,
-          studyRevision,
+          studyRevision: study.revision,
           createdAt: now,
           expiresAt,
           revokedAt: null,
@@ -167,7 +168,7 @@ export async function getParticipantLink(ws: WorkspaceContext, input: Rpc.GetLin
       const checked = gate(ws, operation);
       if (!checked.ok) return { status: 'held', reason: checked.reason };
       if (!isHex64(input.linkId)) return { status: 'not-found' };
-      const state = resolveLink(ws, input.linkId, input.now);
+      const state = resolveLink(ws, input.linkId, input.now, purpose === 'session' ? 'admitted' : 'entry');
       if (state.status === 'corrupt') {
         logCorruptRecord('getParticipantLink');
         return { status: 'unavailable' };
@@ -175,7 +176,7 @@ export async function getParticipantLink(ws: WorkspaceContext, input: Rpc.GetLin
       if (state.status === 'found' && purpose !== 'researcher') {
         const row = readStudyRow(ws, state.link.studyId);
         const study = row ? decodeStudyRow(row) : null;
-        if (!study || study.config.linksEnabled === false || study.revision !== state.link.studyRevision) return { status: 'not-found' };
+        if (!study || study.config.linksEnabled === false) return { status: 'not-found' };
       }
       return state;
     });
@@ -220,7 +221,6 @@ export async function listParticipantLinks(ws: WorkspaceContext, input: Rpc.List
         }
         links.push({
           id: link.id,
-          studyRevision: link.studyRevision,
           createdAt: link.createdAt,
           expiresAt: link.expiresAt,
           revokedAt: link.revokedAt,

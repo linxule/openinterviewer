@@ -8,14 +8,13 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { StudyConfig, LinkExpirationOption } from '@/types';
-import { getRequestContext, resolveParticipantOrPreviewContext } from '@/lib/researcherContext';
+import { getRequestContext, participantEntryContext } from '@/lib/researcherContext';
 import { linkStorageFailureResponse, mapStudyLoad } from '@/lib/storeResponses';
 import { workspaceUnavailableResponse } from '@/lib/researcherAccess';
 import {
   createParticipantSessionToken,
   getParticipantSessionCookieOptions,
   getParticipantSessionCookieName,
-  PARTICIPANT_SESSION_HEADER_NAME,
 } from '@/lib/auth';
 import { getAppBaseUrl } from '@/lib/appBaseUrl';
 import { providerCredentialRefusal } from '@/lib/providerAvailability';
@@ -118,11 +117,9 @@ export async function POST(request: Request) {
     if (credentialRefusal) return credentialRefusal;
 
     const now = Date.now();
-    const studyRevision = mapped.study.revision;
     const expiresAt = getExpirationTime(savedConfig.linkExpiration, now);
-    // The workspace store re-checks the study, its revision and link status
-    // at the write.
-    const created = await gated.context.store.createParticipantLink({ studyId, studyRevision, expiresAt, now });
+    // The workspace store re-checks the study and its link status at the write.
+    const created = await gated.context.store.createParticipantLink({ studyId, expiresAt, now });
     const linkDenied = linkStorageFailureResponse(created, 'researcher');
     if (linkDenied) return linkDenied;
     if (created.status === 'held') {
@@ -141,12 +138,6 @@ export async function POST(request: Request) {
     if (created.status === 'links-disabled') {
       return NextResponse.json(
         { error: 'Participant links are disabled for this study.' },
-        { status: 409 }
-      );
-    }
-    if (created.status === 'revision-stale') {
-      return NextResponse.json(
-        { error: 'This study changed while the link was being created. Reload the study and try again.' },
         { status: 409 }
       );
     }
@@ -219,35 +210,20 @@ export async function GET(request: Request) {
     }
 
     const sessionHandle = crypto.randomUUID();
-    const sessionToken = await createParticipantSessionToken(loaded.link, sessionHandle);
-    const sessionCookieName = getParticipantSessionCookieName(sessionHandle);
-    const liveRequest = new Request(request.url, {
-      headers: {
-        Cookie: `${sessionCookieName}=${sessionToken}`,
-        [PARTICIPANT_SESSION_HEADER_NAME]: sessionHandle,
-      },
-    });
-    const live = await resolveParticipantOrPreviewContext(liveRequest);
-    // A hold that began after the exchange refuses like the exchange's own.
-    if (live.holdReason !== undefined) {
-      return workspaceHeldResponse({
-        route: ROUTE,
-        reason: live.holdReason,
-        ...PARTICIPANT_EXCHANGE_HELD_COPY,
-        body: { valid: false },
-      });
-    }
-    if (!live.valid) {
+    const live = await participantEntryContext(loaded.link, sessionHandle);
+    if (!live.valid || !live.study) {
       return NextResponse.json(
         { valid: false, error: live.error || 'Participant link is no longer active', retryable: live.retryable },
         { status: live.statusCode ?? 403, headers: NO_STORE }
       );
     }
 
-    if (!live.study) {
-      return NextResponse.json({ valid: false, error: 'Study is no longer active.' }, { status: 403, headers: NO_STORE });
-    }
-
+    const sessionToken = await createParticipantSessionToken({
+      linkId: loaded.link.id,
+      studyId: live.study.id,
+      studyRevision: live.study.revision,
+      sessionId: sessionHandle,
+    });
     // Prompts are built server-side from the canonical study; the researcher's
     // instructions to the interviewer never need to reach the participant's browser.
     const { interviewerInstructions: _interviewerInstructions, ...participantStudyConfig } = live.study.config;
@@ -258,13 +234,11 @@ export async function GET(request: Request) {
         sessionHandle,
       },
     }, { headers: NO_STORE });
-    const remainingSeconds = loaded.link.expiresAt
-      ? Math.min(4 * 60 * 60, Math.max(1, Math.floor((loaded.link.expiresAt - Date.now()) / 1000)))
-      : undefined;
+    // A link's expiry stops new entrants; an admitted session runs its own lifetime.
     response.cookies.set(
-      sessionCookieName,
+      getParticipantSessionCookieName(sessionHandle),
       sessionToken,
-      getParticipantSessionCookieOptions(remainingSeconds)
+      getParticipantSessionCookieOptions(),
     );
     return response;
   } catch (error) {

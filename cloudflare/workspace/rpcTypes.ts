@@ -44,7 +44,6 @@ export type DeleteStudyInput = { studyId: string; now: number; deleteInterviews?
 export type CreateLinkRecordInput = {
   linkId: string;
   studyId: string;
-  studyRevision: number;
   expiresAt: number | null;
   now: number;
 };
@@ -55,7 +54,6 @@ export type CreateLinkRecordOutcome =
   | { status: 'quota-exceeded' }
   | { status: 'study-not-found' }
   | { status: 'links-disabled' }
-  | { status: 'revision-stale' }
   | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' };
 

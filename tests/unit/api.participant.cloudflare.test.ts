@@ -133,8 +133,7 @@ const provider = {
 
 async function participantRequest(path: string, body: unknown): Promise<Request> {
   const token = await createParticipantSessionToken(
-    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, expiresAt: null },
-    HANDLE,
+    { linkId: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, sessionId: HANDLE },
   );
   return new Request(`${ORIGIN}${path}`, {
     method: 'POST',
@@ -293,11 +292,11 @@ describe('participant link exchange', () => {
     expect(body).toMatchObject({ valid: true, data: { sessionHandle: HANDLE } });
     expect(body.data).not.toHaveProperty('aiTransport');
     expect(body.data.studyConfig).not.toHaveProperty('interviewerInstructions');
-    // Exchange, then the new session's own authority re-check.
+    // The link is read once, by the exchange; the session is minted at the study's revision.
     expect(rpcInputs('getParticipantLink')).toEqual([
       expect.objectContaining({ linkId: LINK_ID, purpose: 'exchange' }),
-      expect.objectContaining({ linkId: LINK_ID, purpose: 'session' }),
     ]);
+    expect(rpcMethods().filter(method => method === 'getStudy')).toHaveLength(1);
     expect(JSON.stringify(rpcCalls)).not.toContain(LINK_CODE);
   });
 
@@ -334,7 +333,7 @@ describe('participant link creation', () => {
   }
 
   it('persists only the code digest and builds the URL from APP_BASE_URL, never the request host', async () => {
-    handlers.createParticipantLink = (input: { linkId: string; studyId: string; studyRevision: number; expiresAt: number | null; now: number }) => ({
+    handlers.createParticipantLink = (input: { linkId: string; studyId: string; expiresAt: number | null; now: number }) => ({
       status: 'created',
       link: { ...linkRecord, id: input.linkId, expiresAt: input.expiresAt, createdAt: input.now },
     });
@@ -345,13 +344,13 @@ describe('participant link creation', () => {
     expect(response.status).toBe(200);
     expect(body.url).toBe(`${ORIGIN}/p/${body.token}`);
     const [created] = rpcInputs('createParticipantLink');
-    expect(created).toMatchObject({ studyId: STUDY_ID, studyRevision: REVISION, linkId: sha256(body.token) });
+    expect(Object.keys(created).sort()).toEqual(['expiresAt', 'linkId', 'now', 'studyId']);
+    expect(created).toMatchObject({ studyId: STUDY_ID, linkId: sha256(body.token) });
     expect(created.expiresAt).toBe((created.now as number) + 30 * 24 * 60 * 60 * 1000);
     expect(JSON.stringify(rpcCalls)).not.toContain(body.token);
   });
 
   it.each([
-    [{ status: 'revision-stale' }, 409],
     [{ status: 'links-disabled' }, 409],
     [{ status: 'quota-exceeded' }, 409],
     [{ status: 'study-not-found' }, 404],
@@ -682,7 +681,8 @@ describe('immutable save with its initial durable job', () => {
       reason: 'workspace-unavailable',
     }],
     [{ status: 'revision-stale' }, 409, {
-      error: 'This study changed before the interview could be saved. Restart with the latest study link.',
+      error: 'This study was updated. Reopen your study link to start again.',
+      code: 'STUDY_CHANGED',
     }],
     [{ status: 'rate-limited' }, 429, {
       error: 'Too many save attempts. Please wait before trying again.',
@@ -1077,9 +1077,6 @@ describe('participant session re-check on every request', () => {
     ['a link that belongs to another study', () => {
       handlers.getParticipantLink = () => ({ status: 'found', link: { ...linkRecord, studyId: 'another-study' } });
     }, 403, { error: 'Participant link is no longer active.' }],
-    ['a link issued for another revision', () => {
-      handlers.getParticipantLink = () => ({ status: 'found', link: { ...linkRecord, studyRevision: REVISION - 1 } });
-    }, 403, { error: 'Participant link is no longer active.' }],
     ['a link the store cannot read', () => { delete handlers.getParticipantLink; },
       503, { error: 'Unable to verify participant link.', retryable: true }],
     ['a study that no longer exists', () => { handlers.getStudy = () => ({ status: 'not-found' }); },
@@ -1097,7 +1094,7 @@ describe('participant session re-check on every request', () => {
     }, 403, { error: 'This study is not available yet.' }],
     ['a study whose revision moved on', () => {
       handlers.getStudy = () => ({ status: 'found', study: canonicalStudy({ revision: REVISION + 1 }) });
-    }, 409, { error: 'This study link was replaced after the study changed.' }],
+    }, 409, { error: 'This study was updated. Reopen your study link to start again.', code: 'STUDY_CHANGED' }],
   ];
 
   it.each(cases)('%s refuses consent, greeting, interview and save before any work', async (_label, arrange, status, body) => {

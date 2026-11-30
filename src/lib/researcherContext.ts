@@ -11,6 +11,7 @@ import type { AIProviderKeys } from './providers';
 import { resolveProviderRoute, type ProviderRoute } from './providers/endpoint';
 import { PROVIDER_KEY_NAMES } from './providerRegistry';
 import { logRequestFailure } from './requestLog';
+import { STUDY_CHANGED_CODE } from './studyChanged';
 
 export interface ResearcherContext {
   store: WorkspaceStorePort;
@@ -129,8 +130,16 @@ export async function getRequestContext(): Promise<RequestContextResult> {
 // Participant routes
 // ============================================
 
+/** A session refused because the study was edited after it began. */
+export const STUDY_CHANGED = {
+  error: 'This study was updated. Reopen your study link to start again.',
+  statusCode: 409,
+  code: STUDY_CHANGED_CODE,
+} as const;
+
 export interface ParticipantContextResult {
   valid: boolean;
+  code?: typeof STUDY_CHANGED_CODE;
   context: ResearcherContext | null;
   studyId?: string;
   isAdmin?: boolean;
@@ -191,21 +200,13 @@ export async function resolveParticipantOrPreviewContext(
     return { valid: false, context: null, error: 'Participant link is missing its study.', statusCode: 401 };
   }
 
-  if (!auth.linkId || !auth.sessionId) {
+  if (!auth.linkId || !auth.sessionId || auth.studyRevision === undefined) {
     return { valid: false, context: null, error: 'Participant session is missing link authority.', statusCode: 401 };
   }
 
-  let context: ResearcherContext;
-  try {
-    context = workspaceContext();
-  } catch (err) {
-    if (err instanceof WorkspaceStoreUnavailableError) {
-      logRequestFailure({ event: 'workspace.store', route: 'participant-context', reason: 'binding-missing' }, err);
-      return { valid: false, context: null, error: 'Unable to verify participant link.', statusCode: 503, retryable: true };
-    }
-    throw err;
-  }
-  const link = await context.store.getParticipantLinkById({ linkId: auth.linkId, now: Date.now() });
+  const context = participantWorkspace();
+  if (!context.ok) return context.refusal;
+  const link = await context.context.store.getParticipantLinkById({ linkId: auth.linkId, now: Date.now() });
   if (link.status === 'held') {
     // A held workspace is not a storage blip: only maintenance clears on its
     // own, and the route answers with the held-workspace response.
@@ -221,16 +222,59 @@ export async function resolveParticipantOrPreviewContext(
   if (link.status === 'unavailable') {
     return { valid: false, context: null, error: 'Unable to verify participant link.', statusCode: 503, retryable: true };
   }
-  if (
-    link.status !== 'found'
-    || link.link.studyId !== auth.studyId
-    || link.link.studyRevision !== auth.studyRevision
-  ) {
+  // Revocation still ends a session; expiry stops only new entrants (the exchange).
+  if (link.status !== 'found' || link.link.studyId !== auth.studyId) {
     return { valid: false, context: null, error: 'Participant link is no longer active.', statusCode: 403 };
   }
+  return participantStudyContext(context.context, {
+    studyId: auth.studyId,
+    linkId: auth.linkId,
+    sessionId: auth.sessionId,
+    studyRevision: auth.studyRevision,
+  });
+}
 
+/**
+ * The context of a participant session starting from a link the exchange
+ * just resolved: the session joins the study's current revision, whatever
+ * revision the link was created at.
+ */
+export async function participantEntryContext(
+  link: { id: string; studyId: string },
+  sessionId: string,
+): Promise<ParticipantContextResult> {
+  const context = participantWorkspace();
+  if (!context.ok) return context.refusal;
+  return participantStudyContext(context.context, { studyId: link.studyId, linkId: link.id, sessionId, studyRevision: null });
+}
+
+function participantWorkspace():
+  | { ok: true; context: ResearcherContext }
+  | { ok: false; refusal: ParticipantContextResult } {
   try {
-    const loaded = await context.store.getStudy(auth.studyId);
+    return { ok: true, context: workspaceContext() };
+  } catch (err) {
+    if (err instanceof WorkspaceStoreUnavailableError) {
+      logRequestFailure({ event: 'workspace.store', route: 'participant-context', reason: 'binding-missing' }, err);
+      return {
+        ok: false,
+        refusal: { valid: false, context: null, error: 'Unable to verify participant link.', statusCode: 503, retryable: true },
+      };
+    }
+    throw err;
+  }
+}
+
+/**
+ * The study checks every participant request passes: present, collecting,
+ * runnable, and still at the revision the session joined (`null` at entry).
+ */
+async function participantStudyContext(
+  context: ResearcherContext,
+  identity: { studyId: string; linkId: string; sessionId: string; studyRevision: number | null },
+): Promise<ParticipantContextResult> {
+  try {
+    const loaded = await context.store.getStudy(identity.studyId);
     if (loaded.status === 'unavailable') {
       return {
         valid: false,
@@ -261,17 +305,19 @@ export async function resolveParticipantOrPreviewContext(
     if (!study.config.aiProvider || !study.config.aiModel) {
       return { valid: false, context: null, error: 'This study is not available yet.', statusCode: 403 };
     }
-    if (study.revision !== auth.studyRevision) {
-      return { valid: false, context: null, error: 'This study link was replaced after the study changed.', statusCode: 409 };
+    // The store keeps only the current configuration: a session never
+    // continues under prompts or consent text it did not join.
+    if (identity.studyRevision !== null && study.revision !== identity.studyRevision) {
+      return { valid: false, context: null, ...STUDY_CHANGED };
     }
     return {
       valid: true,
       context,
-      studyId: auth.studyId,
+      studyId: identity.studyId,
       study,
-      linkId: auth.linkId,
-      participantSessionId: auth.sessionId,
-      studyRevision: auth.studyRevision,
+      linkId: identity.linkId,
+      participantSessionId: identity.sessionId,
+      studyRevision: study.revision,
     };
   } catch (storeError) {
     logRequestFailure({ event: 'kv.unavailable' }, storeError);

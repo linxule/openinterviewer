@@ -13,7 +13,10 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: navigation.push }),
 }));
 const api = vi.hoisted(() => ({ getInterviewGreeting: vi.fn(), generateInterviewResponse: vi.fn() }));
-vi.mock('@/services/interviewApi', () => api);
+vi.mock('@/services/interviewApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/interviewApi')>(),
+  ...api,
+}));
 
 import PreviewBanner from '@/components/PreviewBanner';
 import InterviewChat from '@/components/InterviewChat';

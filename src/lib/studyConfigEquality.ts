@@ -18,5 +18,3 @@ export function studyConfigEqual(current: StudyConfig, next: StudyConfig): boole
   });
   return JSON.stringify(normalize(current)) === JSON.stringify(normalize(next));
 }
-
-export const studyConfigsEqual = studyConfigEqual;

@@ -10,6 +10,8 @@ import {
 import { logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { hasTranscriptsCompleteMarker } from '@/lib/export/transcriptsMarkdown';
 import { buildParticipantOrPreviewHeaders } from '@/services/participantHeaders';
+import { apiRequestError } from '@/services/interviewApi';
+import { STUDY_CHANGED_CODE } from '@/lib/studyChanged';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 
 export type ResearcherStorageOutcome<T> =
@@ -52,7 +54,6 @@ export type SaveStudyOptions = {
   /** When set, this is an edit PUT and must not send Idempotency-Key. */
   updateStudyId?: string;
   expectedRevision?: number;
-  confirmed?: boolean;
   /** Required for create POST. Must be a UUID v4 owned by one create intent. */
   idempotencyKey?: string;
 };
@@ -80,7 +81,7 @@ export async function saveStudy(options: SaveStudyOptions): Promise<SaveStudyRes
       headers,
       body: JSON.stringify(
         isUpdate
-          ? { config: options.config, ...(options.confirmed ? { confirmed: true } : {}), ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}) }
+          ? { config: options.config, ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}) }
           : { config: createConfigPayload(options.config) }
       ),
     }
@@ -100,7 +101,7 @@ export async function saveCompletedInterview(
   researcherPreview = false,
   participantSessionHandle?: string | null,
   language?: InterviewLanguage
-): Promise<{ success: boolean; id: string; preview?: boolean }> {
+): Promise<{ success: boolean; id: string; preview?: boolean; studyChanged?: true }> {
   try {
     const response = await fetch('/api/interviews/save', {
       method: 'POST',
@@ -119,7 +120,9 @@ export async function saveCompletedInterview(
     });
 
     if (!response.ok) {
-      throw new Error(`API error: ${response.status}`);
+      const refusal = await apiRequestError(response);
+      if (refusal.code === STUDY_CHANGED_CODE) return { success: false, id: '', studyChanged: true };
+      throw refusal;
     }
 
     return await response.json();

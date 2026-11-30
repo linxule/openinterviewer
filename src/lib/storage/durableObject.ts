@@ -198,7 +198,6 @@ const CREATE_LINK_REPLY: { readonly [S in Exclude<CreateLinkOutcome['status'], '
   'quota-exceeded': true,
   'study-not-found': true,
   'links-disabled': true,
-  'revision-stale': true,
   held: true,
   unavailable: true,
 };
@@ -501,7 +500,6 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
           {
             linkId,
             studyId: input.studyId,
-            studyRevision: input.studyRevision,
             expiresAt: input.expiresAt,
             now: input.now,
           },

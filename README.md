@@ -12,7 +12,7 @@ OpenInterviewer offers:
 
 - adaptive interviews with 3 structure modes and an editable interviewer manner
 - 4 AI providers (Google Gemini, Anthropic Claude, OpenAI and OpenRouter), called directly or through your own Cloudflare AI Gateway
-- opaque, revision-bound participant links and server-recorded consent
+- opaque participant links bound to their study, and server-recorded consent
 - a per-study choice of what participants are told about the AI provider
 - interviews in English, Simplified Chinese, French, Japanese, Korean and Spanish, with analysis in a per-installation language
 - voice input, transcribed by the installation, by the browser's dictation, or locally in desktop Chrome

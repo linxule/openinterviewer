@@ -9,7 +9,10 @@ const interviewApiMock = vi.hoisted(() => ({
 }));
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
 
-vi.mock('@/services/interviewApi', () => interviewApiMock);
+vi.mock('@/services/interviewApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/interviewApi')>(),
+  ...interviewApiMock,
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => routerMock,

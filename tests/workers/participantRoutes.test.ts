@@ -37,6 +37,7 @@ import { POST as consentPOST } from '../../src/app/api/consent/route';
 import { POST as greetingPOST } from '../../src/app/api/greeting/route';
 import { POST as interviewPOST } from '../../src/app/api/interview/route';
 import { POST as savePOST } from '../../src/app/api/interviews/save/route';
+import { PUT as studyPUT } from '../../src/app/api/studies/[id]/route';
 import { createSessionToken, PARTICIPANT_SESSION_HEADER_NAME, SESSION_COOKIE_NAME } from '../../src/lib/auth';
 import { DEFAULT_MODEL_BY_PROVIDER } from '../../src/lib/providerRegistry';
 import { WORKER_INVOCATION_ACCESSOR, type WorkerInvocation } from '../../src/lib/runtime/workerInvocation';
@@ -345,6 +346,87 @@ describe('participant routes against the real WorkspaceStore', () => {
     await expect(replay.json()).resolves.toEqual({ error: 'Participant link is no longer active.' });
     expect((await exchange(code)).response.status).toBe(403);
     expect(await sql('SELECT COUNT(*) AS n FROM analysis_jobs')).toEqual([{ n: 1 }]);
+  });
+});
+
+async function editStudy(studyId: string, body: Record<string, unknown>): Promise<Response> {
+  return studyPUT(
+    await researcherRequest(`${ORIGIN}/api/studies/${studyId}`, 'PUT', body),
+    { params: Promise.resolve({ id: studyId }) },
+  );
+}
+
+async function consentedSession(code: string, studyId: string): Promise<Session> {
+  const { session } = await exchange(code);
+  expect((await consentPOST(participantRequest('/api/consent', session!, consentBody(studyId)))).status).toBe(200);
+  return session!;
+}
+
+describe('a link follows its study', () => {
+  it('a study with a completed interview is edited in one request; the same link then opens revision 2 and saves under it', async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
+    const { token: code } = await (await mintLink(study.id)).json() as { token: string };
+    const first = await consentedSession(code, study.id);
+    expect((await savePOST(participantRequest('/api/interviews/save', first, saveBody(study.id)))).status).toBe(200);
+
+    const edited = await editStudy(study.id, { config: { consentText: 'The revised consent text.' }, expectedRevision: 1 });
+    expect(edited.status).toBe(200);
+    await expect(edited.json()).resolves.toMatchObject({ study: { revision: 2, config: { consentText: 'The revised consent text.' } } });
+
+    const { response, session } = await exchange(code);
+    expect(response.status).toBe(200);
+    await expect(response.clone().json()).resolves.toMatchObject({ data: { studyConfig: { consentText: 'The revised consent text.' } } });
+    expect((await consentPOST(participantRequest('/api/consent', session!, consentBody(study.id)))).status).toBe(200);
+    expect((await greetingPOST(participantRequest('/api/greeting', session!, {}))).status).toBe(200);
+    expect((await savePOST(participantRequest('/api/interviews/save', session!, saveBody(study.id)))).status).toBe(200);
+    const [record] = await sql<{ study_revision: number; record_json: string }>(
+      'SELECT study_revision, record_json FROM interviews WHERE id = ?', `session-${session!.handle}`,
+    );
+    expect(record.study_revision).toBe(2);
+    expect(JSON.parse(record.record_json)).toMatchObject({ studyRevision: 2 });
+  });
+
+  it('a session consented at revision 1 is refused on its next turn and at save after an edit, with its own code', async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
+    const { token: code } = await (await mintLink(study.id)).json() as { token: string };
+    const session = await consentedSession(code, study.id);
+
+    expect((await editStudy(study.id, { config: { consentText: 'The revised consent text.' } })).status).toBe(200);
+
+    for (const response of [
+      await interviewPOST(participantRequest('/api/interview', session, interviewBody)),
+      await savePOST(participantRequest('/api/interviews/save', session, saveBody(study.id))),
+    ]) {
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ code: 'STUDY_CHANGED' });
+    }
+    expect(providerFactory).not.toHaveBeenCalled();
+    expect(await sql('SELECT COUNT(*) AS n FROM interviews')).toEqual([{ n: 0 }]);
+  });
+
+  it('a link that expires after admission: the next turn and the save succeed; a new exchange is refused', async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL, linkExpiration: '7days' });
+    const { token: code } = await (await mintLink(study.id)).json() as { token: string };
+    vi.setSystemTime(T0 + 7 * DAY - 10 * 60_000);
+    const session = await consentedSession(code, study.id);
+
+    vi.setSystemTime(T0 + 7 * DAY + 5 * 60_000);
+    expect((await interviewPOST(participantRequest('/api/interview', session, interviewBody))).status).toBe(200);
+    expect((await savePOST(participantRequest('/api/interviews/save', session, saveBody(study.id)))).status).toBe(200);
+    const { response } = await exchange(code);
+    expect(response.status).toBe(403);
+    expect(response.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('pausing participant access stops an admitted session', async () => {
+    const study = await createStudy({ aiProvider: 'openai', aiModel: STUDY_MODEL });
+    const { token: code } = await (await mintLink(study.id)).json() as { token: string };
+    const session = await consentedSession(code, study.id);
+
+    expect((await editStudy(study.id, { linksEnabled: false })).status).toBe(200);
+    expect((await interviewPOST(participantRequest('/api/interview', session, interviewBody))).status).toBe(403);
+    expect((await savePOST(participantRequest('/api/interviews/save', session, saveBody(study.id)))).status).toBe(403);
+    expect(await sql('SELECT COUNT(*) AS n FROM interviews')).toEqual([{ n: 0 }]);
   });
 });
 

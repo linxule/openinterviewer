@@ -142,10 +142,10 @@ describe('POST /api/interviews/[id]/analyze on Cloudflare — admission order', 
 
   it('a participant cookie or participant token never authorizes analysis (POST and GET)', async () => {
     const participantToken = await createParticipantSessionToken({
-      id: 'a'.repeat(64),
+      linkId: 'a'.repeat(64),
       studyId: STUDY_ID,
       studyRevision: 3,
-      expiresAt: null,
+      sessionId: crypto.randomUUID(),
     });
     cookieJar.clear();
     cookieJar.set('participant-session', participantToken);

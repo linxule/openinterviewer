@@ -74,6 +74,7 @@ export const es: Messages = {
     continuePreview: 'Continuar la vista previa',
     greetingFailed: 'El entrevistador no ha podido comenzar. Esto no es una respuesta de la IA: inténtalo de nuevo.',
     replyFailed: 'El entrevistador no ha podido responder. Vuelve a enviar tu mensaje.',
+    studyChanged: 'Este estudio se ha actualizado y esta entrevista no puede continuar. Vuelve a abrir el enlace del estudio y empieza de nuevo.',
     tryAgain: 'Reintentar',
     responseLabel: 'Tu respuesta',
     placeholder: 'Tómate todo el espacio que necesites.',

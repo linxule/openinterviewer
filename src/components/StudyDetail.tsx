@@ -1119,7 +1119,7 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                 <p id="participant-access-status" className="text-[13px] text-ink-500">
                   {(study.config.linksEnabled ?? true)
                     ? 'Collection is open. Pause access without changing the collection revision.'
-                    : 'Collection is paused. Resume restores still-valid links, not revoked, expired or older-revision authority.'}
+                    : 'Collection is paused. Resume reopens every link that is not revoked or expired.'}
                 </p>
               </div>
               <button
@@ -1194,16 +1194,13 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                 <div>
                   {participantLinks.map((link) => {
                     const expired = link.expiresAt !== null && link.expiresAt <= linksLoadedAt;
-                    const replaced = link.studyRevision !== study.revision;
                     const status = link.revokedAt !== null
                       ? 'Revoked'
                       : expired
                         ? 'Expired'
-                        : replaced
-                          ? 'Replaced by study edit'
-                          : (study.config.linksEnabled ?? true)
-                            ? 'Active'
-                            : 'Globally disabled';
+                        : (study.config.linksEnabled ?? true)
+                          ? 'Active'
+                          : 'Globally disabled';
                     const canRevoke = link.revokedAt === null && !expired;
 
                     return (
@@ -1220,7 +1217,6 @@ const StudyDetail: React.FC<StudyDetailProps> = ({ studyId }) => {
                             {link.expiresAt === null
                               ? 'No scheduled expiry'
                               : `Expires ${formatDate(link.expiresAt)}`}
-                            {' · '}Study revision {link.studyRevision}
                           </Coordinate>
                         </div>
                         <button

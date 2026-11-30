@@ -100,6 +100,18 @@ describe('Synthesis completion states', () => {
     await waitFor(() => expect(serviceMocks.saveCompletedInterview).toHaveBeenCalledTimes(2));
   });
 
+  it('a save refused because the study changed says so and offers the transcript, not a retry', async () => {
+    seedStore('participant');
+    serviceMocks.saveCompletedInterview.mockResolvedValue({ success: false, id: '', studyChanged: true });
+
+    render(<Synthesis />);
+
+    expect(await screen.findByText('This study was updated, so this interview cannot continue. Reopen your study link and start again.'))
+      .toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to interview' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retry save/i })).not.toBeInTheDocument();
+  });
+
   it('keeps researcher preview analysis and export controls distinct', async () => {
     seedStore('preview');
     serviceMocks.saveCompletedInterview.mockResolvedValue({ success: true, id: '', preview: true });

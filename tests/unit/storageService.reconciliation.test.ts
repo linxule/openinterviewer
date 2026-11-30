@@ -27,8 +27,8 @@ describe('study operation client contract', () => {
   it('forwards the revision actually reviewed with a configuration edit', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'The study changed.' }), { status: 409 }));
     vi.stubGlobal('fetch', fetchMock);
-    await saveStudy({ config: makeStudyConfig(), updateStudyId: 'study-a', expectedRevision: 3, confirmed: true });
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ expectedRevision: 3, confirmed: true });
+    await saveStudy({ config: makeStudyConfig(), updateStudyId: 'study-a', expectedRevision: 3 });
+    expect(Object.keys(JSON.parse(fetchMock.mock.calls[0][1].body)).sort()).toEqual(['config', 'expectedRevision']);
     expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('Idempotency-Key');
   });
 

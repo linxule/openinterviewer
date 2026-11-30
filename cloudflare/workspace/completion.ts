@@ -237,18 +237,12 @@ function decide(ws: WorkspaceContext, prepared: Prepared): Decision {
 
   const linkId = input.identity.linkId;
   if (typeof linkId !== 'string' || !isHex64(linkId)) return refuse({ status: 'link-inactive' });
-  const link = resolveLink(ws, linkId, now);
+  const link = resolveLink(ws, linkId, now, 'admitted');
   if (link.status === 'corrupt') {
     logCorruptRecord('persistCompletedInterview');
     return refuse({ status: 'unavailable' });
   }
-  if (
-    link.status !== 'found'
-    || link.link.studyId !== interview.studyId
-    || link.link.studyRevision !== input.expectedStudyRevision
-  ) {
-    return refuse({ status: 'link-inactive' });
-  }
+  if (link.status !== 'found' || link.link.studyId !== interview.studyId) return refuse({ status: 'link-inactive' });
 
   const consent = input.consent;
   if (

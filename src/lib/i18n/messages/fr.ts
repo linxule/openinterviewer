@@ -74,6 +74,7 @@ export const fr: Messages = {
     continuePreview: 'Continuer l’aperçu',
     greetingFailed: 'L’intervieweur n’a pas pu démarrer. Ceci n’est pas une réponse de l’IA — veuillez réessayer.',
     replyFailed: 'L’intervieweur n’a pas pu répondre. Veuillez renvoyer votre message.',
+    studyChanged: 'Cette étude a été mise à jour et cet entretien ne peut pas continuer. Rouvrez le lien de l’étude et recommencez.',
     tryAgain: 'Réessayer',
     responseLabel: 'Votre réponse',
     placeholder: 'Écrivez aussi longuement que vous le souhaitez.',

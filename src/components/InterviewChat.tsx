@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/store';
 import {
+  ApiRequestError,
   generateInterviewResponse,
   getInterviewGreeting
 } from '@/services/interviewApi';
@@ -13,7 +14,12 @@ import { Button, Turn } from '@/components/ui';
 import NoSessionNotice from '@/components/NoSessionNotice';
 import { useParticipantLanguage } from '@/lib/i18n/useParticipantLanguage';
 import { hasLanguageSetting } from '@/lib/i18n/languages';
+import { STUDY_CHANGED_CODE } from '@/lib/studyChanged';
 import { speechJoiner, useVoiceInput } from '@/lib/voice/useVoiceInput';
+
+function isStudyChanged(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.code === STUDY_CHANGED_CODE;
+}
 
 // Primitive props keep completed turns from reparsing Markdown when the
 // composer changes or another message arrives.
@@ -59,6 +65,8 @@ const InterviewChat: React.FC = () => {
   const [showFinishOption, setShowFinishOption] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  // An edit of the study ended this session; no retry can succeed.
+  const [studyChanged, setStudyChanged] = useState(false);
 
   const voice = useVoiceInput({
     mode: studyConfig?.voiceInput,
@@ -171,7 +179,8 @@ const InterviewChat: React.FC = () => {
         console.error('Error initializing interview:', error);
         if (!mountedRef.current) return;
         greetingStartedRef.current = false;
-        setInitError(m.greetingFailed);
+        if (isStudyChanged(error)) setStudyChanged(true);
+        else setInitError(m.greetingFailed);
       } finally {
         if (mountedRef.current) setAiThinking(false);
       }
@@ -259,7 +268,8 @@ const InterviewChat: React.FC = () => {
     } catch (error) {
       console.error('Error generating response:', error);
       if (!mountedRef.current) return;
-      setSendError(m.replyFailed);
+      if (isStudyChanged(error)) setStudyChanged(true);
+      else setSendError(m.replyFailed);
     } finally {
       if (mountedRef.current) setAiThinking(false);
     }
@@ -301,7 +311,8 @@ const InterviewChat: React.FC = () => {
         console.error('Error initializing interview:', error);
         if (!mountedRef.current) return;
         greetingStartedRef.current = false;
-        setInitError(m.greetingFailed);
+        if (isStudyChanged(error)) setStudyChanged(true);
+        else setInitError(m.greetingFailed);
       } finally {
         if (mountedRef.current) setAiThinking(false);
       }
@@ -409,13 +420,13 @@ const InterviewChat: React.FC = () => {
         ) : (
           <div className="sticky bottom-0 z-10 border-t border-ink-300 bg-paper-0 px-4 py-4 sm:px-6">
             <div className="mx-auto max-w-measure space-y-2 pl-8">
-              {(initError || sendError) && (
+              {(studyChanged || initError || sendError) && (
                 <div
                   role="alert"
                   className="flex items-start justify-between gap-3 bg-error px-4 py-3 font-sans text-[15px] leading-[24px] text-paper-1"
                 >
-                  <p>{initError || sendError}</p>
-                  {initError && (
+                  <p>{studyChanged ? m.studyChanged : initError || sendError}</p>
+                  {!studyChanged && initError && (
                     <button
                       type="button"
                       onClick={handleRetryGreeting}

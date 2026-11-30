@@ -74,6 +74,7 @@ export const ja: Messages = {
     continuePreview: 'プレビューを続ける',
     greetingFailed: 'インタビュアーを開始できませんでした。これは AI の返答ではありません。もう一度お試しください。',
     replyFailed: 'インタビュアーが返答できませんでした。もう一度送信してください。',
+    studyChanged: 'この研究は更新されたため、このインタビューは続けられません。研究のリンクを開き直して、最初からやり直してください。',
     tryAgain: 'もう一度試す',
     responseLabel: 'あなたの回答',
     placeholder: '必要なだけ、自由にお書きください。',

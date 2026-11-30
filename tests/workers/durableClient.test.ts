@@ -91,7 +91,7 @@ describe('durable client against the real object', () => {
     const store = realStore();
     const study = await createStudyInput();
     await store.createStudy(study);
-    const created = await store.createParticipantLink({ studyId: study.candidate.id, studyRevision: 1, expiresAt: T0 + DAY, now: T0 });
+    const created = await store.createParticipantLink({ studyId: study.candidate.id, expiresAt: T0 + DAY, now: T0 });
     if (created.status !== 'created') throw new Error(created.status);
     expect(created.code).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(created.link.id).toBe(await sha256Hex(created.code));
@@ -157,7 +157,7 @@ describe('durable client against the real object', () => {
     const studyInput = await createStudyInput();
     await store.createStudy(studyInput);
     const study = studyInput.candidate;
-    const link = await store.createParticipantLink({ studyId: study.id, studyRevision: 1, expiresAt: null, now: T0 });
+    const link = await store.createParticipantLink({ studyId: study.id, expiresAt: null, now: T0 });
     if (link.status !== 'created') throw new Error(link.status);
     const sessionId = crypto.randomUUID();
     const binding = { participantSessionId: sessionId, studyId: study.id, studyRevision: 1, consentText: study.config.consentText };
@@ -475,7 +475,7 @@ describe('durable client transport contract', () => {
     expect(await store.setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 })).toEqual(ambiguous);
     expect(await store.deleteStudy({ studyId: study.id, now: T0 }))
       .toEqual({ status: 'ambiguous', success: false, error: 'Failed to delete study', reason: 'ambiguous' });
-    expect(await store.createParticipantLink({ studyId: study.id, studyRevision: 1, expiresAt: null, now: T0 })).toEqual(ambiguous);
+    expect(await store.createParticipantLink({ studyId: study.id, expiresAt: null, now: T0 })).toEqual(ambiguous);
     expect(await store.revokeParticipantLink({ studyId: study.id, linkId: 'a'.repeat(64), now: T0 })).toEqual(ambiguous);
     expect(await store.clearSampleWorkspace({ studyIds: [], interviewIds: [] })).toEqual(ambiguous);
 
@@ -569,7 +569,7 @@ describe('durable client transport contract', () => {
     expect(await store.setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 })).toEqual(ambiguous);
     expect(await store.deleteStudy({ studyId: study.id, now: T0 }))
       .toEqual({ status: 'ambiguous', success: false, error: 'Failed to delete study', reason: 'ambiguous' });
-    expect(await store.createParticipantLink({ studyId: study.id, studyRevision: 1, expiresAt: null, now: T0 })).toEqual(ambiguous);
+    expect(await store.createParticipantLink({ studyId: study.id, expiresAt: null, now: T0 })).toEqual(ambiguous);
     expect(await store.revokeParticipantLink({ studyId: study.id, linkId: 'a'.repeat(64), now: T0 })).toEqual(ambiguous);
     expect(await store.clearSampleWorkspace({ studyIds: [], interviewIds: [] })).toEqual(ambiguous);
 

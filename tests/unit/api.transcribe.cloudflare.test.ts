@@ -145,8 +145,7 @@ async function transcribeRequest(
   contentType = 'audio/wav',
 ): Promise<Request> {
   const token = await createParticipantSessionToken(
-    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, expiresAt: null },
-    HANDLE,
+    { linkId: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, sessionId: HANDLE },
   );
   return new Request(`${ORIGIN}/api/transcribe?${query}`, {
     method: 'POST',

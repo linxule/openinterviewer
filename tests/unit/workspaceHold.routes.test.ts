@@ -147,8 +147,7 @@ function defaultHandlers(): RpcHandlers {
 
 async function participantRequest(path: string, body: unknown): Promise<Request> {
   const token = await createParticipantSessionToken(
-    { id: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, expiresAt: null },
-    HANDLE,
+    { linkId: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, sessionId: HANDLE },
   );
   return new Request(`${ORIGIN}${path}`, {
     method: 'POST',
@@ -360,20 +359,11 @@ const CASES: HeldCase[] = [
     copy: SAVE_COPY,
     retryable: true,
   },
-  // Link exchange, and the new session's re-check right after it.
+  // Link exchange.
   {
     name: 'link exchange',
     route: '/api/generate-link',
     hold: exchangeHold,
-    call: () => exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`)),
-    heldRpc: 'getParticipantLink',
-    copy: EXCHANGE_COPY,
-    body: { valid: false },
-  },
-  {
-    name: 'link exchange (new session re-check)',
-    route: '/api/generate-link',
-    hold: sessionLinkHold,
     call: () => exchangeGET(new Request(`${ORIGIN}/api/generate-link?token=${LINK_CODE}`)),
     heldRpc: 'getParticipantLink',
     copy: EXCHANGE_COPY,
@@ -611,7 +601,7 @@ afterEach(() => {
 describe('one held-workspace response on every researcher and participant route', () => {
   it('covers every hold reason on every held branch', () => {
     expect(new Set(TABLE.map(([, reason]) => reason))).toEqual(new Set(HOLD_REASONS));
-    expect(CASES.length).toBeGreaterThanOrEqual(28);
+    expect(CASES.length).toBeGreaterThanOrEqual(27);
   });
 
   it.each(TABLE)('%s: a %s hold', async (_name, reason, entry) => {

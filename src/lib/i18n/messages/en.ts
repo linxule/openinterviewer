@@ -63,6 +63,8 @@ export interface Messages {
     continuePreview: string;
     greetingFailed: string;
     replyFailed: string;
+    /** The study was edited after this session began; the session cannot continue. */
+    studyChanged: string;
     tryAgain: string;
     responseLabel: string;
     placeholder: string;
@@ -183,6 +185,7 @@ export const en: Messages = {
     continuePreview: 'Continue preview',
     greetingFailed: 'The interviewer could not start. This is not an AI reply — please try again.',
     replyFailed: 'The interviewer could not reply. Please try sending again.',
+    studyChanged: 'This study was updated, so this interview cannot continue. Reopen your study link and start again.',
     tryAgain: 'Try again',
     responseLabel: 'Your response',
     placeholder: 'Take as much space as you need.',

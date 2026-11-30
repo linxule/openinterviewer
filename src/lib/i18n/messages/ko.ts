@@ -74,6 +74,7 @@ export const ko: Messages = {
     continuePreview: '미리보기 계속하기',
     greetingFailed: '인터뷰어를 시작할 수 없습니다. 이는 AI의 답변이 아닙니다. 다시 시도해 주세요.',
     replyFailed: '인터뷰어가 답변하지 못했습니다. 다시 보내 주세요.',
+    studyChanged: '이 연구가 업데이트되어 이 인터뷰를 계속할 수 없습니다. 연구 링크를 다시 열고 처음부터 다시 시작해 주세요.',
     tryAgain: '다시 시도',
     responseLabel: '참여자님의 응답',
     placeholder: '하고 싶은 만큼 자유롭게 적어 주세요.',

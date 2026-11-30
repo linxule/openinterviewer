@@ -430,11 +430,11 @@ describe('study configuration validation on create and update', () => {
     expect((await response.json()).study.revision).toBe(7);
   });
 
-  it('refuses a stale reviewed edit before any write, including a confirmed one', async () => {
+  it('refuses a stale reviewed edit before any write', async () => {
     store.readiness.mockResolvedValue(ready());
     store.getStudy.mockResolvedValue({ status: 'found', study: studyAt(8) });
 
-    const response = await put({ config: { name: 'Reviewed at revision seven' }, expectedRevision: 7, confirmed: true });
+    const response = await put({ config: { name: 'Reviewed at revision seven' }, expectedRevision: 7 });
 
     expect(response.status).toBe(409);
     expect(store.replaceStudyConfig).not.toHaveBeenCalled();
@@ -503,22 +503,14 @@ describe('/api/studies/[id] on Cloudflare', () => {
     }));
   });
 
-  it('PUT replaces the config against the loaded revision and keeps the soft lock', async () => {
+  it('PUT of a study with completed interviews replaces the config against the loaded revision in one request', async () => {
     const study = studyAt(5, { interviewCount: 2 });
     store.readiness.mockResolvedValue(ready());
     store.getStudy.mockResolvedValue({ status: 'found', study });
-
-    const unconfirmed = await updateStudy(jsonRequest('http://localhost', 'PUT', { config: { name: 'Later' } }), params);
-    expect(unconfirmed.status).toBe(409);
-    await expect(unconfirmed.json()).resolves.toMatchObject({ requiresConfirmation: true, interviewCount: 2 });
-    expect(store.replaceStudyConfig).not.toHaveBeenCalled();
-
     store.replaceStudyConfig.mockResolvedValue({ status: 'updated', study: { ...study, revision: 6 } });
-    const confirmed = await updateStudy(
-      jsonRequest('http://localhost', 'PUT', { config: { name: 'Later' }, confirmed: true }),
-      params,
-    );
-    expect(confirmed.status).toBe(200);
+
+    const updated = await updateStudy(jsonRequest('http://localhost', 'PUT', { config: { name: 'Later' } }), params);
+    expect(updated.status).toBe(200);
     expect(store.replaceStudyConfig).toHaveBeenCalledWith(expect.objectContaining({
       studyId: STUDY_ID,
       expectedRevision: 5,

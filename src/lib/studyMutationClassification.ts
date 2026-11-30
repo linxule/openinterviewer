@@ -9,8 +9,6 @@ export type StudyMutationResponseBody = {
   message?: string;
   code?: string;
   study?: { id: string; config?: unknown; revision?: number };
-  requiresConfirmation?: boolean;
-  warning?: string;
   retryable?: boolean;
   reason?: string;
 };
@@ -19,8 +17,7 @@ export type StudyMutationClassification =
   | { outcome: 'success'; body: StudyMutationResponseBody }
   | { outcome: 'error'; status: number; body: StudyMutationResponseBody }
   | { outcome: 'protocol-error'; status: number }
-  | { outcome: 'unauthorized'; body: StudyMutationResponseBody }
-  | { outcome: 'confirm-required'; warning: string; body: StudyMutationResponseBody };
+  | { outcome: 'unauthorized'; body: StudyMutationResponseBody };
 
 function asBody(value: unknown): StudyMutationResponseBody | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -38,14 +35,6 @@ export function classifyStudyMutation(
 
   if (status === 401) {
     return { outcome: 'unauthorized', body };
-  }
-
-  if (status === 409 && body.requiresConfirmation) {
-    return {
-      outcome: 'confirm-required',
-      warning: typeof body.warning === 'string' ? body.warning : 'This study has existing interviews.',
-      body,
-    };
   }
 
   if (status === 200 && body.study && typeof body.study.id === 'string') {

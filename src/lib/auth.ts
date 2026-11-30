@@ -56,43 +56,38 @@ export function getParticipantSigningSecret(): Uint8Array {
   return requireSecret('PARTICIPANT_TOKEN_SECRET');
 }
 
-export async function createParticipantSessionToken(link: {
-  id: string;
+export async function createParticipantSessionToken(session: {
+  linkId: string;
   studyId: string;
   studyRevision: number;
-  expiresAt: number | null;
-}, sessionId = crypto.randomUUID()): Promise<string> {
+  sessionId: string;
+}): Promise<string> {
   const secret = getParticipantSigningSecret();
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const linkExpirySeconds = link.expiresAt ? Math.floor(link.expiresAt / 1000) : null;
-  const expiresAt = Math.min(
-    nowSeconds + PARTICIPANT_SESSION_DURATION,
-    linkExpirySeconds ?? Number.MAX_SAFE_INTEGER
-  );
 
   return new jose.SignJWT({
     type: PARTICIPANT_TOKEN_TYPE,
     version: 1,
-    studyId: link.studyId,
-    studyRevision: link.studyRevision,
-    linkId: link.id,
+    studyId: session.studyId,
+    studyRevision: session.studyRevision,
+    linkId: session.linkId,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(TOKEN_ISSUER)
     .setAudience(PARTICIPANT_AUDIENCE)
-    .setSubject(link.studyId)
-    .setJti(sessionId)
+    .setSubject(session.studyId)
+    .setJti(session.sessionId)
     .setIssuedAt(nowSeconds)
-    .setExpirationTime(expiresAt)
+    .setExpirationTime(nowSeconds + PARTICIPANT_SESSION_DURATION)
     .sign(secret);
 }
 
-export function getParticipantSessionCookieOptions(maxAge = PARTICIPANT_SESSION_DURATION) {
+export function getParticipantSessionCookieOptions() {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'strict' as const,
-    maxAge,
+    maxAge: PARTICIPANT_SESSION_DURATION,
     path: '/',
   };
 }

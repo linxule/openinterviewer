@@ -148,7 +148,6 @@ export async function enrolParticipant(
   const created = await stub.createParticipantLink({
     linkId,
     studyId: study.id,
-    studyRevision: study.revision,
     expiresAt: options.expiresAt === undefined ? now + 30 * DAY : options.expiresAt,
     now,
   });

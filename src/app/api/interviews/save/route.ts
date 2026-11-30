@@ -20,6 +20,7 @@ import { NextResponse } from 'next/server';
 import {
   resolveParticipantOrPreviewContext,
   selectedStudyIdFromParticipantBody,
+  STUDY_CHANGED,
 } from '@/lib/researcherContext';
 import {
   frozenAnalysisInput,
@@ -310,10 +311,7 @@ export async function POST(request: Request) {
       );
     }
     if (persistence.status === 'revision-stale') {
-      return NextResponse.json(
-        { error: 'This study changed before the interview could be saved. Restart with the latest study link.' },
-        { status: 409 }
-      );
+      return NextResponse.json({ error: STUDY_CHANGED.error, code: STUDY_CHANGED.code }, { status: STUDY_CHANGED.statusCode });
     }
     if (persistence.status === 'rate-limited') {
       return NextResponse.json(

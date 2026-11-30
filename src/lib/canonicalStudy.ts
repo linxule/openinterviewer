@@ -216,7 +216,7 @@ export function researcherHeldCopy(action: string): WorkspaceHeldCopy {
  * outcome, with the route's copy and only the public reason.
  */
 export function participantContextRefusal(
-  result: { error?: string; statusCode?: number; retryable?: boolean; holdReason?: WorkspaceHoldReason },
+  result: { error?: string; statusCode?: number; retryable?: boolean; holdReason?: WorkspaceHoldReason; code?: string },
   input: { route: string; error: string; held: WorkspaceHeldCopy },
 ): NextResponse {
   if (result.holdReason !== undefined) {
@@ -226,6 +226,7 @@ export function participantContextRefusal(
   return NextResponse.json(
     {
       error: result.error || input.error,
+      ...(result.code ? { code: result.code } : {}),
       ...(status === 503 && result.retryable !== undefined ? { retryable: result.retryable } : {}),
     },
     { status },

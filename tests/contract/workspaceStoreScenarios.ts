@@ -124,7 +124,6 @@ async function createLink(
   const created = expectStatus(
     await store.createParticipantLink({
       studyId: study.id,
-      studyRevision: study.revision,
       expiresAt,
       now: Date.now(),
     }),
@@ -651,7 +650,6 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         expect(listed.truncated).toBe(false);
         expect(listed.links).toEqual([{
           id: link.id,
-          studyRevision: 1,
           createdAt: link.createdAt,
           expiresAt: null,
           revokedAt: null,
@@ -691,7 +689,7 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
           .toEqual({ status: 'not-found' });
       });
 
-      it('an expired link is refused and no longer listed', async () => {
+      it('an expired link admits no new entrant and is no longer listed; an admitted session keeps it', async () => {
         const store = await harness.createStore();
         const study = await createStudy(store);
         const { code, link } = await createLink(store, study, Date.now() + 300);
@@ -700,44 +698,27 @@ export function defineWorkspaceStoreContract(label: string, harness: WorkspaceSt
         const now = Date.now();
         const resolved = await store.resolveParticipantLinkByCode({ code, now, purpose: 'exchange' });
         expect(['expired', 'not-found']).toContain(resolved.status);
-        const byId = await store.getParticipantLinkById({ linkId: link.id, now });
-        expect(['expired', 'not-found']).toContain(byId.status);
+        expect(await store.getParticipantLinkById({ linkId: link.id, now })).toMatchObject({ status: 'found' });
 
         const listed = expectStatus(await store.listParticipantLinks({ studyId: study.id, maximum: 100, now }), 'ok');
         expect(listed.links.some(entry => entry.id === link.id)).toBe(false);
       });
 
       it.skipIf(!capabilities.storeBoundaryLinkChecks)(
-        'link creation re-checks the study, its revision and link state at the store',
+        'link creation re-checks the study and its link state at the store',
         async () => {
           const store = await harness.createStore();
           const missing = await store.createParticipantLink({
             studyId: uid(),
-            studyRevision: 1,
             expiresAt: null,
             now: Date.now(),
           });
           expect(missing.status).toBe('study-not-found');
 
           const study = await createStudy(store);
-          await store.replaceStudyConfig({
-            studyId: study.id,
-            expectedRevision: 1,
-            config: { ...study.config, name: 'Edited' },
-            now: Date.now(),
-          });
-          const stale = await store.createParticipantLink({
-            studyId: study.id,
-            studyRevision: 1,
-            expiresAt: null,
-            now: Date.now(),
-          });
-          expect(stale.status).toBe('revision-stale');
-
           await store.setStudyLinksEnabled({ studyId: study.id, enabled: false, now: Date.now() });
           const disabled = await store.createParticipantLink({
             studyId: study.id,
-            studyRevision: 3,
             expiresAt: null,
             now: Date.now(),
           });

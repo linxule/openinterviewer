@@ -23,8 +23,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function linkInput(studyId: string, overrides: Partial<{ linkId: string; studyRevision: number; expiresAt: number | null; now: number }> = {}) {
-  return { linkId: randomHex64(), studyId, studyRevision: 1, expiresAt: T0 + 30 * DAY, now: T0, ...overrides };
+function linkInput(studyId: string, overrides: Partial<{ linkId: string; expiresAt: number | null; now: number }> = {}) {
+  return { linkId: randomHex64(), studyId, expiresAt: T0 + 30 * DAY, now: T0, ...overrides };
 }
 
 async function insertLink(studyId: string, values: { createdAt?: number; expiresAt?: number | null; revokedAt?: number | null } = {}) {
@@ -41,7 +41,7 @@ async function insertLink(studyId: string, values: { createdAt?: number; expires
 }
 
 describe('participant links', () => {
-  it('link creation stores only the digest and re-checks study, links and revision at the write', async () => {
+  it('link creation stores only the digest and re-checks the study and its links at the write', async () => {
     const study = await createStudy();
     const input = linkInput(study.id);
     expect(await workspaceStub().createParticipantLink(input)).toEqual({
@@ -61,11 +61,10 @@ describe('participant links', () => {
     }]);
 
     expect(await workspaceStub().createParticipantLink(input)).toEqual({ status: 'id-collision' });
-    expect(await workspaceStub().createParticipantLink(linkInput(study.id, { studyRevision: 2 }))).toEqual({ status: 'revision-stale' });
     expect(await workspaceStub().createParticipantLink(linkInput('c0000000-0000-4000-8000-000000000000')))
       .toEqual({ status: 'study-not-found' });
     await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 });
-    expect(await workspaceStub().createParticipantLink(linkInput(study.id, { studyRevision: 2 }))).toEqual({ status: 'links-disabled' });
+    expect(await workspaceStub().createParticipantLink(linkInput(study.id))).toEqual({ status: 'links-disabled' });
     expect(await workspaceStub().createParticipantLink(linkInput(study.id, { expiresAt: T0 }))).toEqual({ status: 'unavailable' });
     expect(await count('participant_links')).toBe(1);
   });
@@ -80,7 +79,7 @@ describe('participant links', () => {
     expect(await workspaceStub().createParticipantLink(linkInput(study.id))).toEqual({ status: 'quota-exceeded' });
   });
 
-  it('revocation is checked before expiry and expiry is absolute at access', async () => {
+  it('revocation is checked before expiry, and expiry refuses only a new entrant', async () => {
     const study = await createStudy();
     const both = await insertLink(study.id, { expiresAt: T0 - 1, revokedAt: T0 - 2 });
     const expiring = await insertLink(study.id, { expiresAt: T0 + HOUR });
@@ -88,6 +87,7 @@ describe('participant links', () => {
     expect(await workspaceStub().getParticipantLink({ linkId: both, now: T0, purpose: 'session' })).toEqual({ status: 'revoked' });
     expect((await workspaceStub().getParticipantLink({ linkId: expiring, now: T0 + HOUR - 1, purpose: 'exchange' })).status).toBe('found');
     expect(await workspaceStub().getParticipantLink({ linkId: expiring, now: T0 + HOUR, purpose: 'exchange' })).toEqual({ status: 'expired' });
+    expect((await workspaceStub().getParticipantLink({ linkId: expiring, now: T0 + HOUR, purpose: 'session' })).status).toBe('found');
     expect(await workspaceStub().getParticipantLink({ linkId: randomHex64(), now: T0, purpose: 'exchange' })).toEqual({ status: 'not-found' });
     expect(await workspaceStub().getParticipantLink({ linkId: 'not-a-digest', now: T0, purpose: 'exchange' })).toEqual({ status: 'not-found' });
   });
@@ -128,7 +128,7 @@ describe('participant links', () => {
     if (listed.status !== 'ok') throw new Error(listed.status);
     expect(listed.truncated).toBe(false);
     expect(listed.links.map((link) => link.id)).toEqual([first, second, revoked, older]);
-    expect(listed.links[2]).toEqual({ id: revoked, studyRevision: 1, createdAt: T0 - 2 * HOUR, expiresAt: null, revokedAt: T0 - HOUR });
+    expect(listed.links[2]).toEqual({ id: revoked, createdAt: T0 - 2 * HOUR, expiresAt: null, revokedAt: T0 - HOUR });
 
     const bounded = await workspaceStub().listParticipantLinks({ studyId: study.id, maximum: 2, now: T0 });
     expect(bounded.status === 'ok' && [bounded.links.length, bounded.truncated]).toEqual([2, true]);

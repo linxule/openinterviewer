@@ -23,7 +23,6 @@ import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import type { WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 import { jsonObjectFrom, readBoundedBytes } from '@/lib/requestBody';
-import { studyConfigsEqual } from '@/lib/studyConfigEquality';
 
 const ROUTE = '/api/studies/[id]';
 
@@ -103,7 +102,7 @@ export async function PUT(
     if (!parsedBody.ok) {
       return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
     }
-    const { config, confirmed, linksEnabled, expectedRevision } = parsedBody.body;
+    const { config, linksEnabled, expectedRevision } = parsedBody.body;
     const isLinkOnlyUpdate = typeof linksEnabled === 'boolean' && config === undefined;
 
     const gated = await getRequestContext();
@@ -166,15 +165,6 @@ export async function PUT(
     const updatedConfig = validatedConfig.config;
     const credentialRefusal = providerCredentialRefusal(context, updatedConfig, 'updating this study');
     if (credentialRefusal) return credentialRefusal;
-
-    // Soft lock: warn if study has interviews, allow if user confirms.
-    if (study.interviewCount > 0 && !confirmed && !studyConfigsEqual(study.config, updatedConfig)) {
-      return NextResponse.json({
-        warning: `Saving these changes advances the collection revision, invalidates current participant links and sessions, and retains ${study.interviewCount} earlier interview(s) as a historical dataset. Select those interviews explicitly for later analysis.`,
-        requiresConfirmation: true,
-        interviewCount: study.interviewCount
-      }, { status: 409 });
-    }
 
     const update = await store.replaceStudyConfig({
       studyId: id,

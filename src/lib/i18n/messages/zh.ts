@@ -74,6 +74,7 @@ export const zh: Messages = {
     continuePreview: '继续预览',
     greetingFailed: '访谈者无法开始。这不是 AI 的回复——请重试。',
     replyFailed: '访谈者无法回复。请重新发送。',
+    studyChanged: '本研究已更新，此次访谈无法继续。请重新打开研究链接，从头开始。',
     tryAgain: '重试',
     responseLabel: '您的回答',
     placeholder: '想写多少都可以。',

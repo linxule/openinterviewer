@@ -96,8 +96,7 @@ describe('participant token claim validation', () => {
     await expect(verifyParticipantToken(requestWith(researcherToken))).resolves.toMatchObject({ valid: false });
 
     const participantToken = await createParticipantSessionToken(
-      { id: 'a'.repeat(64), studyId: 'study-a', studyRevision: 1, expiresAt: null },
-      'participant-handle-a-123456',
+      { linkId: 'a'.repeat(64), studyId: 'study-a', studyRevision: 1, sessionId: 'participant-handle-a-123456' },
     );
     await expect(verifyParticipantToken(requestWith(participantToken))).resolves.toMatchObject({ valid: true });
     await expect(verifySessionToken(participantToken)).resolves.toEqual({ valid: false });

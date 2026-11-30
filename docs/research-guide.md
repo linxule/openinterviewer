@@ -24,7 +24,7 @@ Loading or clearing the sample makes no AI call. Generating new aggregate or fol
 
 1. Create and save a study.
 2. Configure questions, profile fields, provider/model, interviewer structure and manner, consent text, and link expiry.
-3. Generate an opaque participant link from the saved revision.
+3. Generate an opaque participant link for the saved study.
 4. Share the link and collect interviews.
 5. Review individual transcripts and synthesis.
 6. Choose a dataset, run aggregate analysis, or ask questions in **Explore**; export the study or workspace.
@@ -55,7 +55,7 @@ The default is brief, open, non-leading questions, one at a time, with no praise
 
 Your manner instructions can override the default question craft, including brevity and how many questions to ask per turn. The prompt tells the model not to change the interview phases, ending, profile fields to collect or response format. Manner is the only study field explicitly allowed to override question craft, so read pasted instructions carefully.
 
-Test with **Preview** before sharing a link. Preview runs the saved study, so save first. Editing manner advances the revision and invalidates issued links like any other edit. Tune it before collection or on a scratch study.
+Test with **Preview** before sharing a link. Preview runs the saved study, so save first. Editing manner advances the revision like any other edit, so anyone in the middle of an interview has to start again. Tune it before collection or on a scratch study.
 
 The built-in question craft, for reference or a methods appendix:
 
@@ -130,13 +130,15 @@ Before rollback, stop collection and explicitly change affected studies to **Off
 
 ## Study revisions and lifecycle
 
-Changing study configuration advances its revision and invalidates links and participant sessions issued for the previous revision. Generate and distribute a new link after a consequential edit. Pausing/resuming collection and unchanged saves do not advance the revision.
+Changing study configuration advances its revision. Links you have shared keep working and open the study as it is now: a participant who opens one after an edit reads the current consent text, and their interview records the current revision. Completed interviews are kept as collected. A participant in the middle of an interview when you save an edit cannot continue: the interview page asks them to reopen their link and start again. Pausing/resuming collection and unchanged saves do not advance the revision.
+
+A link's expiry stops new participants from starting. A participant who opened the link before it expired can still finish and save within the usual four-hour session. Revoking a link or pausing collection stops participants who have already started, too.
 
 The models listed in study setup are suggestions, not a limit. A study keeps its saved model when a release drops it from the list: the form shows it as saved and not one of the listed models, interviews and analysis keep using it, and saving the study keeps it. Whether a model still exists is the provider's answer. When the provider stops serving it, the turn or analysis that uses it fails with that provider's error, and you choose another model when you are ready.
 
 **New study**, **Edit study** and **Duplicate for testing** have separate draft identities. Reloading an edit loads the matching saved study. A restored stale draft requires review before saving. Duplicate copies configuration only, not interviews, links or analysis. Preview still runs the saved revision.
 
-Pausing blocks participant entry, calls and completion, but preserves the revision and active links. Resuming restores those links; revoked or expired links remain unusable. Saving unchanged configuration does not advance the revision. A real settings change still advances it and invalidates old participant authority.
+Pausing blocks participant entry, calls and completion, but preserves the revision and active links. Resuming restores those links; revoked or expired links remain unusable. Saving unchanged configuration does not advance the revision. A real settings change still advances it and ends interviews that began under the earlier revision.
 
 Settings includes a **Danger Zone**. Deleting a populated study requires 2 confirmations tied to its identifier and reviewed revision. It removes the live study, interviews, links, aggregate and exploration notebook.
 
