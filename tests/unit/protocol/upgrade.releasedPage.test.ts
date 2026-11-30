@@ -11,6 +11,8 @@ import released from './v548/consentPages.json';
 type Setting = { transport: V5Transport; provider: AIProviderType; model: string; commitment?: 'fixed' | 'may-change' };
 const studies = released.studies as Record<string, Record<string, unknown>>;
 const collapse = (words: string) => words.replace(/\s+/g, ' ').trim();
+/** A default no fixture study stores: a page that names it took the wrong model. */
+const NOT_STORED = { provider: 'gemini', model: 'gemini-4-argon' } as const;
 
 describe('an upgraded 5.x study', () => {
   it('names providers and models as the released page did', () => {
@@ -22,14 +24,25 @@ describe('an upgraded 5.x study', () => {
     (_study, _transport, _provider, _commitment, _language, { study, setting, language, text }) => {
       const { transport, provider, model, commitment } = setting as Setting;
       const stored = { ...studies[study], aiProvider: provider, aiModel: model, ...(commitment ? { aiProviderCommitment: commitment } : {}) };
-      const page = renderConsentPage(upgradeProtocol(stored, { model: { provider, model }, transport, readingLanguage: 'en' }), language as InterviewLanguage);
+      const page = renderConsentPage(upgradeProtocol(stored, { defaultModel: NOT_STORED, transport, readingLanguage: 'en' }), language as InterviewLanguage);
       expect(collapse([page.label, page.name, ...page.blocks, page.acceptLabel].join(' '))).toBe(text);
     },
   );
 
+  it('makes no promise about a model the study never stored: it runs on the default, with no disclosure or commitment', () => {
+    const page = released.pages.find((candidate) => candidate.study === 'allLanguages' && candidate.setting.commitment === 'fixed' && candidate.language === 'en')!;
+    const stored = { ...studies[page.study], aiProviderCommitment: 'fixed' };
+    const protocol = upgradeProtocol(stored, { defaultModel: NOT_STORED, transport: 'cloudflare-gateway', readingLanguage: 'en' });
+    expect(Object.values(protocol.models)).toEqual(Array(4).fill(NOT_STORED));
+    const words = collapse(renderConsentPage(protocol, 'en').blocks.join(' '));
+    expect(words).not.toMatch(/Your responses are sent|The interview and any later analysis|Google Gemini|Gemini 4 Argon/);
+    // The notice keeps its label before the rest of what the released page showed there.
+    expect(words).toContain('Data notice: If you use the microphone, your recording is sent to Cloudflare');
+  });
+
   it('converts a bare stored record without throwing: missing lists are empty and missing texts absent', () => {
     const protocol = upgradeProtocol({ id: 'bare', name: 'Bare' }, {
-      model: { provider: 'claude', model: 'claude-sonnet-5' }, transport: 'cloudflare-gateway', readingLanguage: 'en',
+      defaultModel: { provider: 'claude', model: 'claude-sonnet-5' }, transport: 'cloudflare-gateway', readingLanguage: 'en',
     });
     expect(protocol).toMatchObject({ name: 'Bare', description: '', researchQuestion: '', topicAreas: [], languages: ['en'], voice: 'off' });
     expect(protocol.guide.map((item) => item.kind)).toEqual(['opening', 'closing', 'closing']);
@@ -45,7 +58,7 @@ describe('an upgraded 5.x study', () => {
       id: 'odd', name: 'Odd', coreQuestions: ['Kept?', 7, null], topicAreas: 'not a list', interviewLanguages: ['fr', 'xx', 'fr'],
       profileSchema: [{ id: 'role', label: 'Role', required: true }, { label: 'no id' }, 'junk'],
       aiBehavior: 'unknown', voiceInput: 'telepathy', consentText: 'Texte.', consentTextTranslations: { en: 5 },
-    }, { model: { provider: 'openai', model: 'gpt-6-sol' }, transport: 'direct', readingLanguage: 'fr' });
+    }, { defaultModel: { provider: 'openai', model: 'gpt-6-sol' }, transport: 'direct', readingLanguage: 'fr' });
     expect(protocol.languages).toEqual(['fr']);
     expect(protocol.topicAreas).toEqual([]);
     expect(protocol.voice).toBe('off');

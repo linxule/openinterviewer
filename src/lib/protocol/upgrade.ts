@@ -1,4 +1,4 @@
-import { VOICE_INPUT_MODES, type AIBehavior, type StudyConfig, type VoiceInputMode } from '@/types';
+import { VOICE_INPUT_MODES, type AIBehavior, type AIProviderType, type StudyConfig, type VoiceInputMode } from '@/types';
 import { consentTextFor, isInterviewLanguage, studyLanguages, thankYouTextFor, type InterviewLanguage } from '@/lib/i18n/languages';
 import { conversationEffort } from '@/lib/providers/effort';
 import { isRecord } from '@/lib/studyConfigFields';
@@ -47,7 +47,7 @@ type V5Study = Pick<StudyConfig,
   | 'name' | 'description' | 'researchQuestion' | 'coreQuestions' | 'topicAreas' | 'profileSchema' | 'aiBehavior'
   | 'interviewLanguages' | 'consentText' | 'consentTextTranslations' | 'thankYouText' | 'thankYouTextTranslations'
   | 'researcherContact' | 'interviewerInstructions' | 'enableReasoning' | 'parentStudyId'
-> & { voiceInput: VoiceInputMode; aiProviderCommitment?: 'fixed' | 'may-change' };
+> & { voiceInput: VoiceInputMode; aiProviderCommitment?: 'fixed' | 'may-change'; model: ModelChoice | null };
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry) => typeof entry === 'string') : []);
@@ -85,7 +85,35 @@ function projectV5(stored: object): V5Study {
     parentStudyId: present(c.parentStudyId),
     aiProviderCommitment: c.aiProviderCommitment === 'fixed' || c.aiProviderCommitment === 'may-change' ? c.aiProviderCommitment : undefined,
     voiceInput: (VOICE_INPUT_MODES as readonly unknown[]).includes(c.voiceInput) ? c.voiceInput as VoiceInputMode : 'off',
+    model: typeof c.aiProvider === 'string' && Object.hasOwn(V5_PROVIDER_NAMES, c.aiProvider) && present(c.aiModel)
+      ? { provider: c.aiProvider as AIProviderType, model: c.aiModel as string }
+      : null,
   };
+}
+
+/** How the released page said where responses go, and what the study promised about its model. */
+function disclosureAndCommitment(
+  { provider, model }: ModelChoice,
+  transport: V5Transport,
+  promise: 'fixed' | 'may-change' | undefined,
+): ((language: InterviewLanguage) => string)[] {
+  const providerName = V5_PROVIDER_NAMES[provider];
+  const modelName = V5_MODEL_NAMES[provider][model] ?? model;
+  const openRouter = provider === 'openrouter';
+  const disclosure = (language: InterviewLanguage) => {
+    const words = V5_CONSENT[language].transport;
+    switch (transport) {
+      case 'cloudflare-gateway': return openRouter ? words.cloudflareGatewayOpenRouter : words.cloudflareGateway(providerName);
+      case 'gateway': return words.vercelGateway(providerName);
+      case 'direct': return openRouter ? words.directOpenRouter : words.direct(providerName);
+    }
+  };
+  const commitment = (language: InterviewLanguage) => {
+    const words = V5_CONSENT[language].commitment;
+    if (promise === 'may-change') return words.mayChange;
+    return openRouter ? words.fixedOpenRouter(modelName) : words.fixed(modelName, providerName);
+  };
+  return promise ? [disclosure, commitment] : [disclosure];
 }
 
 /**
@@ -93,12 +121,13 @@ function projectV5(stored: object): V5Study {
  * showed for its settings, in every language it offered, and the
  * instructions its interviewer was sent, stored as the study's own text. The
  * time estimate 5.4 showed is not carried: it was untrue. Every job runs on
- * `model`, and the page names it as 5.4.8 did over `transport`; the caller
- * reads both, and a stored record of any shape converts without throwing.
+ * the model the study stored, or on `defaultModel` when it stored none; such a
+ * study's page disclosed no provider and made no commitment, so neither is
+ * written. A stored record of any shape converts without throwing.
  */
 export function upgradeProtocol(
   stored: object,
-  options: { model: ModelChoice; transport: V5Transport; readingLanguage: InterviewLanguage },
+  options: { defaultModel: ModelChoice; transport: V5Transport; readingLanguage: InterviewLanguage },
 ): Protocol {
   const study = projectV5(stored);
   const [first, ...rest] = studyLanguages(study);
@@ -107,24 +136,15 @@ export function upgradeProtocol(
   const contact = study.researcherContact;
   const each = (words: (language: InterviewLanguage) => string): LocalizedText =>
     Object.fromEntries(languages.map((language) => [language, words(language)]));
-  const { provider, model } = options.model;
-  const providerName = V5_PROVIDER_NAMES[provider];
-  const modelName = V5_MODEL_NAMES[provider][model] ?? model;
-  const openRouter = provider === 'openrouter';
 
-  const disclosure = (language: InterviewLanguage) => {
-    const { transport } = V5_CONSENT[language];
-    switch (options.transport) {
-      case 'cloudflare-gateway': return openRouter ? transport.cloudflareGatewayOpenRouter : transport.cloudflareGateway(providerName);
-      case 'gateway': return transport.vercelGateway(providerName);
-      case 'direct': return openRouter ? transport.directOpenRouter : transport.direct(providerName);
-    }
-  };
-  const commitment = (language: InterviewLanguage) => {
-    const words = V5_CONSENT[language].commitment;
-    if (study.aiProviderCommitment === 'may-change') return words.mayChange;
-    return openRouter ? words.fixedOpenRouter(modelName) : words.fixed(modelName, providerName);
-  };
+  // The released page's data notice, sentence by sentence; its label opens the first.
+  type Words = (language: InterviewLanguage) => string;
+  const notice: Words[] = [
+    ...(study.model ? disclosureAndCommitment(study.model, options.transport, study.aiProviderCommitment) : []),
+    ...(voice === 'off' ? [] : [(language: InterviewLanguage) => V5_CONSENT[language].voice[voice]]),
+    (language) => V5_CONSENT[language].controller,
+    ...(contact ? [(language: InterviewLanguage) => `${V5_CONSENT[language].researcherContact} ${contact}`] : []),
+  ];
 
   const researcherText = each((language) => consentTextFor(study, language));
   const blocks: LocalizedText[] = [
@@ -140,11 +160,7 @@ export function upgradeProtocol(
         `4. ${m.feedback}\n${m.feedbackHint}`,
       ].join('\n\n');
     }),
-    each((language) => `${V5_CONSENT[language].dataNoticeLabel} ${disclosure(language)}`),
-    ...(study.aiProviderCommitment ? [each(commitment)] : []),
-    ...(voice === 'off' ? [] : [each((language) => V5_CONSENT[language].voice[voice])]),
-    each((language) => V5_CONSENT[language].controller),
-    ...(contact ? [each((language) => `${V5_CONSENT[language].researcherContact} ${contact}`)] : []),
+    ...notice.map((words, index) => each((language) => (index === 0 ? `${V5_CONSENT[language].dataNoticeLabel} ${words(language)}` : words(language)))),
   ];
 
   // Profile items keep their 5.x field ids; the other items take ids no profile field already has.
@@ -185,7 +201,7 @@ export function upgradeProtocol(
     ...(contact ? { researcherContact: contact } : {}),
     voice,
     unfinished: 'discard',
-    models: Object.fromEntries(JOBS.map((job) => [job, { ...options.model }])) as Protocol['models'],
+    models: Object.fromEntries(JOBS.map((job) => [job, { ...(study.model ?? options.defaultModel) }])) as Protocol['models'],
     conversationReasoning: conversationEffort(study),
     reading: { focus: DEFAULT_READING_FOCUS, codebook: [], language: options.readingLanguage },
     ...(study.parentStudyId ? { parentStudyId: study.parentStudyId } : {}),
