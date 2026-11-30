@@ -214,10 +214,15 @@ export type InterviewListItem = Interview & {
 export type ListInterviewsInput = { actor: Actor; studyId: string };
 export type ListInterviewsReply = ResearcherReply<{ status: 'interviews'; interviews: InterviewListItem[] }>;
 
-/** A 6.0 interview's words are its session's turns; a 5.x interview keeps the record it was saved with. */
+/**
+ * A 6.0 interview's words are its session's turns; a 5.x interview keeps the
+ * record it was saved with. `unreadable` is a 5.x record whose stored text is
+ * not a record at all: the page says so, search skips it, nothing fails.
+ */
 export type Transcript =
   | { kind: 'turns'; revision: number; language: InterviewLanguage; turns: Turn[] }
-  | { kind: 'v5'; record: StoredInterview };
+  | { kind: 'v5'; record: StoredInterview }
+  | { kind: 'unreadable' };
 
 /**
  * Words in a study's transcripts, a page of interviews at a time in number
