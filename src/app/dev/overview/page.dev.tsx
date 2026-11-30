@@ -1,0 +1,83 @@
+'use client';
+
+// Development only: the Overview place on synthetic studies, for people to
+// look at and for scripts/dev/overview-screenshots.mjs.
+// `?fixture=day1|day10|day60|paused&as=owner|editor|reader`. Changes are kept
+// in this page's memory and gone on reload.
+
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useMemo } from 'react';
+import { OverviewPlace } from '@/components/study/OverviewPlace';
+import { Button, Empty, Memo, NightToggle, Page, ResearcherScope } from '@/components/ui';
+import { FIXTURES, FRAME, PERSON, PROJECT_ROLE, ROLES, fixtureStudy, type Fixture, type FixtureRole, type StudyMemo } from './fixtures';
+import { memoryStudy } from './memoryStudy';
+
+/** The moment the fixtures' days are counted back from. */
+const OPENED_AT = Date.now();
+const noop = () => {};
+const pick = <T extends string>(allowed: readonly T[], value: string | null, fallback: T): T =>
+  allowed.includes(value as T) ? value as T : fallback;
+
+/**
+ * Stands in for the memos component, which the Interviews place is building:
+ * the study's memos under their own heading, with the box only for someone
+ * who can edit.
+ */
+function StudyMemos({ memos, canEdit }: { memos: StudyMemo[]; canEdit: boolean }) {
+  return (
+    <section aria-labelledby="study-memos">
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 id="study-memos" className="font-sans text-heading text-ink-900">Memos on this study</h2>
+        {canEdit && memos.length > 0 ? <Button variant="text">Add a memo</Button> : null}
+      </div>
+      {memos.length === 0 ? (
+        <Empty action={canEdit ? <Button variant="text">Add a memo</Button> : undefined}>No memo on this study yet.</Empty>
+      ) : (
+        <div className="mt-4 space-y-6">
+          {memos.map((memo) => <Memo key={memo.at} author={memo.author} at={memo.at}>{memo.text}</Memo>)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DevOverview() {
+  const params = useSearchParams();
+  const fixture: Fixture = pick(FIXTURES, params.get('fixture'), 'day10');
+  const as: FixtureRole = pick(ROLES, params.get('as'), 'owner');
+  const { port, memos } = useMemo(() => {
+    const study = fixtureStudy(fixture, OPENED_AT);
+    return { port: memoryStudy(study.start).port(PROJECT_ROLE[as]), memos: study.memos };
+  }, [fixture, as]);
+
+  return (
+    <ResearcherScope>
+      <div className="border-b border-ink-300">
+        <Page className="flex min-h-12 items-center justify-between gap-4 font-sans">
+          <span className="text-body font-semibold text-ink-900">OpenInterviewer</span>
+          <span className="flex items-center gap-4">
+            <span className="text-meta text-ink-500">{PERSON[as].name}</span>
+            <NightToggle />
+          </span>
+        </Page>
+      </div>
+      <Page className="py-8">
+        <OverviewPlace
+          key={`${fixture}-${as}`}
+          frame={{ ...FRAME, role: PROJECT_ROLE[as] }}
+          port={port}
+          memos={<StudyMemos memos={memos} canEdit={as !== 'reader'} />}
+          onCollectingChanged={noop}
+        />
+      </Page>
+    </ResearcherScope>
+  );
+}
+
+export default function DevOverviewPage() {
+  return (
+    <Suspense>
+      <DevOverview />
+    </Suspense>
+  );
+}
