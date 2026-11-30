@@ -83,7 +83,7 @@ Instructions ride every turn, so a long manner costs tokens on each one. Each in
 
 ## Consent and the AI provider
 
-The consent text is yours to write. The consent page shows it with a fixed data notice saying the interviewer is an AI system and that responses are processed by AI services you have chosen, and a new study's default consent text says the same in words you can edit. For your methods section, each interview records the provider and model that held the conversation, the hash of the consent text the participant accepted and when, and each analysis records the provider, model and study revision that produced it. The app does not restrict which model analyses an interview: analysis uses the study's current provider and model, including after the study was edited. Interviews collected before 6.0 also show what that version's consent notice named.
+The consent text is yours to write. The consent page shows it with a fixed data notice saying the interviewer is an AI system and that responses are processed by AI services you have chosen, and a new study's default consent text says the same in words you can edit. For your methods section, each interview records the provider and model the study requested for the conversation, the hash of the consent text the participant accepted and when, and each analysis records the provider, model and study revision that produced it. The app does not restrict which model analyses an interview: analysis uses the study's current provider and model, including after the study was edited. Interviews collected before 6.0 also show what that version's consent notice named.
 
 Aggregate analysis defaults to the current revision, but an explicit dataset may include earlier revisions. Follow-up generation works from the stored aggregate as it was saved, including its source scope. Researcher previews do not store research records. If preview analysis fails, **Export transcript** still opens the transcript download.
 
@@ -109,7 +109,7 @@ Aggregate analysis defaults to the current revision, but an explicit dataset may
 - Each request is admitted like an interview turn: 40 clips per session per hour and 1,500 per study per day.
 - The model's voice-activity filter drops silence and steady noise. Like any speech model, it can occasionally turn a non-speech sound into a stock phrase (in staging tests, once, the Japanese for “thanks for watching”). The participant's check before sending is the safeguard, so the text is never sent on its own.
 
-**The browser's own dictation.** It needs no setup. Chrome sends the audio to Google and Safari to Apple, under their terms. Firefox does not support it. Use it only where your ethics approval allows these processors.
+**The browser's own dictation.** It needs no setup. Chrome sends the audio to Google and Safari to Apple, under their terms. Firefox does not support it.
 
 **On the participant’s computer (desktop Chrome only)** (`device`). The browser turns speech into text locally with `processLocally = true`. It never falls back to a speech service or to installation transcription.
 
@@ -132,15 +132,15 @@ Before rollback, stop collection and explicitly change affected studies to **Off
 
 Changing study configuration advances its revision. Links you have shared keep working and open the study as it is now: a participant who opens one after an edit reads the current consent text, and their interview records the current revision. Completed interviews are kept as collected. A participant in the middle of an interview when you save an edit cannot continue: the interview page asks them to reopen their link and start again. Pausing/resuming collection and unchanged saves do not advance the revision.
 
-A link's expiry stops new participants from starting. A participant who opened the link before it expired can still finish and save within the usual four-hour session. Revoking a link or pausing collection stops participants who have already started, too.
+A link's expiry stops new participants from starting. A participant who opened the link before it expired can still finish and save within the usual four-hour session. Revoking a link or pausing collection stops participants who have already started, too. An expired link stays in the study's list until cleanup removes it, so you can still revoke it.
 
 The models listed in study setup are suggestions, not a limit. A study keeps its saved model when a release drops it from the list: the form shows it as saved and not one of the listed models, interviews and analysis keep using it, and saving the study keeps it. Whether a model still exists is the provider's answer. When the provider stops serving it, the turn or analysis that uses it fails with that provider's error, and you choose another model when you are ready.
 
 **New study**, **Edit study** and **Duplicate for testing** have separate draft identities. Reloading an edit loads the matching saved study. A restored stale draft requires review before saving. Duplicate copies configuration only, not interviews, links or analysis. Preview still runs the saved revision.
 
-Pausing blocks participant entry, calls and completion, but preserves the revision and active links. Resuming restores those links; revoked or expired links remain unusable. Saving unchanged configuration does not advance the revision. A real settings change still advances it and ends interviews that began under the earlier revision.
+Pausing blocks participant entry, calls and completion, but preserves the revision and active links. A participant who opens a link while collection is paused is told the study is not open at the moment. Resuming restores those links; revoked or expired links remain unusable. Saving unchanged configuration does not advance the revision. A real settings change still advances it and ends interviews that began under the earlier revision.
 
-Settings includes a **Danger Zone**. Deleting a populated study requires 2 confirmations tied to its identifier and reviewed revision. It removes the live study, interviews, links, aggregate and exploration notebook.
+Settings includes a **Danger Zone**. Deleting a populated study takes one confirmation, which names the study and its number of interviews and offers an export first. If the study is edited after you open the deletion, the deletion is refused. It removes the live study, interviews, links, aggregate and exploration notebook.
 
 - Late analysis writes cannot recreate the study.
 - Downloads, external backups and provider requests already started are outside this live-store deletion.

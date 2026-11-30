@@ -268,7 +268,6 @@ The receipt is the installation's identity. Its fields:
 - `provider`, the default provider, and `providerKeys`, every provider whose key is bound
 - `aiGateway`: `id`, `accountId`, `attempts`, `createdAt`, `observedAt`, `settingsDigest`, `settingsCheckedAt`, `probedAt`, and `superseded` for a gateway that was deleted by hand and replaced
 - `bootstrap`, `origin`, `originSource` and `workersDevUrl`
-- `epochFingerprint`: a fingerprint of the recovery epoch, never the epoch
 - `resources`: for each resource, its kind, create attempts, queue id and when it was created and observed
 - `secrets` and `operatorToken`: when the upload was attempted and where the token file was written (the path only)
 - `providerHistory`: each default provider change
@@ -282,11 +281,11 @@ The installer refuses, with exit 2, a receipt that:
 - has `providerKeys` without the default provider
 - records the `ai-gateway` phase without an observed gateway
 - records a gateway with another id or account
-- belongs to an installation deployed without its AI Gateway ([before you upgrade from 5.4.x](#before-you-upgrade-from-54x))
+- belongs to an installation without its AI Gateway ([before you upgrade from 5.4.x](#before-you-upgrade-from-54x))
 
 A format-1 receipt is read and upgraded in memory, and written as format 2 by the next command that saves the receipt. Before that first save, the installer copies the old file byte for byte to `receipt.format1.json`. An earlier, different copy is kept as `receipt.format1.<n>.json`. No copy is overwritten. The copy is a record, not a way back.
 
-After a [point-in-time restore](runbook.md#undo-recent-changes-with-a-point-in-time-restore) changes the epoch, `epochFingerprint` no longer matches the bound epoch. The installer never reads or changes the epoch.
+A receipt written before 6.0 may also carry `epochFingerprint`. Nothing reads it. The installer never reads or changes the recovery epoch.
 
 ### wrangler.jsonc
 
@@ -438,7 +437,7 @@ These rules apply to `--add-provider-key`, `--rotate-provider-key`, `--rotate-ai
 
 This release requires every installation to send AI requests through its own AI Gateway. It never adds a gateway to a Worker that is already deployed.
 
-A receipt that records `deploy-initial` but no `ai-gateway` phase belongs to an installation without its gateway. Every command that acts on it refuses with exit 2, before any remote call:
+A receipt belongs to an installation without its gateway when it records the `direct` transport or an unfinished transport change, at any phase, or records `deploy-initial` but no `ai-gateway` phase. Every command that acts on it refuses with exit 2, before any remote call:
 
 ```
 error: installation <install> (<env>) does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6.0 requires one, and this installer does not add one to a deployed Worker

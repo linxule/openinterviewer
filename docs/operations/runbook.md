@@ -138,7 +138,6 @@ Record these before each deploy, with the installer records:
 - the release class and how you would roll it back
 - the previous and new commit, `artifact.workerSha256` and `schema.current`, from each `dist/cloudflare/artifact/manifest.json`
 - the `status` output
-- the receipt's `epochFingerprint`, which a deploy never changes
 
 ## Roll back a release
 
@@ -263,7 +262,6 @@ A time is approximate. Cloudflare resolves it to a nearby point, which can be be
 1. Stop all writers. Move to `draining`, wait until `status` shows no claimed or started jobs, then move to `frozen`, or pass `--classify-in-flight`. Make sure no deploy can start: no `update`, and no deploy from GitHub Actions running or queued.
 2. Record, with the installer records:
    - the `status` output
-   - the receipt's `epochFingerprint`
    - the time or bookmark you will restore to
    - the Worker's current deployment, from `node_modules/.bin/wrangler deployments list --name oi-acme`
 3. Change the recovery epoch before you touch the data. Generate a new value, record it, then bind it:
