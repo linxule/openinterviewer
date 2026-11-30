@@ -15,7 +15,9 @@ export interface ChoiceProps<T extends string> {
 
 /**
  * One of two to six, drawn as segments: radio buttons underneath, so arrow
- * keys and screen readers work as they do for any radio group.
+ * keys and screen readers work as they do for any radio group. The chosen
+ * segment is inverted and its words underlined, and its edge is thicker, so
+ * it is still the chosen one where the page's colours are the system's.
  */
 export function Choice<T extends string>({ legend, value, options, onChange, hideLegend = false, className }: ChoiceProps<T>) {
   const name = useId()
@@ -34,7 +36,9 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
               className={cn(
                 'flex min-h-11 cursor-pointer items-center border-b-2 border-ink-900 px-4 font-sans text-body font-semibold md:min-h-10',
                 'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
-                checked ? 'bg-ink-900 text-paper-0' : 'bg-paper-2 text-ink-900 hover:bg-ink-900 hover:text-paper-0'
+                checked
+                  ? 'border-b-[5px] bg-ink-900 text-paper-0 underline decoration-2 underline-offset-4'
+                  : 'bg-paper-2 text-ink-900 hover:bg-ink-900/10'
               )}
             >
               <input
@@ -77,6 +81,7 @@ export interface ActionBarProps {
    */
   outcome?: string | null
   children: ReactNode
+  className?: string
 }
 
 /**
@@ -85,14 +90,31 @@ export interface ActionBarProps {
  * study's field again, edge to edge, so unsaved work cannot be overlooked;
  * in Night it is the night sheet under a bar of the study's ink. After an
  * action, focus lands on the sentence that says what happened.
+ *
+ * It sticks to the bottom of what holds it, so a place renders it directly in
+ * the document's column, never inside a wrapper of its own. While it is
+ * shown, the page keeps its real height clear when focus scrolls a control
+ * into view, however many lines its sentence wraps to.
  */
-export function ActionBar({ status, outcome = null, children }: ActionBarProps) {
+export function ActionBar({ status, outcome = null, children, className }: ActionBarProps) {
   const outcomeRef = useRef<HTMLParagraphElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (outcome) outcomeRef.current?.focus()
   }, [outcome])
+  useEffect(() => {
+    const bar = barRef.current
+    if (!bar || typeof ResizeObserver === 'undefined') return
+    const root = document.documentElement
+    const observer = new ResizeObserver(() => root.style.setProperty('--action-bar-height', `${bar.offsetHeight}px`))
+    observer.observe(bar)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--action-bar-height')
+    }
+  }, [])
   return (
-    <div data-surface="field" data-action-bar="" className="bleed sticky bottom-0 z-10 bg-paper-0">
+    <div ref={barRef} data-surface="field" data-action-bar="" className={cn('bleed sticky bottom-0 z-10 bg-paper-0', className)}>
       <div aria-hidden="true" className="bleed-study h-1 bg-study" />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
         <div className="font-sans text-body font-semibold text-ink-900">
@@ -100,7 +122,7 @@ export function ActionBar({ status, outcome = null, children }: ActionBarProps) 
             {outcome ? null : status}
           </p>
           {outcome ? (
-            <p ref={outcomeRef} tabIndex={-1} className="outline-none focus-visible:outline-[3px]">
+            <p ref={outcomeRef} tabIndex={-1}>
               {outcome}
             </p>
           ) : null}

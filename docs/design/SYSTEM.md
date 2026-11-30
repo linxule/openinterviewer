@@ -80,7 +80,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
 | `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
 | `PaperFrame` | The participant's page inside a researcher's screen, always Paper, named for a screen reader. | Framing anything else: rules, not boxes. |
-| `Section` | A section of a place: a region named by its `h2`, a rule above, actions beside the title, the participant's page as `aside`. `fold` for a section a person does not need on every visit: it says what it holds in one line and opens in place. | A page's title (`PageHeading`). |
+| `Section` | A section of a place: a region named by its `h2`, set apart by space above and its title's weight, actions beside the title, the participant's page as `aside`. `fold` for a section a person does not need on every visit: it says what it holds in one line and opens in place. | A page's title (`PageHeading`). |
 | **Writing** | | |
 | `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls. The place owns the behaviour and the `data-focus` hooks. | A list of records (`Register`). |
 | `Field` | A labelled control on a ruled sheet one step lighter than the page. `voice="words"` for text a participant will read: serif while edited; a textarea grows with its text. A `select` is as wide as its options. | Search (`SearchField`). |
@@ -88,7 +88,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `ChoiceList` | One of many, or options that need a sentence: a vertical radio list, grouped, each option with a description. A model, a speech setting. | Two to six short options (`Choice`). |
 | `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
 | `Gap` | Words that are missing: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
-| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state (`status`, spoken as it changes), then the actions. After an action its `outcome` ("Saved as version 2.") takes focus (law 14). | A short page: its buttons sit after its last field. |
+| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state (`status`, spoken as it changes), then the actions. After an action its `outcome` ("Saved as version 2.") takes focus (law 14). Render it straight in the document's column (`className` for its margin), never in a wrapper of its own, or it cannot stick; it keeps its own measured height clear of whatever takes focus. | A short page: its buttons sit after its last field. |
 | **Reading** | | |
 | `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
 | `Mark` | A passage inside a turn: by a person (filled with the marker), suggested by the model (open: a dashed outline), kept or changed by a person (filled), removed (no mark). | Emphasis of any other kind. |
@@ -160,10 +160,14 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 - Serif only through `Verbatim`, `Turn`, `Memo`, `Citation` and `Field voice="words"`.
 - The marker only through `Mark`, `MarkNote` and `MarkedName` (the `mark-made`, `mark-open` and `mark-name`
   looks); words being chosen for a mark take `mark-choosing`, anywhere. The dashed disclosure only in
-  `Disclosure`. A study's colour and its surfaces (`data-ground`, `data-surface`) only inside the parts.
+  `Disclosure`. A study's colour and its surfaces (`data-ground`, `data-surface`, `bg-study`,
+  `text-on-study`, `bleed-study`, `swatch`, `var(--mark)` and the like) only inside the parts.
 - A study's colour is decided by one function, `studyGround(studyId, protocol.ground)`
   (`src/lib/protocol/ground.ts`); `groundOf` is not called anywhere else.
 - No success colour.
+- Nothing turns the focus outline off (`outline-none`, `outline-hidden`, `outline-0`): the global
+  `:focus-visible` rule draws it on every part and place. (In Tailwind 4 `outline-none` sets the style,
+  and a later `focus-visible:outline-[3px]` only the width, so nothing drew.)
 - No `framer-motion`.
 
 Screens written before these laws are listed by name in `eslint.config.mjs` with the laws they break.
@@ -176,7 +180,7 @@ Removing an entry is the fix.
 3. One notice on a screen.
 4. A number is shown only if the researcher acts on it or reports it.
 5. What a person cannot do is absent. A disabled control means "not now": it loses its fill and its edge
-   goes dashed, not faded.
+   (a text action's underline) goes dashed, not faded.
 6. A role is shown by absence: a reader sees text where a writer sees controls.
 7. Controls open on the active row only.
 8. Each place has its own title and `h1`, and focus lands on it.

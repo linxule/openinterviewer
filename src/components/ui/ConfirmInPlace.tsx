@@ -126,7 +126,7 @@ export function ConfirmInPlace({
           {trigger}
         </Button>
         {outcome ? (
-          <p ref={outcomeRef} tabIndex={-1} className="mt-2 basis-full font-sans text-body text-ink-900 outline-none focus-visible:outline-[3px] motion-safe:animate-settle">
+          <p ref={outcomeRef} tabIndex={-1} className="mt-2 basis-full font-sans text-body text-ink-900 motion-safe:animate-settle">
             {outcome}
           </p>
         ) : null}

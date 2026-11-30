@@ -18,8 +18,11 @@ export interface GroundChoiceProps {
 
 /**
  * The study's colour, chosen from the palette: one radio group of swatches,
- * each the colour itself with its name on it, in every theme. Every colour
- * offered here has passed the contrast rule, so no choice can fail it.
+ * each the colour itself with its name on it, in every theme and on touch.
+ * The chosen one's name is underlined and its edge is thicker. Every colour
+ * offered here has passed the contrast rule, so no choice can fail it. The
+ * swatches keep their colours where the system's replace the page's: the
+ * colour is what is being chosen.
  */
 export function GroundChoice({ legend, hideLegend = false, value, onChange, className }: GroundChoiceProps) {
   const name = useId()
@@ -36,9 +39,9 @@ export function GroundChoice({ legend, hideLegend = false, value, onChange, clas
               key={ground}
               data-ground={ground}
               className={cn(
-                'swatch flex min-h-11 cursor-pointer items-center justify-center font-sans text-meta font-bold',
+                'swatch flex min-h-11 cursor-pointer items-center justify-center px-3 font-sans text-meta font-bold forced-color-adjust-none',
                 'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
-                checked ? 'px-4 underline decoration-2 underline-offset-4' : 'w-11 hover:w-auto hover:px-4 [&:not(:hover)>span]:sr-only'
+                checked ? 'border-b-[5px] border-current underline decoration-2 underline-offset-4' : 'hover:underline'
               )}
             >
               <input

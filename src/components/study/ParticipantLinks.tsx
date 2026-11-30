@@ -133,7 +133,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       ) : null}
 
       {made ? (
-        <div ref={madeRef} tabIndex={-1} role="group" aria-label={S.links.made(made.link.label)} className="outline-none focus-visible:outline-2">
+        <div ref={madeRef} tabIndex={-1} role="group" aria-label={S.links.made(made.link.label)}>
           <LinkMade key={made.link.id} name={made.link.label} url={made.url} />
         </div>
       ) : null}
@@ -143,7 +143,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
           ref={saidRef}
           tabIndex={-1}
           className={cn(
-            'font-sans text-body outline-none focus-visible:outline-2 motion-safe:animate-settle',
+            'font-sans text-body motion-safe:animate-settle',
             said.failed ? 'text-error' : 'text-ink-900',
           )}
         >

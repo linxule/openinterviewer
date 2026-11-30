@@ -27,7 +27,11 @@ const sizeClassName = {
   running: 'text-running',
 } as const
 
-/** Serif: words people write for people. Never the model's words, never the interface. */
+/**
+ * Serif: words people write for people. Never the model's words, never the
+ * interface. A word too long for its line (a name, an address) breaks rather
+ * than widening the page.
+ */
 export function Verbatim({ as: Tag = 'p', size, className, lang, children }: VerbatimProps) {
-  return <Tag className={cn('font-serif', size && sizeClassName[size], className)} lang={lang}>{children}</Tag>
+  return <Tag className={cn('font-serif wrap-anywhere', size && sizeClassName[size], className)} lang={lang}>{children}</Tag>
 }

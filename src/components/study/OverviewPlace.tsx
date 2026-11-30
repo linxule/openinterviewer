@@ -182,7 +182,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
             </div>
           ) : null}
           {endOutcome ? (
-            <p ref={endOutcomeRef} tabIndex={-1} className={cn(outcomeClass(endOutcome), 'pt-2 outline-none focus-visible:outline-2')}>
+            <p ref={endOutcomeRef} tabIndex={-1} className={cn(outcomeClass(endOutcome), 'pt-2')}>
               {endOutcome.words}
             </p>
           ) : null}

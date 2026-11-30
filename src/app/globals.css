@@ -32,13 +32,11 @@
   --color-error: rgb(var(--error));
   /* Lint keeps these inside their parts: evidence (the marker) in Mark; disclosure in Disclosure; the study's own in the frame. */
   --color-evidence: rgb(var(--evidence));
-  --color-evidence-ink: rgb(var(--evidence-ink));
   --color-study: rgb(var(--study));
   --color-study-name: rgb(var(--study-name));
   /* Words on a band of the study's colour: the bar that stays at the head of the sheet. */
   --color-on-study: rgb(var(--on-study));
   --color-disclosure: rgb(var(--disclosure));
-  --color-disclosure-ink: rgb(var(--disclosure-ink));
   /* Retired: say success in words. Kept only for the screens eslint.config.mjs lists. */
   --color-success: rgb(var(--ink-900));
 }
@@ -105,7 +103,6 @@
   --text-prose--line-height: 1.75rem;
 
   --container-measure: 34rem;
-  --container-margin: 18rem;
   /* The column a participant's words are read in: about 55 characters at their size. */
   --container-words: 38rem;
 
@@ -253,7 +250,6 @@
     --evidence: var(--mark, var(--no-study-mark));
     --evidence-ink: var(--mark-ink);
     --disclosure: var(--sheet-ink-900);
-    --disclosure-ink: var(--sheet);
     --study: var(--field, var(--sheet-ink-900));
     --study-name: var(--sheet-ink-900);
     --on-study: var(--on-field, var(--sheet));
@@ -483,20 +479,15 @@
 /*
   What a part needs from the page round it, said once here so no place has to
   know it. The bar at the head of a study's sheet stays in the window, so
-  whatever takes focus scrolls to below it. The bar at the foot of a document
-  sticks inside its parent: a place that wraps it alone (for its margin) makes
-  that wrapper the box that sticks.
+  whatever takes focus scrolls to below it, and the bar at the foot of a
+  document keeps its own measured height clear the same way.
 */
 html:has([data-study-bar]) {
   scroll-padding-top: 3rem;
 }
 html:has([data-action-bar]) {
-  scroll-padding-bottom: 6rem;
-}
-:has(> [data-action-bar]:only-child) {
-  position: sticky;
-  bottom: 0;
-  z-index: 10;
+  /* ActionBar measures itself; the fallback is its height on one line. */
+  scroll-padding-bottom: calc(var(--action-bar-height, 4.5rem) + 1rem);
 }
 
 /*
@@ -506,15 +497,16 @@ html:has([data-action-bar]) {
   Marked: the study's marking ink, which only a person reading puts on a page.
 
   Both marks are drawn as backgrounds on the same box, so no word moves when a
-  person keeps a suggestion. The band stops short of the line's height, so
-  each line of a passage is its own stroke with white between, and reaches
-  just below the descenders, so the open mark's lower rail runs through no
-  letter.
+  person keeps a suggestion. The band is the whole box, the font's own height
+  with accents and descenders in it, so no part of a letter is left off the
+  band (in Night the words on it are dark and the sheet is too). It stops
+  short of the line's height, so each line of a passage is its own stroke with
+  the sheet between, and the open mark's rails run through no letter.
 */
 @utility mark-made {
   margin-inline: -0.12em;
   padding: 0 0.12em 0.1em;
-  background: linear-gradient(rgb(var(--evidence)), rgb(var(--evidence))) no-repeat 0 100% / 100% 84%;
+  background: linear-gradient(rgb(var(--evidence)), rgb(var(--evidence))) no-repeat 0 100% / 100% 100%;
   color: rgb(var(--evidence-ink));
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -545,8 +537,8 @@ html:has([data-action-bar]) {
   background-color: transparent;
   background-image: var(--rail), var(--rail), var(--cap), var(--cap);
   background-repeat: no-repeat;
-  background-size: 100% 1.5px, 100% 1.5px, 1.5px 84%, 1.5px 84%;
-  background-position: 0 16.5%, 0 100%, 0 100%, 100% 100%;
+  background-size: 100% 1.5px, 100% 1.5px, 1.5px 100%, 1.5px 100%;
+  background-position: 0 0, 0 100%, 0 100%, 100% 100%;
   color: inherit;
 
   @media (forced-colors: active) {

@@ -288,7 +288,7 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
       )}
 
       {notice ? (
-        <div ref={noticeRef} tabIndex={-1} className="mt-6 outline-none">
+        <div ref={noticeRef} tabIndex={-1} className="mt-6">
           <PlaceNotice
             notice={notice}
             draft={draft}
@@ -325,17 +325,15 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
       </div>
 
       {canEdit ? (
-        <div className="mt-12">
-          <ActionBar status={status} outcome={savedMessage}>
-            <Button onClick={tryIt}>{S.actions.tryIt}</Button>
-            {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
-            {notice?.kind === 'stale' ? null : (
-              <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
-                {saving ? S.actions.saving : S.actions.save}
-              </Button>
-            )}
-          </ActionBar>
-        </div>
+        <ActionBar className="mt-12" status={status} outcome={savedMessage}>
+          <Button onClick={tryIt}>{S.actions.tryIt}</Button>
+          {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
+          {notice?.kind === 'stale' ? null : (
+            <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
+              {saving ? S.actions.saving : S.actions.save}
+            </Button>
+          )}
+        </ActionBar>
       ) : (
         <div className="h-12" />
       )}

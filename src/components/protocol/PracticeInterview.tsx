@@ -78,7 +78,7 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
     // A participant's page is Paper, also inside a researcher's Night.
     <div data-theme="paper" className="min-h-dvh bg-paper-0 text-ink-700">
       <Disclosure className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <p ref={heading} tabIndex={-1} className="outline-none">{S.practice.band}</p>
+        <p ref={heading} tabIndex={-1}>{S.practice.band}</p>
         <button type="button" onClick={onBack} className="min-h-11 font-semibold underline underline-offset-2">
           {S.practice.back}
         </button>

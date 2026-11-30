@@ -45,6 +45,21 @@ const laws = [
     message: 'The dashed outline round what a participant is told (a preview, a practice, synthetic) has one look. Use Disclosure (docs/design/DIRECTION.md).',
   },
   {
+    name: 'ground',
+    // The classes that paint a study's colour, and the colour's own values.
+    regex: '(bg|text|border|decoration|outline|ring|fill|stroke)-(study|on-study|study-name)(?![\\w-])|bleed-study|(?<![\\w-])swatch(?![\\w-])|var\\(--(mark|field|on-field|study)(?![\\w-])',
+    only: ['StudyFrame.tsx', 'Lines.tsx', 'Ground.tsx', 'GroundChoice.tsx', 'Theme.tsx', 'Choice.tsx'],
+    message:
+      'A study’s colour comes through the frame parts: StudyFrame, PaperFrame, ParticipantPage, Ground, StudyRow, GroundChoice or ActionBar (docs/design/DIRECTION.md).',
+  },
+  {
+    name: 'focus',
+    // Tailwind 4's outline-none sets the outline style to none, and a later
+    // focus-visible:outline-[3px] only sets the width: nothing draws.
+    regex: 'outline-(none|hidden|0)(?![\\w-])',
+    message: 'Nothing turns the focus outline off: the global :focus-visible rule draws it for every part and place (docs/design/SYSTEM.md, Laws).',
+  },
+  {
     name: 'success',
     regex: '(text|bg|border|decoration|outline|ring|fill|stroke)-success|var\\(--success',
     message: 'Success has no colour: say what happened in words (docs/design/SYSTEM.md, Kill list).',
@@ -90,8 +105,8 @@ const listedBreaks = {
   'src/components/StudySetup.tsx': ['dialogs', 'success'],
   'src/components/StudyList.tsx': ['dialogs'],
   'src/components/Export.tsx': ['success'],
-  'src/components/DemoSimulation.tsx': ['evidence'],
-  'src/components/InterviewDetail.tsx': ['evidence'],
+  'src/components/DemoSimulation.tsx': ['evidence', 'focus'],
+  'src/components/InterviewDetail.tsx': ['evidence', 'focus'],
   'src/components/InterviewChat.tsx': ['serif'],
   // The specimen stands several pages in one, so it marks where each would begin.
   'src/app/dev/system/Specimen.tsx': ['ground'],

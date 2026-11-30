@@ -20,19 +20,20 @@ const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
   quiet: 'border-2 border-ink-900 px-5 text-body font-semibold text-ink-900 hover:bg-ink-900 hover:text-paper-1',
   // The padding widens the target; the negative margin keeps the words on the column's edge.
   text: TEXT_ACTION,
-  destructive: 'border-2 border-error px-5 text-body font-bold text-error hover:bg-error hover:text-paper-1',
+  destructive: 'border-2 border-error px-5 text-body font-bold text-error hover:underline hover:decoration-2 hover:underline-offset-4',
 }
 
 /**
  * A button, printed: solid ink is the one thing the screen is for; an ink
- * outline is the rest; underlined words are a control inside a row. Each
- * turns to its negative under the pointer. The one that deletes is outlined
+ * outline is the rest; underlined words are a control inside a row. Under
+ * the pointer, solid and outline turn to their negative; the one that deletes
+ * underlines its words instead. The one that deletes is outlined
  * and worded in the error ink, with the warning sign before its words, so it
  * is told apart without colour too; red is only ever ink, never a field.
  * Disabled means "not now" (nothing to save, a request running): it loses its
- * fill and its ink and its edge goes dashed, the system's sign for what is
- * not yet, so it reads on a study's colour too, where every ink is one; it
- * keeps its place. Something a person may never do is not rendered.
+ * fill and its ink and its edge goes dashed (a text action's underline goes
+ * dashed), the system's sign for what is not yet, so it reads on a study's
+ * colour too, where every ink is one; it keeps its place. Something a person may never do is not rendered.
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'quiet', className, children, ...props },
@@ -44,7 +45,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={cn(
         'inline-flex min-h-11 items-center justify-center gap-2 font-sans transition-colors md:min-h-10',
         variantClassName[variant],
-        'disabled:cursor-not-allowed disabled:border-dashed disabled:border-ink-400 disabled:bg-transparent disabled:font-medium disabled:text-ink-500 disabled:no-underline disabled:hover:bg-transparent disabled:hover:text-ink-500',
+        'disabled:cursor-not-allowed disabled:bg-transparent disabled:font-medium disabled:text-ink-500 disabled:hover:bg-transparent disabled:hover:text-ink-500',
+        variant === 'text'
+          ? 'disabled:underline disabled:decoration-dashed disabled:decoration-1'
+          : 'disabled:border-dashed disabled:border-ink-400 disabled:no-underline',
         className
       )}
       {...props}

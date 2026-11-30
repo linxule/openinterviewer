@@ -307,7 +307,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     >
       <div ref={rootRef}>
         {page.status === 'loading' ? null : page.status === 'deleted' ? (
-          <p data-deleted="" tabIndex={-1} className="font-sans text-body text-ink-900 outline-none">
+          <p data-deleted="" tabIndex={-1} className="font-sans text-body text-ink-900">
             {S.page.delete.deleted(number)}{' '}
             <Link href={href} className="text-action underline-offset-4 hover:underline">{S.page.all}</Link>
           </p>

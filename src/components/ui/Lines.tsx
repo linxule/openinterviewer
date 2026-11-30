@@ -241,7 +241,7 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
       role="group"
       aria-labelledby={sentenceId}
       tabIndex={-1}
-      className="max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans outline-none focus-visible:outline-[3px] motion-safe:animate-settle"
+      className="max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
     >
       <p id={sentenceId} className="text-body font-semibold text-ink-900">
         Copy this participant link now; its address won’t be shown again.

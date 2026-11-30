@@ -62,7 +62,7 @@ export function Block({ position, count, open = false, onOpen, controls, childre
       aria-hidden={open ? undefined : true}
       data-focus={open ? 'row' : undefined}
       tabIndex={open ? -1 : undefined}
-      className="w-7 shrink-0 pt-px font-sans text-body font-bold tabular-nums text-ink-900 outline-none"
+      className="w-7 shrink-0 pt-px font-sans text-body font-bold tabular-nums text-ink-900"
     >
       {position}
     </span>

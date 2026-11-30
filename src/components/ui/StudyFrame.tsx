@@ -28,7 +28,7 @@ export function PageHeading({ title, actions }: PageHeadingProps) {
   }, [title])
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 font-sans">
-      <h1 ref={ref} tabIndex={-1} className="text-title text-ink-900 outline-none focus-visible:outline-[3px]">
+      <h1 ref={ref} tabIndex={-1} className="text-title text-ink-900">
         {title}
       </h1>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -69,7 +69,7 @@ export interface StudyFrameProps {
  * once the head has gone it carries the study's name and the place, so a
  * phone and Night still say which study this is. In Paper the page round
  * the sheet is the field too. The browser title is
- * `placeTitle(heading, studyName)`, set by the place's page file.
+ * `placeTitle(heading, studyName)`, set by the shell (`components/shell/Study.tsx`).
  */
 export function StudyFrame({
   studyId,

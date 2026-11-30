@@ -129,4 +129,23 @@ describe('ActionBar after an action', () => {
     expect(said.closest('[role="status"], [aria-live]')).toBeNull();
     expect(screen.getByRole('status')).not.toHaveTextContent('Saved as version 2.');
   });
+
+  it('keeps its own height clear of whatever takes focus, however many lines it wraps to, and only while it is shown', async () => {
+    const { ActionBar } = await import('@/components/ui');
+    let resized: (() => void) | null = null;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resized = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const { container, unmount } = render(<ActionBar status="Your browser could not keep a copy of these changes.">{null}</ActionBar>);
+    const bar = container.querySelector<HTMLElement>('[data-action-bar]')!;
+    const root = document.documentElement;
+    Object.defineProperty(bar, 'offsetHeight', { configurable: true, value: 128 });
+    act(() => resized?.());
+    expect(root.style.getPropertyValue('--action-bar-height')).toBe('128px');
+    unmount();
+    expect(root.style.getPropertyValue('--action-bar-height')).toBe('');
+    vi.unstubAllGlobals();
+  });
 });
