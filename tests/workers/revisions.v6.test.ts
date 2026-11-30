@@ -10,6 +10,7 @@ import { alarmAt, count, DAY, HOUR, randomHex64, setMaintenance, sql, T0 } from 
 import { workspaceStub } from './helpers';
 import {
   answer,
+  answered,
   budget,
   finished,
   installProvider,
@@ -273,8 +274,8 @@ describe('links', () => {
     const studyId = await saveStudy({ unfinished: 'discard' });
     await saveNext(studyId, 1, { unfinished: 'keep' });
     const linkId = await makeLink(studyId);
-    const discarded = await opened(provider, studyId, { linkId, revision: 1 });
-    const kept = await opened(provider, studyId, { linkId, revision: 2 });
+    const discarded = await answered(provider, studyId, { linkId, revision: 1 });
+    const kept = await answered(provider, studyId, { linkId, revision: 2 });
     const elsewhere = await opened(provider, studyId, { revision: 2 });
     const revoke = () => workspaceStub().revokeLink({ actor: EDITOR, linkId, now: T0 + HOUR });
 
@@ -292,8 +293,9 @@ describe('interviews in progress', () => {
   it('counts them by version, and ends them all with a report of what was kept', async () => {
     const studyId = await saveStudy({ unfinished: 'discard' });
     await saveNext(studyId, 1, { unfinished: 'keep' });
-    const first = await opened(provider, studyId, { revision: 1 });
-    const second = await opened(provider, studyId, { revision: 2 });
+    const first = await answered(provider, studyId, { revision: 1 });
+    const second = await answered(provider, studyId, { revision: 2 });
+    // Kept unfinished by its version, but nothing was said in it yet.
     const third = await opened(provider, studyId, { revision: 2 });
     await finished(provider, studyId, { revision: 2 });
 
@@ -322,13 +324,14 @@ describe('interviews in progress', () => {
 
     const ended = await workspaceStub().endInProgress({ actor: EDITOR, studyId, now: T0 + HOUR });
 
-    expect(ended).toEqual({ status: 'ended', ended: 3, kept: 2, deleted: 1 });
+    expect(ended).toEqual({ status: 'ended', ended: 3, kept: 1, deleted: 2 });
     expect(await state(first)).toMatchObject({ status: 'ended', how: 'ended-by-researcher', interviewId: null });
     expect(await state(second)).toMatchObject({ status: 'ended', how: 'ended-by-researcher', interviewId: `session-${second.sessionDigest}` });
+    expect(await state(third)).toMatchObject({ status: 'ended', how: 'ended-by-researcher', interviewId: null });
     expect(await count('turns', 'session_digest = ?', first.sessionDigest)).toBe(0);
-    expect(await count('turns', 'session_digest = ?', third.sessionDigest)).toBe(1);
+    expect(await count('turns', 'session_digest = ?', second.sessionDigest)).toBe(3);
     expect(await sql('SELECT number, ending FROM interviews WHERE study_id = ? ORDER BY number', studyId)).toEqual([
-      { number: 1, ending: 'finished' }, { number: 2, ending: 'ended-by-researcher' }, { number: 3, ending: 'ended-by-researcher' },
+      { number: 1, ending: 'finished' }, { number: 2, ending: 'ended-by-researcher' },
     ]);
     // An unfinished interview is read only when the researcher asks.
     expect(await count('analysis_runs')).toBe(1);
@@ -338,7 +341,7 @@ describe('interviews in progress', () => {
 
   it('reads one left for a day as lapsed before any sweep, and records it at the hour it lapsed', async () => {
     const studyId = await saveStudy({ unfinished: 'keep' });
-    const idle = await opened(provider, studyId);
+    const idle = await answered(provider, studyId);
     const stub = workspaceStub();
     const [{ last_turn_at: lastTurnAt }] = await sql<{ last_turn_at: number }>('SELECT last_turn_at FROM sessions');
 

@@ -163,11 +163,17 @@ export async function opened(provider: Provider, studyId: string, options: Param
   return sitting;
 }
 
-/** A participant whose interview ended by their own Finish, after one answer. */
-export async function finished(provider: Provider, studyId: string, options: Parameters<typeof sit>[1] = {}): Promise<Sitting> {
+/** A participant who has given one answer and had the interviewer's reply. */
+export async function answered(provider: Provider, studyId: string, options: Parameters<typeof sit>[1] = {}): Promise<Sitting> {
   const sitting = await opened(provider, studyId, options);
   provider.say('And then?');
   expect((await answer(sitting, 'It grew faster than we could hire.', crypto.randomUUID(), options.now ?? T0)).status).toBe('recorded');
+  return sitting;
+}
+
+/** A participant whose interview ended by their own Finish, after one answer. */
+export async function finished(provider: Provider, studyId: string, options: Parameters<typeof sit>[1] = {}): Promise<Sitting> {
+  const sitting = await answered(provider, studyId, options);
   expect(await workspaceStub().finishSession({ sessionDigest: sitting.sessionDigest, now: options.now ?? T0 })).toEqual({ status: 'finished' });
   return sitting;
 }

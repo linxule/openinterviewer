@@ -135,18 +135,27 @@ export function queueFirstReading(ws: WorkspaceContext, interviewId: string, ses
 }
 
 /**
- * Ends an open session, inside the caller's transaction. A complete interview
- * is kept; an unfinished one is kept when the version it ran under says so; a
- * withdrawn one never. A kept interview takes the study's next number. One
- * that is not kept loses its turns here. A call still running is settled: its
- * reply, if it comes, is not recorded.
+ * Whether a session ending as `how` keeps an interview. One the participant
+ * gave no answer in, or left, is never kept; otherwise a complete one is, and
+ * an unfinished one when its version says so.
+ */
+function keeps(ws: WorkspaceContext, sessionDigest: string, how: SessionEnd, unfinished: Protocol['unfinished'] | undefined): boolean {
+  if (how === 'withdrawn' || (!isComplete(how) && unfinished !== 'keep')) return false;
+  return ws.sql.exec(`SELECT 1 FROM turns WHERE session_digest = ? AND role = 'participant' LIMIT 1`, sessionDigest).toArray().length > 0;
+}
+
+/**
+ * Ends an open session, inside the caller's transaction, keeping its interview
+ * as `keeps` says. A kept interview takes the study's next number, and a
+ * complete one queues its first reading. One that is not kept loses its turns
+ * here. A call still running is settled: its reply, if it comes, is not
+ * recorded.
  */
 export function endSession(ws: WorkspaceContext, session: SessionRow, how: SessionEnd, at: number): { kept: boolean } {
   const { sql } = ws;
   const digest = session.id_digest;
   sql.exec(`UPDATE sessions SET ended_at = ?, ended_how = ? WHERE id_digest = ?`, at, how, digest);
-  const kept = how !== 'withdrawn'
-    && (isComplete(how) || readStoredRevision(ws, session.study_id, session.revision)?.protocol.unfinished === 'keep');
+  const kept = keeps(ws, digest, how, readStoredRevision(ws, session.study_id, session.revision)?.protocol.unfinished);
   if (!kept) {
     sql.exec(`DELETE FROM turn_attempts WHERE session_digest = ?`, digest);
     sql.exec(`DELETE FROM turns WHERE session_digest = ?`, digest);
@@ -165,8 +174,7 @@ export function endSession(ws: WorkspaceContext, session: SessionRow, how: Sessi
     `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     interviewId, session.study_id, session.accepted_at, at, number, digest, how,
   );
-  const answered = sql.exec(`SELECT 1 FROM turns WHERE session_digest = ? AND role = 'participant' LIMIT 1`, digest).toArray().length > 0;
-  if (isComplete(how) && answered) queueFirstReading(ws, interviewId, session, at);
+  if (isComplete(how)) queueFirstReading(ws, interviewId, session, at);
   bumpMutationSeq(sql, at);
   return { kept };
 }
@@ -615,7 +623,9 @@ export const sessionState: OpenStep<'sessionState'> = async (ws, input) => {
       }
       const lapses = lapsesAt(session);
       // The interview a lapse keeps has this id once the lapse is recorded.
-      if (input.now >= lapses) return { status: 'ended', page, how: 'lapsed', interviewId: protocol.unfinished === 'keep' ? interviewId : null };
+      if (input.now >= lapses) {
+        return { status: 'ended', page, how: 'lapsed', interviewId: keeps(ws, session.id_digest, 'lapsed', protocol.unfinished) ? interviewId : null };
+      }
       const turns = readTurns(ws, session.id_digest);
       const last = turns.at(-1);
       const attempt = last?.role === 'interviewer' ? null : latestAttempt(ws, session.id_digest, last?.seq ?? 0);

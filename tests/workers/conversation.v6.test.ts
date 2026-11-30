@@ -8,12 +8,13 @@ import { MAX_ANSWER_CHARS, type Turn } from '../../src/lib/conversation/types';
 import { RELEASE } from '../../src/lib/release';
 import { MODEL_INPUT_CHARS } from '../../src/lib/prompts/interview';
 import { count, randomHex64, sql, T0 } from './fixtures';
-import { beginTurn } from '../../cloudflare/workspace/conversation';
+import { beginTurn, SESSION_IDLE_MS } from '../../cloudflare/workspace/conversation';
 import { workspaceStub } from './helpers';
 import {
   answer,
   budget,
   contextOf,
+  finished,
   installProvider,
   MINUTE,
   opened,
@@ -279,12 +280,28 @@ describe('an ending', () => {
     expect(await state(sitting)).toMatchObject({ status: 'ended', how: 'withdrawn', interviewId: null });
   });
 
-  it('queues no reading of an interview finished without an answer', async () => {
-    const studyId = await saveStudy();
-    const sitting = await opened(provider, studyId);
-    expect(await workspaceStub().finishSession({ sessionDigest: sitting.sessionDigest, now: T0 + MINUTE })).toEqual({ status: 'finished' });
-    expect(await sql('SELECT number, ending FROM interviews WHERE study_id = ?', studyId)).toEqual([{ number: 1, ending: 'finished' }]);
+  it('keeps no interview of a session that ends before the first answer, even when its version keeps unfinished ones', async () => {
+    const studyId = await saveStudy({ unfinished: 'keep' });
+    const stub = workspaceStub();
+    const early = await opened(provider, studyId);
+    const idle = await opened(provider, studyId);
+    const [{ last_turn_at: lastTurnAt }] = await sql<{ last_turn_at: number }>('SELECT last_turn_at FROM sessions WHERE id_digest = ?', idle.sessionDigest);
+    const lapses = lastTurnAt + SESSION_IDLE_MS;
+
+    expect(await stub.finishSession({ sessionDigest: early.sessionDigest, now: T0 + MINUTE })).toEqual({ status: 'finished' });
+    expect(await state(early)).toMatchObject({ status: 'ended', how: 'finished', interviewId: null });
+    // A lapse reads the same before the sweep records it as after.
+    expect(await state(idle, lapses)).toMatchObject({ status: 'ended', how: 'lapsed', interviewId: null });
+    expect(await stub.finishSession({ sessionDigest: idle.sessionDigest, now: lapses }))
+      .toEqual({ status: 'already-ended', how: 'lapsed', kept: false });
+    expect(await state(idle, lapses)).toMatchObject({ status: 'ended', how: 'lapsed', interviewId: null });
+
+    expect(await sql('SELECT ended_how FROM sessions ORDER BY ended_how')).toEqual([{ ended_how: 'finished' }, { ended_how: 'lapsed' }]);
+    expect(await count('interviews')).toBe(0);
     expect(await count('analysis_runs')).toBe(0);
+    // No number was spent on them.
+    await finished(provider, studyId);
+    expect(await sql('SELECT number FROM interviews WHERE study_id = ?', studyId)).toEqual([{ number: 1 }]);
   });
 });
 
