@@ -27,7 +27,7 @@ export const ADMIN_TOKEN = 'fixture-cf-admin-token-0123456789abcdefghij';
 export const RUN_TOKEN = 'fixture-aig-run-token-0123456789abcdefghijkl';
 
 export function stdinSecrets(overrides = {}) {
-  return JSON.stringify({ ADMIN_PASSWORD: PASSWORD, GEMINI_API_KEY: PROVIDER_KEY, ...overrides });
+  return JSON.stringify({ ADMIN_PASSWORD: PASSWORD, GEMINI_API_KEY: PROVIDER_KEY, CF_AI_GATEWAY_TOKEN: RUN_TOKEN, ...overrides });
 }
 
 export function buildArtifact(artifactDir, commit, { status = 'passed' } = {}) {
@@ -283,7 +283,11 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
   const artifactDir = path.join(dir, 'artifact');
   const bin = path.join(dir, 'bin');
   mkdirSync(bin);
-  writeState(initialState(overrides), stateFile);
+  const initial = initialState(overrides);
+  // The account accepts the synthetic management token and Run token.
+  initial.gatewayApi.adminTokenDigest ??= digest(ADMIN_TOKEN);
+  if (initial.gatewayApi.runTokenDigests.length === 0) initial.gatewayApi.runTokenDigests = [digest(RUN_TOKEN)];
+  writeState(initial, stateFile);
   wrapper(path.join(bin, 'wrangler.mjs'), path.join(FIXTURES, 'fake-wrangler.mjs'), stateFile, capture);
   wrapper(path.join(bin, 'deploy.mjs'), path.join(FIXTURES, 'fake-deploy.mjs'), stateFile, capture);
   wrapper(path.join(bin, 'git.mjs'), path.join(FIXTURES, 'fake-git.mjs'), stateFile, capture);
@@ -342,7 +346,16 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
           '--wait-seconds', '1',
         ]
         : [];
-      const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: process.env.TMPDIR ?? os.tmpdir(), FAKE_HTTP_BASE: origin.url, ...extraEnv };
+      const env = {
+        PATH: process.env.PATH,
+        HOME: dir,
+        TMPDIR: process.env.TMPDIR ?? os.tmpdir(),
+        FAKE_HTTP_BASE: origin.url,
+        CF_AI_GATEWAY_ADMIN_TOKEN: ADMIN_TOKEN,
+        ...extraEnv,
+      };
+      // `env: { NAME: undefined }` removes a default, such as the management token.
+      for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name];
       return new Promise((resolve, reject) => {
         const child = spawn(process.execPath, ['--import', pathToFileURL(path.join(FIXTURES, 'fetch-preload.mjs')).href, SETUP, command, ...args, ...defaults], {
           cwd: ROOT,
@@ -393,6 +406,7 @@ export function filesUnder(dir) {
 export const ALL_SECRET_NAMES = [
   'ADMIN_PASSWORD',
   'ANALYSIS_RECOVERY_EPOCH',
+  'CF_AI_GATEWAY_TOKEN',
   'GEMINI_API_KEY',
   'OPERATOR_TOKEN',
   'PARTICIPANT_TOKEN_SECRET',
@@ -418,7 +432,7 @@ export function assertNoSecretLeak(sandbox, runs, extraValues = []) {
   for (const value of values) {
     for (const [where, text] of texts) assert.ok(!text.includes(value), `a secret value leaked into ${where}`);
   }
-  const secretNames = new Set([...ALL_SECRET_NAMES, ...Object.values(PROVIDER_KEYS), 'CF_AI_GATEWAY_TOKEN', 'CF_AI_GATEWAY_ADMIN_TOKEN']);
+  const secretNames = new Set([...ALL_SECRET_NAMES, ...Object.values(PROVIDER_KEYS), 'CF_AI_GATEWAY_ADMIN_TOKEN']);
   for (const entry of sandbox.state().invocations) {
     for (const name of entry.env) assert.ok(!secretNames.has(name), `${entry.tool} received ${name} in its environment`);
   }

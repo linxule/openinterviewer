@@ -63,8 +63,6 @@ export const PHASES = [
   'preflight',
   'identity',
   'resources',
-  // Cloudflare AI Gateway transport only; a direct installation
-  // never records it (state.phaseDone treats it as done).
   'ai-gateway',
   'config',
   'deploy-initial',
@@ -76,8 +74,7 @@ export const PHASES = [
 ];
 
 /**
- * 2 adds `providerKeys`, `aiTransport`, `secretEvents` and the generalized
- * `pendingChange`; a format-1 receipt is migrated in memory on read
+ * 2 adds `providerKeys`, `secretEvents` and the generalized `pendingChange`; a format-1 receipt is migrated in memory on read
  * (state.readReceipt) and written back as 2; the first write keeps the
  * original bytes as receipt.format1.json for a rollback to a release from
  * before format 2 (state.writeReceipt).
@@ -85,9 +82,12 @@ export const PHASES = [
 export const RECEIPT_FORMAT_VERSION = 2;
 export const SUPPORTED_RECEIPT_FORMATS = [1, 2];
 
-/** AI_TRANSPORT values the installer writes. */
-export const AI_TRANSPORTS = ['direct', 'cloudflare-gateway'];
-export const GATEWAY_TRANSPORT = 'cloudflare-gateway';
+/**
+ * The AI_TRANSPORT var of every installation config, and the `aiTransport`
+ * the Worker's readiness endpoint must report: provider requests go through
+ * the installation's own Cloudflare AI Gateway.
+ */
+export const AI_TRANSPORT = 'cloudflare-gateway';
 /** The AI Gateway Run token: a Worker secret, supplied on protected input. */
 export const GATEWAY_TOKEN_SECRET = 'CF_AI_GATEWAY_TOKEN';
 /**
@@ -186,13 +186,6 @@ export function validateAnalysisLanguage(value, option = '--analysis-language') 
   return code === 'en' ? null : code;
 }
 
-export function validateAiTransport(value, option = '--ai-transport') {
-  if (!AI_TRANSPORTS.includes(value)) {
-    throw new InstallerError(`${option} must be ${AI_TRANSPORTS.join(' or ')}`, { exitCode: REFUSED });
-  }
-  return value;
-}
-
 export function validateJurisdiction(value) {
   if (!Object.hasOwn(JURISDICTIONS, value)) {
     throw new InstallerError('--jurisdiction must be eu, fedramp or none', { exitCode: REFUSED });
@@ -223,18 +216,14 @@ export function deriveNames(install, environment) {
   return names;
 }
 
-/**
- * Every secret an installation binds, for its recorded provider keys and
- * transport. A Run token left bound after a switch back to direct is allowed
- * but not required (it is never sent there).
- */
-export function requiredSecretNames(providerKeys, aiTransport = 'direct') {
+/** Every secret an installation binds, for its recorded provider keys. */
+export function requiredSecretNames(providerKeys) {
   return [
     PASSWORD_SECRET,
     ...GENERATED_SECRETS,
     EPOCH_SECRET,
     ...providerKeys.map((provider) => PROVIDER_KEYS[provider]),
-    ...(aiTransport === GATEWAY_TRANSPORT ? [GATEWAY_TOKEN_SECRET] : []),
+    GATEWAY_TOKEN_SECRET,
   ];
 }
 

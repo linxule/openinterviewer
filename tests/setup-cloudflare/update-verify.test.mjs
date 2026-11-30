@@ -19,15 +19,13 @@ async function installed(t, overrides = {}) {
 
 const UPDATE = ['--install', 'acme', '--env', 'production', '--yes'];
 
-/** The deployed Worker (not the local config) switched to a valid Cloudflare AI Gateway route. */
-function onGateway(state) {
-  const worker = state.workers['oi-acme'];
-  Object.assign(worker.vars, { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' });
-  worker.secrets.CF_AI_GATEWAY_TOKEN = 'fixture-digest';
+/** The deployed Worker (not the local config) runs a valid direct route, which the Worker still accepts. */
+function onDirect(state) {
+  Object.assign(state.workers['oi-acme'].vars, { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' });
 }
 
-function holdOnGateway(state) {
-  onGateway(state);
+function holdOnDirect(state) {
+  onDirect(state);
   for (const object of Object.values(state.objects)) object.maintenance = 'draining';
 }
 
@@ -309,8 +307,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     assert.equal(run.code, 0, run.output);
     const plan = JSON.parse(run.stdout);
     assert.equal(plan.status, 'complete');
-    assert.deepEqual(plan.resources.map((resource) => resource.action), ['reuse', 'reuse', 'reuse']);
-    assert.equal(plan.secrets.alreadySet.length, 7);
+    assert.deepEqual(plan.resources.map((resource) => resource.action), ['reuse', 'reuse', 'reuse', 'reuse']);
+    assert.equal(plan.secrets.alreadySet.length, 8);
     assert.deepEqual(plan.secrets.generate, []);
     assert.equal(plan.vars.WORKSPACE_BOOTSTRAP, '');
     assert.equal(plan.vars.APP_BASE_URL, ORIGIN);
@@ -349,8 +347,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   for (const [label, prepare, code, status] of [
     ['a held workspace', (state) => { for (const object of Object.values(state.objects)) object.maintenance = 'draining'; }, 3, 'held-maintenance'],
-    ['a held workspace whose Worker runs another AI transport', holdOnGateway, 1, 'not-ready'],
-    ['a ready Worker on another AI transport', onGateway, 1, 'not-ready'],
+    ['a held workspace whose Worker runs another AI transport', holdOnDirect, 1, 'not-ready'],
+    ['a ready Worker on another AI transport', onDirect, 1, 'not-ready'],
   ]) {
     test(`verify reports ${label} as ${status}`, async (t) => {
       const sandbox = await installed(t);
@@ -359,9 +357,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
       assert.equal(run.code, code, run.output);
       const result = JSON.parse(run.stdout);
       assert.equal(result.status, status);
-      assert.equal(result.aiTransport, 'direct');
       assert.deepEqual(result.config.diffs, []);
-      assert.equal(result.checks.find((check) => check.id === 'readiness.aiTransport').detail.includes(`aiTransport=${status === 'not-ready' ? 'cloudflare-gateway' : 'direct'}`), true);
+      assert.equal(result.checks.find((check) => check.id === 'readiness.aiTransport').detail.includes(`aiTransport=${status === 'not-ready' ? 'direct' : 'cloudflare-gateway'}`), true);
     });
   }
 
@@ -507,8 +504,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
   });
 
   for (const [label, edit, pattern] of [
-    ['gateway identifiers on a direct installation', (vars) => ({ ...vars, CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' }), /vars\.CF_AI_GATEWAY_ACCOUNT_ID[\s\S]*vars\.CF_AI_GATEWAY_ID/],
-    ['the gateway transport on a direct installation', (vars) => ({ ...vars, AI_TRANSPORT: 'cloudflare-gateway' }), /vars\.AI_TRANSPORT/],
+    ['another gateway than the receipt records', (vars) => ({ ...vars, CF_AI_GATEWAY_ID: 'oi-other' }), /vars\.CF_AI_GATEWAY_ID/],
+    ['the direct transport', (vars) => ({ ...vars, AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }), /vars\.AI_TRANSPORT[\s\S]*vars\.CF_AI_GATEWAY_ACCOUNT_ID[\s\S]*vars\.CF_AI_GATEWAY_ID/],
     ['an analysis language the receipt does not record', (vars) => ({ ...vars, ANALYSIS_LANGUAGE: 'fr' }), /vars\.ANALYSIS_LANGUAGE/],
   ]) {
     test(`verify reports config-mismatch for ${label}`, async (t) => {
@@ -597,21 +594,19 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     ['a bootstrap config', null, (config) => { config.vars.WORKSPACE_BOOTSTRAP = 'open'; }, 1, 'config-mismatch', /WORKSPACE_BOOTSTRAP is "open"/],
     ['a config without an origin', null, (config) => { config.vars.APP_BASE_URL = ''; }, 1, 'config-mismatch', /vars\.APP_BASE_URL is empty/],
     ['a non-HTTPS origin', null, (config) => { config.vars.APP_BASE_URL = 'http://interviews.example.org'; }, 1, 'config-mismatch', /vars\.APP_BASE_URL: /],
-    ['an unsupported AI transport', null, (config) => { config.vars.AI_TRANSPORT = 'gateway'; }, 1, 'config-mismatch', /vars\.AI_TRANSPORT: expected "direct" or "cloudflare-gateway", found "gateway"/],
+    ['an unsupported AI transport', null, (config) => { config.vars.AI_TRANSPORT = 'gateway'; }, 1, 'config-mismatch', /vars\.AI_TRANSPORT: expected .*found "gateway"/],
     ['a malformed workspace id', null, (config) => { config.vars.WORKSPACE_ID = 'ws_nope'; }, 1, 'config-mismatch', /vars\.WORKSPACE_ID is not ws_/],
     ['an unsupported jurisdiction', null, (config) => { config.vars.WORKSPACE_JURISDICTION = 'us'; }, 1, 'config-mismatch', /vars\.WORKSPACE_JURISDICTION "us" is not eu, fedramp or empty/],
-    // Both directions: the Worker would report not-ready after a CI promotion of either config.
-    ['gateway identifiers on direct', null, (config) => { config.vars.CF_AI_GATEWAY_ACCOUNT_ID = 'a'.repeat(32); config.vars.CF_AI_GATEWAY_ID = 'oi-acme'; }, 1, 'config-mismatch', /must be empty with AI_TRANSPORT "direct"/],
-    ['a gateway account id alone on direct', null, (config) => { config.vars.CF_AI_GATEWAY_ACCOUNT_ID = 'a'.repeat(32); }, 1, 'config-mismatch', /must be empty with AI_TRANSPORT "direct"/],
-    ['the gateway transport without identifiers', null, (config) => { config.vars.AI_TRANSPORT = 'cloudflare-gateway'; }, 1, 'config-mismatch', /vars\.CF_AI_GATEWAY_ACCOUNT_ID is empty[\s\S]*vars\.CF_AI_GATEWAY_ID is empty/],
-    ['the gateway transport with the default gateway', null, (config) => { Object.assign(config.vars, { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'default' }); }, 1, 'config-mismatch', /CF_AI_GATEWAY_ID is not a gateway id other than default/],
-    ['the gateway transport with a malformed account id', null, (config) => { Object.assign(config.vars, { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: 'A'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' }); }, 1, 'config-mismatch', /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
+    ['the gateway transport without identifiers', null, (config) => { Object.assign(config.vars, { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }); }, 1, 'config-mismatch', /vars\.CF_AI_GATEWAY_ACCOUNT_ID is empty[\s\S]*vars\.CF_AI_GATEWAY_ID is empty/],
+    ['the default gateway', null, (config) => { config.vars.CF_AI_GATEWAY_ID = 'default'; }, 1, 'config-mismatch', /CF_AI_GATEWAY_ID is not a gateway id other than default/],
+    ['a malformed account id', null, (config) => { config.vars.CF_AI_GATEWAY_ACCOUNT_ID = 'A'.repeat(32); }, 1, 'config-mismatch', /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
+    ['a direct config', null, (config) => { Object.assign(config.vars, { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }); }, 1, 'config-mismatch', /vars\.AI_TRANSPORT is "direct"/],
     ['a not-ready deployment', (state) => { state.http.forceNotReady = true; }, null, 1, 'not-ready', null],
     ['an origin no Worker answers', null, (config) => { config.vars.APP_BASE_URL = 'https://elsewhere.example.org'; }, 1, 'not-ready', null],
     ['a held (drained) workspace', (state) => { for (const object of Object.values(state.objects)) object.maintenance = 'draining'; }, null, 3, 'held-maintenance', null],
-    // A held Worker on another transport than the config is not "held", it is not ready.
-    ['a held workspace whose Worker runs the gateway transport', (state) => { holdOnGateway(state); }, null, 1, 'not-ready', null],
-    ['a ready Worker on the gateway transport', (state) => { onGateway(state); }, null, 1, 'not-ready', null],
+    // A held Worker on another transport than cloudflare-gateway is not "held", it is not ready.
+    ['a held workspace whose Worker runs the direct transport', holdOnDirect, null, 1, 'not-ready', null],
+    ['a ready Worker on the direct transport', onDirect, null, 1, 'not-ready', null],
   ]) {
     test(`verify --config reports ${label}`, async (t) => {
       const sandbox = await installed(t);

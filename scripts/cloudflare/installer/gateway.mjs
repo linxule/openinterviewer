@@ -394,8 +394,8 @@ export async function assertNoForeignGateway({ api, names, accountId, record = n
 }
 
 /**
- * The gateway this installation observed is gone: deleted in the dashboard
- * (the installer never deletes one) while the installation was on direct.
+ * The gateway this installation observed is gone before the ai-gateway phase
+ * recorded it: deleted in the dashboard (the installer never deletes one).
  * Its observation and create attempts vouched for that gateway only, so they
  * are moved to `superseded`; the gateway created next is observed afresh, and
  * a lost reply is settled by this run's attempt alone.
@@ -428,7 +428,8 @@ export async function runGatewayProbe({ receipt, runToken, out, fetchImpl = defa
 }
 
 /**
- * The `ai-gateway` phase, also run by update --change-ai-transport:
+ * The `ai-gateway` phase, run by apply and by update while the receipt does
+ * not record it:
  *  1. read the gateway; adopt it only on evidence, otherwise record an
  *     attempt, create it with GATEWAY_CREATE_SETTINGS and read it back (a recorded
  *     gateway that no longer exists is superseded first);

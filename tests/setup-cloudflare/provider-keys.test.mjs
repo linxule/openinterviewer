@@ -3,14 +3,15 @@
 // secret upload and no deploy. Against the simulated account only.
 
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ROOT, readJsonc } from '../../scripts/cloudflare/lib.mjs';
-import { buildInstallationConfig, migrateReceipt, readReceipt } from '../../scripts/cloudflare/installer/state.mjs';
+import { SecretRegistry, buildInstallationConfig, format1CopyPath, migrateReceipt, readReceipt, writeReceipt } from '../../scripts/cloudflare/installer/state.mjs';
 import { digest } from './fixtures/fake-state.mjs';
-import { PROVIDER_KEY, applyArgs, assertNoSecretLeak, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
+import { PROVIDER_KEY, RUN_TOKEN, applyArgs, assertNoSecretLeak, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V1_STAGING = path.join(HERE, 'fixtures', 'receipt-v1-staging.json');
@@ -48,14 +49,13 @@ describe('receipt format 2', () => {
     const v2 = migrateReceipt(structuredClone(v1));
     assert.equal(v2.formatVersion, 2);
     assert.deepEqual(v2.providerKeys, ['gemini']);
-    assert.equal(v2.aiTransport, 'direct');
     assert.deepEqual(v2.secretEvents, []);
     assert.equal(v2.pendingChange, undefined);
-    const { formatVersion: _a, providerKeys: _b, aiTransport: _c, secretEvents: _d, ...rest } = v2;
+    const { formatVersion: _a, providerKeys: _b, secretEvents: _d, ...rest } = v2;
     const { formatVersion: _e, ...original } = v1;
     assert.deepEqual(rest, original);
-    // The new fields sit next to the provider they describe.
-    assert.deepEqual(Object.keys(v2).slice(Object.keys(v2).indexOf('provider'), Object.keys(v2).indexOf('provider') + 3), ['provider', 'providerKeys', 'aiTransport']);
+    // The key set sits next to the provider it describes.
+    assert.deepEqual(Object.keys(v2).slice(Object.keys(v2).indexOf('provider'), Object.keys(v2).indexOf('provider') + 2), ['provider', 'providerKeys']);
   });
 
   test('a v1 provider history and an unfinished v1 provider change migrate to key sets and a pending change', () => {
@@ -74,7 +74,6 @@ describe('receipt format 2', () => {
     const receipt = JSON.parse(readFileSync(file, 'utf8'));
     for (const [label, broken, pattern] of [
       ['a key set without the default provider', { ...receipt, providerKeys: ['claude'] }, /lacks the default provider gemini/],
-      ['an unknown transport', { ...receipt, aiTransport: 'gateway' }, /aiTransport "gateway" is not supported/],
       ['a future format', { ...receipt, formatVersion: 3 }, /unsupported formatVersion 3/],
     ]) {
       writeFileSync(file, `${JSON.stringify(broken, null, 2)}\n`);
@@ -91,7 +90,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     const [bulk, ...others] = bulkCalls(sandbox);
     assert.equal(others.length, 0);
     assert.deepEqual(bulk.names, [
-      'ADMIN_PASSWORD', 'ANALYSIS_RECOVERY_EPOCH', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY',
+      'ADMIN_PASSWORD', 'ANALYSIS_RECOVERY_EPOCH', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN', 'GEMINI_API_KEY', 'OPENAI_API_KEY',
       'OPENROUTER_API_KEY', 'OPERATOR_TOKEN', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'SESSION_SECRET',
     ]);
     const secrets = sandbox.state().workers['oi-acme'].secrets;
@@ -324,7 +323,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     assert.equal(added.code, 0, added.output);
   });
 
-  test('the staging-shaped v1 receipt upgrades on its first key operation and binds the other three keys without a deploy', async (t) => {
+  test('the staging-shaped v1 receipt: a key operation waits for the plain update that provisions its gateway, which keeps the v1 bytes', async (t) => {
     const v1 = JSON.parse(readFileSync(V1_STAGING, 'utf8'));
     const sandbox = await createSandbox(t, { state: { accounts: [{ id: v1.accountId, name: 'Staging fixture' }], subdomain: 'example' } });
     const dir = sandbox.installDir('example-studio', 'staging');
@@ -346,23 +345,37 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
       state.objects[`${v1.names.worker}|${v1.workspaceId}|eu`] = { maintenance: 'open', bootstrap: 'open', initializedAt: v1.phases['workspace-init'] };
     });
 
-    const run = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', '--add-provider-key', 'claude,openai,openrouter', '--secrets-stdin', '--yes'], {
-      input: JSON.stringify(KEYS),
-    });
-    assert.equal(run.code, 0, run.output);
-    const state = sandbox.state();
-    assert.deepEqual(state.deploys, [], 'no deploy');
-    assert.deepEqual(state.secretBulkCalls.map((call) => call.names), [['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']]);
-    const receipt = sandbox.receipt('example-studio', 'staging');
+    // A format-1 receipt predates the gateway: only a plain update may run.
+    const addKeys = ['--install', 'example-studio', '--env', 'staging', '--add-provider-key', 'claude,openai,openrouter', '--secrets-stdin', '--yes'];
+    const refused = await sandbox.run('update', addKeys, { input: JSON.stringify(KEYS) });
+    assert.equal(refused.code, 2, refused.output);
+    assert.match(refused.stderr, /was deployed without its Cloudflare AI Gateway/);
+    assert.deepEqual(readFileSync(path.join(dir, 'receipt.json')), readFileSync(V1_STAGING), 'a refusal writes nothing');
+
+    const provision = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', '--secrets-stdin', '--yes'], { input: JSON.stringify({ CF_AI_GATEWAY_TOKEN: RUN_TOKEN }) });
+    assert.equal(provision.code, 0, provision.output);
+    let receipt = sandbox.receipt('example-studio', 'staging');
     assert.equal(receipt.formatVersion, 2);
-    assert.deepEqual(receipt.providerKeys, ['gemini', 'claude', 'openai', 'openrouter']);
-    assert.equal(receipt.provider, 'gemini');
-    for (const field of ['workspaceId', 'epochFingerprint', 'names', 'origin', 'workersDevUrl', 'resources', 'phases', 'deployments', 'operatorToken', 'secrets', 'createdAt']) {
+    assert.equal(receipt.aiGateway.id, 'oi-example-studio-staging');
+    assert.equal(sandbox.state().workers[v1.names.worker].vars.AI_TRANSPORT, 'cloudflare-gateway');
+    for (const field of ['workspaceId', 'epochFingerprint', 'names', 'origin', 'workersDevUrl', 'resources', 'operatorToken', 'secrets', 'createdAt']) {
       assert.deepEqual(receipt[field], v1[field], `${field} preserved`);
     }
+    assert.deepEqual(receipt.deployments.slice(0, v1.deployments.length), v1.deployments);
+    assert.deepEqual(Object.keys(receipt.phases).filter((phase) => phase !== 'ai-gateway'), Object.keys(v1.phases));
+
+    const deploys = sandbox.state().deploys.length;
+    const run = await sandbox.run('update', addKeys, { input: JSON.stringify(KEYS) });
+    assert.equal(run.code, 0, run.output);
+    const state = sandbox.state();
+    assert.equal(state.deploys.length, deploys, 'no deploy');
+    assert.deepEqual(state.secretBulkCalls.map((call) => call.names).at(-1), ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
+    receipt = sandbox.receipt('example-studio', 'staging');
+    assert.deepEqual(receipt.providerKeys, ['gemini', 'claude', 'openai', 'openrouter']);
+    assert.equal(receipt.provider, 'gemini');
     assert.equal(receipt.lastVerification.status, 'ready');
     assert.deepEqual(JSON.parse(readFileSync(V1_STAGING, 'utf8')), v1, 'the fixture itself is untouched');
-    assertNoSecretLeak(sandbox, [run], Object.values(KEYS));
+    assertNoSecretLeak(sandbox, [refused, provision, run], [...Object.values(KEYS), RUN_TOKEN]);
 
     // The migration kept the original for a rollback to a pre-format-2 release: byte-identical, same mode.
     const copy = path.join(dir, 'receipt.format1.json');
@@ -376,23 +389,32 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     assert.equal(again.code, 0, again.output);
     assert.equal(statSync(copy).ino, first.ino, 'written exactly once');
     assert.deepEqual(readFileSync(copy), original);
+  });
 
-    // Rolled back and forward again: the older installer recorded its own deployments in the restored
-    // format-1 receipt. The next migration keeps that newer receipt as the copy (a second rollback needs
-    // it) and moves the earlier, different copy aside instead of overwriting it.
-    const rolledBack = { ...JSON.parse(original.toString('utf8')), updatedAt: '2026-10-01T00:00:00.000Z' };
-    const rolledBackText = `${JSON.stringify(rolledBack, null, 2)}\n`;
-    writeFileSync(path.join(dir, 'receipt.json'), rolledBackText, { mode: 0o600 });
-    const forward = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', '--yes']);
-    assert.equal(forward.code, 0, forward.output);
-    assert.equal(sandbox.receipt('example-studio', 'staging').formatVersion, 2, 're-migrated');
+  test('a receipt rolled back to format 1 and migrated again keeps every different format-1 copy once', (t) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'oi-format1-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'receipt.json');
+    const copy = format1CopyPath(file);
+    const original = readFileSync(V1_STAGING);
+    const save = () => writeReceipt(file, migrateReceipt(JSON.parse(readFileSync(file, 'utf8'))), new SecretRegistry());
+    writeFileSync(file, original, { mode: 0o600 });
+    save();
+    assert.deepEqual(readFileSync(copy), original);
+
+    // An older installer recorded its own deployments in the restored format-1
+    // receipt. The next migration keeps that newer receipt as the copy (a second
+    // rollback needs it) and moves the earlier, different copy aside.
+    const rolledBackText = `${JSON.stringify({ ...JSON.parse(original.toString('utf8')), updatedAt: '2026-10-01T00:00:00.000Z' }, null, 2)}\n`;
+    writeFileSync(file, rolledBackText, { mode: 0o600 });
+    save();
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).formatVersion, 2, 're-migrated');
     assert.equal(readFileSync(copy, 'utf8'), rolledBackText, 'the copy is the format-1 receipt migrated last');
     assert.deepEqual(readFileSync(path.join(dir, 'receipt.format1.1.json')), original, 'the earlier copy is kept aside, unchanged');
 
     // Migrating the same format-1 bytes again adds no further copy.
-    writeFileSync(path.join(dir, 'receipt.json'), rolledBackText, { mode: 0o600 });
-    const same = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', '--yes']);
-    assert.equal(same.code, 0, same.output);
+    writeFileSync(file, rolledBackText, { mode: 0o600 });
+    save();
     assert.equal(existsSync(path.join(dir, 'receipt.format1.2.json')), false, 'identical bytes are not copied twice');
   });
 
@@ -405,7 +427,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
   test('plan lists every provider key an apply will request, and the recorded ones afterwards', async (t) => {
     const sandbox = await createSandbox(t);
     const fresh = JSON.parse((await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--provider', 'claude', '--provider-keys', 'claude,gemini', '--json'])).stdout);
-    assert.deepEqual(fresh.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY']);
+    assert.deepEqual(fresh.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
     assert.deepEqual(fresh.providerKeys, ['gemini', 'claude']);
     assert.equal(fresh.vars.AI_PROVIDER, 'claude');
     const bad = await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--provider', 'claude', '--provider-keys', 'gemini']);

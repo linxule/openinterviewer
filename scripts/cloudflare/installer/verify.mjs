@@ -11,10 +11,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { bootstrapProblems, missingInstallationVars } from '../deploy.mjs';
 import {
   ACCOUNT_ID_PATTERN,
-  AI_TRANSPORTS,
+  AI_TRANSPORT,
   GATEWAY_ADMIN_TOKEN_ENV,
   GATEWAY_ID_PATTERN,
-  GATEWAY_TRANSPORT,
   InstallerError,
   JURISDICTIONS,
   PROVIDER_KEYS,
@@ -50,21 +49,19 @@ export const CONFIG_LIMITATIONS = [
 
 export const CUSTOM_ORIGIN_LIMITATION = 'Routing of the custom origin to this Worker is not proven: the Worker is checked through its own workers.dev URL and the origin separately, and another Worker answering the origin would look the same.';
 
-/** Cloudflare AI Gateway transport: what verify cannot establish. */
+/** The installation's Cloudflare AI Gateway: what verify cannot establish. */
 export const GATEWAY_LIMITATION = 'AI Gateway pass-through per provider is not exercised: no request reaches a provider through the gateway, and the bound Run token is not probed (its value is not readable).';
 export const GATEWAY_UNCHECKED_LIMITATION = `AI Gateway settings and stored logs were not read: ${GATEWAY_ADMIN_TOKEN_ENV} (AI Gateway Read) was not set for this run.`;
-/** verify --config on a gateway config: without a receipt the gateway cannot be tied to this installation, so it is never read. */
+/** verify --config: without a receipt the gateway cannot be tied to this installation, so it is never read. */
 export const GATEWAY_CONFIG_UNCHECKED_LIMITATION = `AI Gateway settings and stored logs were not read: verify --config has no receipt to tie the gateway to this installation and makes no Cloudflare API call, whatever ${GATEWAY_ADMIN_TOKEN_ENV} holds. Run verify --install <name> --env <env> with ${GATEWAY_ADMIN_TOKEN_ENV} (AI Gateway Read) from the workstation that holds the receipt.`;
 
-export function limitationsFor(receipt, { gatewayChecked = false } = {}) {
-  const limitations = receipt.workersDevUrl && receipt.origin && receipt.origin !== receipt.workersDevUrl
-    ? [...LIMITATIONS, CUSTOM_ORIGIN_LIMITATION]
-    : [...LIMITATIONS];
-  if (receipt.aiTransport === GATEWAY_TRANSPORT) {
-    limitations.push(GATEWAY_LIMITATION);
-    if (!gatewayChecked) limitations.push(GATEWAY_UNCHECKED_LIMITATION);
-  }
-  return limitations;
+export function limitationsFor(receipt, { gatewayChecked }) {
+  return [
+    ...LIMITATIONS,
+    ...(receipt.workersDevUrl && receipt.origin && receipt.origin !== receipt.workersDevUrl ? [CUSTOM_ORIGIN_LIMITATION] : []),
+    GATEWAY_LIMITATION,
+    ...(gatewayChecked ? [] : [GATEWAY_UNCHECKED_LIMITATION]),
+  ];
 }
 
 // Readiness codes that end a wait at once: configuration or restore problems
@@ -116,11 +113,8 @@ function responseDetail(response) {
   return `HTTP ${response.status}`;
 }
 
-/**
- * Classify one probe: ready | held-maintenance | not-ready | unreachable.
- * `aiTransport` is the transport the installation is configured for.
- */
-export function evaluateProbe(probe, { aiTransport = 'direct' } = {}) {
+/** Classify one probe: ready | held-maintenance | not-ready | unreachable. */
+export function evaluateProbe(probe) {
   const { health, readiness } = probe;
   const h = health.body && typeof health.body === 'object' ? health.body : {};
   const r = readiness.body && typeof readiness.body === 'object' ? readiness.body : {};
@@ -136,9 +130,8 @@ export function evaluateProbe(probe, { aiTransport = 'direct' } = {}) {
   add('health.analysisQueue', hc.analysisQueue === true, `analysisQueue=${hc.analysisQueue} (binding presence only)`);
   add('readiness.response', readiness.status === 200 && readiness.body, responseDetail(readiness));
   add('readiness.ready', r.ready === true, `ready=${r.ready}${errors.length ? `, errors ${errors.join(', ')}` : ''}`);
-  // The transport the installation is recorded with, required whether or not
-  // the workspace is held.
-  const transportMatches = readiness.status === 200 && r.aiTransport === aiTransport;
+  // Required whether or not the workspace is held.
+  const transportMatches = readiness.status === 200 && r.aiTransport === AI_TRANSPORT;
   add('readiness.aiTransport', transportMatches, `aiTransport=${r.aiTransport}`);
 
   let status;
@@ -158,13 +151,13 @@ export function evaluateProbe(probe, { aiTransport = 'direct' } = {}) {
  * Poll until `accept(evaluation)` or the deadline. The first attempt is
  * immediate; the backoff doubles from 0.5 s to 10 s.
  */
-export async function pollDeployment(origin, { waitSeconds, accept, aiTransport = 'direct' }) {
+export async function pollDeployment(origin, { waitSeconds, accept }) {
   const deadline = Date.now() + waitSeconds * 1000;
   let delay = 500;
   let attempts = 0;
   for (;;) {
     attempts += 1;
-    const evaluation = evaluateProbe(await probeDeployment(origin), { aiTransport });
+    const evaluation = evaluateProbe(await probeDeployment(origin));
     if (accept(evaluation) || evaluation.terminal) return { ...evaluation, attempts };
     const remaining = deadline - Date.now();
     if (remaining <= 0) return { ...evaluation, attempts };
@@ -202,13 +195,12 @@ export function ownWorkerUrl(receipt) {
 /**
  * Probe the Worker (workers.dev) and, when it differs, the origin. Status:
  * config-mismatch, then a missing Worker URL (not-ready), then gateway-mismatch
- * (a Cloudflare AI Gateway transport whose gateway breaks the policy or stores
- * logs, checked only with `gatewayApi`), then the shared status of both
- * probes; probes that disagree are not-ready.
+ * (the installation's gateway breaks the policy or stores logs, checked only
+ * with `gatewayApi`), then the shared status of both probes; probes that
+ * disagree are not-ready.
  */
 export async function verifyInstallation({ template, receipt, configPath, waitSeconds = 0, acceptHeld = false, gatewayApi = null }) {
   const config = checkInstallationConfig({ template, receipt, configPath });
-  const { aiTransport } = receipt;
   const accept = (evaluation) => evaluation.status === 'ready' || (acceptHeld && evaluation.status === 'held-maintenance');
   const workerUrl = ownWorkerUrl(receipt);
   const deadline = Date.now() + waitSeconds * 1000;
@@ -221,14 +213,14 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
   if (!workerUrl) {
     checks.push({ id: 'worker.url', ok: false, detail: `no workers.dev URL of ${receipt.names.worker} is recorded; the origin cannot be tied to this Worker` });
   } else {
-    const worker = await pollDeployment(workerUrl, { waitSeconds: remaining(), accept, aiTransport });
+    const worker = await pollDeployment(workerUrl, { waitSeconds: remaining(), accept });
     targets.push({ role: 'worker', url: workerUrl, status: worker.status });
     checks.push(...worker.checks);
     readinessErrors.push(...worker.errors);
     terminal = worker.terminal;
   }
   if (receipt.origin && receipt.origin !== workerUrl) {
-    const origin = await pollDeployment(receipt.origin, { waitSeconds: remaining(), accept, aiTransport });
+    const origin = await pollDeployment(receipt.origin, { waitSeconds: remaining(), accept });
     targets.push({ role: 'origin', url: receipt.origin, status: origin.status });
     checks.push(...origin.checks.map((check) => ({ ...check, id: `origin.${check.id}` })));
     for (const code of origin.errors) if (!readinessErrors.includes(code)) readinessErrors.push(code);
@@ -243,7 +235,7 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
     }
   }
 
-  const gatewayChecked = aiTransport === GATEWAY_TRANSPORT && Boolean(gatewayApi);
+  const gatewayChecked = Boolean(gatewayApi);
   const gateway = gatewayChecked ? await gatewayChecks({ receipt, api: gatewayApi }) : [];
   checks.push(...gateway);
 
@@ -266,25 +258,28 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
     readinessErrors,
     terminal,
     config,
-    aiTransport,
     limitations: limitationsFor(receipt, { gatewayChecked }),
     verifiedAt: new Date().toISOString(),
   };
 }
 
+/** The AI_TRANSPORT values the Worker's route rules accept. */
+const WORKER_TRANSPORTS = ['direct', AI_TRANSPORT];
+
 /**
  * The transport rules as the Worker enforces them (src/lib/providers/endpoint.ts): direct with
  * both gateway identifiers empty, or cloudflare-gateway with a 32-hex account
- * ID and a gateway ID other than `default`.
+ * ID and a gateway ID other than `default`. A config the installer writes is
+ * always cloudflare-gateway; the readiness probe expects it.
  */
 export function transportProblems(vars = {}) {
   const transport = vars.AI_TRANSPORT;
-  if (!AI_TRANSPORTS.includes(transport)) {
-    return [`vars.AI_TRANSPORT: expected ${AI_TRANSPORTS.map((value) => `"${value}"`).join(' or ')}, found ${JSON.stringify(transport)}`];
+  if (!WORKER_TRANSPORTS.includes(transport)) {
+    return [`vars.AI_TRANSPORT: expected ${WORKER_TRANSPORTS.map((value) => `"${value}"`).join(' or ')}, found ${JSON.stringify(transport)}`];
   }
   const account = vars.CF_AI_GATEWAY_ACCOUNT_ID ?? '';
   const gateway = vars.CF_AI_GATEWAY_ID ?? '';
-  if (transport !== GATEWAY_TRANSPORT) {
+  if (transport !== AI_TRANSPORT) {
     return (account !== '' || gateway !== '') ? ['vars.CF_AI_GATEWAY_ACCOUNT_ID and CF_AI_GATEWAY_ID must be empty with AI_TRANSPORT "direct"'] : [];
   }
   const problems = [];
@@ -306,6 +301,8 @@ export function checkDeployedConfig({ template, config }) {
   for (const name of missingInstallationVars(vars)) diffs.push(`vars.${name} is empty`);
   diffs.push(...bootstrapProblems(vars));
   diffs.push(...transportProblems(vars));
+  // The Worker still accepts direct; an installation config never carries it.
+  if (vars.AI_TRANSPORT === 'direct') diffs.push(`vars.AI_TRANSPORT is "direct"; an installation sends provider requests through its Cloudflare AI Gateway (${AI_TRANSPORT})`);
   if (vars.AI_PROVIDER && !Object.hasOwn(PROVIDER_KEYS, vars.AI_PROVIDER)) diffs.push(`vars.AI_PROVIDER ${JSON.stringify(vars.AI_PROVIDER)} is not a supported provider`);
   if (vars.WORKSPACE_ID && !WORKSPACE_ID_PATTERN.test(vars.WORKSPACE_ID)) diffs.push('vars.WORKSPACE_ID is not ws_ followed by 32 hex characters');
   if (!Object.values(JURISDICTIONS).includes(vars.WORKSPACE_JURISDICTION ?? '')) diffs.push(`vars.WORKSPACE_JURISDICTION ${JSON.stringify(vars.WORKSPACE_JURISDICTION)} is not eu, fedramp or empty`);
@@ -344,8 +341,7 @@ export async function verifyConfiguredOrigin({ template, configPath, waitSeconds
   let terminal = null;
   let probed = null;
   if (local.origin) {
-    const aiTransport = AI_TRANSPORTS.includes(config.vars?.AI_TRANSPORT) ? config.vars.AI_TRANSPORT : 'direct';
-    probed = await pollDeployment(local.origin, { waitSeconds, accept, aiTransport });
+    probed = await pollDeployment(local.origin, { waitSeconds, accept });
     targets.push({ role: 'origin', url: local.origin, status: probed.status });
     checks.push(...probed.checks);
     readinessErrors = probed.errors;
@@ -368,9 +364,7 @@ export async function verifyConfiguredOrigin({ template, configPath, waitSeconds
     readinessErrors,
     terminal,
     config: { ok: local.ok, diffs: local.diffs, templateDrift: local.templateDrift },
-    limitations: config.vars?.AI_TRANSPORT === GATEWAY_TRANSPORT
-      ? [...CONFIG_LIMITATIONS, GATEWAY_LIMITATION, GATEWAY_CONFIG_UNCHECKED_LIMITATION]
-      : [...CONFIG_LIMITATIONS],
+    limitations: [...CONFIG_LIMITATIONS, GATEWAY_LIMITATION, GATEWAY_CONFIG_UNCHECKED_LIMITATION],
     verifiedAt: new Date().toISOString(),
   };
 }

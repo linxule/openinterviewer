@@ -157,7 +157,7 @@ test('the analysis language reaches the installation config, empty for English, 
   const chinese = buildInstallationConfig(template, { ...receiptFor('acme', 'production'), analysisLanguage: 'zh' }, { bootstrap: '' });
   assert.equal(chinese.vars.ANALYSIS_LANGUAGE, 'zh');
   assert.deepEqual(realConfigDrift(template, chinese), []);
-  const formatTwo = { ...receiptFor('acme', 'production'), providerKeys: ['gemini'], aiTransport: 'direct', secretEvents: [] };
+  const formatTwo = { ...receiptFor('acme', 'production'), providerKeys: ['gemini'], secretEvents: [] };
   assert.equal(receiptProblem(formatTwo), null);
   assert.equal(receiptProblem({ ...formatTwo, analysisLanguage: 'zh' }), null);
   assert.match(receiptProblem({ ...formatTwo, analysisLanguage: 'en' }), /English is recorded as absent/);
@@ -258,12 +258,13 @@ test('generated identities and secrets have the required shapes', () => {
     'ADMIN_PASSWORD',
     'ANALYSIS_RECOVERY_EPOCH',
     'ANTHROPIC_API_KEY',
+    'CF_AI_GATEWAY_TOKEN',
     'OPERATOR_TOKEN',
     'PARTICIPANT_TOKEN_SECRET',
     'RATE_LIMIT_SALT',
     'SESSION_SECRET',
   ]);
-  assert.deepEqual(requiredSecretNames(['gemini', 'openai', 'openrouter']).slice(-3), ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
+  assert.deepEqual(requiredSecretNames(['gemini', 'openai', 'openrouter']).slice(-4, -1), ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
 });
 
 test('the operator token file must live outside the repository and state directory', (t) => {
@@ -344,7 +345,7 @@ test('account selection is explicit and consistent', () => {
 
 test('readiness evaluation distinguishes ready, held, not-ready and unreachable', () => {
   const ok = (body, status = 200) => ({ status, body });
-  const view = (extra = {}) => ({ aiTransport: 'direct', ready: true, errors: [], ...extra });
+  const view = (extra = {}) => ({ aiTransport: 'cloudflare-gateway', ready: true, errors: [], ...extra });
   const health = (extra = {}, status = 200) => ok({ ready: status === 200, checks: { configuration: true, workspaceStore: true, analysisQueue: true, ...extra } }, status);
   assert.equal(evaluateProbe({ health: health(), readiness: ok(view()) }).status, 'ready');
   const held = view({ ready: false, errors: ['workspace_maintenance'] });
@@ -367,11 +368,11 @@ test('readiness evaluation distinguishes ready, held, not-ready and unreachable'
   assert.equal(settling.terminal, null);
 
   // Each check fails on its own.
-  const failed = (probe, options) => evaluateProbe(probe, options).checks.filter((check) => !check.ok).map((check) => check.id);
+  const failed = (probe) => evaluateProbe(probe).checks.filter((check) => !check.ok).map((check) => check.id);
   assert.deepEqual(failed({ health: health(), readiness: ok(view()) }), []);
   assert.deepEqual(failed({ health: health({ analysisQueue: false }), readiness: ok(view()) }), ['health.analysisQueue']);
   assert.deepEqual(failed({ health: health(), readiness: ok(view({ ready: false })) }), ['readiness.ready']);
-  assert.deepEqual(failed({ health: health(), readiness: ok(view({ aiTransport: 'gateway' })) }), ['readiness.aiTransport']);
+  assert.deepEqual(failed({ health: health(), readiness: ok(view({ aiTransport: 'direct' })) }), ['readiness.aiTransport']);
   assert.deepEqual(failed({ health: health(), readiness: ok({ error: 'not found' }, 404) }), ['readiness.response', 'readiness.ready', 'readiness.aiTransport']);
   // The check ids are the whole contract: nothing reads a mode, target or analysis-execution constant.
   assert.deepEqual(evaluateProbe({ health: health(), readiness: ok(view()) }).checks.map((check) => check.id), [
@@ -380,21 +381,19 @@ test('readiness evaluation distinguishes ready, held, not-ready and unreachable'
   ]);
 });
 
-test('a held workspace is held-maintenance only when readiness reports the recorded transport', () => {
+test('a held workspace is held-maintenance only when readiness reports the cloudflare-gateway transport', () => {
   const ok = (body, status = 200) => ({ status, body });
-  const view = (extra = {}) => ({ aiTransport: 'direct', ready: true, errors: [], ...extra });
+  const view = (extra = {}) => ({ aiTransport: 'cloudflare-gateway', ready: true, errors: [], ...extra });
   const heldHealth = ok({ ready: false, checks: { configuration: true, workspaceStore: false, analysisQueue: true } }, 503);
   const heldReadiness = (extra = {}) => ok(view({ ready: false, errors: ['workspace_maintenance'], ...extra }));
-  const status = (probe, options) => evaluateProbe(probe, options).status;
+  const status = (probe) => evaluateProbe(probe).status;
 
-  for (const aiTransport of ['direct', 'cloudflare-gateway']) {
-    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport }) }, { aiTransport }), 'held-maintenance', aiTransport);
-  }
-  // A transport the installation does not expect is not ready, held or not.
-  for (const [expected, reported] of [['direct', 'cloudflare-gateway'], ['cloudflare-gateway', 'direct'], ['direct', null], ['direct', 'gateway'], ['direct', undefined]]) {
-    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport: reported }) }, { aiTransport: expected }), 'not-ready', `held: expected ${expected}, reported ${reported}`);
+  assert.equal(status({ health: heldHealth, readiness: heldReadiness() }), 'held-maintenance');
+  // Any other transport is not ready, held or not.
+  for (const reported of ['direct', null, undefined]) {
+    assert.equal(status({ health: heldHealth, readiness: heldReadiness({ aiTransport: reported }) }), 'not-ready', `held, reported ${reported}`);
     const ready = { health: ok({ ready: true, checks: { configuration: true, workspaceStore: true, analysisQueue: true } }), readiness: ok(view({ aiTransport: reported })) };
-    assert.equal(status(ready, { aiTransport: expected }), 'not-ready', `ready: expected ${expected}, reported ${reported}`);
+    assert.equal(status(ready), 'not-ready', `ready, reported ${reported}`);
   }
   // A hold with another error beside it, a missing Queue binding or a failed configuration check is not "held".
   assert.equal(status({ health: heldHealth, readiness: heldReadiness({ errors: ['workspace_maintenance', 'missing_app_base_url'] }) }), 'not-ready');

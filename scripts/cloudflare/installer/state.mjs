@@ -6,10 +6,10 @@ import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdi
 import path from 'node:path';
 import { parseJsonc } from '../lib.mjs';
 import {
-  AI_TRANSPORTS,
+  AI_TRANSPORT,
   ANALYSIS_LANGUAGES,
+  GATEWAY_ADMIN_TOKEN_ENV,
   GATEWAY_TOKEN_SECRET,
-  GATEWAY_TRANSPORT,
   InstallerError,
   JURISDICTIONS,
   PHASES,
@@ -17,6 +17,7 @@ import {
   RECEIPT_FORMAT_VERSION,
   REFUSED,
   SUPPORTED_RECEIPT_FORMATS,
+  gatewayIdFor,
   installationKey,
 } from './model.mjs';
 import { configDrift } from '../deploy.mjs';
@@ -42,7 +43,7 @@ export function readReceipt(file) {
   if (!SUPPORTED_RECEIPT_FORMATS.includes(receipt?.formatVersion)) {
     throw new InstallerError(`receipt ${file} has unsupported formatVersion ${receipt?.formatVersion}`, { exitCode: REFUSED });
   }
-  const migrated = migrateReceipt(receipt);
+  const migrated = projectReceipt(migrateReceipt(receipt));
   const problem = receiptProblem(migrated);
   if (problem) {
     throw new InstallerError(`receipt ${file} is inconsistent: ${problem}`, {
@@ -71,14 +72,28 @@ export function migrateReceipt(receipt) {
   for (const [key, value] of Object.entries(receipt)) {
     if (key === 'pendingProviderChange') continue;
     migrated[key] = key === 'formatVersion' ? RECEIPT_FORMAT_VERSION : value;
-    if (key === 'provider') {
-      migrated.providerKeys = providerKeys;
-      migrated.aiTransport = 'direct';
-    }
+    if (key === 'provider') migrated.providerKeys = providerKeys;
   }
   migrated.secretEvents ??= [];
   if (receipt.pendingProviderChange) migrated.pendingChange = { kind: 'provider', ...receipt.pendingProviderChange };
   return migrated;
+}
+
+/**
+ * A stored receipt on the current shape. Every installation uses its
+ * Cloudflare AI Gateway, so `aiTransport` and an unfinished transport change
+ * are dropped. A receipt that recorded `direct` also drops its `ai-gateway`
+ * phase: the Worker runs without the gateway, and the next update runs that
+ * phase and deploys with it (gatewayMissing).
+ */
+function projectReceipt(receipt) {
+  const { aiTransport, ...projected } = receipt;
+  if (aiTransport === 'direct' && projected.phases?.['ai-gateway']) {
+    const { 'ai-gateway': _dropped, ...phases } = projected.phases;
+    projected.phases = phases;
+  }
+  if (projected.pendingChange?.kind === 'ai-transport') delete projected.pendingChange;
+  return projected;
 }
 
 /** The first structural problem of a format-2 receipt, or null. */
@@ -88,7 +103,6 @@ export function receiptProblem(receipt) {
   if (!Array.isArray(keys) || keys.length === 0) return 'providerKeys is missing';
   if (keys.some((key) => !Object.hasOwn(PROVIDER_KEYS, key)) || new Set(keys).size !== keys.length) return `providerKeys ${JSON.stringify(keys)} is not a list of distinct providers`;
   if (!keys.includes(receipt.provider)) return `providerKeys ${JSON.stringify(keys)} lacks the default provider ${receipt.provider}`;
-  if (!AI_TRANSPORTS.includes(receipt.aiTransport)) return `aiTransport ${JSON.stringify(receipt.aiTransport)} is not supported by this installer`;
   if (!Array.isArray(receipt.secretEvents)) return 'secretEvents is not a list';
   if (receipt.analysisLanguage !== undefined && (receipt.analysisLanguage === 'en' || !ANALYSIS_LANGUAGES.includes(receipt.analysisLanguage))) {
     return `analysisLanguage ${JSON.stringify(receipt.analysisLanguage)} is not one of ${ANALYSIS_LANGUAGES.filter((code) => code !== 'en').join(', ')} (English is recorded as absent)`;
@@ -100,29 +114,35 @@ export function receiptProblem(receipt) {
     if (gateway.accountId !== receipt.accountId) return `aiGateway.accountId ${JSON.stringify(gateway.accountId)} is not the installation account`;
     if (!Array.isArray(gateway.attempts)) return 'aiGateway.attempts is not a list';
   }
-  if (receipt.aiTransport === GATEWAY_TRANSPORT) {
-    if (!gateway) return 'aiTransport cloudflare-gateway without an aiGateway record';
-    if (receipt.phases?.['ai-gateway'] && !gateway.observedAt) return 'the ai-gateway phase is recorded but the gateway was never observed';
-  }
+  if (receipt.phases?.['ai-gateway'] && !gateway?.observedAt) return 'the ai-gateway phase is recorded but the gateway was never observed';
   return null;
 }
 
 /**
- * Whether `phase` is complete. A direct installation has nothing to do in
- * the `ai-gateway` phase, so it counts as done once `resources` is: receipts
- * written before the phase existed need no rewrite, and a direct apply never
- * records it.
+ * An installation deployed without its Cloudflare AI Gateway: the receipt
+ * records `deploy-initial` but not `ai-gateway`. A plain update runs that
+ * phase and deploys with the gateway; every other command refuses first
+ * (gatewayMissingRefusal).
  */
-export function phaseDone(receipt, phase) {
-  if (receipt?.phases?.[phase]) return true;
-  return phase === 'ai-gateway' && receipt?.aiTransport !== GATEWAY_TRANSPORT && Boolean(receipt?.phases?.resources);
+export function gatewayMissing(receipt) {
+  return Boolean(receipt.phases?.['deploy-initial']) && !receipt.phases?.['ai-gateway'];
+}
+
+export function gatewayMissingRefusal(receipt) {
+  const complete = Boolean(receipt.phases?.['bootstrap-clear']);
+  return new InstallerError(`installation ${receipt.install} (${receipt.env}) was deployed without its Cloudflare AI Gateway`, {
+    exitCode: REFUSED,
+    hints: complete
+      ? [`Run a plain update first: update --install ${receipt.install} --env ${receipt.env} --yes with ${GATEWAY_ADMIN_TOKEN_ENV} in the environment. It provisions or adopts the gateway ${receipt.names.worker}, binds the Run token (asked for on protected input when it is not bound) and deploys with it.`]
+      : ['Finish it with resume from the checkout that started it, then run a plain update here: it provisions or adopts the gateway and deploys with it.'],
+  });
 }
 
 /**
  * Whether the receipt vouches for the bound CF_AI_GATEWAY_TOKEN: this
- * installer probed a Run token it was given (apply, a transport switch or a
- * rotation) or recorded uploading one. A token bound any other way is never
- * used by the installer: a switch to the gateway would make the Worker send it.
+ * installer probed a Run token it was given (apply, update's ai-gateway phase
+ * or a rotation) or recorded uploading one. A token bound any other way is
+ * never used: the Worker would send it.
  */
 export function gatewayTokenRecorded(receipt) {
   return Boolean(receipt.aiGateway?.probedAt)
@@ -219,7 +239,7 @@ export function writeReceipt(file, receipt, registry) {
   writeAtomic(file, text);
 }
 
-export function newReceipt({ install, environment, accountId, names, workspaceId, jurisdiction, provider, providerKeys, aiTransport = 'direct', origin, bootstrap, analysisLanguage = null }) {
+export function newReceipt({ install, environment, accountId, names, workspaceId, jurisdiction, provider, providerKeys, origin, bootstrap, analysisLanguage = null }) {
   const now = new Date().toISOString();
   const receipt = {
     formatVersion: RECEIPT_FORMAT_VERSION,
@@ -231,7 +251,6 @@ export function newReceipt({ install, environment, accountId, names, workspaceId
     jurisdiction,
     provider,
     providerKeys,
-    aiTransport,
     bootstrap,
     origin,
     originSource: origin ? 'explicit' : 'workers.dev',
@@ -247,9 +266,7 @@ export function newReceipt({ install, environment, accountId, names, workspaceId
     createdAt: now,
     updatedAt: now,
   };
-  // Direct receipts keep their pre-gateway shape; a gateway record appears
-  // only when an installation first uses the gateway.
-  if (aiTransport === GATEWAY_TRANSPORT) receipt.aiGateway = newGatewayRecord(receipt);
+  receipt.aiGateway = newGatewayRecord(receipt);
   // English (the default) is recorded as absent, so existing receipts need no rewrite.
   if (analysisLanguage) receipt.analysisLanguage = analysisLanguage;
   return receipt;
@@ -264,8 +281,6 @@ function pendingProblem(receipt, pending) {
         || pending.providers.some((provider) => !Object.hasOwn(PROVIDER_KEYS, provider) || receipt.providerKeys.includes(provider));
     case 'rotate-provider-key':
       return !receipt.providerKeys.includes(pending.provider);
-    case 'ai-transport':
-      return pending.from !== receipt.aiTransport || pending.to === pending.from || !AI_TRANSPORTS.includes(pending.to ?? '');
     case 'rotate-ai-gateway-token':
       return !receipt.aiGateway?.observedAt;
     case 'rotate-admin-password':
@@ -289,14 +304,6 @@ function pendingRefusal(pending) {
       return new InstallerError(`adding the ${pending.providers.join(', ')} provider key(s), started at ${pending.startedAt}, has not finished`, {
         exitCode: REFUSED,
         hints: [`Finish it first: update --add-provider-key ${pending.providers.join(',')} --yes (it is safe to rerun; a key whose upload landed is not requested again).`],
-      });
-    case 'ai-transport':
-      return new InstallerError(`the AI transport change from ${pending.from} to ${pending.to} started at ${pending.startedAt} has not finished`, {
-        exitCode: REFUSED,
-        hints: [
-          `Finish it first: update --change-ai-transport --ai-transport ${pending.to} --yes (it is safe to rerun: an observed gateway is adopted, a bound Run token is not requested again).`,
-          `Or abandon it: update --change-ai-transport --ai-transport ${pending.from} --yes deploys ${pending.from} again.`,
-        ],
       });
     case 'rotate-ai-gateway-token':
       return new InstallerError(`rotating the AI Gateway Run token, started at ${pending.startedAt}, has not finished`, {
@@ -327,8 +334,8 @@ function pendingRefusal(pending) {
 
 /**
  * A change that writes remote state outside apply (update --change-provider,
- * --add-provider-key, --rotate-provider-key, --change-ai-transport,
- * --rotate-ai-gateway-token, --rotate-admin-password) is recorded here before its
+ * --add-provider-key, --rotate-provider-key, --rotate-ai-gateway-token,
+ * --rotate-admin-password) is recorded here before its
  * first remote write and cleared once it is observed. While it is set, only
  * the update that finishes it (`finishes(pending)` true) may run; returns
  * the pending record.
@@ -337,7 +344,7 @@ export function assertNoPendingChange(receipt, { finishes = () => false } = {}) 
   const pending = receipt.pendingChange;
   if (!pending) return null;
   if (pendingProblem(receipt, pending)) {
-    throw new InstallerError(`the receipt's pendingChange ${JSON.stringify(pending)} is inconsistent with its provider ${receipt.provider}, provider keys ${receipt.providerKeys.join(', ')} and AI transport ${receipt.aiTransport}`, {
+    throw new InstallerError(`the receipt's pendingChange ${JSON.stringify(pending)} is inconsistent with its provider ${receipt.provider} and provider keys ${receipt.providerKeys.join(', ')}`, {
       exitCode: REFUSED,
       hints: ['Restore the receipt from your records before continuing.'],
     });
@@ -352,7 +359,7 @@ export function markPhase(receipt, phase) {
 }
 
 export function firstIncompletePhase(receipt) {
-  return PHASES.find((phase) => !phaseDone(receipt, phase)) ?? null;
+  return PHASES.find((phase) => !receipt.phases[phase]) ?? null;
 }
 
 /** All receipts in the state directory (for cross-installation origin checks). */
@@ -437,11 +444,10 @@ function templateQueueNames(template) {
 /**
  * The installation config: the current template with installation-owned
  * fields only (name, account_id, vars values, queue names). Must pass
- * configDrift() so deploy.mjs accepts it. On the Cloudflare AI Gateway
- * transport the two gateway identifiers name the installation's account and
- * its own gateway (the Worker name); on direct they stay empty.
+ * configDrift() so deploy.mjs accepts it. The two gateway identifiers name
+ * the installation's account and its own gateway (the Worker name).
  */
-export function buildInstallationConfig(template, receipt, { bootstrap, provider = receipt.provider, aiTransport = receipt.aiTransport } = {}) {
+export function buildInstallationConfig(template, receipt, { bootstrap, provider = receipt.provider } = {}) {
   for (const name of REQUIRED_TEMPLATE_VARS) {
     if (!Object.hasOwn(template.vars ?? {}, name)) throw new InstallerError(`wrangler.jsonc vars lacks ${name}`);
   }
@@ -451,20 +457,16 @@ export function buildInstallationConfig(template, receipt, { bootstrap, provider
     if (value === templateNames.deadLetterQueue) return receipt.names.deadLetterQueue;
     return value;
   };
-  const gateway = aiTransport === GATEWAY_TRANSPORT;
-  if (gateway && receipt.aiGateway?.id !== receipt.names.worker) {
-    throw new InstallerError('internal error: the Cloudflare AI Gateway transport needs the installation\'s gateway record');
-  }
   const config = structuredClone(template);
   delete config.$schema;
   config.name = receipt.names.worker;
   config.account_id = receipt.accountId;
   config.vars = {
     ...template.vars,
-    AI_TRANSPORT: aiTransport,
+    AI_TRANSPORT,
     AI_PROVIDER: provider,
-    CF_AI_GATEWAY_ACCOUNT_ID: gateway ? receipt.accountId : '',
-    CF_AI_GATEWAY_ID: gateway ? receipt.aiGateway.id : '',
+    CF_AI_GATEWAY_ACCOUNT_ID: receipt.accountId,
+    CF_AI_GATEWAY_ID: gatewayIdFor(receipt.names),
     APP_BASE_URL: receipt.origin ?? '',
     WORKSPACE_ID: receipt.workspaceId,
     WORKSPACE_JURISDICTION: JURISDICTIONS[receipt.jurisdiction],

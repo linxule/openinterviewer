@@ -27,8 +27,11 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
       ['oi-acme', 'create'],
       ['oi-acme-analysis', 'create'],
       ['oi-acme-analysis-dlq', 'create'],
+      ['oi-acme', 'create'],
     ]);
-    assert.deepEqual(plan.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY']);
+    assert.deepEqual(plan.resources.map((resource) => resource.kind), ['worker', 'queue', 'dead-letter-queue', 'ai-gateway']);
+    assert.deepEqual(plan.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
+    assert.deepEqual(plan.vars.AI_TRANSPORT, 'cloudflare-gateway');
     assert.equal(plan.artifact.ready, true);
     assert.equal(plan.jurisdiction.value, null);
     assert.match(plan.billing.join(' '), /10 ms/);
@@ -74,7 +77,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.equal(receipt.origin, ORIGIN);
     assert.equal(receipt.originSource, 'workers.dev');
     assert.match(receipt.workspaceId, /^ws_[a-f0-9]{32}$/);
-    assert.deepEqual(Object.keys(receipt.phases), ['preflight', 'identity', 'resources', 'config', 'deploy-initial', 'secrets', 'origin', 'workspace-init', 'bootstrap-clear', 'verify']);
+    assert.deepEqual(Object.keys(receipt.phases), ['preflight', 'identity', 'resources', 'ai-gateway', 'config', 'deploy-initial', 'secrets', 'origin', 'workspace-init', 'bootstrap-clear', 'verify']);
     assert.deepEqual(receipt.deployments.map((entry) => entry.purpose), ['initial', 'origin', 'bootstrap-clear']);
     assert.equal(receipt.lastVerification.status, 'ready');
 
@@ -84,7 +87,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     for (const name of ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN']) {
       assert.match(uploaded[name], /^[A-Za-z0-9_-]{43}$/);
     }
-    assert.equal(new Set(Object.values(uploaded)).size, 7);
+    assert.equal(new Set(Object.values(uploaded)).size, 8);
     assert.equal(uploaded.ADMIN_PASSWORD, PASSWORD);
 
     assert.equal(statSync(sandbox.tokenFile).mode & 0o777, 0o600);

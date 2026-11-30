@@ -86,37 +86,22 @@ Every researcher-initiated provider call (preview greeting, turn and analysis, a
 | `invalid_cf_ai_gateway_account_id` | `AI_TRANSPORT=cloudflare-gateway` without a 32-character lowercase hex `CF_AI_GATEWAY_ACCOUNT_ID`. | Set it to the installation's account ID (exact value, no spaces). |
 | `invalid_cf_ai_gateway_id` | `CF_AI_GATEWAY_ID` is missing, malformed or `default`. | Name the installation's own gateway. |
 | `missing_cf_ai_gateway_token` / `weak_cf_ai_gateway_token` | The AI Gateway Run token secret is missing, shorter than 32 characters or contains whitespace. | Bind `CF_AI_GATEWAY_TOKEN` as a secret. |
-| `cf_ai_gateway_config_without_transport` | Gateway identifiers are set while `AI_TRANSPORT` is direct. | Empty both identifiers, or select `cloudflare-gateway`. A bound token alone is allowed on direct: it is never sent there. |
 
 There is no fallback: with any of these codes no participant or researcher provider call runs, and queued jobs finish failed/provider (`provider-route-invalid`) without a provider request.
 
-### Transport switch and consent
+### Gateway disclosure and consent
 
-The transport disclosed at consent is recorded with the consent, the saved interview and each analysis generation. A provider call that carries participant content runs only when the current route is direct or equals the disclosed one:
-
-- after switching to `cloudflare-gateway`, sessions consented under direct get 409 `TRANSPORT_NOT_DISCLOSED` on greeting and interview (the participant reopens the link and sees the new notice); their save still succeeds; queued jobs of direct-consented interviews finish failed/provider (`transport-not-disclosed`) with zero requests, and researcher retry, aggregate and follow-up that include them are refused with 409. Switch back to direct to analyze them;
-- a consent page rendered for another transport gets 409 `DISCLOSURE_CHANGED` and must be reopened. A page from before this release sends no transport; it could only have disclosed direct, so a direct installation accepts it and a gateway installation refuses it (verified on staging 2026-09-24: before this rule, a tab left open during an update to this release got a spurious 409);
-- switching to direct is always covered.
-
-Drain first (`draining`, wait for no pending/claimed/started jobs and no active sessions, up to the 4-hour consent lifetime), then change the transport, then `open`. The sample workspace's seeded interviews are synthetic and need no disclosure, so its aggregate and follow-up run on either transport; a participant interview saved in the sample study is checked like any other.
-
-The switch itself is an installer operation from the workstation that holds the receipt ([AI transport](installer.md#ai-transport-cloudflare-ai-gateway)):
-
-1. Move to `draining` ([maintenance states](#maintenance-states)), then read `status` until nothing is pending, claimed or started and no session is active.
-2. To the gateway: `update --change-ai-transport --ai-transport cloudflare-gateway --secrets-stdin --yes` with `{"CF_AI_GATEWAY_TOKEN": …}` on stdin (omitted when the token is already bound by the installer; a token bound by hand is refused: delete it first) and `CF_AI_GATEWAY_ADMIN_TOKEN` in the installer's environment only. To direct: `update --change-ai-transport --ai-transport direct --yes` (no credential). The installer prints these consent consequences before it acts.
-3. On an installation deployed by CI, regenerate `CLOUDFLARE_INSTALL_CONFIG` with `config` before the next CI promotion.
-4. Return to `open`, then run `setup:cloudflare -- verify` (with the management token, to also read the gateway settings and confirm zero stored logs).
-
-An interrupted switch stays pending in the receipt: rerun the same command to finish it, or rerun with the transport it started from to abandon it.
+The transport disclosed at consent (Cloudflare AI Gateway) is recorded with the consent, the saved interview and each analysis generation. A consent page rendered for another transport gets 409 `DISCLOSURE_CHANGED` and must be reopened. The sample workspace's seeded interviews are synthetic and need no disclosure; a participant interview saved in the sample study is checked like any other.
 
 ### AI Gateway operations
 
-- **Before relying on the gateway:** its live behaviour was observed on 24 September 2026: checks on throwaway gateways, every provider end to end on staging, the production acceptance run, and zero stored gateway logs. Repeat the staging procedure after a Cloudflare-side change to AI Gateway or before relying on a provider path that was not exercised. Not yet drilled live: the switch of an installation holding an open direct-consented session (its 409 `TRANSPORT_NOT_DISCLOSED` and `transport-not-disclosed` analysis are covered by the Workers tests only).
+- **Before relying on the gateway:** its live behaviour was observed on 24 September 2026: checks on throwaway gateways, every provider end to end on staging, the production acceptance run, and zero stored gateway logs. Repeat the staging procedure after a Cloudflare-side change to AI Gateway or before relying on a provider path that was not exercised.
+- **An installation deployed without its gateway:** a plain `update` with the Run token on protected input and `CF_AI_GATEWAY_ADMIN_TOKEN` in the installer's environment provisions it and deploys ([installations without a gateway](installer.md#installations-without-a-gateway)); every other installer operation refuses until then. Sessions and interviews consented before the gateway notice are not covered by it: drain first (`draining`, then `status` until nothing is pending, claimed or started and no session is active, up to the 4-hour consent lifetime), update, then `open`.
 - **Rotate the Run token:** create a new token (AI Gateway → Create authentication token), `update --rotate-ai-gateway-token --secrets-stdin --yes` with `{"CF_AI_GATEWAY_TOKEN": …}`; the installer probes it first and uploads nothing if the gateway rejects it. Delete the old token in the dashboard only after `verify` passes. The token can send through every gateway in the account; after a leak, delete it first (requests then fail as known configuration failures), then rotate.
-- **Gateway outage:** interview turns fail as provider errors and queued jobs whose request may have started become `recovery-required` (never retried automatically). Switching to direct is always covered by consent and is the operator's decision: `update --change-ai-transport --ai-transport direct --yes`.
+- **Gateway outage:** interview turns fail as provider errors and queued jobs whose request may have started become `recovery-required` (never retried automatically). Wait for the gateway to recover; there is no other route.
 - **Stored gateway logs (`verify`: `gateway.logs` not 0):** treat as a participant-data incident. Every request carries `cf-aig-collect-log: false`, so a log means the gateway or a header was changed. Stop collection (`draining` or `frozen`), delete the logs in the dashboard, find the cause (the settings digest in the receipt and `verify`'s `gateway.settings`), and record it.
 - **Settings drift (`update` refuses, `verify`: `gateway-mismatch`):** the installer never corrects a gateway. Restore the refused settings in the dashboard ([AI Gateway policy](installer.md#ai-gateway-policy)) and rerun.
-- **Rollback:** a code rollback is a compatible redeploy from the older commit ([below](#release-classification-and-application-rollback)). It keeps the transport, because `update` regenerates the installation config from the receipt. The gateway and the Run token stay; the installer never deletes them. Delete a gateway only by hand, after confirming no installation's receipt records it, or while its installation is on direct: the next switch to the gateway then creates a new one and records it in place of the deleted one.
+- **Rollback:** a code rollback is a compatible redeploy from the older commit ([below](#release-classification-and-application-rollback)). It keeps the gateway vars, because `update` regenerates the installation config from the receipt. The gateway and the Run token stay; the installer never deletes them. Delete a gateway only by hand, after confirming no installation's receipt records it: `update` refuses an installation whose recorded gateway is missing.
 
 ## Maintenance states
 
@@ -402,7 +387,7 @@ Concurrency:
 | Outcome | What it means | Next |
 | --- | --- | --- |
 | Job succeeds | Deployed, and `verify --config` found `APP_BASE_URL` ready | Record the deployed commit. |
-| Succeeds with the warning "held in a maintenance state" (verify exit 3) | Deployed; the workspace is held, for example because you drained it. A held Worker that reports another AI transport than the config fails the verify step instead | Reopen it (`maintenance open …`), then `npm run setup:cloudflare -- verify --config <file with the variable's JSON> --wait-seconds 180`. |
+| Succeeds with the warning "held in a maintenance state" (verify exit 3) | Deployed; the workspace is held, for example because you drained it. A held Worker that reports an AI transport other than `cloudflare-gateway` fails the verify step instead | Reopen it (`maintenance open …`), then `npm run setup:cloudflare -- verify --config <file with the variable's JSON> --wait-seconds 180`. |
 | Fails in the config check or the release check | Nothing was uploaded | Fix the cause and dispatch again. |
 | The deploy step fails, the run is cancelled or times out, or the verify step fails | The live version is unknown | See below. |
 

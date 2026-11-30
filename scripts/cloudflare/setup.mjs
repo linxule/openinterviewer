@@ -7,8 +7,9 @@
 //
 // Secrets are generated here or read from stdin JSON / a hidden prompt, and
 // reach Cloudflare only through `wrangler secret bulk` on stdin. They are
-// never written to the receipt, the installation config, logs or argv. The AI
-// Gateway management token (CF_AI_GATEWAY_ADMIN_TOKEN) is read from this
+// never written to the receipt, the installation config, logs or argv. Every
+// installation sends provider requests through its own Cloudflare AI Gateway;
+// the gateway management token (CF_AI_GATEWAY_ADMIN_TOKEN) is read from this
 // process's environment only and never leaves it except as the Authorization
 // of its own Cloudflare API calls.
 // Reference: docs/operations/installer.md
@@ -31,14 +32,16 @@ const USAGE = `Usage: npm run setup:cloudflare -- <command> --install <name> --e
 
 Commands
   plan      read-only: resources, vars, secret names, billing, jurisdiction, artifact readiness
-  apply     fresh installation (needs --provider, --jurisdiction, --yes); on an existing receipt behaves as resume
+  apply     fresh installation with its own Cloudflare AI Gateway (needs --provider, --jurisdiction, --yes,
+            CF_AI_GATEWAY_ADMIN_TOKEN in the environment); on an existing receipt behaves as resume
   resume    continue an interrupted apply from its first incomplete phase (--yes)
   verify    read-only readiness check of the deployed installation (--json for machine output);
             with --config and no --install/--env: the config's APP_BASE_URL, without a receipt
             (for a deploy made outside the installer, such as the CI promotion job)
-  update    deploy the current checked artifact to an existing installation (--yes), or run one
-            provider-key operation (--add-provider-key, --rotate-provider-key, --forget-provider-key),
-            --rotate-ai-gateway-token or --rotate-admin-password without deploying, or switch --change-provider / --change-ai-transport
+  update    deploy the current checked artifact to an existing installation (--yes), provisioning its
+            AI Gateway first if the receipt records none, or run one provider-key operation
+            (--add-provider-key, --rotate-provider-key, --forget-provider-key), --rotate-ai-gateway-token
+            or --rotate-admin-password without deploying, or switch --change-provider
   config    local only: (re)write cloudflare/installations/<install>-<env>/wrangler.jsonc from
             the receipt and print its path; refused until the bootstrap was cleared. This is the
             file to store as CLOUDFLARE_INSTALL_CONFIG for the CI promotion job
@@ -48,26 +51,20 @@ Options
   --env <production|staging>    environment (required); staging uses separate resources
   --provider <name>             gemini | claude | openai | openrouter: the default provider (AI_PROVIDER), whose key is required
   --provider-keys <p[,p]|all>   apply only: the provider keys to bind (default: the --provider key); must include --provider
-  --ai-transport <t>            direct (default) | cloudflare-gateway: send provider requests through the
-                                installation's own Cloudflare AI Gateway (apply; update with --change-ai-transport).
-                                cloudflare-gateway needs CF_AI_GATEWAY_ADMIN_TOKEN (AI Gateway Read + Edit) in the
-                                environment and CF_AI_GATEWAY_TOKEN (the Run token) on protected input
   --analysis-language <code>    en (default) | zh | fr | ja | ko | es: the language analysis is written in
                                 (ANALYSIS_LANGUAGE); apply, or update with a plain deploy or --change-provider
   --jurisdiction <eu|fedramp|none>  Durable Object storage jurisdiction (explicit on first apply; recommended eu)
   --origin <https://host>       final origin; otherwise the workers.dev URL is discovered from the first deploy
   --account-id <id>             Cloudflare account (must be accessible to wrangler)
   --import-target               initialize the fresh workspace in 'recovery' for an operational import
-  --secrets-stdin               read {"ADMIN_PASSWORD": ..., "<PROVIDER>_API_KEY": ..., ...} as JSON from stdin
-                                (plus "CF_AI_GATEWAY_TOKEN" with cloudflare-gateway; update operations: only the named keys,
-                                or {"ADMIN_PASSWORD": ...} alone with --rotate-admin-password)
+  --secrets-stdin               read {"ADMIN_PASSWORD": ..., "<PROVIDER>_API_KEY": ..., "CF_AI_GATEWAY_TOKEN": ...} as JSON
+                                from stdin (update operations: only the named keys, {"CF_AI_GATEWAY_TOKEN": ...} alone when
+                                update provisions the gateway, or {"ADMIN_PASSWORD": ...} alone with --rotate-admin-password)
   --operator-token-file <path>  write the generated OPERATOR_TOKEN once (mode 0600, outside the repository)
   --reveal-operator-token       print the generated OPERATOR_TOKEN once (interactive terminal only)
   --change-provider             update only: switch AI_PROVIDER (adds that provider's key if absent)
   --add-provider-key <p[,p]>    update only: bind the named provider keys; one secret upload, no deploy
   --rotate-provider-key <p>     update only: replace one bound provider key; one secret upload, no deploy
-  --change-ai-transport         update only, with --ai-transport: switch AI_TRANSPORT (provisions or adopts the
-                                gateway and binds the Run token when needed), then deploy
   --rotate-ai-gateway-token     update only: replace the bound Run token after probing it; no deploy
   --rotate-admin-password       update only: replace ADMIN_PASSWORD (stdin JSON or a hidden prompt, asked twice);
                                 no deploy; existing researcher sessions stay valid until they expire
@@ -99,8 +96,6 @@ const OPTIONS = {
   'provider-keys': { type: 'string' },
   'add-provider-key': { type: 'string' },
   'rotate-provider-key': { type: 'string' },
-  'ai-transport': { type: 'string' },
-  'change-ai-transport': { type: 'boolean' },
   'rotate-ai-gateway-token': { type: 'boolean' },
   'rotate-admin-password': { type: 'boolean' },
   'forget-provider-key': { type: 'string' },
@@ -132,7 +127,7 @@ async function verifyCommand(ctx) {
   }
   const waitSeconds = ctx.options['wait-seconds'] === undefined ? 0 : ctx.waitSeconds;
   // Gateway settings and stored logs are read only with the management token.
-  const gatewayApi = receipt.aiTransport === 'cloudflare-gateway' ? gatewayApiFor(ctx, receipt.accountId) : null;
+  const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
   const result = await verifyInstallation({ template: ctx.template, receipt, configPath: ctx.paths.config, waitSeconds, gatewayApi });
   printVerification(ctx.out, result);
   ctx.out.result(result);

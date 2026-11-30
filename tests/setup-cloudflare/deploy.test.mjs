@@ -15,7 +15,6 @@ import {
   installationConfigProblems,
   missingInstallationVars,
   parseDeployArgs,
-  transportVarProblems,
   verifyArtifact,
   waivedForDryRun,
 } from '../../scripts/cloudflare/deploy.mjs';
@@ -169,36 +168,28 @@ test('installationConfigProblems combines template drift, required vars and the 
   assert.deepEqual(installationConfigProblems(template, installationConfig('', { APP_BASE_URL: '' })), ['installation var APP_BASE_URL is empty']);
 });
 
-const GATEWAY_VARS = { AI_TRANSPORT: 'cloudflare-gateway', CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' };
-
-// The rules of src/lib/providers/endpoint.ts providerRouteErrors, both directions.
+// Gateway vars the Worker's route rules refuse (src/lib/providers/endpoint.ts
+// providerRouteErrors; tests/unit/installerGatewayContract.test.ts keeps the two equal).
 const TRANSPORT_REFUSALS = [
-  ['gateway identifiers on direct', { CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' }, /CF_AI_GATEWAY_ACCOUNT_ID and CF_AI_GATEWAY_ID must be empty with AI_TRANSPORT direct/],
-  ['a gateway id alone on direct', { CF_AI_GATEWAY_ID: 'oi-acme' }, /must be empty with AI_TRANSPORT direct/],
-  ['gateway identifiers with an empty AI_TRANSPORT (direct)', { AI_TRANSPORT: '', CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32) }, /must be empty with AI_TRANSPORT direct/],
-  ['the gateway without identifiers', { AI_TRANSPORT: 'cloudflare-gateway' }, /installation var CF_AI_GATEWAY_ACCOUNT_ID is empty[\s\S]*installation var CF_AI_GATEWAY_ID is empty/],
-  ['the gateway without a gateway id', { ...GATEWAY_VARS, CF_AI_GATEWAY_ID: '' }, /installation var CF_AI_GATEWAY_ID is empty/],
-  ['the gateway with a padded transport and no identifiers', { AI_TRANSPORT: ' cloudflare-gateway ' }, /installation var CF_AI_GATEWAY_ID is empty/],
-  ['the default gateway', { ...GATEWAY_VARS, CF_AI_GATEWAY_ID: 'default' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
-  ['a malformed gateway id', { ...GATEWAY_VARS, CF_AI_GATEWAY_ID: 'Oi_Acme' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
-  ['an uppercase account id', { ...GATEWAY_VARS, CF_AI_GATEWAY_ACCOUNT_ID: 'A'.repeat(32) }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character lowercase hexadecimal account ID/],
-  ['a padded account id (used unmodified)', { ...GATEWAY_VARS, CF_AI_GATEWAY_ACCOUNT_ID: ` ${'a'.repeat(32)}` }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
-  ['an unsupported transport', { AI_TRANSPORT: 'gateway' }, /installation var AI_TRANSPORT is "gateway"; it must be direct or cloudflare-gateway/],
+  ['the gateway without identifiers', { CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }, /installation var CF_AI_GATEWAY_ACCOUNT_ID is empty[\s\S]*installation var CF_AI_GATEWAY_ID is empty/],
+  ['the gateway with a padded transport and no gateway id', { AI_TRANSPORT: ' cloudflare-gateway ', CF_AI_GATEWAY_ID: '' }, /installation var CF_AI_GATEWAY_ID is empty/],
+  ['the default gateway', { CF_AI_GATEWAY_ID: 'default' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
+  ['a malformed gateway id', { CF_AI_GATEWAY_ID: 'Oi_Acme' }, /CF_AI_GATEWAY_ID is not a gateway id other than default/],
+  ['an uppercase account id', { CF_AI_GATEWAY_ACCOUNT_ID: 'A'.repeat(32) }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character lowercase hexadecimal account ID/],
+  ['a padded account id (used unmodified)', { CF_AI_GATEWAY_ACCOUNT_ID: ` ${'a'.repeat(32)}` }, /CF_AI_GATEWAY_ACCOUNT_ID is not a 32-character/],
+  ['an unsupported transport', { AI_TRANSPORT: 'gateway' }, /installation var AI_TRANSPORT is "gateway"/],
 ];
 
-test('installationConfigProblems refuses AI transport vars the Worker would refuse, and accepts both valid transports', () => {
+test('installationConfigProblems accepts the installer\'s gateway config and refuses gateway vars the Worker would refuse', () => {
   assert.deepEqual(installationConfigProblems(template, installationConfig('')), []);
-  assert.deepEqual(installationConfigProblems(template, installationConfig('', GATEWAY_VARS)), []);
-  assert.deepEqual(transportVarProblems({ AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }), []);
-  assert.deepEqual(transportVarProblems({}), [], 'unset is direct, as in the Worker');
   for (const [label, overrides, pattern] of TRANSPORT_REFUSALS) {
     assert.match(installationConfigProblems(template, installationConfig('', overrides)).join('\n'), pattern, label);
   }
 });
 
-test('deploy.mjs --check-config and a full deploy refuse a transport mismatch before upload', async (t) => {
+test('deploy.mjs --check-config and a full deploy refuse malformed gateway vars before upload', async (t) => {
   const fixture = artifactFixture(t);
-  const gateway = await runDeploy(['--install', writeConfig(fixture.root, 'gateway.jsonc', installationConfig('', GATEWAY_VARS)), '--check-config']);
+  const gateway = await runDeploy(['--install', writeConfig(fixture.root, 'gateway.jsonc', installationConfig('')), '--check-config']);
   assert.equal(gateway.code, 0, gateway.stderr);
   for (const [label, overrides, pattern] of TRANSPORT_REFUSALS) {
     const file = writeConfig(fixture.root, 'mismatch.jsonc', installationConfig('', overrides));

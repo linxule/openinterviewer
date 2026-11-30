@@ -75,8 +75,7 @@ describe('setup:cloudflare config', { concurrency: 4 }, () => {
       appBaseUrl: deployed.vars.APP_BASE_URL,
       provider: 'gemini',
       providerKeys: ['gemini'],
-      aiTransport: 'direct',
-      aiGateway: null,
+      aiGateway: 'oi-acme',
     });
     assert.deepEqual(sandbox.config(), deployed);
     assert.deepEqual(remote(sandbox), before);

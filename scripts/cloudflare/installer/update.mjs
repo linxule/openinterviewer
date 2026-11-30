@@ -6,13 +6,12 @@
 // password rotate only on an explicit operation.
 //
 // Operations, at most one per run:
-//   (none)                      deploy the current artifact
+//   (none)                      deploy the current artifact; first, when the
+//                               receipt records no ai-gateway phase, provision or
+//                               adopt the gateway and bind the Run token if unbound
 //   --change-provider           switch AI_PROVIDER (adds its key if unbound), then deploy
 //   --add-provider-key <p[,p]>  bind the named provider keys; no deploy
 //   --rotate-provider-key <p>   replace one bound provider key; no deploy
-//   --change-ai-transport       switch AI_TRANSPORT (--ai-transport <t>); to the
-//                               Cloudflare AI Gateway: provision or adopt the
-//                               gateway, bind the Run token if unbound; then deploy
 //   --rotate-ai-gateway-token   replace the bound Run token (probed first); no deploy
 //   --rotate-admin-password     replace ADMIN_PASSWORD; no deploy
 //   --analysis-language <code>  with a plain deploy or --change-provider: set
@@ -30,7 +29,6 @@ import { artifactStatus } from './artifact.mjs';
 import { checkToolEnvironment, deployInstallation, ensureConfigFile, gatewayApiFor, resolveAccount, saveReceipt, wranglerFor } from './context.mjs';
 import {
   GATEWAY_TOKEN_SECRET,
-  GATEWAY_TRANSPORT,
   HELD,
   InstallerError,
   PASSWORD_SECRET,
@@ -38,7 +36,6 @@ import {
   REFUSED,
   parseProviderList,
   requiredSecretNames,
-  validateAiTransport,
   validateAnalysisLanguage,
   validateJurisdiction,
   validateOrigin,
@@ -46,7 +43,19 @@ import {
 } from './model.mjs';
 import { CLOCK_SKEW_MS, gatewayOwnership } from './ownership.mjs';
 import { assertIndependent, readProtectedInput } from './secrets.mjs';
-import { acquireLock, assertNoPendingChange, buildInstallationConfig, gatewayTokenRecorded, identityDiff, installationIdentity, markPhase, readInstallationConfig, readReceipt } from './state.mjs';
+import {
+  acquireLock,
+  assertNoPendingChange,
+  buildInstallationConfig,
+  gatewayMissing,
+  gatewayMissingRefusal,
+  gatewayTokenRecorded,
+  identityDiff,
+  installationIdentity,
+  markPhase,
+  readInstallationConfig,
+  readReceipt,
+} from './state.mjs';
 import { assertNoForeignGateway, ensureGateway, gatewaySettingsPolicy, probeGateway } from './gateway.mjs';
 import { printVerification, summarizeVerification } from './report.mjs';
 import { verifyInstallation } from './verify.mjs';
@@ -54,7 +63,7 @@ import { verifyInstallation } from './verify.mjs';
 const refuse = (message, hints = []) => new InstallerError(message, { exitCode: REFUSED, hints });
 const now = () => new Date().toISOString();
 const DEPLOY_MESSAGE = /^openinterviewer ([0-9a-f]{12})$/;
-const OPERATIONS = ['change-provider', 'add-provider-key', 'rotate-provider-key', 'change-ai-transport', 'rotate-ai-gateway-token', 'rotate-admin-password', 'forget-provider-key'];
+const OPERATIONS = ['change-provider', 'add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'rotate-admin-password', 'forget-provider-key'];
 /** Operations that upload secrets only and never deploy (keyOperation). */
 const KEY_OPERATIONS = ['add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'rotate-admin-password'];
 
@@ -66,22 +75,6 @@ export const ADMIN_PASSWORD_SESSION_NOTES = [
   'Researcher sessions signed in before this rotation stay valid until they expire (up to 7 days after sign-in): a session is signed with SESSION_SECRET, not the password, and sign-out only clears the cookie in that browser.',
   'The installer never rotates SESSION_SECRET. To end every researcher session after a leaked password, see docs/operations/runbook.md, administrator password.',
 ];
-
-/**
- * What a transport switch means for consent (docs/operations/runbook.md, transport switch). Printed before --change-ai-transport acts.
- */
-export const TRANSPORT_CONSENT_NOTES = {
-  [GATEWAY_TRANSPORT]: [
-    'Consent: participants who consented under direct transport are not covered by the gateway. Their next greeting or interview turn gets 409 TRANSPORT_NOT_DISCLOSED until they reopen the link and accept the Cloudflare AI Gateway notice; their saves still succeed.',
-    'Interviews consented under direct are analyzed, retried, aggregated and used for follow-up only on direct: on the gateway their queued analysis finishes failed (transport-not-disclosed, no provider request) and those researcher actions are refused (409).',
-    'New consents disclose Cloudflare AI Gateway (processing possibly outside the EU); approved studies may need an ethics amendment for that notice.',
-    'Drain first: set the workspace to draining and wait for no pending, claimed or started jobs and no active sessions (up to the 4-hour consent lifetime), then run this, then reopen (docs/operations/runbook.md, transport switch).',
-  ],
-  direct: [
-    'Consent: direct transport covers every disclosure, so sessions and interviews consented under the gateway continue, sent straight to each provider. New consents show the direct notice; a consent page opened under the gateway notice gets 409 DISCLOSURE_CHANGED and is reopened.',
-    'The Run token stays bound and the gateway is kept (the installer never deletes one); switching back to the gateway reuses both.',
-  ],
-};
 
 /** The one operation this run performs (see the header). */
 function selectOperation(options, receipt) {
@@ -109,10 +102,6 @@ function selectOperation(options, receipt) {
     if (!options.provider) throw refuse('--change-provider requires --provider <name>');
     return { kind: 'provider', provider: options.provider };
   }
-  if (options['change-ai-transport']) {
-    if (!options['ai-transport']) throw refuse('--change-ai-transport requires --ai-transport <direct|cloudflare-gateway>');
-    return { kind: 'ai-transport', to: options['ai-transport'] };
-  }
   if (options['rotate-ai-gateway-token']) return { kind: 'rotate-ai-gateway-token' };
   if (options['rotate-admin-password']) return { kind: 'rotate-admin-password' };
   return { kind: 'deploy', provider: receipt.provider };
@@ -127,9 +116,6 @@ function finishes(operation, options) {
         return operation.kind === 'add-provider-key' && operation.providers.join(',') === pending.providers.join(',');
       case 'rotate-provider-key':
         return operation.kind === 'rotate-provider-key' && operation.provider === pending.provider;
-      case 'ai-transport':
-        // Finishing it, or abandoning it by deploying the transport it started from.
-        return operation.kind === 'ai-transport' && (operation.to === pending.to || operation.to === pending.from);
       case 'rotate-ai-gateway-token':
         return operation.kind === 'rotate-ai-gateway-token';
       case 'rotate-admin-password':
@@ -143,13 +129,14 @@ function finishes(operation, options) {
 /**
  * Read-only drift checks shared by every operation: Worker and queues as
  * recorded, every required secret bound, the installation config on the
- * receipt's side (or, while a provider or transport change is pending, on
- * either side), and, on the Cloudflare AI Gateway transport with the
- * management token, the gateway policy (never corrected here). The keys
- * --forget-provider-key is about to drop (`forgetting`) may be missing.
+ * receipt's side (or, while a provider change is pending, on either side),
+ * and, once the ai-gateway phase is recorded and with the management token,
+ * the gateway policy (never corrected here). The keys --forget-provider-key
+ * is about to drop (`forgetting`) may be missing, and so may the Run token
+ * while the ai-gateway phase is not recorded: update binds it then.
  * Returns the bound secret names.
  */
-async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, checkGateway, forgetting = [] }) {
+async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting = [] }) {
   const { names } = receipt;
   ctx.out.step(`Checking ${names.worker} for drift`);
   if (!(await wrangler.workerExists(names.worker))) {
@@ -171,25 +158,29 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
   const onDisk = readInstallationConfig(ctx.paths.config);
   ensureConfigFile(ctx, receipt);
   const bound = await wrangler.secretNames(names.worker, ctx.paths.config);
-  for (const name of requiredSecretNames(receipt.providerKeys, receipt.aiTransport)) {
-    if (!bound?.has(name) && !forgetting.includes(name)) drift.push(`secret ${name}: missing on ${names.worker}`);
+  const unbound = [...forgetting, ...(gatewayMissing(receipt) ? [GATEWAY_TOKEN_SECRET] : [])];
+  for (const name of requiredSecretNames(receipt.providerKeys)) {
+    if (!bound?.has(name) && !unbound.includes(name)) drift.push(`secret ${name}: missing on ${names.worker}`);
   }
   if (onDisk) {
-    // An interrupted provider or transport change may have left the config on either side.
+    // An interrupted provider change may have left the config on either side.
     const providers = [receipt.provider, ...(pending?.kind === 'provider' ? [pending.to] : [])];
-    const transports = [receipt.aiTransport, ...(pending?.kind === 'ai-transport' && receipt.aiGateway ? [pending.to] : [])];
-    const sides = providers.flatMap((provider) => transports.map((aiTransport) => ({ provider, aiTransport }))).map((side) => {
-      const expected = buildInstallationConfig(ctx.template, receipt, { bootstrap: '', ...side });
+    const sides = providers.map((provider) => {
+      const expected = buildInstallationConfig(ctx.template, receipt, { bootstrap: '', provider });
       const vars = Object.keys(expected.vars).filter((name) => Object.hasOwn(onDisk.vars ?? {}, name));
       const pick = (identity) => ({ ...identity, vars: Object.fromEntries(vars.map((name) => [name, identity.vars[name]])) });
-      // ANALYSIS_LANGUAGE is a reading preference that update itself changes (--analysis-language), not identity.
-      return identityDiff(pick(installationIdentity(expected)), pick(installationIdentity(onDisk)), { ignoreVars: ['ANALYSIS_LANGUAGE'] });
+      // Not identity: ANALYSIS_LANGUAGE is a reading preference update itself
+      // changes, and the gateway vars follow from name and account_id, which
+      // are compared. Each deploy rewrites all four from the receipt.
+      return identityDiff(pick(installationIdentity(expected)), pick(installationIdentity(onDisk)), {
+        ignoreVars: ['ANALYSIS_LANGUAGE', 'AI_TRANSPORT', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID'],
+      });
     });
     if (!sides.some((diffs) => diffs.length === 0)) {
       for (const diff of sides[0]) drift.push(`installation config ${diff}`);
     }
   }
-  if (checkGateway) {
+  if (!gatewayMissing(receipt)) {
     const id = receipt.aiGateway.id;
     if (gatewayApi) {
       const gateway = await gatewayApi.getGateway(id);
@@ -225,9 +216,6 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
   const unrecorded = Object.values(PROVIDER_KEYS).filter((name) => bound?.has(name) && !expectedKeys.has(name));
   if (unrecorded.length > 0) {
     ctx.out.line(`Warning: ${unrecorded.join(', ')} ${unrecorded.length === 1 ? 'is' : 'are'} bound to ${names.worker} but not recorded in the receipt's providerKeys; the installer neither uses nor changes ${unrecorded.length === 1 ? 'it' : 'them'}.`);
-  }
-  if (bound?.has(GATEWAY_TOKEN_SECRET) && !gatewayTokenRecorded(receipt)) {
-    ctx.out.line(`Warning: ${GATEWAY_TOKEN_SECRET} is bound to ${names.worker} but this installer never set or probed it (no receipt record); the installer neither uses nor changes it, and refuses to switch to the Cloudflare AI Gateway while it is bound.`);
   }
   return bound;
 }
@@ -302,7 +290,6 @@ async function finishWithVerification(ctx, receipt, { operation, version, onHeld
     names: receipt.names,
     version,
     providerKeys: receipt.providerKeys,
-    aiTransport: receipt.aiTransport,
     receipt: ctx.paths.receipt,
     verification,
   });
@@ -343,11 +330,6 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
     // Finishing a pending add: a key whose upload landed is not requested again.
     upload = keyNames.filter((name) => !bound.has(name));
   } else {
-    if (token && !bound.has(GATEWAY_TOKEN_SECRET)) {
-      throw refuse(`${GATEWAY_TOKEN_SECRET} is not bound to ${names.worker}; there is no Run token to rotate`, [
-        'Bind one by switching to the gateway: update --change-ai-transport --ai-transport cloudflare-gateway.',
-      ]);
-    }
     upload = keyNames;
   }
 
@@ -473,91 +455,60 @@ async function forgetOperation(ctx, receipt, bound, operation, { gatewayApi = nu
 }
 
 /**
- * --change-ai-transport --ai-transport <t>: resumable through a pendingChange
- * of kind `ai-transport`, recorded before the first remote write. To the
- * gateway: ensure the installation's gateway (create or adopt on evidence,
- * policy, probes), upload the Run token only when it is not bound, deploy
- * with the gateway vars and mark the ai-gateway phase. To direct: deploy with
- * both gateway vars empty; the token and the gateway are kept.
- * Rerunning with the pending change's origin transport abandons it.
+ * Read-only part of the ai-gateway phase that update runs for an installation
+ * deployed without its gateway (gatewayMissing): an unrelated gateway and a
+ * bound Run token the receipt does not vouch for are refused before anything
+ * is written. Returns the Run token read from protected input, or null when a
+ * recorded one is bound and kept.
  */
-async function transportOperation(ctx, receipt, wrangler, bound, operation, pending, { gatewayApi, artifact }) {
+async function readGatewayToken(ctx, receipt, bound, gatewayApi) {
   const { names } = receipt;
-  const to = operation.to;
-  const from = receipt.aiTransport;
-  for (const line of TRANSPORT_CONSENT_NOTES[to]) ctx.out.line(line);
-  let supplied = null;
-  if (to === GATEWAY_TRANSPORT) {
-    // Read-only: an unrelated gateway is refused before anything is recorded.
-    await assertNoForeignGateway({ api: gatewayApi, names, accountId: receipt.accountId, record: receipt.aiGateway ?? null });
-    if (!bound.has(GATEWAY_TOKEN_SECRET)) {
-      ctx.out.step(`Adding ${GATEWAY_TOKEN_SECRET} for the Cloudflare AI Gateway transport (no other secret changes)`);
-      supplied = await readProtectedInput([GATEWAY_TOKEN_SECRET], { fromStdin: Boolean(ctx.options['secrets-stdin']) });
-      for (const value of Object.values(supplied)) ctx.registry.add(value);
-    } else if (!gatewayTokenRecorded(receipt)) {
-      // The same provenance rule as --add-provider-key: after this switch the
-      // Worker sends the bound value, so it must be one the installer vouches for.
-      throw refuse(`${GATEWAY_TOKEN_SECRET} is already bound to ${names.worker} without an installer record (never set or probed by this installer); refusing to switch the Worker to a Run token nobody checked`, [
-        `Inspect with wrangler secret list --name ${names.worker}. Delete it deliberately (wrangler secret delete ${GATEWAY_TOKEN_SECRET} --name ${names.worker}),`,
-        'then rerun this switch with the Run token on protected input: it is probed before it is uploaded.',
-      ]);
-    } else {
-      ctx.out.line(`Note: ${GATEWAY_TOKEN_SECRET} is already bound and is kept; its value cannot be read, so only the unauthenticated probe runs (rotate it with --rotate-ai-gateway-token to probe a new one).`);
-      if (pending?.tokenUploadAt && !receipt.secretEvents.some((event) => event.kind === 'ai-transport' && event.at >= pending.startedAt)) {
-        // The interrupted run's upload landed although its reply was lost: record when it was bound.
-        receipt.secretEvents.push({ kind: 'ai-transport', names: [GATEWAY_TOKEN_SECRET], uploaded: [], attemptedAt: pending.tokenUploadAt, at: now(), deploymentId: null });
-        saveReceipt(ctx, receipt);
-      }
-    }
+  ctx.out.step(`Provisioning the Cloudflare AI Gateway of ${names.worker}: the receipt records none`);
+  await assertNoForeignGateway({ api: gatewayApi, names, accountId: receipt.accountId, record: receipt.aiGateway ?? null });
+  if (!bound.has(GATEWAY_TOKEN_SECRET)) {
+    ctx.out.step(`Adding ${GATEWAY_TOKEN_SECRET} (no other secret changes)`);
+    const supplied = await readProtectedInput([GATEWAY_TOKEN_SECRET], { fromStdin: Boolean(ctx.options['secrets-stdin']) });
+    return ctx.registry.add(supplied[GATEWAY_TOKEN_SECRET]);
   }
-  if (!pending) {
-    receipt.pendingChange = { kind: 'ai-transport', from, to, startedAt: now() };
-    saveReceipt(ctx, receipt);
+  if (!gatewayTokenRecorded(receipt)) {
+    // The same provenance rule as --add-provider-key: after this deploy the
+    // Worker sends the bound value, so it must be one the installer vouches for.
+    throw refuse(`${GATEWAY_TOKEN_SECRET} is already bound to ${names.worker} without an installer record (never set or probed by this installer); refusing to make the Worker send a Run token nobody checked`, [
+      `Inspect with wrangler secret list --name ${names.worker}. Delete it deliberately (wrangler secret delete ${GATEWAY_TOKEN_SECRET} --name ${names.worker}),`,
+      'then rerun update with the Run token on protected input: it is probed before it is uploaded.',
+    ]);
   }
+  ctx.out.line(`Note: ${GATEWAY_TOKEN_SECRET} is already bound and is kept; its value cannot be read, so only the unauthenticated probe runs (rotate it with --rotate-ai-gateway-token to probe a new one).`);
+  return null;
+}
+
+/**
+ * The writing part: create or adopt the gateway on evidence and probe it
+ * (ensureGateway), then upload `runToken`, probed there, alone. Safe to rerun:
+ * an observed gateway is adopted, and a token whose probe was recorded is kept.
+ */
+async function provisionGateway(ctx, receipt, wrangler, gatewayApi, runToken) {
   try {
-    if (to === GATEWAY_TRANSPORT) {
-      await ensureGateway({
-        receipt,
-        api: gatewayApi,
-        runToken: supplied?.[GATEWAY_TOKEN_SECRET] ?? null,
-        save: () => saveReceipt(ctx, receipt),
-        out: ctx.out,
-      });
-      if (supplied) {
-        receipt.pendingChange.tokenUploadAt = now();
-        saveReceipt(ctx, receipt);
-        await wrangler.putSecrets(names.worker, ctx.paths.config, supplied);
-        const after = await wrangler.secretNames(names.worker, ctx.paths.config);
-        if (!after?.has(GATEWAY_TOKEN_SECRET)) throw new InstallerError(`${GATEWAY_TOKEN_SECRET} not observed after upload`);
-        receipt.secretEvents.push({ kind: 'ai-transport', names: [GATEWAY_TOKEN_SECRET], uploaded: [GATEWAY_TOKEN_SECRET], at: now(), deploymentId: null });
-        saveReceipt(ctx, receipt);
-      }
+    await ensureGateway({ receipt, api: gatewayApi, runToken, save: () => saveReceipt(ctx, receipt), out: ctx.out });
+    if (runToken) {
+      const { worker } = receipt.names;
+      // Recorded before the upload, so a lost reply still leaves when it was attempted.
+      const attemptedAt = now();
+      const event = { kind: 'ai-gateway', names: [GATEWAY_TOKEN_SECRET], uploaded: [], attemptedAt, at: attemptedAt, deploymentId: null };
+      receipt.secretEvents.push(event);
+      saveReceipt(ctx, receipt);
+      await wrangler.putSecrets(worker, ctx.paths.config, { [GATEWAY_TOKEN_SECRET]: runToken });
+      const after = await wrangler.secretNames(worker, ctx.paths.config);
+      if (!after?.has(GATEWAY_TOKEN_SECRET)) throw new InstallerError(`${GATEWAY_TOKEN_SECRET} not observed after upload`);
+      Object.assign(event, { uploaded: [GATEWAY_TOKEN_SECRET], at: now() });
+      saveReceipt(ctx, receipt);
     }
-    await deployInstallation(ctx, receipt, { purpose: 'update', artifact, aiTransport: to });
   } catch (error) {
     if (error instanceof InstallerError) {
-      error.hints = [...error.hints, `The AI transport change to ${to} is recorded as pending in the receipt; rerun update --change-ai-transport --ai-transport ${to} to finish it.`];
+      error.hints = [...error.hints, 'Rerun update to finish: an observed gateway is adopted and a probed Run token is not asked for again.'];
     }
     throw error;
   }
-  if (to === GATEWAY_TRANSPORT) markPhase(receipt, 'ai-gateway');
-  if (to !== from) receipt.aiTransportHistory = [...(receipt.aiTransportHistory ?? []), { from, to, at: now() }];
-  receipt.aiTransport = to;
-  delete receipt.pendingChange;
-  saveReceipt(ctx, receipt);
-
-  return finishWithVerification(ctx, receipt, {
-    operation: 'change-ai-transport',
-    version: artifact.commit,
-    gatewayApi,
-    onHeldLines: [
-      `Deployed ${artifact.commit.slice(0, 12)} to ${names.worker} with AI_TRANSPORT=${to}; the workspace is held in a maintenance state (draining, frozen or recovery).`,
-      'Reopen it when ready (docs/operations/runbook.md, transport switch), then run verify.',
-    ],
-    failure: `update switched ${names.worker} to ${to}`,
-    onFailureHints: ['Check the readiness errors above. Switching back to direct is always covered by consent.'],
-    doneLine: `Switched ${names.worker} to AI_TRANSPORT=${to}. Regenerate CLOUDFLARE_INSTALL_CONFIG with config if CI deploys this installation.`,
-  });
 }
 
 export async function updateCommand(ctx) {
@@ -575,10 +526,12 @@ export async function updateCommand(ctx) {
   if (!options.yes) throw refuse('--yes is required to confirm the reviewed update');
   if (options.provider !== undefined) validateProvider(options.provider);
   if (options.jurisdiction !== undefined) validateJurisdiction(options.jurisdiction);
-  if (options['ai-transport'] !== undefined) validateAiTransport(options['ai-transport']);
   const analysisLanguage = options['analysis-language'] !== undefined ? validateAnalysisLanguage(options['analysis-language']) : undefined;
   const operation = selectOperation(options, receipt);
   const pending = assertNoPendingChange(receipt, { finishes: finishes(operation, options) });
+  // Only a plain deploy provisions a missing gateway.
+  const provisioning = gatewayMissing(receipt);
+  if (provisioning && operation.kind !== 'deploy') throw gatewayMissingRefusal(receipt);
 
   const requested = [];
   if (options.jurisdiction && options.jurisdiction !== receipt.jurisdiction) {
@@ -616,27 +569,14 @@ export async function updateCommand(ctx) {
       requested.push(`provider keys: ${receipt.provider} is the default provider (AI_PROVIDER). Switch the default first with --provider <other> --change-provider (a deploy), then forget ${receipt.provider}.`);
     }
   }
-  if (options['ai-transport'] && options['ai-transport'] !== receipt.aiTransport && operation.kind !== 'ai-transport') {
-    requested.push(`AI transport: installed ${receipt.aiTransport}, requested ${options['ai-transport']}. Pass --change-ai-transport to switch it.`);
-  }
-  if (operation.kind === 'ai-transport' && !pending && operation.to === receipt.aiTransport) {
-    requested.push(`AI transport: the installation already uses ${receipt.aiTransport}.`);
-  }
-  if (operation.kind === 'rotate-ai-gateway-token' && !receipt.aiGateway?.observedAt) {
-    requested.push('AI Gateway Run token: this installation has no AI Gateway recorded. Switch to it with --change-ai-transport --ai-transport cloudflare-gateway.');
-  }
   if (analysisLanguage !== undefined && operation.kind !== 'deploy' && operation.kind !== 'provider') {
-    requested.push('--analysis-language changes a var, so it needs a deploy: run it with a plain update (or --change-provider), not with an operation that does not deploy or switches the transport.');
+    requested.push('--analysis-language changes a var, so it needs a deploy: run it with a plain update (or --change-provider), not with an operation that does not deploy.');
   }
   if (requested.length > 0) throw refuse(`update refused:\n  - ${requested.join('\n  - ')}`);
 
   // The management token stays in this process (never forwarded or written).
   // It is required to provision the gateway and used, when present, to check it.
-  const toGateway = operation.kind === 'ai-transport' && operation.to === GATEWAY_TRANSPORT;
-  const gatewayApi = toGateway || receipt.aiTransport === GATEWAY_TRANSPORT
-    ? gatewayApiFor(ctx, receipt.accountId, { requiredFor: toGateway ? 'switching to the Cloudflare AI Gateway transport' : null })
-    : null;
-  const checkGateway = receipt.aiTransport === GATEWAY_TRANSPORT && operation.kind !== 'ai-transport';
+  const gatewayApi = gatewayApiFor(ctx, receipt.accountId, { requiredFor: provisioning ? 'provisioning the installation\'s Cloudflare AI Gateway' : null });
 
   checkToolEnvironment(ctx);
   const release = acquireLock(ctx.paths.lock);
@@ -650,7 +590,7 @@ export async function updateCommand(ctx) {
     wrangler.useAccount(account.id);
     const { names } = receipt;
     const forgetting = operation.kind === 'forget-provider-key' ? operation.providers.map((entry) => PROVIDER_KEYS[entry]) : [];
-    const bound = await checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, checkGateway, forgetting });
+    const bound = await checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting });
 
     if (operation.kind === 'forget-provider-key') {
       return await forgetOperation(ctx, receipt, bound, operation, { gatewayApi });
@@ -667,9 +607,7 @@ export async function updateCommand(ctx) {
       ]);
     }
 
-    if (operation.kind === 'ai-transport') {
-      return await transportOperation(ctx, receipt, wrangler, bound, operation, pending, { gatewayApi, artifact });
-    }
+    const runToken = provisioning ? await readGatewayToken(ctx, receipt, bound, gatewayApi) : null;
 
     // The key is read and validated before anything is recorded or uploaded.
     const newKey = provider !== receipt.provider ? PROVIDER_KEYS[provider] : null;
@@ -689,6 +627,7 @@ export async function updateCommand(ctx) {
       else delete receipt.analysisLanguage;
       saveReceipt(ctx, receipt);
     }
+    if (provisioning) await provisionGateway(ctx, receipt, wrangler, gatewayApi, runToken);
     try {
       if (supplied) {
         await wrangler.putSecrets(names.worker, ctx.paths.config, supplied);
@@ -711,6 +650,10 @@ export async function updateCommand(ctx) {
       delete receipt.pendingChange;
       saveReceipt(ctx, receipt);
     }
+    if (provisioning) {
+      markPhase(receipt, 'ai-gateway');
+      saveReceipt(ctx, receipt);
+    }
 
     return await finishWithVerification(ctx, receipt, {
       operation: newKey ? 'change-provider' : 'deploy',
@@ -722,7 +665,9 @@ export async function updateCommand(ctx) {
       ],
       failure: `update deployed ${artifact.commit.slice(0, 12)}`,
       onFailureHints: ['Roll forward with a fix, or follow the rollback procedure in docs/operations/runbook.md (release classification and application rollback).'],
-      doneLine: `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}.`,
+      doneLine: provisioning
+        ? `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}; provider requests go through Cloudflare AI Gateway ${receipt.aiGateway.id}. Regenerate CLOUDFLARE_INSTALL_CONFIG with config if CI deploys this installation.`
+        : `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}.`,
     });
   } finally {
     release();

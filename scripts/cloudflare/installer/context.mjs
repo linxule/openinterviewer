@@ -175,8 +175,8 @@ export function bootstrapFor(receipt) {
   return receipt.phases['workspace-init'] ? '' : receipt.bootstrap;
 }
 
-export function writeConfig(ctx, receipt, { provider = receipt.provider, aiTransport = receipt.aiTransport } = {}) {
-  const config = buildInstallationConfig(ctx.template, receipt, { bootstrap: bootstrapFor(receipt), provider, aiTransport });
+export function writeConfig(ctx, receipt, { provider = receipt.provider } = {}) {
+  const config = buildInstallationConfig(ctx.template, receipt, { bootstrap: bootstrapFor(receipt), provider });
   writeInstallationConfig(ctx.paths.config, config, receipt, ctx.registry);
   return config;
 }
@@ -207,7 +207,7 @@ export const BOOTSTRAP_PURPOSES = ['initial', 'origin', 'workspace-init'];
  * A failure carries `nothingUploaded` when deploy.mjs refused locally,
  * before wrangler ran.
  */
-export async function deployInstallation(ctx, receipt, { purpose, artifact, provider = receipt.provider, aiTransport = receipt.aiTransport }) {
+export async function deployInstallation(ctx, receipt, { purpose, artifact, provider = receipt.provider }) {
   // Checked before the config is rewritten, so a refusal leaves it untouched.
   if (bootstrapFor(receipt) !== '' && !BOOTSTRAP_PURPOSES.includes(purpose)) {
     throw new InstallerError(`refusing to deploy (${purpose}) with WORKSPACE_BOOTSTRAP '${bootstrapFor(receipt)}': the receipt records no workspace-init phase`, {
@@ -215,7 +215,7 @@ export async function deployInstallation(ctx, receipt, { purpose, artifact, prov
       hints: ['Only the initial, origin and workspace-init deploys may bootstrap a workspace. Check the receipt phases (docs/operations/installer.md, re-bootstrapping a workspace).'],
     });
   }
-  const config = writeConfig(ctx, receipt, { provider, aiTransport });
+  const config = writeConfig(ctx, receipt, { provider });
   const bootstrap = config.vars.WORKSPACE_BOOTSTRAP !== '';
   ctx.out.step(`Deploying ${config.name} (${purpose}; APP_BASE_URL ${config.vars.APP_BASE_URL || 'not set yet'}, WORKSPACE_BOOTSTRAP '${config.vars.WORKSPACE_BOOTSTRAP}')`);
   const result = await runDeploy({
@@ -258,7 +258,6 @@ export async function deployInstallation(ctx, receipt, { purpose, artifact, prov
     bootstrap: config.vars.WORKSPACE_BOOTSTRAP,
     provider,
     providerKeys: [...receipt.providerKeys],
-    aiTransport,
     at: new Date().toISOString(),
   });
   saveReceipt(ctx, receipt);
