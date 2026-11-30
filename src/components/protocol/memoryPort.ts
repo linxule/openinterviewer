@@ -3,7 +3,7 @@
 // compare-and-set on the version number, one idempotency key per body. For
 // tests and the development page; nothing in a production page imports it.
 
-import type { Person, ProjectRole } from '@/lib/people/types';
+import type { Person } from '@/lib/people/types';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import type { RevisionSummary } from '@/lib/storage/methods';
 import type { ProtocolPort } from './store';
@@ -13,7 +13,8 @@ export interface MemoryStudy {
   projectId: string;
   /** Oldest first. */
   revisions: StudyRevision[];
-  members: { person: Person; role: ProjectRole }[];
+  /** Everyone who saved a version or reads one: a reply names the ones its ids name. */
+  people: Person[];
   /** Kept and open interviews per version, for the versions list. */
   interviews?: Record<number, { interviews: number; inProgress: number }>;
   /** Idempotency keys already used, with the version each saved and the body it carried. */
@@ -53,6 +54,12 @@ export function heldInBrowser(name: string, initial: () => MemoryStudy): StudyHo
   };
 }
 
+/** Exactly the people the versions' ids name, as a reply carries them (ruling 26). */
+export function peopleNamedBy(people: readonly Person[], revisions: readonly Pick<StudyRevision, 'createdBy'>[]): Person[] {
+  const ids = new Set(revisions.flatMap(({ createdBy }) => (createdBy === 'upgrade' ? [] : [createdBy.by])));
+  return people.filter((person) => ids.has(person.id));
+}
+
 export interface SaveRecord {
   by: string;
   expectedRevision: number;
@@ -63,6 +70,7 @@ export interface SaveRecord {
 export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRecord[] = []): ProtocolPort {
   const current = () => holder.get().revisions.at(-1) ?? null;
   const known = (studyId: string) => holder.get().studyId === studyId;
+  const peopleFor = (revisions: readonly Pick<StudyRevision, 'createdBy'>[]) => peopleNamedBy(holder.get().people, revisions);
 
   return {
     async saveRevision(input) {
@@ -73,7 +81,7 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
       const used = study.keys?.[input.idempotencyKey];
       if (used) return used.body === body ? { status: 'saved', revision: used.revision } : { status: 'key-reused' };
       const now = current();
-      if (input.expectedRevision !== (now?.revision ?? 0)) return now ? { status: 'stale', current: now } : { status: 'not-found' };
+      if (input.expectedRevision !== (now?.revision ?? 0)) return now ? { status: 'stale', current: now, people: peopleFor([now]) } : { status: 'not-found' };
       const revision: StudyRevision = {
         studyId: study.studyId,
         revision: input.expectedRevision + 1,
@@ -104,6 +112,7 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
           updatedAt: now.createdAt,
         },
         current: now,
+        people: peopleFor([now]),
       };
     },
 
@@ -117,17 +126,12 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
         interviews: study.interviews?.[revision.revision]?.interviews ?? 0,
         inProgress: study.interviews?.[revision.revision]?.inProgress ?? 0,
       }));
-      return { status: 'revisions', revisions };
+      return { status: 'revisions', revisions, people: peopleFor(revisions) };
     },
 
     async readRevision({ studyId, revision }) {
       const found = known(studyId) ? holder.get().revisions.find((candidate) => candidate.revision === revision) : undefined;
-      return found ? { status: 'found', revision: found } : { status: 'not-found' };
-    },
-
-    async listMembers({ projectId }) {
-      const study = holder.get();
-      return study.projectId === projectId ? { status: 'members', members: study.members } : { status: 'not-found' };
+      return found ? { status: 'found', revision: found, people: peopleFor([found]) } : { status: 'not-found' };
     },
   };
 }

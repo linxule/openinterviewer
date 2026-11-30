@@ -19,8 +19,6 @@ export interface ProtocolPort {
   listRevisions: PortCall<'listRevisions'>;
   /** One version as it was saved. */
   readRevision: PortCall<'readRevision'>;
-  /** The project's people: the names beside each version. */
-  listMembers: PortCall<'listMembers'>;
 }
 
 export type SaveReply = MethodReply<'saveRevision'>;

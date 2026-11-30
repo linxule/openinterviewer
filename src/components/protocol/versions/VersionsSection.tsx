@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Empty, Register, RegisterRow, Time } from '@/components/ui';
+import type { Person } from '@/lib/people/types';
 import type { RevisionSummary } from '@/lib/storage/methods';
 import { Section } from '../controls';
 import type { ProtocolPort } from '../store';
@@ -14,30 +15,29 @@ import { savedBy } from './people';
  * Folded like the other sections a researcher does not need on every visit;
  * the list is asked for when it is opened, and again after a save.
  */
-export function VersionsSection({ port, studyId, current, people, versionHref }: {
+export function VersionsSection({ port, studyId, current, versionHref }: {
   port: ProtocolPort;
   studyId: string;
   /** The current version's number; 0 before the first save. */
   current: number;
-  people: ReadonlyMap<string, string> | null;
   versionHref: (version: number | null) => string;
 }) {
   const [open, setOpen] = useState(false);
-  const [listed, setListed] = useState<{ for: number; revisions: RevisionSummary[] } | 'failed' | null>(null);
+  const [listed, setListed] = useState<{ for: number; revisions: RevisionSummary[]; people: Person[] } | 'failed' | null>(null);
 
   useEffect(() => {
     if (!open || current === 0) return;
     let live = true;
     void port.listRevisions({ studyId }).then((reply) => {
-      if (live) setListed(reply.status === 'revisions' ? { for: current, revisions: reply.revisions } : 'failed');
+      if (live) setListed(reply.status === 'revisions' ? { for: current, revisions: reply.revisions, people: reply.people } : 'failed');
     });
     return () => { live = false; };
   }, [open, port, studyId, current]);
 
   if (current === 0) return null;
-  const revisions = listed && listed !== 'failed' && listed.for === current
-    ? [...listed.revisions].sort((a, b) => b.revision - a.revision)
-    : null;
+  const shown = listed && listed !== 'failed' && listed.for === current ? listed : null;
+  const revisions = shown ? [...shown.revisions].sort((a, b) => b.revision - a.revision) : null;
+  const people = shown?.people ?? [];
 
   return (
     <Section

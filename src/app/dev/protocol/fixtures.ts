@@ -2,7 +2,7 @@
 // real study, person or participant. Imported only by page.dev.tsx, which is a
 // route under `next dev` alone (next.config.js), so a build never includes it.
 
-import { heldInBrowser, heldInMemory, memoryPort, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
+import { heldInBrowser, heldInMemory, memoryPort, peopleNamedBy, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
 import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { Person, ProjectRole } from '@/lib/people/types';
@@ -25,11 +25,6 @@ const person = (id: string, name: string, email: string): Person => ({ id, name,
 const ANA = person('person-ana', 'Ana Silva', 'a.silva@uni.example');
 const BEN = person('person-ben', 'Ben Okafor', 'b.okafor@uni.example');
 const MEI = person('person-mei', 'Mei Tan', 'm.tan@uni.example');
-const MEMBERS: MemoryStudy['members'] = [
-  { person: ANA, role: 'owner' },
-  { person: BEN, role: 'write' },
-  { person: MEI, role: 'read' },
-];
 const VIEWER: Record<Viewer, { person: Person; role: ProjectRole }> = {
   owner: { person: ANA, role: 'owner' },
   editor: { person: BEN, role: 'write' },
@@ -98,7 +93,7 @@ const dropFeedbackQuestion = (protocol: Protocol) => {
 };
 
 function study(fixture: Fixture): MemoryStudy {
-  const base = { projectId: PROJECT.id, members: MEMBERS };
+  const base = { projectId: PROJECT.id, people: [ANA, BEN, MEI] };
   switch (fixture) {
     case 'new':
       return { ...base, studyId: 'study-pilot', revisions: [] };
@@ -221,8 +216,8 @@ export interface DevStudy {
   person: Person;
   role: ProjectRole;
   port: ProtocolPort;
-  /** The current version when the page opened, or the new study's words. */
-  start: { kind: 'saved'; revision: StudyRevision } | { kind: 'new'; protocol: Protocol };
+  /** The current version when the page opened with the people `readStudy` names, or the new study's words. */
+  start: { kind: 'saved'; revision: StudyRevision; people: Person[] } | { kind: 'new'; protocol: Protocol };
 }
 
 /**
@@ -241,6 +236,6 @@ export function devStudy(fixture: Fixture, viewer: Viewer, options: { run: strin
     person,
     role,
     port: options.someoneFirst ? savingFirst(holder, port) : port,
-    start: latest ? { kind: 'saved', revision: latest } : { kind: 'new', protocol: pilot() },
+    start: latest ? { kind: 'saved', revision: latest, people: peopleNamedBy(holder.get().people, [latest]) } : { kind: 'new', protocol: pilot() },
   };
 }

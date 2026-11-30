@@ -17,7 +17,6 @@ export const S = {
 
   version: {
     notSaved: 'Not saved yet',
-    formerMember: 'someone no longer in this project',
   },
 
   fold: {

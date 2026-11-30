@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionBar, Button, Notice, VersionLine } from '@/components/ui';
-import type { ProjectRole } from '@/lib/people/types';
+import type { Person, ProjectRole } from '@/lib/people/types';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
 import { Announcer, useAnnounce } from './Announcer';
@@ -13,7 +13,7 @@ import { ProtocolDocument, useDocumentState, type DocumentState, type Folded } f
 import type { Change } from './sections';
 import type { ProtocolPort, SaveReply } from './store';
 import { S } from './strings';
-import { savedBy, usePeople } from './versions/people';
+import { nameOf, savedBy } from './versions/people';
 import { SavedElsewhere } from './versions/SavedElsewhere';
 import { VersionsSection } from './versions/VersionsSection';
 import { VersionView } from './versions/VersionView';
@@ -21,12 +21,12 @@ import { VersionView } from './versions/VersionView';
 export interface ProtocolPlaceProps {
   studyId: string;
   projectId: string;
-  /** The signed-in person. */
-  person: { id: string; name: string | null };
+  /** The signed-in person, from `whoAmI`. */
+  person: Person;
   /** The person's role in the study's project, after `whoAmI`. A draft is restored only for a role that can edit. */
   role: ProjectRole;
-  /** The study's current version, or a new study's starting words before its first save. */
-  start: { kind: 'saved'; revision: StudyRevision } | { kind: 'new'; protocol: Protocol };
+  /** The study's current version with the reply's `people`, or a new study's starting words before its first save. */
+  start: { kind: 'saved'; revision: StudyRevision; people: Person[] } | { kind: 'new'; protocol: Protocol };
   port: ProtocolPort;
   /** The address of a version of this protocol, or of the current one for null. */
   versionHref: (version: number | null) => string;
@@ -47,7 +47,7 @@ type NoticeState =
   | { kind: 'refused'; problems: ProtocolProblem[] }
   | { kind: 'reply'; status: Exclude<SaveReply['status'], 'saved' | 'stale'> }
   | { kind: 'not-saved' }
-  | { kind: 'stale'; current: StudyRevision };
+  | { kind: 'stale'; current: StudyRevision; people: Person[] };
 
 /** Key-order-independent JSON, so a draft that says what the saved version says is not "changed". */
 function canonical(value: unknown): string {
@@ -111,12 +111,12 @@ export function ProtocolPlace(props: ProtocolPlaceProps) {
 function Place({ studyId, projectId, person, role, start, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
   const canEdit = role !== 'read';
   const announce = useAnnounce();
-  const people = usePeople(port, projectId);
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
-  const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null }>(() =>
+  // `by` is who saved the base version, named by the reply that carried it.
+  const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null; by: string | null }>(() =>
     start.kind === 'saved'
-      ? { number: start.revision.revision, protocol: start.revision.protocol, revision: start.revision }
-      : { number: 0, protocol: start.protocol, revision: null });
+      ? { number: start.revision.revision, protocol: start.revision.protocol, revision: start.revision, by: savedBy(start.revision.createdBy, start.people) }
+      : { number: 0, protocol: start.protocol, revision: null, by: null });
   const [draft, setDraft] = useState<Protocol>(base.protocol);
   const documentState = useDocumentState(base.protocol.languages);
   const [notice, setNotice] = useState<NoticeState | null>(null);
@@ -187,7 +187,7 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
   const savedAs = (number: number, protocol: Protocol) => {
     clearDraft(storage, draftKey);
     const revision: StudyRevision = { studyId, revision: number, createdAt: Date.now(), createdBy: { by: person.id }, protocol };
-    setBase({ number, protocol, revision });
+    setBase({ number, protocol, revision, by: nameOf(person) });
     setDraft(protocol);
     setNotice(null);
     setKept(null);
@@ -211,7 +211,7 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
       attempt.current = null;
       savedAs(reply.revision, checked.protocol);
     } else if (reply.status === 'stale') {
-      setNotice({ kind: 'stale', current: reply.current });
+      setNotice({ kind: 'stale', current: reply.current, people: reply.people });
     } else {
       if (reply.status === 'key-reused') attempt.current = null;
       setNotice({ kind: 'reply', status: reply.status });
@@ -221,16 +221,16 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
   const check = async () => {
     const reply = await port.readStudy({ studyId });
     if (reply.status !== 'found') return setNotice({ kind: 'reply', status: 'unavailable' });
-    const { current } = reply;
+    const { current, people } = reply;
     if (current.revision === base.number) return setNotice({ kind: 'not-saved' });
     const checked = validateProtocol(draft);
     if (checked.ok && canonical(current.protocol) === canonical(checked.protocol)) savedAs(current.revision, checked.protocol);
-    else setNotice({ kind: 'stale', current });
+    else setNotice({ kind: 'stale', current, people });
   };
 
-  const takeSaved = (current: StudyRevision) => {
+  const takeSaved = (current: StudyRevision, people: Person[]) => {
     clearDraft(storage, draftKey);
-    setBase({ number: current.revision, protocol: current.protocol, revision: current });
+    setBase({ number: current.revision, protocol: current.protocol, revision: current, by: savedBy(current.createdBy, people) });
     setDraft(current.protocol);
     setNotice(null);
     documentState.setActive(null);
@@ -249,7 +249,6 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
         studyId={studyId}
         number={viewing}
         current={base.number}
-        people={people}
         personId={person.id}
         versionHref={versionHref}
       />
@@ -261,8 +260,7 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
   }
 
   const expected = notice?.kind === 'stale' ? notice.current.revision : base.number;
-  const mine = base.revision !== null && base.revision.createdBy !== 'upgrade' && base.revision.createdBy.by === person.id;
-  const by = !base.revision ? null : mine && person.name ? person.name : savedBy(base.revision.createdBy, people);
+  const { by } = base;
   const status = savedMessage ?? (!dirty ? S.status.noChanges : kept === true ? S.status.keptInTab : kept === false ? S.status.notKept : S.status.unsaved);
 
   return (
@@ -281,7 +279,6 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
             notice={notice}
             draft={draft}
             personId={person.id}
-            people={people}
             onShow={(problem) => showProblem(problem, documentState)}
             onDiscard={() => { clearDraft(storage, draftKey); setDraft(base.protocol); setNotice(null); }}
             onCheck={() => void check()}
@@ -309,7 +306,7 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
             },
           } : undefined}
         />
-        <VersionsSection port={port} studyId={studyId} current={base.number} people={people} versionHref={versionHref} />
+        <VersionsSection port={port} studyId={studyId} current={base.number} versionHref={versionHref} />
       </div>
 
       {canEdit ? (
@@ -328,16 +325,15 @@ function Place({ studyId, projectId, person, role, start, port, versionHref, vie
   );
 }
 
-function PlaceNotice({ notice, draft, personId, people, onShow, onDiscard, onCheck, onRetry, onUseSaved, onSaveMine, saving }: {
+function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRetry, onUseSaved, onSaveMine, saving }: {
   notice: NoticeState;
   draft: Protocol;
   personId: string;
-  people: ReadonlyMap<string, string> | null;
   onShow: (problem: ProtocolProblem) => void;
   onDiscard: () => void;
   onCheck: () => void;
   onRetry: () => void;
-  onUseSaved: (current: StudyRevision) => void;
+  onUseSaved: (current: StudyRevision, people: Person[]) => void;
   onSaveMine: () => void;
   saving: boolean;
 }) {
@@ -373,7 +369,7 @@ function PlaceNotice({ notice, draft, personId, people, onShow, onDiscard, onChe
       return <Notice tone="error" actions={action}><p>{words}</p></Notice>;
     }
     case 'stale': {
-      const { current } = notice;
+      const { current, people } = notice;
       const self = current.createdBy !== 'upgrade' && current.createdBy.by === personId;
       const by = savedBy(current.createdBy, people);
       return (
@@ -382,7 +378,7 @@ function PlaceNotice({ notice, draft, personId, people, onShow, onDiscard, onChe
           by={by === 'upgrade' ? null : by}
           self={self}
           draft={draft}
-          onUseSaved={() => onUseSaved(current)}
+          onUseSaved={() => onUseSaved(current, people)}
           onSaveMine={onSaveMine}
           saving={saving}
         />

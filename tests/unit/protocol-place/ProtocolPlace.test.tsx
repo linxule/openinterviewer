@@ -29,7 +29,7 @@ function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabSt
         projectId={PROJECT_ID}
         person={who}
         role={role}
-        start={{ kind: 'saved', revision: start ?? study.current() }}
+        start={study.start(start)}
         port={study.portFor(who)}
         versionHref={versionHref}
         viewing={viewing}
@@ -120,11 +120,11 @@ describe('the Protocol place', () => {
 
   it('says which model does what in words, with the identifier as a fact, and changes it by name', () => {
     open();
-    expect(within(region('Settings')).getByText(/Gemini 4 Neon/)).toBeInTheDocument();
+    expect(within(region('Settings')).getByText(/Gemini 3.8 Flash/)).toBeInTheDocument();
     unfold('Settings');
     const settings = region('Settings');
-    expect(within(settings).getByText('The interviewer and every reading use Gemini 4 Neon.')).toBeInTheDocument();
-    expect(within(settings).getByText('gemini-4-neon')).toBeInTheDocument();
+    expect(within(settings).getByText('The interviewer and every reading use Gemini 3.8 Flash.')).toBeInTheDocument();
+    expect(within(settings).getByText('gemini-3.8-flash')).toBeInTheDocument();
 
     fireEvent.click(within(settings).getByRole('button', { name: /^Change/ }));
     fireEvent.click(within(within(settings).getByRole('group', { name: 'Anthropic Claude' })).getByRole('radio', { name: /Claude Sonnet 5\.5/ }));
@@ -278,6 +278,22 @@ describe('the Protocol place', () => {
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to the current version' })).toHaveAttribute('href', '/protocol');
+  });
+
+  it('names a person who has not chosen a name yet by their address, from the reply alone', async () => {
+    const noName: Person = { ...BEN, name: null };
+    const study = sharedStudy([upgradedRevision()], undefined, [ANA, noName]);
+    const ben = open({ study, who: noName, role: 'write' });
+    rewriteFirstQuestion('Ben’s question.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(screen.getByText(/saved by b\.okafor@uni\.edu/)).toBeInTheDocument();
+    ben.unmount();
+
+    open({ study, start: upgradedRevision() });
+    rewriteFirstQuestion('Ana’s question.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('region', { name: 'b.okafor@uni.edu saved version 2 while you were editing; your draft is still here.' })).toBeInTheDocument();
   });
 
   it('says so in place when a version cannot be found', async () => {

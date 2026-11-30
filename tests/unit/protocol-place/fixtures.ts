@@ -1,4 +1,4 @@
-import { heldInMemory, memoryPort, type MemoryStudy, type SaveRecord } from '@/components/protocol/memoryPort';
+import { heldInMemory, memoryPort, peopleNamedBy, type MemoryStudy, type SaveRecord } from '@/components/protocol/memoryPort';
 import type { Person } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import { upgradeProtocol } from '@/lib/protocol/upgrade';
@@ -39,19 +39,15 @@ export function upgradedRevision(protocol = upgradedProtocol()): StudyRevision {
 }
 
 /** One study's versions, shared by everyone who opens it, saved with compare-and-set as `saveRevision` does. */
-export function sharedStudy(revisions: StudyRevision[] = [upgradedRevision()], interviews?: MemoryStudy['interviews']) {
-  const holder = heldInMemory({
-    studyId: STUDY_ID,
-    projectId: PROJECT_ID,
-    revisions,
-    members: [{ person: ANA, role: 'owner' }, { person: BEN, role: 'write' }, { person: MEI, role: 'read' }],
-    interviews,
-  });
+export function sharedStudy(revisions: StudyRevision[] = [upgradedRevision()], interviews?: MemoryStudy['interviews'], people: Person[] = [ANA, BEN, MEI]) {
+  const holder = heldInMemory({ studyId: STUDY_ID, projectId: PROJECT_ID, revisions, people, interviews });
   const saves: SaveRecord[] = [];
   return {
     portFor: (who: Person) => memoryPort(holder, who.id, saves),
     saves,
     current: () => holder.get().revisions.at(-1)!,
+    /** What a page passes as `start` from `readStudy`: the current version and the people it names. */
+    start: (revision = holder.get().revisions.at(-1)!) => ({ kind: 'saved' as const, revision, people: peopleNamedBy(holder.get().people, [revision]) }),
   };
 }
 

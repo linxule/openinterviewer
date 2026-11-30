@@ -1,31 +1,16 @@
-'use client';
-
-import { useEffect, useState } from 'react';
+import type { Person } from '@/lib/people/types';
 import type { StudyRevision } from '@/lib/protocol/types';
-import type { ProtocolPort } from '../store';
-import { S } from '../strings';
+
+/** How a person is named on a line: their name, or their address until they have chosen one. */
+export const nameOf = (person: Pick<Person, 'name' | 'email'>) => person.name ?? person.email;
 
 /**
- * The project's people by id, for "saved by" lines: their current name, or
- * their address until they have chosen one. `null` until the list arrives;
- * someone who saved a version and has since left the project is named as such.
+ * Who saved a version, for a line: 'upgrade', or the person as the reply that
+ * carried the version names them (ruling 26: a reply carries exactly the
+ * people its ids name). Null only if a reply left someone out.
  */
-export function usePeople(port: ProtocolPort, projectId: string): ReadonlyMap<string, string> | null {
-  const [people, setPeople] = useState<ReadonlyMap<string, string> | null>(null);
-  useEffect(() => {
-    let current = true;
-    void port.listMembers({ projectId }).then((reply) => {
-      if (!current) return;
-      setPeople(new Map(reply.status === 'members' ? reply.members.map(({ person }) => [person.id, person.name ?? person.email]) : []));
-    });
-    return () => { current = false; };
-  }, [port, projectId]);
-  return people;
-}
-
-/** Who saved a version, for a line: 'upgrade', a name, or null while the names are still coming. */
-export function savedBy(createdBy: StudyRevision['createdBy'], people: ReadonlyMap<string, string> | null): string | 'upgrade' | null {
+export function savedBy(createdBy: StudyRevision['createdBy'], people: readonly Person[]): string | 'upgrade' | null {
   if (createdBy === 'upgrade') return 'upgrade';
-  if (!people) return null;
-  return people.get(createdBy.by) ?? S.version.formerMember;
+  const person = people.find((candidate) => candidate.id === createdBy.by);
+  return person ? nameOf(person) : null;
 }
