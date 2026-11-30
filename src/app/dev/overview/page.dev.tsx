@@ -7,14 +7,13 @@
 
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo } from 'react';
-import { OverviewPlace } from '@/components/study/OverviewPlace';
+import { OverviewPlace, type OverviewPlaceProps } from '@/components/study/OverviewPlace';
 import { Button, Empty, Memo, NightToggle, Page, ResearcherScope } from '@/components/ui';
 import { FIXTURES, FRAME, PERSON, PROJECT_ROLE, ROLES, fixtureStudy, type Fixture, type FixtureRole, type StudyMemo } from './fixtures';
-import { memoryStudy } from './memoryStudy';
+import { memoryStudy, useShell, type MemoryStudy } from './memoryStudy';
 
 /** The moment the fixtures' days are counted back from. */
 const OPENED_AT = Date.now();
-const noop = () => {};
 const pick = <T extends string>(allowed: readonly T[], value: string | null, fallback: T): T =>
   allowed.includes(value as T) ? value as T : fallback;
 
@@ -41,13 +40,20 @@ function StudyMemos({ memos, canEdit }: { memos: StudyMemo[]; canEdit: boolean }
   );
 }
 
+/** The place as the shell renders it: the study read once, handed down, read again on refresh. */
+function Opened({ study, ...place }: { study: MemoryStudy } & Omit<OverviewPlaceProps, 'study' | 'refresh'>) {
+  const { found, refresh } = useShell(study);
+  return <OverviewPlace {...place} study={found} refresh={refresh} />;
+}
+
 function DevOverview() {
   const params = useSearchParams();
   const fixture: Fixture = pick(FIXTURES, params.get('fixture'), 'day10');
   const as: FixtureRole = pick(ROLES, params.get('as'), 'owner');
-  const { port, memos } = useMemo(() => {
-    const study = fixtureStudy(fixture, OPENED_AT);
-    return { port: memoryStudy(study.start).port(PROJECT_ROLE[as]), memos: study.memos };
+  const { study, port, memos } = useMemo(() => {
+    const fixed = fixtureStudy(fixture, OPENED_AT);
+    const study = memoryStudy(fixed.start);
+    return { study, port: study.port(PROJECT_ROLE[as]), memos: fixed.memos };
   }, [fixture, as]);
 
   return (
@@ -62,12 +68,12 @@ function DevOverview() {
         </Page>
       </div>
       <Page className="py-8">
-        <OverviewPlace
+        <Opened
           key={`${fixture}-${as}`}
+          study={study}
           frame={{ ...FRAME, role: PROJECT_ROLE[as] }}
           port={port}
           memos={<StudyMemos memos={memos} canEdit={as !== 'reader'} />}
-          onCollectingChanged={noop}
         />
       </Page>
     </ResearcherScope>

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Time } from '@/components/ui';
 import { useAnnounce } from '@/components/protocol/Announcer';
 import { cn } from '@/lib/cn';
+import type { LinkListItem } from '@/lib/storage/methods';
 import { MAX_LINK_LABEL_CHARS, defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';
 import type { OverviewPort } from './port';
 import { S } from './strings';
@@ -15,7 +16,7 @@ const EXPIRY_OPTIONS = (Object.keys(EXPIRY_DAYS) as Expiry[]).map((value) => ({ 
 
 export interface ParticipantLinksProps {
   studyId: string;
-  links: ParticipantLink[];
+  links: LinkListItem[];
   /** When the links were read: expiry is told against it. */
   readAt: number;
   canEdit: boolean;
@@ -48,9 +49,11 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
   const saidRef = useRef<HTMLParagraphElement>(null);
   const focusNext = useRef<'make' | 'name' | 'made' | 'said' | null>(null);
 
+  // Focus waits for its target: an effect left over from an earlier render must not use up the request.
   useEffect(() => {
-    if (!focusNext.current) return;
-    ({ make: makeRef, name: nameRef, made: madeRef, said: saidRef })[focusNext.current].current?.focus();
+    const target = focusNext.current && ({ make: makeRef, name: nameRef, made: madeRef, said: saidRef })[focusNext.current].current;
+    if (!target) return;
+    target.focus();
     focusNext.current = null;
   });
 
@@ -167,6 +170,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
                 link.revokedAt !== null ? <>{S.links.revokedOn} <Time at={link.revokedAt} /></>
                   : link.expiresAt === null ? S.links.noExpiry
                   : <>{link.expiresAt <= readAt ? S.links.expiredOn : S.links.expiresOn} <Time at={link.expiresAt} /></>,
+                S.links.interviews(link.interviews),
               ]}
               controls={canEdit && link.revokedAt === null ? (
                 <ConfirmInPlace

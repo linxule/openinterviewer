@@ -1,25 +1,34 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { OverviewPlace } from '@/components/study/OverviewPlace';
 import { FIXTURES, FRAME, PROJECT_ROLE, ROLES, STUDY_ID, fixtureStudy, type Fixture, type FixtureRole } from '@/app/dev/overview/fixtures';
-import { memoryStudy } from '@/app/dev/overview/memoryStudy';
+import { memoryStudy, useShell } from '@/app/dev/overview/memoryStudy';
 
 const NOW = Date.UTC(2026, 11, 2, 15, 20);
 
-const collectingChanged = vi.fn();
+type Study = ReturnType<typeof memoryStudy>;
+const shellRefreshed = vi.fn();
 
-/** Opens the place on a study and waits for its first read. */
-async function open(fixture: Fixture, as: FixtureRole = 'owner', before?: (study: ReturnType<typeof memoryStudy>) => void) {
-  const study = memoryStudy(fixtureStudy(fixture, NOW).start);
-  before?.(study);
-  render(
+/** The place as the shell renders it: the study read once, handed down, read again on refresh. */
+function Opened({ study, as }: { study: Study; as: FixtureRole }) {
+  const { found, refresh } = useShell(study);
+  const [port] = useState(() => study.port(PROJECT_ROLE[as]));
+  return (
     <OverviewPlace
       frame={{ ...FRAME, role: PROJECT_ROLE[as] }}
-      port={study.port(PROJECT_ROLE[as])}
+      study={found}
+      refresh={() => { shellRefreshed(); refresh(); }}
+      port={port}
       memos={<p>Memos go here</p>}
-      onCollectingChanged={collectingChanged}
-    />,
+    />
   );
+}
+
+/** Opens the place on a study and waits for its first read. */
+async function open(fixture: Fixture, as: FixtureRole = 'owner') {
+  const study = memoryStudy(fixtureStudy(fixture, NOW).start);
+  render(<Opened study={study} as={as} />);
   await screen.findByText(/in progress/);
   return study;
 }
@@ -88,7 +97,7 @@ describe('the Overview place', () => {
     expect(await screen.findByText('Paused')).toBeInTheDocument();
     expect(announced()).toBe('New interviews are paused; the 3 already in progress can finish.');
     expect(screen.getAllByText('New interviews are paused; the 3 already in progress can finish.')).toHaveLength(2);
-    expect(collectingChanged).toHaveBeenCalledTimes(1);
+    expect(shellRefreshed).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Take participants again' }));
     expect(await screen.findByText('Taking participants')).toBeInTheDocument();
@@ -116,7 +125,7 @@ describe('the Overview place', () => {
 
     const row = within(links()).getByRole('listitem');
     expect(row).toHaveTextContent('Panel A');
-    expect(row).toHaveTextContent(/expires/);
+    expect(row).toHaveTextContent(/expires .+ · no interviews/);
     expect(row).not.toHaveTextContent(address);
     expect(within(links()).queryByText('No participant link yet.')).not.toBeInTheDocument();
   });
@@ -141,6 +150,7 @@ describe('the Overview place', () => {
   it('revokes a link where it is listed and reports the interviews that ended with it', async () => {
     await open('day10');
     const row = () => within(links()).getAllByRole('listitem').find((item) => item.textContent?.startsWith('Panel A'))!;
+    expect(row()).toHaveTextContent(/no expiry · 31 interviews/);
     fireEvent.click(within(row()).getByRole('button', { name: 'Revoke' }));
     const question = within(row()).getByRole('group', { name: 'Revoke Panel A?' });
     expect(question).toHaveTextContent('Anyone opening it from now on is turned away.');
@@ -148,7 +158,8 @@ describe('the Overview place', () => {
 
     const report = await within(links()).findByText('Revoked Panel A. Ended 3 interviews in progress: 1 kept as unfinished, 2 deleted.');
     await waitFor(() => expect(report).toHaveFocus());
-    expect(row()).toHaveTextContent(/revoked/);
+    // The one interview kept when the link was revoked came through it.
+    expect(row()).toHaveTextContent(/revoked .+ · 32 interviews/);
     expect(within(row()).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('None in progress.')).toBeInTheDocument();
   });
@@ -182,6 +193,27 @@ describe('the Overview place', () => {
       expect(screen.getByText('Taking participants')).toBeInTheDocument();
     });
 
+    it('shows the study as the shell reads it again when a pause may or may not have happened', async () => {
+      const study = await open('day10');
+      await study.port('write').setCollecting({ studyId: STUDY_ID, collecting: 'paused' });
+      study.refuseNext('setCollecting', 'ambiguous');
+      fireEvent.click(screen.getByRole('button', { name: 'Pause new interviews' }));
+      expect(await screen.findByText('Paused')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Take participants again' })).toBeInTheDocument();
+      expect(screen.getAllByText(/We couldn’t confirm whether that went through/)).toHaveLength(2);
+    });
+
+    it('lets a newer read by the shell stand over what this page confirmed earlier', async () => {
+      const study = await open('day10');
+      fireEvent.click(screen.getByRole('button', { name: 'Pause new interviews' }));
+      await screen.findByText('Paused');
+      await study.port('write').setCollecting({ studyId: STUDY_ID, collecting: 'open' });
+      study.refuseNext('setCollecting', 'ambiguous');
+      fireEvent.click(screen.getByRole('button', { name: 'Take participants again' }));
+      expect(await screen.findByText('Taking participants')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Pause new interviews' })).toBeInTheDocument();
+    });
+
     it('reads the study again when ending may or may not have happened, and shows it as it is', async () => {
       const study = await open('day10');
       fireEvent.click(screen.getByRole('button', { name: 'End all interviews now' }));
@@ -193,22 +225,16 @@ describe('the Overview place', () => {
       expect(screen.queryByText(/^Ended/)).not.toBeInTheDocument();
     });
 
-    it('says the setting of a version that could not be read is not known, before ending', async () => {
-      await open('day10', 'owner', (study) => study.refuseNext('readRevision', 'unavailable'));
-      fireEvent.click(screen.getByRole('button', { name: 'End all interviews now' }));
-      const question = screen.getByRole('group', { name: 'End all interviews in progress now?' });
-      expect(question).toHaveTextContent('On version 5, what was said is deleted.');
-      expect(question).toHaveTextContent('The setting of version 4 could not be read; the report afterwards says what happened.');
-    });
-
     it('says the study could not be read when it opens, and reads it when asked again', async () => {
       const study = memoryStudy(fixtureStudy('day10', NOW).start);
       study.refuseNext('listLinks', 'held');
-      render(<OverviewPlace frame={{ ...FRAME, role: 'owner' }} port={study.port('owner')} memos={null} onCollectingChanged={collectingChanged} />);
+      render(<Opened study={study} as="owner" />);
       expect(await screen.findByText('The installation is not answering at the moment. Try again in a few minutes.')).toBeInTheDocument();
-      expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
+      const heading = screen.getByRole('heading', { level: 1, name: 'Overview' });
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
       expect(await screen.findByText('3 in progress (2 on version 5, 1 on version 4).')).toBeInTheDocument();
+      // The frame stays as it was: its heading is not drawn again, so focus is not pulled back to it.
+      expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBe(heading);
     });
 
     it('keeps what was read and offers to try again when the study cannot be read after an action', async () => {

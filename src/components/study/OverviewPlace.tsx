@@ -20,7 +20,7 @@ import { COMPLETE_ENDINGS } from '@/lib/conversation/types';
 import { UNFINISHED_RETENTION } from '@/lib/protocol/types';
 import type { Collecting } from '@/lib/storage/methods';
 import { ParticipantLinks } from './ParticipantLinks';
-import { readOverview, type OverviewData, type OverviewPort, type OverviewRead } from './port';
+import { readOverview, type OverviewData, type OverviewPort, type OverviewRead, type StudyFound } from './port';
 import { S } from './strings';
 
 const LATEST = 5;
@@ -28,11 +28,13 @@ const LATEST = 5;
 export interface OverviewPlaceProps {
   /** The study's frame, from the shell; a role of `read` shows the place as text, with no action. */
   frame: Omit<StudyFrameProps, 'actions' | 'children'>;
+  /** The study as the shell read it; the place does not read it again. */
+  study: StudyFound;
+  /** Has the shell read the study again, after the place changed whether it takes participants. */
+  refresh: () => void;
   port: OverviewPort;
   /** The memos on this study, with their own heading and box. */
   memos: ReactNode;
-  /** Whether the study takes participants has changed: whoever drew the frame reads the study again. */
-  onCollectingChanged: () => void;
 }
 
 /**
@@ -52,7 +54,8 @@ export function OverviewPlace(props: OverviewPlaceProps) {
 type Outcome = { words: string; failed: boolean };
 type Unread = Exclude<OverviewRead['status'], 'read'>;
 
-function Place({ frame, port, memos, onCollectingChanged }: OverviewPlaceProps) {
+function Place(props: OverviewPlaceProps) {
+  const { frame, port } = props;
   const { studyId } = frame;
   const [data, setData] = useState<OverviewData | null>(null);
   const [unread, setUnread] = useState<Unread | null>(null);
@@ -73,24 +76,12 @@ function Place({ frame, port, memos, onCollectingChanged }: OverviewPlaceProps) 
     </Notice>
   ) : null;
 
-  // Until the study is read the frame stands as the shell drew it.
-  if (!data) return <StudyFrame {...frame}>{notice}</StudyFrame>;
-  return (
-    <Study
-      frame={frame}
-      port={port}
-      memos={memos}
-      onCollectingChanged={onCollectingChanged}
-      data={data}
-      setData={setData}
-      reread={read}
-      notice={notice}
-    />
-  );
+  return <Shown {...props} data={data} setData={setData} reread={read} notice={notice} />;
 }
 
-function Study({ frame, port, memos, onCollectingChanged, data, setData, reread, notice }: OverviewPlaceProps & {
-  data: OverviewData;
+function Shown({ frame, study: found, refresh, port, memos, data, setData, reread, notice }: OverviewPlaceProps & {
+  /** Null until the counts, the interviews and the links are read. */
+  data: OverviewData | null;
   setData: (update: (now: OverviewData | null) => OverviewData | null) => void;
   reread: () => Promise<void>;
   notice: ReactNode;
@@ -104,28 +95,34 @@ function Study({ frame, port, memos, onCollectingChanged, data, setData, reread,
 
   const { studyId } = frame;
   const canEdit = frame.role !== 'read';
-  const { study, current, inProgress, interviews } = data;
+  const { study, current, people } = found;
+  /** What the store confirmed here, until the shell hands on a newer read of the study. */
+  const [confirmed, setConfirmed] = useState<{ collecting: Collecting; since: StudyFound } | null>(null);
+  const collecting = confirmed?.since === found ? confirmed.collecting : study.collecting;
 
   useEffect(() => {
     if (endOutcome) endOutcomeRef.current?.focus();
   }, [endOutcome]);
 
-  const setCollecting = async (collecting: Collecting) => {
+  // Until then the frame stands as the shell drew it; it is the same frame afterwards, so its heading keeps its place.
+  if (!data) return <StudyFrame {...frame}>{notice}</StudyFrame>;
+  const { inProgress, interviews } = data;
+
+  const setCollecting = async (next: Collecting) => {
     if (changing) return;
     setChanging(true);
-    const reply = await port.setCollecting({ studyId, collecting });
-    if (reply.status === 'ambiguous') await reread();
+    const reply = await port.setCollecting({ studyId, collecting: next });
     setChanging(false);
     if (reply.status === 'set') {
-      setData((now) => now && { ...now, study: { ...now.study, collecting } });
-      const words = collecting === 'paused' ? S.collecting.paused(inProgress.open) : S.collecting.resumed;
-      setCollectingOutcome(collecting === 'paused' ? { words, failed: false } : null);
+      setConfirmed({ collecting: next, since: found });
+      const words = next === 'paused' ? S.collecting.paused(inProgress.open) : S.collecting.resumed;
+      setCollectingOutcome(next === 'paused' ? { words, failed: false } : null);
       announce(words);
     } else {
       setCollectingOutcome({ words: S.refused[reply.status], failed: true });
       announce(S.refused[reply.status]);
     }
-    if (reply.status === 'set' || reply.status === 'ambiguous') onCollectingChanged();
+    if (reply.status === 'set' || reply.status === 'ambiguous') refresh();
   };
 
   const endAll = async () => {
@@ -143,21 +140,18 @@ function Study({ frame, port, memos, onCollectingChanged, data, setData, reread,
     else counts.unfinished += 1;
   }
   const latest = [...interviews].sort((a, b) => b.completedAt - a.completedAt).slice(0, LATEST);
-  const versionsInProgress = Object.keys(inProgress.byRevision).map(Number)
-    .filter((version) => inProgress.byRevision[version] > 0).sort((a, b) => b - a);
-  const unreadVersions = versionsInProgress.filter((version) => !(version in data.retention));
   const { createdBy } = current;
   // The reply's people are exactly those its ids name.
-  const saver = createdBy === 'upgrade' ? null : data.people.find((person) => person.id === createdBy.by)!;
+  const saver = createdBy === 'upgrade' ? null : people.find((person) => person.id === createdBy.by)!;
   const outcomeClass = (outcome: Outcome) => cn('text-body motion-safe:animate-settle', outcome.failed ? 'text-error' : 'text-ink-900');
 
   return (
     <StudyFrame
       {...frame}
-      state={S.state[study.collecting]}
+      state={S.state[collecting]}
       actions={canEdit ? (
-        <Button type="button" aria-disabled={changing} onClick={() => void setCollecting(study.collecting === 'open' ? 'paused' : 'open')}>
-          {study.collecting === 'open' ? S.collecting.pause : S.collecting.resume}
+        <Button type="button" aria-disabled={changing} onClick={() => void setCollecting(collecting === 'open' ? 'paused' : 'open')}>
+          {collecting === 'open' ? S.collecting.pause : S.collecting.resume}
         </Button>
       ) : undefined}
     >
@@ -180,10 +174,9 @@ function Study({ frame, port, memos, onCollectingChanged, data, setData, reread,
               >
                 <p>{S.end.lead}</p>
                 {UNFINISHED_RETENTION.map((setting) => {
-                  const versions = versionsInProgress.filter((version) => data.retention[version] === setting);
+                  const versions = inProgress.byRevision.filter((version) => version.unfinished === setting).map((version) => version.revision);
                   return versions.length > 0 ? <p key={setting}>{S.end.outcome(setting, versions)}</p> : null;
                 })}
-                {unreadVersions.length > 0 ? <p>{S.end.outcomeUnknown(unreadVersions)}</p> : null}
               </ConfirmInPlace>
             </div>
           ) : null}
@@ -224,7 +217,7 @@ function Study({ frame, port, memos, onCollectingChanged, data, setData, reread,
           readAt={data.readAt}
           canEdit={canEdit}
           port={port}
-          onMade={(link) => setData((now) => now && { ...now, links: [...now.links, link] })}
+          onMade={(link) => setData((now) => now && { ...now, links: [...now.links, { ...link, interviews: 0 }] })}
           reread={reread}
         />
 

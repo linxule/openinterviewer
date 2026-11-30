@@ -65,12 +65,11 @@ export const S = {
     return `${total} interviews: ${parts.join(', ')}.`;
   },
 
-  /** "3 in progress (2 on version 5, 1 on version 4)." Newest version first. */
-  inProgress: (open: number, byRevision: Record<number, number>) => {
+  /** "3 in progress (2 on version 5, 1 on version 4)." In the order the store gives: newest version first. */
+  inProgress: (open: number, byVersion: { revision: number; open: number }[]) => {
     if (open === 0) return 'None in progress.';
-    const versions = Object.keys(byRevision).map(Number).filter((version) => byRevision[version] > 0).sort((a, b) => b - a);
-    if (versions.length === 1) return `${open} in progress on version ${versions[0]}.`;
-    return `${open} in progress (${versions.map((version) => `${byRevision[version]} on version ${version}`).join(', ')}).`;
+    if (byVersion.length === 1) return `${open} in progress on version ${byVersion[0].revision}.`;
+    return `${open} in progress (${byVersion.map((version) => `${version.open} on version ${version.revision}`).join(', ')}).`;
   },
 
   end: {
@@ -82,9 +81,6 @@ export const S = {
     /** One sentence per setting, naming the versions it applies to: "On version 5, what was said is deleted." */
     outcome: (setting: Protocol['unfinished'], versions: number[]) =>
       `On ${versions.length === 1 ? 'version' : 'versions'} ${listed(versions)}, ${RETENTION_WORDS[setting]}.`,
-    /** A version whose setting could not be read. */
-    outcomeUnknown: (versions: number[]) =>
-      `The setting of ${versions.length === 1 ? 'version' : 'versions'} ${listed(versions)} could not be read; the report afterwards says what happened.`,
     /** "Ended 3: 1 kept as unfinished, 2 deleted." */
     report: ({ ended, kept, deleted }: { ended: number; kept: number; deleted: number }) =>
       ended === 0 ? 'No interview was in progress, so none was ended.' : `Ended ${ended}: ${keptAndDeleted(kept, deleted)}.`,
@@ -114,6 +110,8 @@ export const S = {
     quota: 'This installation has as many open participant links as it allows. Revoke one that is no longer needed, then make this one.',
     lostReply: (label: string) =>
       `We couldn’t confirm whether the link was made, so this page read the study again. If “${label}” is listed, it exists but its address cannot be shown: revoke it and make another.`,
+    /** Kept interviews that came through the link. */
+    interviews: (n: number) => (n === 0 ? 'no interviews' : count(n, 'interview', 'interviews')),
     madeOn: 'Made',
     noExpiry: 'no expiry',
     expiresOn: 'expires',

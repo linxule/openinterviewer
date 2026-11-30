@@ -1,14 +1,15 @@
 // One synthetic study held in memory, answering the Overview's port as the
 // store does: the same closed replies, roles checked first, an ended
-// interview kept or deleted by its own version's setting. The development
-// page and the place's tests share it. Nothing here is a real study.
+// interview kept or deleted by its own version's setting. `useShell` stands in
+// for the shell, the study's one reader. The development page and the place's
+// tests share both. Nothing here is a real study.
 
-import type { CreateLinkReply, OverviewPort } from '@/components/study/port';
+import { useCallback, useState } from 'react';
+import type { CreateLinkReply, OverviewPort, StudyFound } from '@/components/study/port';
 import type { Ending } from '@/lib/conversation/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import type { StudyRevision } from '@/lib/protocol/types';
-import type { Collecting, InterviewListItem, MethodReply } from '@/lib/storage/methods';
-import type { ParticipantLink } from '@/lib/storage/types';
+import type { Collecting, InterviewListItem, LinkListItem, MethodReply } from '@/lib/storage/methods';
 
 export interface MemoryStudyStart {
   studyId: string;
@@ -18,7 +19,7 @@ export interface MemoryStudyStart {
   revisions: StudyRevision[];
   /** Everyone a version may name as whoever saved it. */
   people: Person[];
-  links: ParticipantLink[];
+  links: LinkListItem[];
   interviews: InterviewListItem[];
   /** Interviews in progress: the version each runs under and the link it came through. */
   sessions: { revision: number; linkId: string }[];
@@ -49,6 +50,7 @@ export function memoryStudy(start: MemoryStudyStart) {
       const revision = revisions.find((candidate) => candidate.revision === session.revision);
       if (revision?.protocol.unfinished !== 'keep') continue;
       kept += 1;
+      links = links.map((link) => (link.id === session.linkId ? { ...link, interviews: link.interviews + 1 } : link));
       const number = nextNumber++;
       interviews.push({
         id: `session-memory-${number}`,
@@ -76,21 +78,14 @@ export function memoryStudy(start: MemoryStudyStart) {
       Promise.resolve((refused(method, writes) ?? reply()) as R);
 
     return {
-      readStudy: () => answer<MethodReply<'readStudy'>>('readStudy', false, () => ({
-        status: 'found',
-        study: { id: studyId, projectId, revision: current().revision, collecting, createdAt: revisions[0].createdAt, updatedAt: current().createdAt },
-        current: current(),
-        people: namedBy(current()),
+      countInProgress: () => answer<MethodReply<'countInProgress'>>('countInProgress', false, () => ({
+        status: 'counted',
+        open: sessions.length,
+        byRevision: [...revisions].reverse().flatMap((revision) => {
+          const open = sessions.filter((session) => session.revision === revision.revision).length;
+          return open > 0 ? [{ revision: revision.revision, open, unfinished: revision.protocol.unfinished }] : [];
+        }),
       })),
-      readRevision: ({ revision }) => answer<MethodReply<'readRevision'>>('readRevision', false, () => {
-        const found = revisions.find((candidate) => candidate.revision === revision);
-        return found ? { status: 'found', revision: found, people: namedBy(found) } : { status: 'not-found' };
-      }),
-      countInProgress: () => answer<MethodReply<'countInProgress'>>('countInProgress', false, () => {
-        const byRevision: Record<number, number> = {};
-        for (const session of sessions) byRevision[session.revision] = (byRevision[session.revision] ?? 0) + 1;
-        return { status: 'counted', open: sessions.length, byRevision };
-      }),
       listInterviews: () => answer<MethodReply<'listInterviews'>>('listInterviews', false, () => ({ status: 'interviews', interviews: [...interviews] })),
       listLinks: () => answer<MethodReply<'listLinks'>>('listLinks', false, () => ({ status: 'links', links: [...links] })),
       setCollecting: (input) => answer<MethodReply<'setCollecting'>>('setCollecting', true, () => {
@@ -104,8 +99,8 @@ export function memoryStudy(start: MemoryStudyStart) {
       }),
       createLink: ({ label, expiresAt }) => answer<CreateLinkReply>('createLink', true, () => {
         minted += 1;
-        const link: ParticipantLink = { id: `link-memory-${minted}`, studyId, label, createdAt: now(), expiresAt, revokedAt: null };
-        links.push(link);
+        const link = { id: `link-memory-${minted}`, studyId, label, createdAt: now(), expiresAt, revokedAt: null };
+        links.push({ ...link, interviews: 0 });
         return { status: 'created', link, url: `https://interviews.uni.example/p/Xk3fQ9wLm2Rt7VbN${minted}` };
       }),
       revokeLink: ({ linkId }) => answer<MethodReply<'revokeLink'>>('revokeLink', true, () => {
@@ -119,6 +114,13 @@ export function memoryStudy(start: MemoryStudyStart) {
 
   return {
     port,
+    /** What the shell reads once and hands every place. */
+    found: (): StudyFound => ({
+      status: 'found',
+      study: { id: studyId, projectId, revision: current().revision, collecting, createdAt: revisions[0].createdAt, updatedAt: current().createdAt },
+      current: current(),
+      people: namedBy(current()),
+    }),
     /** A participant starts an interview. */
     join(revision: number, linkId: string) {
       sessions.push({ revision, linkId });
@@ -131,3 +133,10 @@ export function memoryStudy(start: MemoryStudyStart) {
 }
 
 export type MemoryStudy = ReturnType<typeof memoryStudy>;
+
+/** The shell's part for a place on a memory study: the study as read, and a refresh that reads it again. */
+export function useShell(study: MemoryStudy) {
+  const [found, setFound] = useState(study.found);
+  const refresh = useCallback(() => setFound(study.found()), [study]);
+  return { found, refresh };
+}

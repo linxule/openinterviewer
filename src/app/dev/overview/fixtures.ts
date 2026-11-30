@@ -7,8 +7,8 @@ import type { Ending } from '@/lib/conversation/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
-import type { InterviewListItem } from '@/lib/storage/methods';
-import { defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';
+import type { InterviewListItem, LinkListItem } from '@/lib/storage/methods';
+import { defaultLinkLabel } from '@/lib/storage/types';
 import type { MemoryStudyStart } from './memoryStudy';
 
 export const FIXTURES = ['day1', 'day10', 'day60', 'paused'] as const;
@@ -55,8 +55,9 @@ function version(revision: number, createdAt: number, by: Person | 'upgrade', un
   return { studyId: STUDY_ID, revision, createdAt, createdBy: by === 'upgrade' ? 'upgrade' : { by: by.id }, protocol: protocol(unfinished) };
 }
 
-function link(id: string, label: string, createdAt: number, expiresAt: number | null, revokedAt: number | null = null): ParticipantLink {
-  return { id, studyId: STUDY_ID, label, createdAt, expiresAt, revokedAt };
+/** A link and the kept interviews that came through it. */
+function link(id: string, label: string, interviews: number, createdAt: number, expiresAt: number | null, revokedAt: number | null = null): LinkListItem {
+  return { id, studyId: STUDY_ID, label, createdAt, expiresAt, revokedAt, interviews };
 }
 
 /** Kept interviews numbered from `first`, the last one ending at `lastAt`, a few hours apart, newest last. */
@@ -112,8 +113,8 @@ export function fixtureStudy(fixture: Fixture, now: number): FixtureStudy {
             version(5, now - 3 * DAY, ANA, 'discard'),
           ],
           links: [
-            link('link-pilot', 'Pilot', now - 20 * DAY, now - 13 * DAY),
-            link('link-panel-a', 'Panel A', now - 12 * DAY, null),
+            link('link-pilot', 'Pilot', 10, now - 20 * DAY, now - 13 * DAY),
+            link('link-panel-a', 'Panel A', 31, now - 12 * DAY, null),
           ],
           interviews: interviews(1, endings(41, { 9: 'lapsed', 17: 'lapsed', 26: 'link-revoked', 38: 'lapsed' }), now - 2 * HOUR, 9 * HOUR),
           sessions: [
@@ -134,10 +135,10 @@ export function fixtureStudy(fixture: Fixture, now: number): FixtureStudy {
           collecting: 'open',
           revisions: [version(7, now - 31 * DAY, BEN, 'keep')],
           links: [
-            link('link-pilot', 'Pilot', now - 70 * DAY, now - 63 * DAY),
-            link('link-panel-a', 'Panel A', now - 62 * DAY, null, now - 20 * DAY),
-            link('link-panel-b', 'Panel B', now - 40 * DAY, now + 12 * DAY),
-            link('link-union', 'Union newsletter', now - 18 * DAY, null),
+            link('link-pilot', 'Pilot', 10, now - 70 * DAY, now - 63 * DAY),
+            link('link-panel-a', 'Panel A', 31, now - 62 * DAY, null, now - 20 * DAY),
+            link('link-panel-b', 'Panel B', 8, now - 40 * DAY, now + 12 * DAY),
+            link('link-union', 'Union newsletter', 3, now - 18 * DAY, null),
           ],
           interviews: interviews(
             1,
@@ -158,7 +159,7 @@ export function fixtureStudy(fixture: Fixture, now: number): FixtureStudy {
           ...base,
           collecting: 'paused',
           revisions: [version(3, now - 6 * DAY, 'upgrade', 'discard')],
-          links: [link('link-first', defaultLinkLabel(now - 47 * DAY), now - 47 * DAY, null)],
+          links: [link('link-first', defaultLinkLabel(now - 47 * DAY), 23, now - 47 * DAY, null)],
           interviews: [
             ...interviews(1, Array.from({ length: 9 }, () => null), now - 9 * DAY, 3 * DAY),
             ...interviews(10, endings(14, {}), now - 1 * DAY, 8 * HOUR),

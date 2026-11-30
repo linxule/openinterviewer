@@ -181,9 +181,17 @@ export type DeleteStudyReply = ResearcherReply<{ status: 'deleted' }>;
 export type SetCollectingInput = { actor: Actor; studyId: string; collecting: Collecting; now: number };
 export type SetCollectingReply = ResearcherReply<{ status: 'set' }>;
 
-/** Counts only: there is no register of live sessions. */
+/**
+ * Counts only: there is no register of live sessions. `byRevision` holds the
+ * versions with an interview in progress, newest first, each with its own
+ * setting: an interview ended now is kept or deleted by its version's.
+ */
 export type CountInProgressInput = { actor: Actor; studyId: string; now: number };
-export type CountInProgressReply = ResearcherReply<{ status: 'counted'; open: number; byRevision: Record<number, number> }>;
+export type CountInProgressReply = ResearcherReply<{
+  status: 'counted';
+  open: number;
+  byRevision: { revision: number; open: number; unfinished: Protocol['unfinished'] }[];
+}>;
 
 /** Acts on the sessions open when it runs, whatever count the page showed. */
 export type EndInProgressInput = { actor: Actor; studyId: string; now: number };
@@ -203,8 +211,13 @@ export type CreateLinkReply = ResearcherReply<
   | { status: 'quota-exceeded' }
 >;
 
+export type LinkListItem = ParticipantLink & {
+  /** Kept interviews that came through the link. */
+  interviews: number;
+};
+
 export type ListLinksInput = { actor: Actor; studyId: string; now: number };
-export type ListLinksReply = ResearcherReply<{ status: 'links'; links: ParticipantLink[] }>;
+export type ListLinksReply = ResearcherReply<{ status: 'links'; links: LinkListItem[] }>;
 
 /** Ends the link's open sessions as `link-revoked`. */
 export type RevokeLinkInput = { actor: Actor; linkId: string; now: number };
