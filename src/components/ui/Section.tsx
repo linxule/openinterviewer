@@ -1,0 +1,80 @@
+'use client'
+
+import type { ReactNode } from 'react'
+import { cn } from '@/lib/cn'
+import { Button } from './Button'
+
+export interface SectionFold {
+  open: boolean
+  onToggle: () => void
+  /** What the section holds, in one line, while it is closed: "English and French · Gemini 4 Neon". */
+  summary: ReactNode
+}
+
+export interface SectionProps {
+  /** The section's id; its heading is `${id}-heading` and a link to `#${id}` lands on it. */
+  id: string
+  title: string
+  /** One sentence under the title: what the section is for. */
+  intro?: ReactNode
+  /** Actions beside the title, such as "All interviews" or "Add a memo". */
+  actions?: ReactNode
+  /** The participant's page beside the section on a wide screen, after it on a narrow one. */
+  aside?: ReactNode
+  /** A section a person does not need on every visit: one line of what it holds, opened in place. */
+  fold?: SectionFold
+  children: ReactNode
+  className?: string
+}
+
+/**
+ * One section of a place: a region named by its h2, a rule above it, its
+ * actions beside the title. Folded, it says what it holds in one line and
+ * opens in place; nothing is behind a dialog.
+ */
+export function Section({ id, title, intro, actions, aside, fold, children, className }: SectionProps) {
+  const body = `${id}-body`
+  const shown = !fold || fold.open
+  return (
+    <section id={id} aria-labelledby={`${id}-heading`} className={cn('scroll-mt-6 border-t border-ink-300 pt-7', className)}>
+      <div className={aside && shown ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-12' : undefined}>
+        <div className="min-w-0 space-y-4">
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <h2 id={`${id}-heading`} className="font-sans text-heading text-ink-900">
+                {title}
+              </h2>
+              {actions || fold ? (
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  {actions}
+                  {fold ? (
+                    <Button
+                      variant="text"
+                      aria-expanded={fold.open}
+                      aria-controls={body}
+                      aria-label={`${fold.open ? 'Hide' : 'Show'} ${title}`}
+                      onClick={fold.onToggle}
+                    >
+                      {fold.open ? 'Hide' : 'Show'}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {fold && !fold.open ? (
+              <p className="mt-1 max-w-measure font-sans text-body text-ink-500">{fold.summary}</p>
+            ) : intro ? (
+              <p className="mt-1 max-w-measure font-sans text-body text-ink-500">{intro}</p>
+            ) : null}
+          </div>
+          {shown ? (
+            <div id={body} className="space-y-4">
+              {children}
+            </div>
+          ) : null}
+        </div>
+        {aside && shown ? <div className="mt-6 lg:sticky lg:top-6 lg:mt-0 lg:self-start">{aside}</div> : null}
+      </div>
+    </section>
+  )
+}

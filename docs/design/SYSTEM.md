@@ -148,9 +148,10 @@ size.
 
 ## The parts
 
-All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). Twenty-six parts in
+All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). Twenty-nine parts in
 five families, on ten atoms. Before drawing anything inline, find it here; if it is not here, it is
-added here, small, and the place uses it.
+added here, small, and the place uses it. A place may compose parts (a sentence, a `Verbatim`, a
+`Button`); it may not draw a new look.
 
 | Part | Use it for | Not for |
 |---|---|---|
@@ -159,12 +160,14 @@ added here, small, and the place uses it.
 | `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
 | `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
 | `PaperFrame` | The participant's page inside a researcher's screen, always Paper, named for a screen reader. | Framing anything else: rules, not boxes. |
+| `Section` | A section of a place: a region named by its `h2`, a rule above, actions beside the title, the participant's page as `aside`. `fold` for a section a person does not need on every visit: it says what it holds in one line and opens in place. | A page's title (`PageHeading`). |
 | **Writing** | | |
 | `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls. The place owns the behaviour and the `data-focus` hooks. | A list of records (`Register`). |
-| `Field` | A labelled control. `voice="words"` for text a participant will read: serif while edited, grows with its text. | Search (`SearchField`). |
-| `Choice` | One of two to six, as segments, radio buttons underneath. | More than six choices (a `select` in a `Field`). |
+| `Field` | A labelled control on a ruled sheet one step lighter than the page. `voice="words"` for text a participant will read: serif while edited; a textarea grows with its text. A `select` is as wide as its options. | Search (`SearchField`). |
+| `Choice` | One of two to six short options (one to three words each), as segments, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
+| `ChoiceList` | One of many, or options that need a sentence: a vertical radio list, grouped, each option with a description. A model, a speech setting. | Two to six short options (`Choice`). |
 | `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
-| `Gap` | Words that are missing: "No French text for this block". Researcher screens only. | A whole empty place (`Empty`). |
+| `Gap` | Words that are missing: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
 | `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state, then the actions. | A short page: its buttons sit after its last field. |
 | **Reading** | | |
 | `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
@@ -173,6 +176,7 @@ added here, small, and the place uses it.
 | `Citation` | From a claim to the exact words and the question that drew them out, opening in place. | A link to a whole interview (`RegisterRow`). |
 | `Code` | A code's name. `proposed` when the model proposes one the study does not have yet. | A status or a category of a study. |
 | `Memo` | A person's note, with their name and when. | Anything the model wrote. |
+| `Changes` | Two versions of one text under their labels ("Saved version (4)", "My draft"), the differing words struck or underlined and said as "removed" and "added". `voice="words"` for participant text. | Showing one version (`Verbatim`, `BlockList`). |
 | **Lines** | | |
 | `Facts` | Short facts joined by a middle dot, in meta type: "Complete · 2 Dec 2026 · 34 minutes". Every facts line, including the ones inside other parts. | A sentence (write it). |
 | `VersionLine` | "Version 5 · saved by Ana Silva, 2 Dec 2026, 16:20", or written by the upgrade. | |
@@ -182,7 +186,7 @@ added here, small, and the place uses it.
 | `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". Everything else is inside the row's page. | Rows with buttons in them (`PersonLine`, `LinkLine`). |
 | `Empty` | Nothing here yet, as one sentence and at most one action: "No participant link yet." Also a whole empty place, under its `PageHeading`. | Explaining the feature. |
 | **Speaking up** | | |
-| `Notice` | The one thing that stops the person, with what they can do about it. One per screen. | Success ("Saved" is a sentence in place), or a second notice. |
+| `Notice` | The one thing that stops the person, with what they can do about it. One per screen. `tone="error"` only when something failed; what is missing or in conflict is neutral. | Success ("Saved" is a sentence in place), or a second notice. |
 | `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. | Anything reversible: just do it and offer Undo. |
 | `Disclosure` | What a participant is told about the interview itself, as a filled band that cannot be missed. | Researcher-only warnings (`Notice`). |
 
@@ -252,6 +256,7 @@ Removing an entry is the fix.
 10. Rules over boxes; one shadow; no nested cards.
 11. Only say what is known.
 12. A participant's page is Paper.
+13. A label names a field in one to four words ("Unfinished interviews"). A question or a sentence is the section's intro, not a label in capitals.
 
 ## Keep and kill
 

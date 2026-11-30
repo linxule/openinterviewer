@@ -9,7 +9,9 @@ import {
   Block,
   BlockList,
   Button,
+  Changes,
   Choice,
+  ChoiceList,
   Citation,
   Code,
   ConfirmInPlace,
@@ -37,6 +39,7 @@ import {
   Register,
   RegisterRow,
   ResearcherScope,
+  Section,
   Rule,
   StudyFrame,
   Transcript,
@@ -191,6 +194,7 @@ function Parts() {
               <textarea rows={3} lang="fr" defaultValue="Vous pouvez arrêter à tout moment. Si vous arrêtez en cours de route, ce que vous avez dit est supprimé." />
             </Field>
             <ChoiceDemo />
+            <ChoiceListDemo />
           </div>
         </Part>
 
@@ -316,10 +320,31 @@ function Parts() {
           </BlockList>
         </Part>
 
+        <Part name="Section" use="A section of a place. Folded, it says what it holds in one line and opens in place.">
+          <SectionDemo />
+        </Part>
+
         <Part name="Notice" use="One per screen, for the thing that stops the person, with what they can do.">
           <div className="max-w-measure space-y-4">
-            <Notice actions={<><Button variant="primary">Save my draft as the next version</Button><Button>Use saved version</Button></>}>
-              Ben saved version 6 while you were editing; your draft is still here.
+            <Notice actions={<><Button>Use saved version</Button><Button variant="primary">Save my draft as the next version</Button></>}>
+              <p className="font-medium">Ben Okafor saved version 4 while you were editing; your draft is still here.</p>
+              <div className="mt-4 space-y-5 border-t border-ink-300 pt-4">
+                <div>
+                  <Label>Consent page, block 1</Label>
+                  <Changes
+                    voice="words"
+                    before={{ label: 'Saved version (4)', text: 'The interview takes about twenty minutes. You can skip any question. Recordings are not kept.' }}
+                    after={{ label: 'My draft', text: 'The interview takes about twenty minutes. You can skip any question.' }}
+                  />
+                </div>
+                <div>
+                  <Label>Interview guide, line 4</Label>
+                  <Changes
+                    before={{ label: 'Saved version (4)', text: 'How did you first come to use an AI tool in a lesson?' }}
+                    after={{ label: 'My draft', text: 'When did an AI tool first come into one of your lessons?' }}
+                  />
+                </div>
+              </div>
             </Notice>
             <Notice tone="error" actions={<Button>Check</Button>}>
               We couldn’t confirm whether that was saved.
@@ -361,6 +386,47 @@ function PageHeadingDemo() {
     <section aria-label="PageHeading (specimen)" className="border border-dashed border-ink-300 p-4">
       <PageHeading title="Studies" actions={<Button variant="primary">New study</Button>} />
     </section>
+  )
+}
+
+function ChoiceListDemo() {
+  const [value, setValue] = useState<string>('neon')
+  return (
+    <ChoiceList
+      legend="Interviewer model"
+      value={value}
+      onChange={setValue}
+      groups={[
+        {
+          label: 'Google Gemini',
+          options: [
+            { value: 'hydrogen', label: 'Gemini 4 Hydrogen', description: 'Fastest Gemini 4 model' },
+            { value: 'neon', label: 'Gemini 4 Neon', description: 'Balanced capability and speed' },
+          ],
+        },
+        {
+          label: 'Anthropic Claude',
+          options: [
+            { value: 'sonnet', label: 'Claude Sonnet 5.5', description: 'Balanced capability and speed' },
+            { value: 'haiku', label: 'Claude Haiku 5.5', description: 'Fastest and lowest cost' },
+          ],
+        },
+      ]}
+    />
+  )
+}
+
+function SectionDemo() {
+  const [open, setOpen] = useState(false)
+  return (
+    <Section
+      id="specimen-settings"
+      title="Settings"
+      fold={{ open, onToggle: () => setOpen(!open), summary: 'English and French · Gemini 4 Neon · unfinished interviews discarded' }}
+      className="border-t-0 pt-0"
+    >
+      <ChoiceDemo />
+    </Section>
   )
 }
 

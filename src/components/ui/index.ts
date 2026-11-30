@@ -16,7 +16,9 @@ export { ResearcherScope, NightToggle, PaperFrame, type PaperFrameProps } from '
 
 // Writing
 export { BlockList, Block, type BlockListProps, type BlockProps } from './Block'
-export { Choice, Gap, ActionBar, type ChoiceProps } from './Choice'
+export { Choice, ChoiceList, Gap, ActionBar, type ChoiceProps, type ChoiceListProps, type ChoiceListOption } from './Choice'
+export { Section, type SectionProps, type SectionFold } from './Section'
+export { Changes, compareWords, type ChangesProps } from './Changes'
 export { SearchField, type SearchFieldProps } from './Search'
 
 // Reading

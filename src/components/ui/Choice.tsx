@@ -82,3 +82,75 @@ export function ActionBar({ status, children }: { status: ReactNode; children: R
     </div>
   )
 }
+
+export interface ChoiceListOption<T extends string> {
+  value: T
+  label: string
+  /** A few words on what it is: "Balanced capability and speed". */
+  description?: string
+  lang?: string
+}
+
+export interface ChoiceListProps<T extends string> {
+  legend: string
+  hideLegend?: boolean
+  value: T | null
+  onChange: (value: T) => void
+  /** Options under named groups ("Google Gemini"), or one unnamed group. */
+  groups: readonly { label?: string; options: readonly ChoiceListOption<T>[] }[]
+  /** After the options: what follows from the choice, such as a field for a model not listed. */
+  children?: ReactNode
+  className?: string
+}
+
+/**
+ * One of many, or options that need a sentence: a vertical list of radio
+ * buttons, grouped, each with its description. One radio group across all
+ * groups, so arrow keys move through every option.
+ */
+export function ChoiceList<T extends string>({ legend, hideLegend = false, value, onChange, groups, children, className }: ChoiceListProps<T>) {
+  const name = useId()
+  return (
+    <fieldset className={cn('min-w-0 space-y-4 font-sans', className)}>
+      <legend className={hideLegend ? 'sr-only' : 'mb-1.5'}>
+        <Label>{legend}</Label>
+      </legend>
+      {groups.map((group, index) => {
+        const options = (
+          <ul>
+            {group.options.map((option) => {
+              const checked = option.value === value
+              return (
+                <li key={option.value}>
+                  <label lang={option.lang} className="flex min-h-11 cursor-pointer items-baseline gap-3 py-1 md:min-h-9">
+                    <input
+                      type="radio"
+                      name={name}
+                      value={option.value}
+                      checked={checked}
+                      onChange={() => onChange(option.value)}
+                      className="translate-y-0.5 accent-action"
+                    />
+                    <span className="min-w-0">
+                      <span className={cn('text-body text-ink-900', checked && 'font-medium')}>{option.label}</span>
+                      {option.description ? <span className="text-meta text-ink-500"> · {option.description}</span> : null}
+                    </span>
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+        )
+        return group.label ? (
+          <fieldset key={group.label} className="min-w-0">
+            <legend className="text-meta font-semibold text-ink-700">{group.label}</legend>
+            {options}
+          </fieldset>
+        ) : (
+          <div key={index}>{options}</div>
+        )
+      })}
+      {children}
+    </fieldset>
+  )
+}

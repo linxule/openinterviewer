@@ -16,13 +16,22 @@ export interface FieldProps {
   className?: string
 }
 
+// A control is a ruled sheet one step lighter than the page, in both themes:
+// it reads as a place to write, not a well cut into the document.
 const controlClassName =
-  'w-full rounded-sm border border-ink-400 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500'
+  'rounded-sm border border-ink-400 bg-paper-1 px-3 py-2 text-ink-900 placeholder:text-ink-500'
+
+// A select is as wide as its options; text controls take the width they are given.
+const widthClassName = (type: unknown) => (type === 'select' ? 'w-auto min-w-40 max-w-full' : 'w-full')
 
 const voiceClassName = {
   interface: 'font-sans text-body',
-  words: 'font-serif text-prose field-sizing-content min-h-[5.5rem]',
+  words: 'font-serif text-prose',
 } as const
+
+// Words a participant reads, in a textarea, grow with the text.
+const growClassName = (type: unknown, voice: 'interface' | 'words') =>
+  type === 'textarea' && voice === 'words' ? 'field-sizing-content min-h-[5.5rem]' : undefined
 
 /**
  * A labelled control. The control sits inside the <label>, so the association
@@ -41,14 +50,20 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', childr
     } else {
       control = cloneElement(children, {
         id: htmlFor ?? children.props.id,
-        className: cn(controlClassName, voiceClassName[voice], children.props.className),
+        className: cn(
+          controlClassName,
+          widthClassName(children.type),
+          voiceClassName[voice],
+          growClassName(children.type, voice),
+          children.props.className
+        ),
       })
     }
   }
 
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <label htmlFor={htmlFor} className="flex flex-col gap-1.5">
+      <label htmlFor={htmlFor} className="flex flex-col items-start gap-1.5">
         <Label>{label}</Label>
         {control}
       </label>
