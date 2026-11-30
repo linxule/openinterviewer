@@ -1,28 +1,46 @@
-// The one thing the interview page keeps in the browser: the answer being
-// written, or sent and not yet known to be stored. Kept for the tab, so a
-// reload does not lose it. The conversation itself is read from the store.
+// What the interview page keeps in the browser, each in its own place so that
+// neither overwrites the other: the answer on its way, until the store has it,
+// and the answer being written. Kept for the tab, so a reload loses neither.
+// The conversation itself is read from the store.
 
 export type Answer = { messageId: string; text: string };
-/** With a `messageId` the text was sent: sending the same words again is the same answer. */
-export type Unsent = Answer | { text: string };
 
-const key = (handle: string) => `oi:unsent:${handle}`;
+const OUTGOING = 'oi:outgoing:';
+const DRAFT = 'oi:draft:';
 
-export function readUnsent(handle: string): Unsent | null {
+function read(key: string): string | null {
   try {
-    const raw = sessionStorage.getItem(key(handle));
-    return raw === null ? null : JSON.parse(raw) as Unsent;
+    return sessionStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
 /** A browser that refuses storage keeps the text in the page only. */
-export function writeUnsent(handle: string, unsent: Unsent | null): void {
+function write(key: string, value: string | null): void {
   try {
-    if (unsent === null || unsent.text === '') sessionStorage.removeItem(key(handle));
-    else sessionStorage.setItem(key(handle), JSON.stringify(unsent));
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
   } catch {
     // Nothing to do.
   }
+}
+
+export function readUnsent(handle: string): { outgoing: Answer | null; draft: string } {
+  let outgoing: Answer | null = null;
+  try {
+    outgoing = JSON.parse(read(OUTGOING + handle) ?? 'null') as Answer | null;
+  } catch {
+    // An unreadable entry is no answer.
+  }
+  return { outgoing, draft: read(DRAFT + handle) ?? '' };
+}
+
+/** The answer sent and not yet known to be stored: sending it again is the same answer. */
+export function keepOutgoing(handle: string, answer: Answer | null): void {
+  write(OUTGOING + handle, answer === null ? null : JSON.stringify(answer));
+}
+
+export function keepDraft(handle: string, text: string): void {
+  write(DRAFT + handle, text === '' ? null : text);
 }

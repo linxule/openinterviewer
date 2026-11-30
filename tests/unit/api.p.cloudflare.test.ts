@@ -29,7 +29,9 @@ import { GET as stateGET } from '@/app/p/api/state/route';
 import { POST as transcribePOST } from '@/app/p/api/transcribe/route';
 import { createParticipantSessionToken, getParticipantSessionCookieName, PARTICIPANT_SESSION_HEADER_NAME } from '@/lib/auth';
 import type { Session, Turn } from '@/lib/conversation/types';
+import { hmacSha256Hex } from '@/lib/digest';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
+import { getParticipantRateLimitCounters } from '@/lib/rateLimit';
 import type { BeginTurnReply, EnterLinkReply, SessionPage, SessionStateReply, StartSessionReply } from '@/lib/storage/methods';
 import { WORKERS_AI_TRANSCRIPTION_MODEL } from '@/lib/transcription/workersAi';
 import { encodeWav } from '@/lib/voice/wavClip';
@@ -71,6 +73,14 @@ const REPLY: Turn = {
 };
 
 const PAGE: SessionPage = { name: protocol.name, language: 'fr', voice: 'installation', thankYou: 'Merci.', researcherContact: 'ana@uni.example' };
+
+/** The budget the object receives for `operation` on the session `handle`: the participant limits, their keys salted. */
+async function budgetOf(operation: 'greeting' | 'interview' | 'save' | 'transcribe', handle: string) {
+  const counters = getParticipantRateLimitCounters(STUDY_ID, operation, { sessionId: handle, linkId: LINK_ID })!;
+  return {
+    counters: await Promise.all(counters.map(async (counter) => ({ ...counter, key: await hmacSha256Hex(CLOUDFLARE_ENV.RATE_LIMIT_SALT, counter.key) }))),
+  };
+}
 
 const workspace = scriptedWorkspace();
 const aiRun = vi.fn();
@@ -196,7 +206,7 @@ describe('POST /p/api/consent', () => {
     expect(started).toMatchObject({
       sessionDigest: sha256(body.handle), linkId: LINK_ID, studyId: STUDY_ID, revision: REVISION, language: 'fr',
     });
-    expect((started.budget as { counters: unknown[] }).counters).toHaveLength(4);
+    expect(started.budget).toEqual(await budgetOf('save', body.handle));
     const cookie = response.headers.get('set-cookie')!;
     expect(cookie).toContain(`${getParticipantSessionCookieName(body.handle)}=`);
     expect(cookie).toMatch(/HttpOnly/i);
@@ -275,11 +285,11 @@ describe('POST /p/api/turn', () => {
     });
     const [input] = workspace.inputs('beginTurn');
     expect(input).toMatchObject({ sessionDigest: sha256(handle), request: { kind: 'opening' } });
-    expect((input.budget as { counters: unknown[] }).counters).toHaveLength(3);
+    expect(input.budget).toEqual(await budgetOf('greeting', handle));
   });
 
   it('delivers an answer with its message id against the interview limits; a closing reply needs no further step', async () => {
-    const { headers } = await startedSession();
+    const { handle, headers } = await startedSession();
     scriptMethod(workspace, 'beginTurn', () => ({ status: 'recorded', turns: [ANSWER, REPLY], ended: { how: 'concluded' } }));
     const request = { kind: 'answer', messageId: ANSWER.messageId, text: ANSWER.text };
 
@@ -295,17 +305,23 @@ describe('POST /p/api/turn', () => {
     });
     const [input] = workspace.inputs('beginTurn');
     expect(input.request).toEqual(request);
-    expect((input.budget as { counters: unknown[] }).counters).toHaveLength(5);
+    expect(input.budget).toEqual(await budgetOf('interview', handle));
   });
 
-  it('asks again for the same answer under a request id', async () => {
-    const { headers } = await startedSession();
+  it('asks again under a request id: for the opening against the greeting limits, after an answer against the interview limits', async () => {
+    const { handle, headers } = await startedSession();
     scriptMethod(workspace, 'beginTurn', () => ({ status: 'recorded', turns: [REPLY] }));
-    const request = { kind: 'ask-again', forSeq: 2, requestId: 'request-0001' };
+    const opening = { kind: 'ask-again', forSeq: 0, requestId: 'request-0001' };
+    const reply = { kind: 'ask-again', forSeq: 2, requestId: 'request-0002' };
 
-    await turnPOST(post('/p/api/turn', request, headers));
+    await turnPOST(post('/p/api/turn', opening, headers));
+    await turnPOST(post('/p/api/turn', reply, headers));
 
-    expect(workspace.inputs('beginTurn')[0].request).toEqual(request);
+    const [first, second] = workspace.inputs('beginTurn');
+    expect(first.request).toEqual(opening);
+    expect(first.budget).toEqual(await budgetOf('greeting', handle));
+    expect(second.request).toEqual(reply);
+    expect(second.budget).toEqual(await budgetOf('interview', handle));
   });
 
   it.each([
@@ -342,9 +358,12 @@ describe('POST /p/api/turn', () => {
   it.each([
     ['no cookie', (session: { handle: string }) => ({ [PARTICIPANT_SESSION_HEADER_NAME]: session.handle })],
     ['no handle', (session: { cookie: string }) => ({ Cookie: session.cookie })],
-    ['another session\'s handle', (session: { cookie: string }) => ({
-      Cookie: session.cookie, [PARTICIPANT_SESSION_HEADER_NAME]: '11111111-2222-4333-8444-555555555555',
-    })],
+    // The cookie is renamed with the handle: only the handle signed into the token tells them apart.
+    ['another session\'s handle', (session: { cookie: string }) => {
+      const other = '11111111-2222-4333-8444-555555555555';
+      const token = session.cookie.slice(session.cookie.indexOf('=') + 1);
+      return { Cookie: `${getParticipantSessionCookieName(other)}=${token}`, [PARTICIPANT_SESSION_HEADER_NAME]: other };
+    }],
   ])('refuses a request with %s before the store is asked', async (_name, headersOf) => {
     const session = await startedSession();
 
@@ -481,7 +500,7 @@ describe('POST /p/api/transcribe', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ text: 'une réponse dictée' });
     expect(workspace.inputs('admitTranscription')).toEqual([
-      { sessionDigest: sha256(handle), budget: { counters: expect.any(Array) }, now: expect.any(Number) },
+      { sessionDigest: sha256(handle), budget: await budgetOf('transcribe', handle), now: expect.any(Number) },
     ]);
     expect(aiRun).toHaveBeenCalledTimes(1);
     expect(aiRun).toHaveBeenCalledWith(WORKERS_AI_TRANSCRIPTION_MODEL, expect.objectContaining({ language: 'fr' }));
@@ -502,11 +521,13 @@ describe('POST /p/api/transcribe', () => {
     expect(aiRun).not.toHaveBeenCalled();
   });
 
-  it('refuses anything but a voice clip, and a clip with no session, before the store is asked', async () => {
+  it('refuses anything but a voice clip before the store is asked, and a clip with no session before it is read', async () => {
     const { headers } = await startedSession();
+    const anonymous = clipRequest({});
 
     expect((await transcribePOST(clipRequest(headers, 'audio/webm'))).status).toBe(415);
-    expect((await transcribePOST(clipRequest({}))).status).toBe(401);
+    expect((await transcribePOST(anonymous)).status).toBe(401);
+    expect(anonymous.bodyUsed).toBe(false);
     expect(workspace.calls).toEqual([]);
     expect(aiRun).not.toHaveBeenCalled();
   });

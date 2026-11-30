@@ -4,7 +4,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import InterviewPage from '@/app/p/interview/page';
 import { Interview } from '@/components/participant/Interview';
+import { PARTICIPANT_SESSION_HEADER } from '@/services/participantHeaders';
 import {
   conversation,
   HANDLE,
@@ -20,6 +22,7 @@ import {
 
 const EN = LINES.en;
 const ANSWER = 'Half of them wanted to argue with it.';
+const NEXT = 'And the other half went quiet.';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -148,21 +151,39 @@ describe('the interview page', () => {
     expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
   });
 
-  it('keeps an answer that was not delivered through a reload, and sends it as the same answer', async () => {
+  it('keeps an answer that was not delivered and the next one being written apart through a reload, and sends the first again as the same answer', async () => {
     const session = underway(['offline']);
     const first = await open(session);
     await say(ANSWER);
+    fireEvent.change(box(), { target: { value: NEXT } });
     first.unmount();
 
     await open(session);
-    expect(box()).toHaveValue(ANSWER);
-    expect(screen.queryByText(ANSWER, { selector: 'span' })).not.toBeInTheDocument();
-    fireEvent.click(send());
+    expect(box()).toHaveValue(NEXT);
+    expect(screen.getByText(ANSWER)).toBeInTheDocument();
+    expect(screen.getByText('Not sent yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
     await tick();
 
     const [lost, sent] = deliveries(session);
     expect(sent).toEqual(lost);
     expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(box()).toHaveValue(NEXT);
+  });
+
+  it('does not clear the next answer being written when the store acknowledges the one before it', async () => {
+    const session = underway([], 1_000);
+    const first = await open(session);
+    await say(ANSWER);
+    fireEvent.change(box(), { target: { value: NEXT } });
+
+    await tick(1_000);
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(box()).toHaveValue(NEXT);
+    first.unmount();
+    await open(session);
+
+    expect(box()).toHaveValue(NEXT);
   });
 
   it('does not put a delivered answer back in the box after a reload during the call', async () => {
@@ -296,6 +317,112 @@ describe('the interview page', () => {
     expect(session.requests).toEqual([]);
   });
 
+  it('says before finishing that an answer the store has not acknowledged has not been sent', async () => {
+    const session = underway(['offline']);
+    await open(session);
+    await say(ANSWER);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+
+    expect(screen.getByText(/Your last answer has not been sent\./)).toBeInTheDocument();
+  });
+
+  it('reads the state when a Finish gets no reply: a Finish the store did not take says so, one it took shows the ending', async () => {
+    const session = underway();
+    const api = scriptedApi(scriptedLink(offered()), session);
+    let commits = false;
+    api.finish = async () => {
+      if (commits) await session.finish();
+      return { status: 'unreachable' };
+    };
+    render(<Interview api={api} handle={HANDLE} />);
+    await tick();
+    const finish = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+      await tick();
+    };
+
+    await finish();
+    expect(screen.getByRole('alert')).toHaveTextContent('The interview could not be finished just now.');
+
+    commits = true;
+    await finish();
+    expect(screen.getByText('Your interview is saved. You can close this page.')).toBeInTheDocument();
+  });
+
+  it('keeps the ending on screen when an older reading of the state arrives after it', async () => {
+    const session = underway();
+    const api = scriptedApi(scriptedLink(offered()), session);
+    let holding = false;
+    let release = () => {};
+    api.state = async () => {
+      const before = await session.state();
+      if (holding) {
+        holding = false;
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return before;
+    };
+    render(<Interview api={api} handle={HANDLE} />);
+    await tick();
+    holding = true;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await tick();
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toBeInTheDocument();
+    await act(async () => { release(); });
+    await tick();
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toBeInTheDocument();
+  });
+
+  it('thanks a participant who finishes before answering, and says nothing was saved by showing no reference', async () => {
+    const session = new ScriptedSession(sessionPage('en'), conversation('en', 1));
+    await open(session);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await tick();
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toBeInTheDocument();
+    expect(screen.queryByText(/Your interview is saved/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Reference')).not.toBeInTheDocument();
+  });
+
+  it('adds every dictated phrase to the answer box, however many arrive at once', async () => {
+    let recognizer!: SpeechRecognitionStub;
+    class SpeechRecognitionStub {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onaudiostart: (() => void) | null = null;
+      onnomatch: (() => void) | null = null;
+      start() { recognizer = this; }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', SpeechRecognitionStub);
+    try {
+      await open(new ScriptedSession(sessionPage('en', 'browser'), conversation('en', 3)));
+      fireEvent.change(box(), { target: { value: 'First' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Start voice input' }));
+
+      await act(async () => {
+        recognizer.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'second' } }, { isFinal: true, 0: { transcript: 'third' } }] });
+      });
+
+      expect(box()).toHaveValue('First second third');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('deletes on Leave and delete after asking, and shows neither thank-you text nor reference', async () => {
     const session = underway();
     await open(session);
@@ -351,5 +478,39 @@ describe('the interview page', () => {
     expect(screen.getByRole('textbox', { name: 'Votre réponse' })).toBeInTheDocument();
     expect(screen.getByText('Enregistrée')).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('fr');
+  });
+});
+
+describe('the interview page\'s address', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.location.hash = '';
+  });
+
+  it('follows the session the fragment names when it changes', async () => {
+    const OTHER = '11111111-2222-4333-8444-555555555555';
+    const sessions: Record<string, ScriptedSession> = {
+      [HANDLE]: new ScriptedSession(sessionPage('en'), conversation('en', 3)),
+      [OTHER]: new ScriptedSession(sessionPage('fr'), conversation('fr', 3)),
+    };
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+      const handle = new Headers(init.headers).get(PARTICIPANT_SESSION_HEADER)!;
+      asked.push(handle);
+      return Response.json(await sessions[handle].state());
+    });
+    window.location.hash = HANDLE;
+    render(<InterviewPage />);
+    await tick();
+    expect(screen.getByRole('textbox', { name: 'Your response' })).toBeInTheDocument();
+
+    await act(async () => {
+      window.location.hash = OTHER;
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await tick();
+
+    expect(screen.getByRole('textbox', { name: 'Votre réponse' })).toBeInTheDocument();
+    expect(asked.at(-1)).toBe(OTHER);
   });
 });

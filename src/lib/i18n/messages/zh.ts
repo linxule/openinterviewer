@@ -152,6 +152,7 @@ export const zh: Messages = {
     finishQuestion: '结束访谈？',
     finishBody: '您的回答已保存，访谈将结束。之后无法再补充。',
     finishDraft: '您正在输入的回答尚未发送。',
+    finishUnsent: '您的上一条回答尚未发送。',
     keepGoing: '继续访谈',
     finishFailed: '暂时无法结束访谈。您的回答已保存。请重试。',
     leave: '退出并删除',

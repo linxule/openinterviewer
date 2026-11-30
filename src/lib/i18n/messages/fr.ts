@@ -152,6 +152,7 @@ export const fr: Messages = {
     finishQuestion: 'Terminer l’entretien ?',
     finishBody: 'Vos réponses sont enregistrées et l’entretien se termine. Vous ne pourrez plus rien y ajouter.',
     finishDraft: 'La réponse que vous êtes en train d’écrire n’a pas été envoyée.',
+    finishUnsent: 'Votre dernière réponse n’a pas été envoyée.',
     keepGoing: 'Poursuivre l’entretien',
     finishFailed: 'L’entretien n’a pas pu être terminé pour le moment. Vos réponses sont enregistrées. Veuillez réessayer.',
     leave: 'Quitter et supprimer',

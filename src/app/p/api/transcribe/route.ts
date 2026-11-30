@@ -19,13 +19,14 @@ const refusal = (http: number, status: 'not-a-clip' | 'voice-unavailable' | 'voi
 
 export function POST(request: Request) {
   return participantRoute(ROUTE, request, async (methods) => {
+    // Nothing of the audio is read for a request that is no participant's.
+    const session = await participantSession(request);
+    if (!session) return noSession();
     if (requestMediaType(request) !== 'audio/wav') return refusal(415, 'not-a-clip');
     const body = await readBoundedBytes(request, MAX_VOICE_BYTES);
     if (!body.ok) return refusal(body.status, 'not-a-clip');
     if (!isAcceptedVoiceClip(body.bytes)) return refusal(400, 'not-a-clip');
 
-    const session = await participantSession(request);
-    if (!session) return noSession();
     if (!voiceTranscriptionAvailable()) return refusal(503, 'voice-unavailable');
     const reply = await methods.admitTranscription({
       sessionDigest: session.digest,

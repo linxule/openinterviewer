@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionEnd } from '@/lib/conversation/types';
 import type { SessionPage } from '@/lib/storage/methods';
 import type { ParticipantApi, ShownTurn, StateBody, TurnBody, Unreachable } from '@/services/participantApi';
-import { readUnsent, writeUnsent, type Answer } from './unsent';
+import { keepDraft, keepOutgoing, readUnsent, type Answer } from './unsent';
 
 /** How long after a delivery got no answer the same answer is sent again; also retried when the browser comes back online. */
 const REDELIVERY_DELAYS_MS = [2_000, 5_000, 15_000];
@@ -58,8 +58,6 @@ export function useConversation(api: ParticipantApi, handle: string) {
   const [draft, setDraftText] = useState('');
   const typed = useRef('');
   const current = useRef(conversation);
-  /** The last answer whose delivery this tab cannot vouch for: sending the same words again is the same answer. */
-  const unsent = useRef<Answer | null>(null);
   /** This tab is waiting on its own turn request, whose reply will say what happened. */
   const waiting = useRef(false);
   const openingAsked = useRef(false);
@@ -75,34 +73,38 @@ export function useConversation(api: ParticipantApi, handle: string) {
     if (current.current.phase === 'open') show({ ...current.current, ...change });
   }, [show]);
 
-  /** The answer box; what is in it is kept for the tab. */
-  const setDraft = useCallback((text: string) => {
+  /** The answer box; what is in it is kept for the tab. A function is given what is in the box now. */
+  const setDraft = useCallback((next: string | ((now: string) => string)) => {
+    const text = typeof next === 'function' ? next(typed.current) : next;
     typed.current = text;
     setDraftText(text);
-    writeUnsent(handle, unsent.current?.text === text ? unsent.current : { text });
+    keepDraft(handle, text);
   }, [handle]);
 
-  /** Puts an answer back in the box, above anything typed since; sent again unchanged, it keeps its id. */
+  /** The store did not take the answer: it goes back in the box, above anything typed since. */
   const handBack = useCallback((answer: Answer) => {
-    unsent.current = answer;
-    setDraft(typed.current.trim() === '' ? answer.text : `${answer.text}\n\n${typed.current}`);
+    setDraft((now) => (now.trim() === '' ? answer.text : `${answer.text}\n\n${now}`));
+    keepOutgoing(handle, null);
     patch({ outgoing: null });
-  }, [patch, setDraft]);
+  }, [handle, patch, setDraft]);
 
-  const stored = useCallback(() => {
-    unsent.current = null;
-    writeUnsent(handle, null);
-  }, [handle]);
+  /** The store has the answer that was on its way. */
+  const stored = useCallback(() => keepOutgoing(handle, null), [handle]);
 
   const apply = useCallback((state: StateBody | Unreachable) => {
     const before = current.current;
+    // An ending is final: a reading of the state that was older than it changes nothing.
+    if (before.phase === 'ended') return;
     if (state.status === 'unreachable') {
       if (before.phase === 'loading') show({ phase: 'unavailable' });
       return;
     }
     if (state.status === 'no-session' || state.status === 'not-found') return show({ phase: 'not-open' });
     if (state.status === 'ended') {
-      stored();
+      // The session is over: nothing of it stays in the browser.
+      if (redelivery.current) clearTimeout(redelivery.current);
+      keepOutgoing(handle, null);
+      keepDraft(handle, '');
       return show({ phase: 'ended', page: state.page, how: state.how, reference: state.reference, closing: closing.current });
     }
 
@@ -122,7 +124,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
       outgoing: delivered ? null : was?.outgoing ?? null,
       notice: was?.notice ?? null,
     });
-  }, [show, stored]);
+  }, [handle, show, stored]);
 
   const sync = useCallback(async () => apply(await api.state(handle)), [api, apply, handle]);
 
@@ -170,7 +172,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
         if (answer && current.current.phase === 'open' && current.current.outgoing) handBack(answer);
         return;
       case 'conflict':
-        if (answer) handBack({ ...answer, messageId: crypto.randomUUID() });
+        if (answer) handBack(answer);
         return patch({ interviewer: 'idle' });
       case 'too-long':
       case 'limited':
@@ -213,13 +215,11 @@ export function useConversation(api: ParticipantApi, handle: string) {
     const open = current.current;
     const text = typed.current;
     if (open.phase !== 'open' || open.interviewer !== 'idle' || open.outgoing || text.trim() === '') return;
-    const answer = unsent.current?.text === text ? unsent.current : { messageId: crypto.randomUUID(), text };
-    typed.current = '';
-    setDraftText('');
-    unsent.current = answer;
-    writeUnsent(handle, answer);
+    const answer = { messageId: crypto.randomUUID(), text };
+    keepOutgoing(handle, answer);
+    setDraft('');
     void deliver(answer, 0);
-  }, [deliver, handle]);
+  }, [deliver, handle, setDraft]);
 
   /** Sends the answer that could not be delivered once more, from the first delay. */
   const sendAgain = useCallback(() => {
@@ -239,13 +239,12 @@ export function useConversation(api: ParticipantApi, handle: string) {
 
   const end = useCallback(async (how: 'finish' | 'leave') => {
     const reply = await api[how](handle);
-    if (reply.status === 'unreachable') return patch({ notice: `${how}-failed` });
     if (reply.status === 'no-session' || reply.status === 'not-found') return show({ phase: 'not-open' });
-    // The session is over: nothing of it stays in the browser.
-    if (redelivery.current) clearTimeout(redelivery.current);
-    stored();
-    await settleEnding();
-  }, [api, handle, patch, settleEnding, show, stored]);
+    if (reply.status !== 'unreachable') return settleEnding();
+    // No answer came back: the state says whether the session ended. Only one still open did not.
+    await sync();
+    patch({ notice: `${how}-failed` });
+  }, [api, handle, patch, settleEnding, show, sync]);
   const finish = useCallback(() => end('finish'), [end]);
   const leave = useCallback(() => end('leave'), [end]);
 
@@ -254,21 +253,19 @@ export function useConversation(api: ParticipantApi, handle: string) {
     const state = await api.state(handle);
     apply(state);
     if (state.status !== 'open') return;
-    const left = readUnsent(handle);
-    if (left && 'messageId' in left && state.turns.some((turn) => turn.messageId === left.messageId)) {
-      writeUnsent(handle, null);
-    } else if (left) {
-      if ('messageId' in left) unsent.current = left;
-      typed.current = left.text;
-      setDraftText(left.text);
-    }
+    // An answer that was on its way and is not in the store is shown as not sent; Send again delivers it as the same answer.
+    const { outgoing, draft: written } = readUnsent(handle);
+    if (outgoing && state.turns.some((turn) => turn.messageId === outgoing.messageId)) stored();
+    else if (outgoing) patch({ outgoing: { ...outgoing, delivery: 'not-sent' } });
+    typed.current = written;
+    setDraftText(written);
     // A session with no turn and no call, running or doubtful, has not been opened yet.
     if (state.turns.length === 0 && !state.pending && !state.uncertain && !openingAsked.current) {
       openingAsked.current = true;
       patch({ interviewer: 'replying' });
       await request({ kind: 'opening' }, null, 0);
     }
-  }, [api, apply, handle, patch, request, show]);
+  }, [api, apply, handle, patch, request, show, stored]);
 
   useEffect(() => {
     alive.current = true;

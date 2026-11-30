@@ -31,7 +31,7 @@ const onText = vi.fn();
 let sessionNumber = 0;
 function options(language: InterviewLanguage = 'en') {
   return { mode: 'device' as const, language, studyId: 'study-device', researcherPreview: false,
-    participantSessionHandle: `device-session-${sessionNumber}`, onText };
+    participantSessionHandle: `device-session-${sessionNumber}`, transcribeUrl: '/p/api/transcribe', onText };
 }
 const mount = () => renderHook(() => useVoiceInput(options()));
 let micPermission: { state: PermissionState; onchange: (() => void) | null };

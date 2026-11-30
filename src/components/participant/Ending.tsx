@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { Coordinate, Label, Turn, Verbatim } from '@/components/ui';
+import { Coordinate, Label, Rule, Turn, Verbatim } from '@/components/ui';
 import { COMPLETE_ENDINGS, type SessionEnd } from '@/lib/conversation/types';
 import { messagesFor } from '@/lib/i18n/messages';
 import type { SessionPage } from '@/lib/storage/methods';
@@ -51,10 +51,11 @@ export function Ending({ page, how, reference, closing }: {
         <Verbatim size="prose" className="whitespace-pre-wrap text-ink-900">{page.thankYou}</Verbatim>
       ) : null}
 
-      {complete ? <p className="font-sans text-body text-ink-700">{m.saved}</p> : null}
+      {complete && kept ? <p className="font-sans text-body text-ink-700">{m.saved}</p> : null}
 
       {kept ? (
-        <div className="border-t border-ink-300 pt-6">
+        <div>
+          <Rule className="mb-6" />
           <p className="flex flex-wrap items-baseline gap-x-3">
             <Label>{m.reference}</Label>
             <Coordinate className="select-all text-body text-ink-900">{reference}</Coordinate>

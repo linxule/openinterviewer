@@ -35,10 +35,12 @@ export function POST(request: Request) {
     const turn = turnRequest(body.value);
     if (!turn) return malformed();
 
+    // Asking again before there is any turn is asking for the opening.
+    const opening = turn.kind === 'opening' || (turn.kind === 'ask-again' && turn.forSeq === 0);
     const reply = await methods.beginTurn({
       sessionDigest: session.digest,
       request: turn,
-      budget: budgetFor(session, turn.kind === 'opening' ? 'greeting' : 'interview'),
+      budget: budgetFor(session, opening ? 'greeting' : 'interview'),
       now: Date.now(),
     });
     if (isShared(reply)) return sharedResponse(ROUTE, reply);

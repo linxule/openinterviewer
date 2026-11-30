@@ -50,7 +50,8 @@ export function Entry({ api, code, open }: {
   }, [enter]);
 
   const offered = stage.at === 'resume' || stage.at === 'consent' ? stage.offered : null;
-  const language = chosen ?? browserLanguage(offered?.languages);
+  // A page read again may no longer offer the language chosen on the one before.
+  const language = chosen !== null && (offered === null || offered.languages.includes(chosen)) ? chosen : browserLanguage(offered?.languages);
   const m = messagesFor(language).entry;
   const title = offered?.page[0].name;
 

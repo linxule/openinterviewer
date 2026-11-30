@@ -151,6 +151,8 @@ export interface Messages {
     finishQuestion: string;
     finishBody: string;
     finishDraft: string;
+    /** An answer whose delivery got no answer and is being tried again, or is not sent. */
+    finishUnsent: string;
     keepGoing: string;
     finishFailed: string;
     leave: string;
@@ -338,6 +340,7 @@ export const en: Messages = {
     finishQuestion: 'Finish the interview?',
     finishBody: 'Your answers are saved and the interview ends. You cannot add to it afterwards.',
     finishDraft: 'The answer you are writing has not been sent.',
+    finishUnsent: 'Your last answer has not been sent.',
     keepGoing: 'Keep going',
     finishFailed: 'The interview could not be finished just now. Your answers are saved. Please try again.',
     leave: 'Leave and delete',

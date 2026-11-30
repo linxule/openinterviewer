@@ -2,7 +2,7 @@
 
 // Participant voice input (study setting voiceInput). 'installation' records
 // a clip of at most 60 seconds, converts it to 16 kHz WAV in the browser and
-// sends it to /api/transcribe (Workers AI); 'browser' uses the browser's own
+// sends it to the page's transcription route (Workers AI); 'browser' uses the browser's own
 // SpeechRecognition; device mode requires local processing with no fallback.
 // The text lands in the answer box to check; nothing is sent automatically.
 
@@ -91,9 +91,11 @@ export function useVoiceInput(options: {
   studyId: string | undefined;
   researcherPreview: boolean;
   participantSessionHandle: string | null;
+  /** Where an 'installation' clip is sent: the page that records it knows its route. */
+  transcribeUrl: string;
   onText: (text: string) => void;
 }) {
-  const { mode, language, studyId, researcherPreview, participantSessionHandle, onText } = options;
+  const { mode, language, studyId, researcherPreview, participantSessionHandle, transcribeUrl, onText } = options;
   const deviceSessionKey = `oi:device-voice-unavailable:${researcherPreview ? 'preview' : participantSessionHandle ?? 'session'}:${studyId ?? ''}`;
   const [state, setState] = useState<VoiceState>({ kind: 'idle' });
   const [preview, setPreview] = useState('');
@@ -178,8 +180,7 @@ export function useVoiceInput(options: {
   const transcribe = useCallback(async (recording: Blob) => {
     try {
       const clip = await toVoiceClip(recording);
-      const query = new URLSearchParams({ ...(studyId ? { studyId } : {}), language });
-      const response = await fetch(`/api/transcribe?${query}`, {
+      const response = await fetch(transcribeUrl, {
         method: 'POST',
         headers: { ...buildParticipantOrPreviewHeaders({ researcherPreview, participantSessionHandle }), 'Content-Type': 'audio/wav' },
         body: clip as BodyInit,
@@ -196,7 +197,7 @@ export function useVoiceInput(options: {
     } catch {
       if (mounted.current) setState({ kind: 'error', reason: 'failed' });
     }
-  }, [language, participantSessionHandle, researcherPreview, studyId]);
+  }, [participantSessionHandle, researcherPreview, transcribeUrl]);
 
   const startRecording = useCallback(async () => {
     let stream: MediaStream;

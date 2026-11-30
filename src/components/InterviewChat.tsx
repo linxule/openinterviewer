@@ -72,6 +72,7 @@ const InterviewChat: React.FC = () => {
     studyId: studyConfig?.id,
     researcherPreview: viewMode === 'preview',
     participantSessionHandle,
+    transcribeUrl: `/api/transcribe?${new URLSearchParams({ ...(studyConfig?.id ? { studyId: studyConfig.id } : {}), language: shownLanguage })}`,
     // Text is added to the answer box for the participant to check; never sent.
     onText: (text) => setInput((current) => (current.trimEnd() ? `${current.trimEnd()}${speechJoiner(shownLanguage)}${text}` : text)),
   });

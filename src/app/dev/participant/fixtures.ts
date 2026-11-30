@@ -192,7 +192,8 @@ export class ScriptedSession implements Pick<ParticipantApi, 'turn' | 'state' | 
   async finish() {
     if (this.reach !== 'ok') return this.reach === 'gone' ? { status: 'no-session' } as const : UNREACHABLE;
     if (this.ended) return { status: 'already-ended', how: this.ended.how, kept: this.ended.reference !== null } as const;
-    this.ended = { how: 'finished', reference: REFERENCE };
+    // A session with no answer in it keeps no interview.
+    this.ended = { how: 'finished', reference: this.turns.some((turn) => turn.role === 'participant') ? REFERENCE : null };
     return { status: 'finished' } as const;
   }
 

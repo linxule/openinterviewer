@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Entry } from '@/components/participant/Entry';
 import { HANDLE, offered, PROTOCOL, scriptedApi, scriptedLink, ScriptedSession, sessionPage } from '@/app/dev/participant/fixtures';
+import { renderConsentPage } from '@/lib/protocol/consentPage';
 import type { ConsentBody, EnterBody, Unreachable } from '@/services/participantApi';
 
 const STARTED: ConsentBody = { status: 'started', handle: HANDLE, endsBy: Date.UTC(2026, 11, 9) };
@@ -107,5 +108,22 @@ describe('a participant link\'s page', () => {
 
     await waitFor(() => expect(open).toHaveBeenCalledWith(HANDLE));
     expect(link.accepted.map((accepted) => accepted.offer)).toEqual(['offer-1', 'offer-2']);
+  });
+
+  it('shows the page read again in a language it offers when the one chosen is no longer offered', async () => {
+    const link = scriptedLink(offered(), [{ status: 'offer-expired' }, STARTED]);
+    const replies = [offered(), offered({ languages: ['en'], page: [renderConsentPage(PROTOCOL, 'en')] })];
+    const api = { ...scriptedApi(link, new ScriptedSession(sessionPage('en'))), enter: async () => replies.shift()! };
+    const open = vi.fn();
+    vi.stubGlobal('navigator', { languages: ['en'] });
+    render(<Entry api={api} code="a-link-code" open={open} />);
+
+    fireEvent.click(await screen.findByRole('radio', { name: 'Français' }));
+    fireEvent.click(await accept(PROTOCOL.consent.acceptLabel.fr!));
+    expect(await screen.findByText('This page was open for a long time and has been loaded again. Please read it once more.')).toBeInTheDocument();
+    fireEvent.click(await accept(PROTOCOL.consent.acceptLabel.en!));
+
+    await waitFor(() => expect(open).toHaveBeenCalledWith(HANDLE));
+    expect(link.accepted.at(-1)).toEqual({ offer: 'offer-0', language: 'en' });
   });
 });

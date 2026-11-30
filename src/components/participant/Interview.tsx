@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { Button, ConfirmInPlace, Field, Label, Notice, Turn, Verbatim } from '@/components/ui';
+import { Button, ConfirmInPlace, Field, Label, Notice, Rule, Turn, Verbatim } from '@/components/ui';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { messagesFor, type Messages } from '@/lib/i18n/messages';
@@ -77,8 +77,9 @@ function OpenInterview({ handle, open, conversation }: {
     studyId: undefined,
     researcherPreview: false,
     participantSessionHandle: handle,
+    transcribeUrl: '/p/api/transcribe',
     // The words land in the answer box for the participant to check; nothing is sent for them.
-    onText: (text) => setDraft(draft.trimEnd() ? `${draft.trimEnd()}${speechJoiner(language)}${text}` : text),
+    onText: (text) => setDraft((now) => (now.trimEnd() ? `${now.trimEnd()}${speechJoiner(language)}${text}` : text)),
   });
   const speaking = voice.state.kind === 'starting' || voice.state.kind === 'listening' || voice.state.kind === 'stopping';
   const recording = voice.state.kind === 'recording' || speaking;
@@ -211,7 +212,8 @@ function OpenInterview({ handle, open, conversation }: {
         </form>
       )}
 
-      <div className="flex flex-wrap items-start justify-between gap-3 border-t border-ink-300 pt-6">
+      <Rule />
+      <div className="flex flex-wrap items-start justify-between gap-3">
         {/* Finish is on the page from the first turn; the notice of a full interview carries its own. */}
         {interviewer === 'full' || turns.length === 0 ? null : (
           <ConfirmInPlace
@@ -222,7 +224,11 @@ function OpenInterview({ handle, open, conversation }: {
             tone="primary"
             onConfirm={finish}
           >
-            {draft.trim() === '' ? m.finishBody : `${m.finishBody} ${m.finishDraft}`}
+            {[
+              m.finishBody,
+              outgoing && outgoing.delivery !== 'sending' ? m.finishUnsent : null,
+              draft.trim() === '' ? null : m.finishDraft,
+            ].filter(Boolean).join(' ')}
           </ConfirmInPlace>
         )}
         <ConfirmInPlace

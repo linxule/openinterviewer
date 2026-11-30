@@ -9,11 +9,15 @@ import { useSyncExternalStore } from 'react';
 import { Interview } from '@/components/participant/Interview';
 import { participantApi } from '@/services/participantApi';
 
-const never = () => () => {};
+function onFragmentChange(changed: () => void) {
+  window.addEventListener('hashchange', changed);
+  return () => window.removeEventListener('hashchange', changed);
+}
 
 export default function InterviewPage() {
   // The fragment is known in the browser only: the server renders the empty sheet.
-  const handle = useSyncExternalStore(never, () => window.location.hash.slice(1), () => null);
+  const handle = useSyncExternalStore(onFragmentChange, () => window.location.hash.slice(1), () => null);
   if (handle === null) return <main className="min-h-dvh bg-paper-0" />;
-  return <Interview api={participantApi} handle={handle} />;
+  // Another session is another interview: nothing of the one before carries over.
+  return <Interview key={handle} api={participantApi} handle={handle} />;
 }

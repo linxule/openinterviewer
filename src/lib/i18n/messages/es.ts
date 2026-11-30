@@ -152,6 +152,7 @@ export const es: Messages = {
     finishQuestion: '¿Terminar la entrevista?',
     finishBody: 'Tus respuestas están guardadas y la entrevista termina. Después no podrás añadir nada.',
     finishDraft: 'La respuesta que estás escribiendo no se ha enviado.',
+    finishUnsent: 'Tu última respuesta no se ha enviado.',
     keepGoing: 'Seguir con la entrevista',
     finishFailed: 'La entrevista no se ha podido terminar en este momento. Tus respuestas están guardadas. Inténtalo de nuevo.',
     leave: 'Salir y borrar',
