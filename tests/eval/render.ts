@@ -3,6 +3,7 @@
 // No total score on any page.
 
 import { checkConversation, countConversation, momentOutcomes, type Check, type Counts, type MomentOutcome } from './checks';
+import { DEFAULT_INSTRUCTIONS } from '@/lib/protocol/startingTexts';
 import type { ConversationRecord, Persona, RunRecord } from './types';
 
 function cell(text: string): string {
@@ -20,7 +21,7 @@ function table(header: string[], rows: string[][]): string {
 function describeRun(run: RunRecord): string {
   const model = (choice: RunRecord['interviewer']) => `${choice.provider}:${choice.model}`;
   return `${run.label} (${run.mode}; interviewer ${model(run.interviewer)}; participant ${model(run.participant)}; `
-    + `instructions: ${run.instructions ? run.instructions.source : 'none: the code-owned parts of the prompt alone'}; turn cap ${run.maxTurns})`;
+    + `instructions: ${run.instructions ? run.instructions.source : `a new study's default ("${DEFAULT_INSTRUCTIONS.title}")`}; turn cap ${run.maxTurns})`;
 }
 
 function endingText(conversation: ConversationRecord): string {

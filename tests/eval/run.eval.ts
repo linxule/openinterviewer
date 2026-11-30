@@ -12,7 +12,7 @@
 //   EVAL_INTERVIEWER=<provider>:<model>   the interviewer under test (claude, openai, gemini, openrouter)
 //   EVAL_PARTICIPANT=<provider>:<model>   the participant model
 //   EVAL_GO=1                             make the calls; without it the plan is printed and nothing is called
-//   EVAL_INSTRUCTIONS=<file>              the study's interviewer instructions for this run (default: none)
+//   EVAL_INSTRUCTIONS=<file>              the study's interviewer instructions for this run (default: a new study's default instructions)
 //   EVAL_BASELINE=<run.json>              an earlier run to compare this one with
 //   EVAL_PERSONAS=<id>,<id>               a subset (default: all six)
 //   EVAL_MAX_TURNS=<n>                    participant answers per conversation at most (default 12)
@@ -61,7 +61,7 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error('EVAL_MAX_TURNS must be a positive integer');
   const file = env.EVAL_INSTRUCTIONS?.trim();
   const instructions = file ? { source: basename(file), text: readFileSync(file, 'utf8').trim() } : null;
-  const label = env.EVAL_LABEL?.trim() || `${instructions ? basename(file as string).replace(/\.[^.]+$/, '') : 'today'}${dry ? '-dry' : ''}`;
+  const label = env.EVAL_LABEL?.trim() || `${instructions ? basename(file as string).replace(/\.[^.]+$/, '') : 'default'}${dry ? '-dry' : ''}`;
   const appFetch = globalThis.fetch;
   if (dry) {
     return {

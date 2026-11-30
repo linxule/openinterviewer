@@ -1,6 +1,7 @@
 // A synthetic 6.0 protocol: two languages, a guide with every item kind, and
-// the researcher's instructions as two blocks.
+// the researcher's instructions as two blocks: a new study's default and one more.
 
+import { DEFAULT_INSTRUCTIONS } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
 
 export function makeProtocol(overrides: Partial<Protocol> = {}): Protocol {
@@ -32,10 +33,7 @@ export function makeProtocol(overrides: Partial<Protocol> = {}): Protocol {
       { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add', probes: [] },
     ],
     instructions: [
-      {
-        title: 'How to ask',
-        text: 'Ask one question at a time. Follow the guide, but do not ask about something the participant has already explained. When an answer is general, ask for a specific occasion. Use their words. If they decline, move on. If they want to finish, finish.',
-      },
+      { ...DEFAULT_INSTRUCTIONS },
       { title: '', text: 'Keep a neutral stance: do not praise or judge an answer.' },
     ],
     thankYou: { en: 'Thank you.', fr: 'Merci.' },

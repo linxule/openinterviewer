@@ -246,7 +246,7 @@ export function foldGuideState(guide: readonly GuideItem[], turns: readonly Prom
 
 const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
 Reply with one JSON object:
-- message: what you say to the participant next.
+- message: what you say to the participant next. They see it as plain text.
 - covered: the ids of the guide items the participant's latest answer covered. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".

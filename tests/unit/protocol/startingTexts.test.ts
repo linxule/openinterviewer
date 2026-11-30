@@ -23,7 +23,7 @@ describe('a new study', () => {
     expect(protocol.unfinished).toBe('discard');
     expect(new Set(Object.values(protocol.models).map((choice) => JSON.stringify(choice))).size).toBe(1);
     expect(protocol.instructions).toHaveLength(1);
-    expect(protocol.instructions[0].text).toMatch(/^Ask one question at a time\./);
+    expect(protocol.instructions[0].text).toMatch(/^Ask one short question at a time /);
     expect(protocol.guide.map((item) => item.kind)).toEqual(['opening', 'closing']);
   });
 

@@ -1,10 +1,11 @@
+import { DEFAULT_INSTRUCTIONS } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
 import type { ModelChoice, RunRecord } from './types';
 
 /**
  * The one synthetic study every persona is interviewed for. The run's
- * instructions are its one instruction block; with none, the interviewer is
- * told only the code-owned parts of the prompt.
+ * instructions are its one instruction block; with none, it has a new study's
+ * default block.
  */
 export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['instructions']): Protocol {
   return {
@@ -22,7 +23,7 @@ export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['ins
       { id: 'afterwards', kind: 'question', text: 'What happens to the things you set aside?', probes: [] },
       { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add', probes: [] },
     ],
-    instructions: instructions ? [{ title: '', text: instructions.text }] : [],
+    instructions: instructions ? [{ title: '', text: instructions.text }] : [{ ...DEFAULT_INSTRUCTIONS }],
     thankYou: { en: 'Thank you.' },
     voice: 'off',
     unfinished: 'discard',

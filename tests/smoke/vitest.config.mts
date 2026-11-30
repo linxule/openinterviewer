@@ -3,7 +3,7 @@
 // environment. See provider-provenance.smoke.test.ts.
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { release } from './scripts/release.cjs';
+import { release } from '../../scripts/release.cjs';
 
 export default defineConfig({
   define: { OPENINTERVIEWER_RELEASE: JSON.stringify(release()) },

@@ -93,7 +93,7 @@ export interface RunRecord {
   mode: 'dry' | 'paid';
   interviewer: ModelChoice;
   participant: ModelChoice;
-  /** The study's interviewer instructions for this run, as its one instruction block; null is none, the code-owned parts of the prompt alone. */
+  /** The study's interviewer instructions for this run, as its one instruction block; null is a new study's default block. */
   instructions: { source: string; text: string } | null;
   maxTurns: number;
   personas: Persona[];
