@@ -164,7 +164,7 @@ Open the study from **My Studies**. The **Interviews** tab lists every saved int
 Select an interview to open it. You see:
 
 - the **Transcript** and **Analysis** tabs
-- the conducting provider and model
+- **Conducting provider and model**: the provider and model the study was set to use when the interview was saved
 - the interviewer instructions in force when it was saved
 - **Download transcript** and **Download JSON**
 
@@ -177,7 +177,7 @@ Analysis starts by itself after the participant saves. The **Analysis** tab show
 
 To analyze every interview still waiting in a study, select **Analyze N pending** on the **Interviews** tab, where N is the number waiting.
 
-Analysis uses the study's provider and model at the time it runs. If you change the model after an interview was collected, analyzing it again uses the new model. The analysis records which model produced it.
+Analysis uses the study's provider and model at the time it runs. If you change the model after an interview was collected, analyzing it again uses the new model. The analysis records the model it asked for and the model the provider reported serving.
 
 ### When analysis needs recovery
 
@@ -239,7 +239,7 @@ The files are plain CSV, JSON, JSON Lines and Markdown. You do not need OpenInte
 
 Spreadsheet programs can treat text that starts with `=`, `+`, `-` or `@` as a formula. To prevent this, the CSV files add an apostrophe at the start of such text. For exact quotations, use `interviews.jsonl`, which keeps every word as the participant wrote it.
 
-The Markdown transcript file starts with a warning to check it against your consent text before you share it with an AI tool. Each interview in it names the AI that held the conversation.
+The Markdown transcript file starts with a warning to check it against your consent text before you share it with an AI tool. Each interview in it names the provider and model the study was set to use for the conversation.
 
 ## What happens to participants' data
 
@@ -247,7 +247,7 @@ The Markdown transcript file starts with a warning to check it against your cons
 - Interview text goes to the AI provider you chose for the study, through your installation's own Cloudflare AI Gateway. The installer sets the gateway to keep no logs and no cache.
 - OpenInterviewer asks providers not to store or train on interview text where they offer that setting: OpenAI and Gemini requests ask not to be stored, and OpenRouter requests allow only providers that keep no data. Each provider's own terms decide what happens.
 - Studies and interviews are stored in your Cloudflare account, in the storage location chosen at install. That choice does not control where Cloudflare runs requests, where the AI Gateway processes them (it may be outside the European Union), or where AI providers process text. The consent page does not mention location.
-- Each interview records which provider and model held the conversation and which analyzed it.
+- Each interview records the provider and model the study was set to use for the conversation. Each analysis records its provider, the model it asked for and the model the provider reported serving.
 - OpenInterviewer refuses nothing because of which provider or model you use, and makes participants no promise about one. That choice is yours and your research team's.
 - Voice input, if you turn it on, is handled as described in [let participants speak their answers](#let-participants-speak-their-answers).
 

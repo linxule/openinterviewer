@@ -8,7 +8,7 @@ For every installer option and every refusal, see the [installer reference](oper
 
 ## What you need before you start
 
-- A Cloudflare account on the Workers Paid plan. The Free plan limits each request to 10 ms of CPU time, which is too little for OpenInterviewer.
+- A Cloudflare account on the Workers Paid plan, which is the plan OpenInterviewer is supported on. The Free plan limits each request to 10 ms of CPU time, which is too little for OpenInterviewer.
 - A `workers.dev` subdomain on that account. You can see it, or set one up, in the Cloudflare dashboard under **Workers & Pages**, then **Account details**. Your installation's web address uses it.
 - An API key from at least one AI provider: Google Gemini, Anthropic Claude, OpenAI or OpenRouter. Create it on the provider's own website. The provider bills this key for every interview and analysis.
 - 2 Cloudflare API tokens for AI Gateway, both created for the account you install into. Every AI request your installation makes goes through your own Cloudflare AI Gateway.
@@ -84,7 +84,7 @@ You will use 3 choices in every command that follows:
 - The default AI provider for new studies: `gemini`, `claude`, `openai` or `openrouter`. You need that provider's key.
 - Where Cloudflare stores your study data: `eu` (in the European Union), `fedramp` (Cloudflare's FedRAMP jurisdiction) or `none` (no restriction). The installer recommends `eu`. You cannot change this after you install.
 
-The storage choice covers the database that holds your studies and interviews. It does not control where Cloudflare runs requests or where your AI provider processes interview text. Your installation's Cloudflare AI Gateway may process requests at any location, including outside the European Union, whichever option you choose. The consent page does not tell participants this. If your ethics approval or data protection rules require participants to know, say so in your consent text, as the [research guide](research-guide.md#write-your-consent-text) explains.
+The storage choice covers the database that holds your studies and interviews. It does not control where Cloudflare runs requests or where your AI provider processes interview text. Cloudflare AI Gateway may process your installation's AI requests anywhere, including outside the European Union, whichever option you choose. The consent page does not say this, so if your ethics approval or data protection rules require participants to know, write it in your [consent text](research-guide.md#write-your-consent-text).
 
 ### 6. Preview what the installer will create
 
