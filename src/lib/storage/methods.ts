@@ -249,9 +249,23 @@ export type Transcript =
  * Every match is returned; nothing picks one.
  */
 export type SearchInterviewsInput = { actor: Actor; studyId: string; words: string; afterNumber?: number };
+/**
+ * One place the words were said. `start` and `end` are offsets into the
+ * stored turn. The object cuts the excerpt: the found words as stored, the
+ * turn's words on each side of them, and whether the turn goes on beyond
+ * either side, so a screen shows it without knowing how it was cut.
+ */
+export type SearchMatch = {
+  number: number;
+  turn: number;
+  role: Turn['role'];
+  start: number;
+  end: number;
+  excerpt: { before: string; found: string; after: string; cutBefore: boolean; cutAfter: boolean };
+};
 export type SearchInterviewsReply = ResearcherReply<{
   status: 'matches';
-  matches: { number: number; turn: number; start: number; end: number; excerpt: string }[];
+  matches: SearchMatch[];
   /** More interviews remain: ask again with this as `afterNumber`. */
   next?: number;
 }>;

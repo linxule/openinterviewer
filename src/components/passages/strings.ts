@@ -1,7 +1,7 @@
 // Every word the passage parts show a researcher: marking a passage, its note,
 // its citation and the model's reading of one interview. English only in 6.0.
 
-import { READING_WORDS } from '@/components/ui';
+import { READING_WORDS, type MarkedBy } from '@/components/ui';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const quoted = (words: string) => `“${words}”`;
@@ -36,6 +36,12 @@ export const S = {
     openSelectedIn: (turn: number) => `Mark the selected words in turn ${turn}`,
     words: (turn: number) => `Words of turn ${turn}`,
     hint: 'Choose the first word, then the last.',
+    markStarts: (by: MarkedBy) => (
+      by.kind === 'person' ? `start of a passage marked by ${by.name}`
+        : by.decision ? `start of a passage ${by.decision.kind} by ${by.decision.name}`
+          : 'start of a suggested passage'
+    ),
+    markEnds: 'end of that passage',
     keys: 'Arrow keys move through the words and Space chooses one. Shift with an arrow key extends; up and down go by sentence.',
     whole: 'Whole answer',
     chosen: 'Chosen words',

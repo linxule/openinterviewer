@@ -4,7 +4,7 @@
 // the time and the budget, and returns the method's reply unchanged.
 
 import type { Person } from '@/lib/people/types';
-import type { MethodInput, MethodName, MethodReply, SearchInterviewsInput, SearchInterviewsReply } from '@/lib/storage/methods';
+import type { MethodInput, MethodName, MethodReply } from '@/lib/storage/methods';
 
 type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -17,9 +17,7 @@ export type MemosPort = Port<'listMemos' | 'addMemo' | 'editMemo' | 'deleteMemo'
 
 export type PassagesPort = Port<'listReadings' | 'addPassage' | 'addCode' | 'setDecision' | 'requestReading'>;
 
-export type InterviewsPort = MemosPort & PassagesPort & Port<'listInterviews' | 'readInterview' | 'deleteInterview'> & {
-  readonly searchInterviews: (input: Omit<SearchInterviewsInput, 'actor'>) => Promise<SearchInterviewsReply>;
-};
+export type InterviewsPort = MemosPort & PassagesPort & Port<'listInterviews' | 'readInterview' | 'deleteInterview' | 'searchInterviews'>;
 
 /** The study as the shell read it once for all of its places: the study, its current version and the people that reply names. */
 export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;

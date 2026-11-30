@@ -347,6 +347,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                       text={entry.text}
                       lang={lang}
                       codebook={codebook}
+                      marks={segments(entry.text, turn, here)}
                       preset={marking.preset}
                       notes={notes}
                       onCodeAdded={addCode}

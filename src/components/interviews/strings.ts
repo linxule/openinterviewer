@@ -34,6 +34,8 @@ export const S = {
     byNumber: 'by number',
     byReference: (reference: string) => `reference ${reference}`,
     said: (turn: number) => `t. ${turn}`,
+    /** Where an excerpt leaves off inside a turn. */
+    cut: '…',
     more: (count: number) => `and ${plural(count, 'more time', 'more times')}`,
     searching: 'Searching what was said…',
     wordsFailed: 'What was said could not be searched. Matches by number and reference are shown.',

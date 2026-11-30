@@ -1,7 +1,9 @@
 'use client';
 
 import { forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { Mark } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import type { Segment } from './shown';
 import { S } from './strings';
 import { sentenceEnd, sentenceStart, type Chosen, type Unit } from './words';
 
@@ -13,6 +15,8 @@ export interface WordPickerProps {
   turn: number;
   chosen: Chosen | null;
   onChosen: (chosen: Chosen | null) => void;
+  /** The answer cut where its passages start and end, from `segments()`: the marks it already has are drawn under the words. */
+  marks: readonly Segment[];
   lang?: string;
 }
 
@@ -27,7 +31,7 @@ const range = (a: number, b: number): Chosen => ({ from: Math.min(a, b), to: Mat
  * and its line breaks; nothing here is the platform's text selection.
  */
 export const WordPicker = forwardRef<HTMLDivElement, WordPickerProps>(function WordPicker(
-  { text, words, turn, chosen, onChosen, lang },
+  { text, words, turn, chosen, onChosen, marks, lang },
   ref,
 ) {
   const id = useId();
@@ -94,6 +98,30 @@ export const WordPicker = forwardRef<HTMLDivElement, WordPickerProps>(function W
 
   const isChosen = (index: number) => chosen !== null && index >= chosen.from && index <= chosen.to;
 
+  /** A stretch of the answer with the marks it already has, as the transcript draws them. */
+  const drawn = (from: number, to: number) => marks
+    .filter((segment) => segment.start < to && segment.end > from)
+    .map((segment) => {
+      const start = Math.max(segment.start, from);
+      const piece = text.slice(start, Math.min(segment.end, to));
+      return segment.shown ? <Mark key={start} by={segment.shown.by}>{piece}</Mark> : piece;
+    });
+
+  // A mark as it is drawn: the neighbouring stretches under one passage's line.
+  const runs = marks.reduce<{ start: number; end: number; shown: NonNullable<Segment['shown']> }[]>((found, segment) => {
+    const last = found[found.length - 1];
+    if (!segment.shown) return found;
+    if (last && last.shown === segment.shown && last.end === segment.start) last.end = segment.end;
+    else found.push({ start: segment.start, end: segment.end, shown: segment.shown });
+    return found;
+  }, []);
+  /** A word as a screen reader says it: the word, and where a mark that is already there starts or ends on it. */
+  const spoken = (word: Unit) => [
+    text.slice(word.start, word.end),
+    ...runs.filter((run) => run.start >= word.start && run.start < word.end).map((run) => S.mark.markStarts(run.shown.by)),
+    ...runs.filter((run) => run.end > word.start && run.end <= word.end).map(() => S.mark.markEnds),
+  ].join(', ');
+
   return (
     <div lang={lang}>
       <div
@@ -108,42 +136,39 @@ export const WordPicker = forwardRef<HTMLDivElement, WordPickerProps>(function W
         onKeyDown={onKeyDown}
         className="group cursor-pointer select-none whitespace-pre-wrap rounded-xs outline-offset-4"
       >
+        {words.length > 0 && words[0].start > 0 ? <span aria-hidden="true">{drawn(0, words[0].start)}</span> : null}
         {words.map((word, index) => (
-          <span key={word.start}>
-            {index > 0 ? (
-              <span aria-hidden="true" className={cn('py-0.5', isChosen(index) && isChosen(index - 1) && 'bg-action/15')}>
-                {text.slice(words[index - 1].end, word.start)}
-              </span>
-            ) : null}
-            <span
-              id={`${id}-${index}`}
-              role="option"
-              aria-selected={isChosen(index)}
-              onPointerDown={(event) => {
-                drag.current = event.pointerType === 'mouse' && !event.shiftKey ? { from: index, moved: false } : null;
-              }}
-              onPointerEnter={(event) => {
-                if (!drag.current || event.buttons !== 1 || drag.current.from === index) return;
-                drag.current.moved = true;
-                first.current = null;
-                shiftFrom.current = null;
-                onChosen(range(drag.current.from, index));
-                setCursor(index);
-              }}
-              onClick={(event) => {
-                // A drag across words has already chosen them.
-                if (drag.current?.moved) return;
-                if (event.shiftKey) extendTo(index);
-                else choose(index);
-              }}
-              className={cn(
-                'py-0.5',
-                isChosen(index) && 'bg-action/15',
-                index === cursor && 'group-focus-visible:outline-2 group-focus-visible:outline-offset-1 group-focus-visible:outline-action',
-              )}
-            >
-              {text.slice(word.start, word.end)}
-            </span>
+          // A word holds the space after it, so a mark that runs on through the space is one unbroken line under both.
+          <span
+            key={word.start}
+            id={`${id}-${index}`}
+            role="option"
+            aria-label={spoken(word)}
+            aria-selected={isChosen(index)}
+            onPointerDown={(event) => {
+              drag.current = event.pointerType === 'mouse' && !event.shiftKey ? { from: index, moved: false } : null;
+            }}
+            onPointerEnter={(event) => {
+              if (!drag.current || event.buttons !== 1 || drag.current.from === index) return;
+              drag.current.moved = true;
+              first.current = null;
+              shiftFrom.current = null;
+              onChosen(range(drag.current.from, index));
+              setCursor(index);
+            }}
+            onClick={(event) => {
+              // A drag across words has already chosen them.
+              if (drag.current?.moved) return;
+              if (event.shiftKey) extendTo(index);
+              else choose(index);
+            }}
+            // No padding of its own: Chromium draws no underline under a padded inline box's last space.
+            className={cn(
+              isChosen(index) && 'bg-action/15',
+              index === cursor && 'group-focus-visible:outline-2 group-focus-visible:outline-offset-1 group-focus-visible:outline-action',
+            )}
+          >
+            {drawn(word.start, index < words.length - 1 ? words[index + 1].start : text.length)}
           </span>
         ))}
       </div>

@@ -9,7 +9,7 @@ import { positions } from '@/components/interviews/transcript';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import { MAX_MEMO_CHARS, targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
-import type { InterviewListItem, MethodReply, Transcript } from '@/lib/storage/methods';
+import type { InterviewListItem, MethodReply, SearchMatch, Transcript } from '@/lib/storage/methods';
 
 export type MemoryReading = Extract<MethodReply<'listReadings'>, { status: 'readings' }>['readings'][number];
 
@@ -29,9 +29,18 @@ export interface MemoryStudy {
   nextReading?: { summary: string; model: string; passages: Omit<Extract<Passage, { source: 'reading' }>, 'id' | 'interviewId' | 'readingId'>[] };
 }
 
-/** The store's own bounds: interviews read by one search call, and the stretch of a turn sent on each side of a match. */
+/** Interviews read by one search call, and how much of a turn is kept on each side of the found words. */
 const SEARCHED_PER_CALL = 50;
 const EXCERPT_AROUND = 60;
+
+/** The found words with the turn's words around them, cut between words where the turn has spaces. */
+function excerptAround(text: string, start: number, end: number): SearchMatch['excerpt'] {
+  let from = Math.max(0, start - EXCERPT_AROUND);
+  let to = Math.min(text.length, end + EXCERPT_AROUND);
+  if (from > 0 && text.slice(from, start).includes(' ')) from = text.indexOf(' ', from) + 1;
+  if (to < text.length && text.slice(end, to).includes(' ')) to = text.lastIndexOf(' ', to);
+  return { before: text.slice(from, start), found: text.slice(start, end), after: text.slice(end, to), cutBefore: from > 0, cutAfter: to < text.length };
+}
 
 export function memoryPort(study: MemoryStudy, as: { person: Person; role: ProjectRole }, now: () => number = Date.now): InterviewsPort {
   let ids = 0;
@@ -82,8 +91,7 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
 
     async searchInterviews({ words, afterNumber = 0 }) {
       const parts = words.split(/\s+/).filter(Boolean);
-      type Found = Extract<Awaited<ReturnType<InterviewsPort['searchInterviews']>>, { status: 'matches' }>;
-      const matches: Found['matches'] = [];
+      const matches: SearchMatch[] = [];
       if (parts.length === 0) return { status: 'matches', matches };
       const phrase = new RegExp(parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'giu');
       const ordered = study.interviews.filter((entry) => entry.item.number > afterNumber).sort((a, b) => a.item.number - b.item.number);
@@ -92,10 +100,7 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
           if (said.role === 'system') return;
           for (const found of said.text.matchAll(phrase)) {
             const end = found.index + found[0].length;
-            matches.push({
-              number: entry.item.number, turn: position + 1, start: found.index, end,
-              excerpt: said.text.slice(Math.max(0, found.index - EXCERPT_AROUND), end + EXCERPT_AROUND),
-            });
+            matches.push({ number: entry.item.number, turn: position + 1, role: said.role, start: found.index, end, excerpt: excerptAround(said.text, found.index, end) });
           }
         });
       }

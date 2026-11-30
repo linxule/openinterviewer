@@ -9,6 +9,7 @@ import type { Code } from '@/lib/protocol/types';
 import type { PersonPassage } from '@/lib/reading/passages';
 import type { Passage } from '@/lib/reading/types';
 import { CodeChoice, matchCode } from './CodeChoice';
+import type { Segment } from './shown';
 import { S } from './strings';
 import { WordPicker } from './WordPicker';
 import { chosenSpan, units, type Chosen } from './words';
@@ -24,6 +25,8 @@ export interface MarkingTurnProps {
   text: string;
   lang?: string;
   codebook: readonly Code[];
+  /** The answer cut where the passages it already has start and end. */
+  marks: readonly Segment[];
   /** Words already chosen with the pointer in the transcript. */
   preset: Chosen | null;
   /** The notes this turn already has; they stay beside it while a passage is marked. */
@@ -42,7 +45,7 @@ const HEARD_AFTER_MS = 350;
  * in the turn, so a phrase said twice lands where it was chosen.
  */
 export function MarkingTurn({
-  port, studyId, interviewId, person, turn, text, lang, codebook, preset, notes, onCodeAdded, onMarked, onCancel,
+  port, studyId, interviewId, person, turn, text, lang, codebook, marks, preset, notes, onCodeAdded, onMarked, onCancel,
 }: MarkingTurnProps) {
   const announce = useAnnounce();
   const words = useMemo(() => units(text), [text]);
@@ -149,7 +152,7 @@ export function MarkingTurn({
         </>
       }
     >
-      <WordPicker ref={pickerRef} text={text} words={words} turn={turn} chosen={chosen} onChosen={setChosen} lang={lang} />
+      <WordPicker ref={pickerRef} text={text} words={words} turn={turn} chosen={chosen} onChosen={setChosen} marks={marks} lang={lang} />
     </Turn>
   );
 }

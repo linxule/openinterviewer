@@ -27,7 +27,7 @@ const live = () => screen.getByRole('status').textContent;
 const shown = async (text: string | RegExp) => (await screen.findAllByText(text)).find((element) => element.getAttribute('role') !== 'status')!;
 const words = (turn: number) => screen.getByRole('listbox', { name: `Words of turn ${turn}` });
 const word = (turn: number, text: string, occurrence = 1) => within(words(turn)).getAllByRole('option', { name: text })[occurrence - 1];
-const chosen = (turn: number) => within(words(turn)).getAllByRole('option', { selected: true }).map((option) => option.textContent).join(' ');
+const chosen = (turn: number) => within(words(turn)).getAllByRole('option', { selected: true }).map((option) => option.textContent!.trim()).join(' ');
 const note = (name: RegExp) => screen.getByRole('group', { name });
 const turnText = (study: MemoryStudy, number: number, turn: number) =>
   positions(study.interviews.find((entry) => entry.item.number === number)!.transcript)[turn - 1].text;
@@ -121,6 +121,26 @@ describe('the interview page', () => {
     expect(added.span).toEqual({ turn: 10, start: text.lastIndexOf('was not sure'), end: text.lastIndexOf('was not sure') + 12 });
     expect(added.span!.start).not.toBe(text.indexOf('was not sure'));
     expect(added.code).toEqual({ codeId: 'code-students' });
+  });
+
+  it('draws the marks an answer already has in the word list, and says where each starts and ends', async () => {
+    await open('day60', 12);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark a passage in turn 4' }));
+    const list = words(4);
+    const marks = [...list.querySelectorAll('mark')].map((mark) => mark.textContent);
+    // Ana's mark runs from "It" to "all."; the model's suggestion from "my" to "first".
+    expect(marks.filter((text) => text?.startsWith('Marked by Ana Silva: ')).map((text) => text!.replace('Marked by Ana Silva: ', '')).join(''))
+      .toBe('It was for marking essays, honestly. I hadn’t planned it at all.');
+    // A word inside a mark is underlined with the space after it, as one line.
+    expect(marks).toContain('Suggested passage: rubric ');
+    expect(within(list).getByRole('option', { name: 'It, start of a passage marked by Ana Silva' })).toBeInTheDocument();
+    expect(within(list).getByRole('option', { name: 'all., end of that passage' })).toBeInTheDocument();
+    expect(within(list).getByRole('option', { name: 'my, start of a suggested passage' })).toBeInTheDocument();
+    // The suggestion ends inside "first.": the word says so, and only its marked letters are underlined.
+    expect(within(list).getByRole('option', { name: 'first., end of that passage' })).toBeInTheDocument();
+    expect(marks).toContain('Suggested passage: first');
+    // A word inside a mark is said as the word alone.
+    expect(within(list).getByRole('option', { name: 'essays,' })).toBeInTheDocument();
   });
 
   it('draws a person’s mark with their name and the model’s as suggested, and never underlines words it did not find', async () => {

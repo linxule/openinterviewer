@@ -2,10 +2,10 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Coordinate, Empty, ENDING_WORDS, Facts, Register, RegisterRow, SearchField, StudyFrame, Time, type StudyFrameProps } from '@/components/ui';
-import type { InterviewListItem } from '@/lib/storage/methods';
+import { Button, Coordinate, Empty, ENDING_WORDS, Facts, Register, RegisterRow, SearchField, StudyFrame, Time, Verbatim, type StudyFrameProps } from '@/components/ui';
+import type { InterviewListItem, SearchMatch } from '@/lib/storage/methods';
 import type { InterviewsPort } from './port';
-import { searchInterviews, searchesWords, type Match, type Said } from './search';
+import { searchInterviews, searchesWords, type Match } from './search';
 import { S } from './strings';
 
 export interface InterviewsListProps {
@@ -18,7 +18,7 @@ export interface InterviewsListProps {
 
 type Loaded = { status: 'loading' } | { status: 'interviews'; interviews: InterviewListItem[] } | { status: keyof typeof S.load };
 /** What the store found for the words searched for: every place they were said. */
-type Words = { status: 'none' | 'searching' | 'failed' } | { status: 'found'; said: Said[] };
+type Words = { status: 'none' | 'searching' | 'failed' } | { status: 'found'; said: SearchMatch[] };
 
 /** How an interview ended, in the agreed words; a 5.x record does not say. */
 export function endingWords(interview: InterviewListItem): string {
@@ -56,7 +56,7 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
     setQuery(asked);
     if (!searchesWords(asked)) return setWords({ status: 'none' });
     setWords({ status: 'searching' });
-    const said: Said[] = [];
+    const said: SearchMatch[] = [];
     let afterNumber: number | undefined;
     do {
       const reply = await port.searchInterviews({ studyId, words: asked, ...(afterNumber === undefined ? {} : { afterNumber }) });
@@ -156,20 +156,33 @@ function MatchRow({ match, href }: { match: Match; href: string }) {
           ]}
         />
       </Link>
-      {match.words.length > 0 ? (
+      {match.said.length > 0 ? (
         <ul className="mt-2 space-y-2">
-          {match.words.map((found, index) => (
-            <li key={index}>
-              <Link href={`${href}#turn-${found.turn}`} className="group/said grid grid-cols-[3rem_minmax(0,1fr)] items-baseline">
-                <Coordinate>{S.list.said(found.turn)}</Coordinate>
-                <span className="max-w-measure text-body text-ink-700 group-hover/said:text-action">
-                  {found.before}<strong className="font-semibold text-ink-900 group-hover/said:text-action">{found.hit}</strong>{found.after}
-                </span>
-              </Link>
-            </li>
-          ))}
-          {match.timesSaid > match.words.length ? (
-            <li className="pl-12 text-meta text-ink-500">{S.list.more(match.timesSaid - match.words.length)}</li>
+          {match.said.map((found, index) => {
+            const { excerpt } = found;
+            const words = (
+              <>
+                {excerpt.cutBefore ? `${S.list.cut} ` : null}{excerpt.before}
+                <strong className="font-semibold text-ink-900 group-hover/said:text-action">{excerpt.found}</strong>
+                {excerpt.after}{excerpt.cutAfter ? ` ${S.list.cut}` : null}
+              </>
+            );
+            return (
+              <li key={index}>
+                <Link href={`${href}#turn-${found.turn}`} className="group/said grid grid-cols-[3rem_minmax(0,1fr)] items-baseline">
+                  <Coordinate>{S.list.said(found.turn)}</Coordinate>
+                  {/* A participant's words keep their voice; an interviewer's are the interface's. */}
+                  {found.role === 'participant' ? (
+                    <Verbatim as="span" size="prose" className="max-w-measure text-ink-700 group-hover/said:text-action">{words}</Verbatim>
+                  ) : (
+                    <span className="max-w-measure text-body text-ink-500 group-hover/said:text-action">{words}</span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+          {match.timesSaid > match.said.length ? (
+            <li className="pl-12 text-meta text-ink-500">{S.list.more(match.timesSaid - match.said.length)}</li>
           ) : null}
         </ul>
       ) : null}

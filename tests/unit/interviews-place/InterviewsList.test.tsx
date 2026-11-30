@@ -73,16 +73,24 @@ describe('the Interviews list', () => {
   });
 
   it('finds words that were said, through the store, and leads to the turn they were said in', async () => {
-    const asked = open('day60');
+    const calls = open('day60');
     await screen.findByRole('list', { name: 'Interviews' });
     search('fed the rubric');
     const found = await screen.findByRole('link', { name: /fed the rubric/ });
     expect(found).toHaveAttribute('href', `${HREF}/12#turn-4`);
-    expect(found).toHaveTextContent(/^t\. 4… .*my colleague showed me on a Friday afternoon how she fed the rubric in first\./);
+    // Cut before, where the turn has more; not after, where the excerpt reaches the turn's end.
+    expect(found).toHaveTextContent(/^t\. 4… and my colleague showed me on a Friday afternoon how she fed the rubric in first\. By Monday I’d tried it on a set of thirty\.$/);
+    // The participant's words keep their voice; the interviewer's stay in the interface's.
+    expect(within(found).getByText('fed the rubric').closest('.font-serif')).not.toBeNull();
+    search('talk to when');
+    const asked = await screen.findAllByRole('link', { name: /talk to when/ });
+    expect(within(asked[0]).getByText('talk to when').closest('.font-serif')).toBeNull();
+    search('fed the rubric');
+    await screen.findByRole('link', { name: /fed the rubric/ });
     expect(rows('Matching interviews')[0]).toHaveAttribute('href', `${HREF}/12`);
     expect(said()).toHaveTextContent('1 interview matches “fed the rubric”.');
     // Fifty-nine interviews, fifty to a call: the second call starts after the last interview of the first.
-    expect(asked).toEqual([{ words: 'fed the rubric', afterNumber: undefined }, { words: 'fed the rubric', afterNumber: 51 }]);
+    expect(calls.filter((call) => call.words === 'fed the rubric').slice(0, 2)).toEqual([{ words: 'fed the rubric', afterNumber: undefined }, { words: 'fed the rubric', afterNumber: 51 }]);
   });
 
   it('shows the matches by number and reference when the words cannot be searched', async () => {
