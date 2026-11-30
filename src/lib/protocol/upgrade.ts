@@ -1,9 +1,10 @@
-import type { AIBehavior, StudyConfig } from '@/types';
-import { consentTextFor, studyLanguages, thankYouTextFor, type InterviewLanguage } from '@/lib/i18n/languages';
+import { VOICE_INPUT_MODES, type AIBehavior, type StudyConfig, type VoiceInputMode } from '@/types';
+import { consentTextFor, isInterviewLanguage, studyLanguages, thankYouTextFor, type InterviewLanguage } from '@/lib/i18n/languages';
 import { conversationEffort } from '@/lib/providers/effort';
+import { isRecord } from '@/lib/studyConfigFields';
 import { DEFAULT_READING_FOCUS, QUESTION_WORDING } from './startingTexts';
 import { JOBS, type GuideItem, type LocalizedText, type ModelChoice, type Protocol } from './types';
-import { V5_CONSENT, V5_CORE_QUESTIONS, V5_THANK_YOU } from './v5Words';
+import { V5_CONSENT, V5_MODEL_NAMES, V5_PROVIDER_NAMES, V5_THANK_YOU } from './v5Words';
 
 // What 5.4 told the interviewer, as instructions the researcher can read and
 // own: plain titles, and 5.4's own sentences apart from the words that named
@@ -35,82 +36,158 @@ const CLOSING_QUESTIONS = [
 ];
 
 /**
- * A 5.x study as blocks: every word its 5.4 consent page showed, in every
- * language it offered, and the instructions its interviewer was sent, stored
- * as the study's own text. The time estimate 5.4 once showed is not carried.
- * Every job runs on `model`, which the caller reads from the study (a 5.x study
- * may name none) and never this function.
+ * How a 5.4.x installation sent responses to the provider, as its consent
+ * page disclosed it: on Cloudflare `cloudflare-gateway` or `direct`, on Node
+ * `direct` or Vercel's `gateway`.
+ */
+export type V5Transport = 'direct' | 'gateway' | 'cloudflare-gateway';
+
+/** The part of a 5.x configuration the upgrade reads, every field present. */
+type V5Study = Pick<StudyConfig,
+  | 'name' | 'description' | 'researchQuestion' | 'coreQuestions' | 'topicAreas' | 'profileSchema' | 'aiBehavior'
+  | 'interviewLanguages' | 'consentText' | 'consentTextTranslations' | 'thankYouText' | 'thankYouTextTranslations'
+  | 'researcherContact' | 'interviewerInstructions' | 'enableReasoning' | 'parentStudyId'
+> & { voiceInput: VoiceInputMode; aiProviderCommitment?: 'fixed' | 'may-change' };
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry) => typeof entry === 'string') : []);
+const present = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value : undefined);
+const translations = (value: unknown): Partial<Record<InterviewLanguage, string>> =>
+  isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([language, words]) => isInterviewLanguage(language) && typeof words === 'string')) : {};
+
+/** A stored 5.x record of any shape, read as the upgrade's input: a missing list is empty and a missing text absent. */
+function projectV5(stored: object): V5Study {
+  const c = stored as Record<string, unknown>;
+  return {
+    name: text(c.name),
+    description: text(c.description),
+    researchQuestion: text(c.researchQuestion),
+    coreQuestions: texts(c.coreQuestions),
+    topicAreas: texts(c.topicAreas),
+    profileSchema: (Array.isArray(c.profileSchema) ? c.profileSchema : [])
+      .filter((field): field is Record<string, unknown> => isRecord(field) && typeof field.id === 'string' && field.id !== '')
+      .map((field) => ({
+        id: field.id as string,
+        label: text(field.label),
+        extractionHint: text(field.extractionHint),
+        required: field.required === true,
+        ...(Array.isArray(field.options) ? { options: texts(field.options) } : {}),
+      })),
+    aiBehavior: c.aiBehavior === 'structured' || c.aiBehavior === 'exploratory' ? c.aiBehavior : 'standard',
+    interviewLanguages: [...new Set(texts(c.interviewLanguages).filter(isInterviewLanguage))],
+    consentText: text(c.consentText),
+    consentTextTranslations: translations(c.consentTextTranslations),
+    thankYouText: typeof c.thankYouText === 'string' ? c.thankYouText : undefined,
+    thankYouTextTranslations: translations(c.thankYouTextTranslations),
+    researcherContact: present(c.researcherContact),
+    interviewerInstructions: present(c.interviewerInstructions),
+    enableReasoning: c.enableReasoning === true,
+    parentStudyId: present(c.parentStudyId),
+    aiProviderCommitment: c.aiProviderCommitment === 'fixed' || c.aiProviderCommitment === 'may-change' ? c.aiProviderCommitment : undefined,
+    voiceInput: (VOICE_INPUT_MODES as readonly unknown[]).includes(c.voiceInput) ? c.voiceInput as VoiceInputMode : 'off',
+  };
+}
+
+/**
+ * A 5.x study as blocks: every sentence the released 5.4.8 consent page
+ * showed for its settings, in every language it offered, and the
+ * instructions its interviewer was sent, stored as the study's own text. The
+ * time estimate 5.4 showed is not carried: it was untrue. Every job runs on
+ * `model`, and the page names it as 5.4.8 did over `transport`; the caller
+ * reads both, and a stored record of any shape converts without throwing.
  */
 export function upgradeProtocol(
-  config: StudyConfig,
-  options: { model: ModelChoice; readingLanguage: InterviewLanguage },
+  stored: object,
+  options: { model: ModelChoice; transport: V5Transport; readingLanguage: InterviewLanguage },
 ): Protocol {
-  const [first, ...rest] = studyLanguages(config);
+  const study = projectV5(stored);
+  const [first, ...rest] = studyLanguages(study);
   const languages: Protocol['languages'] = [first, ...rest];
+  const voice = study.voiceInput;
+  const contact = study.researcherContact;
   const each = (words: (language: InterviewLanguage) => string): LocalizedText =>
     Object.fromEntries(languages.map((language) => [language, words(language)]));
-  const voice = config.voiceInput ?? 'off';
-  const contact = config.researcherContact;
+  const { provider, model } = options.model;
+  const providerName = V5_PROVIDER_NAMES[provider];
+  const modelName = V5_MODEL_NAMES[provider][model] ?? model;
+  const openRouter = provider === 'openrouter';
 
+  const disclosure = (language: InterviewLanguage) => {
+    const { transport } = V5_CONSENT[language];
+    switch (options.transport) {
+      case 'cloudflare-gateway': return openRouter ? transport.cloudflareGatewayOpenRouter : transport.cloudflareGateway(providerName);
+      case 'gateway': return transport.vercelGateway(providerName);
+      case 'direct': return openRouter ? transport.directOpenRouter : transport.direct(providerName);
+    }
+  };
+  const commitment = (language: InterviewLanguage) => {
+    const words = V5_CONSENT[language].commitment;
+    if (study.aiProviderCommitment === 'may-change') return words.mayChange;
+    return openRouter ? words.fixedOpenRouter(modelName) : words.fixed(modelName, providerName);
+  };
+
+  const researcherText = each((language) => consentTextFor(study, language));
   const blocks: LocalizedText[] = [
-    each((language) => consentTextFor(config, language)),
+    // A study that stored no consent text showed none.
+    ...(Object.values(researcherText).some((words) => words !== '') ? [researcherText] : []),
     each((language) => {
       const m = V5_CONSENT[language];
       return [
         m.structureTitle,
         `1. ${m.background}\n${m.backgroundHint}`,
-        `2. ${V5_CORE_QUESTIONS[language](config.coreQuestions.length)}\n${m.coreHint}`,
+        `2. ${m.coreQuestions(study.coreQuestions.length)}\n${m.coreHint}`,
         `3. ${m.followUps}\n${m.followUpsHint}`,
         `4. ${m.feedback}\n${m.feedbackHint}`,
       ].join('\n\n');
     }),
-    each((language) => `${V5_CONSENT[language].dataNoticeLabel} ${V5_CONSENT[language].aiProcessing}`),
+    each((language) => `${V5_CONSENT[language].dataNoticeLabel} ${disclosure(language)}`),
+    ...(study.aiProviderCommitment ? [each(commitment)] : []),
     ...(voice === 'off' ? [] : [each((language) => V5_CONSENT[language].voice[voice])]),
     each((language) => V5_CONSENT[language].controller),
     ...(contact ? [each((language) => `${V5_CONSENT[language].researcherContact} ${contact}`)] : []),
   ];
 
   // Profile items keep their 5.x field ids; the other items take ids no profile field already has.
-  const taken = new Set(config.profileSchema.map((field) => field.id));
+  const taken = new Set(study.profileSchema.map((field) => field.id));
   const freeId = (wanted: string) => {
     let id = wanted;
     while (taken.has(id)) id = `${id}-x`;
     taken.add(id);
     return id;
   };
-  const firstRequired = config.profileSchema.find((field) => field.required);
+  const firstRequired = study.profileSchema.find((field) => field.required);
   const guide: GuideItem[] = [
-    { id: freeId('opening'), kind: 'opening', text: opening(config.coreQuestions.length, firstRequired?.label), probes: [] },
-    ...config.profileSchema.map(({ id, ...field }): GuideItem => ({ id, kind: 'profile', field })),
-    ...config.coreQuestions.map((text, index): GuideItem => ({ id: freeId(`question-${index + 1}`), kind: 'question', text, probes: [] })),
-    ...CLOSING_QUESTIONS.map((text, index): GuideItem => ({ id: freeId(`closing-${index + 1}`), kind: 'closing', text, probes: [] })),
+    { id: freeId('opening'), kind: 'opening', text: opening(study.coreQuestions.length, firstRequired?.label), probes: [] },
+    ...study.profileSchema.map(({ id, ...field }): GuideItem => ({ id, kind: 'profile', field })),
+    ...study.coreQuestions.map((question, index): GuideItem => ({ id: freeId(`question-${index + 1}`), kind: 'question', text: question, probes: [] })),
+    ...CLOSING_QUESTIONS.map((question, index): GuideItem => ({ id: freeId(`closing-${index + 1}`), kind: 'closing', text: question, probes: [] })),
   ];
 
   return {
-    name: config.name,
-    description: config.description,
-    researchQuestion: config.researchQuestion,
-    topicAreas: [...config.topicAreas],
+    name: study.name,
+    description: study.description,
+    researchQuestion: study.researchQuestion,
+    topicAreas: study.topicAreas,
     languages,
     consent: {
       label: each((language) => V5_CONSENT[language].label),
-      blocks: blocks.map((text) => ({ text })),
+      blocks: blocks.map((words) => ({ text: words })),
       acceptLabel: each((language) => V5_CONSENT[language].accept),
     },
     guide,
     instructions: [
       { title: 'How to ask', text: QUESTION_WORDING },
-      { title: 'How far to follow up', text: FOLLOW_UP[config.aiBehavior] },
+      { title: 'How far to follow up', text: FOLLOW_UP[study.aiBehavior] },
       { title: 'Order of the interview', text: ORDER },
-      ...(config.interviewerInstructions ? [{ title: 'Interviewer manner', text: config.interviewerInstructions }] : []),
+      ...(study.interviewerInstructions ? [{ title: 'Interviewer manner', text: study.interviewerInstructions }] : []),
     ],
-    thankYou: each((language) => thankYouTextFor(config, language)?.trim() || V5_THANK_YOU[language](config.name)),
+    thankYou: each((language) => thankYouTextFor(study, language)?.trim() || V5_THANK_YOU[language](study.name)),
     ...(contact ? { researcherContact: contact } : {}),
     voice,
     unfinished: 'discard',
     models: Object.fromEntries(JOBS.map((job) => [job, { ...options.model }])) as Protocol['models'],
-    conversationReasoning: conversationEffort(config),
+    conversationReasoning: conversationEffort(study),
     reading: { focus: DEFAULT_READING_FOCUS, codebook: [], language: options.readingLanguage },
-    ...(config.parentStudyId ? { parentStudyId: config.parentStudyId } : {}),
+    ...(study.parentStudyId ? { parentStudyId: study.parentStudyId } : {}),
   };
 }

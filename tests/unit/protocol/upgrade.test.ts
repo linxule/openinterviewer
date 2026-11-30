@@ -25,7 +25,7 @@ const study = makeStudyConfig({
 
 describe('upgradeProtocol', () => {
   const model = { provider: 'claude', model: 'claude-haiku-5-5' } as const;
-  const protocol = upgradeProtocol(study, { model, readingLanguage: 'fr' });
+  const protocol = upgradeProtocol(study, { model, transport: 'cloudflare-gateway', readingLanguage: 'fr' });
 
   // The only words the upgrade changes in what 5.4 told the interviewer: the ones naming machinery the researcher never saw.
   const PLAIN: [string, string][] = [
@@ -42,7 +42,7 @@ describe('upgradeProtocol', () => {
     expect(protocol.instructions.map((block) => block.title)).toEqual(['How to ask', 'How far to follow up', 'Order of the interview', 'Interviewer manner']);
     expect(protocol.instructions[0].text).toBe(plain(body(QUESTION_CRAFT)));
     for (const mode of ['structured', 'standard', 'exploratory'] as const) {
-      expect(upgradeProtocol({ ...study, aiBehavior: mode }, { model, readingLanguage: 'en' }).instructions[1].text)
+      expect(upgradeProtocol({ ...study, aiBehavior: mode }, { model, transport: 'cloudflare-gateway', readingLanguage: 'en' }).instructions[1].text)
         .toBe(plain(body(getAIBehaviorInstruction(mode))));
     }
     expect(protocol.instructions.at(-1)!.text).toBe('Be warm.\nUse their words.');
@@ -97,6 +97,6 @@ describe('upgradeProtocol', () => {
       coreQuestions: Array.from({ length: 50 }, (_, index) => `Question ${index}`),
       profileSchema: Array.from({ length: 50 }, (_, index) => ({ id: `f${index}`, label: `Field ${index}`, extractionHint: 'hint', required: index % 2 === 0 })),
     });
-    expect(validateProtocol(upgradeProtocol(large, { model, readingLanguage: 'en' }))).toMatchObject({ ok: true });
+    expect(validateProtocol(upgradeProtocol(large, { model, transport: 'cloudflare-gateway', readingLanguage: 'en' }))).toMatchObject({ ok: true });
   });
 });

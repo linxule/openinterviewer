@@ -1,0 +1,758 @@
+{
+  "tag": "v5.4.8",
+  "commit": "cacd198e0f0f855126925937c81ead47a41931d4",
+  "names": {
+    "providers": {
+      "gemini": "Google Gemini",
+      "claude": "Anthropic Claude",
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter"
+    },
+    "models": {
+      "gemini": {
+        "gemini-3.8-flash": "Gemini 3.8 Flash",
+        "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+        "gemini-4-neon": "Gemini 4 Neon",
+        "gemini-4-carbon": "Gemini 4 Carbon",
+        "gemini-4-argon": "Gemini 4 Argon"
+      },
+      "claude": {
+        "claude-sonnet-5-5": "Claude Sonnet 5.5",
+        "claude-haiku-4-5": "Claude Haiku 4.5",
+        "claude-sonnet-5": "Claude Sonnet 5",
+        "claude-opus-5": "Claude Opus 5",
+        "claude-fable-5": "Claude Fable 5"
+      },
+      "openai": {
+        "gpt-6.2-sol": "GPT-6.2 Sol",
+        "gpt-6.1-sol": "GPT-6.1 Sol",
+        "gpt-6-sol": "GPT-6 Sol",
+        "gpt-6-luna": "GPT-6 Luna"
+      },
+      "openrouter": {
+        "openai/gpt-6.2-sol": "GPT-6.2 Sol",
+        "openai/gpt-6.1-sol": "GPT-6.1 Sol",
+        "openai/gpt-6-luna": "GPT-6 Luna",
+        "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
+        "anthropic/claude-sonnet-5": "Claude Sonnet 5",
+        "anthropic/claude-opus-5": "Claude Opus 5",
+        "google/gemini-3.8-flash": "Gemini 3.8 Flash"
+      }
+    }
+  },
+  "studies": {
+    "allLanguages": {
+      "id": "study-all",
+      "name": "Classroom AI, spring",
+      "consentText": "English consent text.\n\nYou may stop at any time.",
+      "interviewLanguages": [
+        "en",
+        "zh",
+        "fr",
+        "ja",
+        "ko",
+        "es"
+      ],
+      "consentTextTranslations": {
+        "zh": "中文同意文本。",
+        "fr": "Texte de consentement.",
+        "ja": "日本語の同意文です。",
+        "ko": "한국어 동의문입니다.",
+        "es": "Texto de consentimiento."
+      },
+      "coreQuestions": [
+        "One?",
+        "Two?",
+        "Three?"
+      ],
+      "voiceInput": "installation",
+      "researcherContact": "a.silva@uni.edu"
+    },
+    "englishOnly": {
+      "id": "study-en",
+      "name": "Plain study",
+      "consentText": "Plain consent.",
+      "coreQuestions": [
+        "Only one?"
+      ]
+    },
+    "frenchFirst": {
+      "id": "study-fr",
+      "name": "Étude",
+      "consentText": "Texte en premier.",
+      "interviewLanguages": [
+        "fr",
+        "en"
+      ],
+      "consentTextTranslations": {
+        "en": "English second."
+      },
+      "coreQuestions": [
+        "Un ?",
+        "Deux ?"
+      ],
+      "voiceInput": "device",
+      "researcherContact": "Équipe de recherche"
+    },
+    "threeLanguages": {
+      "id": "study-jke",
+      "name": "ブラウザ",
+      "consentText": "ブラウザの研究です。",
+      "interviewLanguages": [
+        "ja",
+        "ko",
+        "es"
+      ],
+      "consentTextTranslations": {
+        "ko": "브라우저 연구입니다.",
+        "es": "Estudio del navegador."
+      },
+      "coreQuestions": [
+        "一?"
+      ],
+      "voiceInput": "browser"
+    },
+    "allLanguagesDeviceVoice": {
+      "id": "study-all",
+      "name": "Classroom AI, spring",
+      "consentText": "English consent text.\n\nYou may stop at any time.",
+      "interviewLanguages": [
+        "en",
+        "zh",
+        "fr",
+        "ja",
+        "ko",
+        "es"
+      ],
+      "consentTextTranslations": {
+        "zh": "中文同意文本。",
+        "fr": "Texte de consentement.",
+        "ja": "日本語の同意文です。",
+        "ko": "한국어 동의문입니다.",
+        "es": "Texto de consentimiento."
+      },
+      "coreQuestions": [
+        "One?",
+        "Two?",
+        "Three?"
+      ],
+      "voiceInput": "device",
+      "researcherContact": "a.silva@uni.edu"
+    },
+    "allLanguagesBrowserVoice": {
+      "id": "study-all",
+      "name": "Classroom AI, spring",
+      "consentText": "English consent text.\n\nYou may stop at any time.",
+      "interviewLanguages": [
+        "en",
+        "zh",
+        "fr",
+        "ja",
+        "ko",
+        "es"
+      ],
+      "consentTextTranslations": {
+        "zh": "中文同意文本。",
+        "fr": "Texte de consentement.",
+        "ja": "日本語の同意文です。",
+        "ko": "한국어 동의문입니다.",
+        "es": "Texto de consentimiento."
+      },
+      "coreQuestions": [
+        "One?",
+        "Two?",
+        "Three?"
+      ],
+      "voiceInput": "browser"
+    }
+  },
+  "pages": [
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to Anthropic Claude through Cloudflare AI Gateway, a relay operated by Cloudflare, which also hosts this study. The relay is configured not to log or cache your responses and does not send them to any other provider. Cloudflare may process them outside the EU. If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将通过 Cloudflare AI Gateway 发送至 Anthropic Claude。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务，本研究也由 Cloudflare 托管。该中转服务已设置为不记录、不缓存您的回答，也不会将其发送给任何其他服务商。Cloudflare 可能在欧盟以外处理这些回答。 如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises à Anthropic Claude via Cloudflare AI Gateway, un relais exploité par Cloudflare, qui héberge également cette étude. Le relais est configuré pour ne pas journaliser ni mettre en cache vos réponses et ne les transmet à aucun autre fournisseur. Cloudflare peut les traiter en dehors de l’UE. Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、Cloudflare AI Gateway を経由して Anthropic Claude に送信されます。Cloudflare AI Gateway は Cloudflare が運営する中継サービスで、この研究のホスティングも Cloudflare が担当しています。この中継サービスは回答を記録・キャッシュしないよう設定されており、ほかのプロバイダーには送信しません。Cloudflare は回答を EU 域外で処理する場合があります。 マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 Cloudflare AI Gateway를 거쳐 Anthropic Claude(으)로 전송됩니다. Cloudflare AI Gateway는 Cloudflare가 운영하는 중계 서비스이며, 이 연구의 호스팅도 Cloudflare가 담당합니다. 이 중계 서비스는 응답을 기록하거나 캐시하지 않도록 설정되어 있으며, 다른 제공업체로 전송하지 않습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다. 마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a Anthropic Claude a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare, que también aloja este estudio. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas y no las envía a ningún otro proveedor. Cloudflare puede tratarlas fuera de la UE. Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent through Cloudflare AI Gateway, a relay operated by Cloudflare (which also hosts this study), to OpenRouter and a ZDR-compatible upstream inference provider selected for that model. The relay is configured not to log or cache your responses. Cloudflare may process them outside the EU. The interview and any later analysis of your responses use Claude Sonnet 5 through OpenRouter; the study does not switch them to another AI service or model. OpenRouter may use a different ZDR-compatible upstream provider for each request. If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将通过 Cloudflare AI Gateway 发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务（本研究也由 Cloudflare 托管），已设置为不记录、不缓存您的回答。Cloudflare 可能在欧盟以外处理这些回答。 访谈及之后对您回答的任何分析都通过 OpenRouter 使用 Claude Sonnet 5；本研究不会改用其他 AI 服务或模型。OpenRouter 可能会为每次请求选用不同的、兼容零数据保留（ZDR）的上游服务商。 如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises via Cloudflare AI Gateway, un relais exploité par Cloudflare (qui héberge également cette étude), à OpenRouter et à un fournisseur d’inférence en amont compatible ZDR (zéro conservation des données) sélectionné pour ce modèle. Le relais est configuré pour ne pas journaliser ni mettre en cache vos réponses. Cloudflare peut les traiter en dehors de l’UE. L’entretien et toute analyse ultérieure de vos réponses utilisent Claude Sonnet 5 via OpenRouter ; l’étude ne les fait pas passer à un autre service ou modèle d’IA. OpenRouter peut utiliser un fournisseur en amont compatible ZDR différent pour chaque requête. Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、Cloudflare AI Gateway を経由して OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。Cloudflare AI Gateway は Cloudflare（この研究のホスティングも担当）が運営する中継サービスで、回答を記録・キャッシュしないよう設定されています。Cloudflare は回答を EU 域外で処理する場合があります。 インタビューおよびその後の回答の分析には、OpenRouter 経由で Claude Sonnet 5 を使用します。この研究で別の AI サービスやモデルに切り替えることはありません。OpenRouter は、リクエストごとに異なるゼロデータ保持（ZDR）対応の上流プロバイダーを使用する場合があります。 マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 Cloudflare AI Gateway를 거쳐 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다. Cloudflare AI Gateway는 Cloudflare(이 연구의 호스팅도 담당)가 운영하는 중계 서비스이며, 응답을 기록하거나 캐시하지 않도록 설정되어 있습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다. 인터뷰와 이후의 응답 분석에는 OpenRouter를 통해 Claude Sonnet 5을(를) 사용하며, 이 연구는 다른 AI 서비스나 모델로 바꾸지 않습니다. OpenRouter는 요청마다 다른 데이터 무보존(ZDR) 호환 업스트림 제공업체를 사용할 수 있습니다. 마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare (que también aloja este estudio), a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas. Cloudflare puede tratarlas fuera de la UE. La entrevista y cualquier análisis posterior de tus respuestas utilizan Claude Sonnet 5 a través de OpenRouter; el estudio no los cambia a otro servicio o modelo de IA. OpenRouter puede usar un proveedor upstream compatible con ZDR distinto en cada solicitud. Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "gemini",
+        "model": "a-model-the-list-lacks",
+        "commitment": "fixed"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to Google Gemini through Cloudflare AI Gateway, a relay operated by Cloudflare, which also hosts this study. The relay is configured not to log or cache your responses and does not send them to any other provider. Cloudflare may process them outside the EU. The interview and any later analysis of your responses use a-model-the-list-lacks (Google Gemini); the study does not switch them to another AI provider or model. If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "gemini",
+        "model": "a-model-the-list-lacks",
+        "commitment": "fixed"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将通过 Cloudflare AI Gateway 发送至 Google Gemini。Cloudflare AI Gateway 是由 Cloudflare 运营的中转服务，本研究也由 Cloudflare 托管。该中转服务已设置为不记录、不缓存您的回答，也不会将其发送给任何其他服务商。Cloudflare 可能在欧盟以外处理这些回答。 访谈及之后对您回答的任何分析都使用 a-model-the-list-lacks（Google Gemini）；本研究不会改用其他 AI 服务商或模型。 如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "gemini",
+        "model": "a-model-the-list-lacks",
+        "commitment": "fixed"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises à Google Gemini via Cloudflare AI Gateway, un relais exploité par Cloudflare, qui héberge également cette étude. Le relais est configuré pour ne pas journaliser ni mettre en cache vos réponses et ne les transmet à aucun autre fournisseur. Cloudflare peut les traiter en dehors de l’UE. L’entretien et toute analyse ultérieure de vos réponses utilisent a-model-the-list-lacks (Google Gemini) ; l’étude ne les fait pas passer à un autre fournisseur ou modèle d’IA. Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "gemini",
+        "model": "a-model-the-list-lacks",
+        "commitment": "fixed"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、Cloudflare AI Gateway を経由して Google Gemini に送信されます。Cloudflare AI Gateway は Cloudflare が運営する中継サービスで、この研究のホスティングも Cloudflare が担当しています。この中継サービスは回答を記録・キャッシュしないよう設定されており、ほかのプロバイダーには送信しません。Cloudflare は回答を EU 域外で処理する場合があります。 インタビューおよびその後の回答の分析には a-model-the-list-lacks（Google Gemini）を使用します。この研究で別の AI プロバイダーやモデルに切り替えることはありません。 マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "gemini",
+        "model": "a-model-the-list-lacks",
+        "commitment": "fixed"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 Cloudflare AI Gateway를 거쳐 Google Gemini(으)로 전송됩니다. Cloudflare AI Gateway는 Cloudflare가 운영하는 중계 서비스이며, 이 연구의 호스팅도 Cloudflare가 담당합니다. 이 중계 서비스는 응답을 기록하거나 캐시하지 않도록 설정되어 있으며, 다른 제공업체로 전송하지 않습니다. Cloudflare는 응답을 EU 밖에서 처리할 수 있습니다. 인터뷰와 이후의 응답 분석에는 a-model-the-list-lacks(Google Gemini)을(를) 사용하며, 이 연구는 다른 AI 제공업체나 모델로 바꾸지 않습니다. 마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "gemini",
+        "model": "a-model-the-list-lacks",
+        "commitment": "fixed"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a Google Gemini a través de Cloudflare AI Gateway, un servicio intermediario gestionado por Cloudflare, que también aloja este estudio. El servicio intermediario está configurado para no registrar ni almacenar en caché tus respuestas y no las envía a ningún otro proveedor. Cloudflare puede tratarlas fuera de la UE. La entrevista y cualquier análisis posterior de tus respuestas utilizan a-model-the-list-lacks (Google Gemini); el estudio no los cambia a otro proveedor o modelo de IA. Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent through Vercel AI Gateway to Google Gemini. Routing is pinned to that provider and model fallback is disabled. The researcher may later analyze your responses with a different AI provider or model. If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将通过 Vercel AI Gateway 发送至 Google Gemini。路由固定指向该服务商，并已关闭模型备用切换。 研究人员之后可能会使用其他 AI 服务商或模型分析您的回答。 如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises via Vercel AI Gateway à Google Gemini. Le routage est fixé sur ce fournisseur et le basculement vers un autre modèle est désactivé. La personne responsable de l’étude peut analyser ultérieurement vos réponses avec un autre fournisseur ou modèle d’IA. Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、Vercel AI Gateway を経由して Google Gemini に送信されます。経路はこのプロバイダーに固定されており、別モデルへの自動切り替えは無効になっています。 研究者は今後、別の AI プロバイダーやモデルを使ってあなたの回答を分析する場合があります。 マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 Vercel AI Gateway를 거쳐 Google Gemini(으)로 전송됩니다. 경로는 해당 제공업체로 고정되어 있으며 다른 모델로의 자동 전환은 비활성화되어 있습니다. 연구자는 나중에 다른 AI 제공업체나 모델로 응답을 분석할 수 있습니다. 마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a Google Gemini a través de Vercel AI Gateway. El enrutamiento está fijado a ese proveedor y el cambio automático a otro modelo está desactivado. La persona responsable del estudio puede analizar más adelante tus respuestas con otro proveedor o modelo de IA. Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to OpenAI. The interview and any later analysis of your responses use GPT-6 Sol (OpenAI); the study does not switch them to another AI provider or model. If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将发送至 OpenAI。 访谈及之后对您回答的任何分析都使用 GPT-6 Sol（OpenAI）；本研究不会改用其他 AI 服务商或模型。 如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises à OpenAI. L’entretien et toute analyse ultérieure de vos réponses utilisent GPT-6 Sol (OpenAI) ; l’étude ne les fait pas passer à un autre fournisseur ou modèle d’IA. Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は OpenAI に送信されます。 インタビューおよびその後の回答の分析には GPT-6 Sol（OpenAI）を使用します。この研究で別の AI プロバイダーやモデルに切り替えることはありません。 マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 OpenAI(으)로 전송됩니다. 인터뷰와 이후의 응답 분석에는 GPT-6 Sol(OpenAI)을(를) 사용하며, 이 연구는 다른 AI 제공업체나 모델로 바꾸지 않습니다. 마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a OpenAI. La entrevista y cualquier análisis posterior de tus respuestas utilizan GPT-6 Sol (OpenAI); el estudio no los cambia a otro proveedor o modelo de IA. Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to OpenRouter and a ZDR-compatible upstream inference provider selected for that model. The researcher may later analyze your responses with a different AI provider or model. If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。 研究人员之后可能会使用其他 AI 服务商或模型分析您的回答。 如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises à OpenRouter et à un fournisseur d’inférence en amont compatible ZDR (zéro conservation des données) sélectionné pour ce modèle. La personne responsable de l’étude peut analyser ultérieurement vos réponses avec un autre fournisseur ou modèle d’IA. Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。 研究者は今後、別の AI プロバイダーやモデルを使ってあなたの回答を分析する場合があります。 マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다. 연구자는 나중에 다른 AI 제공업체나 모델로 응답을 분석할 수 있습니다. 마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguages",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo. La persona responsable del estudio puede analizar más adelante tus respuestas con otro proveedor o modelo de IA. Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "englishOnly",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "claude",
+        "model": "claude-sonnet-5"
+      },
+      "language": "en",
+      "text": "Research consent Plain study Plain consent. Interview Structure 1. Brief background questions Help us understand your context 2. 1 core question about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to Anthropic Claude through Cloudflare AI Gateway, a relay operated by Cloudflare, which also hosts this study. The relay is configured not to log or cache your responses and does not send them to any other provider. Cloudflare may process them outside the EU. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. I consent — begin the interview"
+    },
+    {
+      "study": "frenchFirst",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Étude Texte en premier. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 2 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises via Cloudflare AI Gateway, un relais exploité par Cloudflare (qui héberge également cette étude), à OpenRouter et à un fournisseur d’inférence en amont compatible ZDR (zéro conservation des données) sélectionné pour ce modèle. Le relais est configuré pour ne pas journaliser ni mettre en cache vos réponses. Cloudflare peut les traiter en dehors de l’UE. L’entretien et toute analyse ultérieure de vos réponses utilisent Claude Sonnet 5 via OpenRouter ; l’étude ne les fait pas passer à un autre service ou modèle d’IA. OpenRouter peut utiliser un fournisseur en amont compatible ZDR différent pour chaque requête. Si vous utilisez le microphone, votre navigateur transcrit votre voix en texte sur cet ordinateur et indique que l’enregistrement y reste. Cette étude ne reçoit que le texte que vous choisissez d’envoyer, jamais l’enregistrement. Lors de la première utilisation, votre navigateur peut télécharger un pack vocal (environ 60 Mo). La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : Équipe de recherche J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "frenchFirst",
+      "setting": {
+        "transport": "cloudflare-gateway",
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-5",
+        "commitment": "fixed"
+      },
+      "language": "en",
+      "text": "Research consent Étude English second. Interview Structure 1. Brief background questions Help us understand your context 2. 2 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent through Cloudflare AI Gateway, a relay operated by Cloudflare (which also hosts this study), to OpenRouter and a ZDR-compatible upstream inference provider selected for that model. The relay is configured not to log or cache your responses. Cloudflare may process them outside the EU. The interview and any later analysis of your responses use Claude Sonnet 5 through OpenRouter; the study does not switch them to another AI service or model. OpenRouter may use a different ZDR-compatible upstream provider for each request. If you use the microphone, your browser turns your speech into text on this computer and says the recording stays there. This study receives only the text you choose to send, never the recording. The first time, your browser may download a speech pack (about 60 MB). The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: Équipe de recherche I consent — begin the interview"
+    },
+    {
+      "study": "threeLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 ブラウザ ブラウザの研究です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 1 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、Vercel AI Gateway を経由して Google Gemini に送信されます。経路はこのプロバイダーに固定されており、別モデルへの自動切り替えは無効になっています。 研究者は今後、別の AI プロバイダーやモデルを使ってあなたの回答を分析する場合があります。 マイクを使用すると、ブラウザの音声サービスが音声を文字に変換します。Chrome では Google、Safari では Apple が、それぞれの規約に基づいて処理します。送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 同意してインタビューを始める"
+    },
+    {
+      "study": "threeLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 ブラウザ 브라우저 연구입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 1개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 Vercel AI Gateway를 거쳐 Google Gemini(으)로 전송됩니다. 경로는 해당 제공업체로 고정되어 있으며 다른 모델로의 자동 전환은 비활성화되어 있습니다. 연구자는 나중에 다른 AI 제공업체나 모델로 응답을 분석할 수 있습니다. 마이크를 사용하면 브라우저의 음성 서비스가 말을 텍스트로 변환합니다. Chrome에서는 Google, Safari에서는 Apple이 각자의 약관에 따라 처리합니다. 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "threeLanguages",
+      "setting": {
+        "transport": "gateway",
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "commitment": "may-change"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación ブラウザ Estudio del navegador. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 1 pregunta principal sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a Google Gemini a través de Vercel AI Gateway. El enrutamiento está fijado a ese proveedor y el cambio automático a otro modelo está desactivado. La persona responsable del estudio puede analizar más adelante tus respuestas con otro proveedor o modelo de IA. Si usas el micrófono, el servicio de voz de tu navegador convierte tu voz en texto: en Chrome lo hace Google y en Safari, Apple, según sus propias condiciones. Puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguagesDeviceVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to OpenAI. The interview and any later analysis of your responses use GPT-6 Sol (OpenAI); the study does not switch them to another AI provider or model. If you use the microphone, your browser turns your speech into text on this computer and says the recording stays there. This study receives only the text you choose to send, never the recording. The first time, your browser may download a speech pack (about 60 MB). The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. Researcher contact: a.silva@uni.edu I consent — begin the interview"
+    },
+    {
+      "study": "allLanguagesDeviceVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将发送至 OpenAI。 访谈及之后对您回答的任何分析都使用 GPT-6 Sol（OpenAI）；本研究不会改用其他 AI 服务商或模型。 如果您使用麦克风，浏览器会在这台电脑上将您的语音转为文字，并表示录音不会离开这台电脑。本研究只会收到您选择发送的文字，不会收到录音。首次使用时，浏览器可能需要下载语音包（约 60 MB）。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 研究人员联系方式： a.silva@uni.edu 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguagesDeviceVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises à OpenAI. L’entretien et toute analyse ultérieure de vos réponses utilisent GPT-6 Sol (OpenAI) ; l’étude ne les fait pas passer à un autre fournisseur ou modèle d’IA. Si vous utilisez le microphone, votre navigateur transcrit votre voix en texte sur cet ordinateur et indique que l’enregistrement y reste. Cette étude ne reçoit que le texte que vous choisissez d’envoyer, jamais l’enregistrement. Lors de la première utilisation, votre navigateur peut télécharger un pack vocal (environ 60 Mo). La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. Contact de la personne responsable de l’étude : a.silva@uni.edu J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguagesDeviceVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は OpenAI に送信されます。 インタビューおよびその後の回答の分析には GPT-6 Sol（OpenAI）を使用します。この研究で別の AI プロバイダーやモデルに切り替えることはありません。 マイクを使用すると、ブラウザがこのコンピューター上で音声を文字に変換し、録音はこのコンピューターの外に出ないとしています。この研究が受け取るのは、送信を選択した文字だけで、録音は受け取りません。初回は、ブラウザが音声パック（約60 MB）をダウンロードすることがあります。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 研究者の連絡先： a.silva@uni.edu 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguagesDeviceVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 OpenAI(으)로 전송됩니다. 인터뷰와 이후의 응답 분석에는 GPT-6 Sol(OpenAI)을(를) 사용하며, 이 연구는 다른 AI 제공업체나 모델로 바꾸지 않습니다. 마이크를 사용하면 브라우저가 이 컴퓨터에서 음성을 텍스트로 변환하며, 녹음은 이 컴퓨터를 벗어나지 않는다고 안내합니다. 이 연구는 참여자님이 보내기로 선택한 텍스트만 받으며 녹음은 받지 않습니다. 처음 사용할 때 브라우저가 음성 팩(약 60 MB)을 다운로드할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 연구자 연락처: a.silva@uni.edu 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguagesDeviceVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openai",
+        "model": "gpt-6-sol",
+        "commitment": "fixed"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a OpenAI. La entrevista y cualquier análisis posterior de tus respuestas utilizan GPT-6 Sol (OpenAI); el estudio no los cambia a otro proveedor o modelo de IA. Si usas el micrófono, tu navegador convierte tu voz en texto en este ordenador e indica que la grabación no sale de él. Este estudio solo recibe el texto que decidas enviar, nunca la grabación. La primera vez, tu navegador puede descargar un paquete de voz (unos 60 MB). La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Contacto de la persona responsable del estudio: a.silva@uni.edu Doy mi consentimiento: comenzar la entrevista"
+    },
+    {
+      "study": "allLanguagesBrowserVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "en",
+      "text": "Research consent Classroom AI, spring English consent text. You may stop at any time. Interview Structure 1. Brief background questions Help us understand your context 2. 3 core questions about your experiences The heart of the interview 3. The AI may ask follow-up questions To better understand your perspective 4. A final question for your feedback Your thoughts on the interview itself Data notice: Your responses are sent to OpenRouter and a ZDR-compatible upstream inference provider selected for that model. The researcher may later analyze your responses with a different AI provider or model. If you use the microphone, your browser's speech service turns your speech into text: in Chrome this is Google, in Safari Apple, under their own terms. You can edit the text before sending it. The researcher is the study's data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details. I consent — begin the interview"
+    },
+    {
+      "study": "allLanguagesBrowserVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "zh",
+      "text": "研究知情同意 Classroom AI, spring 中文同意文本。 访谈结构 1. 简短的背景问题 帮助我们了解您的情况 2. 3 个关于您经历的核心问题 访谈的核心部分 3. AI 可能会提出追问 以便更好地理解您的观点 4. 最后一个征求您反馈的问题 您对这次访谈本身的看法 数据说明： 您的回答将发送至 OpenRouter，以及为该模型选定的一家兼容零数据保留（ZDR）的上游推理服务商。 研究人员之后可能会使用其他 AI 服务商或模型分析您的回答。 如果您使用麦克风，您的浏览器的语音服务会将语音转换为文字：在 Chrome 中由 Google 提供，在 Safari 中由 Apple 提供，并适用其各自的条款。发送前您可以编辑文字。 研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。 我同意——开始访谈"
+    },
+    {
+      "study": "allLanguagesBrowserVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "fr",
+      "text": "Consentement à la recherche Classroom AI, spring Texte de consentement. Déroulement de l’entretien 1. Quelques brèves questions de contexte Pour mieux comprendre votre situation 2. 3 questions principales sur vos expériences Le cœur de l’entretien 3. L’IA peut poser des questions de relance Pour mieux comprendre votre point de vue 4. Une dernière question pour recueillir votre avis Votre avis sur l’entretien lui-même Informations sur les données : Vos réponses sont transmises à OpenRouter et à un fournisseur d’inférence en amont compatible ZDR (zéro conservation des données) sélectionné pour ce modèle. La personne responsable de l’étude peut analyser ultérieurement vos réponses avec un autre fournisseur ou modèle d’IA. Si vous utilisez le microphone, le service vocal de votre navigateur transcrit votre voix en texte : Google dans Chrome, Apple dans Safari, selon leurs propres conditions. Vous pouvez modifier le texte avant de l’envoyer. La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression. J’accepte — commencer l’entretien"
+    },
+    {
+      "study": "allLanguagesBrowserVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "ja",
+      "text": "研究参加への同意 Classroom AI, spring 日本語の同意文です。 インタビューの流れ 1. 簡単な背景についての質問 あなたの状況を理解するためのものです 2. あなたの経験についての主な質問 3 問 インタビューの中心となる部分です 3. AI が追加の質問をすることがあります あなたの考えをより深く理解するためです 4. 最後に、ご意見をうかがう質問 このインタビューそのものについてのご感想 データに関するお知らせ： あなたの回答は、OpenRouter と、そのモデル用に選ばれたゼロデータ保持（ZDR）対応の上流推論プロバイダーに送信されます。 研究者は今後、別の AI プロバイダーやモデルを使ってあなたの回答を分析する場合があります。 マイクを使用すると、ブラウザの音声サービスが音声を文字に変換します。Chrome では Google、Safari では Apple が、それぞれの規約に基づいて処理します。送信前に文字を編集できます。 この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。 同意してインタビューを始める"
+    },
+    {
+      "study": "allLanguagesBrowserVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "ko",
+      "text": "연구 참여 동의 Classroom AI, spring 한국어 동의문입니다. 인터뷰 구성 1. 간단한 배경 질문 참여자님의 상황을 이해하기 위한 질문입니다 2. 참여자님의 경험에 관한 핵심 질문 3개 인터뷰의 중심이 되는 부분입니다 3. AI가 추가 질문을 할 수 있습니다 참여자님의 관점을 더 잘 이해하기 위해서입니다 4. 마지막으로 의견을 여쭙는 질문 이번 인터뷰 자체에 대한 생각 데이터 안내: 응답은 OpenRouter와, 해당 모델용으로 선택된 데이터 무보존(ZDR) 호환 업스트림 추론 제공업체로 전송됩니다. 연구자는 나중에 다른 AI 제공업체나 모델로 응답을 분석할 수 있습니다. 마이크를 사용하면 브라우저의 음성 서비스가 말을 텍스트로 변환합니다. Chrome에서는 Google, Safari에서는 Apple이 각자의 약관에 따라 처리합니다. 보내기 전에 텍스트를 수정할 수 있습니다. 연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요. 동의합니다 — 인터뷰 시작"
+    },
+    {
+      "study": "allLanguagesBrowserVoice",
+      "setting": {
+        "transport": "direct",
+        "provider": "openrouter",
+        "model": "openai/gpt-6-luna",
+        "commitment": "may-change"
+      },
+      "language": "es",
+      "text": "Consentimiento para la investigación Classroom AI, spring Texto de consentimiento. Estructura de la entrevista 1. Breves preguntas sobre tu contexto Nos ayudan a entender tu situación 2. 3 preguntas principales sobre tus experiencias La parte central de la entrevista 3. La IA puede hacer preguntas de seguimiento Para entender mejor tu punto de vista 4. Una última pregunta para conocer tu opinión Lo que piensas de la propia entrevista Aviso sobre los datos: Tus respuestas se envían a OpenRouter y a un proveedor de inferencia upstream compatible con ZDR (retención cero de datos) seleccionado para ese modelo. La persona responsable del estudio puede analizar más adelante tus respuestas con otro proveedor o modelo de IA. Si usas el micrófono, el servicio de voz de tu navegador convierte tu voz en texto: en Chrome lo hace Google y en Safari, Apple, según sus propias condiciones. Puedes editar el texto antes de enviarlo. La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación. Doy mi consentimiento: comenzar la entrevista"
+    }
+  ]
+}
