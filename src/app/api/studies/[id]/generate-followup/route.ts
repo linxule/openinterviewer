@@ -21,7 +21,7 @@ import { AggregateSynthesisResult, StoredInterview, StudyConfig } from '@/types'
 import { validateResolvedAggregateSynthesis } from '@/lib/providerValidation';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
-import { aggregateProvenance } from '@/lib/synthesisProvenance';
+import { validateProvenance } from '@/lib/synthesisProvenance';
 import {
   currentProviderTransport,
   providerNotConfiguredResponse,
@@ -101,7 +101,7 @@ export async function POST(
         { status: 409 },
       );
     }
-    const signedProvenance = aggregateProvenance(stored, 'stored');
+    const signedProvenance = validateProvenance(stored);
     if (!signedProvenance) {
       return NextResponse.json(
         { error: 'Stored analysis provenance is incomplete. Re-analyze this study.' },

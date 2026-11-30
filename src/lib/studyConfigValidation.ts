@@ -1,9 +1,8 @@
-import {
-  AIProviderType,
-  StudyConfig,
-} from '@/types';
+import type { StudyConfig } from '@/types';
 import { readBoundedJsonObject } from './requestBody';
-import { isKnownProviderModel } from './providerRegistry';
+import { isWellFormedModelId } from './providerRegistry';
+import { isProviderType } from './providers/synthesisModel';
+import { PROFILE_FIELD_FIELDS, STUDY_CONFIG_FIELDS } from './studyConfigFields';
 import { CONSENT_TEXT_PLACEHOLDER, CONSENT_TEXT_PLACEHOLDER_ERROR } from './consentText';
 import { isProviderCommitment } from './providerCommitment';
 import { BRACKETED_PLACEHOLDER, THANK_YOU_TEXT_PLACEHOLDER_ERROR } from './thankYouText';
@@ -28,46 +27,8 @@ const MAX_EXTRACTION_HINT_LENGTH = 1_000;
 const MAX_PROFILE_OPTION_COUNT = 20;
 const MAX_PROFILE_OPTION_LENGTH = 500;
 const MAX_ID_LENGTH = 200;
-const MAX_MODEL_LENGTH = 200;
 const MAX_RESEARCHER_CONTACT_LENGTH = 200;
 const MAX_THANK_YOU_TEXT_LENGTH = 4_000;
-
-const STUDY_CONFIG_FIELDS = new Set([
-  'id',
-  'name',
-  'description',
-  'researchQuestion',
-  'coreQuestions',
-  'topicAreas',
-  'profileSchema',
-  'aiBehavior',
-  'aiProvider',
-  'aiModel',
-  'aiProviderCommitment',
-  'consentText',
-  'researcherContact',
-  'thankYouText',
-  'interviewerInstructions',
-  'interviewLanguages',
-  'consentTextTranslations',
-  'thankYouTextTranslations',
-  'voiceInput',
-  'createdAt',
-  'parentStudyId',
-  'parentStudyName',
-  'generatedFrom',
-  'linksEnabled',
-  'linkExpiration',
-  'enableReasoning',
-]);
-
-const PROFILE_FIELD_FIELDS = new Set([
-  'id',
-  'label',
-  'extractionHint',
-  'required',
-  'options',
-]);
 
 type ValidationResult =
   | { ok: true; config: StudyConfig }
@@ -88,7 +49,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function hasOnlyFields(value: Record<string, unknown>, allowed: Set<string>): boolean {
+function hasOnlyFields(value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
   return Object.keys(value).every((key) => allowed.has(key));
 }
 
@@ -131,21 +92,6 @@ function validateProfileSchema(value: unknown): boolean {
     fieldIds.add(field.id);
   }
   return true;
-}
-
-function validateModel(provider: unknown, model: unknown): boolean {
-  // Canonical studies must bind the data processor and requested model. Older
-  // records may omit these fields, but they must be deliberately reviewed and
-  // saved (which advances the study revision) before participant use resumes.
-  if (provider === undefined || model === undefined) return false;
-  if (
-    provider !== 'gemini'
-    && provider !== 'claude'
-    && provider !== 'openai'
-    && provider !== 'openrouter'
-  ) return false;
-  return isBoundedString(model, MAX_MODEL_LENGTH, true)
-    && isKnownProviderModel(provider as AIProviderType, model);
 }
 
 /**
@@ -193,9 +139,10 @@ function validateInterviewLanguages(value: Record<string, unknown>): { ok: true 
 }
 
 /**
- * Strict runtime validation for a complete canonical StudyConfig. It rejects
- * unknown top-level and nested fields so untrusted JSON cannot be persisted and
- * later interpreted as trusted study configuration.
+ * Save-time validation of a complete StudyConfig, run when a study is created
+ * or updated and never on a stored study. It rejects unknown top-level and
+ * nested fields so untrusted JSON cannot be persisted; reading drops fields
+ * this version does not know (studyConfigFields.ts).
  */
 export function validateStudyConfig(value: unknown): ValidationResult {
   if (!isRecord(value) || !hasOnlyFields(value, STUDY_CONFIG_FIELDS)) {
@@ -231,7 +178,7 @@ export function validateStudyConfig(value: unknown): ValidationResult {
   if (!['structured', 'standard', 'exploratory'].includes(value.aiBehavior as string)) {
     return { ok: false, error: 'Invalid AI behavior' };
   }
-  if (!validateModel(value.aiProvider, value.aiModel)) {
+  if (!isProviderType(value.aiProvider) || !isWellFormedModelId(value.aiProvider, value.aiModel)) {
     return { ok: false, error: 'AI model is not compatible with the selected provider' };
   }
   if (!isBoundedString(value.consentText, MAX_CONSENT_TEXT_LENGTH, true)) {
@@ -259,9 +206,7 @@ export function validateStudyConfig(value: unknown): ValidationResult {
     && !isBoundedString(value.researcherContact, MAX_RESEARCHER_CONTACT_LENGTH, true)) {
     return { ok: false, error: 'Researcher contact must be 200 characters or fewer' };
   }
-  // Optional, and not placeholder-checked here: this function also runs on
-  // every participant request via loadCanonicalStudy, and a study saved
-  // before this field existed must keep serving participants.
+  // Optional; the placeholder check is in the create and update wrappers.
   if (value.thankYouText !== undefined
     && !isBoundedString(value.thankYouText, MAX_THANK_YOU_TEXT_LENGTH, true)) {
     return { ok: false, error: 'Thank-you screen must be 4000 characters or fewer' };

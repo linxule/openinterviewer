@@ -62,7 +62,7 @@ function InvalidModelNotice({ selectedModelValid, aiProvider, selectedProviderNa
       <p className="text-[13px] text-ink-700">
         {aiProvider === 'openrouter'
           ? 'Enter a valid OpenRouter provider/model slug. Automatic routing is not supported.'
-          : `Choose a supported ${selectedProviderName} model.`}
+          : `Choose a ${selectedProviderName} model.`}
       </p>
     </Notice>
   );
@@ -137,6 +137,11 @@ export function ProviderSection({
   isCustomOpenRouterModel,
   onOpenSelfHost,
 }: ProviderSectionProps) {
+  // A study saved with a model this release does not list keeps it: the
+  // provider, not this list, decides whether it is still served.
+  const isUnlistedNativeModel = draft.aiProvider !== 'openrouter'
+    && !!draft.aiModel
+    && !selectedProviderModels.some(model => model.id === draft.aiModel);
   // The four fail-closed status blocks are not editing affordances: they
   // render byte-identically in both read and edit mode.
   const statusBlocks = (
@@ -238,10 +243,8 @@ export function ProviderSection({
           }}
           className="w-full"
         >
-          {!selectedModelValid && draft.aiProvider !== 'openrouter' && draft.aiModel ? (
-            <option value={draft.aiModel} disabled>
-              {draft.aiModel} (not available in this release — choose a supported model)
-            </option>
+          {isUnlistedNativeModel ? (
+            <option value={draft.aiModel}>{draft.aiModel} (saved; not one of the listed models)</option>
           ) : null}
           {selectedProviderModels.map((model) => (
             <option key={model.id} value={model.id}>

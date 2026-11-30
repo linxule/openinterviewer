@@ -96,6 +96,8 @@ The operation and the study decide how much a model reasons, never the model. A 
 
 The defaults shown in study setup are `gemini-4-hydrogen`, `claude-sonnet-5-5`, `gpt-6.2-sol`, and `openai/gpt-6.2-sol`. A study stores its provider and model explicitly; adapters take them as arguments and read nothing from the environment.
 
+The model lists in `src/types.ts` are what study setup offers and the defaults. They are never a gate. Saving a study checks only that the provider is one this version supports and that the model id is well formed: a non-empty id of at most 200 characters, or for OpenRouter a bounded `provider/model` slug that is not `openrouter/auto`. A stored study is not validated again when it is read, so a release that drops a model from a list does not stop studies, links, queued analysis or recorded provenance that use it. A model the provider no longer serves fails as that provider's error, through the same path as any provider rejection. Reading a stored study keeps only the configuration fields the running version knows (`src/lib/studyConfigFields.ts`), so removing a field needs no migration.
+
 - GPT-6 Luna is available as a lower-cost OpenAI choice.
 - OpenRouter offers curated entries plus a bounded `provider/model` slug. It does not support `openrouter/auto` or promise that every catalog model satisfies this application's strict-schema and zero-data-retention requirements.
 

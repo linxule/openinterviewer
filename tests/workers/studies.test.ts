@@ -162,6 +162,23 @@ describe('study reads', () => {
   });
 });
 
+describe('stored configuration fields this version does not know', () => {
+  it('are dropped on read, never a reason to refuse the study, and an unchanged save keeps the revision', async () => {
+    const study = await createStudy({ profileSchema: [{ id: 'role', label: 'Role', extractionHint: 'Their role', required: false }] });
+    const [row] = await sql<{ config_json: string }>(`SELECT config_json FROM studies WHERE id = ?`, study.id);
+    const stored = JSON.parse(row.config_json);
+    stored.settingAnotherVersionKnows = 'synthetic';
+    stored.profileSchema[0].hintAnotherVersionKnows = 'synthetic';
+    await sql(`UPDATE studies SET config_json = ? WHERE id = ?`, JSON.stringify(stored), study.id);
+
+    const read = await currentStudy(study.id);
+    expect(read.config).toEqual(study.config);
+    expect(await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1, config: read.config, now: T0 + 1 }))
+      .toEqual({ status: 'updated', study: read });
+    expect((await currentStudy(study.id)).revision).toBe(1);
+  });
+});
+
 describe('revision-bumping mutations', () => {
   it('replaceStudyConfig is an expected-revision compare-and-set that preserves count and lock', async () => {
     const study = await createStudy();

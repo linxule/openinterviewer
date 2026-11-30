@@ -35,15 +35,6 @@ vi.mock('@/lib/providers', async (importOriginal) => ({
   getInterviewProvider,
 }));
 
-const provenanceMock = vi.hoisted(() => ({
-  aggregateProvenance: vi.fn(() => ({
-    aiProvider: 'openai',
-    aiModel: 'gpt-6.1-sol-served',
-    requestedAiModel: 'gpt-6.1-sol',
-  })),
-}));
-vi.mock('@/lib/synthesisProvenance', () => provenanceMock);
-
 import { GET as listStudies, POST as createStudy } from '@/app/api/studies/route';
 import { DELETE as deleteStudy, GET as getStudy, PUT as updateStudy } from '@/app/api/studies/[id]/route';
 import { GET as getAggregate } from '@/app/api/studies/[id]/aggregate/route';

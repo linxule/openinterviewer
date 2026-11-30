@@ -196,6 +196,27 @@ describe('researcher study identity and draft lifecycle', () => {
     expect(screen.getByText('Live study B')).toBeInTheDocument();
     expect(screen.queryByText('Live study A')).not.toBeInTheDocument();
   });
+  it('opens and saves a study whose model this release does not list, keeping that model', async () => {
+    studies[B] = { ...studies[B], aiProvider: 'claude', aiModel: 'claude-sonnet-4-5' };
+    context.params = new URLSearchParams(`prefill=edit&studyId=${B}`);
+    render(<StudySetup />);
+    await ready();
+    await waitFor(() => expect(screen.getByText('Live study B')).toBeInTheDocument());
+    expect(screen.getByText('Anthropic Claude · claude-sonnet-4-5')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit AI Provider' }));
+    const saved = screen.getByRole('option', { name: 'claude-sonnet-4-5 (saved; not one of the listed models)' }) as HTMLOptionElement;
+    expect(saved.disabled).toBe(false);
+    expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-4-5');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Study Details' }));
+    fireEvent.change(screen.getByLabelText('Study Name *'), { target: { value: 'Renamed B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Study' }));
+    await waitFor(() => expect(mutations).toHaveLength(1));
+    expect(mutations[0]).toMatchObject({ method: 'PUT', body: { config: { name: 'Renamed B', aiProvider: 'claude', aiModel: 'claude-sonnet-4-5' } } });
+  });
+
   it('reports a confirmed update conflict instead of silently leaving the draft unsaved', async () => {
     context.params = new URLSearchParams(`prefill=edit&studyId=${B}`);
     const original = fetch;

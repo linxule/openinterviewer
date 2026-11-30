@@ -17,7 +17,7 @@ import {
 } from '@/lib/aggregateInputs';
 import { mapReadinessHold, mapStudyLoad, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
-import { aggregateProvenance } from '@/lib/synthesisProvenance';
+import { validateProvenance } from '@/lib/synthesisProvenance';
 import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
 import type {
   AggregateSynthesisResult,
@@ -249,7 +249,7 @@ export async function POST(request: Request) {
 
     // A record that does not name the provider and model that actually ran
     // is not storable (AGENTS.md).
-    if (!aggregateProvenance(fullResult)) {
+    if (!validateProvenance(fullResult)) {
       return NextResponse.json(
         { error: 'Failed to generate aggregate synthesis' },
         { status: 500 },

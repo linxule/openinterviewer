@@ -5,8 +5,7 @@
 // Records without it keep validating unchanged.
 
 import { describe, expect, it } from 'vitest';
-import { aggregateProvenance, validateProvenance } from '@/lib/synthesisProvenance';
-import type { AggregateSynthesisResult } from '@/types';
+import { validateProvenance } from '@/lib/synthesisProvenance';
 
 const direct = { aiProvider: 'claude' as const, aiModel: 'claude-sonnet-5-20260901', requestedAiModel: 'claude-sonnet-5' };
 
@@ -34,32 +33,12 @@ describe('synthesis provenance aiTransport', () => {
 
   it.each([undefined, 'cloudflare-gateway'])('refuses a routed provider on a native provider (transport %j)', (aiTransport) => {
     expect(validateProvenance({ ...direct, routedProvider: 'anthropic', aiTransport })).toBeNull();
-    expect(aggregateProvenance({ ...direct, routedProvider: 'anthropic', aiTransport } as AggregateSynthesisResult, 'stored')).toBeNull();
   });
 
-  it('gates stored aggregates the same way', () => {
-    const aggregate = {
-      ...direct,
-      studyId: 's', studyRevision: 1, interviewIds: ['a'], interviewCount: 1, commonThemes: [], divergentViews: [],
-      keyFindings: [], researchImplications: [], bottomLine: 'x', generatedAt: 1,
-    } as AggregateSynthesisResult;
-    expect(aggregateProvenance({ ...aggregate, aiTransport: 'cloudflare-gateway' })).toMatchObject({ aiTransport: 'cloudflare-gateway' });
-    expect(aggregateProvenance({ ...aggregate, aiTransport: 'vercel' as never })).toBeNull();
-  });
-
-  it.each([
-    { aiProvider: 'gemini', aiModel: 'gemini-2.5-flash-001', requestedAiModel: 'gemini-2.5-flash' },
-    { aiProvider: 'claude', aiModel: 'claude-sonnet-4-5-20250929', requestedAiModel: 'claude-sonnet-4-5' },
-  ] as const)('reads historic $requestedAiModel without accepting it for new outputs', (provenance) => {
-    const stored: AggregateSynthesisResult = {
-      ...provenance,
-      studyId: 's', studyRevision: 1, interviewIds: ['a'], interviewCount: 1,
-      commonThemes: [], divergentViews: [], keyFindings: [], researchImplications: [],
-      bottomLine: 'x', generatedAt: 1,
-    };
-    expect(aggregateProvenance(stored, 'stored')).toEqual(provenance);
-    expect(aggregateProvenance(stored)).toBeNull();
-    expect(validateProvenance(provenance)).toBeNull();
-    expect(aggregateProvenance({ ...stored, requestedAiModel: 'not-a-known-model' }, 'stored')).toBeNull();
+  it('records any well-formed requested model, listed in this release or not', () => {
+    const unlisted = { aiProvider: 'gemini' as const, aiModel: 'gemini-2.5-flash-001', requestedAiModel: 'gemini-2.5-flash' };
+    expect(validateProvenance(unlisted)).toEqual(unlisted);
+    expect(validateProvenance({ ...unlisted, requestedAiModel: ' ' })).toBeNull();
+    expect(validateProvenance({ ...unlisted, aiProvider: 'mistral' })).toBeNull();
   });
 });

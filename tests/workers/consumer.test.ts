@@ -170,18 +170,43 @@ describe('end-to-end durable analysis', () => {
     expect(output.text()).not.toContain('attacker');
   });
 
-  it('records failed/provider before the start marker, without any provider request, when the frozen model is no longer supported', async () => {
+  // Which models exist is the provider's fact: the frozen model is sent as
+  // recorded, whether or not this release's picker still lists it.
+  async function unlistedModelJob() {
     const job = await seedJob({ provider: 'openai' });
     await sqlRun(
       `UPDATE analysis_jobs SET input_json = json_set(input_json, '$.requestedModel', 'gpt-retired'), requested_model = 'gpt-retired'
         WHERE job_id = ?`,
       job.jobId,
     );
-    const provider = installProviderFixture({ kind: 'success' });
+    return job;
+  }
+
+  it('sends a frozen model this release does not list, and the provider\'s rejection is a provider failure', async () => {
+    const job = await unlistedModelJob();
+    const provider = installProviderFixture({ kind: 'status', status: 404 });
+    const output = captureConsole();
     const result = await deliver([job.message]);
     expect(result.explicitAcks).toHaveLength(1);
-    expect(provider.requests).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'provider', started_at: null });
+    expect(provider.requests).toHaveLength(1);
+    expect(provider.requests[0].body).toMatchObject({ model: 'gpt-retired' });
+    const row = await jobRow(job.jobId);
+    expect(row).toMatchObject({ state: 'failed', failure_kind: 'provider' });
+    expect(row?.started_at).not.toBeNull();
+    expect(output.text()).toContain('"reason":"provider-failure"');
+  });
+
+  it('stores the result for a frozen model this release does not list, with the provenance the adapter reported', async () => {
+    const job = await unlistedModelJob();
+    installProviderFixture({ kind: 'success', servedModel: 'gpt-retired-2026-01-01' });
+    await deliver([job.message]);
+    const row = await analysisRow(job.interviewId);
+    expect(row).toMatchObject({ status: 'complete' });
+    expect(JSON.parse(row?.provenance_json ?? 'null')).toEqual({
+      aiProvider: 'openai',
+      aiModel: 'gpt-retired-2026-01-01',
+      requestedAiModel: 'gpt-retired',
+    });
   });
 
   it('records failed/provider before the start marker, without any provider request, when the frozen adapter cannot be loaded', async () => {

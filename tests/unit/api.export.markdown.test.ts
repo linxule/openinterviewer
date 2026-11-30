@@ -87,6 +87,9 @@ describe('transcripts Markdown builder', () => {
       .toContain('via Cloudflare AI Gateway; told the researcher may use a different AI provider or model');
     expect(participantTermsLine(interview({ conductedByProvider: undefined, conductedByModel: undefined, providerCommitment: undefined })))
       .toBe('AI interviewer: not recorded, direct; no provider commitment recorded.');
+    // A model this release does not list is named by its id.
+    expect(participantTermsLine(interview({ conductedByProvider: 'gemini', conductedByModel: 'gemini-2.5-flash' })))
+      .toContain('gemini-2.5-flash (Google Gemini)');
     const markdown = buildTranscriptsMarkdown(study, [interview()], exportedAt);
     expect(markdown).toContain('sending this file to a different AI');
     expect(markdown).toContain('- Exported: 2026-10-08T12:00:00Z');

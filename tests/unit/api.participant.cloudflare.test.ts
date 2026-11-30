@@ -1084,6 +1084,45 @@ describe('Cloudflare AI Gateway disclosure on participant routes', () => {
   });
 });
 
+describe('a stored study whose model this release does not list', () => {
+  // Which models exist is the provider's fact: a release that drops a model
+  // from the picker must not stop a study already saved with it.
+  const UNLISTED_MODEL = 'gemini-2.5-flash';
+
+  beforeEach(() => {
+    const study = canonicalStudy();
+    handlers.getStudy = () => ({ status: 'found', study: { ...study, config: { ...study.config, aiModel: UNLISTED_MODEL } } });
+  });
+
+  it('builds the real adapter and gets a participant turn through with the stored model', async () => {
+    const { getInterviewProvider } = await vi.importActual<typeof import('@/lib/providers')>('@/lib/providers');
+    providerFactory.mockImplementation((config: Parameters<typeof getInterviewProvider>[0], keys: Parameters<typeof getInterviewProvider>[1]) => {
+      getInterviewProvider(config, keys);
+      return provider;
+    });
+
+    const response = await interviewPOST(await participantRequest('/api/interview', interviewBody));
+
+    expect(response.status).toBe(200);
+    expect(provider.generateInterviewResponse.mock.calls[0][1]).toMatchObject({ aiProvider: 'gemini', aiModel: UNLISTED_MODEL });
+  });
+
+  it('can still mint a participant link', async () => {
+    handlers.createParticipantLink = (input: { linkId: string; expiresAt: number | null; now: number }) => ({
+      status: 'created',
+      link: { ...linkRecord, id: input.linkId, expiresAt: input.expiresAt, createdAt: input.now },
+    });
+
+    const response = await generateLinkPOST(await researcherRequest(`${ORIGIN}/api/generate-link`, {
+      method: 'POST',
+      body: JSON.stringify({ studyConfig: { id: STUDY_ID } }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(rpcMethods()).toContain('createParticipantLink');
+  });
+});
+
 describe('participant session re-check on every request', () => {
   // The signed session is only a claim: its link, study, revision and access
   // switch are re-read from the store before any consent, budget, provider or
@@ -1111,12 +1150,11 @@ describe('participant session re-check on every request', () => {
       const study = canonicalStudy();
       handlers.getStudy = () => ({ status: 'found', study: { ...study, config: { ...study.config, linksEnabled: false } } });
     }, 403, { error: 'Participant links have been disabled for this study.' }],
-    ['a study saved without an explicit provider and model', () => {
+    ['a study saved without a provider or model', () => {
       const study = canonicalStudy();
-      delete study.config.aiProvider;
       delete study.config.aiModel;
       handlers.getStudy = () => ({ status: 'found', study });
-    }, 409, { error: 'This study must be reviewed and saved by the researcher before participant access can continue.' }],
+    }, 403, { error: 'This study is not available yet.' }],
     ['a study whose revision moved on', () => {
       handlers.getStudy = () => ({ status: 'found', study: canonicalStudy({ revision: REVISION + 1 }) });
     }, 409, { error: 'This study link was replaced after the study changed.' }],

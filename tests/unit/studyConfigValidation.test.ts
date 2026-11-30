@@ -71,17 +71,18 @@ describe('validateStudyConfig', () => {
       ok: false,
       error: 'AI model is not compatible with the selected provider',
     });
+    // Shape, not membership: whether the provider serves a model is its own answer.
     expect(validateStudyConfig(makeStudyConfig({
-      aiProvider: 'claude',
-      aiModel: 'gemini-2.5-flash',
+      aiProvider: 'gemini',
+      aiModel: 'unlisted-model',
+    }))).toMatchObject({ ok: true });
+    expect(validateStudyConfig(makeStudyConfig({
+      aiProvider: 'gemini',
+      aiModel: ' ',
     }))).toMatchObject({
       ok: false,
       error: 'AI model is not compatible with the selected provider',
     });
-    expect(validateStudyConfig(makeStudyConfig({
-      aiProvider: 'gemini',
-      aiModel: 'unlisted-model',
-    }))).toMatchObject({ ok: false });
     expect(validateStudyConfig({
       ...makeStudyConfig(),
       linkExpiration: 'tomorrow',

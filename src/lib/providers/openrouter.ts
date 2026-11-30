@@ -65,7 +65,6 @@ import {
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
-import { isKnownProviderModel } from '../providerRegistry';
 import { toGeminiResponseSchema } from './gemini';
 import { claudeOutputSchema } from './claude';
 import { resolveSynthesisModel } from './synthesisModel';
@@ -139,9 +138,6 @@ export class OpenRouterProvider implements AIProvider {
       ...(httpClient ? { httpClient } : {}),
     });
     this.model = model;
-    if (!isKnownProviderModel('openrouter', this.model)) {
-      throw new Error(`Unsupported OpenRouter model: ${this.model}`);
-    }
   }
 
   private async send(options: {

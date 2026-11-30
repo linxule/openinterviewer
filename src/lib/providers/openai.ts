@@ -65,7 +65,6 @@ import {
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
-import { isKnownProviderModel } from '../providerRegistry';
 import { resolveSynthesisModel } from './synthesisModel';
 
 export class OpenAIProvider implements AIProvider {
@@ -92,9 +91,6 @@ export class OpenAIProvider implements AIProvider {
         : {}),
     });
     this.model = model;
-    if (!isKnownProviderModel('openai', this.model)) {
-      throw new Error(`Unsupported OpenAI model: ${this.model}`);
-    }
   }
 
   private async createResponse(options: {

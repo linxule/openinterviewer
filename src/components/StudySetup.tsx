@@ -12,7 +12,7 @@ import {
   IDEMPOTENCY_KEY_REUSE,
 } from '@/lib/studyMutationClassification';
 import {
-  isKnownProviderModel,
+  isWellFormedModelId,
   PROVIDER_MODELS,
   PROVIDER_OPTIONS,
 } from '@/lib/providerRegistry';
@@ -409,7 +409,7 @@ const StudySetupForm: React.FC = () => {
   const selectedProviderModels = PROVIDER_MODELS[draft.aiProvider];
   const isCustomOpenRouterModel = draft.aiProvider === 'openrouter'
     && !PROVIDER_MODELS.openrouter.some(model => model.id === draft.aiModel);
-  const selectedModelValid = isKnownProviderModel(draft.aiProvider, draft.aiModel);
+  const selectedModelValid = isWellFormedModelId(draft.aiProvider, draft.aiModel);
   const providerUnavailableMessage = configStatusError
     || (configStatus
       ? `${selectedProviderName} is not configured for this deployment.`
@@ -426,7 +426,7 @@ const StudySetupForm: React.FC = () => {
     reportError(
       draft.aiProvider === 'openrouter'
         ? 'Enter a valid OpenRouter provider/model slug before continuing.'
-        : `Choose a supported ${selectedProviderName} model before continuing.`
+        : `Choose a ${selectedProviderName} model before continuing.`
     );
     return false;
   };

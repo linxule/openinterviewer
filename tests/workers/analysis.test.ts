@@ -502,6 +502,17 @@ describe('claim, start and finish fences', () => {
     expect(JSON.parse(projected.recordJson).synthesis).toBeNull();
   });
 
+  it('attaches a result whose requested model this release does not list, recording that provenance', async () => {
+    const { job, stub, nonce } = await startedJob();
+    const unlisted = { aiProvider: 'openai' as const, aiModel: 'gpt-retired-2026-01-01', requestedAiModel: 'gpt-retired' };
+    expect(await stub.finishAnalysisJob({
+      ...fenceOf(job), claimNonce: nonce, now: Date.now(), outcome: { kind: 'complete', synthesis: SYNTHESIS, provenance: unlisted },
+    })).toEqual({ status: 'written', replayed: false });
+    const row = await analysisRow(job.interviewId);
+    expect(row).toMatchObject({ status: 'complete' });
+    expect(JSON.parse(row?.provenance_json ?? 'null')).toEqual(unlisted);
+  });
+
   it('rejects a late result after lease expiry without writing', async () => {
     const { job, stub, nonce } = await startedJob();
     await sqlRun(`UPDATE analysis_jobs SET claim_expires_at = ? WHERE job_id = ?`, Date.now() - 1, job.jobId);
@@ -527,7 +538,7 @@ describe('claim, start and finish fences', () => {
     const wrong = await startedJob();
     expect(await wrong.stub.finishAnalysisJob({
       ...fenceOf(wrong.job), claimNonce: wrong.nonce, now: Date.now(),
-      outcome: { kind: 'complete', synthesis: SYNTHESIS, provenance: { ...provenance, requestedAiModel: 'gpt-6.2-sol' } },
+      outcome: { kind: 'complete', synthesis: SYNTHESIS, provenance: { ...provenance, requestedAiModel: '' } },
     })).toEqual({ status: 'written', replayed: false });
     expect(await analysisRow(wrong.job.interviewId)).toMatchObject({ status: 'failed', failure_kind: 'invalid-output', synthesis_json: null });
 

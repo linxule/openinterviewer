@@ -8,6 +8,7 @@ import { toStudyListItem, type StoredStudy, type StudyConfig, type StudyListItem
 import { logRequestEvent, logRequestFailure } from '../../src/lib/requestLog';
 import { HEX64, MAX_STUDY_REVISION } from '../../src/lib/wire/types';
 import { studyConfigEqual } from '../../src/lib/studyConfigEquality';
+import { projectStudyConfig } from '../../src/lib/studyConfigFields';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import type * as Rpc from './rpcTypes';
 import {
@@ -83,7 +84,12 @@ export function readStudyRow(ws: WorkspaceContext, studyId: string): StudyRow | 
   return rows[0] ?? null;
 }
 
-/** The public StoredStudy for a row, or null when the row is structurally invalid. */
+/**
+ * The public StoredStudy for a row, or null when the row is structurally
+ * invalid. The configuration is projected onto the fields this version knows,
+ * for every reader: a field this version does not know is dropped, never a
+ * reason to refuse the study.
+ */
 export function decodeStudyRow(row: StudyRow): StoredStudy | null {
   if (!STUDY_ID.test(row.id) || !isRevision(row.revision)) return null;
   if (!isSafeTime(row.created_at) || !isSafeTime(row.updated_at)) return null;
@@ -98,7 +104,7 @@ export function decodeStudyRow(row: StudyRow): StoredStudy | null {
   if (!isPlainObject(config) || config.id !== row.id) return null;
   return {
     id: row.id,
-    config: config as unknown as StudyConfig,
+    config: projectStudyConfig(config) as unknown as StudyConfig,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     interviewCount: row.interview_count,

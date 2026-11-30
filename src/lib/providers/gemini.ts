@@ -65,7 +65,6 @@ import {
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
-import { isKnownProviderModel } from '../providerRegistry';
 import { resolveSynthesisModel } from './synthesisModel';
 
 // Gemini's Interactions API response_format.schema rejects these JSON Schema
@@ -121,9 +120,6 @@ export class GeminiProvider implements AIProvider {
       },
     });
     this.model = model;
-    if (!isKnownProviderModel('gemini', this.model)) {
-      throw new Error(`Unsupported Gemini model: ${this.model}`);
-    }
   }
 
   private async createInteraction(options: {

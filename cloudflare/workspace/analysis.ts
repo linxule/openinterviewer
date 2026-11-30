@@ -4,7 +4,6 @@
 // nonce. No provider call and no credential ever reaches this module.
 
 import type {
-  AIProviderType,
   InterviewAnalysisFailureKind,
   StoredInterview,
 } from '../../src/types';
@@ -822,8 +821,6 @@ type PreparedComplete =
 
 function prepareComplete(
   outcome: Extract<Protocol.FinishAnalysisJobInput['outcome'], { kind: 'complete' }>,
-  requestedProvider: string,
-  requestedModel: string,
   disclosedTransport: Protocol.FrozenAnalysisInput['disclosedTransport'],
 ): PreparedComplete {
   let synthesis;
@@ -833,16 +830,16 @@ function prepareComplete(
     return { valid: false, failureKind: 'invalid-output' };
   }
   const provided = outcome.provenance;
-  const provenance = provided && isProviderType(provided.aiProvider)
+  const provenance = provided
     ? validateProvenance({
-        aiProvider: provided.aiProvider as AIProviderType,
+        aiProvider: provided.aiProvider,
         aiModel: provided.aiModel,
         requestedAiModel: provided.requestedAiModel,
         routedProvider: provided.routedProvider,
         aiTransport: provided.aiTransport,
       })
     : null;
-  if (!provenance || provenance.aiProvider !== requestedProvider || provenance.requestedAiModel !== requestedModel) {
+  if (!provenance) {
     return { valid: false, failureKind: 'invalid-output' };
   }
   // A result produced on a transport the participant's disclosure does not
@@ -899,7 +896,7 @@ export async function finishAnalysisJob(
         return { status: 'written', replayed: false };
       }
       const frozen = parseFrozenInput(job.input_json);
-      const prepared = prepareComplete(outcome, job.requested_provider, job.requested_model, frozen.disclosedTransport);
+      const prepared = prepareComplete(outcome, frozen.disclosedTransport);
       if (!prepared.valid) {
         settleJob(sql, job, { state: 'failed', failureKind: prepared.failureKind }, input.claimNonce, now);
         return prepared.failureKind === 'too-large' ? { status: 'too-large' } : { status: 'written', replayed: false };

@@ -10,7 +10,7 @@
 
 import type { Synthesizer } from '../../src/lib/ai';
 import { ProviderFailure, ProviderTimeoutError } from '../../src/lib/providerErrors';
-import { isKnownProviderModel, PROVIDER_KEY_NAMES } from '../../src/lib/providerRegistry';
+import { PROVIDER_KEY_NAMES } from '../../src/lib/providerRegistry';
 import { validateSynthesisResult } from '../../src/lib/providerValidation';
 import { executionProvenance } from '../../src/lib/synthesisProvenance';
 import type { RequestLogReason } from '../../src/lib/requestLog';
@@ -87,8 +87,9 @@ export function providerKeyFromEnv(env: Readonly<Record<string, unknown>>, provi
 /**
  * Native adapter with an explicit model, key and endpoint (the adapter never
  * reads an SDK environment default). Throws synchronously, before any start
- * marker or provider request, for an unknown provider, a missing key or an
- * unsupported model, as the adapter constructors do.
+ * marker or provider request, for an unknown provider or a missing key. The
+ * model is the frozen one as recorded: a model the provider no longer serves
+ * is the provider's own rejection, after the start marker.
  */
 export function createQueuedSynthesisProvider(
   provider: AIProviderType,
@@ -98,7 +99,6 @@ export function createQueuedSynthesisProvider(
 ): Synthesizer {
   if (!Object.hasOwn(ADAPTERS, provider)) throw new Error(`Unsupported provider: ${provider}`);
   if (!key) throw new Error(`A ${provider} key is required`);
-  if (!isKnownProviderModel(provider, model)) throw new Error(`Unsupported ${provider} model: ${model}`);
   return new DeferredAdapter(provider, model, key, endpoint);
 }
 
@@ -180,8 +180,6 @@ export async function executeQueuedSynthesis(
   const provenance = executionProvenance(result.execution);
   if (
     !provenance
-    || provenance.aiProvider !== frozen.requestedProvider
-    || provenance.requestedAiModel !== frozen.requestedModel
     || (provenance.aiTransport ?? 'direct') !== transport
   ) {
     return { outcome: { kind: 'failed', failureKind: 'invalid-output' }, reason: 'invalid' };

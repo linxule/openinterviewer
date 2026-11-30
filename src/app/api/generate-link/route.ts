@@ -19,7 +19,6 @@ import {
 } from '@/lib/auth';
 import { getAppBaseUrl } from '@/lib/appBaseUrl';
 import { providerCredentialRefusal } from '@/lib/providerAvailability';
-import { validateStudyConfig } from '@/lib/studyConfigValidation';
 import { currentProviderTransport } from '@/lib/transportDisclosure';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { readBoundedJsonObject } from '@/lib/requestBody';
@@ -108,14 +107,7 @@ export async function POST(request: Request) {
     );
     if (!mapped.ok) return NextResponse.json(mapped.body, { status: mapped.status });
 
-    const validatedStudy = validateStudyConfig(mapped.study.config);
-    if (!validatedStudy.ok) {
-      return NextResponse.json({
-        error: 'Review and save this study with an explicit AI provider and model before creating participant links.',
-        code: 'STUDY_REQUIRES_RESAVE',
-      }, { status: 409 });
-    }
-    const savedConfig = validatedStudy.config;
+    const savedConfig = mapped.study.config;
     if (savedConfig.linksEnabled === false) {
       return NextResponse.json(
         { error: 'Participant links are disabled for this study.' },

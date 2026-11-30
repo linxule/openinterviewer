@@ -10,7 +10,6 @@ import { StoredStudy } from '@/types';
 import type { AIProviderKeys } from './providers';
 import { resolveProviderRoute, type ProviderRoute } from './providers/endpoint';
 import { PROVIDER_KEY_NAMES } from './providerRegistry';
-import { validateStudyConfig } from './studyConfigValidation';
 import { logRequestFailure } from './requestLog';
 
 export interface ResearcherContext {
@@ -250,15 +249,6 @@ export async function resolveParticipantOrPreviewContext(
         statusCode: 403,
       };
     }
-    const validatedStudy = validateStudyConfig(study.config);
-    if (!validatedStudy.ok) {
-      return {
-        valid: false,
-        context: null,
-        error: 'This study must be reviewed and saved by the researcher before participant access can continue.',
-        statusCode: 409,
-      };
-    }
     if (study.config.linksEnabled === false) {
       return {
         valid: false,
@@ -267,6 +257,10 @@ export async function resolveParticipantOrPreviewContext(
         statusCode: 403,
       };
     }
+    // Nothing can run an interview without both, so no participant consents first.
+    if (!study.config.aiProvider || !study.config.aiModel) {
+      return { valid: false, context: null, error: 'This study is not available yet.', statusCode: 403 };
+    }
     if (study.revision !== auth.studyRevision) {
       return { valid: false, context: null, error: 'This study link was replaced after the study changed.', statusCode: 409 };
     }
@@ -274,7 +268,7 @@ export async function resolveParticipantOrPreviewContext(
       valid: true,
       context,
       studyId: auth.studyId,
-      study: { ...study, config: validatedStudy.config },
+      study,
       linkId: auth.linkId,
       participantSessionId: auth.sessionId,
       studyRevision: auth.studyRevision,

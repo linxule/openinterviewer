@@ -64,7 +64,6 @@ import {
   synthesisDeadlineMs,
   type AggregateSynthesisPayload,
 } from './shared';
-import { isKnownProviderModel } from '../providerRegistry';
 import { resolveSynthesisModel } from './synthesisModel';
 
 // Keywords Claude structured outputs refuses with 400 invalid_request_error
@@ -149,9 +148,6 @@ export class ClaudeProvider implements AIProvider {
         : {}),
     });
     this.model = model;
-    if (!isKnownProviderModel('claude', this.model)) {
-      throw new Error(`Unsupported Claude model: ${this.model}`);
-    }
   }
 
   private async createStructured(options: {

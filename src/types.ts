@@ -138,9 +138,8 @@ export interface StudyConfig {
   profileSchema: ProfileField[];  // Fields to collect during interview
   aiBehavior: AIBehavior;
   // Optional in the TypeScript shape only so pre-explicit-provider records can
-  // be loaded for researcher repair. Canonical save/runtime validation requires
-  // both fields; participant access remains blocked until a legacy study is
-  // reviewed and resaved with an explicit provider and model.
+  // be loaded for researcher repair. Saving requires both; the provider factory
+  // and the frozen analysis input refuse a stored study without them.
   aiProvider?: AIProviderType;
   aiModel?: string;
   /**

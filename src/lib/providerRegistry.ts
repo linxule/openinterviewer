@@ -43,16 +43,22 @@ export const DEFAULT_MODEL_BY_PROVIDER = {
   openrouter: DEFAULT_OPENROUTER_MODEL,
 } satisfies Record<AIProviderType, string>;
 
+const MAX_MODEL_ID_LENGTH = 200;
 const OPENROUTER_MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,63}\/[a-z0-9][a-z0-9._:-]{0,134}$/i;
 
 export function isOpenRouterModelId(value: unknown): value is string {
   return typeof value === 'string'
-    && value.length <= 200
+    && value.length <= MAX_MODEL_ID_LENGTH
     && value !== 'openrouter/auto'
     && OPENROUTER_MODEL_ID.test(value);
 }
 
-export function isKnownProviderModel(provider: AIProviderType, model: string): boolean {
+/**
+ * Whether `model` is shaped like a model id for `provider`. Not a membership
+ * test: the lists above are what the study form offers, and whether a model
+ * exists is the provider's answer at request time.
+ */
+export function isWellFormedModelId(provider: AIProviderType, model: unknown): model is string {
   if (provider === 'openrouter') return isOpenRouterModelId(model);
-  return PROVIDER_MODELS[provider].some((option) => option.id === model);
+  return typeof model === 'string' && model.trim().length > 0 && model.length <= MAX_MODEL_ID_LENGTH;
 }

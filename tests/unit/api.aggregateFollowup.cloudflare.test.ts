@@ -352,10 +352,22 @@ describe('aggregate synthesis: what the provider is given and what is stored', (
     expect(savedAggregates()[0]).toMatchObject(provenance);
   });
 
-  it('never stores or returns a result whose execution does not name a known requested model', async () => {
+  it('stores a paid result whose requested model this release does not list, with its provenance', async () => {
     provider.synthesizeAggregate.mockResolvedValue({
       ...aggregateOutput([{ interviewIndex: 1, turnIndex: 2, quote: 'short project note' }]),
-      execution: { provider: 'gemini', requestedModel: 'not-a-catalogue-model', model: SERVED_MODEL },
+      execution: { provider: 'gemini', requestedModel: 'gemini-2.5-flash', model: 'gemini-2.5-flash-001' },
+    });
+
+    const response = await aggregate();
+
+    expect(response.status).toBe(200);
+    expect(savedAggregates()[0]).toMatchObject({ aiProvider: 'gemini', requestedAiModel: 'gemini-2.5-flash', aiModel: 'gemini-2.5-flash-001' });
+  });
+
+  it('never stores or returns a result whose execution does not name the requested model', async () => {
+    provider.synthesizeAggregate.mockResolvedValue({
+      ...aggregateOutput([{ interviewIndex: 1, turnIndex: 2, quote: 'short project note' }]),
+      execution: { provider: 'gemini', requestedModel: '', model: SERVED_MODEL },
     });
 
     const response = await aggregate();
@@ -458,6 +470,15 @@ describe('follow-up generation from the stored aggregate', () => {
     storedAggregate = scoped;
     return { sources, scoped };
   }
+
+  it('generates from a stored aggregate whose requested model this release does not list', async () => {
+    storedAggregate = currentAggregate({ requestedAiModel: 'gemini-2.0-flash', aiModel: 'gemini-2.0-flash-001' });
+
+    const response = await followup();
+
+    expect(response.status).toBe(200);
+    expect(provider.generateFollowupStudy).toHaveBeenCalledOnce();
+  });
 
   it('sends the stored aggregate with its recorded provenance and returns the generation', async () => {
     const response = await followup();
@@ -640,7 +661,6 @@ describe('follow-up generation from the stored aggregate', () => {
   });
 
   it.each<[string, Partial<StoredAggregateSynthesis>]>([
-    ['a requested model outside the catalogue', { requestedAiModel: 'not-a-catalogue-model' }],
     ['no served model', { aiModel: '' }],
     ['no requested model', { requestedAiModel: undefined }],
   ])('rejects a stored aggregate with %s as incomplete provenance', async (_label, provenance) => {

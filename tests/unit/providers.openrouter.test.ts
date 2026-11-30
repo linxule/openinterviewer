@@ -65,9 +65,8 @@ describe('OpenRouterProvider', () => {
     });
   });
 
-  it('allows a bounded custom provider/model slug but rejects automatic routing', () => {
+  it('constructs for a custom provider/model slug; the slug rule is checked when the study is saved', () => {
     expect(() => new OpenRouterProvider('qwen/qwen3.6-plus', 'or-test', directEndpoint('openrouter'))).not.toThrow();
-    expect(() => new OpenRouterProvider('openrouter/auto', 'or-test', directEndpoint('openrouter'))).toThrow(/Unsupported OpenRouter model/);
   });
 
   it('sends strict schema and privacy-constrained routing on the stable chat API', async () => {

@@ -9,7 +9,6 @@
 
 import { NextResponse } from 'next/server';
 import type { StoredStudy } from '@/types';
-import { validateStudyConfig } from './studyConfigValidation';
 import { logRequestEvent, type RequestLogReason } from './requestLog';
 import { participantStoreAdmissionResponse } from './rateLimit';
 import { isProviderType, resolveSynthesisModel } from './providers/synthesisModel';
@@ -24,7 +23,7 @@ export type CanonicalStudyResult =
 
 function malformedStudyResponse(): NextResponse {
   return NextResponse.json(
-    { error: 'Study configuration is unavailable. Ask the researcher to review and save the study.' },
+    { error: 'Study configuration is unavailable.' },
     { status: 503 }
   );
 }
@@ -65,11 +64,11 @@ export async function loadCanonicalStudy(opts: {
     return { ok: false, response: NextResponse.json({ error: 'Study not found or no longer active' }, { status: 404 }) };
   }
 
+  // A stored configuration was validated when it was saved and is trusted
+  // here; only its identity is checked, never this version's save rules.
   const study = loaded.study;
-  const validated = validateStudyConfig(study.config);
   if (
-    !validated.ok
-    || study.id !== studyId
+    study.id !== studyId
     || study.config.id !== studyId
     || !Number.isSafeInteger(study.revision)
     || study.revision < 1
@@ -77,7 +76,7 @@ export async function loadCanonicalStudy(opts: {
     logRequestEvent({ event: 'route.failure', route: 'canonical-study', errorType: 'MalformedStudy' });
     return { ok: false, response: malformedStudyResponse() };
   }
-  return { ok: true, study: { ...study, config: validated.config } };
+  return { ok: true, study };
 }
 
 /**

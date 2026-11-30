@@ -139,7 +139,7 @@ Before rollback, stop collection and explicitly change affected studies to **Off
 
 Changing study configuration advances its revision and invalidates links and participant sessions issued for the previous revision. Generate and distribute a new link after a consequential edit. Pausing/resuming collection and unchanged saves do not advance the revision.
 
-If a release removes your study's configured model from the supported choices, open **Edit study** and explicitly select a replacement before reopening participant access. Follow the [5.4.6 migration steps](releases/v5.4.6.md#upgrade-an-existing-study) for existing interviews and consent.
+The models listed in study setup are suggestions, not a limit. A study keeps its saved model when a release drops it from the list: the form shows it as saved and not one of the listed models, interviews and analysis keep using it, and saving the study keeps it. Whether a model still exists is the provider's answer. When the provider stops serving it, the turn or analysis that uses it fails with that provider's error, and you choose another model when you are ready.
 
 **New study**, **Edit study** and **Duplicate for testing** have separate draft identities. Reloading an edit loads the matching saved study. A restored stale draft requires review before saving. Duplicate copies configuration only, not interviews, links or analysis. Preview still runs the saved revision.
 

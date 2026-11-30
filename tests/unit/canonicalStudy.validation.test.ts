@@ -42,21 +42,27 @@ describe('canonical study validation', () => {
     expect(getStudy).toHaveBeenCalledWith(study.id);
   });
 
-  it('fails closed on malformed legacy canonical configuration', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const study = makeStoredStudy({ id: 'study-malformed' });
+  it('trusts a stored configuration this version would not save: reading never re-validates it', async () => {
+    const study = makeStoredStudy({ id: 'study-older' });
     study.config.id = study.id;
-    (study.config as unknown as Record<string, unknown>).aiProvider = 'unknown-provider';
+    study.config.aiModel = 'gemini-2.0-flash';
+    study.config.interviewerInstructions = '';
     getStudy.mockResolvedValue(found(study));
 
-    const result = await loadCanonicalStudy({
-      store,
-      tokenStudyId: study.id,
-    });
+    const result = await loadCanonicalStudy({ store, tokenStudyId: study.id });
+
+    expect(result).toMatchObject({ ok: true, study: { config: { aiModel: 'gemini-2.0-flash' } } });
+  });
+
+  it('fails closed on a stored configuration whose identity does not match', async () => {
+    const study = makeStoredStudy({ id: 'study-identity' });
+    study.config.id = 'another-study';
+    getStudy.mockResolvedValue(found(study));
+
+    const result = await loadCanonicalStudy({ store, tokenStudyId: study.id });
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.response.status).toBe(503);
-    expect(errorSpy).toHaveBeenCalled();
   });
 });
 
@@ -356,13 +362,4 @@ it('serves participants after clearing instructions, with no stored empty-string
   const result = await loadCanonicalStudy({ store, tokenStudyId: study.id });
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.study.config.interviewerInstructions).toBeUndefined();
-});
-
-it('fails closed if a malformed stored empty instruction field is encountered', async () => {
-  const study = makeStoredStudy();
-  study.config.interviewerInstructions = '';
-  getStudy.mockResolvedValue(found(study));
-  const result = await loadCanonicalStudy({ store, tokenStudyId: study.id });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.response.status).toBe(503);
 });
