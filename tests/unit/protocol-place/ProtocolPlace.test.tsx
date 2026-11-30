@@ -47,6 +47,9 @@ function rewriteFirstQuestion(words: string) {
   fireEvent.change(screen.getByRole('textbox', { name: 'What to ask' }), { target: { value: words } });
 }
 
+/** The text under one label of a `Changes` pair: what that side says, with its marked words. */
+const sideOf = (container: HTMLElement, label: string) => within(container).getByText(label).nextElementSibling as HTMLElement;
+
 const unfold = (title: string) => fireEvent.click(within(region(title)).getByRole('button', { name: `Show ${title}` }));
 
 afterEach(() => {
@@ -173,11 +176,17 @@ describe('the Protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const stale = await screen.findByRole('region', { name: 'Ana Silva saved version 2 while you were editing; your draft is still here.' });
+    expect(screen.getByText('Your draft started from version 1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     const consentDifference = within(stale).getByText('Consent page (English)').parentElement!;
-    expect(within(consentDifference).getByText('Saved version (2)').nextElementSibling).toHaveTextContent('Ana’s first block.');
-    expect(within(consentDifference).getByText('My draft').nextElementSibling).toHaveTextContent('This study asks teachers how they use AI in lessons.');
+    const theirs = sideOf(consentDifference, 'Saved version (2), block 1');
+    expect(theirs).toHaveTextContent(/^removed: Ana’s first block\.$/);
+    expect(theirs).toHaveAttribute('lang', 'en');
+    expect(sideOf(consentDifference, 'Your draft, block 1')).toHaveTextContent(/added: This study asks teachers how they use AI in lessons\./);
     const guideDifference = within(stale).getByText('Interview guide').parentElement!;
-    expect(within(guideDifference).getByText('My draft').nextElementSibling).toHaveTextContent('When did AI first come into your lessons?');
+    const question = sideOf(guideDifference, 'Your draft, item 3');
+    expect(question).toHaveTextContent('Question: added: When did AI added: first come into your lessons?');
+    expect(sideOf(guideDifference, 'Saved version (2), item 3')).toHaveTextContent('Question: removed: How did removed: you first use AI removed: in a lesson?');
 
     fireEvent.click(within(stale).getByRole('button', { name: 'Save my draft as the next version' }));
     expect(await screen.findByText('Saved as version 3. Anyone opening the participant link now will see this version.')).toBeInTheDocument();
@@ -213,8 +222,8 @@ describe('the Protocol place', () => {
     expect(within(consent()).queryByText('Written in tab A.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const stale = await screen.findByRole('region', { name: 'You saved version 2 in another tab while you were editing here; this draft is still here.' });
-    expect(within(within(stale).getByText('Consent page (English)').parentElement!).getByText('Saved version (2)').nextElementSibling)
-      .toHaveTextContent('Written in tab A.');
+    expect(sideOf(within(stale).getByText('Consent page (English)').parentElement!, 'Saved version (2), block 1'))
+      .toHaveTextContent('removed: Written in removed: tab A.');
   });
 
   it('restores only this person’s draft from this starting version, and only for someone who can edit', () => {

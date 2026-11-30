@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { Button, Choice, Facts, Label, Verbatim } from '@/components/ui';
+import { Button, Choice, ChoiceList, Facts, Label, Section, Verbatim, type SectionFold } from '@/components/ui';
 import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { splitConsent, splitGuide } from '@/lib/protocol/paste';
@@ -17,7 +17,7 @@ import { REASONING_EFFORTS } from '@/lib/providers/effort';
 import { VOICE_INPUT_MODES } from '@/types';
 import { BlockList } from './BlockList';
 import { useAnnounce } from './Announcer';
-import { AddMenu, LanguageSwitch, PasteTarget, Section, Select, TextArea, TextField, type Fold } from './controls';
+import { AddMenu, LanguageSwitch, PasteTarget, Select, TextArea, TextField } from './controls';
 import type { SentenceOffer } from './draftStore';
 import { modelName, Models, oneModel } from './Models';
 import { ConsentPage, Preview, ThankYouPage } from './ParticipantPages';
@@ -114,7 +114,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
     <Section id="consent" title={S.consent.title} intro={S.consent.intro} aside={preview}>
       <LanguageSwitch languages={draft.languages} value={language} onChange={setLanguage} />
       {canEdit ? (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-4">
           <TextField
             id="consent-label"
             label={S.consent.label}
@@ -216,6 +216,7 @@ function GuideItemEditor({ item, update }: { item: GuideItem; update: (next: Gui
         </label>
         <TextArea
           label={S.guide.profileOptions}
+          hint={S.guide.profileOptionsHint}
           value={(field.options ?? []).join('\n')}
           onChange={(text) => {
             const options = text.split('\n');
@@ -234,7 +235,7 @@ function GuideItemEditor({ item, update }: { item: GuideItem; update: (next: Gui
         onChange={(kind) => update({ ...item, kind })}
       />
       <TextArea label={S.guide.textField} value={item.text} onChange={(text) => update({ ...item, text })} />
-      <TextArea label={S.guide.probesField} value={item.probes.join('\n')} onChange={(text) => update({ ...item, probes: text === '' ? [] : text.split('\n') })} />
+      <TextArea label={S.guide.probesField} hint={S.guide.oneLine} value={item.probes.join('\n')} onChange={(text) => update({ ...item, probes: text === '' ? [] : text.split('\n') })} />
     </div>
   );
 }
@@ -377,6 +378,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
           <TextField
             id="researcher-contact"
             label={S.thankYou.contact}
+            hint={S.thankYou.contactHint}
             value={draft.researcherContact ?? ''}
             onChange={(researcherContact) => change((d) => ({ ...d, researcherContact }))}
           />
@@ -393,7 +395,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
   );
 }
 
-export function AboutSection({ draft, change, canEdit, list, fold }: Common & { fold: Fold }) {
+export function AboutSection({ draft, change, canEdit, list, fold }: Common & { fold: SectionFold }) {
   const focus = list('topics');
   return (
     <Section id="about" title={S.about.title} intro={S.about.intro} fold={fold}>
@@ -432,7 +434,7 @@ export function AboutSection({ draft, change, canEdit, list, fold }: Common & { 
   );
 }
 
-export function CodebookSection({ draft, change, canEdit, list, personId, fold }: Common & { personId: string; fold: Fold }) {
+export function CodebookSection({ draft, change, canEdit, list, personId, fold }: Common & { personId: string; fold: SectionFold }) {
   const focus = list('codebook');
   const codebook = draft.reading.codebook;
   const setCodebook = (next: Code[]) => change((d) => ({ ...d, reading: { ...d.reading, codebook: next } }));
@@ -531,7 +533,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
   usedOffers: readonly SentenceOffer[];
   onUseOffer: (offer: SentenceOffer, text: StartingText) => void;
   addedOffer: { offer: SentenceOffer; index: number } | null;
-  fold: Fold;
+  fold: SectionFold;
 }) {
   const [adding, setAdding] = useState<InterviewLanguage | ''>('');
   const focus = list('languages');
@@ -606,20 +608,20 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
       />
 
       <div>
-        <Choice
+        <ChoiceList
           legend={s.voice}
           value={draft.voice}
-          options={VOICE_INPUT_MODES.map((mode) => ({ value: mode, label: s.voiceMode[mode] }))}
+          groups={[{ options: VOICE_INPUT_MODES.map((mode) => ({ value: mode, label: s.voiceMode[mode] })) }]}
           onChange={(voice) => change((d) => ({ ...d, voice }))}
         />
         <SentenceOfferLine {...offerProps} setting="voice" />
       </div>
 
       <div>
-        <Choice
+        <ChoiceList
           legend={s.unfinished}
           value={draft.unfinished}
-          options={(['discard', 'keep'] as const).map((mode) => ({ value: mode, label: s.unfinishedMode[mode] }))}
+          groups={[{ options: (['discard', 'keep'] as const).map((mode) => ({ value: mode, label: s.unfinishedMode[mode] })) }]}
           onChange={(unfinished) => change((d) => ({ ...d, unfinished }))}
         />
         <SentenceOfferLine {...offerProps} setting="unfinished" />
@@ -627,7 +629,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
 
       <div className="space-y-3">
         <h3 className="font-sans text-body font-semibold text-ink-900">{s.reading}</h3>
-        <TextArea id="reading-focus" label={s.focus} rows={4} value={draft.reading.focus} onChange={(focusText) => change((d) => ({ ...d, reading: { ...d.reading, focus: focusText } }))} />
+        <TextArea id="reading-focus" label={s.focus} hint={s.focusHint} rows={4} value={draft.reading.focus} onChange={(focusText) => change((d) => ({ ...d, reading: { ...d.reading, focus: focusText } }))} />
         <Select
           label={s.readingLanguage}
           value={draft.reading.language}

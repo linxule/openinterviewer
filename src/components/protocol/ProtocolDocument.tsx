@@ -5,7 +5,7 @@ import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { inLanguages } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
 import { useAnnounce } from './Announcer';
-import type { Fold } from './controls';
+import type { SectionFold } from '@/components/ui';
 import type { SentenceOffer } from './draftStore';
 import {
   AboutSection,
@@ -73,7 +73,7 @@ export function ProtocolDocument({ draft, change, canEdit, personId, state, offe
     onActive: (index) => setActive(index === null ? (active?.list === name ? null : active) : { list: name, index }),
   });
 
-  const fold = (id: Folded, summary: ReactNode): Fold => ({
+  const fold = (id: Folded, summary: ReactNode): SectionFold => ({
     open: opened.has(id),
     summary,
     onToggle: () => {

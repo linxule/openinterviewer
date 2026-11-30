@@ -1,7 +1,7 @@
 'use client';
 
-import { useId, useState } from 'react';
-import { Button, Coordinate, Facts } from '@/components/ui';
+import { useState } from 'react';
+import { Button, ChoiceList, Coordinate, Facts } from '@/components/ui';
 import { JOBS, type Job, type ModelChoice, type Protocol } from '@/lib/protocol/types';
 import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import type { AIProviderType } from '@/types';
@@ -83,51 +83,43 @@ export function Models({ draft, change, canEdit }: { draft: Protocol; change: Ch
   );
 }
 
-/** The named models of each service as radio buttons, then a way to type an identifier the list lacks. */
+const OTHER = 'other';
+
+/** The named models of each service, one radio group, then a way to type an identifier the list lacks. */
 function ModelChooser({ legend, value, onChoose, onDone }: {
   legend: string;
   value: ModelChoice;
   onChoose: (choice: ModelChoice) => void;
   onDone: () => void;
 }) {
-  const name = useId();
   const listed = PROVIDER_MODELS[value.provider].some((model) => model.id === value.model);
   const [other, setOther] = useState(!listed);
+  const key = (choice: ModelChoice) => `${choice.provider}\u0000${choice.model}`;
+  const choose = (picked: string) => {
+    if (picked === OTHER) return setOther(true);
+    const [provider, model] = picked.split('\u0000') as [AIProviderType, string];
+    setOther(false);
+    onChoose({ provider, model });
+  };
   return (
-    <fieldset className="mt-2 space-y-4 border-l border-ink-300 pl-4">
-      <legend className="sr-only">{legend}</legend>
-      {PROVIDER_OPTIONS.map((provider) => (
-        <div key={provider.id} role="group" aria-label={provider.label} className="space-y-1">
-          <p aria-hidden="true" className="font-sans text-meta font-semibold text-ink-700">{provider.label}</p>
-          <ul>
-            {PROVIDER_MODELS[provider.id].map((model) => {
-              const checked = !other && value.provider === provider.id && value.model === model.id;
-              return (
-                <li key={model.id}>
-                  <label className="flex min-h-11 cursor-pointer items-baseline gap-3 py-1 md:min-h-9">
-                    <input
-                      type="radio"
-                      name={name}
-                      checked={checked}
-                      onChange={() => { setOther(false); onChoose({ provider: provider.id, model: model.id }); }}
-                      className="translate-y-0.5 accent-action"
-                    />
-                    <span className="min-w-0 font-sans">
-                      <span className={checked ? 'text-body font-medium text-ink-900' : 'text-body text-ink-900'}>{model.label}</span>
-                      <span className="text-meta text-ink-500"> · {model.desc}</span>
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-      <div className="space-y-2">
-        <label className="flex min-h-11 cursor-pointer items-baseline gap-3 py-1 md:min-h-9">
-          <input type="radio" name={name} checked={other} onChange={() => setOther(true)} className="translate-y-0.5 accent-action" />
-          <span className="font-sans text-body text-ink-900">{S.models.other}</span>
-        </label>
+    <div className="mt-2 space-y-3 border-l border-ink-300 pl-4">
+      <ChoiceList
+        legend={legend}
+        hideLegend
+        value={other ? OTHER : key(value)}
+        onChange={choose}
+        groups={[
+          ...PROVIDER_OPTIONS.map((provider) => ({
+            label: provider.label,
+            options: PROVIDER_MODELS[provider.id].map((model) => ({
+              value: key({ provider: provider.id, model: model.id }),
+              label: model.label,
+              description: model.desc,
+            })),
+          })),
+          { options: [{ value: OTHER, label: S.models.other }] },
+        ]}
+      >
         {other ? (
           <div className="grid gap-3 pl-7 sm:grid-cols-[12rem_minmax(0,1fr)]">
             <Select
@@ -136,11 +128,11 @@ function ModelChooser({ legend, value, onChoose, onDone }: {
               options={PROVIDER_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
               onChange={(provider) => onChoose({ provider, model: DEFAULT_MODEL_BY_PROVIDER[provider] })}
             />
-            <TextField mono label={S.models.otherId} value={value.model} onChange={(model) => onChoose({ ...value, model })} />
+            <TextField mono label={S.models.otherId} hint={S.models.otherIdHint} value={value.model} onChange={(model) => onChoose({ ...value, model })} />
           </div>
         ) : null}
-      </div>
+      </ChoiceList>
       <Button variant="text" onClick={onDone}>{S.actions.done}</Button>
-    </fieldset>
+    </div>
   );
 }

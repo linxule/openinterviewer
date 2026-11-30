@@ -4,7 +4,7 @@
 // moved and edited, shows as removed from one place and added at another.
 // Nothing here merges.
 
-import { LANGUAGE_ENGLISH_NAMES } from '@/lib/i18n/languages';
+import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { JOBS, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
 import { modelName } from '../Models';
 import { S } from '../strings';
@@ -17,8 +17,22 @@ export interface DifferenceLine {
 
 export interface Difference {
   section: string;
+  /** `words` where a participant reads the text: the consent and thank-you pages. */
+  voice: 'words' | 'interface';
+  /** The language tag of a participant's text. */
+  lang?: string;
+  /** What a numbered line is called in its section: "block 2", "item 4". */
+  noun?: string;
   saved: DifferenceLine[];
   draft: DifferenceLine[];
+}
+
+interface Listed {
+  section: string;
+  lines: string[];
+  position: (at: number) => number | null;
+  language?: InterviewLanguage;
+  noun?: string;
 }
 
 const words = (text: LocalizedText, language: keyof LocalizedText) => text[language]?.trim() || '';
@@ -33,9 +47,11 @@ const listed = (at: number) => at + 1;
 const unlisted = () => null;
 
 /** The protocol as named lists of text, in the order the place shows them. */
-function sections(protocol: Protocol, languages: Protocol['languages']): { section: string; lines: string[]; position: (at: number) => number | null }[] {
-  const consent = languages.map((language) => ({
+function sections(protocol: Protocol, languages: Protocol['languages']): Listed[] {
+  const consent = languages.map((language): Listed => ({
     section: `${S.consent.title} (${LANGUAGE_ENGLISH_NAMES[language]})`,
+    language,
+    noun: S.stale.noun.block,
     lines: [
       `${S.consent.label}: ${words(protocol.consent.label, language)}`,
       ...protocol.consent.blocks.map((block) => words(block.text, language)),
@@ -44,8 +60,9 @@ function sections(protocol: Protocol, languages: Protocol['languages']): { secti
     // The label and the accept button are not numbered blocks.
     position: (at: number) => (at === 0 || at === protocol.consent.blocks.length + 1 ? null : at),
   }));
-  const thankYou = languages.map((language) => ({
+  const thankYou = languages.map((language): Listed => ({
     section: `${S.thankYou.title} (${LANGUAGE_ENGLISH_NAMES[language]})`,
+    language,
     lines: [words(protocol.thankYou, language)],
     position: unlisted,
   }));
@@ -62,13 +79,14 @@ function sections(protocol: Protocol, languages: Protocol['languages']): { secti
       position: unlisted,
     },
     ...consent,
-    { section: S.guide.title, lines: protocol.guide.map(guideItemText), position: listed },
-    { section: S.instructions.title, lines: protocol.instructions.map((block) => `${block.title}\n${block.text}`), position: listed },
+    { section: S.guide.title, lines: protocol.guide.map(guideItemText), position: listed, noun: S.stale.noun.item },
+    { section: S.instructions.title, lines: protocol.instructions.map((block) => `${block.title}\n${block.text}`), position: listed, noun: S.stale.noun.item },
     ...thankYou,
     {
       section: S.codebook.title,
       lines: protocol.reading.codebook.map((code) => `${code.label}${code.definition ? `: ${code.definition}` : ''}`),
       position: listed,
+      noun: S.stale.noun.code,
     },
     {
       section: s.title,
@@ -119,6 +137,9 @@ export function protocolDifferences(saved: Protocol, draft: Protocol): Differenc
     if (a.length === 0 && b.length === 0) return [];
     return [{
       section: section.section,
+      voice: section.language ? 'words' as const : 'interface' as const,
+      lang: section.language ? LANGUAGE_TAGS[section.language] : undefined,
+      noun: section.noun,
       saved: a.map((at) => ({ position: section.position(at), text: section.lines[at] })),
       draft: b.map((at) => ({ position: after[index].position(at), text: after[index].lines[at] })),
     }];

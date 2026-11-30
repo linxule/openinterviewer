@@ -1,19 +1,19 @@
 'use client';
 
 import { useId } from 'react';
-import { Button, Label, Notice } from '@/components/ui';
+import { Button, Changes, Label, Notice } from '@/components/ui';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { S } from '../strings';
-import { protocolDifferences, type DifferenceLine } from './differences';
+import { protocolDifferences, type Difference, type DifferenceLine } from './differences';
 
 /**
  * Someone saved a version after this draft started: who (or "you, in another
- * tab"), then what their version and this draft each say where they differ,
- * as text one after the other, then a choice. Nothing merges.
+ * tab"), then, where they differ, both texts with the differing words marked
+ * (`Changes`), then a choice. Nothing merges.
  */
 export function SavedElsewhere({ current, by, self, draft, onUseSaved, onSaveMine, saving }: {
   current: StudyRevision;
-  /** Their name; null while names are still coming. */
+  /** Their name; null if the reply did not name them. */
   by: string | null;
   /** The person saved it themselves, in another tab. */
   self: boolean;
@@ -45,10 +45,18 @@ export function SavedElsewhere({ current, by, self, draft, onUseSaved, onSaveMin
         <div className="mt-3 space-y-4">
           <h3 className="sr-only">{S.stale.lists}</h3>
           {differences.map((difference) => (
-            <div key={difference.section} className="space-y-2 border-t border-ink-300 pt-3">
+            <div key={difference.section} className="space-y-3 border-t border-ink-300 pt-3">
               <Label className="block">{difference.section}</Label>
-              <Side title={S.stale.savedVersion(number)} lines={difference.saved} />
-              <Side title={S.stale.myDraft} lines={difference.draft} />
+              {pairs(difference).map(([saved, mine], index) => (
+                <div key={index} className="whitespace-pre-wrap">
+                  <Changes
+                    voice={difference.voice}
+                    lang={difference.lang}
+                    before={{ label: side(S.stale.savedVersion(number), saved, mine, difference), text: saved?.text ?? '' }}
+                    after={{ label: side(S.stale.myDraft, mine, saved, difference), text: mine?.text ?? '' }}
+                  />
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -57,22 +65,14 @@ export function SavedElsewhere({ current, by, self, draft, onUseSaved, onSaveMin
   );
 }
 
-function Side({ title, lines }: { title: string; lines: DifferenceLine[] }) {
-  return (
-    <div>
-      <h4 className="font-sans text-meta font-semibold text-ink-900">{title}</h4>
-      {lines.length === 0 ? (
-        <p className="font-sans text-body text-ink-500">{S.stale.nothing}</p>
-      ) : (
-        <ul className="space-y-1">
-          {lines.map((line, index) => (
-            <li key={index} className="flex gap-2 font-sans text-body text-ink-900">
-              {line.position !== null ? <span className="w-6 shrink-0 tabular-nums text-ink-500">{line.position}</span> : null}
-              <span className="min-w-0 whitespace-pre-wrap">{line.text}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+/** The differing lines of the saved version and the draft, side by side in order; one side may have none. */
+function pairs(difference: Difference): [DifferenceLine | undefined, DifferenceLine | undefined][] {
+  const count = Math.max(difference.saved.length, difference.draft.length);
+  return Array.from({ length: count }, (_, index) => [difference.saved[index], difference.draft[index]]);
+}
+
+/** "Saved version (4), block 1", or "Your draft, block 3: not there" when that side has no such line. */
+function side(label: string, line: DifferenceLine | undefined, other: DifferenceLine | undefined, difference: Difference): string {
+  if (!line) return S.stale.absent(S.stale.at(label, difference.noun, other?.position ?? null), S.stale.nothing);
+  return S.stale.at(label, difference.noun, line.position);
 }

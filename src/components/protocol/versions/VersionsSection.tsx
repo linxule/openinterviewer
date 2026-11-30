@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Empty, Register, RegisterRow, Time } from '@/components/ui';
+import { Empty, Register, RegisterRow, Section, Time } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { RevisionSummary } from '@/lib/storage/methods';
-import { Section } from '../controls';
 import type { ProtocolPort } from '../store';
 import { S } from '../strings';
 import { savedBy } from './people';

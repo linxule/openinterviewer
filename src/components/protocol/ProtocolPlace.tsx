@@ -270,7 +270,9 @@ function Place({ frame: { studyId, role }, projectId, person, start, port, versi
 
   return (
     <div>
-      {base.revision && by !== null ? (
+      {notice?.kind === 'stale' ? (
+        <p className="font-sans text-meta text-ink-700">{S.version.startedFrom(base.number)}</p>
+      ) : base.revision && by !== null ? (
         <VersionLine version={base.number} by={by} at={base.revision.createdAt} />
       ) : base.revision ? (
         <p className="font-sans text-meta text-ink-500">{S.versions.row(base.number)}</p>
@@ -318,9 +320,12 @@ function Place({ frame: { studyId, role }, projectId, person, start, port, versi
         <div className="mt-12">
           <ActionBar status={status}>
             <Button onClick={tryIt}>{S.actions.tryIt}</Button>
-            <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
-              {saving ? S.actions.saving : S.actions.save}
-            </Button>
+            {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
+            {notice?.kind === 'stale' ? null : (
+              <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
+                {saving ? S.actions.saving : S.actions.save}
+              </Button>
+            )}
           </ActionBar>
         </div>
       ) : (
@@ -351,7 +356,8 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
       );
     case 'refused':
       return (
-        <Notice tone="error" actions={<Button variant="text" onClick={() => onShow(notice.problems[0])}>{S.actions.showMe}</Button>}>
+        // Neutral: the draft is kept and nothing failed; the save waits on the words (SYSTEM.md, Notice).
+        <Notice actions={<Button variant="text" onClick={() => onShow(notice.problems[0])}>{S.actions.showMe}</Button>}>
           <p>{refusalWords(notice.problems)}</p>
         </Notice>
       );

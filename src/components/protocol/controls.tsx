@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Choice, Field } from '@/components/ui';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { S } from './strings';
@@ -26,16 +26,17 @@ export function TextField({ id, label, value, onChange, hint, lang, voice = 'int
         lang={lang}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className={voice === 'words' ? 'min-h-0 field-sizing-fixed' : mono ? 'font-mono text-coord' : undefined}
+        className={mono ? 'font-mono text-coord' : undefined}
       />
     </Field>
   );
 }
 
 /** A text area that grows with its words. */
-export function TextArea({ id, label, value, onChange, lang, voice = 'interface', rows = 2 }: {
+export function TextArea({ id, label, hint, value, onChange, lang, voice = 'interface', rows = 2 }: {
   id?: string;
   label: string;
+  hint?: string;
   value: string;
   onChange: (value: string) => void;
   lang?: string;
@@ -43,7 +44,7 @@ export function TextArea({ id, label, value, onChange, lang, voice = 'interface'
   rows?: number;
 }) {
   return (
-    <Field label={label} htmlFor={id} voice={voice}>
+    <Field label={label} htmlFor={id} hint={hint} voice={voice}>
       <textarea
         lang={lang}
         value={value}
@@ -142,61 +143,5 @@ export function PasteTarget({ label, hint, split, onAdd, voice = 'interface', la
         <Button onClick={() => { setText(''); setOpen(false); }}>{S.paste.cancel}</Button>
       </div>
     </div>
-  );
-}
-
-export interface Fold {
-  open: boolean;
-  onToggle: () => void;
-  /** What the section holds, in one line, while it is closed. */
-  summary: ReactNode;
-}
-
-/**
- * One section of the protocol document. With `fold`, a section a researcher
- * does not need on every visit shows one line of what it holds and opens in
- * place; nothing is behind a dialog.
- */
-export function Section({ id, title, intro, children, aside, fold }: {
-  id: string;
-  title: string;
-  intro?: string;
-  children: ReactNode;
-  /** The participant's page, beside the words on wide screens and after them on narrow ones. */
-  aside?: ReactNode;
-  fold?: Fold;
-}) {
-  const body = `${id}-body`;
-  const shown = !fold || fold.open;
-  return (
-    <section id={id} aria-labelledby={`${id}-heading`} className="scroll-mt-6 border-t border-ink-300 pt-7">
-      <div className={aside && shown ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-12' : undefined}>
-        <div className="min-w-0 space-y-4">
-          <div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-              <h2 id={`${id}-heading`} className="font-sans text-heading text-ink-900">{title}</h2>
-              {fold ? (
-                <Button
-                  variant="text"
-                  aria-expanded={fold.open}
-                  aria-controls={body}
-                  aria-label={`${fold.open ? S.fold.hide : S.fold.show} ${title}`}
-                  onClick={fold.onToggle}
-                >
-                  {fold.open ? S.fold.hide : S.fold.show}
-                </Button>
-              ) : null}
-            </div>
-            {fold && !fold.open ? (
-              <p className="mt-1 max-w-measure font-sans text-body text-ink-500">{fold.summary}</p>
-            ) : intro ? (
-              <p className="mt-1 max-w-measure font-sans text-body text-ink-500">{intro}</p>
-            ) : null}
-          </div>
-          {shown ? <div id={body} className="space-y-4">{children}</div> : null}
-        </div>
-        {aside && shown ? <div className="mt-6 lg:sticky lg:top-6 lg:mt-0 lg:self-start">{aside}</div> : null}
-      </div>
-    </section>
   );
 }
