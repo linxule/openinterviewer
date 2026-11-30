@@ -8,7 +8,7 @@ import { MAX_ANSWER_CHARS, type Turn } from '../../src/lib/conversation/types';
 import { RELEASE } from '../../src/lib/release';
 import { MODEL_INPUT_CHARS } from '../../src/lib/prompts/interview';
 import { count, randomHex64, sql, T0 } from './fixtures';
-import { beginTurn, SESSION_IDLE_MS } from '../../cloudflare/workspace/conversation';
+import { beginTurn, CLAIM_STALE_MS, SESSION_IDLE_MS } from '../../cloudflare/workspace/conversation';
 import { workspaceStub } from './helpers';
 import {
   answer,
@@ -38,6 +38,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -134,6 +135,21 @@ describe('a turn', () => {
     expect(await count('turns')).toBe(3);
   });
 
+  it('records nothing of a reply that comes after its claim went stale, though nobody read it as uncertain', async () => {
+    const sitting = await opened(provider, await saveStudy());
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    const held = provider.hold();
+    const running = answer(sitting, 'The reporting.', 'message-1', T0 + MINUTE);
+    await held.reached;
+    // The object's own clock passes the deadline and half a minute more while the call runs.
+    vi.setSystemTime(Date.now() + CLAIM_STALE_MS + 1);
+    held.release();
+
+    expect(await running).toEqual({ status: 'uncertain', forSeq: 2 });
+    expect(await sql('SELECT seq, role FROM turns ORDER BY seq')).toEqual([{ seq: 1, role: 'interviewer' }, { seq: 2, role: 'participant' }]);
+    expect(await sql('SELECT outcome FROM turn_attempts WHERE for_seq = 2')).toEqual([{ outcome: 'uncertain' }]);
+  });
+
   it('keeps the answer when the provider refuses, cannot be read, or may have run', async () => {
     const sitting = await opened(provider, await saveStudy());
 
@@ -162,13 +178,16 @@ describe('a turn', () => {
   });
 
   it('refuses an answer past the length bound or the budget before storing anything', async () => {
-    const sitting = await opened(provider, await saveStudy());
+    const sitting = await sit(await saveStudy());
+    // One call's room: the opening takes it.
+    const room = budget(1);
+    const ask = (request: Parameters<typeof turn>[1]) =>
+      workspaceStub().beginTurn({ sessionDigest: sitting.sessionDigest, request, budget: room, now: T0 + MINUTE });
+    provider.say('To begin, tell me about your work.');
+    expect((await ask({ kind: 'opening' })).status).toBe('recorded');
 
     expect(await answer(sitting, 'x'.repeat(MAX_ANSWER_CHARS + 1))).toEqual({ status: 'too-long' });
-    const limited = await workspaceStub().beginTurn({
-      sessionDigest: sitting.sessionDigest, request: { kind: 'answer', messageId: 'message-1', text: 'The reporting.' }, budget: budget(0), now: T0 + MINUTE,
-    });
-    expect(limited).toMatchObject({ status: 'limited' });
+    expect(await ask({ kind: 'answer', messageId: 'message-1', text: 'The reporting.' })).toMatchObject({ status: 'limited' });
 
     expect(await count('turns')).toBe(1);
     expect(provider.requests).toHaveLength(1);
