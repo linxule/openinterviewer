@@ -56,6 +56,14 @@ describe('the 6.0 methods on the object', () => {
     }
   });
 
+  it('an input that names no target is invalid before anyone is authorized, not a throw', async () => {
+    const stub = workspaceStub() as unknown as Record<string, (input: unknown) => Promise<{ status: string }>>;
+    expect(await stub.setDecision({ actor, target: null, change: null, expectedVersion: 0, now: T0 })).toEqual({ status: 'invalid' });
+    expect(await stub.readStudy({ actor, studyId: 7 })).toEqual({ status: 'invalid' });
+    expect(await stub.deleteProject({ actor, projectId: '', now: T0 })).toEqual({ status: 'invalid' });
+    expect(await stub.listMembers(null)).toEqual({ status: 'invalid' });
+  });
+
   it('a frozen workspace holds every researcher write and still answers every researcher read', async () => {
     const stub = workspaceStub();
     await call(stub, 'listProjects');

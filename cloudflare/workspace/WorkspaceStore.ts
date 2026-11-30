@@ -59,6 +59,25 @@ type InitState =
   | { status: 'identity-mismatch' }
   | { status: 'uninitialized' };
 
+/** The longest id a target may name; ids here are UUIDs, digests and short keys. */
+const MAX_TARGET_ID_CHARS = 200;
+
+/**
+ * The target an input names, or null when it names none: a missing or
+ * malformed input cannot be authorized against anything.
+ */
+function namedTarget<I>(target: (input: I) => AccessTarget, input: I): AccessTarget | null {
+  if (typeof input !== 'object' || input === null) return null;
+  let named: AccessTarget;
+  try {
+    named = target(input);
+  } catch {
+    return null;
+  }
+  const ids = Object.values(named);
+  return ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_TARGET_ID_CHARS) ? named : null;
+}
+
 /** A paid request may still be asked while the workspace drains; every other write needs it open. */
 const PAID_REQUESTS: ReadonlySet<ResearcherMethod> = new Set(['requestReading', 'requestCrossCase']);
 
@@ -186,20 +205,23 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   /**
    * The hold, then one transaction that checks the workspace's maintenance
    * state for this kind of work, authorizes, and runs the owning module's
-   * step. No step repeats either check.
+   * step. No step repeats either check. An input that names no target is
+   * `invalid` before any of it.
    */
   private async researcher<I extends { actor: Actor }, R>(
     method: ResearcherMethod,
     input: I,
     target: (input: I) => AccessTarget,
     step: (ws: WorkspaceContext, grant: Granted, input: I) => R | Promise<R>,
-  ): Promise<R | Held | Exclude<Grant, Granted>> {
+  ): Promise<R | Held | M.Invalid | Exclude<Grant, Granted>> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
+    const named = namedTarget(target, input);
+    if (!named) return { status: 'invalid' };
     return this.ctx.storage.transaction(async () => {
       const open = gate(this.ws, researcherOperation(method));
       if (!open.ok) return { status: 'held', reason: open.reason };
-      const grant = authorize(this.ws, input.actor, METHOD_ACTIONS[method], target(input));
+      const grant = authorize(this.ws, input.actor, METHOD_ACTIONS[method], named);
       return grant.status === 'granted' ? step(this.ws, grant, input) : grant;
     });
   }
