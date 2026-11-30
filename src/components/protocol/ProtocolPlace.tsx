@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActionBar, Button, Notice, StudyFrame, VersionLine, type StudyFrameProps } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
@@ -169,7 +169,8 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  useEffect(() => {
+  // In the commit that draws it: a notice can take the place of the Save that had focus.
+  useLayoutEffect(() => {
     if (notice && notice.kind !== 'restored') noticeRef.current?.focus();
   }, [notice]);
 

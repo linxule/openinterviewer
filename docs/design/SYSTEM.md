@@ -108,7 +108,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `Empty` | Nothing here yet, as one sentence and at most one action: "No participant link yet." Also a whole empty place, under its `PageHeading`. | Explaining the feature. |
 | **Speaking up** | | |
 | `Notice` | The one thing that stops the person, with what they can do about it, set as the opposite page (ink where the paper was). One per screen. `tone="error"` only when something failed; what is missing or in conflict is neutral. | Success ("Saved" is a sentence in place), or a second notice. |
-| `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. After confirming, law 14: a sentence returned from `onConfirm` is said there and takes focus; otherwise focus returns to the trigger, or to its row if the action took the trigger away. | Anything reversible: just do it and offer Undo. |
+| `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. After confirming, law 14: a sentence returned from `onConfirm` is said there and takes focus; otherwise focus stays where the place moved it, or returns to the trigger. A place whose action takes the trigger away moves focus itself. | Anything reversible: just do it and offer Undo. |
 | `Announcer`, `useAnnounce` | A place's one polite live region: wrap the place once; `useAnnounce()("Moved to position 2 of 6.")` speaks without moving focus. | What the person must see (a sentence in place). |
 | `Disclosure` | What a participant is told about the interview itself (a practice, a preview, synthetic), inside a heavy dashed outline: nobody stands behind it yet. | Researcher-only warnings (`Notice`). |
 
@@ -189,7 +189,7 @@ Removing an entry is the fix.
 11. Only say what is known.
 12. A participant's page is Paper, on its study's colour.
 13. A label names a field in one to four words ("Unfinished interviews"). A question or a sentence is the section's intro, not a label in capitals.
-14. After an action, focus lands on the sentence that says what happened, and that sentence is not also in a live region, so it is heard once. `ActionBar` (its `outcome`) and `ConfirmInPlace` (a sentence returned from `onConfirm`) do this; a place that says an outcome elsewhere moves focus to it the same way. When no sentence follows, focus returns to what was acted on, or to its row if that is gone.
+14. After an action, focus lands on the sentence that says what happened, and that sentence is not also in a live region, so it is heard once. `ActionBar` (its `outcome`) and `ConfirmInPlace` (a sentence returned from `onConfirm`) do this; a place that says an outcome elsewhere moves focus to it the same way. When no sentence follows, focus returns to what was acted on; a place whose action removes it moves focus itself. Focus that follows a reply moves in the change that draws it (`useFocusNext`), never a moment later with focus left on the page.
 
 ## Keep and kill
 

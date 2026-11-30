@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Button,
   ConfirmInPlace,
@@ -101,7 +101,8 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
   const [confirmed, setConfirmed] = useState<{ collecting: Collecting; since: StudyFound } | null>(null);
   const collecting = confirmed?.since === found ? confirmed.collecting : study.collecting;
 
-  useEffect(() => {
+  // In the commit that draws it: ending the last interview takes away the control that had focus.
+  useLayoutEffect(() => {
     if (endOutcome) endOutcomeRef.current?.focus();
   }, [endOutcome]);
 

@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button, ConfirmInPlace, Empty, Field, Memo as MemoPart, Section } from '@/components/ui';
 import { personName, withPeople, type MemosPort } from '@/components/interviews/port';
-import { useAnnounce } from '@/components/ui';
+import { useAnnounce, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '@/lib/reading/types';
 import { S } from './strings';
@@ -67,10 +67,6 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
   const [message, setMessage] = useState<Message | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  // Where focus goes once the change that asked for it is drawn: the box, or the control that opened it.
-  // It is state, set with that change, so an effect left over from an earlier render cannot spend it too soon.
-  const [focus, setFocus] = useState<{ to: 'box' | 'add' | { edit: string } | { delete: string } } | null>(null);
-  const focused = useRef<typeof focus>(null);
   // The same target on every render that names the same thing, so it is read once.
   const [shownTarget, setShownTarget] = useState(target);
   if (targetKey(shownTarget) !== key) setShownTarget(target);
@@ -86,17 +82,14 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
     if (given !== targetKey(shownTarget)) void load();
   }, [given, shownTarget, load]);
 
-  // In the commit that drew the change: an effect would run a task later, with focus left on the page meanwhile.
-  useLayoutEffect(() => {
-    // Nothing is drawn until the memos have loaded: the box takes focus when it is there.
-    if (focus === null || focused.current === focus || loaded.status === 'loading') return;
-    focused.current = focus;
-    const next = focus.to;
-    if (next === 'box') return boxRef.current?.focus();
-    const control = next === 'add' ? '[data-memo-add]' : 'edit' in next ? `[data-memo-edit="${next.edit}"]` : `[data-memo-delete="${next.delete}"] button`;
-    const found = rootRef.current?.querySelector<HTMLElement>(control) ?? rootRef.current?.querySelector<HTMLElement>('[data-memo-add]');
-    if (found) found.focus();
-    else if (layout.kind === 'note') layout.onClosed();
+  // Where focus goes once the change that asked for it is drawn: the box, or the control that opened it.
+  // Nothing is drawn until the memos have loaded: the box takes focus when it is there.
+  const focusNext = useFocusNext((to: 'box' | 'add' | { edit: string } | { delete: string }) => {
+    if (loaded.status === 'loading') return null;
+    if (to === 'box') return boxRef.current;
+    const control = to === 'add' ? '[data-memo-add]' : 'edit' in to ? `[data-memo-edit="${to.edit}"]` : `[data-memo-delete="${to.delete}"] button`;
+    return rootRef.current?.querySelector<HTMLElement>(control) ?? rootRef.current?.querySelector<HTMLElement>('[data-memo-add]')
+      ?? (layout.kind === 'note' ? { focus: layout.onClosed } : null);
   });
 
   const say = (next: Message) => {
@@ -105,21 +98,21 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
   };
 
   const open = (next: NonNullable<Box>) => {
-    setFocus({ to: 'box' });
+    focusNext('box');
     setMessage(null);
     setBox(next);
   };
 
   useImperativeHandle(ref, () => ({
     add: () => {
-      setFocus({ to: 'box' });
+      focusNext('box');
       setMessage(null);
       setBox({ memoId: null, text: '' });
     },
-  }), []);
+  }), [focusNext]);
 
   const close = () => {
-    setFocus({ to: box?.memoId ? { edit: box.memoId } : 'add' });
+    focusNext(box?.memoId ? { edit: box.memoId } : 'add');
     setBox(null);
   };
 
@@ -161,12 +154,12 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
   const remove = async (memo: Memo) => {
     const reply = await port.deleteMemo({ memoId: memo.id });
     if (reply.status === 'deleted') {
-      setFocus({ to: 'add' });
+      focusNext('add');
       setLoaded((current) => (current.status === 'memos' ? { status: 'memos', memos: current.memos.filter((entry) => entry.id !== memo.id) } : current));
       setMessage(null);
       announce(S.deleted);
     } else {
-      setFocus({ to: { delete: memo.id } });
+      focusNext({ delete: memo.id });
       say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'deleted' as const } : {}) });
     }
   };

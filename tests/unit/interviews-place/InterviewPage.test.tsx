@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { InterviewPage } from '@/components/interviews/InterviewPage';
 import type { InterviewsPort } from '@/components/interviews/port';
 import { positionsOf } from '@/lib/reading/positions';
 import { ANA, BEN, ROLES, shellFor, STUDIES, type As, type StudyName } from '@/app/dev/interviews/fixtures';
 import { memoryPort, type MemoryStudy } from '@/app/dev/interviews/memoryPort';
+import { focusWhenDrawn } from '../../fixtures/focus';
 
 const HREF = '/studies/study-classroom/interviews';
 
@@ -34,34 +35,6 @@ const turnText = (study: MemoryStudy, number: number, turn: number) =>
 
 function press(turn: number, key: string, shiftKey = false, times = 1) {
   for (let count = 0; count < times; count += 1) fireEvent.keyDown(words(turn), { key, shiftKey });
-}
-
-/**
- * Where focus is when `drawn()` first holds, on a machine so busy that every
- * task of React's scheduler overruns its slice: work React schedules after a
- * commit runs in a later task, after the page has been drawn.
- */
-async function focusWhenDrawn(drawn: () => boolean, act: () => void): Promise<Element | null> {
-  const real = performance.now.bind(performance);
-  let late = 0;
-  const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + (late += 6));
-  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  const acting = environment.IS_REACT_ACT_ENVIRONMENT;
-  try {
-    return await new Promise((resolve) => {
-      const watch = new MutationObserver(() => {
-        if (!drawn()) return;
-        watch.disconnect();
-        resolve(document.activeElement);
-      });
-      watch.observe(document.body, { childList: true, subtree: true, characterData: true });
-      act();
-      environment.IS_REACT_ACT_ENVIRONMENT = false;
-    });
-  } finally {
-    environment.IS_REACT_ACT_ENVIRONMENT = acting;
-    clock.mockRestore();
-  }
 }
 
 describe('the interview page', () => {

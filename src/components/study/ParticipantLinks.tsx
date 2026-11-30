@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Section, Time, useAnnounce } from '@/components/ui';
+import { useId, useRef, useState, type FormEvent } from 'react';
+import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Section, Time, useAnnounce, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { LinkListItem } from '@/lib/storage/methods';
 import { MAX_LINK_LABEL_CHARS, defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';
@@ -46,19 +46,11 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
   const nameRef = useRef<HTMLInputElement>(null);
   const madeRef = useRef<HTMLDivElement>(null);
   const saidRef = useRef<HTMLParagraphElement>(null);
-  const focusNext = useRef<'make' | 'name' | 'made' | 'said' | null>(null);
-
-  // Focus waits for its target: an effect left over from an earlier render must not use up the request.
-  useEffect(() => {
-    const target = focusNext.current && ({ make: makeRef, name: nameRef, made: madeRef, said: saidRef })[focusNext.current].current;
-    if (!target) return;
-    target.focus();
-    focusNext.current = null;
-  });
+  const focusNext = useFocusNext((to: 'make' | 'name' | 'made' | 'said') => ({ make: makeRef, name: nameRef, made: madeRef, said: saidRef })[to].current);
 
   const start = () => {
     setSaid(null);
-    focusNext.current = 'name';
+    focusNext('name');
     setForm({ fallback: defaultLinkLabel(Date.now()) });
   };
 
@@ -77,7 +69,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       setExpiry('never');
       setSaid(null);
       setForm(null);
-      focusNext.current = 'made';
+      focusNext('made');
       setMade({ link: reply.link, url: reply.url });
       return;
     }
@@ -88,7 +80,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
     announce(words);
     // The link may exist already: the list, read again, is where to look.
     if (reply.status === 'ambiguous') {
-      focusNext.current = 'make';
+      focusNext('make');
       setForm(null);
     }
   };
@@ -96,7 +88,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
   const revoke = async (link: ParticipantLink) => {
     const reply = await port.revokeLink({ linkId: link.id });
     if (reply.status === 'revoked' || reply.status === 'ambiguous') await reread();
-    focusNext.current = 'said';
+    focusNext('said');
     setSaid(reply.status === 'revoked'
       ? { words: S.links.revoked(link.label, reply), failed: false }
       : { words: S.refused[reply.status], failed: true });
@@ -127,7 +119,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
           <Choice legend={S.links.expires} value={expiry} options={EXPIRY_OPTIONS} onChange={setExpiry} />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="primary" aria-disabled={busy}>{busy ? S.links.submitting : S.links.submit}</Button>
-            <Button type="button" onClick={() => { setSaid(null); focusNext.current = 'make'; setForm(null); }}>{S.links.cancel}</Button>
+            <Button type="button" onClick={() => { setSaid(null); focusNext('make'); setForm(null); }}>{S.links.cancel}</Button>
           </div>
         </form>
       ) : null}

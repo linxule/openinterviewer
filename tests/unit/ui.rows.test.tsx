@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfirmInPlace, LinkLine, LinkMade, Notice, PersonLine } from '@/components/ui';
+import { focusWhenDrawn } from '../fixtures/focus';
 
 describe('Row controls', () => {
   it('name a row’s action with the row, for a screen reader, and keep the short word for the eye', () => {
@@ -26,36 +27,18 @@ describe('Row controls', () => {
 });
 
 describe('ConfirmInPlace after confirming', () => {
-  it('says the outcome where it was asked, and moves focus to it', async () => {
-    render(<ConfirmInPlace trigger="End all interviews now" question="End 3?" confirm="End them now" cancel="Keep them going" onConfirm={() => 'Ended 3: 1 kept as unfinished, 2 deleted.'} defaultOpen>They end mid-conversation.</ConfirmInPlace>);
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'End them now' }));
-    });
-    expect(screen.getByText('Ended 3: 1 kept as unfinished, 2 deleted.')).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'End all interviews now' })).toBeInTheDocument();
-  });
+  it('moves focus in the change that closes it: to the trigger when nothing is said, to the sentence when one is', async () => {
+    const outcome = 'Ended 3: 1 kept as unfinished, 2 deleted.';
+    const onConfirm = vi.fn<() => Promise<void | string>>().mockResolvedValueOnce(undefined).mockResolvedValueOnce(outcome);
+    render(<ConfirmInPlace trigger="End all interviews now" question="End 3?" confirm="End them now" cancel="Keep them going" onConfirm={onConfirm}>They end mid-conversation.</ConfirmInPlace>);
+    const trigger = () => screen.getByRole('button', { name: 'End all interviews now' });
+    const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'End them now' }));
 
-  it('moves focus to the row when the confirmed action took the trigger away', async () => {
-    function Links() {
-      const [revoked, setRevoked] = useState(false);
-      return (
-        <ul>
-          <LinkLine
-            name="Panel A"
-            facts={[revoked ? 'Revoked 2 Dec' : 'no expiry']}
-            controls={revoked ? undefined : (
-              <ConfirmInPlace trigger="Revoke" triggerVariant="text" question="Revoke Panel A?" confirm="Revoke Panel A" cancel="Keep it" onConfirm={() => setRevoked(true)} defaultOpen>Anyone opening it is turned away.</ConfirmInPlace>
-            )}
-          />
-        </ul>
-      );
-    }
-    render(<Links />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Revoke Panel A' }));
-    });
-    await waitFor(() => expect(screen.getByRole('listitem')).toHaveFocus());
-    expect(screen.getByRole('listitem')).toHaveTextContent('Revoked 2 Dec');
+    fireEvent.click(trigger());
+    expect(await focusWhenDrawn(() => screen.queryByRole('group') === null, confirm)).toBe(trigger());
+
+    fireEvent.click(trigger());
+    expect(await focusWhenDrawn(() => screen.queryByText(outcome) !== null, confirm)).toBe(screen.getByText(outcome));
   });
 });
 

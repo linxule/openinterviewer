@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Coordinate, Label, Rule, Turn, Verbatim } from '@/components/ui';
 import { COMPLETE_ENDINGS, type SessionEnd } from '@/lib/conversation/types';
 import { messagesFor } from '@/lib/i18n/messages';
@@ -26,7 +26,7 @@ export function Ending({ page, how, reference, closing }: {
   const reason = how === 'lapsed' ? m.lapsed : m.endedByResearcher;
   // The ending takes the place of the interview: a screen reader is told so.
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useLayoutEffect(() => heading.current?.focus(), []);
 
   return (
     <Sheet language={page.language} title={page.name} ground={page.ground}>

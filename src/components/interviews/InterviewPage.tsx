@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, ConfirmInPlace, Mark, StudyFrame, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
 import { Memos } from '@/components/memos/Memos';
 import { MarkingTurn } from '@/components/passages/MarkingTurn';
@@ -11,7 +11,7 @@ import { ReadingSection, type ShownReading } from '@/components/passages/Reading
 import { segments, shownPassages, type PassageDecision } from '@/components/passages/shown';
 import { S as P } from '@/components/passages/strings';
 import { nearestUnits, units, type Chosen } from '@/components/passages/words';
-import { Announcer, useAnnounce } from '@/components/ui';
+import { Announcer, useAnnounce, useFocusNext } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import type { TranscriptTurn } from '@/lib/reading/locate';
 import { positionsOf } from '@/lib/reading/positions';
@@ -114,7 +114,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   const [message, setMessage] = useState<{ words: string; check?: true } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Where focus goes once the page has drawn what was just done.
-  const focusNext = useRef<string | null>(null);
+  const focusNext = useFocusNext((selector: string) => rootRef.current?.querySelector<HTMLElement>(selector));
 
   const interviewId = page.status === 'found' ? page.interview.id : null;
 
@@ -184,17 +184,6 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     };
   }, [canWrite]);
 
-  // In the commit that drew the change: an effect would run a task later, with focus left on the page meanwhile.
-  useLayoutEffect(() => {
-    const selector = focusNext.current;
-    if (!selector) return;
-    const target = rootRef.current?.querySelector<HTMLElement>(selector);
-    if (target) {
-      focusNext.current = null;
-      target.focus();
-    }
-  });
-
   const codebook = useMemo(() => {
     const saved = current.protocol.reading.codebook;
     return [...saved, ...added.filter((code) => !saved.some((entry) => entry.id === code.id))];
@@ -225,7 +214,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     setMarks((shownMarks) => (shownMarks && shownMarks !== 'failed' ? { ...shownMarks, passages: [...shownMarks.passages, passage] } : shownMarks));
     setMarking(null);
     setPicked(null);
-    focusNext.current = `[data-passage="${passage.id}"]`;
+    focusNext(`[data-passage="${passage.id}"]`);
     if (passage.span) announce(P.mark.marked(passage.span.turn, code?.label ?? null));
   };
 
@@ -237,7 +226,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   };
 
   const stopMarking = (turn: number) => {
-    focusNext.current = `[data-mark-turn="${turn}"]`;
+    focusNext(`[data-mark-turn="${turn}"]`);
     setMarking(null);
   };
 
@@ -247,7 +236,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   };
 
   const afterDelete = () => {
-    focusNext.current = '[data-deleted]';
+    focusNext('[data-deleted]');
     setPage({ status: 'deleted' });
     announce(S.page.delete.deleted(number));
   };

@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
 import { Button } from './Button'
@@ -224,7 +224,7 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
   const sentenceId = useId()
   const ref = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('')
-  useEffect(() => {
+  useLayoutEffect(() => {
     ref.current?.focus()
   }, [])
   const copy = async () => {

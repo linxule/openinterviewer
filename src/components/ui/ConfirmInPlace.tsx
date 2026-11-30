@@ -1,7 +1,8 @@
 'use client'
 
-import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from './Button'
+import { useFocusNext } from './focus'
 
 /** The name of the row a control sits in ("Panel A", "Ben Okafor"), so its action can be named with it. */
 export const RowName = createContext<string | null>(null)
@@ -26,8 +27,9 @@ export interface ConfirmInPlaceProps {
   /**
    * Does it. Return the outcome as a sentence ("Ended 3: 1 kept as unfinished,
    * 2 deleted.") and it is said here, with focus on it. Return nothing and
-   * focus stays where the place put it, or, if it was lost, goes back to the
-   * trigger, or to its row if the action took the trigger away.
+   * focus stays where the place put it, or goes back to the trigger. A place
+   * whose action takes the trigger away moves focus itself, in the change
+   * that draws it.
    */
   onConfirm: () => void | string | Promise<void | string>
   /** Open from the first render, without moving focus (the specimen page). */
@@ -42,8 +44,8 @@ export interface ConfirmInPlaceProps {
  * A consequential action, confirmed where it was asked for: never a browser
  * dialog. Opening moves focus to the question so a screen reader hears the
  * consequence; keeping things as they are, or Escape, returns focus to the
- * trigger. After confirming, focus lands on the outcome or, failing that,
- * somewhere still on the page.
+ * trigger. After confirming, focus lands on the outcome, or back on the
+ * trigger.
  */
 export function ConfirmInPlace({
   trigger,
@@ -61,27 +63,19 @@ export function ConfirmInPlace({
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<string | null>(null)
   const questionId = useId()
-  const rootRef = useRef<HTMLDivElement>(null)
+  const groupRef = useRef<HTMLDivElement>(null)
   const questionRef = useRef<HTMLParagraphElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const outcomeRef = useRef<HTMLParagraphElement>(null)
-  const focusNext = useRef<'question' | 'trigger' | 'outcome' | null>(null)
-
-  useEffect(() => {
-    if (focusNext.current === 'question') questionRef.current?.focus()
-    if (focusNext.current === 'trigger') triggerRef.current?.focus()
-    if (focusNext.current === 'outcome') outcomeRef.current?.focus()
-    focusNext.current = null
-  }, [open, outcome])
+  const focusNext = useFocusNext((to: 'question' | 'trigger' | 'outcome') =>
+    ({ question: questionRef, trigger: triggerRef, outcome: outcomeRef })[to].current)
 
   const close = () => {
-    focusNext.current = 'trigger'
+    focusNext('trigger')
     setOpen(false)
   }
 
   const act = async () => {
-    // Where focus can go if the action removes this control: the row it sits in.
-    const home = rootRef.current?.closest<HTMLElement>('li, [data-confirm-home]') ?? null
     setBusy(true)
     let said: void | string
     try {
@@ -90,35 +84,27 @@ export function ConfirmInPlace({
       setBusy(false)
     }
     if (typeof said === 'string' && said) {
-      focusNext.current = 'outcome'
+      focusNext('outcome')
       setOutcome(said)
       setOpen(false)
       return
     }
+    // Focus the place has already moved stays there; a place that moves it in the same commit comes after this and wins.
+    const here = document.activeElement
+    if (!here || here === document.body || groupRef.current?.contains(here)) focusNext('trigger')
     setOpen(false)
-    // After the place has had its turn: a place that said the outcome itself keeps focus there.
-    setTimeout(() => {
-      const lost = !document.activeElement || document.activeElement === document.body
-      if (!lost) return
-      if (triggerRef.current?.isConnected) {
-        triggerRef.current.focus()
-      } else if (home?.isConnected) {
-        if (!home.hasAttribute('tabindex')) home.setAttribute('tabindex', '-1')
-        home.focus()
-      }
-    }, 0)
   }
 
   if (!open) {
     return (
-      <div ref={rootRef} className="contents">
+      <div className="contents">
         <Button
           ref={triggerRef}
           type="button"
           variant={triggerVariant}
           aria-label={row ? `${trigger} ${row}` : undefined}
           onClick={() => {
-            focusNext.current = 'question'
+            focusNext('question')
             setOutcome(null)
             setOpen(true)
           }}
@@ -136,7 +122,7 @@ export function ConfirmInPlace({
 
   return (
     <div
-      ref={rootRef}
+      ref={groupRef}
       role="group"
       aria-labelledby={questionId}
       onKeyDown={(event: KeyboardEvent) => {

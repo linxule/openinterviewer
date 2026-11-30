@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
 import { studyGround, type Ground } from '@/lib/protocol/ground'
@@ -23,7 +23,7 @@ export interface PageHeadingProps {
  */
 export function PageHeading({ title, actions }: PageHeadingProps) {
   const ref = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true })
   }, [title])
   return (

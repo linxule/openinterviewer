@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { Label } from './Label'
 
@@ -99,7 +99,7 @@ export interface ActionBarProps {
 export function ActionBar({ status, outcome = null, children, className }: ActionBarProps) {
   const outcomeRef = useRef<HTMLParagraphElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (outcome) outcomeRef.current?.focus()
   }, [outcome])
   useEffect(() => {
