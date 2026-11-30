@@ -3,19 +3,17 @@
 // secret upload and no deploy. Against the simulated account only.
 
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ROOT, readJsonc } from '../../scripts/cloudflare/lib.mjs';
-import { SecretRegistry, buildInstallationConfig, format1CopyPath, migrateReceipt, readReceipt, writeReceipt } from '../../scripts/cloudflare/installer/state.mjs';
+import { SecretRegistry, format1CopyPath, migrateReceipt, readReceipt, writeReceipt } from '../../scripts/cloudflare/installer/state.mjs';
 import { digest } from './fixtures/fake-state.mjs';
-import { PROVIDER_KEY, RUN_TOKEN, applyArgs, assertNoSecretLeak, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
+import { PROVIDER_KEY, applyArgs, assertNoSecretLeak, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V1_STAGING = path.join(HERE, 'fixtures', 'receipt-v1-staging.json');
-const template = readJsonc(path.join(ROOT, 'wrangler.jsonc'));
 const UPDATE = ['--install', 'acme', '--env', 'production', '--yes'];
 const KEYS = {
   ANTHROPIC_API_KEY: 'sk-ant-fixture-claude-0123456789',
@@ -323,72 +321,24 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     assert.equal(added.code, 0, added.output);
   });
 
-  test('the staging-shaped v1 receipt: a key operation waits for the plain update that provisions its gateway, which keeps the v1 bytes', async (t) => {
+  test('the staging-shaped v1 receipt predates the gateway: update refuses it with the 5.4.6 next step and writes nothing', async (t) => {
     const v1 = JSON.parse(readFileSync(V1_STAGING, 'utf8'));
     const sandbox = await createSandbox(t, { state: { accounts: [{ id: v1.accountId, name: 'Staging fixture' }], subdomain: 'example' } });
     const dir = sandbox.installDir('example-studio', 'staging');
     mkdirSync(dir, { recursive: true });
     copyFileSync(V1_STAGING, path.join(dir, 'receipt.json'));
     chmodSync(path.join(dir, 'receipt.json'), 0o600);
-    const vars = buildInstallationConfig(template, migrateReceipt(structuredClone(v1)), { bootstrap: '' }).vars;
-    sandbox.update((state) => {
-      for (const [name, record] of Object.entries(v1.resources)) {
-        if (record.kind !== 'worker') state.queues[name] = { id: record.id, createdAt: record.createdAt };
-      }
-      state.workers[v1.names.worker] = {
-        draft: false,
-        vars,
-        secrets: Object.fromEntries(['ADMIN_PASSWORD', 'SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN', 'ANALYSIS_RECOVERY_EPOCH', 'GEMINI_API_KEY']
-          .map((name) => [name, digest(`staging-${name}`)])),
-        deployments: v1.deployments.map((entry) => ({ at: entry.at, vars, message: `openinterviewer ${entry.commit.slice(0, 12)}` })),
-      };
-      state.objects[`${v1.names.worker}|${v1.workspaceId}|eu`] = { maintenance: 'open', bootstrap: 'open', initializedAt: v1.phases['workspace-init'] };
-    });
-
-    // A format-1 receipt predates the gateway: only a plain update may run.
-    const addKeys = ['--install', 'example-studio', '--env', 'staging', '--add-provider-key', 'claude,openai,openrouter', '--secrets-stdin', '--yes'];
-    const refused = await sandbox.run('update', addKeys, { input: JSON.stringify(KEYS) });
-    assert.equal(refused.code, 2, refused.output);
-    assert.match(refused.stderr, /was deployed without its Cloudflare AI Gateway/);
-    assert.deepEqual(readFileSync(path.join(dir, 'receipt.json')), readFileSync(V1_STAGING), 'a refusal writes nothing');
-
-    const provision = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', '--secrets-stdin', '--yes'], { input: JSON.stringify({ CF_AI_GATEWAY_TOKEN: RUN_TOKEN }) });
-    assert.equal(provision.code, 0, provision.output);
-    let receipt = sandbox.receipt('example-studio', 'staging');
-    assert.equal(receipt.formatVersion, 2);
-    assert.equal(receipt.aiGateway.id, 'oi-example-studio-staging');
-    assert.equal(sandbox.state().workers[v1.names.worker].vars.AI_TRANSPORT, 'cloudflare-gateway');
-    for (const field of ['workspaceId', 'epochFingerprint', 'names', 'origin', 'workersDevUrl', 'resources', 'operatorToken', 'secrets', 'createdAt']) {
-      assert.deepEqual(receipt[field], v1[field], `${field} preserved`);
+    for (const args of [['--yes'], ['--add-provider-key', 'claude,openai,openrouter', '--secrets-stdin', '--yes']]) {
+      const refused = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', ...args], { input: JSON.stringify(KEYS) });
+      assert.equal(refused.code, 2, refused.output);
+      assert.match(refused.stderr, /does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6\.0 requires one/);
+      assert.match(refused.stderr, /switch it with the 5\.4\.6 installer/);
+      assertNoSecretLeak(sandbox, [refused], Object.values(KEYS));
     }
-    assert.deepEqual(receipt.deployments.slice(0, v1.deployments.length), v1.deployments);
-    assert.deepEqual(Object.keys(receipt.phases).filter((phase) => phase !== 'ai-gateway'), Object.keys(v1.phases));
-
-    const deploys = sandbox.state().deploys.length;
-    const run = await sandbox.run('update', addKeys, { input: JSON.stringify(KEYS) });
-    assert.equal(run.code, 0, run.output);
-    const state = sandbox.state();
-    assert.equal(state.deploys.length, deploys, 'no deploy');
-    assert.deepEqual(state.secretBulkCalls.map((call) => call.names).at(-1), ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
-    receipt = sandbox.receipt('example-studio', 'staging');
-    assert.deepEqual(receipt.providerKeys, ['gemini', 'claude', 'openai', 'openrouter']);
-    assert.equal(receipt.provider, 'gemini');
-    assert.equal(receipt.lastVerification.status, 'ready');
-    assert.deepEqual(JSON.parse(readFileSync(V1_STAGING, 'utf8')), v1, 'the fixture itself is untouched');
-    assertNoSecretLeak(sandbox, [refused, provision, run], [...Object.values(KEYS), RUN_TOKEN]);
-
-    // The migration kept the original for a rollback to a pre-format-2 release: byte-identical, same mode.
-    const copy = path.join(dir, 'receipt.format1.json');
-    const original = readFileSync(V1_STAGING);
-    assert.deepEqual(readFileSync(copy), original, 'receipt.format1.json is the original v1 receipt, byte for byte');
-    assert.equal(statSync(copy).mode & 0o777, 0o600, 'the copy keeps the receipt\'s mode');
-    const first = statSync(copy);
-
-    // Later saves of the format-2 receipt leave the copy alone.
-    const again = await sandbox.run('update', ['--install', 'example-studio', '--env', 'staging', '--yes']);
-    assert.equal(again.code, 0, again.output);
-    assert.equal(statSync(copy).ino, first.ino, 'written exactly once');
-    assert.deepEqual(readFileSync(copy), original);
+    assert.deepEqual(readFileSync(path.join(dir, 'receipt.json')), readFileSync(V1_STAGING), 'the receipt is unchanged');
+    assert.equal(existsSync(path.join(dir, 'receipt.format1.json')), false, 'nothing was migrated on disk');
+    assert.deepEqual(sandbox.state().deploys, []);
+    assert.deepEqual(sandbox.state().secretBulkCalls, []);
   });
 
   test('a receipt rolled back to format 1 and migrated again keeps every different format-1 copy once', (t) => {

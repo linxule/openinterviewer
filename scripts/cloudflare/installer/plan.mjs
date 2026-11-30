@@ -56,7 +56,7 @@ export async function planCommand(ctx) {
   const { options, out } = ctx;
   if (options.provider !== undefined) validateProvider(options.provider);
   if (options.jurisdiction !== undefined) validateJurisdiction(options.jurisdiction);
-  const receipt = readReceipt(ctx.paths.receipt);
+  const receipt = readReceipt(ctx.paths.receipt, { display: true });
   checkToolEnvironment(ctx);
   const wrangler = wranglerFor(ctx);
   const account = resolveAccount(await wrangler.whoami(), {
@@ -143,10 +143,8 @@ export async function planCommand(ctx) {
     } else {
       const verdict = gateway ? gatewayOwnership(gateway, receipt?.aiGateway) : null;
       const resource = { kind: 'ai-gateway', name: names.worker, exists: Boolean(gateway), owned: Boolean(verdict?.owned), reason: verdict?.reason ?? null, created };
-      // Until the ai-gateway phase is recorded, a recorded gateway deleted in
-      // the dashboard is not drift: the phase creates a new one in its place.
-      const action = !gateway && created && !receipt.phases['ai-gateway'] ? 'create (the recorded gateway no longer exists)' : resourceAction(resource);
-      resources.push({ ...resource, action });
+      // This release never adds a gateway to a deployed Worker (see the note).
+      resources.push({ ...resource, action: missingGateway ? 'not added by this release (see notes)' : resourceAction(resource) });
     }
   } else {
     resources.push(unchecked(`${GATEWAY_ADMIN_TOKEN_ENV} not set`));

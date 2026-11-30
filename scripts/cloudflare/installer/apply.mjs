@@ -43,7 +43,7 @@ import {
   writeOperatorTokenFile,
 } from './secrets.mjs';
 import { dropAttempt, queueOwnership, recordAttempt, workerOwnership } from './ownership.mjs';
-import { acquireLock, assertNoPendingChange, firstIncompletePhase, gatewayMissing, gatewayMissingRefusal, markPhase, newReceipt, readReceipt } from './state.mjs';
+import { acquireLock, assertNoPendingChange, firstIncompletePhase, markPhase, newReceipt, readReceipt } from './state.mjs';
 import { ensureGateway, runGatewayProbe } from './gateway.mjs';
 import { ownWorkerUrl, pollDeployment, verifyInstallation } from './verify.mjs';
 import { printVerification, summarizeVerification } from './report.mjs';
@@ -86,9 +86,6 @@ function checkArguments(ctx, receipt) {
     }
     return origin;
   }
-  // Every deploy phase of such a receipt is recorded, so resume would never
-  // redeploy with the gateway; update does.
-  if (gatewayMissing(receipt)) throw gatewayMissingRefusal(receipt);
   assertNoPendingChange(receipt);
   if (options['provider-keys'] !== undefined) {
     const given = parseProviderList(options['provider-keys'], '--provider-keys');

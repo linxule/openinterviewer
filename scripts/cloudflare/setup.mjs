@@ -38,10 +38,9 @@ Commands
   verify    read-only readiness check of the deployed installation (--json for machine output);
             with --config and no --install/--env: the config's APP_BASE_URL, without a receipt
             (for a deploy made outside the installer, such as the CI promotion job)
-  update    deploy the current checked artifact to an existing installation (--yes), provisioning its
-            AI Gateway first if the receipt records none, or run one provider-key operation
-            (--add-provider-key, --rotate-provider-key, --forget-provider-key), --rotate-ai-gateway-token
-            or --rotate-admin-password without deploying, or switch --change-provider
+  update    deploy the current checked artifact to an existing installation (--yes), or run one
+            provider-key operation (--add-provider-key, --rotate-provider-key, --forget-provider-key),
+            --rotate-ai-gateway-token or --rotate-admin-password without deploying, or switch --change-provider
   config    local only: (re)write cloudflare/installations/<install>-<env>/wrangler.jsonc from
             the receipt and print its path; refused until the bootstrap was cleared. This is the
             file to store as CLOUDFLARE_INSTALL_CONFIG for the CI promotion job
@@ -58,8 +57,8 @@ Options
   --account-id <id>             Cloudflare account (must be accessible to wrangler)
   --import-target               initialize the fresh workspace in 'recovery' for an operational import
   --secrets-stdin               read {"ADMIN_PASSWORD": ..., "<PROVIDER>_API_KEY": ..., "CF_AI_GATEWAY_TOKEN": ...} as JSON
-                                from stdin (update operations: only the named keys, {"CF_AI_GATEWAY_TOKEN": ...} alone when
-                                update provisions the gateway, or {"ADMIN_PASSWORD": ...} alone with --rotate-admin-password)
+                                from stdin (update operations: only the named keys, or {"ADMIN_PASSWORD": ...} alone
+                                with --rotate-admin-password)
   --operator-token-file <path>  write the generated OPERATOR_TOKEN once (mode 0600, outside the repository)
   --reveal-operator-token       print the generated OPERATOR_TOKEN once (interactive terminal only)
   --change-provider             update only: switch AI_PROVIDER (adds that provider's key if absent)

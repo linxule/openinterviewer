@@ -368,11 +368,23 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
         child.stderr.on('data', (chunk) => { stderr += chunk; });
         child.on('error', reject);
         child.on('close', (code) => resolve({ code, stdout, stderr, output: `${stdout}\n${stderr}` }));
-        child.stdin.end(input ?? '');
+        endStdin(child, input ?? '');
       });
     },
   };
   return sandbox;
+}
+
+/**
+ * Writes a child's stdin. A child that refuses before reading it (bad
+ * arguments) can exit before the write lands; the EPIPE that follows is not a
+ * test failure, because its exit code and output are what the test asserts.
+ */
+export function endStdin(child, input) {
+  child.stdin.on('error', (error) => {
+    if (error.code !== 'EPIPE') throw error;
+  });
+  child.stdin.end(input);
 }
 
 export function applyArgs(sandbox, { install = 'acme', env = 'production', provider = 'gemini', jurisdiction = 'eu', extra = [] } = {}) {

@@ -6,7 +6,7 @@
 
 import { bootstrapFor } from './context.mjs';
 import { InstallerError, REFUSED } from './model.mjs';
-import { acquireLock, assertNoPendingChange, buildInstallationConfig, gatewayMissing, gatewayMissingRefusal, readReceipt, writeInstallationConfig } from './state.mjs';
+import { acquireLock, assertNoPendingChange, buildInstallationConfig, readReceipt, writeInstallationConfig } from './state.mjs';
 import { checkDeployedConfig } from './verify.mjs';
 
 /** Options that request a change; config never changes an installation. */
@@ -34,8 +34,6 @@ export async function configCommand(ctx) {
   }
   // A pending provider change could deploy either side; CI must not guess.
   assertNoPendingChange(receipt);
-  // The config would name a gateway that is not provisioned yet.
-  if (gatewayMissing(receipt)) throw gatewayMissingRefusal(receipt);
   if (!receipt.phases?.['bootstrap-clear'] || bootstrapFor(receipt) !== '') {
     throw new InstallerError(`installation ${ctx.install} (${ctx.environment}) is not complete: WORKSPACE_BOOTSTRAP has not been cleared`, {
       exitCode: REFUSED,

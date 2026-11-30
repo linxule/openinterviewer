@@ -32,7 +32,12 @@ export function installPaths(stateDir, install, environment) {
   };
 }
 
-export function readReceipt(file) {
+/**
+ * The stored receipt, projected and checked. A receipt of a Worker deployed
+ * without its Cloudflare AI Gateway is refused (gatewayMissingRefusal) unless
+ * `display` is set: plan only shows that refusal as the next step.
+ */
+export function readReceipt(file, { display = false } = {}) {
   if (!existsSync(file)) return null;
   let receipt;
   try {
@@ -51,6 +56,7 @@ export function readReceipt(file) {
       hints: ['Restore the receipt from your records before continuing.'],
     });
   }
+  if (!display && gatewayMissing(migrated)) throw gatewayMissingRefusal(migrated);
   return migrated;
 }
 
@@ -83,8 +89,7 @@ export function migrateReceipt(receipt) {
  * A stored receipt on the current shape. Every installation uses its
  * Cloudflare AI Gateway, so `aiTransport` and an unfinished transport change
  * are dropped. A receipt that recorded `direct` also drops its `ai-gateway`
- * phase: the Worker runs without the gateway, and the next update runs that
- * phase and deploys with it (gatewayMissing).
+ * phase: its Worker runs without the gateway (gatewayMissing).
  */
 function projectReceipt(receipt) {
   const { aiTransport, ...projected } = receipt;
@@ -119,34 +124,25 @@ export function receiptProblem(receipt) {
 }
 
 /**
- * An installation deployed without its Cloudflare AI Gateway: the receipt
- * records `deploy-initial` but not `ai-gateway`. A plain update runs that
- * phase and deploys with the gateway; every other command refuses first
- * (gatewayMissingRefusal).
+ * A Worker deployed without its Cloudflare AI Gateway: the receipt records
+ * `deploy-initial` but not `ai-gateway` (a format-1 receipt, or one that
+ * records `aiTransport: "direct"`). This release never adds a gateway to a
+ * deployed Worker; the 5.4.6 installer switches it.
  */
 export function gatewayMissing(receipt) {
   return Boolean(receipt.phases?.['deploy-initial']) && !receipt.phases?.['ai-gateway'];
 }
 
 export function gatewayMissingRefusal(receipt) {
-  const complete = Boolean(receipt.phases?.['bootstrap-clear']);
-  return new InstallerError(`installation ${receipt.install} (${receipt.env}) was deployed without its Cloudflare AI Gateway`, {
+  const { install, env } = receipt;
+  return new InstallerError(`installation ${install} (${env}) does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6.0 requires one, and this installer does not add one to a deployed Worker`, {
     exitCode: REFUSED,
-    hints: complete
-      ? [`Run a plain update first: update --install ${receipt.install} --env ${receipt.env} --yes with ${GATEWAY_ADMIN_TOKEN_ENV} in the environment. It provisions or adopts the gateway ${receipt.names.worker}, binds the Run token (asked for on protected input when it is not bound) and deploys with it.`]
-      : ['Finish it with resume from the checkout that started it, then run a plain update here: it provisions or adopts the gateway and deploys with it.'],
+    hints: [
+      ...(receipt.phases?.['bootstrap-clear'] ? [] : ['Finish the installation with the 5.4.6 installer first (resume).']),
+      `Before upgrading, switch it with the 5.4.6 installer: npm run setup:cloudflare -- update --install ${install} --env ${env} --change-ai-transport --ai-transport cloudflare-gateway --secrets-stdin --yes,`,
+      `with {"${GATEWAY_TOKEN_SECRET}": "…"} on stdin (unless that installer already bound it) and ${GATEWAY_ADMIN_TOKEN_ENV} in the installer's environment (docs/operations/installer.md, "Before you upgrade from 5.4.x").`,
+    ],
   });
-}
-
-/**
- * Whether the receipt vouches for the bound CF_AI_GATEWAY_TOKEN: this
- * installer probed a Run token it was given (apply, update's ai-gateway phase
- * or a rotation) or recorded uploading one. A token bound any other way is
- * never used: the Worker would send it.
- */
-export function gatewayTokenRecorded(receipt) {
-  return Boolean(receipt.aiGateway?.probedAt)
-    || (receipt.secretEvents ?? []).some((event) => Array.isArray(event?.names) && event.names.includes(GATEWAY_TOKEN_SECRET));
 }
 
 /** A fresh `aiGateway` record: the installation's gateway id and account, nothing observed yet. */

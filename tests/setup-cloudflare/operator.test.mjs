@@ -12,6 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { ROOT } from '../../scripts/cloudflare/lib.mjs';
 import { OperatorClient, parseCommand, parseRestoreTime, RESTORE_BOOKMARK, RESTORE_WINDOW_MS, runCommand } from '../../scripts/cloudflare/operator.mjs';
+import { endStdin } from './helpers.mjs';
 
 const CLI = path.join(ROOT, 'scripts', 'cloudflare', 'operator.mjs');
 const PASSWORD = 'synthetic-admin-password-4471';
@@ -368,7 +369,7 @@ function runCli(args, { stdin = CREDENTIALS, env = {} } = {}) {
       }
       resolve({ code, stdout, stderr, json });
     });
-    child.stdin.end(stdin);
+    endStdin(child, stdin);
   });
 }
 

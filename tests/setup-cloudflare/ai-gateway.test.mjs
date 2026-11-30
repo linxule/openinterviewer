@@ -1,7 +1,7 @@
-// The installation's Cloudflare AI Gateway: the ai-gateway phase of apply and
-// of update for an installation deployed without one, adoption only on
-// recorded evidence, the settings policy, the probes that make no provider
-// call, verify's gateway checks and --rotate-ai-gateway-token. Against the
+// The installation's Cloudflare AI Gateway: the ai-gateway phase, adoption
+// only on recorded evidence, the settings policy, the probes that make no
+// provider call, verify's gateway checks, --rotate-ai-gateway-token, and the
+// refusal of an installation deployed without its gateway. Against the
 // simulated account and a local fake of the Cloudflare API and the gateway
 // endpoint only; the tokens are synthetic.
 
@@ -468,6 +468,28 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assert.equal(state.gatewayApi.probes.length, 2);
   });
 
+  test('a gateway deleted by hand after apply stopped is created anew on resume, and only the new create vouches for it', async (t) => {
+    const sandbox = await gatewaySandbox(t);
+    sandbox.update((state) => { state.gatewayApi.createOverrides = { collect_logs: true }; });
+    assert.equal((await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets() })).code, 2);
+    const old = sandbox.receipt().aiGateway;
+    // The operator deletes it (the installer never does).
+    sandbox.update((state) => {
+      delete state.gateways[KEY];
+      state.gatewayApi.createOverrides = {};
+    });
+    const resumed = await sandbox.run('resume', resumeArgs(sandbox), { input: stdinSecrets() });
+    assert.equal(resumed.code, 0, resumed.output);
+    assert.match(resumed.stdout, /AI Gateway oi-acme, recorded as created .*, no longer exists; a new one is created/);
+    assert.equal(posts(sandbox).length, 2, 'one new gateway');
+    const recreated = sandbox.state().gateways[KEY];
+    const receipt = sandbox.receipt();
+    assert.equal(receipt.aiGateway.createdAt, recreated.created_at, 'the new gateway is the recorded one');
+    assert.equal(receipt.aiGateway.attempts.length, 1);
+    assert.deepEqual(receipt.aiGateway.superseded.map((entry) => [entry.createdAt, entry.observedAt, entry.attempts.length]), [[old.createdAt, old.observedAt, 1]]);
+    assert.ok(receipt.phases['ai-gateway']);
+  });
+
   test('verify --config on a gateway config states that the gateway was neither exercised nor read, and reads nothing', async (t) => {
     const sandbox = await gatewayInstalled(t);
     const file = path.join(sandbox.dir, 'promoted gateway wrangler.json');
@@ -571,169 +593,55 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     }
   });
 
-  test('an installation whose receipt records direct is updated onto its gateway by a plain update', async (t) => {
-    const sandbox = await directInstalled(t);
-    const secretsBefore = { ...sandbox.state().workers['oi-acme'].secrets };
-    const quiet = mutations(sandbox.state()).length;
-
-    // Everything but a plain update is refused before any remote write, with the way forward.
-    const plan = JSON.parse((await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--json'])).stdout);
-    assert.match(plan.notes.join('\n'), /was deployed without its Cloudflare AI Gateway/);
-    assert.equal(plan.resources.at(-1).action, 'create');
-    for (const [command, args] of [
-      ['update', [...UPDATE, '--add-provider-key', 'openai']],
-      ['update', [...UPDATE, '--rotate-ai-gateway-token']],
-      ['config', ['--install', 'acme', '--env', 'production']],
-      ['resume', resumeArgs(sandbox)],
-    ]) {
-      const refused = await sandbox.run(command, args);
-      assert.equal(refused.code, 2, `${command} ${args.join(' ')}\n${refused.output}`);
-      assert.match(refused.stderr, /was deployed without its Cloudflare AI Gateway/);
-      assert.match(refused.stderr, /update --install acme --env production --yes/);
-    }
-    const noAdmin = await sandbox.run('update', [...UPDATE, '--secrets-stdin'], { ...runTokenInput(), env: NO_ADMIN });
-    assert.equal(noAdmin.code, 2, noAdmin.output);
-    assert.match(noAdmin.stderr, /provisioning the installation's Cloudflare AI Gateway needs CF_AI_GATEWAY_ADMIN_TOKEN/);
-    assert.equal(mutations(sandbox.state()).length, quiet, 'refused before any remote write');
-    assert.ok(sandbox.state().gatewayApi.calls.every((call) => call.method === 'GET'), 'plan only reads the gateway');
-    assert.deepEqual(sandbox.state().gateways, {});
-
-    const deploys = sandbox.state().deploys.length;
-    const run = await sandbox.run('update', [...UPDATE, '--secrets-stdin', '--json'], runTokenInput());
-    assert.equal(run.code, 0, run.output);
-    assert.match(run.stderr, /Provisioning the Cloudflare AI Gateway of oi-acme/);
-    let state = sandbox.state();
-    assert.equal(posts(sandbox).length, 1);
-    assert.deepEqual(posts(sandbox)[0].body, gatewayCreateBody('oi-acme'));
-    assert.deepEqual(state.gatewayApi.probes.map((probe) => [probe.tokenPresented, probe.providerCredential]), [[false, false], [true, false]]);
-    assert.deepEqual(state.secretBulkCalls.at(-1).names, ['CF_AI_GATEWAY_TOKEN'], 'only the Run token is uploaded');
-    assert.equal(state.workers['oi-acme'].secrets.CF_AI_GATEWAY_TOKEN, digest(RUN_TOKEN));
-    for (const [name, hash] of Object.entries(secretsBefore)) assert.equal(state.workers['oi-acme'].secrets[name], hash, `${name} unchanged`);
-    assert.equal(state.deploys.length, deploys + 1);
-    assert.deepEqual([state.deploys.at(-1).vars.AI_TRANSPORT, state.deploys.at(-1).vars.CF_AI_GATEWAY_ACCOUNT_ID, state.deploys.at(-1).vars.CF_AI_GATEWAY_ID], ['cloudflare-gateway', ACCOUNT.id, 'oi-acme']);
-    let receipt = sandbox.receipt();
-    assert.equal(Object.hasOwn(receipt, 'aiTransport'), false);
-    assert.ok(receipt.phases['ai-gateway']);
-    assert.ok(receipt.aiGateway.observedAt && receipt.aiGateway.probedAt);
-    assert.deepEqual(receipt.secretEvents.map(({ kind, names, uploaded }) => ({ kind, names, uploaded })), [{ kind: 'ai-gateway', names: ['CF_AI_GATEWAY_TOKEN'], uploaded: ['CF_AI_GATEWAY_TOKEN'] }]);
-    assert.equal(receipt.pendingChange, undefined);
-    const result = JSON.parse(run.stdout);
-    assert.equal(result.status, 'ready');
-    assert.ok(result.verification.checks.some((check) => check.id === 'gateway.logs' && check.ok));
-    assert.equal(sandbox.config().vars.CF_AI_GATEWAY_ID, 'oi-acme');
-
-    // Now an ordinary gateway installation: the next update asks for nothing and changes no gateway.
-    const bulk = state.secretBulkCalls.length;
-    const next = await sandbox.run('update', UPDATE);
-    assert.equal(next.code, 0, next.output);
-    assert.doesNotMatch(next.output, /Provisioning/);
-    state = sandbox.state();
-    assert.equal(posts(sandbox).length, 1);
-    assert.equal(state.secretBulkCalls.length, bulk);
-    receipt = sandbox.receipt();
-    assert.match((await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets() })).stdout, /is complete; nothing to do/);
-    assertNoSecretLeak(sandbox, [noAdmin, run, next]);
-  });
-
-  for (const [label, failures] of [
-    ['', []],
-    [', also when the create reply is lost', [{ at: 'create', when: 'after' }]],
-  ]) {
-    test(`a receipt that switched to direct and whose gateway was deleted gets a new gateway from a plain update${label}`, async (t) => {
+  for (const [label, prepare] of [
+    ['records aiTransport direct', directInstalled],
+    ['recorded a switch to direct', async (t) => {
       const sandbox = await gatewayInstalled(t);
-      // An installer before 6.0 switched it to direct, keeping the gateway record and the Run token.
       editReceipt(sandbox, (receipt) => { receipt.aiTransport = 'direct'; });
       deployedDirect(sandbox);
-      const old = sandbox.receipt().aiGateway;
-      // The operator deletes it (the installer never does).
-      sandbox.update((state) => {
-        delete state.gateways[KEY];
-        state.gatewayApi.failures.push(...failures);
-      });
-      const plan = JSON.parse((await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--json'])).stdout);
-      assert.equal(plan.resources.at(-1).action, 'create (the recorded gateway no longer exists)');
-
-      const bulk = sandbox.state().secretBulkCalls.length;
-      const again = await sandbox.run('update', UPDATE);
-      assert.equal(again.code, 0, again.output);
-      assert.match(again.stdout, /AI Gateway oi-acme, recorded as created .*, no longer exists; a new one is created/);
-      assert.match(again.stdout, /CF_AI_GATEWAY_TOKEN is already bound and is kept/);
-      assert.match(again.stdout, /✓ gateway\.settings/);
-      assert.equal(posts(sandbox).length, 2, 'one new gateway');
-      assert.equal(sandbox.state().secretBulkCalls.length, bulk, 'the recorded Run token is kept');
-      const recreated = sandbox.state().gateways[KEY];
-      assert.notEqual(recreated.created_at, old.createdAt);
-      const receipt = sandbox.receipt();
-      assert.equal(receipt.aiGateway.createdAt, recreated.created_at, 'the new gateway is the recorded one');
-      assert.equal(receipt.aiGateway.attempts.length, 1, 'only the new create attempt vouches for it');
-      assert.deepEqual(receipt.aiGateway.superseded.map((entry) => [entry.createdAt, entry.observedAt, entry.attempts.length]), [[old.createdAt, old.observedAt, 1]]);
-      assert.equal(Object.hasOwn(receipt, 'aiTransport'), false);
-      assert.deepEqual(receipt.lastVerification.failed, []);
-      assert.equal(sandbox.state().deploys.at(-1).vars.AI_TRANSPORT, 'cloudflare-gateway');
-
-      // Later runs accept it as this installation's gateway.
-      const update = await sandbox.run('update', UPDATE);
-      assert.equal(update.code, 0, update.output);
-      const verify = await sandbox.run('verify', VERIFY);
-      assert.equal(verify.code, 0, verify.output);
-      assert.match(verify.stdout, /✓ gateway\.settings/);
-      assert.ok(sandbox.state().gatewayApi.calls.every((call) => ['GET', 'POST'].includes(call.method)), 'never PUT, PATCH or DELETE');
-      assertNoSecretLeak(sandbox, [again, update, verify]);
-    });
-  }
-
-  for (const [label, failure] of [
-    ['a lost upload reply', { at: 'secret bulk', when: 'after' }],
-    ['a failed deploy', { at: 'deploy', target: 'oi-acme', when: 'before' }],
+      return sandbox;
+    }],
   ]) {
-    test(`a provisioning update stopped by ${label} finishes on rerun without a second create, upload or input`, async (t) => {
-      const sandbox = await directInstalled(t);
-      sandbox.update((state) => { state.failures.push(failure); });
-      const stopped = await sandbox.run('update', [...UPDATE, '--secrets-stdin'], runTokenInput());
-      assert.equal(stopped.code, 1, stopped.output);
-      assert.match(stopped.stderr, /Rerun update to finish|run resume \(or update\) again/);
-      let receipt = sandbox.receipt();
-      assert.equal(receipt.phases['ai-gateway'], undefined);
-      assert.ok(receipt.aiGateway.probedAt);
-      assert.ok(receipt.secretEvents.at(-1).attemptedAt, 'the upload attempt is recorded');
-      assert.equal(sandbox.state().workers['oi-acme'].secrets.CF_AI_GATEWAY_TOKEN, digest(RUN_TOKEN), 'the upload landed');
+    test(`an installation whose receipt ${label} is refused by update, resume, apply, config and verify, and nothing changes`, async (t) => {
+      const sandbox = await prepare(t);
+      const file = path.join(sandbox.installDir(), 'receipt.json');
+      const receiptText = readFileSync(file, 'utf8');
+      const configText = readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8');
+      const before = sandbox.state();
+      sandbox.newCommit('3'.repeat(40));
+      const runs = [];
+      for (const [command, args, options] of [
+        ['update', UPDATE, {}],
+        ['update', [...UPDATE, '--secrets-stdin'], runTokenInput()],
+        ['update', [...UPDATE, '--add-provider-key', 'openai'], {}],
+        ['resume', resumeArgs(sandbox), { input: stdinSecrets() }],
+        ['apply', applyArgs(sandbox), { input: stdinSecrets() }],
+        ['config', ['--install', 'acme', '--env', 'production'], {}],
+        ['verify', VERIFY, {}],
+      ]) {
+        const run = await sandbox.run(command, args, options);
+        runs.push(run);
+        assert.equal(run.code, 2, `${command} ${args.join(' ')}\n${run.output}`);
+        assert.match(run.stderr, /does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6\.0 requires one/);
+        assert.match(run.stderr, /switch it with the 5\.4\.6 installer: npm run setup:cloudflare -- update --install acme --env production --change-ai-transport --ai-transport cloudflare-gateway --secrets-stdin --yes/);
+      }
+      const after = sandbox.state();
+      assert.deepEqual(mutations(after), mutations(before), 'no remote write');
+      assert.equal(after.gatewayApi.calls.length, before.gatewayApi.calls.length, 'no Cloudflare API call');
+      assert.equal(after.http.requests.length, before.http.requests.length, 'no probe');
+      assert.equal(readFileSync(file, 'utf8'), receiptText, 'the receipt is unchanged');
+      assert.equal(readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8'), configText, 'the config is unchanged');
 
-      const bulk = sandbox.state().secretBulkCalls.length;
-      const finished = await sandbox.run('update', UPDATE);
-      assert.equal(finished.code, 0, finished.output);
-      assert.match(finished.stdout, /CF_AI_GATEWAY_TOKEN is already bound and is kept/);
-      assert.equal(posts(sandbox).length, 1);
-      assert.equal(sandbox.state().secretBulkCalls.length, bulk, 'not uploaded again');
-      receipt = sandbox.receipt();
-      assert.ok(receipt.phases['ai-gateway']);
-      assert.equal(sandbox.state().deploys.at(-1).vars.AI_TRANSPORT, 'cloudflare-gateway');
-      assertNoSecretLeak(sandbox, [stopped, finished]);
+      // plan only shows it, with the same next step.
+      const plan = await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--json']);
+      assert.equal(plan.code, 0, plan.output);
+      const notes = JSON.parse(plan.stdout).notes.join('\n');
+      assert.match(notes, /OpenInterviewer 6\.0 requires one/);
+      assert.match(notes, /--change-ai-transport --ai-transport cloudflare-gateway/);
+      assert.equal(JSON.parse(plan.stdout).resources.at(-1).action, 'not added by this release (see notes)');
+      assertNoSecretLeak(sandbox, [...runs, plan]);
     });
   }
-
-  test('a provisioning update refuses a Run token bound outside the installer, and binds a probed one once it is deleted', async (t) => {
-    const sandbox = await directInstalled(t);
-    const STRAY = 'fixture-aig-token-bound-out-of-band-012345';
-    sandbox.update((state) => { state.workers['oi-acme'].secrets.CF_AI_GATEWAY_TOKEN = digest(STRAY); });
-    const deploys = sandbox.state().deploys.length;
-    const before = mutations(sandbox.state()).length;
-    const refused = await sandbox.run('update', UPDATE);
-    assert.equal(refused.code, 2, refused.output);
-    assert.doesNotMatch(refused.output, /providerKeys/, 'the token is not described as a provider key');
-    assert.match(refused.stderr, /CF_AI_GATEWAY_TOKEN is already bound to oi-acme without an installer record .*refusing/);
-    assert.match(refused.stderr, /wrangler secret delete CF_AI_GATEWAY_TOKEN --name oi-acme/);
-    assert.equal(mutations(sandbox.state()).length, before, 'no gateway, upload or deploy');
-    assert.equal(sandbox.state().deploys.length, deploys);
-    assert.deepEqual(sandbox.state().gateways, {});
-
-    // Deleted deliberately: the update asks for a token, probes it and binds it.
-    sandbox.update((state) => { delete state.workers['oi-acme'].secrets.CF_AI_GATEWAY_TOKEN; });
-    const provisioned = await sandbox.run('update', [...UPDATE, '--secrets-stdin'], runTokenInput());
-    assert.equal(provisioned.code, 0, provisioned.output);
-    assert.ok(sandbox.state().gatewayApi.probes.some((probe) => probe.tokenPresented));
-    assert.equal(sandbox.state().workers['oi-acme'].secrets.CF_AI_GATEWAY_TOKEN, digest(RUN_TOKEN));
-    assertNoSecretLeak(sandbox, [refused, provisioned], [STRAY]);
-  });
 
   test('--rotate-ai-gateway-token probes the new token first and uploads only it, with no deploy', async (t) => {
     const sandbox = await gatewayInstalled(t);
@@ -821,7 +729,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assert.ok(sandbox.state().gatewayApi.calls.every((call) => call.method === 'GET'));
   });
 
-  test('a stored aiTransport is projected away on read, and a receipt without its gateway record is refused', async (t) => {
+  test('a stored aiTransport is projected away on read; direct and a receipt without its gateway record are refused', async (t) => {
     const sandbox = await gatewayInstalled(t);
     const file = path.join(sandbox.installDir(), 'receipt.json');
     const receipt = JSON.parse(readFileSync(file, 'utf8'));
@@ -830,11 +738,13 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
       return readReceipt(file);
     };
     assert.deepEqual(load({ ...receipt, aiTransport: 'cloudflare-gateway' }), receipt, 'a gateway receipt loads unchanged but for the field');
-    // A receipt switched to direct kept its ai-gateway phase: the Worker no longer uses the gateway.
-    const switched = load({ ...receipt, aiTransport: 'direct', pendingChange: { kind: 'ai-transport', from: 'cloudflare-gateway', to: 'direct', startedAt: receipt.createdAt } });
-    assert.equal(switched.phases['ai-gateway'], undefined);
-    assert.equal(switched.pendingChange, undefined);
-    assert.deepEqual(switched.aiGateway, receipt.aiGateway);
+    assert.deepEqual(load({ ...receipt, pendingChange: { kind: 'ai-transport', from: 'cloudflare-gateway', to: 'direct', startedAt: receipt.createdAt } }), receipt, 'an unfinished transport change is dropped');
+    // A receipt switched to direct kept its ai-gateway phase, but its Worker no longer uses the gateway.
+    const switched = { ...receipt, aiTransport: 'direct' };
+    assert.throws(() => load(switched), /OpenInterviewer 6\.0 requires one/);
+    const shown = readReceipt(file, { display: true });
+    assert.equal(shown.phases['ai-gateway'], undefined);
+    assert.deepEqual(shown.aiGateway, receipt.aiGateway);
 
     const { aiGateway: _gateway, ...withoutGateway } = receipt;
     for (const [broken, pattern] of [

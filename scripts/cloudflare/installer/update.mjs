@@ -6,9 +6,7 @@
 // password rotate only on an explicit operation.
 //
 // Operations, at most one per run:
-//   (none)                      deploy the current artifact; first, when the
-//                               receipt records no ai-gateway phase, provision or
-//                               adopt the gateway and bind the Run token if unbound
+//   (none)                      deploy the current artifact
 //   --change-provider           switch AI_PROVIDER (adds its key if unbound), then deploy
 //   --add-provider-key <p[,p]>  bind the named provider keys; no deploy
 //   --rotate-provider-key <p>   replace one bound provider key; no deploy
@@ -47,16 +45,12 @@ import {
   acquireLock,
   assertNoPendingChange,
   buildInstallationConfig,
-  gatewayMissing,
-  gatewayMissingRefusal,
-  gatewayTokenRecorded,
   identityDiff,
   installationIdentity,
-  markPhase,
   readInstallationConfig,
   readReceipt,
 } from './state.mjs';
-import { assertNoForeignGateway, ensureGateway, gatewaySettingsPolicy, probeGateway } from './gateway.mjs';
+import { gatewaySettingsPolicy, probeGateway } from './gateway.mjs';
 import { printVerification, summarizeVerification } from './report.mjs';
 import { verifyInstallation } from './verify.mjs';
 
@@ -130,10 +124,9 @@ function finishes(operation, options) {
  * Read-only drift checks shared by every operation: Worker and queues as
  * recorded, every required secret bound, the installation config on the
  * receipt's side (or, while a provider change is pending, on either side),
- * and, once the ai-gateway phase is recorded and with the management token,
- * the gateway policy (never corrected here). The keys --forget-provider-key
- * is about to drop (`forgetting`) may be missing, and so may the Run token
- * while the ai-gateway phase is not recorded: update binds it then.
+ * and, with the management token, the gateway policy (never corrected
+ * here). The keys --forget-provider-key is about to drop (`forgetting`) may
+ * be missing.
  * Returns the bound secret names.
  */
 async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting = [] }) {
@@ -158,9 +151,8 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
   const onDisk = readInstallationConfig(ctx.paths.config);
   ensureConfigFile(ctx, receipt);
   const bound = await wrangler.secretNames(names.worker, ctx.paths.config);
-  const unbound = [...forgetting, ...(gatewayMissing(receipt) ? [GATEWAY_TOKEN_SECRET] : [])];
   for (const name of requiredSecretNames(receipt.providerKeys)) {
-    if (!bound?.has(name) && !unbound.includes(name)) drift.push(`secret ${name}: missing on ${names.worker}`);
+    if (!bound?.has(name) && !forgetting.includes(name)) drift.push(`secret ${name}: missing on ${names.worker}`);
   }
   if (onDisk) {
     // An interrupted provider change may have left the config on either side.
@@ -180,21 +172,19 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
       for (const diff of sides[0]) drift.push(`installation config ${diff}`);
     }
   }
-  if (!gatewayMissing(receipt)) {
-    const id = receipt.aiGateway.id;
-    if (gatewayApi) {
-      const gateway = await gatewayApi.getGateway(id);
-      if (!gateway) drift.push(`AI Gateway ${id}: recorded in the receipt, missing in the account (never recreated by update)`);
-      else {
-        const verdict = gatewayOwnership(gateway, receipt.aiGateway);
-        if (!verdict.owned) drift.push(`AI Gateway ${id}: ${verdict.reason}`);
-        const policy = gatewaySettingsPolicy(gateway, { id });
-        for (const refusal of policy.refusals) drift.push(`AI Gateway ${id}: ${refusal}`);
-        for (const warning of policy.warnings) ctx.out.line(`Warning: AI Gateway ${id}: ${warning}.`);
-      }
-    } else {
-      ctx.out.line(`Note: the settings of AI Gateway ${id} were not checked: CF_AI_GATEWAY_ADMIN_TOKEN (AI Gateway Read) is not set for this run.`);
+  const id = receipt.aiGateway.id;
+  if (gatewayApi) {
+    const gateway = await gatewayApi.getGateway(id);
+    if (!gateway) drift.push(`AI Gateway ${id}: recorded in the receipt, missing in the account (never recreated by update)`);
+    else {
+      const verdict = gatewayOwnership(gateway, receipt.aiGateway);
+      if (!verdict.owned) drift.push(`AI Gateway ${id}: ${verdict.reason}`);
+      const policy = gatewaySettingsPolicy(gateway, { id });
+      for (const refusal of policy.refusals) drift.push(`AI Gateway ${id}: ${refusal}`);
+      for (const warning of policy.warnings) ctx.out.line(`Warning: AI Gateway ${id}: ${warning}.`);
     }
+  } else {
+    ctx.out.line(`Note: the settings of AI Gateway ${id} were not checked: CF_AI_GATEWAY_ADMIN_TOKEN (AI Gateway Read) is not set for this run.`);
   }
   if (drift.length > 0) {
     // A non-default key deleted on purpose is recorded with --forget-provider-key (together with any being forgotten now).
@@ -454,63 +444,6 @@ async function forgetOperation(ctx, receipt, bound, operation, { gatewayApi = nu
   });
 }
 
-/**
- * Read-only part of the ai-gateway phase that update runs for an installation
- * deployed without its gateway (gatewayMissing): an unrelated gateway and a
- * bound Run token the receipt does not vouch for are refused before anything
- * is written. Returns the Run token read from protected input, or null when a
- * recorded one is bound and kept.
- */
-async function readGatewayToken(ctx, receipt, bound, gatewayApi) {
-  const { names } = receipt;
-  ctx.out.step(`Provisioning the Cloudflare AI Gateway of ${names.worker}: the receipt records none`);
-  await assertNoForeignGateway({ api: gatewayApi, names, accountId: receipt.accountId, record: receipt.aiGateway ?? null });
-  if (!bound.has(GATEWAY_TOKEN_SECRET)) {
-    ctx.out.step(`Adding ${GATEWAY_TOKEN_SECRET} (no other secret changes)`);
-    const supplied = await readProtectedInput([GATEWAY_TOKEN_SECRET], { fromStdin: Boolean(ctx.options['secrets-stdin']) });
-    return ctx.registry.add(supplied[GATEWAY_TOKEN_SECRET]);
-  }
-  if (!gatewayTokenRecorded(receipt)) {
-    // The same provenance rule as --add-provider-key: after this deploy the
-    // Worker sends the bound value, so it must be one the installer vouches for.
-    throw refuse(`${GATEWAY_TOKEN_SECRET} is already bound to ${names.worker} without an installer record (never set or probed by this installer); refusing to make the Worker send a Run token nobody checked`, [
-      `Inspect with wrangler secret list --name ${names.worker}. Delete it deliberately (wrangler secret delete ${GATEWAY_TOKEN_SECRET} --name ${names.worker}),`,
-      'then rerun update with the Run token on protected input: it is probed before it is uploaded.',
-    ]);
-  }
-  ctx.out.line(`Note: ${GATEWAY_TOKEN_SECRET} is already bound and is kept; its value cannot be read, so only the unauthenticated probe runs (rotate it with --rotate-ai-gateway-token to probe a new one).`);
-  return null;
-}
-
-/**
- * The writing part: create or adopt the gateway on evidence and probe it
- * (ensureGateway), then upload `runToken`, probed there, alone. Safe to rerun:
- * an observed gateway is adopted, and a token whose probe was recorded is kept.
- */
-async function provisionGateway(ctx, receipt, wrangler, gatewayApi, runToken) {
-  try {
-    await ensureGateway({ receipt, api: gatewayApi, runToken, save: () => saveReceipt(ctx, receipt), out: ctx.out });
-    if (runToken) {
-      const { worker } = receipt.names;
-      // Recorded before the upload, so a lost reply still leaves when it was attempted.
-      const attemptedAt = now();
-      const event = { kind: 'ai-gateway', names: [GATEWAY_TOKEN_SECRET], uploaded: [], attemptedAt, at: attemptedAt, deploymentId: null };
-      receipt.secretEvents.push(event);
-      saveReceipt(ctx, receipt);
-      await wrangler.putSecrets(worker, ctx.paths.config, { [GATEWAY_TOKEN_SECRET]: runToken });
-      const after = await wrangler.secretNames(worker, ctx.paths.config);
-      if (!after?.has(GATEWAY_TOKEN_SECRET)) throw new InstallerError(`${GATEWAY_TOKEN_SECRET} not observed after upload`);
-      Object.assign(event, { uploaded: [GATEWAY_TOKEN_SECRET], at: now() });
-      saveReceipt(ctx, receipt);
-    }
-  } catch (error) {
-    if (error instanceof InstallerError) {
-      error.hints = [...error.hints, 'Rerun update to finish: an observed gateway is adopted and a probed Run token is not asked for again.'];
-    }
-    throw error;
-  }
-}
-
 export async function updateCommand(ctx) {
   const { options } = ctx;
   const receipt = readReceipt(ctx.paths.receipt);
@@ -529,9 +462,6 @@ export async function updateCommand(ctx) {
   const analysisLanguage = options['analysis-language'] !== undefined ? validateAnalysisLanguage(options['analysis-language']) : undefined;
   const operation = selectOperation(options, receipt);
   const pending = assertNoPendingChange(receipt, { finishes: finishes(operation, options) });
-  // Only a plain deploy provisions a missing gateway.
-  const provisioning = gatewayMissing(receipt);
-  if (provisioning && operation.kind !== 'deploy') throw gatewayMissingRefusal(receipt);
 
   const requested = [];
   if (options.jurisdiction && options.jurisdiction !== receipt.jurisdiction) {
@@ -575,8 +505,8 @@ export async function updateCommand(ctx) {
   if (requested.length > 0) throw refuse(`update refused:\n  - ${requested.join('\n  - ')}`);
 
   // The management token stays in this process (never forwarded or written).
-  // It is required to provision the gateway and used, when present, to check it.
-  const gatewayApi = gatewayApiFor(ctx, receipt.accountId, { requiredFor: provisioning ? 'provisioning the installation\'s Cloudflare AI Gateway' : null });
+  // It is used, when present, to check the gateway.
+  const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
 
   checkToolEnvironment(ctx);
   const release = acquireLock(ctx.paths.lock);
@@ -607,8 +537,6 @@ export async function updateCommand(ctx) {
       ]);
     }
 
-    const runToken = provisioning ? await readGatewayToken(ctx, receipt, bound, gatewayApi) : null;
-
     // The key is read and validated before anything is recorded or uploaded.
     const newKey = provider !== receipt.provider ? PROVIDER_KEYS[provider] : null;
     let supplied = null;
@@ -627,7 +555,6 @@ export async function updateCommand(ctx) {
       else delete receipt.analysisLanguage;
       saveReceipt(ctx, receipt);
     }
-    if (provisioning) await provisionGateway(ctx, receipt, wrangler, gatewayApi, runToken);
     try {
       if (supplied) {
         await wrangler.putSecrets(names.worker, ctx.paths.config, supplied);
@@ -650,10 +577,6 @@ export async function updateCommand(ctx) {
       delete receipt.pendingChange;
       saveReceipt(ctx, receipt);
     }
-    if (provisioning) {
-      markPhase(receipt, 'ai-gateway');
-      saveReceipt(ctx, receipt);
-    }
 
     return await finishWithVerification(ctx, receipt, {
       operation: newKey ? 'change-provider' : 'deploy',
@@ -665,9 +588,7 @@ export async function updateCommand(ctx) {
       ],
       failure: `update deployed ${artifact.commit.slice(0, 12)}`,
       onFailureHints: ['Roll forward with a fix, or follow the rollback procedure in docs/operations/runbook.md (release classification and application rollback).'],
-      doneLine: provisioning
-        ? `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}; provider requests go through Cloudflare AI Gateway ${receipt.aiGateway.id}. Regenerate CLOUDFLARE_INSTALL_CONFIG with config if CI deploys this installation.`
-        : `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}.`,
+      doneLine: `Updated ${names.worker} to ${artifact.commit.slice(0, 12)}.`,
     });
   } finally {
     release();

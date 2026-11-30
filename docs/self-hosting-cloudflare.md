@@ -6,7 +6,7 @@ This page covers what you need and the main steps. The [installer guide](operati
 
 ## How an installation works
 
-The Next.js app runs through [OpenNext](https://opennext.js.org/cloudflare). Provider keys belong to the installation. They are sent directly or through the installation's own Cloudflare AI Gateway (`--ai-transport cloudflare-gateway`: logging, caching, retries and fallback off; see [AI transport in the installer guide](operations/installer.md#ai-transport-cloudflare-ai-gateway)).
+The Next.js app runs through [OpenNext](https://opennext.js.org/cloudflare). Provider keys belong to the installation. Every provider request goes through the installation's own Cloudflare AI Gateway, which the installer creates with logging, caching, retries and fallback off (see [AI Gateway policy in the installer guide](operations/installer.md#ai-gateway-policy)). An installation from 5.4.x that does not use a gateway is switched with the 5.4.6 installer before it is upgraded ([before you upgrade from 5.4.x](operations/installer.md#before-you-upgrade-from-54x)).
 
 An installation has one researcher login (`ADMIN_PASSWORD`). Analysis after a participant saves runs as a background job. The [research guide explains its states](research-guide.md#what-participants-do), including "needs recovery".
 
@@ -14,6 +14,7 @@ An installation has one researcher login (`ADMIN_PASSWORD`). Analysis after a pa
 
 - A Cloudflare account with Workers, Durable Objects and Queues.
 - `npx wrangler login`.
+- Two Cloudflare AI Gateway credentials, created in the dashboard: a management token with AI Gateway Read and Edit, kept in the installer's environment (`CF_AI_GATEWAY_ADMIN_TOKEN`), and a Run token the Worker sends (`CF_AI_GATEWAY_TOKEN`, on protected input with the other secrets).
 - The key of the default provider (`--provider`). You can also add the keys of the other providers with `--provider-keys`, or later with `update --add-provider-key`, without a redeploy.
 - An administrator password of 16 characters or more whose sign-in body fits Cloudflare's 1 KiB limit. That is at most 1,009 ASCII characters, and fewer with multi-byte or JSON-escaped characters. The installer refuses a longer one, and `npm run setup:check` reports it as `env.ADMIN_PASSWORD.too_long`.
 - For the local release check: a clean checkout (no uncommitted changes and no untracked files outside `.gitignore`) and Playwright's Chromium (`npx playwright install chromium`).
