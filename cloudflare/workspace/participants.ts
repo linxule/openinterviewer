@@ -20,6 +20,7 @@ import {
 } from './studies';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
 import { sha256Hex } from '../../src/lib/digest';
+import { notBuilt, type OpenStep, type ResearcherStep } from './access';
 
 /** Unexpired, unrevoked links per workspace. */
 export const MAX_ACTIVE_LINKS = 1_000;
@@ -423,3 +424,10 @@ export async function admitParticipantRequest(ws: WorkspaceContext, input: Port.
     return { status: 'unavailable' };
   }
 }
+
+// ---------- 6.0 links, by actor, and entering one (reply `unavailable` until built) ----------
+
+export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rpc.CreateLinkRpcReply> = notBuilt;
+export const listLinks: ResearcherStep<'listLinks'> = notBuilt;
+export const revokeLink: ResearcherStep<'revokeLink'> = notBuilt;
+export const enterLink: OpenStep<'enterLink', Rpc.EnterLinkRpcInput> = notBuilt;

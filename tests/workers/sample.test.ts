@@ -66,7 +66,7 @@ describe('seedSampleWorkspace', () => {
     const interviews = structuredClone(DEMO_INTERVIEWS);
     expect(await workspaceStub().seedSampleWorkspace({ studies, interviews, now: T0 }))
       .toEqual({ status: 'seeded', studiesSeeded: studies.length, interviewsSeeded: interviews.length });
-    const listed = await workspaceStub().listInterviews({ scope: 'study', studyId: studies[0].id, maximum: 1_000 });
+    const listed = await workspaceStub().v5ListInterviews({ scope: 'study', studyId: studies[0].id, maximum: 1_000 });
     if (listed.status !== 'ok') throw new Error(listed.status);
     expect(listed.items).toHaveLength(interviews.length);
     expect(listed.items.every((item) => item.synthesis !== null && item.analysis === undefined)).toBe(true);

@@ -153,7 +153,7 @@ function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study }),
-    listInterviews: () => ({ status: 'ok', items: sources, nextCursor: null, count: sources.length }),
+    v5ListInterviews: () => ({ status: 'ok', items: sources, nextCursor: null, count: sources.length }),
     getInterview: (input: { interviewId: string }) => {
       const interview = sources.find(source => source.id === input.interviewId);
       return interview ? { status: 'found', interview } : { status: 'not-found' };

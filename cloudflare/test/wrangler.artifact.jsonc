@@ -7,7 +7,7 @@
   "name": "openinterviewer-artifact-test",
   "main": "../worker.ts",
   "compatibility_date": "2026-09-15",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "durable_object_io_tasks_prevent_eviction"],
   "assets": { "directory": "../../dist/cloudflare/artifact/assets", "binding": "ASSETS" },
   "workers_dev": true,
   "preview_urls": false,

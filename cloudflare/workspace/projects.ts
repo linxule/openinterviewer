@@ -4,6 +4,7 @@ import { MAX_PROJECTS, MAX_PROJECT_STUDIES } from '../../src/lib/projects/types'
 import { closed, isProject, isProjectId, isStudyId, normalizeProjectName } from '../../src/lib/projects/validation';
 import { bumpMutationSeq, gate, type WorkspaceContext } from './context';
 import { decodeStudyRow, readStudyRow } from './studies';
+import { notBuilt, type ResearcherStep } from './access';
 
 type Row = { id: string; name: string; created_at: number; updated_at: number };
 function decode(row: Row): Project {
@@ -115,3 +116,11 @@ export function createProjectsStore(ws: WorkspaceContext): ProjectsStorePort {
     },
   };
 }
+
+// ---------- 6.0 projects, by actor (replies `unavailable` until built) ----------
+
+export const listProjects: ResearcherStep<'listProjects'> = notBuilt;
+export const createProject: ResearcherStep<'createProject'> = notBuilt;
+export const renameProject: ResearcherStep<'renameProject'> = notBuilt;
+export const deleteProject: ResearcherStep<'deleteProject'> = notBuilt;
+export const moveStudy: ResearcherStep<'moveStudy'> = notBuilt;

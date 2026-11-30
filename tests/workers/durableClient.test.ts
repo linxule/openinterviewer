@@ -369,8 +369,8 @@ describe('durable client collections', () => {
     const store = createDurableWorkspaceStore({ namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT });
     expect(await store.listInterviews({ scope: 'all', maximum: 3 })).toEqual({ status: 'ok', items: [item('c'), item('b'), item('a')] });
     expect(fake.calls).toEqual([
-      { method: 'listInterviews', input: { scope: 'all', maximum: 3, page: { cursor: null, maxPageBytes: LIST_INTERVIEWS_PAGE_BYTES } } },
-      { method: 'listInterviews', input: { scope: 'all', maximum: 3, page: { cursor: '2:b', maxPageBytes: LIST_INTERVIEWS_PAGE_BYTES } } },
+      { method: 'v5ListInterviews', input: { scope: 'all', maximum: 3, page: { cursor: null, maxPageBytes: LIST_INTERVIEWS_PAGE_BYTES } } },
+      { method: 'v5ListInterviews', input: { scope: 'all', maximum: 3, page: { cursor: '2:b', maxPageBytes: LIST_INTERVIEWS_PAGE_BYTES } } },
     ]);
 
     // Rows committed between pages can push the assembled total past the maximum.
@@ -678,9 +678,9 @@ describe('durable client transport contract', () => {
       expect(await store.readAggregateInputs(aggregateRequest)).toEqual({ status: 'unavailable' });
     }
 
-    replies.listInterviews = { status: 'ok', items: [], nextCursor: null };
+    replies.v5ListInterviews = { status: 'ok', items: [], nextCursor: null };
     expect(await store.listInterviews({ scope: 'all', maximum: 5 })).toEqual({ status: 'unavailable' });
-    replies.listInterviews = { status: 'ok', items: [], nextCursor: null, count: 0 };
+    replies.v5ListInterviews = { status: 'ok', items: [], nextCursor: null, count: 0 };
     expect(await store.listInterviews({ scope: 'all', maximum: 5 })).toEqual({ status: 'ok', items: [] });
   });
 

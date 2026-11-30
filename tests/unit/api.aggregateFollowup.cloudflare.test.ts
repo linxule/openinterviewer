@@ -148,7 +148,7 @@ function defaultHandlers(): RpcHandlers {
   return {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     getStudy: () => ({ status: 'found', study }),
-    listInterviews: () => ({ status: 'ok', items: interviews, nextCursor: null, count: interviews.length }),
+    v5ListInterviews: () => ({ status: 'ok', items: interviews, nextCursor: null, count: interviews.length }),
     // The object's page; the route keeps only this study's current-revision analyzed rows.
     readAggregateInputs: () => ({ status: 'ok', interviews, nextCursor: null, totalEligible: interviews.length }),
     getInterview: (input: { interviewId: string }) => {
@@ -258,7 +258,7 @@ describe('aggregate synthesis: what the provider is given and what is stored', (
       2,
     );
     // Inputs came from the bounded current-revision pages, never the full collection.
-    expect(rpcMethods()).not.toContain('listInterviews');
+    expect(rpcMethods()).not.toContain('v5ListInterviews');
     expect(rpcCalls.find(call => call.method === 'readAggregateInputs')!.input).toMatchObject({
       studyId: STUDY_ID, studyRevision: REVISION,
     });
@@ -442,7 +442,7 @@ describe('follow-up generation from the stored aggregate', () => {
     });
     expect(rpcMethods()).not.toContain('getInterview');
     expect(rpcMethods()).not.toContain('readAggregateInputs');
-    expect(rpcMethods()).not.toContain('listInterviews');
+    expect(rpcMethods()).not.toContain('v5ListInterviews');
   });
 
   it('keeps the recorded provenance when the parent study names no provider of its own', async () => {

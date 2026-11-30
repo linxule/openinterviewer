@@ -45,6 +45,7 @@ import {
 import { chargeBudgetWindows, isValidCounterList } from './budget';
 import { interviewAnalysisConfig } from '../../src/lib/interviewCollectionContext';
 import { decodeStudyRow, readStudyRow } from './studies';
+import { notBuilt, type OpenStep, type ResearcherStep } from './access';
 
 export const RETRY_RECEIPT_FAMILY = 'analysis-retry';
 
@@ -902,3 +903,15 @@ export async function finishAnalysisJob(
     return { status: 'unavailable' };
   }
 }
+
+// ---------- 6.0 runs, readings, comparisons and decisions (reply `unavailable` until built) ----------
+
+export const requestReading: ResearcherStep<'requestReading'> = notBuilt;
+export const requestCrossCase: ResearcherStep<'requestCrossCase'> = notBuilt;
+export const listReadings: ResearcherStep<'listReadings'> = notBuilt;
+export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = notBuilt;
+export const setDecision: ResearcherStep<'setDecision'> = notBuilt;
+/** The queue consumer's fenced steps on one run. */
+export const claimRun: OpenStep<'claimRun'> = notBuilt;
+export const startRun: OpenStep<'startRun'> = notBuilt;
+export const settleRun: OpenStep<'settleRun'> = notBuilt;

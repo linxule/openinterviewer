@@ -30,7 +30,7 @@ afterEach(() => {
 
 /** The paged form the durable client sends (the stub's declared input is the port's). */
 function listPage(request: ListInterviewsRequest): Promise<ListInterviewsPage> {
-  return workspaceStub().listInterviews(request) as Promise<ListInterviewsPage>;
+  return workspaceStub().v5ListInterviews(request) as Promise<ListInterviewsPage>;
 }
 
 function aggregateInputs(request: Rpc.AggregateInputsInput) {
@@ -151,7 +151,7 @@ describe('interview reads', () => {
     const events = captureStoreEvents();
 
     expect(await workspaceStub().getInterview({ interviewId: badRecord.record.id })).toEqual({ status: 'unavailable' });
-    const listed = await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 10 });
+    const listed = await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 10 });
     expect(listed.status === 'ok' && listed.items.map((item) => item.id)).toEqual([good.record.id]);
 
     expect(events()).toEqual([
@@ -172,9 +172,9 @@ describe('interview reads', () => {
     const events = captureStoreEvents();
 
     expect(await workspaceStub().getInterview({ interviewId: badAnalysis.record.id })).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 10 }))
+    expect(await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 10 }))
       .toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().listInterviews({ scope: 'all', maximum: 10 })).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().v5ListInterviews({ scope: 'all', maximum: 10 })).toEqual({ status: 'unavailable' });
     expect(await listPage({ scope: 'all', maximum: 10, page: { cursor: null, maxPageBytes: MAX_COLLECTION_BYTES } }))
       .toEqual({ status: 'unavailable' });
 
@@ -204,13 +204,13 @@ describe('interview reads', () => {
     const c = await insertInterview({ studyId: study.id, id: 'session-c', createdAt: T0 - 20 });
     const d = await insertInterview({ studyId: other.id, id: 'session-d', createdAt: T0 });
 
-    expect(await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 2 }))
+    expect(await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 2 }))
       .toEqual({ status: 'too-large', count: 3, maximum: 2 });
-    const scoped = await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 3 });
+    const scoped = await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 3 });
     expect(scoped.status === 'ok' && scoped.items.map((item) => item.id)).toEqual([b.record.id, a.record.id, c.record.id]);
-    const all = await workspaceStub().listInterviews({ scope: 'all', maximum: 500 });
+    const all = await workspaceStub().v5ListInterviews({ scope: 'all', maximum: 500 });
     expect(all.status === 'ok' && all.items.map((item) => item.id)).toEqual([d.record.id, b.record.id, a.record.id, c.record.id]);
-    expect(await workspaceStub().listInterviews({ scope: 'study', studyId: 'no-such-study', maximum: 5 }))
+    expect(await workspaceStub().v5ListInterviews({ scope: 'study', studyId: 'no-such-study', maximum: 5 }))
       .toEqual({ status: 'ok', items: [] });
   });
 
@@ -243,7 +243,7 @@ describe('interview reads', () => {
     const total = await insertLargeRecords(study.id, 7, 170_000);
     expect(total).toBeLessThanOrEqual(MAX_COLLECTION_BYTES);
     expect(total).toBeGreaterThan(MAX_COLLECTION_BYTES * 0.9);
-    const listed = await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 1_000 });
+    const listed = await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 1_000 });
     expect(listed.status === 'ok' && listed.items.length).toBe(7);
   });
 
@@ -251,7 +251,7 @@ describe('interview reads', () => {
     const study = await createStudy();
     const total = await insertLargeRecords(study.id, 8, 170_000);
     expect(total).toBeGreaterThan(MAX_COLLECTION_BYTES);
-    expect(await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 1_000 }))
+    expect(await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 1_000 }))
       .toEqual({ status: 'too-large', count: 8, maximum: 1_000 });
   });
 
@@ -320,7 +320,7 @@ describe('interview reads', () => {
     }
     expect(cursor).toBeNull();
     // The listing matches the unpaged read: paging adds no failure of its own.
-    const unpaged = await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 10 });
+    const unpaged = await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 10 });
     expect(unpaged.status === 'ok' && unpaged.items.map((item) => item.id)).toEqual(seen);
     expect(seen).toEqual(['session-q0', 'bad id!', 'session-q2', 'session-q3']);
   });
@@ -330,7 +330,7 @@ describe('interview reads', () => {
     const { record } = await insertInterview({ studyId: study.id });
     await setMaintenance('recovery');
     expect((await workspaceStub().getInterview({ interviewId: record.id })).status).toBe('found');
-    expect((await workspaceStub().listInterviews({ scope: 'all', maximum: 10 })).status).toBe('ok');
+    expect((await workspaceStub().v5ListInterviews({ scope: 'all', maximum: 10 })).status).toBe('ok');
   });
 });
 
@@ -364,7 +364,7 @@ describe('aggregate persistence', () => {
     const study = await createStudy();
     expect(await workspaceStub().saveAggregate({ aggregate: aggregate('d0000000-0000-4000-8000-000000000000'), now: T0 }))
       .toBe('study-not-found');
-    await workspaceStub().deleteStudy({ studyId: study.id, now: T0 });
+    await workspaceStub().v5DeleteStudy({ studyId: study.id, now: T0 });
     expect(await workspaceStub().saveAggregate({ aggregate: aggregate(study.id), now: T0 })).toBe('study-not-found');
     expect(await workspaceStub().getAggregate({ studyId: study.id })).toEqual({ status: 'not-found' });
   });

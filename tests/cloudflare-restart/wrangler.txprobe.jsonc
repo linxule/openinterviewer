@@ -5,6 +5,7 @@
   "name": "openinterviewer-restart-txprobe",
   "main": "txProbe.worker.js",
   "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["durable_object_io_tasks_prevent_eviction"],
   "durable_objects": { "bindings": [{ "name": "TX_PROBE", "class_name": "TxProbe" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TxProbe"] }]
 }

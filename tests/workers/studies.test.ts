@@ -84,7 +84,7 @@ describe('createStudy', () => {
   it('after deletion the create key is consumed and the id stays fenced', async () => {
     const input = await createStudyInput();
     await workspaceStub().createStudy(input);
-    expect(await workspaceStub().deleteStudy({ studyId: input.candidate.id, now: T0 })).toEqual({ status: 'deleted', success: true });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: input.candidate.id, now: T0 })).toEqual({ status: 'deleted', success: true });
 
     expect(await workspaceStub().createStudy(input)).toEqual({ status: 'key-consumed' });
     const recreate = await createStudyInput(input.candidate);
@@ -143,8 +143,8 @@ describe('study reads', () => {
       candidate.config = { ...candidate.config, id: ids[index] };
       await workspaceStub().createStudy(await createStudyInput(candidate));
     }
-    expect(await workspaceStub().listStudies({ maximum: 2 })).toEqual({ status: 'too-large', count: 3, maximum: 2 });
-    const listed = await workspaceStub().listStudies({ maximum: 3 });
+    expect(await workspaceStub().v5ListStudies({ maximum: 2 })).toEqual({ status: 'too-large', count: 3, maximum: 2 });
+    const listed = await workspaceStub().v5ListStudies({ maximum: 3 });
     if (listed.status !== 'ok') throw new Error(listed.status);
     expect(listed.items.map((study) => study.id)).toEqual([ids[2], ids[1], ids[0]]);
   });
@@ -155,7 +155,7 @@ describe('study reads', () => {
     await sql(`UPDATE studies SET config_json = ? WHERE id = ?`, '{"id":', bad.id);
 
     expect(await workspaceStub().getStudy({ studyId: bad.id })).toEqual({ status: 'not-found' });
-    const listed = await workspaceStub().listStudies({ maximum: 10 });
+    const listed = await workspaceStub().v5ListStudies({ maximum: 10 });
     expect(listed.status === 'ok' && listed.items.map((study) => study.id)).toEqual([good.id]);
     expect(await workspaceStub().replaceStudyConfig({ studyId: bad.id, expectedRevision: 1, config: bad.config, now: T0 }))
       .toEqual({ status: 'unavailable' });
@@ -240,7 +240,7 @@ describe('revision-bumping mutations', () => {
 describe('deleteStudy', () => {
   it('a refused populated delete has no side effects, so later edits and saves still succeed', async () => {
     const study = await createStudy();
-    const project = await workspaceStub().createProject({ name: 'Refused deletion project' });
+    const project = await workspaceStub().v5CreateProject({ name: 'Refused deletion project' });
     if (project.status !== 'created') throw new Error('project create failed');
     await workspaceStub().assignStudyProject({ studyId: study.id, projectId: project.project.id });
     const first = await enrolParticipant(study);
@@ -257,7 +257,7 @@ describe('deleteStudy', () => {
       fences: await sql(`SELECT * FROM deletion_fences`),
     };
 
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, now: T0 })).toEqual({
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, now: T0 })).toEqual({
       status: 'conflict',
       success: false,
       error: 'Cannot delete study with existing interviews',
@@ -280,7 +280,7 @@ describe('deleteStudy', () => {
 
   it('deleting an unknown study succeeds without writing anything', async () => {
     const seq = await mutationSeq();
-    expect(await workspaceStub().deleteStudy({ studyId: 'b0000000-0000-4000-8000-00000000000f', now: T0 }))
+    expect(await workspaceStub().v5DeleteStudy({ studyId: 'b0000000-0000-4000-8000-00000000000f', now: T0 }))
       .toEqual({ status: 'deleted', success: true });
     expect(await count('deletion_fences')).toBe(0);
     expect(await mutationSeq()).toBe(seq);
@@ -294,12 +294,12 @@ describe('deleteStudy', () => {
     expect(await workspaceStub().saveAggregate({ aggregate: aggregateFor(study.id), now: T0 })).toBe('saved');
     const other = await createStudy();
     await enrolParticipant(other);
-    const project = await workspaceStub().createProject({ name: 'Cascade project' });
+    const project = await workspaceStub().v5CreateProject({ name: 'Cascade project' });
     if (project.status !== 'created') throw new Error('project create failed');
     for (const member of [study, other]) await workspaceStub().assignStudyProject({ studyId: member.id, projectId: project.project.id });
     const seq = await mutationSeq();
 
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, now: T0 })).toEqual({ status: 'deleted', success: true });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, now: T0 })).toEqual({ status: 'deleted', success: true });
 
     expect(await count('studies', 'id = ?', study.id)).toBe(0);
     expect(await count('study_projects', 'study_id = ?', study.id)).toBe(0);
@@ -317,7 +317,7 @@ describe('deleteStudy', () => {
     expect(await sql(`SELECT kind, target_id, deleted_at, expires_at, sample_fixture FROM deletion_fences`))
       .toEqual([{ kind: 'study', target_id: study.id, deleted_at: T0, expires_at: T0 + 30 * DAY, sample_fixture: 0 }]);
     expect(await workspaceStub().saveAggregate({ aggregate: aggregateFor(study.id), now: T0 + 1 })).toBe('study-not-found');
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, now: T0 + 1 })).toEqual({ status: 'deleted', success: true });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, now: T0 + 1 })).toEqual({ status: 'deleted', success: true });
   });
 });
 
@@ -328,10 +328,10 @@ describe('maintenance holds', () => {
     expect(await workspaceStub().createStudy(await createStudyInput())).toEqual({ status: 'held', reason: 'maintenance' });
     expect(await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1, config: study.config, now: T0 }))
       .toEqual({ status: 'held', reason: 'maintenance' });
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, now: T0 }))
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, now: T0 }))
       .toEqual({ status: 'held', reason: 'maintenance', success: false });
     await setMaintenance('frozen');
     expect((await workspaceStub().getStudy({ studyId: study.id })).status).toBe('found');
-    expect((await workspaceStub().listStudies({ maximum: 10 })).status).toBe('ok');
+    expect((await workspaceStub().v5ListStudies({ maximum: 10 })).status).toBe('ok');
   });
 });

@@ -10,6 +10,7 @@ import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/
 import { applyMigrations } from './migrate';
 import { HELD_ALARM_RETRY_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
 import { createProjectsStore } from './projects';
+import * as projectSteps from './projects';
 import type { ProjectsStorePort } from '../../src/lib/projects/types';
 import * as studies from './studies';
 import * as participants from './participants';
@@ -26,6 +27,29 @@ import * as exploration from './exploration';
 import type * as E from '../../src/lib/exploration/types';
 import type * as Rpc from './rpcTypes';
 import type { StudyListItem } from '../../src/types';
+import type * as M from '../../src/lib/storage/methods';
+import { authorize, METHOD_ACTIONS, type AccessTarget, type Grant, type Granted, type ObjectReply, type ResearcherMethod } from './access';
+import * as people from './people';
+import * as revisions from './revisions';
+import * as conversation from './conversation';
+import * as passages from './passages';
+import * as memos from './memos';
+import type { Actor } from '../../src/lib/people/types';
+
+type Held = { status: 'held'; reason: Port.WorkspaceHoldReason };
+/** Where authorization finds each method's project, read after the hold. */
+const project = ({ projectId }: { projectId: string }): AccessTarget => ({ kind: 'project', projectId });
+const study = ({ studyId }: { studyId: string }): AccessTarget => ({ kind: 'study', studyId });
+const interview = ({ interviewId }: { interviewId: string }): AccessTarget => ({ kind: 'interview', interviewId });
+const link = ({ linkId }: { linkId: string }): AccessTarget => ({ kind: 'link', linkId });
+const memo = ({ memoId }: { memoId: string }): AccessTarget => ({ kind: 'memo', memoId });
+const installation = (): AccessTarget => ({ kind: 'installation' });
+/** A first version creates the study, so it is authorized in the project it names. */
+const saveTarget = (input: M.SaveRevisionInput): AccessTarget =>
+  'projectId' in input && input.expectedRevision === 0 ? project(input) : study(input);
+const moveTarget = ({ studyId, projectId }: M.MoveStudyInput): AccessTarget => ({ kind: 'move', studyId, projectId });
+const decisionTarget = ({ target }: M.SetDecisionInput): AccessTarget =>
+  target.kind === 'passage' ? { kind: 'passage', passageId: target.passageId } : { kind: 'cross-case', crossCaseId: target.crossCaseId };
 
 type InitState =
   | { status: 'ready' }
@@ -111,7 +135,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return operator.readiness(this.ws);
   }
 
-  async listProjects(): ReturnType<ProjectsStorePort['list']> {
+  async v5ListProjects(): ReturnType<ProjectsStorePort['list']> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
     return createProjectsStore(this.ws).list();
@@ -123,19 +147,19 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return createProjectsStore(this.ws).read(input);
   }
 
-  async createProject(input: Parameters<ProjectsStorePort['create']>[0]): ReturnType<ProjectsStorePort['create']> {
+  async v5CreateProject(input: Parameters<ProjectsStorePort['create']>[0]): ReturnType<ProjectsStorePort['create']> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
     return createProjectsStore(this.ws).create(input);
   }
 
-  async renameProject(input: Parameters<ProjectsStorePort['rename']>[0]): ReturnType<ProjectsStorePort['rename']> {
+  async v5RenameProject(input: Parameters<ProjectsStorePort['rename']>[0]): ReturnType<ProjectsStorePort['rename']> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
     return createProjectsStore(this.ws).rename(input);
   }
 
-  async deleteProject(input: Parameters<ProjectsStorePort['delete']>[0]): ReturnType<ProjectsStorePort['delete']> {
+  async v5DeleteProject(input: Parameters<ProjectsStorePort['delete']>[0]): ReturnType<ProjectsStorePort['delete']> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
     return createProjectsStore(this.ws).delete(input);
@@ -147,6 +171,220 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return createProjectsStore(this.ws).assignStudy(input);
   }
 
+  // ---------- 6.0 methods ----------
+  // The 5.x methods named v5… are the ones the switch-over deletes.
+
+  /** The hold, then one transaction that authorizes and runs the owning module's step. */
+  private async researcher<I extends { actor: Actor }, R>(
+    method: ResearcherMethod,
+    input: I,
+    target: (input: I) => AccessTarget,
+    step: (ws: WorkspaceContext, grant: Granted, input: I) => R | Promise<R>,
+  ): Promise<R | Held | Exclude<Grant, Granted>> {
+    const held = this.requireInitialized();
+    if (held) return { status: 'held', reason: held };
+    return this.ctx.storage.transaction(async () => {
+      const grant = authorize(this.ws, input.actor, METHOD_ACTIONS[method], target(input));
+      return grant.status === 'granted' ? step(this.ws, grant, input) : grant;
+    });
+  }
+
+  /** A method with no actor: the hold, then the owning module, which keeps its own transactions. */
+  private async open<I, R>(input: I, step: (ws: WorkspaceContext, input: I) => Promise<R>): Promise<R | Held> {
+    const held = this.requireInitialized();
+    if (held) return { status: 'held', reason: held };
+    return step(this.ws, input);
+  }
+
+  // People and membership
+
+  async whoAmI(input: M.WhoAmIInput): Promise<ObjectReply<'whoAmI'>> {
+    return this.researcher('whoAmI', input, installation, people.whoAmI);
+  }
+  async setName(input: M.SetNameInput): Promise<ObjectReply<'setName'>> {
+    return this.researcher('setName', input, installation, people.setName);
+  }
+  async addMember(input: M.AddMemberInput): Promise<ObjectReply<'addMember'>> {
+    return this.researcher('addMember', input, project, people.addMember);
+  }
+  async setRole(input: M.SetRoleInput): Promise<ObjectReply<'setRole'>> {
+    return this.researcher('setRole', input, project, people.setRole);
+  }
+  async removeMember(input: M.RemoveMemberInput): Promise<ObjectReply<'removeMember'>> {
+    return this.researcher('removeMember', input, project, people.removeMember);
+  }
+  async transferOwnership(input: M.TransferOwnershipInput): Promise<ObjectReply<'transferOwnership'>> {
+    return this.researcher('transferOwnership', input, project, people.transferOwnership);
+  }
+  async leaveProject(input: M.LeaveProjectInput): Promise<ObjectReply<'leaveProject'>> {
+    return this.researcher('leaveProject', input, project, people.leaveProject);
+  }
+  async assignOwner(input: M.AssignOwnerInput): Promise<ObjectReply<'assignOwner'>> {
+    return this.researcher('assignOwner', input, project, people.assignOwner);
+  }
+  async setInstallationOwner(input: M.SetInstallationOwnerInput): Promise<ObjectReply<'setInstallationOwner'>> {
+    return this.researcher('setInstallationOwner', input, installation, people.setInstallationOwner);
+  }
+  async bootstrapOwner(input: M.BootstrapOwnerInput): Promise<ObjectReply<'bootstrapOwner'>> {
+    return this.open(input, people.bootstrapOwner);
+  }
+  async listMembers(input: M.ListMembersInput): Promise<ObjectReply<'listMembers'>> {
+    return this.researcher('listMembers', input, project, people.listMembers);
+  }
+
+  // Projects
+
+  async listProjects(input: M.ListProjectsInput): Promise<ObjectReply<'listProjects'>> {
+    return this.researcher('listProjects', input, installation, projectSteps.listProjects);
+  }
+  async createProject(input: M.CreateProjectInput): Promise<ObjectReply<'createProject'>> {
+    return this.researcher('createProject', input, installation, projectSteps.createProject);
+  }
+  async renameProject(input: M.RenameProjectInput): Promise<ObjectReply<'renameProject'>> {
+    return this.researcher('renameProject', input, project, projectSteps.renameProject);
+  }
+  async deleteProject(input: M.DeleteProjectInput): Promise<ObjectReply<'deleteProject'>> {
+    return this.researcher('deleteProject', input, project, projectSteps.deleteProject);
+  }
+  async moveStudy(input: M.MoveStudyInput): Promise<ObjectReply<'moveStudy'>> {
+    return this.researcher('moveStudy', input, moveTarget, projectSteps.moveStudy);
+  }
+
+  // Studies and versions
+
+  async listStudies(input: M.ListStudiesInput): Promise<ObjectReply<'listStudies'>> {
+    return this.researcher('listStudies', input, project, revisions.listStudies);
+  }
+  async readStudy(input: M.ReadStudyInput): Promise<ObjectReply<'readStudy'>> {
+    return this.researcher('readStudy', input, study, revisions.readStudy);
+  }
+  async readRevision(input: M.ReadRevisionInput): Promise<ObjectReply<'readRevision'>> {
+    return this.researcher('readRevision', input, study, revisions.readRevision);
+  }
+  async listRevisions(input: M.ListRevisionsInput): Promise<ObjectReply<'listRevisions'>> {
+    return this.researcher('listRevisions', input, study, revisions.listRevisions);
+  }
+  async saveRevision(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
+    return this.researcher('saveRevision', input, saveTarget, revisions.saveRevision);
+  }
+  async deleteStudy(input: M.DeleteStudyInput): Promise<ObjectReply<'deleteStudy'>> {
+    return this.researcher('deleteStudy', input, study, revisions.deleteStudy);
+  }
+  async setCollecting(input: M.SetCollectingInput): Promise<ObjectReply<'setCollecting'>> {
+    return this.researcher('setCollecting', input, study, revisions.setCollecting);
+  }
+  async countInProgress(input: M.CountInProgressInput): Promise<ObjectReply<'countInProgress'>> {
+    return this.researcher('countInProgress', input, study, revisions.countInProgress);
+  }
+  async endInProgress(input: M.EndInProgressInput): Promise<ObjectReply<'endInProgress'>> {
+    return this.researcher('endInProgress', input, study, revisions.endInProgress);
+  }
+  async addCode(input: M.AddCodeInput): Promise<ObjectReply<'addCode'>> {
+    return this.researcher('addCode', input, study, revisions.addCode);
+  }
+
+  // Links
+
+  async createLink(input: Rpc.CreateLinkRpcInput): Promise<Rpc.CreateLinkRpcReply> {
+    return this.researcher('createLink', input, study, participants.createLink);
+  }
+  async listLinks(input: M.ListLinksInput): Promise<ObjectReply<'listLinks'>> {
+    return this.researcher('listLinks', input, study, participants.listLinks);
+  }
+  async revokeLink(input: M.RevokeLinkInput): Promise<ObjectReply<'revokeLink'>> {
+    return this.researcher('revokeLink', input, link, participants.revokeLink);
+  }
+
+  // Interviews, readings and comparisons
+
+  async listInterviews(input: M.ListInterviewsInput): Promise<ObjectReply<'listInterviews'>> {
+    return this.researcher('listInterviews', input, study, conversation.listInterviews);
+  }
+  async readInterview(input: M.ReadInterviewInput): Promise<ObjectReply<'readInterview'>> {
+    return this.researcher('readInterview', input, study, conversation.readInterview);
+  }
+  async deleteInterview(input: M.DeleteInterviewInput): Promise<ObjectReply<'deleteInterview'>> {
+    return this.researcher('deleteInterview', input, interview, conversation.deleteInterview);
+  }
+  async listReadings(input: M.ListReadingsInput): Promise<ObjectReply<'listReadings'>> {
+    return this.researcher('listReadings', input, interview, analysis.listReadings);
+  }
+  async listCrossCaseReadings(input: M.ListCrossCaseReadingsInput): Promise<ObjectReply<'listCrossCaseReadings'>> {
+    return this.researcher('listCrossCaseReadings', input, study, analysis.listCrossCaseReadings);
+  }
+
+  // Paid analysis: requests by actor; the consumer's fenced steps
+
+  async requestReading(input: M.RequestReadingInput): Promise<ObjectReply<'requestReading'>> {
+    return this.researcher('requestReading', input, interview, analysis.requestReading);
+  }
+  async requestCrossCase(input: M.RequestCrossCaseInput): Promise<ObjectReply<'requestCrossCase'>> {
+    return this.researcher('requestCrossCase', input, study, analysis.requestCrossCase);
+  }
+  async claimRun(input: M.ClaimRunInput): Promise<ObjectReply<'claimRun'>> {
+    return this.open(input, analysis.claimRun);
+  }
+  async startRun(input: M.StartRunInput): Promise<ObjectReply<'startRun'>> {
+    return this.open(input, analysis.startRun);
+  }
+  async settleRun(input: M.SettleRunInput): Promise<ObjectReply<'settleRun'>> {
+    return this.open(input, analysis.settleRun);
+  }
+
+  // Codes, passages, decisions, memos
+
+  async addPassage(input: M.AddPassageInput): Promise<ObjectReply<'addPassage'>> {
+    return this.researcher('addPassage', input, interview, passages.addPassage);
+  }
+  async setDecision(input: M.SetDecisionInput): Promise<ObjectReply<'setDecision'>> {
+    return this.researcher('setDecision', input, decisionTarget, analysis.setDecision);
+  }
+  async listMemos(input: M.ListMemosInput): Promise<ObjectReply<'listMemos'>> {
+    return this.researcher('listMemos', input, study, memos.listMemos);
+  }
+  async addMemo(input: M.AddMemoInput): Promise<ObjectReply<'addMemo'>> {
+    return this.researcher('addMemo', input, study, memos.addMemo);
+  }
+  async editMemo(input: M.EditMemoInput): Promise<ObjectReply<'editMemo'>> {
+    return this.researcher('editMemo', input, memo, memos.editMemo);
+  }
+  async deleteMemo(input: M.DeleteMemoInput): Promise<ObjectReply<'deleteMemo'>> {
+    return this.researcher('deleteMemo', input, memo, memos.deleteMemo);
+  }
+
+  // Export
+
+  async readExportStudy(input: M.ReadExportStudyInput): Promise<ObjectReply<'readExportStudy'>> {
+    return this.researcher('readExportStudy', input, study, exporter.readExportStudy);
+  }
+  async readExportInterviews(input: M.ReadExportInterviewsInput): Promise<ObjectReply<'readExportInterviews'>> {
+    return this.researcher('readExportInterviews', input, study, exporter.readExportInterviews);
+  }
+
+  // The participant's path
+
+  async enterLink(input: Rpc.EnterLinkRpcInput): Promise<ObjectReply<'enterLink'>> {
+    return this.open(input, participants.enterLink);
+  }
+  async startSession(input: M.StartSessionInput): Promise<ObjectReply<'startSession'>> {
+    return this.open(input, conversation.startSession);
+  }
+  async beginTurn(input: M.BeginTurnInput): Promise<ObjectReply<'beginTurn'>> {
+    return this.open(input, (ws, turn) => conversation.beginTurn(ws, turn, (promise) => this.ctx.waitUntil(promise)));
+  }
+  async finishSession(input: M.FinishSessionInput): Promise<ObjectReply<'finishSession'>> {
+    return this.open(input, conversation.finishSession);
+  }
+  async leaveSession(input: M.LeaveSessionInput): Promise<ObjectReply<'leaveSession'>> {
+    return this.open(input, conversation.leaveSession);
+  }
+  async sessionState(input: M.SessionStateInput): Promise<ObjectReply<'sessionState'>> {
+    return this.open(input, conversation.sessionState);
+  }
+  async admitTranscription(input: M.AdmitTranscriptionInput): Promise<ObjectReply<'admitTranscription'>> {
+    return this.open(input, conversation.admitTranscription);
+  }
+
   // ---------- Studies ----------
 
   async getStudy(input: Rpc.StudyIdInput): Promise<Port.StudyLoadResult> {
@@ -154,7 +392,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return studies.getStudy(this.ws, input);
   }
 
-  async listStudies(
+  async v5ListStudies(
     input: studies.ListStudiesRequest,
   ): Promise<Port.CollectionLoadResult<Rpc.StoredStudy | StudyListItem> | studies.ListStudiesPage> {
     if (this.requireInitialized()) return { status: 'unavailable' };
@@ -179,7 +417,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return studies.setStudyLinksEnabled(this.ws, input);
   }
 
-  async deleteStudy(input: Rpc.DeleteStudyInput): Promise<Port.DeleteStudyOutcome> {
+  async v5DeleteStudy(input: Rpc.DeleteStudyInput): Promise<Port.DeleteStudyOutcome> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held, success: false };
     return studies.deleteStudy(this.ws, input);
@@ -248,7 +486,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return reads.getInterview(this.ws, input);
   }
 
-  async listInterviews(input: Port.ListInterviewsInput): Promise<Port.CollectionLoadResult<Rpc.StoredInterview>> {
+  async v5ListInterviews(input: Port.ListInterviewsInput): Promise<Port.CollectionLoadResult<Rpc.StoredInterview>> {
     if (this.requireInitialized()) return { status: 'unavailable' };
     return reads.listInterviews(this.ws, input);
   }

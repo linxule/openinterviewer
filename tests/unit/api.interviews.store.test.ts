@@ -55,7 +55,7 @@ describe('researcher interview reads through the workspace store', () => {
   });
 
   it('assembles every interview from keyset pages, bounded at 1,000', async () => {
-    handlers.listInterviews = (input) => {
+    handlers.v5ListInterviews = (input) => {
       const page = input.page as { cursor: string | null };
       return page.cursor === null
         ? { status: 'ok', items: [interviews[0]], nextCursor: 'after-b', count: 2 }
@@ -73,7 +73,7 @@ describe('researcher interview reads through the workspace store', () => {
   });
 
   it('scopes a study list to that study', async () => {
-    handlers.listInterviews = () => ({ status: 'ok', items: interviews, nextCursor: null, count: 2 });
+    handlers.v5ListInterviews = () => ({ status: 'ok', items: interviews, nextCursor: null, count: 2 });
 
     const response = await listGET(new Request('http://localhost/api/interviews?studyId=study-a'));
 
@@ -86,7 +86,7 @@ describe('researcher interview reads through the workspace store', () => {
     ['unavailable storage', { status: 'unavailable' }, 503],
     ['a malformed page', { status: 'ok', items: 'not-a-list' }, 503],
   ])('%s is never an empty success', async (_label, page, status) => {
-    handlers.listInterviews = () => page;
+    handlers.v5ListInterviews = () => page;
 
     const response = await listGET(new Request('http://localhost/api/interviews'));
 

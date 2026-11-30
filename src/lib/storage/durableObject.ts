@@ -43,6 +43,7 @@ import type {
   LinkLoadOutcome,
   LinkRevokeOutcome,
   ListInterviewsInput,
+  ParticipantLink,
   MaintenanceState,
   PersistCompletedInterviewInput,
   PersistCompletedInterviewOutcome,
@@ -68,6 +69,8 @@ import { logRequestEvent } from '../requestLog';
 import type * as E from '../exploration/types';
 import { isExplorationAnswer } from '../exploration/validation';
 import { hmacSha256Hex, sha256Hex } from '../digest';
+import type * as Methods from './methods';
+import { METHOD_WRITES, type MethodInput, type MethodName, type MethodReply, type MethodTypes, type WorkspaceMethods } from './methods';
 
 export type DurableWorkspaceConfig = {
   /** env.WORKSPACE_STORE (DurableObjectNamespace). */
@@ -357,7 +360,9 @@ function isOutcome(value: unknown): value is { status: string } {
   return value !== null && typeof value === 'object' && typeof (value as { status?: unknown }).status === 'string';
 }
 
-export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): WorkspaceStorePort {
+type RpcCall = <T>(method: string, input: unknown, onFailure: T, accept: (value: unknown) => boolean) => Promise<T>;
+
+function rpcCaller(config: DurableWorkspaceConfig): RpcCall {
   // A fresh stub per operation: a stub that has seen exceptions can be broken.
   function stub(): WorkspaceStub {
     const namespace = config.namespace as NamespaceLike;
@@ -373,7 +378,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
    * reply (version skew or a malformed object reply, not an outage) is logged
    * by operation name only; the reply itself is never logged.
    */
-  async function call<T>(method: string, input: unknown, onFailure: T, accept: (value: unknown) => boolean): Promise<T> {
+  return async function call<T>(method: string, input: unknown, onFailure: T, accept: (value: unknown) => boolean): Promise<T> {
     let result: unknown;
     try {
       // Invoke as a member call: on an RPC stub, `fn.call(...)` would itself
@@ -386,7 +391,11 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
     if (accept(result)) return result as T;
     logRequestEvent({ event: 'workspace.store', operation: method, reason: 'unknown-outcome' });
     return onFailure;
-  }
+  };
+}
+
+export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): WorkspaceStorePort {
+  const call = rpcCaller(config);
 
   const unavailable = { status: 'unavailable' } as const;
   const ambiguous = { status: 'ambiguous' } as const;
@@ -449,11 +458,11 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
 
   const store: WorkspaceStorePort = {
     projects: {
-      list: () => call<Awaited<ReturnType<ProjectsStorePort['list']>>>('listProjects', undefined, unavailable, value => isProjectOutcome(value, 'list', undefined)),
+      list: () => call<Awaited<ReturnType<ProjectsStorePort['list']>>>('v5ListProjects', undefined, unavailable, value => isProjectOutcome(value, 'list', undefined)),
       read: (input) => call<Awaited<ReturnType<ProjectsStorePort['read']>>>('readProject', input, unavailable, value => isProjectOutcome(value, 'read', input)),
-      create: (input) => call<Awaited<ReturnType<ProjectsStorePort['create']>>>('createProject', input, ambiguous, value => isProjectOutcome(value, 'create', input)),
-      rename: (input) => call<Awaited<ReturnType<ProjectsStorePort['rename']>>>('renameProject', input, ambiguous, value => isProjectOutcome(value, 'rename', input)),
-      delete: (input) => call<Awaited<ReturnType<ProjectsStorePort['delete']>>>('deleteProject', input, ambiguous, value => isProjectOutcome(value, 'delete', input)),
+      create: (input) => call<Awaited<ReturnType<ProjectsStorePort['create']>>>('v5CreateProject', input, ambiguous, value => isProjectOutcome(value, 'create', input)),
+      rename: (input) => call<Awaited<ReturnType<ProjectsStorePort['rename']>>>('v5RenameProject', input, ambiguous, value => isProjectOutcome(value, 'rename', input)),
+      delete: (input) => call<Awaited<ReturnType<ProjectsStorePort['delete']>>>('v5DeleteProject', input, ambiguous, value => isProjectOutcome(value, 'delete', input)),
       assignStudy: (input) => call<Awaited<ReturnType<ProjectsStorePort['assignStudy']>>>('assignStudyProject', input, ambiguous, value => isProjectOutcome(value, 'assignStudy', input)),
     },
 
@@ -462,7 +471,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
     getStudy: (studyId: string) => call<StudyLoadResult>('getStudy', { studyId }, unavailable, inUnion(STUDY_LOAD)),
 
     listStudies: <V extends StudyListView>(maximum: number, { view }: { view: V }) =>
-      listPaged<StudyListEntry<V>>('listStudies', { maximum, view }, LIST_STUDIES_PAGE_BYTES, MAX_LIST_STUDIES_BYTES),
+      listPaged<StudyListEntry<V>>('v5ListStudies', { maximum, view }, LIST_STUDIES_PAGE_BYTES, MAX_LIST_STUDIES_BYTES),
 
     createStudy: (input: CreateStudyInput) =>
       call<CreateStudyOutcome>('createStudy', input, ambiguous, inUnion(CREATE_STUDY)),
@@ -475,7 +484,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
 
     deleteStudy: (input) =>
       call<DeleteStudyOutcome>(
-        'deleteStudy',
+        'v5DeleteStudy',
         input,
         {
           status: 'ambiguous',
@@ -628,7 +637,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
       call<InterviewLoadResult>('getInterview', { interviewId }, unavailable, inUnion(INTERVIEW_LOAD)),
 
     listInterviews: (input: ListInterviewsInput) =>
-      listPaged<StoredInterview>('listInterviews', input, LIST_INTERVIEWS_PAGE_BYTES, MAX_LIST_INTERVIEWS_BYTES),
+      listPaged<StoredInterview>('v5ListInterviews', input, LIST_INTERVIEWS_PAGE_BYTES, MAX_LIST_INTERVIEWS_BYTES),
 
     getAggregate: (studyId: string) =>
       call<AggregateLoadResult>('getAggregate', { studyId }, unavailable, inUnion(AGGREGATE_LOAD)),
@@ -790,6 +799,175 @@ export function createDurableLoginBudget(config: DurableWorkspaceConfig): LoginA
       } catch {
         return { status: 'unavailable' };
       }
+    },
+  };
+}
+
+// ---------- 6.0 methods ----------
+
+type SharedStatus = 'held' | 'unavailable';
+type ResearcherShared = SharedStatus | 'forbidden' | 'not-found';
+
+/** A researcher reply's table: its own statuses, plus authorization's and the hold's. */
+function researcherReplies<R extends { status: string }>(own: { readonly [S in Exclude<R['status'], ResearcherShared>]: true }): StatusTable<R> {
+  return { ...own, held: true, unavailable: true, forbidden: true, 'not-found': true } as StatusTable<R>;
+}
+
+/** A participant, consumer or operator reply's table: its own statuses, plus the hold's. */
+function openReplies<R extends { status: string }>(own: { readonly [S in Exclude<R['status'], SharedStatus>]: true }): StatusTable<R> {
+  return { ...own, held: true, unavailable: true } as StatusTable<R>;
+}
+
+/** Each method's closed reply union, as the object gives it. */
+const REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']> } = {
+  whoAmI: researcherReplies<Methods.WhoAmIReply>({ person: true, unknown: true }),
+  setName: researcherReplies<Methods.SetNameReply>({ saved: true }),
+  addMember: researcherReplies<Methods.AddMemberReply>({ added: true, 'already-member': true }),
+  setRole: researcherReplies<Methods.SetRoleReply>({ saved: true, 'not-member': true, 'is-owner': true }),
+  removeMember: researcherReplies<Methods.RemoveMemberReply>({ removed: true, 'is-owner': true, 'not-member': true }),
+  transferOwnership: researcherReplies<Methods.TransferOwnershipReply>({ transferred: true, 'not-member': true }),
+  leaveProject: researcherReplies<Methods.LeaveProjectReply>({ left: true, 'is-owner': true }),
+  assignOwner: researcherReplies<Methods.AssignOwnerReply>({ assigned: true }),
+  setInstallationOwner: researcherReplies<Methods.SetInstallationOwnerReply>({ saved: true, 'last-owner': true }),
+  bootstrapOwner: openReplies<Methods.BootstrapOwnerReply>({ created: true, 'already-bootstrapped': true }),
+  listProjects: researcherReplies<Methods.ListProjectsReply>({ projects: true }),
+  createProject: researcherReplies<Methods.CreateProjectReply>({ created: true }),
+  renameProject: researcherReplies<Methods.RenameProjectReply>({ renamed: true }),
+  deleteProject: researcherReplies<Methods.DeleteProjectReply>({ deleted: true, 'not-empty': true }),
+  moveStudy: researcherReplies<Methods.MoveStudyReply>({ moved: true }),
+  listMembers: researcherReplies<Methods.ListMembersReply>({ members: true }),
+  listStudies: researcherReplies<Methods.ListStudiesReply>({ studies: true }),
+  readStudy: researcherReplies<Methods.ReadStudyReply>({ found: true }),
+  readRevision: researcherReplies<Methods.ReadRevisionReply>({ found: true }),
+  listRevisions: researcherReplies<Methods.ListRevisionsReply>({ revisions: true }),
+  saveRevision: researcherReplies<Methods.SaveRevisionReply>({ saved: true, stale: true, 'key-reused': true }),
+  deleteStudy: researcherReplies<Methods.DeleteStudyReply>({ deleted: true }),
+  setCollecting: researcherReplies<Methods.SetCollectingReply>({ set: true }),
+  countInProgress: researcherReplies<Methods.CountInProgressReply>({ counted: true }),
+  endInProgress: researcherReplies<Methods.EndInProgressReply>({ ended: true }),
+  createLink: researcherReplies<Methods.CreateLinkReply>({ created: true, paused: true, 'quota-exceeded': true }),
+  listLinks: researcherReplies<Methods.ListLinksReply>({ links: true }),
+  revokeLink: researcherReplies<Methods.RevokeLinkReply>({ revoked: true }),
+  listInterviews: researcherReplies<Methods.ListInterviewsReply>({ interviews: true }),
+  readInterview: researcherReplies<Methods.ReadInterviewReply>({ found: true }),
+  deleteInterview: researcherReplies<Methods.DeleteInterviewReply>({ deleted: true }),
+  listReadings: researcherReplies<Methods.ListReadingsReply>({ readings: true }),
+  listCrossCaseReadings: researcherReplies<Methods.ListCrossCaseReadingsReply>({ 'cross-case-readings': true }),
+  requestReading: researcherReplies<Methods.RequestReadingReply>({ accepted: true, existing: true, 'state-changed': true, limited: true }),
+  requestCrossCase: researcherReplies<Methods.RequestCrossCaseReply>({ accepted: true, existing: true, empty: true, limited: true }),
+  claimRun: openReplies<Methods.ClaimRunReply>({
+    claimed: true, busy: true, stale: true, terminal: true, cancelled: true, 'not-found': true, corrupt: true,
+  }),
+  startRun: openReplies<Methods.StartRunReply>({ started: true, 'lease-expired': true, stale: true, corrupt: true }),
+  settleRun: openReplies<Methods.SettleRunReply>({ written: true, 'too-large': true, 'lease-expired': true, stale: true, corrupt: true }),
+  addCode: researcherReplies<Methods.AddCodeReply>({ added: true, exists: true }),
+  addPassage: researcherReplies<Methods.AddPassageReply>({ added: true, 'bad-span': true }),
+  setDecision: researcherReplies<Methods.SetDecisionReply>({ saved: true, conflict: true }),
+  listMemos: researcherReplies<Methods.ListMemosReply>({ memos: true }),
+  addMemo: researcherReplies<Methods.AddMemoReply>({ added: true, 'too-long': true }),
+  editMemo: researcherReplies<Methods.EditMemoReply>({ saved: true, conflict: true, 'not-yours': true, 'too-long': true }),
+  deleteMemo: researcherReplies<Methods.DeleteMemoReply>({ deleted: true, 'not-yours': true }),
+  readExportStudy: researcherReplies<Methods.ReadExportStudyReply>({ found: true }),
+  readExportInterviews: researcherReplies<Methods.ReadExportInterviewsReply>({ page: true }),
+  enterLink: openReplies<Methods.EnterLinkReply>({ offered: true, 'not-found': true, expired: true, revoked: true, paused: true }),
+  startSession: openReplies<Methods.StartSessionReply>({ started: true, 'already-started': true, paused: true, 'link-inactive': true, limited: true }),
+  beginTurn: openReplies<Methods.BeginTurnReply>({
+    recorded: true, failed: true, uncertain: true, replay: true, pending: true,
+    'input-full': true, conflict: true, 'too-long': true, ended: true, limited: true,
+  }),
+  finishSession: openReplies<Methods.FinishSessionReply>({ finished: true, 'already-ended': true }),
+  leaveSession: openReplies<Methods.LeaveSessionReply>({ deleted: true, 'already-ended': true }),
+  sessionState: openReplies<Methods.SessionStateReply>({ open: true, ended: true, 'not-found': true }),
+  admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, limited: true, ended: true }),
+};
+
+/** The object's link-creation reply: the port's, with the link alone, plus the digest collision the client retries. */
+type CreateLinkObjectReply =
+  | Exclude<Methods.CreateLinkReply, { status: 'created' }>
+  | { status: 'created'; link: ParticipantLink }
+  | { status: 'id-collision' };
+const CREATE_LINK_OBJECT_REPLY = researcherReplies<CreateLinkObjectReply>({
+  created: true, paused: true, 'quota-exceeded': true, 'id-collision': true,
+});
+
+/**
+ * The 6.0 storage port over the workspace object. A lost write answers
+ * `ambiguous`, a lost read `unavailable`; so does a reply outside the method's
+ * table. The object never sees a link's code or a budget's raw key.
+ */
+export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): WorkspaceMethods {
+  const call = rpcCaller(config);
+  const unavailable = { status: 'unavailable' } as const;
+  const ambiguous = { status: 'ambiguous' } as const;
+
+  async function salted(budget: Methods.Budget): Promise<Methods.Budget> {
+    return {
+      counters: await Promise.all(budget.counters.map(async (counter) => ({
+        ...counter,
+        key: await hmacSha256Hex(config.rateLimitSalt, counter.key),
+      }))),
+    };
+  }
+
+  async function send<N extends MethodName>(method: N, input: MethodInput<N>): Promise<MethodReply<N>> {
+    let sent: unknown = input;
+    const budget = (input as { budget?: Methods.Budget }).budget;
+    if (budget) {
+      try {
+        sent = { ...input, budget: await salted(budget) };
+      } catch {
+        return unavailable as MethodReply<N>;
+      }
+    }
+    const lost = (METHOD_WRITES[method] ? ambiguous : unavailable) as MethodReply<N>;
+    return call(method, sent, lost, inUnion(REPLIES[method]));
+  }
+
+  const each = Object.fromEntries(
+    (Object.keys(METHOD_WRITES) as MethodName[]).map((method) => [method, (input: never) => send(method, input)]),
+  ) as unknown as WorkspaceMethods;
+
+  return {
+    ...each,
+
+    async createLink(input) {
+      // One retry with a fresh code on a (practically impossible) digest collision.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const code = mintParticipantLinkCode();
+        let linkId: string;
+        try {
+          linkId = await sha256Hex(code);
+        } catch {
+          return unavailable;
+        }
+        const reply = await call<CreateLinkObjectReply | typeof ambiguous>(
+          'createLink',
+          { ...input, linkId },
+          ambiguous,
+          (value) => inUnion(CREATE_LINK_OBJECT_REPLY)(value)
+            && ((value as { status: string }).status !== 'created' || (value as { link?: { id?: unknown } }).link?.id === linkId),
+        );
+        if (reply.status === 'id-collision') continue;
+        if (reply.status === 'created') return { status: 'created', link: reply.link, code };
+        return reply;
+      }
+      return unavailable;
+    },
+
+    async enterLink(input) {
+      if (typeof input.code !== 'string' || !LINK_CODE.test(input.code)) return { status: 'not-found' };
+      let linkId: string;
+      try {
+        linkId = await sha256Hex(input.code);
+      } catch {
+        return unavailable;
+      }
+      return call(
+        'enterLink',
+        { linkId, now: input.now, presentedSessions: input.presentedSessions },
+        unavailable,
+        inUnion(REPLIES.enterLink),
+      );
     },
   };
 }

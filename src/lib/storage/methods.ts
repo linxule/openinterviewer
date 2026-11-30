@@ -1,0 +1,595 @@
+// The 6.0 Worker-to-object methods: each one's input and its closed reply.
+// Portable: routes, the storage client and the object read the same shapes.
+// Every reply also has `held` and `unavailable`; every researcher method also
+// has `forbidden` (a member without the role) and `not-found` (no membership,
+// or nothing there: the project's existence is not revealed). A shape only the
+// object sees, such as a link's digested id, lives in cloudflare/workspace/rpcTypes.ts.
+
+import type { StoredInterview } from '@/types';
+import type { InterviewLanguage } from '@/lib/i18n/languages';
+import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
+import type { Code, Protocol, StudyRevision } from '@/lib/protocol/types';
+import type { ConsentPageView } from '@/lib/protocol/consentPage';
+import type { Execution, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
+import type {
+  CrossCaseReading,
+  DecisionTarget,
+  Memo,
+  MemoTarget,
+  Passage,
+  PassageChange,
+  PatternChange,
+  Reading,
+  ResearcherDecision,
+  Span,
+} from '@/lib/reading/types';
+import type { TranscriptTurn } from '@/lib/reading/locate';
+import type { CrossCaseDraft, RunSource } from '@/lib/reading/crossCase';
+import type { InterviewPassages, ReadingDraft } from '@/lib/reading/passages';
+import type { ParticipantLink, ParticipantRateLimitCounter, WorkspaceHoldReason } from './types';
+
+// ---------- Replies every method shares ----------
+
+export type Held = { status: 'held'; reason: WorkspaceHoldReason };
+export type Unavailable = { status: 'unavailable' };
+export type Forbidden = { status: 'forbidden' };
+export type NotFound = { status: 'not-found' };
+/** A participant method's reply. */
+export type Reply<T extends { status: string }> = T | Held | Unavailable;
+/** A researcher method's reply: authorization may refuse before the method runs. */
+export type ResearcherReply<T extends { status: string }> = T | Forbidden | NotFound | Held | Unavailable;
+/** A participant budget charged in the same transaction as the step it admits; the client digests each key. */
+export type Budget = { counters: ParticipantRateLimitCounter[] };
+type Limited = { status: 'limited'; retryAfterSeconds: number };
+
+// ---------- People and membership ----------
+
+export type WhoAmIInput = { actor: Actor };
+export type WhoAmIReply = ResearcherReply<{ status: 'person'; person: Person; memberships: Membership[] } | { status: 'unknown' }>;
+
+export type SetNameInput = { actor: Actor; name: string; now: number };
+export type SetNameReply = ResearcherReply<{ status: 'saved' }>;
+
+export type AddMemberInput = { actor: Actor; projectId: string; email: string; role: Exclude<ProjectRole, 'owner'>; now: number };
+export type AddMemberReply = ResearcherReply<{ status: 'added'; person: Person } | { status: 'already-member' }>;
+
+export type SetRoleInput = { actor: Actor; projectId: string; personId: string; role: Exclude<ProjectRole, 'owner'> };
+export type SetRoleReply = ResearcherReply<{ status: 'saved' } | { status: 'not-member' } | { status: 'is-owner' }>;
+
+export type RemoveMemberInput = { actor: Actor; projectId: string; personId: string };
+export type RemoveMemberReply = ResearcherReply<{ status: 'removed' } | { status: 'is-owner' } | { status: 'not-member' }>;
+
+/** To an existing member; the old owner becomes "Can edit". */
+export type TransferOwnershipInput = { actor: Actor; projectId: string; personId: string };
+export type TransferOwnershipReply = ResearcherReply<{ status: 'transferred' } | { status: 'not-member' }>;
+
+export type LeaveProjectInput = { actor: Actor; projectId: string };
+export type LeaveProjectReply = ResearcherReply<{ status: 'left' } | { status: 'is-owner' }>;
+
+/** An installation owner names a successor by email when the owner has gone; they do not join the project. */
+export type AssignOwnerInput = { actor: Actor; projectId: string; email: string; now: number };
+export type AssignOwnerReply = ResearcherReply<{ status: 'assigned'; person: Person }>;
+
+export type SetInstallationOwnerInput = { actor: Actor; email: string; value: boolean; now: number };
+export type SetInstallationOwnerReply = ResearcherReply<{ status: 'saved' } | { status: 'last-owner' }>;
+
+/** Operator only, and only while no installation owner exists. */
+export type BootstrapOwnerInput = { email: string; now: number };
+export type BootstrapOwnerReply = Reply<{ status: 'created'; person: Person } | { status: 'already-bootstrapped' }>;
+
+// ---------- Projects ----------
+
+export type ProjectView = {
+  id: string;
+  name: string;
+  /** Null only between an owner leaving and an installation owner assigning another. */
+  owner: Person | null;
+  /** The actor's role; null for an installation owner who is not a member (they see the name and owner only). */
+  role: ProjectRole | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type ListProjectsInput = { actor: Actor };
+export type ListProjectsReply = ResearcherReply<{ status: 'projects'; projects: ProjectView[] }>;
+
+/** An installation owner creates a project and becomes its owner. */
+export type CreateProjectInput = { actor: Actor; name: string; now: number };
+export type CreateProjectReply = ResearcherReply<{ status: 'created'; project: ProjectView }>;
+
+export type RenameProjectInput = { actor: Actor; projectId: string; name: string; now: number };
+export type RenameProjectReply = ResearcherReply<{ status: 'renamed'; project: ProjectView }>;
+
+/** Only an empty project: the owner deletes or moves its studies first. */
+export type DeleteProjectInput = { actor: Actor; projectId: string; now: number };
+export type DeleteProjectReply = ResearcherReply<{ status: 'deleted' } | { status: 'not-empty'; studies: number }>;
+
+/** The owner here, with write in the destination. */
+export type MoveStudyInput = { actor: Actor; studyId: string; projectId: string; now: number };
+export type MoveStudyReply = ResearcherReply<{ status: 'moved' }>;
+
+export type ListMembersInput = { actor: Actor; projectId: string };
+export type ListMembersReply = ResearcherReply<{ status: 'members'; members: { person: Person; role: ProjectRole }[] }>;
+
+// ---------- Studies and versions ----------
+
+export type Collecting = 'open' | 'paused';
+
+export type StudyView = {
+  id: string;
+  projectId: string;
+  /** The current revision. */
+  revision: number;
+  collecting: Collecting;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type StudySummary = StudyView & {
+  name: string;
+  /** Kept interviews. */
+  interviews: number;
+  /** Sessions open now, at any revision. */
+  inProgress: number;
+};
+
+export type ListStudiesInput = { actor: Actor; projectId: string };
+export type ListStudiesReply = ResearcherReply<{ status: 'studies'; studies: StudySummary[] }>;
+
+export type ReadStudyInput = { actor: Actor; studyId: string };
+export type ReadStudyReply = ResearcherReply<{ status: 'found'; study: StudyView; current: StudyRevision }>;
+
+/** A version's protocol as it was saved. */
+export type ReadRevisionInput = { actor: Actor; studyId: string; revision: number };
+export type ReadRevisionReply = ResearcherReply<{ status: 'found'; revision: StudyRevision }>;
+
+export type RevisionSummary = {
+  revision: number;
+  createdAt: number;
+  createdBy: StudyRevision['createdBy'];
+  /** Kept interviews that ran under it. */
+  interviews: number;
+  /** Sessions open now under it. */
+  inProgress: number;
+};
+export type ListRevisionsInput = { actor: Actor; studyId: string };
+export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revisions: RevisionSummary[] }>;
+
+/** Creating a study is saving its first version (`expectedRevision: 0`) in a project. */
+export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Protocol; idempotencyKey: string; now: number } & (
+  | { expectedRevision: 0; projectId: string }
+  | { expectedRevision: number }
+);
+export type SaveRevisionReply = ResearcherReply<
+  | { status: 'saved'; revision: number }
+  /** Someone else saved first; `current` carries its author for the "someone else saved" screen. */
+  | { status: 'stale'; current: StudyRevision }
+  | { status: 'key-reused' }
+>;
+
+/** Owner only; removes everyone's work at once. */
+export type DeleteStudyInput = { actor: Actor; studyId: string; now: number };
+export type DeleteStudyReply = ResearcherReply<{ status: 'deleted' }>;
+
+export type SetCollectingInput = { actor: Actor; studyId: string; collecting: Collecting; now: number };
+export type SetCollectingReply = ResearcherReply<{ status: 'set' }>;
+
+/** Counts only: there is no register of live sessions. */
+export type CountInProgressInput = { actor: Actor; studyId: string; now: number };
+export type CountInProgressReply = ResearcherReply<{ status: 'counted'; open: number; byRevision: Record<number, number> }>;
+
+/** Acts on the sessions open when it runs, whatever count the page showed. */
+export type EndInProgressInput = { actor: Actor; studyId: string; now: number };
+export type EndInProgressReply = ResearcherReply<{ status: 'ended'; ended: number; kept: number; deleted: number }>;
+
+// ---------- Links ----------
+
+/** The client mints the code; the object stores only its digest. The route builds the URL from `code`. */
+export type CreateLinkInput = { actor: Actor; studyId: string; label: string; expiresAt: number | null; now: number };
+export type CreateLinkReply = ResearcherReply<
+  | { status: 'created'; link: ParticipantLink; code: string }
+  | { status: 'paused' }
+  | { status: 'quota-exceeded' }
+>;
+
+export type ListLinksInput = { actor: Actor; studyId: string; now: number };
+export type ListLinksReply = ResearcherReply<{ status: 'links'; links: ParticipantLink[] }>;
+
+/** Ends the link's open sessions as `link-revoked`. */
+export type RevokeLinkInput = { actor: Actor; linkId: string; now: number };
+export type RevokeLinkReply = ResearcherReply<{ status: 'revoked'; ended: number; kept: number }>;
+
+// ---------- Interviews ----------
+
+export type InterviewListItem = Interview & {
+  /** When it ended (6.0) or was saved (5.x). */
+  completedAt: number;
+};
+
+export type ListInterviewsInput = { actor: Actor; studyId: string };
+export type ListInterviewsReply = ResearcherReply<{ status: 'interviews'; interviews: InterviewListItem[] }>;
+
+/** A 6.0 interview's words are its session's turns; a 5.x interview keeps the record it was saved with. */
+export type Transcript =
+  | { kind: 'turns'; revision: number; language: InterviewLanguage; turns: Turn[] }
+  | { kind: 'v5'; record: StoredInterview };
+
+export type ReadInterviewInput = { actor: Actor; studyId: string; number: number };
+export type ReadInterviewReply = ResearcherReply<{ status: 'found'; interview: InterviewListItem; transcript: Transcript }>;
+
+/** Writes a fence; cancels its runs; deletes its turns, passages, memos and run sources. Its number is not reused. */
+export type DeleteInterviewInput = { actor: Actor; interviewId: string; now: number };
+export type DeleteInterviewReply = ResearcherReply<{ status: 'deleted' }>;
+
+/** An interview's readings (every generation), its passages (each person's once, and each reading's) and the decisions on them. */
+export type ListReadingsInput = { actor: Actor; interviewId: string };
+export type ListReadingsReply = ResearcherReply<{
+  status: 'readings';
+  readings: Array<Reading & { generation: number; specRevision: number; state: RunState }>;
+  passages: Passage[];
+  decisions: ResearcherDecision[];
+}>;
+
+export type CrossCaseView = { reading: CrossCaseReading; sources: RunSource[]; specRevision: number };
+export type ListCrossCaseReadingsInput = { actor: Actor; studyId: string };
+export type ListCrossCaseReadingsReply = ResearcherReply<{
+  status: 'cross-case-readings';
+  readings: CrossCaseView[];
+  decisions: ResearcherDecision[];
+}>;
+
+// ---------- Paid analysis ----------
+
+export type RunState = 'pending' | 'claimed' | 'started' | 'complete' | 'failed' | 'recovery-required' | 'cancelled';
+
+export type RequestReadingInput = {
+  actor: Actor;
+  interviewId: string;
+  /** The generation the page showed; another one means someone else asked first. */
+  expectedGeneration: number;
+  idempotencyKey: string;
+  budget: Budget;
+  now: number;
+};
+export type RequestReadingReply = ResearcherReply<
+  | { status: 'accepted'; runId: string; generation: number }
+  | { status: 'existing'; runId: string; generation: number }
+  | { status: 'state-changed' }
+  | Limited
+>;
+
+/** Each interview's model passages of its latest reading after corrections, plus every person's passage once. */
+export type RequestCrossCaseInput = {
+  actor: Actor;
+  studyId: string;
+  interviewIds: string[];
+  idempotencyKey: string;
+  budget: Budget;
+  now: number;
+};
+export type RequestCrossCaseReply = ResearcherReply<
+  | { status: 'accepted'; runId: string }
+  | { status: 'existing'; runId: string }
+  | { status: 'empty' }
+  | Limited
+>;
+
+/** The queue consumer's fence on one run, as today's analysis jobs. */
+export type RunFence = { runId: string; recoveryEpoch: string; claimNonce: string; now: number };
+
+/** What a run reads: its spec revision's protocol and what it was given. */
+export type RunInput =
+  | { kind: 'reading'; protocol: Protocol; interviewId: string; number: number; generation: number; transcript: TranscriptTurn[] }
+  | { kind: 'crossCase'; protocol: Protocol; studyId: string; interviews: InterviewPassages[] };
+
+export type ClaimRunInput = RunFence;
+export type ClaimRunReply = Reply<
+  | { status: 'claimed'; input: RunInput; leaseExpiresAt: number; replayed: boolean }
+  | { status: 'busy' }
+  | { status: 'stale' }
+  | { status: 'terminal' }
+  | { status: 'cancelled' }
+  | NotFound
+  | { status: 'corrupt' }
+>;
+
+export type StartRunInput = RunFence & { requiredRemainingMs: number };
+export type StartRunReply = Reply<
+  | { status: 'started'; replayed: boolean; leaseExpiresAt: number }
+  | { status: 'lease-expired' }
+  | { status: 'stale' }
+  | { status: 'corrupt' }
+>;
+
+export type RunOutcome =
+  | { kind: 'reading'; reading: ReadingDraft; execution: Execution }
+  | { kind: 'crossCase'; reading: CrossCaseDraft; execution: Execution }
+  | { kind: 'failed'; failureKind: 'provider' | 'invalid-response' | 'too-large' }
+  | { kind: 'uncertain' };
+export type SettleRunInput = RunFence & { outcome: RunOutcome };
+export type SettleRunReply = Reply<
+  | { status: 'written'; replayed: boolean }
+  | { status: 'too-large' }
+  | { status: 'lease-expired' }
+  | { status: 'stale' }
+  | { status: 'corrupt' }
+>;
+
+// ---------- Codes, passages, decisions, memos ----------
+
+/** From the reader: the object writes the next version from the current one plus this code. */
+export type AddCodeInput = { actor: Actor; studyId: string; label: string; definition?: string; now: number };
+export type AddCodeReply = ResearcherReply<{ status: 'added'; code: Code; revision: number } | { status: 'exists'; code: Code }>;
+
+/** Any kept interview, read or not; the span lies in a participant turn. */
+export type AddPassageInput = { actor: Actor; interviewId: string; span: Span; code: { codeId: string } | null; now: number };
+export type AddPassageReply = ResearcherReply<{ status: 'added'; passage: Passage } | { status: 'bad-span' }>;
+
+/** A null change withdraws the decision. */
+export type SetDecisionInput = { actor: Actor; expectedVersion: number; now: number } & (
+  | { target: Extract<DecisionTarget, { kind: 'passage' }>; change: PassageChange | null }
+  | { target: Extract<DecisionTarget, { kind: 'pattern' }>; change: PatternChange | null }
+);
+/** `conflict` carries the current decision with its author: "Ben changed this passage a moment ago". */
+export type SetDecisionReply = ResearcherReply<{ status: 'saved'; version: number } | { status: 'conflict'; current: ResearcherDecision }>;
+
+export type ListMemosInput = { actor: Actor; studyId: string; target: MemoTarget };
+export type ListMemosReply = ResearcherReply<{ status: 'memos'; memos: Memo[] }>;
+
+export type AddMemoInput = { actor: Actor; studyId: string; target: MemoTarget; text: string; now: number };
+export type AddMemoReply = ResearcherReply<{ status: 'added'; memo: Memo } | { status: 'too-long' }>;
+
+/** Only the author edits or deletes a memo; `expectedAt` is the edit time the page showed. */
+export type EditMemoInput = { actor: Actor; memoId: string; text: string; expectedAt: number; now: number };
+export type EditMemoReply = ResearcherReply<{ status: 'saved'; memo: Memo } | { status: 'conflict'; current: Memo } | { status: 'not-yours' } | { status: 'too-long' }>;
+
+export type DeleteMemoInput = { actor: Actor; memoId: string };
+export type DeleteMemoReply = ResearcherReply<{ status: 'deleted' } | { status: 'not-yours' }>;
+
+// ---------- Export ----------
+
+/** One kept interview with everything the export writes about it. */
+export type ExportItem = {
+  interview: InterviewListItem;
+  transcript: Transcript;
+  readings: Reading[];
+  passages: Passage[];
+  decisions: ResearcherDecision[];
+  memos: Memo[];
+};
+/** The study-level part: every version, the comparisons and the study's own memos. */
+export type ReadExportStudyInput = { actor: Actor; studyId: string };
+export type ReadExportStudyReply = ResearcherReply<{
+  status: 'found';
+  study: StudyView;
+  revisions: StudyRevision[];
+  crossCase: CrossCaseView[];
+  memos: Memo[];
+  /** Names of everyone the export names as an author. */
+  people: Person[];
+}>;
+/** Interviews in number order, a bounded page at a time. */
+export type ReadExportInterviewsInput = { actor: Actor; studyId: string; cursor: number | null; maximum: number };
+export type ReadExportInterviewsReply = ResearcherReply<{ status: 'page'; items: ExportItem[]; nextCursor: number | null }>;
+
+// ---------- Participant path ----------
+
+export type EnterLinkInput = {
+  code: string;
+  now: number;
+  /** Digests of the participant cookies the browser sent. */
+  presentedSessions: string[];
+};
+export type EnterLinkReply = Reply<
+  | {
+    status: 'offered';
+    linkId: string;
+    studyId: string;
+    revision: number;
+    languages: InterviewLanguage[];
+    page: ConsentPageView[];
+    /** One of the presented sessions is open on this link. */
+    resumable?: { handle: string; startedAt: number };
+  }
+  | NotFound
+  | { status: 'expired' }
+  | { status: 'revoked' }
+  | { status: 'paused' }
+>;
+
+/** `linkId`, `studyId` and `revision` come from the signed offer. */
+export type StartSessionInput = {
+  sessionDigest: string;
+  linkId: string;
+  studyId: string;
+  revision: number;
+  language: InterviewLanguage;
+  budget: Budget;
+  now: number;
+};
+export type StartSessionReply = Reply<
+  | { status: 'started'; session: Session }
+  | { status: 'already-started'; session: Session }
+  | { status: 'paused' }
+  | { status: 'link-inactive' }
+  | Limited
+>;
+
+export type TurnRequest =
+  | { kind: 'opening' }
+  | { kind: 'answer'; messageId: string; text: string }
+  | { kind: 'ask-again'; forSeq: number; requestId: string };
+
+/**
+ * Stores the answer and the claim, then makes the paid interviewer call
+ * inside the object and records its outcome; the reply waits for that record.
+ */
+export type BeginTurnInput = { sessionDigest: string; request: TurnRequest; budget: Budget; now: number };
+export type BeginTurnReply = Reply<
+  /** The turns this call wrote: the answer (when there was one) and the interviewer's reply. */
+  | { status: 'recorded'; turns: Turn[]; ended?: { how: 'concluded' } }
+  /** The provider refused or the reply could not be read; the answer is kept. */
+  | { status: 'failed'; forSeq: number }
+  /** The call may have run; the answer is kept and nothing is called again. */
+  | { status: 'uncertain'; forSeq: number }
+  /** This message or request already has a reply. */
+  | { status: 'replay'; turns: Turn[] }
+  /** A call for this session is already running, for example from another tab. */
+  | { status: 'pending'; since: number }
+  /** The answer is stored; only Finish is offered. */
+  | { status: 'input-full' }
+  /** Same message id, different text. */
+  | { status: 'conflict' }
+  | { status: 'too-long' }
+  | { status: 'ended'; how: SessionEnd; kept: boolean }
+  | Limited
+>;
+
+type AlreadyEnded = { status: 'already-ended'; how: SessionEnd; kept: boolean };
+
+export type FinishSessionInput = { sessionDigest: string; now: number };
+export type FinishSessionReply = Reply<{ status: 'finished' } | AlreadyEnded>;
+
+/** "Leave and delete": no interview, turns deleted. */
+export type LeaveSessionInput = { sessionDigest: string; now: number };
+export type LeaveSessionReply = Reply<{ status: 'deleted' } | AlreadyEnded>;
+
+export type SessionStateInput = { sessionDigest: string; now: number };
+export type SessionStateReply = Reply<
+  | { status: 'open'; turns: Turn[]; pending?: { since: number }; uncertain?: { forSeq: number }; endsBy: number }
+  | { status: 'ended'; how: SessionEnd; kept: boolean }
+  | NotFound
+>;
+
+/** Today's transcription budgets and checks, keyed by session. */
+export type AdmitTranscriptionInput = { sessionDigest: string; budget: Budget; now: number };
+export type AdmitTranscriptionReply = Reply<{ status: 'admitted' } | Limited | { status: 'ended' }>;
+
+// ---------- The port ----------
+
+/** Every method's input and reply, by the name the Worker calls. */
+export type MethodTypes = {
+  whoAmI: { input: WhoAmIInput; reply: WhoAmIReply };
+  setName: { input: SetNameInput; reply: SetNameReply };
+  addMember: { input: AddMemberInput; reply: AddMemberReply };
+  setRole: { input: SetRoleInput; reply: SetRoleReply };
+  removeMember: { input: RemoveMemberInput; reply: RemoveMemberReply };
+  transferOwnership: { input: TransferOwnershipInput; reply: TransferOwnershipReply };
+  leaveProject: { input: LeaveProjectInput; reply: LeaveProjectReply };
+  assignOwner: { input: AssignOwnerInput; reply: AssignOwnerReply };
+  setInstallationOwner: { input: SetInstallationOwnerInput; reply: SetInstallationOwnerReply };
+  bootstrapOwner: { input: BootstrapOwnerInput; reply: BootstrapOwnerReply };
+  listProjects: { input: ListProjectsInput; reply: ListProjectsReply };
+  createProject: { input: CreateProjectInput; reply: CreateProjectReply };
+  renameProject: { input: RenameProjectInput; reply: RenameProjectReply };
+  deleteProject: { input: DeleteProjectInput; reply: DeleteProjectReply };
+  moveStudy: { input: MoveStudyInput; reply: MoveStudyReply };
+  listMembers: { input: ListMembersInput; reply: ListMembersReply };
+  listStudies: { input: ListStudiesInput; reply: ListStudiesReply };
+  readStudy: { input: ReadStudyInput; reply: ReadStudyReply };
+  readRevision: { input: ReadRevisionInput; reply: ReadRevisionReply };
+  listRevisions: { input: ListRevisionsInput; reply: ListRevisionsReply };
+  saveRevision: { input: SaveRevisionInput; reply: SaveRevisionReply };
+  deleteStudy: { input: DeleteStudyInput; reply: DeleteStudyReply };
+  setCollecting: { input: SetCollectingInput; reply: SetCollectingReply };
+  countInProgress: { input: CountInProgressInput; reply: CountInProgressReply };
+  endInProgress: { input: EndInProgressInput; reply: EndInProgressReply };
+  createLink: { input: CreateLinkInput; reply: CreateLinkReply };
+  listLinks: { input: ListLinksInput; reply: ListLinksReply };
+  revokeLink: { input: RevokeLinkInput; reply: RevokeLinkReply };
+  listInterviews: { input: ListInterviewsInput; reply: ListInterviewsReply };
+  readInterview: { input: ReadInterviewInput; reply: ReadInterviewReply };
+  deleteInterview: { input: DeleteInterviewInput; reply: DeleteInterviewReply };
+  listReadings: { input: ListReadingsInput; reply: ListReadingsReply };
+  listCrossCaseReadings: { input: ListCrossCaseReadingsInput; reply: ListCrossCaseReadingsReply };
+  requestReading: { input: RequestReadingInput; reply: RequestReadingReply };
+  requestCrossCase: { input: RequestCrossCaseInput; reply: RequestCrossCaseReply };
+  claimRun: { input: ClaimRunInput; reply: ClaimRunReply };
+  startRun: { input: StartRunInput; reply: StartRunReply };
+  settleRun: { input: SettleRunInput; reply: SettleRunReply };
+  addCode: { input: AddCodeInput; reply: AddCodeReply };
+  addPassage: { input: AddPassageInput; reply: AddPassageReply };
+  setDecision: { input: SetDecisionInput; reply: SetDecisionReply };
+  listMemos: { input: ListMemosInput; reply: ListMemosReply };
+  addMemo: { input: AddMemoInput; reply: AddMemoReply };
+  editMemo: { input: EditMemoInput; reply: EditMemoReply };
+  deleteMemo: { input: DeleteMemoInput; reply: DeleteMemoReply };
+  readExportStudy: { input: ReadExportStudyInput; reply: ReadExportStudyReply };
+  readExportInterviews: { input: ReadExportInterviewsInput; reply: ReadExportInterviewsReply };
+  enterLink: { input: EnterLinkInput; reply: EnterLinkReply };
+  startSession: { input: StartSessionInput; reply: StartSessionReply };
+  beginTurn: { input: BeginTurnInput; reply: BeginTurnReply };
+  finishSession: { input: FinishSessionInput; reply: FinishSessionReply };
+  leaveSession: { input: LeaveSessionInput; reply: LeaveSessionReply };
+  sessionState: { input: SessionStateInput; reply: SessionStateReply };
+  admitTranscription: { input: AdmitTranscriptionInput; reply: AdmitTranscriptionReply };
+};
+export type MethodName = keyof MethodTypes;
+export type MethodInput<M extends MethodName> = MethodTypes[M]['input'];
+
+/**
+ * Whether a method may write. A write whose reply is lost answers `ambiguous`
+ * (it may have happened); a read whose reply is lost answers `unavailable`.
+ */
+export const METHOD_WRITES = {
+  whoAmI: false,
+  setName: true,
+  addMember: true,
+  setRole: true,
+  removeMember: true,
+  transferOwnership: true,
+  leaveProject: true,
+  assignOwner: true,
+  setInstallationOwner: true,
+  bootstrapOwner: true,
+  listProjects: false,
+  createProject: true,
+  renameProject: true,
+  deleteProject: true,
+  moveStudy: true,
+  listMembers: false,
+  listStudies: false,
+  readStudy: false,
+  readRevision: false,
+  listRevisions: false,
+  saveRevision: true,
+  deleteStudy: true,
+  setCollecting: true,
+  countInProgress: false,
+  endInProgress: true,
+  createLink: true,
+  listLinks: false,
+  revokeLink: true,
+  listInterviews: false,
+  readInterview: false,
+  deleteInterview: true,
+  listReadings: false,
+  listCrossCaseReadings: false,
+  requestReading: true,
+  requestCrossCase: true,
+  claimRun: true,
+  startRun: true,
+  settleRun: true,
+  addCode: true,
+  addPassage: true,
+  setDecision: true,
+  listMemos: false,
+  addMemo: true,
+  editMemo: true,
+  deleteMemo: true,
+  readExportStudy: false,
+  readExportInterviews: false,
+  enterLink: false,
+  startSession: true,
+  beginTurn: true,
+  finishSession: true,
+  leaveSession: true,
+  sessionState: false,
+  admitTranscription: true,
+} as const satisfies { readonly [M in MethodName]: boolean };
+
+export type Ambiguous = { status: 'ambiguous' };
+export type MethodReply<M extends MethodName> = MethodTypes[M]['reply'] | ((typeof METHOD_WRITES)[M] extends true ? Ambiguous : never);
+
+/** The 6.0 storage port: one call per method. */
+export type WorkspaceMethods = { readonly [M in MethodName]: (input: MethodInput<M>) => Promise<MethodReply<M>> };

@@ -10,6 +10,7 @@ import type {
   StudyConfig,
 } from '../../src/types';
 import type { BackupImportManifest } from '../../src/lib/backup/format';
+import type * as Methods from '../../src/lib/storage/methods';
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import type {
   LoginBudgetAdmitOutcome,
@@ -258,3 +259,16 @@ export type LoginAdmitOutcome =
 export type LoginRefundOutcome =
   | LoginBudgetRefundOutcome
   | { status: 'held'; reason: WorkspaceHoldReason };
+
+// ---------- 6.0 shapes only the object sees ----------
+
+/** `createLink` as the object receives it: the client minted the code and sends only its digest. */
+export type CreateLinkRpcInput = Methods.CreateLinkInput & { linkId: string };
+export type CreateLinkRpcReply =
+  | Exclude<Methods.CreateLinkReply, { status: 'created' }>
+  | { status: 'created'; link: ParticipantLink }
+  /** The digest is already a link's: the client mints another code once. */
+  | { status: 'id-collision' };
+
+/** `enterLink` as the object receives it: the code's digest, never the code. */
+export type EnterLinkRpcInput = Omit<Methods.EnterLinkInput, 'code'> & { linkId: string };

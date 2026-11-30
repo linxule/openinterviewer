@@ -102,7 +102,7 @@ function listPage(input: {
   view?: 'full' | 'summary';
   page?: { cursor: string | null; maxPageBytes: number };
 }): Promise<ListStudiesPage> {
-  return workspaceStub().listStudies(input) as Promise<ListStudiesPage>;
+  return workspaceStub().v5ListStudies(input) as Promise<ListStudiesPage>;
 }
 
 async function okPage(input: { maximum: number; view?: 'full' | 'summary'; page: { cursor: string | null; maxPageBytes: number } }) {

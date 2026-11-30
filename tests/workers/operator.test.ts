@@ -250,7 +250,7 @@ describe('maintenance transitions', () => {
       const consent = await stub.recordConsent({
         participantSessionId: `session-${state}-0123456789`, studyId: 'study-ops', studyRevision: revision, consentHash: 'c'.repeat(64), now,
       });
-      const studies = await stub.listStudies({ maximum: 10 });
+      const studies = await stub.v5ListStudies({ maximum: 10 });
       const exported = await stub.beginExport({ maximum: 500 });
       const held = { status: 'held', reason: 'maintenance' };
       if (state === 'open') {

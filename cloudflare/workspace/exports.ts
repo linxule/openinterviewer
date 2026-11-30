@@ -45,6 +45,7 @@ import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import { isDatasetManifest, isExplorationAnswer } from '../../src/lib/exploration/validation';
 import { STUDY_ID } from './studies';
 import { utf8Bytes } from '../../src/lib/byteSize';
+import { notBuilt, type ResearcherStep } from './access';
 
 /** Upper bounds on caller-supplied page parameters. */
 export const EXPORT_MAX_PAGE_SIZE = 200;
@@ -548,3 +549,8 @@ export async function verifyExportSequence(ws: WorkspaceContext, input: Rpc.Expo
     return { status: 'unavailable' };
   }
 }
+
+// ---------- 6.0 export reads, by actor (reply `unavailable` until built) ----------
+
+export const readExportStudy: ResearcherStep<'readExportStudy'> = notBuilt;
+export const readExportInterviews: ResearcherStep<'readExportInterviews'> = notBuilt;

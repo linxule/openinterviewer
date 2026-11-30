@@ -473,9 +473,9 @@ const CASES: HeldCase[] = [
   {
     name: 'delete study (write)',
     route: '/api/studies/[id]',
-    hold: writeHold('deleteStudy', { success: false }),
+    hold: writeHold('v5DeleteStudy', { success: false }),
     call: async () => studyDELETE(await researcherRequest(`/api/studies/${STUDY_ID}`, { method: 'DELETE' }), studyParams()),
-    heldRpc: 'deleteStudy',
+    heldRpc: 'v5DeleteStudy',
     copy: RESEARCHER_COPY,
   },
   {

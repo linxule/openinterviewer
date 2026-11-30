@@ -199,10 +199,10 @@ describe('researcher control and durable notebooks', () => {
     const { reservation, study, answer, input } = await notebook();
     await workspaceStub().reserveExploration(reservation);
     const other = await notebook();
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, expectedRevision: 2, deleteInterviews: true, now: T0 + 1 })).toMatchObject({ status: 'conflict' });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, expectedRevision: 2, deleteInterviews: true, now: T0 + 1 })).toMatchObject({ status: 'conflict' });
     expect(await workspaceStub().getExploration({ studyId: study.id, answerId: answer.id })).toEqual({ status: 'found', answer });
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, expectedRevision: 1, deleteInterviews: true, now: T0 + 2 })).toEqual({ status: 'deleted', success: true });
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, deleteInterviews: true, now: T0 + 3 })).toEqual({ status: 'deleted', success: true });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, expectedRevision: 1, deleteInterviews: true, now: T0 + 2 })).toEqual({ status: 'deleted', success: true });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, deleteInterviews: true, now: T0 + 3 })).toEqual({ status: 'deleted', success: true });
     expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'study-not-found' });
     expect(await workspaceStub().completeExploration({ studyId: study.id, answerId: answer.id, requestFingerprint: answer.requestFingerprint, result: RESULT, execution: EXECUTION, now: T0 + 3 })).toEqual({ status: 'study-not-found' });
     for (const table of ['interviews', 'participant_links', 'consents', 'aggregates', 'exploration_answers']) {
@@ -220,7 +220,7 @@ describe('researcher control and durable notebooks', () => {
     const input = await persistInput(participant);
     const outcomes = await Promise.all([
       workspaceStub().persistCompletedInterview(input),
-      workspaceStub().deleteStudy({ studyId: study.id, deleteInterviews: true, expectedRevision: 1, now: T0 + 1 }),
+      workspaceStub().v5DeleteStudy({ studyId: study.id, deleteInterviews: true, expectedRevision: 1, now: T0 + 1 }),
     ]);
     expect(outcomes[1]).toEqual({ status: 'deleted', success: true });
     for (const table of ['studies', 'interviews', 'analysis', 'analysis_jobs']) expect(await count(table)).toBe(0);

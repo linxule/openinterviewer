@@ -283,7 +283,7 @@ describe('write-boundary authority', () => {
     const study = await createStudy();
     const participant = await enrolParticipant(study);
     const input = await persistInput(participant);
-    expect(await workspaceStub().deleteStudy({ studyId: study.id, now: T0 })).toEqual({ status: 'deleted', success: true });
+    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, now: T0 })).toEqual({ status: 'deleted', success: true });
 
     expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'study-not-found' });
     expect(await writesFor(input.interview.id)).toEqual(NONE);
@@ -750,7 +750,7 @@ describe('record round trip and limits', () => {
     expect('aiProvider' in single.interview || 'aiModel' in single.interview || 'requestedAiModel' in single.interview).toBe(false);
     expect('conductedByProvider' in single.interview).toBe(false);
 
-    const listed = await workspaceStub().listInterviews({ scope: 'study', studyId: study.id, maximum: 10 });
+    const listed = await workspaceStub().v5ListInterviews({ scope: 'study', studyId: study.id, maximum: 10 });
     expect(listed).toStrictEqual({ status: 'ok', items: [expected] });
   });
 
