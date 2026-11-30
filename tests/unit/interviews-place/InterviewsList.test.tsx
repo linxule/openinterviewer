@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { InterviewsList } from '@/components/interviews/InterviewsList';
+import type { InterviewsPort } from '@/components/interviews/port';
+import { ROLES, shellFor, STUDIES, type StudyName } from '@/app/dev/interviews/fixtures';
+import { memoryPort } from '@/app/dev/interviews/memoryPort';
+
+const HREF = '/studies/study-dev-classroom/interviews';
+
+function open(studyName: StudyName, wrap: (port: InterviewsPort) => InterviewsPort = (port) => port) {
+  const study = STUDIES[studyName]();
+  const asked: { words: string; afterNumber?: number }[] = [];
+  const port = memoryPort(study, { person: ROLES.reader.me, role: 'read' });
+  const counted: InterviewsPort = { ...port, searchInterviews: (input) => { asked.push({ words: input.words, afterNumber: input.afterNumber }); return port.searchInterviews(input); } };
+  render(<InterviewsList frame={shellFor(study, 'reader', null).frame} port={wrap(counted)} href={HREF} />);
+  return asked;
+}
+
+function search(words: string) {
+  const form = screen.getByRole('search', { name: 'Search interviews' });
+  fireEvent.change(within(form).getByRole('searchbox', { name: 'Search interviews' }), { target: { value: words } });
+  fireEvent.click(within(form).getByRole('button', { name: 'Search' }));
+}
+const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('link');
+const said = () => within(screen.getByRole('search')).getByRole('status');
+
+describe('the Interviews list', () => {
+  it('shows every kept interview as a link with its date and how it ended, newest first', async () => {
+    open('day60');
+    await screen.findByRole('list', { name: 'Interviews' });
+    const links = rows('Interviews');
+    // Sixty were kept and interview 7 was deleted: its number is not given to another.
+    expect(links).toHaveLength(59);
+    expect(screen.getByText('59 interviews')).toBeInTheDocument();
+    expect(links[0]).toHaveAttribute('href', `${HREF}/60`);
+    expect(links[0]).toHaveTextContent(/^Interview 60.*2026.*(Complete|Participant chose Finish|Time limit reached|Ended from the study page|Link revoked)$/);
+    expect(links.map((link) => link.getAttribute('href'))).not.toContain(`${HREF}/7`);
+    // A 5.x interview's record does not say how it ended.
+    expect(links[links.length - 1]).toHaveTextContent(/^Interview 1.*Ending unknown$/);
+    // The shell's heading is the page's one h1.
+    expect(screen.getAllByRole('heading', { level: 1 }).map((heading) => heading.textContent)).toEqual(['Interviews']);
+  });
+
+  it('says so when there is no interview yet', async () => {
+    open('day1');
+    expect(await screen.findByText('No interviews yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  it('finds an interview by its number without asking the store for words', async () => {
+    const asked = open('day60');
+    await screen.findByRole('list', { name: 'Interviews' });
+    search('12');
+    expect(rows('Matching interviews').map((link) => link.getAttribute('href'))).toEqual([`${HREF}/12`]);
+    expect(rows('Matching interviews')[0]).toHaveTextContent('by number');
+    expect(said()).toHaveTextContent('1 interview matches “12”.');
+    expect(asked).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all interviews' }));
+    expect(rows('Interviews')).toHaveLength(59);
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
+  it('shows both interviews that share a participant reference and picks neither', async () => {
+    open('day60');
+    await screen.findByRole('list', { name: 'Interviews' });
+    search('3F9A2C1E');
+    expect(await screen.findByText('2 interviews match “3F9A2C1E”.')).toBeInTheDocument();
+    const links = rows('Matching interviews');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([`${HREF}/31`, `${HREF}/12`]);
+    expect(links[0]).toHaveTextContent('reference 3f9a2c1e');
+    expect(links[1]).toHaveTextContent('reference 3f9a2c1e');
+  });
+
+  it('finds words that were said, through the store, and leads to the turn they were said in', async () => {
+    const asked = open('day60');
+    await screen.findByRole('list', { name: 'Interviews' });
+    search('fed the rubric');
+    const found = await screen.findByRole('link', { name: /fed the rubric/ });
+    expect(found).toHaveAttribute('href', `${HREF}/12#turn-4`);
+    expect(found).toHaveTextContent(/^t\. 4… .*my colleague showed me on a Friday afternoon how she fed the rubric in first\./);
+    expect(rows('Matching interviews')[0]).toHaveAttribute('href', `${HREF}/12`);
+    expect(said()).toHaveTextContent('1 interview matches “fed the rubric”.');
+    // Fifty-nine interviews, fifty to a call: the second call starts after the last interview of the first.
+    expect(asked).toEqual([{ words: 'fed the rubric', afterNumber: undefined }, { words: 'fed the rubric', afterNumber: 51 }]);
+  });
+
+  it('shows the matches by number and reference when the words cannot be searched', async () => {
+    open('day60', (port) => ({ ...port, searchInterviews: async () => ({ status: 'unavailable' }) }));
+    await screen.findByRole('list', { name: 'Interviews' });
+    search('3f9a');
+    expect(await screen.findByText(/^What was said could not be searched\./)).toBeInTheDocument();
+    expect(rows('Matching interviews').map((link) => link.getAttribute('href'))).toEqual([`${HREF}/31`, `${HREF}/12`]);
+  });
+
+  it('says in place when the interviews cannot be shown', async () => {
+    open('day60', (port) => ({ ...port, listInterviews: async () => ({ status: 'held', reason: 'maintenance' }) }));
+    expect(await screen.findByText(/^The installation is not showing interviews at the moment\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
