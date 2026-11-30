@@ -221,6 +221,7 @@ export const S = {
 
   save: {
     saved: (number: number) => `Saved as version ${number}. Anyone opening the participant link now will see this version.`,
+    usingSaved: (number: number) => `Showing version ${number} as it was saved. Your draft was discarded.`,
     missing: (count: number, languages: InterviewLanguage[]) =>
       `Add ${languages.map(languageName).join(' and ')} text for ${plural(count, 'part', 'parts')}, or stop offering ${languages.length === 1 ? languageName(languages[0]) : 'those languages'}.`,
     other: (count: number) => `${plural(count, 'part', 'parts')} of this protocol can't be saved as written.`,

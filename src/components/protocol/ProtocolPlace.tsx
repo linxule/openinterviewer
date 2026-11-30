@@ -134,6 +134,9 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
   const [usedOffers, setUsedOffers] = useState<SentenceOffer[]>([]);
   const attempt = useRef<{ key: string; body: string } | null>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLSpanElement>(null);
+  // Counts what a person did that the status line now answers (a save, "Use saved version"); each one moves focus there.
+  const [answered, setAnswered] = useState(0);
   const restoredFor = useRef<string | null>(null);
 
   const draftKey = useMemo<DraftKey>(() => ({ personId: person.id, studyId, startingVersion: base.number }), [person.id, studyId, base.number]);
@@ -172,6 +175,11 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
     if (notice && notice.kind !== 'restored') noticeRef.current?.focus();
   }, [notice]);
 
+  // The Save button that had focus is now disabled or gone: focus goes to the sentence that says what happened.
+  useEffect(() => {
+    if (answered > 0) statusRef.current?.focus();
+  }, [answered]);
+
   const change: Change = useCallback((update) => {
     setDraft((current) => update(current));
     setSavedMessage(null);
@@ -199,6 +207,7 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
     setNotice(null);
     setKept(null);
     setSavedMessage(S.save.saved(number));
+    setAnswered((count) => count + 1);
     refresh?.();
   };
 
@@ -241,7 +250,10 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
     setBase({ number: current.revision, protocol: current.protocol, revision: current, by: savedBy(current.createdBy, people) });
     setDraft(current.protocol);
     setNotice(null);
+    setKept(null);
     documentState.setActive(null);
+    setSavedMessage(S.save.usingSaved(current.revision));
+    setAnswered((count) => count + 1);
     refresh?.();
   };
 
@@ -322,7 +334,14 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
 
       {canEdit ? (
         <div className="mt-12">
-          <ActionBar status={status}>
+          <ActionBar
+            status={
+              // Focus reads this sentence after a save; the bar's live region is quiet for it, so it is heard once.
+              <span ref={statusRef} tabIndex={-1} aria-live={savedMessage ? 'off' : undefined} className="outline-none">
+                {status}
+              </span>
+            }
+          >
             <Button onClick={tryIt}>{S.actions.tryIt}</Button>
             {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
             {notice?.kind === 'stale' ? null : (

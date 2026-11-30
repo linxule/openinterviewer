@@ -319,6 +319,32 @@ describe('the Protocol place', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('after a save, and after “Use saved version”, puts focus on the sentence that says what happened', async () => {
+    const study = sharedStudy();
+    const start = study.current();
+    const ana = open({ study, start });
+    rewriteConsentBlock(/This study asks teachers/, 'Ana’s first block.');
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    const save = screen.getByRole('button', { name: 'Save' });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(
+      'Saved as version 2. Anyone opening the participant link now will see this version.',
+    ));
+    // Heard once: the focus reads it, so the bar's live region does not say it again.
+    expect(document.activeElement).toHaveAttribute('aria-live', 'off');
+    expect(document.activeElement?.closest('[role="status"]')).not.toBeNull();
+    ana.unmount();
+
+    open({ study, start, who: BEN, role: 'write' });
+    rewriteFirstQuestion('Ben’s question.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const stale = await screen.findByRole('region', { name: /^Ana Silva saved version 2/ });
+    fireEvent.click(within(stale).getByRole('button', { name: 'Use saved version' }));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('Showing version 2 as it was saved. Your draft was discarded.'));
+    expect(within(consent()).getByRole('button', { name: /Ana’s first block\./ })).toBeInTheDocument();
+  });
+
   it('says so in place when a version cannot be found', async () => {
     open({ viewing: 7 });
     expect(await screen.findByText('There is no version 7 of this study.')).toBeInTheDocument();
