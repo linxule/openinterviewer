@@ -418,6 +418,12 @@ export type EnterLinkReply = Reply<
     page: ConsentPageView[];
     /** The one of `presentedSessions` that is open on this link, for "Continue". */
     resumable?: { sessionDigest: string; startedAt: number };
+    /**
+     * The link takes no new interview, and the offer exists only because of
+     * `resumable`: an interview in progress continues through a pause or an
+     * expiry. The page offers "Continue" and says why nothing new can start.
+     */
+    closed?: 'paused' | 'expired';
   }
   | NotFound
   | { status: 'expired' }
@@ -470,17 +476,18 @@ export type BeginTurnReply = Reply<
   | { status: 'conflict' }
   | { status: 'too-long' }
   | { status: 'ended'; how: SessionEnd; kept: boolean }
+  | NotFound
   | Limited
 >;
 
 type AlreadyEnded = { status: 'already-ended'; how: SessionEnd; kept: boolean };
 
 export type FinishSessionInput = { sessionDigest: string; now: number };
-export type FinishSessionReply = Reply<{ status: 'finished' } | AlreadyEnded>;
+export type FinishSessionReply = Reply<{ status: 'finished' } | AlreadyEnded | NotFound>;
 
 /** "Leave and delete": no interview, turns deleted. */
 export type LeaveSessionInput = { sessionDigest: string; now: number };
-export type LeaveSessionReply = Reply<{ status: 'deleted' } | AlreadyEnded>;
+export type LeaveSessionReply = Reply<{ status: 'deleted' } | AlreadyEnded | NotFound>;
 
 /**
  * What the participant's pages show beyond the conversation, from the
@@ -514,6 +521,7 @@ export type AdmitTranscriptionReply = Reply<
   | { status: 'not-offered' }
   | Limited
   | { status: 'ended' }
+  | NotFound
 >;
 
 // ---------- The port ----------

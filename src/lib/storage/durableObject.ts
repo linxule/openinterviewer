@@ -873,12 +873,12 @@ const REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']
   startSession: openReplies<Methods.StartSessionReply>({ started: true, 'already-started': true, paused: true, 'link-inactive': true, limited: true }),
   beginTurn: openReplies<Methods.BeginTurnReply>({
     recorded: true, failed: true, uncertain: true, replay: true, pending: true,
-    'input-full': true, conflict: true, 'too-long': true, ended: true, limited: true,
+    'input-full': true, conflict: true, 'too-long': true, ended: true, limited: true, 'not-found': true,
   }),
-  finishSession: openReplies<Methods.FinishSessionReply>({ finished: true, 'already-ended': true }),
-  leaveSession: openReplies<Methods.LeaveSessionReply>({ deleted: true, 'already-ended': true }),
+  finishSession: openReplies<Methods.FinishSessionReply>({ finished: true, 'already-ended': true, 'not-found': true }),
+  leaveSession: openReplies<Methods.LeaveSessionReply>({ deleted: true, 'already-ended': true, 'not-found': true }),
   sessionState: openReplies<Methods.SessionStateReply>({ open: true, ended: true, 'not-found': true }),
-  admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, 'not-offered': true, limited: true, ended: true }),
+  admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, 'not-offered': true, limited: true, ended: true, 'not-found': true }),
 };
 
 /** The object's link-creation reply: the port's, with the link alone, plus the digest collision the client retries. */
