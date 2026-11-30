@@ -5,14 +5,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { reset } from 'cloudflare:test';
 import type { Actor } from '../../src/lib/people/types';
-import { workspaceStub } from './helpers';
+import { createDurableWorkspaceMethods } from '../../src/lib/storage/durableObject';
+import { testEnv, workspaceStub } from './helpers';
 import { count, mutationSeq, setMaintenance, sql, T0 } from './fixtures';
 import {
   EDITOR, NIGHT, NOBODY, NOWHERE, OPERATOR, OTHER, OUTSIDER, OWNER, READER, ROOT, STUDY,
   idOf, membersOf, asPerson, seedInstallation, seedResearch,
 } from './peopleFixtures';
 
-const stub = () => workspaceStub();
+const stub = workspaceStub;
+/** The Worker's storage client over the same object. */
+const client = createDurableWorkspaceMethods({
+  namespace: testEnv.WORKSPACE_STORE, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
+});
 const person = (email: string): Actor => ({ kind: 'person', email });
 const NOT_FOUND = { status: 'not-found' };
 const FORBIDDEN = { status: 'forbidden' };
@@ -68,6 +73,7 @@ describe('who is asking', () => {
 
   it('an email the installation does not know is unknown, sees no project, and nothing is stored for it', async () => {
     expect(await stub().whoAmI({ actor: NOBODY })).toEqual({ status: 'unknown' });
+    expect(await client.whoAmI({ actor: NOBODY })).toEqual({ status: 'unknown' });
     expect(await stub().listProjects({ actor: NOBODY })).toEqual({ status: 'projects', projects: [] });
     expect(await stub().setName({ actor: NOBODY, name: 'Nobody', now: T0 })).toEqual(NOT_FOUND);
     expect(await count('people')).toBe(5);
@@ -151,13 +157,12 @@ describe('members of a project', () => {
 
     await sql(`CREATE TRIGGER cut_promotion BEFORE UPDATE ON project_members WHEN NEW.role = 'owner'
       BEGIN SELECT RAISE(ABORT, 'synthetic cut'); END`);
-    // Handled on the stub's own promise: `expect().rejects` leaves a copy of an object's throw unhandled.
-    const cut = await stub().transferOwnership({ actor: OWNER, projectId: NIGHT, personId: idOf(READER) }).then(() => 'replied', () => 'threw');
-    expect(cut).toBe('threw');
+    // Through the Worker's client, which sees a step cut short as a lost reply.
+    expect(await client.transferOwnership({ actor: OWNER, projectId: NIGHT, personId: idOf(READER) })).toEqual({ status: 'ambiguous' });
     await sql(`DROP TRIGGER cut_promotion`);
     expect(await membersOf(NIGHT)).toEqual({ [OWNER.email]: 'owner', [EDITOR.email]: 'write', [READER.email]: 'read' });
 
-    expect(await stub().transferOwnership({ actor: OWNER, projectId: NIGHT, personId: idOf(READER) })).toEqual({ status: 'transferred' });
+    expect(await client.transferOwnership({ actor: OWNER, projectId: NIGHT, personId: idOf(READER) })).toEqual({ status: 'transferred' });
     expect(await membersOf(NIGHT)).toEqual({ [OWNER.email]: 'write', [EDITOR.email]: 'write', [READER.email]: 'owner' });
     expect(await stub().renameProject({ actor: OWNER, projectId: NIGHT, name: 'Still mine', now: T0 })).toEqual(FORBIDDEN);
     expect((await stub().renameProject({ actor: READER, projectId: NIGHT, name: 'Night shifts, 2031', now: T0 })).status).toBe('renamed');
