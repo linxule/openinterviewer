@@ -187,7 +187,6 @@ export const S = {
     language: (index: number) => `language ${index + 1}`,
     addLanguage: 'Add a language',
     chooseLanguage: 'Language to add',
-    summary: (parts: string[]) => parts.join(' · '),
     reasoning: 'Before each reply, the interviewer thinks',
     reasoningLevel: { low: 'Briefly: quicker replies', medium: 'Longer: slower, more considered replies' },
     reasoningShort: { low: 'brief thinking', medium: 'longer thinking' },

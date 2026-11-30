@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { inLanguages } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
@@ -73,7 +73,7 @@ export function ProtocolDocument({ draft, change, canEdit, personId, state, offe
     onActive: (index) => setActive(index === null ? (active?.list === name ? null : active) : { list: name, index }),
   });
 
-  const fold = (id: Folded, summary: string): Fold => ({
+  const fold = (id: Folded, summary: ReactNode): Fold => ({
     open: opened.has(id),
     summary,
     onToggle: () => {

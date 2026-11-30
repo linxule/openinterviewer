@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionBar, Button, Notice, VersionLine } from '@/components/ui';
-import type { Person, ProjectRole } from '@/lib/people/types';
+import { ActionBar, Button, Notice, StudyFrame, VersionLine, type StudyFrameProps } from '@/components/ui';
+import type { Person } from '@/lib/people/types';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
 import { Announcer, useAnnounce } from './Announcer';
@@ -19,12 +19,15 @@ import { VersionsSection } from './versions/VersionsSection';
 import { VersionView } from './versions/VersionView';
 
 export interface ProtocolPlaceProps {
-  studyId: string;
+  /**
+   * The study's frame from the shell: study, project, place, heading and the
+   * person's role in the project, after `whoAmI` (a draft is restored only for
+   * a role that can edit). The heading is `protocolHeading(viewing, current)`.
+   */
+  frame: Omit<StudyFrameProps, 'actions' | 'children'>;
   projectId: string;
   /** The signed-in person, from `whoAmI`. */
   person: Person;
-  /** The person's role in the study's project, after `whoAmI`. A draft is restored only for a role that can edit. */
-  role: ProjectRole;
   /** The study's current version with the reply's `people`, or a new study's starting words before its first save. */
   start: { kind: 'saved'; revision: StudyRevision; people: Person[] } | { kind: 'new'; protocol: Protocol };
   port: ProtocolPort;
@@ -98,17 +101,19 @@ function refusalWords(problems: ProtocolProblem[]): string {
  * draft is kept per person, study and starting version, in this tab only;
  * when someone else saved first, both texts are shown and the researcher
  * chooses. Nothing merges. Its earlier versions open as they were saved.
- * The study frame (`StudyFrame`) around it is the page's.
+ * It renders the study's frame around itself from the shell's `frame`.
  */
 export function ProtocolPlace(props: ProtocolPlaceProps) {
   return (
-    <Announcer>
-      <Place {...props} />
-    </Announcer>
+    <StudyFrame {...props.frame}>
+      <Announcer>
+        <Place {...props} />
+      </Announcer>
+    </StudyFrame>
   );
 }
 
-function Place({ studyId, projectId, person, role, start, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
+function Place({ frame: { studyId, role }, projectId, person, start, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
   const canEdit = role !== 'read';
   const announce = useAnnounce();
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));

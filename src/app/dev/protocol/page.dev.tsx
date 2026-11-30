@@ -8,7 +8,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo } from 'react';
-import { NightToggle, Page, ResearcherScope, StudyFrame } from '@/components/ui';
+import { NightToggle, Page, ResearcherScope } from '@/components/ui';
 import { ProtocolPlace, protocolHeading } from '@/components/protocol/ProtocolPlace';
 import { devStudy, FIXTURES, scriptedTurn, VIEWERS, type Fixture, type Viewer } from './fixtures';
 
@@ -48,28 +48,25 @@ function DevProtocol() {
         </Page>
       </div>
       <Page className="pt-6">
-        <StudyFrame
-          studyId={study.studyId}
-          studyName={name}
-          project={study.project}
-          place="protocol"
-          heading={protocolHeading(version, current)}
-          role={study.role}
-          state={current > 0 ? 'Taking participants' : undefined}
-        >
-          <ProtocolPlace
-            key={`${fixture}-${viewer}-${run}-${someoneFirst}`}
-            studyId={study.studyId}
-            projectId={study.project.id}
-            person={study.person}
-            role={study.role}
-            start={study.start}
-            port={study.port}
-            versionHref={versionHref}
-            viewing={version}
-            requestTurn={scriptedTurn}
-          />
-        </StudyFrame>
+        <ProtocolPlace
+          key={`${fixture}-${viewer}-${run}-${someoneFirst}`}
+          frame={{
+            studyId: study.studyId,
+            studyName: name,
+            project: study.project,
+            place: 'protocol',
+            heading: protocolHeading(version, current),
+            role: study.role,
+            state: current > 0 ? 'Taking participants' : undefined,
+          }}
+          projectId={study.project.id}
+          person={study.person}
+          start={study.start}
+          port={study.port}
+          versionHref={versionHref}
+          viewing={version}
+          requestTurn={scriptedTurn}
+        />
       </Page>
     </ResearcherScope>
   );

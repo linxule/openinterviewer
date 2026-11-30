@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { Button, Coordinate } from '@/components/ui';
+import { Button, Coordinate, Facts } from '@/components/ui';
 import { JOBS, type Job, type ModelChoice, type Protocol } from '@/lib/protocol/types';
 import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import type { AIProviderType } from '@/types';
@@ -24,9 +24,7 @@ export const oneModel = (draft: Protocol) => JOBS.every((job) => same(draft.mode
 /** The model as a fact under its sentence: the identifier sent to the service, and the service. */
 function ModelFact({ choice }: { choice: ModelChoice }) {
   return (
-    <p className="font-sans text-meta text-ink-500">
-      <Coordinate>{choice.model}</Coordinate> · {providerName(choice.provider)}
-    </p>
+    <p><Facts items={[<Coordinate key="id">{choice.model}</Coordinate>, providerName(choice.provider)]} /></p>
   );
 }
 

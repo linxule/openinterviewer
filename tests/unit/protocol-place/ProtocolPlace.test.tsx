@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { StudyFrame } from '@/components/ui';
 import { ProtocolPlace } from '@/components/protocol/ProtocolPlace';
 import { writeDraft } from '@/components/protocol/draftStore';
 import type { Person, ProjectRole } from '@/lib/people/types';
@@ -13,7 +12,7 @@ const consent = () => region('Consent page');
 const preview = () => within(consent()).getByRole('region', { name: 'What a participant reads' });
 const versionHref = (version: number | null) => (version === null ? '/protocol' : `/protocol?version=${version}`);
 
-/** The place as a page shows it, inside the study's frame, for one person in one tab. */
+/** The place as the shell renders it, with its frame, for one person in one tab. */
 function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start }: {
   who?: Person;
   role?: ProjectRole;
@@ -23,19 +22,16 @@ function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabSt
   start?: StudyRevision;
 } = {}) {
   const utils = render(
-    <StudyFrame studyId={STUDY_ID} studyName="Classroom AI, spring" project={{ name: 'Teachers and AI', href: '/projects/p' }} place="protocol" heading="Protocol" role={role}>
-      <ProtocolPlace
-        studyId={STUDY_ID}
-        projectId={PROJECT_ID}
-        person={who}
-        role={role}
-        start={study.start(start)}
-        port={study.portFor(who)}
-        versionHref={versionHref}
-        viewing={viewing}
-        drafts={drafts}
-      />
-    </StudyFrame>,
+    <ProtocolPlace
+      frame={{ studyId: STUDY_ID, studyName: 'Classroom AI, spring', project: { name: 'Teachers and AI', href: '/projects/p' }, place: 'protocol', heading: 'Protocol', role }}
+      projectId={PROJECT_ID}
+      person={who}
+      start={study.start(start)}
+      port={study.portFor(who)}
+      versionHref={versionHref}
+      viewing={viewing}
+      drafts={drafts}
+    />,
   );
   return { study, drafts, ...utils };
 }

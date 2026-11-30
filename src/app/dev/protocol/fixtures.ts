@@ -92,6 +92,13 @@ const dropFeedbackQuestion = (protocol: Protocol) => {
   protocol.guide = protocol.guide.filter((item) => !(item.kind === 'closing' && /feedback/i.test(item.text)));
 };
 
+/** Ben's question about marking, asked before the closing, which stays last. */
+function addMarkingQuestion(protocol: Protocol) {
+  const closing = protocol.guide.findIndex((item) => item.kind === 'closing');
+  const at = closing === -1 ? protocol.guide.length : closing;
+  protocol.guide.splice(at, 0, { id: 'question-marking', kind: 'question', text: 'Has it changed how you mark or give feedback on work?', probes: [] });
+}
+
 function study(fixture: Fixture): MemoryStudy {
   const base = { projectId: PROJECT.id, people: [ANA, BEN, MEI] };
   switch (fixture) {
@@ -113,9 +120,7 @@ function study(fixture: Fixture): MemoryStudy {
           {
             by: BEN,
             daysAgo: 4,
-            edit: (protocol) => {
-              protocol.guide.push({ id: 'question-marking', kind: 'question', text: 'Has it changed how you mark or give feedback on work?', probes: [] });
-            },
+            edit: addMarkingQuestion,
           },
         ]),
         interviews: { 1: { interviews: 4, inProgress: 0 }, 2: { interviews: 7, inProgress: 0 }, 3: { interviews: 2, inProgress: 1 } },
@@ -130,9 +135,7 @@ function study(fixture: Fixture): MemoryStudy {
           {
             by: BEN,
             daysAgo: 41,
-            edit: (protocol) => {
-              protocol.guide.push({ id: 'question-marking', kind: 'question', text: 'Has it changed how you mark or give feedback on work?', probes: [] });
-            },
+            edit: addMarkingQuestion,
           },
           {
             by: ANA,

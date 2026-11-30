@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { Button, Choice, Label, Verbatim } from '@/components/ui';
+import { Button, Choice, Facts, Label, Verbatim } from '@/components/ui';
 import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { splitConsent, splitGuide } from '@/lib/protocol/paste';
@@ -516,14 +516,15 @@ function SentenceOfferLine({ draft, setting, used, onUse, added }: {
 }
 
 /** What the settings hold, in one line, for the folded section. */
-export function settingsSummary(draft: Protocol): string {
+/** The closed Settings section in one line of facts: "English and French · Gemini 4 Neon · …". */
+export function settingsSummary(draft: Protocol): ReactNode {
   const s = S.settings;
-  return s.summary([
+  return <Facts className="text-body" items={[
     draft.languages.map(S.languageName).join(' and '),
     oneModel(draft) ? modelName(draft.models.interview) : `${modelName(draft.models.interview)} for the interviewer`,
     s.voiceShort[draft.voice],
     s.unfinishedShort[draft.unfinished],
-  ]);
+  ]} />;
 }
 
 export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUseOffer, addedOffer, fold }: Common & {
