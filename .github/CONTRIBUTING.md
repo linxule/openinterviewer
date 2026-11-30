@@ -12,15 +12,7 @@ Typechecking uses TypeScript 7 through the `@typescript/native` npm alias. The
 `typescript` alias supplies the TypeScript 6 API needed by ESLint and Next.js
 tooling; keep both aliases when updating the compiler.
 
-```bash
-npm ci
-npm run build:cloudflare
-npm run preview:cloudflare
-```
-
-`preview:cloudflare` runs the built Worker in local workerd on `http://127.0.0.1:8787`. It needs no account, provider key or credentials. Provider calls get synthetic responses, every other outbound request is refused, and storage is discarded on exit. The command prints the synthetic researcher password.
-
-There is no hot-reload server for the full application. The preview serves the last build, so rebuild to see a source change. `npm run dev` starts Next's development server without the Worker's bindings: pages render, but API routes that need configuration or storage refuse. Use it only for screens that call no API, such as `/` and the keyless `/demo`.
+To run the application on your computer without any account or credentials, follow [Run the application locally](../docs/development.md#run-the-application-locally).
 
 Never commit credentials or real participant content. Use synthetic fixtures only.
 

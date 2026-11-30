@@ -53,7 +53,7 @@ What reviews of this codebase keep finding. Check a change against it before han
 
 ## Sources of truth
 
-- Product journeys and privacy boundaries: `README.md`; research workflow: `docs/research-guide.md`; environment variables and setup: `docs/self-hosting-cloudflare.md`; verification, release and provider contract: `docs/development.md`
+- Product journeys and privacy boundaries: `README.md`; research workflow: `docs/research-guide.md`; installation: `docs/install.md`; verification, release and provider contract: `docs/development.md`
 - Contributor workflow: `.github/CONTRIBUTING.md`
 - Commands and dependency versions: `package.json`
 - Deployability contract: `scripts/check-setup.mjs`

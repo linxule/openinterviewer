@@ -18,8 +18,8 @@ const Settings: React.FC = () => {
           environment. They cannot be viewed or changed in the browser.
         </p>
         <p className="font-sans text-[13px] text-ink-500">
-          Run <code className="font-mono text-ink-900">npm run setup:check</code> from the project directory,
-          then update the named variables in your hosting environment and redeploy.
+          The operator changes provider keys and the administrator password with the installer, as the operator
+          runbook describes.
         </p>
         <div className="flex flex-wrap gap-3">
           <Button type="button" variant="quiet" onClick={() => router.push('/self-host')}>

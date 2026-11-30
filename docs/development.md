@@ -69,13 +69,50 @@ It refuses to run with more than one provider credential present, writes nothing
 
 ## Releases and deployment
 
-Pushes to `main` deploy nothing. The maintainer deploys each release with the installer, staging first, after the full local release check on a clean checkout of the release commit (see [Maintained instance](operations/installer.md#maintained-instance)).
+Pushes to `main` deploy nothing. The maintainer deploys each release with the installer, staging first, after the full local release check on a clean checkout of the release commit.
 
 For ordinary updates, use a reviewed pull request and require CI before merging to `main`. To release, run `npm run check:cloudflare` on a clean checkout of the release commit. Then run `npm run setup:cloudflare -- update` for staging, check it, and then production. `update` runs `verify` itself.
 
-This branch is 6.0 in development. 5.4.6 is the last release that also ran on Node or Vercel with Upstash Redis, and the last with hosted researcher accounts.
+Release notes are in [`docs/releases/`](releases/). The [operator runbook](operations/runbook.md#check-that-an-installation-is-working) says how to check a running installation.
 
-Release notes are in [`docs/releases/`](releases/). The [operator runbook](operations/runbook.md) says which procedures have run against a real account and which have not. Use the [runtime checks](../README.md#check-a-running-instance) for current health.
+## What the tests cover and what needs a real account
+
+`npm run test:setup:cloudflare` runs the installer against a fake `wrangler`, a fake Cloudflare API and a fake AI Gateway endpoint. It covers:
+
+- `plan` writing nothing, a fresh `apply`, and `resume` after an interruption at every phase, without duplicates or rotated secrets
+- every refusal before a remote write: collisions, drift, jurisdiction, provider, origin and account changes, invalid credentials
+- key, Run token and password operations (`provider-keys`, `admin-password`, `forget-provider-key` tests)
+- the gateway: creation, adoption of a lost reply, the settings policy, both probes, and that the installer never sends `PUT`, `PATCH` or `DELETE` (`ai-gateway.test.mjs`)
+- `config`, `verify --config`, `deploy.mjs` preconditions (`deploy.test.mjs`) and the CI workflow, read statically (`ci-workflow.test.mjs`)
+- that the installer's gateway headers and route rules equal the Worker's (`tests/unit/installerGatewayContract.test.ts`)
+
+No secret value may appear in argv, a child environment, the receipt, the config or output.
+
+Only a real account can show:
+
+- real `wrangler` output and error codes, including the deployment annotations the ownership checks read
+- that `wrangler secret bulk` deploys a new version without a `workers/message` annotation
+- real uploads, the deploy output URL format, Durable Object initialization under a real bootstrap, custom-domain routing and token permissions
+- every Cloudflare AI Gateway API response and probe answer
+- a real GitHub Actions dispatch of the CI deployment
+- the platform side of point-in-time restore: resolving a time to a bookmark, restoring storage and undoing it. Local workerd refuses point-in-time recovery. The refusals, routes, CLI and epoch handling around it are tested in `tests/workers/operator.test.ts`, `tests/unit/api.operator.routes.test.ts` and `tests/setup-cloudflare/operator.test.mjs`.
+
+The gateway path and a point-in-time restore were exercised on a real account in September 2026. Repeat these checks on a synthetic staging installation after a Cloudflare-side change to Workers, Durable Objects or AI Gateway, or before relying on a path not yet exercised:
+
+- a clean install under new names, a repeated install and update with no duplicates or rotation, and recovery from an interrupted install
+- each provider end to end through the gateway, with no stored gateway logs afterwards
+- a point-in-time restore and its undo. A target time resolves only approximately, so check the restored studies, interviews and jobs before activating, and keep both returned bookmarks.
+
+### Rehearse alarm-driven redispatch
+
+This proves the workspace redispatches a pending analysis job from its alarm after a quiet period, without any provider call. Use a synthetic installation, never production.
+
+1. Pause delivery on that installation's analysis queue only: `node_modules/.bin/wrangler queues pause-delivery <queue>`. Confirm it is paused through the Cloudflare API.
+2. Create a small synthetic study, link and consent, and save a short transcript. Do not call greeting, interview, preview, analysis, Explore or retry endpoints. Keep the study ID and the interview ID the server returned.
+3. Read the operator status: one pending job, none claimed or started, and the next alarm time.
+4. Send no request to the workspace, including browser polling and sign-in, until the platform log shows the alarm at that time. Polling analysis status can repair a missing alarm and spoils the test.
+5. Move the workspace from `open` to `draining` to `frozen`, export an operational backup, and check the drill job: pending, at least 2 dispatch attempts, not started.
+6. Reopen, delete only the drill study, and check its interview and job are gone. Return to the held state, then `node_modules/.bin/wrangler queues resume-delivery <queue>`. Never resume delivery while an executable pending job remains.
 
 ## Provider API and model contract
 
