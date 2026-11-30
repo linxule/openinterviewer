@@ -15,15 +15,17 @@ export interface ModelChoice {
   model: string;
 }
 
-export const REVISION_AUTHORS = ['researcher', 'upgrade'] as const;
-
 /** One immutable version of a study. Every turn, the consent page, readings and the export read the revision a session ran under. */
 export interface StudyRevision {
   studyId: string;
   revision: number;
   createdAt: number;
-  /** The researcher, or the conversion of a study saved before revisions existed. Export and history show it. */
-  createdBy: (typeof REVISION_AUTHORS)[number];
+  /**
+   * The person who saved it (a person id), or the conversion of a study saved
+   * before revisions existed. The versions list shows "saved by" with the
+   * person's current name.
+   */
+  createdBy: { by: string } | 'upgrade';
   protocol: Protocol;
 }
 
@@ -95,4 +97,6 @@ export interface Code {
   id: string;
   label: string;
   definition?: string;
+  /** The person id of whoever added it; the codes list shows "added by" with their current name. */
+  addedBy: string;
 }

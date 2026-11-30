@@ -9,8 +9,6 @@ export interface Span {
   end: number;
 }
 
-export const PASSAGE_ORIGINS = ['model', 'researcher'] as const;
-
 /** A cited stretch of one interview. The reader, counts, cross-case inputs and the export read it. */
 export interface Passage {
   id: string;
@@ -21,17 +19,17 @@ export interface Passage {
   text: string;
   /** A codebook id or a label the model proposed; null for none. */
   code: string | null;
+  /** Written with the passage: why it was marked. */
   memo: string;
-  origin: (typeof PASSAGE_ORIGINS)[number];
+  /** The model, or the person (a person id) who marked it; the reader shows "added by". */
+  origin: 'model' | { by: string };
 }
 
 /** One reading of one interview. The reader and the export read it. */
 export interface Reading {
   id: string;
   interviewId: string;
-  /** Re-analysis adds one; earlier generations are kept and shown. */
-  generation: number;
-  /** The run that wrote it: its codebook, focus and model. */
+  /** The run that wrote it: its generation, codebook, focus and model. */
   runId: string;
   /** A description of what was said; never a typology of the person. */
   summary: string | null;
@@ -74,9 +72,35 @@ export interface ResearcherDecision {
   /** A passage id, or `${crossCaseId}/${patternId}`. */
   target: string;
   change: Change | null;
-  /** Independent of `change`: adding a note never undoes an exclusion. */
-  note: string | null;
-  /** Compare-and-set between tabs. */
+  /** Compare-and-set between tabs and between people. */
   version: number;
+  /** The person id of whoever last changed it; shown beside the correction. */
+  by: string;
   at: number;
+}
+
+/** What a memo is attached to, within its study. */
+export type MemoTarget =
+  | { kind: 'study' }
+  | { kind: 'interview'; interviewId: string }
+  | { kind: 'passage'; passageId: string }
+  | { kind: 'code'; codeId: string }
+  | { kind: 'pattern'; crossCaseId: string; patternId: string };
+
+/**
+ * A person's note. The study overview, the interview page, the passage margin
+ * and the code page list memos; the export carries them with names. Only the
+ * author edits one.
+ */
+export interface Memo {
+  id: string;
+  /** Authorization finds the project through it. */
+  studyId: string;
+  target: MemoTarget;
+  /** The author's person id; shown as their current name. */
+  by: string;
+  at: number;
+  editedAt: number | null;
+  /** Plain text. */
+  text: string;
 }

@@ -38,6 +38,19 @@ export interface Session {
   ended?: { at: number; how: SessionEnd };
 }
 
+/** A kept interview. Lists, counts, the export and readings read it. */
+export interface Interview {
+  id: string;
+  studyId: string;
+  /**
+   * The interview's number in its study, assigned when it is kept and never
+   * reused. People, the agent and the export refer to it as "Interview 12".
+   */
+  number: number;
+  /** How the session ended; null for a 5.x interview, whose record is kept as saved. */
+  ended: { sessionDigest: string; how: Ending; at: number } | null;
+}
+
 /** What the interviewer reports about one profile item. `fieldId` is the profile guide item's id. */
 export interface ProfileUpdate {
   fieldId: string;
@@ -57,8 +70,6 @@ export type Turn =
       text: string;
       /** The browser's id for this answer; a redelivery with the same id is the same answer. */
       messageId: string;
-      /** The answer came from voice input. Shown in the transcript and export. */
-      dictated: boolean;
     }
   | {
       seq: number;
