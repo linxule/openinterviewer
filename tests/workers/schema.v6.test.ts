@@ -34,6 +34,7 @@ function upgrading(options: { failOnCall?: number } = {}): ConversionInputs & { 
   return {
     calls,
     defaultModel: DEFAULT_MODEL,
+    transport: 'cloudflare-gateway',
     readingLanguage: 'en',
     upgradeProtocol(config, inputs) {
       calls.push({ id: config.id, model: inputs.model.model });

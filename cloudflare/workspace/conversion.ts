@@ -11,18 +11,21 @@
 import type { StudyConfig } from '../../src/types';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
 import type { ModelChoice, Protocol } from '../../src/lib/protocol/types';
+import type { V5Transport } from '../../src/lib/protocol/upgrade';
 import { statementsStep, type Migration, type MigrationStep } from './schema';
 
 /** A 5.x study configuration written as the protocol of stored words that 5.4 rendered (src/lib/protocol). */
 export type UpgradeProtocol = (
   config: StudyConfig,
-  options: { model: ModelChoice; readingLanguage: InterviewLanguage },
+  options: { model: ModelChoice; transport: V5Transport; readingLanguage: InterviewLanguage },
 ) => Protocol;
 
 export type ConversionInputs = {
   upgradeProtocol: UpgradeProtocol;
   /** The installation's default, given to a study that names no model; such a study is left paused. */
   defaultModel: ModelChoice;
+  /** How the 5.x installation sent responses to providers; the upgraded consent page says so as its page did. */
+  transport: V5Transport;
   /** The installation's analysis language, read once. */
   readingLanguage: InterviewLanguage;
 };
@@ -56,7 +59,7 @@ const fileUnfiledStudies: MigrationStep = {
  * current one, so the written-out page is never read as what an earlier
  * participant saw. The study is converted once its configuration is gone.
  */
-function writeRevisions({ upgradeProtocol, defaultModel, readingLanguage }: ConversionInputs): MigrationStep {
+function writeRevisions({ upgradeProtocol, defaultModel, transport, readingLanguage }: ConversionInputs): MigrationStep {
   return {
     name: 'write each 5.x study as a revision',
     run(sql, _cursor, now) {
@@ -69,7 +72,7 @@ function writeRevisions({ upgradeProtocol, defaultModel, readingLanguage }: Conv
       for (const row of rows) {
         const config = JSON.parse(row.config_json) as StudyConfig;
         const named = config.aiProvider && config.aiModel ? { provider: config.aiProvider, model: config.aiModel } : null;
-        const protocol = upgradeProtocol(config, { model: named ?? defaultModel, readingLanguage });
+        const protocol = upgradeProtocol(config, { model: named ?? defaultModel, transport, readingLanguage });
         const revision = row.revision + 1;
         sql.exec(
           `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, ?, ?, NULL, ?)`,

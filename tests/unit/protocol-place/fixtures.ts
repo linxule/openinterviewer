@@ -19,7 +19,7 @@ export const upgradedProtocol = (): Protocol => upgradeProtocol(makeStudyConfig(
   thankYouTextTranslations: {},
   coreQuestions: ['How did you first use AI in a lesson?', 'What changed after that?'],
   researcherContact: 'a.silva@uni.edu',
-}), { model: { provider: 'gemini', model: 'gemini-4-neon' }, readingLanguage: 'en' });
+}), { model: { provider: 'gemini', model: 'gemini-4-neon' }, transport: 'cloudflare-gateway', readingLanguage: 'en' });
 
 export const newProtocol = (): Protocol => startingProtocol({
   name: 'Untitled study',

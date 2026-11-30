@@ -48,7 +48,7 @@ const V54_STUDY: StudyConfig = {
 };
 
 function upgraded(): ShownVersion {
-  const protocol = upgradeProtocol(V54_STUDY, { model: { provider: 'gemini', model: 'gemini-4-neon' }, readingLanguage: 'en' });
+  const protocol = upgradeProtocol(V54_STUDY, { model: { provider: 'gemini', model: 'gemini-4-neon' }, transport: 'cloudflare-gateway', readingLanguage: 'en' });
   return {
     revision: { studyId: STUDY_ID, revision: 3, createdAt: Date.UTC(2026, 11, 1, 9, 30), createdBy: 'upgrade', protocol },
     savedBy: null,
