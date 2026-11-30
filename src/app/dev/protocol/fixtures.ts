@@ -86,10 +86,16 @@ function memoryStore(start: ShownVersion | null, as: { id: string; name: string 
   };
 }
 
-/** A scripted interviewer for "Try it": it asks the guide's questions in order, with no model. */
+/**
+ * A scripted interviewer for "Try it", with no model. The guide holds instructions, not words to read
+ * out, so it greets plainly and then asks only the guide's questions, as written, in order.
+ */
 const scriptedTurn: RequestPracticeTurn = async ({ protocol, turns }) => {
   const asked = turns.filter((turn) => turn.role === 'interviewer').length;
-  const prompts = protocol.guide.flatMap((item) => (item.kind === 'profile' ? [] : [item.text]));
+  const prompts = [
+    'Thank you for taking part. To begin, could you tell me a little about your work?',
+    ...protocol.guide.flatMap((item) => (item.kind === 'question' ? [item.text] : [])),
+  ];
   await new Promise((resolve) => setTimeout(resolve, 300));
   return {
     status: 'reply',
