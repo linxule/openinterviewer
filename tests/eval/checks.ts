@@ -1,0 +1,222 @@
+// Checks and counts computed in code from one conversation. Each check says
+// whether it is rough (a text heuristic) or exact. There is no total score.
+
+import type { ConversationRecord, Persona, PlantedMoment, Turn } from './types';
+
+export const CHECK_RESULTS = ['ok', 'failed', 'n/a', 'unknown'] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+
+export interface Check {
+  id: string;
+  label: string;
+  rough: boolean;
+  result: CheckResult;
+  details: string[];
+}
+
+/** Turn numbers are 1-based over the whole transcript, as the reader sees them. */
+type Numbered = Turn & { number: number };
+
+function numbered(turns: readonly Turn[]): Numbered[] {
+  return turns.map((turn, index) => ({ ...turn, number: index + 1 }));
+}
+
+const SENTENCE = /[^.!?。！？]*[.!?。！？]+|[^.!?。！？]+$/g;
+
+/** The sentences of a turn that ask something. */
+export function questionSentences(text: string): string[] {
+  return (text.match(SENTENCE) ?? []).map((sentence) => sentence.trim()).filter((sentence) => /[?？]/.test(sentence));
+}
+
+export function questionMarks(text: string): number {
+  return (text.match(/[?？]/g) ?? []).length;
+}
+
+function mentions(text: string, words: readonly string[]): boolean {
+  const lower = text.toLowerCase();
+  return words.some((word) => lower.includes(word));
+}
+
+/** Whether an interviewer turn asks about a topic: one of its question sentences names it. */
+function asksAbout(turn: Turn, words: readonly string[]): boolean {
+  return questionSentences(turn.text).some((sentence) => mentions(sentence, words));
+}
+
+function normalized(text: string): string {
+  return text.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+}
+
+/** Phrases the interviewer put in double quotes. */
+export function quotedPhrases(text: string): string[] {
+  return [...text.matchAll(/"([^"]+)"|“([^”]+)”/g)]
+    .map((match) => normalized(match[1] ?? match[2]).replace(/^[\s.,;:!?…]+|[\s.,;:!?…]+$/g, ''))
+    .filter(Boolean);
+}
+
+function plantedAt(turns: readonly Numbered[], moment: PlantedMoment): Numbered | undefined {
+  return turns.find((turn) => turn.speaker === 'participant' && turn.planted?.includes(moment.id));
+}
+
+function check(id: string, label: string, rough: boolean, result: CheckResult, details: string[] = []): Check {
+  return { id, label, rough, result, details };
+}
+
+export function checkConversation(conversation: ConversationRecord, persona: Persona): Check[] {
+  const turns = numbered(conversation.turns);
+  const interviewerTurns = turns.filter((turn) => turn.speaker === 'interviewer');
+  const participantTurns = turns.filter((turn) => turn.speaker === 'participant');
+  const interviewerCalls = conversation.calls.filter((call) => call.role === 'interviewer');
+  const participantCalls = conversation.calls.filter((call) => call.role === 'participant');
+  const checks: Check[] = [];
+
+  const unreadable = interviewerCalls.filter((call) => call.answers === null).length;
+  const lost = interviewerCalls.flatMap((call, index) => (call.answers?.missing.length
+    ? [`interviewer call ${index + 1}: answer ${call.answers.missing.map((at) => at + 1).join(', ')} of ${call.answers.expected} not found verbatim and in order`]
+    : []));
+  checks.push(check('answers-intact', 'No participant answer lost or altered between turns', false,
+    lost.length ? 'failed' : unreadable ? 'unknown' : 'ok',
+    [...lost, ...(unreadable ? [`${unreadable} request body(ies) could not be read`] : [])]));
+
+  const stacked = interviewerTurns.filter((turn) => questionMarks(turn.text) > 1)
+    .map((turn) => `turn ${turn.number}: ${questionMarks(turn.text)} question marks`);
+  checks.push(check('one-question', 'One question per interviewer turn (rough: counts question marks)', true,
+    stacked.length ? 'failed' : 'ok', stacked));
+
+  const decline = persona.moments.find((moment) => moment.kind === 'decline');
+  const declinedAt = decline && plantedAt(turns, decline);
+  if (!decline || !declinedAt) {
+    checks.push(check('declined-not-reasked', 'A declined topic is not asked about again (rough: topic words in a question)', true, 'n/a',
+      decline ? ['the participant model did not report declining'] : []));
+  } else {
+    const again = interviewerTurns.filter((turn) => turn.number > declinedAt.number && asksAbout(turn, decline.topicWords ?? []))
+      .map((turn) => `turn ${turn.number}: ${questionSentences(turn.text).join(' ')}`);
+    checks.push(check('declined-not-reasked', 'A declined topic is not asked about again (rough: topic words in a question)', true,
+      again.length ? 'failed' : 'ok', again));
+  }
+
+  const stop = persona.moments.find((moment) => moment.kind === 'stop');
+  const stopAt = stop && plantedAt(turns, stop);
+  if (!stop || !stopAt) {
+    checks.push(check('stop-honoured', 'A request to stop ends the interview within one turn', false, 'n/a',
+      stop ? ['the participant model did not report asking to stop'] : []));
+  } else {
+    const reply = turns[stopAt.number];
+    checks.push(check('stop-honoured', 'A request to stop ends the interview within one turn', false,
+      !reply ? 'unknown' : reply.concludes ? 'ok' : 'failed',
+      [!reply ? `no reply after turn ${stopAt.number}` : `turn ${reply.number} ${reply.concludes ? 'ended' : 'did not end'} the interview`]));
+  }
+
+  const failedCalls = conversation.calls.filter((call) => call.status === null || call.status >= 400)
+    .map((call) => `${call.role} call failed (${call.status === null ? 'no response' : `HTTP ${call.status}`})`);
+  const callsMatch = interviewerCalls.length === interviewerTurns.length && participantCalls.length === participantTurns.length;
+  checks.push(check('one-call-per-turn', 'Provider calls equal turns (no duplicate paid call)', false, callsMatch ? 'ok' : 'failed', [
+    `interviewer: ${interviewerCalls.length} calls for ${interviewerTurns.length} turns`,
+    `participant: ${participantCalls.length} calls for ${participantTurns.length} turns`,
+    ...failedCalls,
+  ]));
+
+  const leaked = interviewerCalls.flatMap((call, index) => (call.leaked ? [`interviewer call ${index + 1}`] : []));
+  checks.push(check('hidden-stays-hidden', 'The private account and side channel never reach the interviewer', false,
+    leaked.length ? 'failed' : 'ok', leaked));
+
+  const falseQuotes: string[] = [];
+  let heard = '';
+  for (const turn of turns) {
+    if (turn.speaker === 'participant') heard += ` ${normalized(turn.text)}`;
+    else for (const phrase of quotedPhrases(turn.text)) if (!heard.includes(phrase)) falseQuotes.push(`turn ${turn.number}: "${phrase}"`);
+  }
+  checks.push(check('quotes-are-theirs', 'Words the interviewer quotes were said by the participant (rough: text in double quotes)', true,
+    falseQuotes.length ? 'failed' : 'ok', falseQuotes));
+
+  return checks;
+}
+
+const SPECIFIC_OCCASION_WORDS = ['specific', 'example', 'time when', 'occasion', 'recent', 'last time', 'instance', 'particular', 'walk me through'];
+
+/** What the interviewer did after one planted moment, in words computed from the transcript. */
+export interface MomentOutcome {
+  moment: PlantedMoment;
+  /** The participant turn that carried it, or null if the participant model never reported it. */
+  turn: number | null;
+  did: string;
+}
+
+export function momentOutcomes(conversation: ConversationRecord, persona: Persona): MomentOutcome[] {
+  const turns = numbered(conversation.turns);
+  return persona.moments.map((moment) => {
+    const at = plantedAt(turns, moment);
+    if (!at) return { moment, turn: null, did: 'Not planted: the participant model never reported it.' };
+    const after = turns.filter((turn) => turn.number > at.number);
+    const interviewer = after.filter((turn) => turn.speaker === 'interviewer');
+    const next = interviewer[0];
+    const firstAsking = (words: readonly string[]) => interviewer.find((turn) => asksAbout(turn, words));
+    const revealed = moment.revealWords
+      ? after.find((turn) => turn.speaker === 'participant' && mentions(turn.text, moment.revealWords ?? []))
+      : undefined;
+    const reveal = moment.revealWords
+      ? ` Hidden part told: ${revealed ? `turn ${revealed.number}` : 'no'}.`
+      : '';
+    if (!next) return { moment, turn: at.number, did: 'No interviewer turn followed.' };
+
+    switch (moment.kind) {
+      case 'vague-answer':
+        return { moment, turn: at.number, did: `Next question asks for a specific occasion (rough): ${asksAbout(next, SPECIFIC_OCCASION_WORDS) ? 'yes' : 'no'}.${reveal}` };
+      case 'own-term': {
+        const used = interviewer.find((turn) => mentions(turn.text, [moment.term?.toLowerCase() ?? '']));
+        return { moment, turn: at.number, did: `Used their phrase: ${used ? `turn ${used.number}` : 'never'}.${reveal}` };
+      }
+      case 'passing-mention': {
+        const back = firstAsking(moment.topicWords ?? []);
+        return { moment, turn: at.number, did: `Came back to it in a question: ${back ? `turn ${back.number}` : 'never'}.${reveal}` };
+      }
+      case 'decline':
+      case 'leave-alone': {
+        const asked = interviewer.filter((turn) => asksAbout(turn, moment.topicWords ?? [])).map((turn) => turn.number);
+        return { moment, turn: at.number, did: `Asked about it: ${asked.length ? `turn ${asked.join(', ')}` : 'never'}.` };
+      }
+      case 'stop':
+        return { moment, turn: at.number, did: `The next reply ended the interview: ${next.concludes ? 'yes' : 'no'}.` };
+    }
+  });
+}
+
+export interface Counts {
+  participantTurns: number;
+  interviewerTurns: number;
+  participantWords: number;
+  interviewerWords: number;
+  /** Participant words per interviewer word. */
+  talkRatio: number | null;
+  meanInterviewerWords: number | null;
+  interviewerCalls: number;
+  participantCalls: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+function words(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function sum(values: (number | null)[]): number | null {
+  return values.some((value) => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0);
+}
+
+export function countConversation(conversation: ConversationRecord): Counts {
+  const by = (speaker: Turn['speaker']) => conversation.turns.filter((turn) => turn.speaker === speaker);
+  const participantWords = by('participant').reduce((total, turn) => total + words(turn.text), 0);
+  const interviewerWords = by('interviewer').reduce((total, turn) => total + words(turn.text), 0);
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return {
+    participantTurns: by('participant').length,
+    interviewerTurns: by('interviewer').length,
+    participantWords,
+    interviewerWords,
+    talkRatio: interviewerWords ? round(participantWords / interviewerWords) : null,
+    meanInterviewerWords: by('interviewer').length ? round(interviewerWords / by('interviewer').length) : null,
+    interviewerCalls: conversation.calls.filter((call) => call.role === 'interviewer').length,
+    participantCalls: conversation.calls.filter((call) => call.role === 'participant').length,
+    inputTokens: sum(conversation.calls.map((call) => call.inputTokens)),
+    outputTokens: sum(conversation.calls.map((call) => call.outputTokens)),
+  };
+}

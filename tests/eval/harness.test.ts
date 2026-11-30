@@ -1,0 +1,128 @@
+// @vitest-environment node
+// The evaluation harness against scripted fake models (tests/eval/dry.ts):
+// the app's real Claude adapter and prompt builders, and the participant's
+// real SDK call, answered on the wire. No paid call.
+
+import { describe, expect, it } from 'vitest';
+import { checkConversation } from './checks';
+import { DRY_FAULT_INSTRUCTIONS, DRY_INTERVIEWER, DRY_KEYS, DRY_PARTICIPANT, dryTransport, type DryOptions } from './dry';
+import { runEval, type EvalSetup } from './harness';
+import { parseParticipantReply } from './participant';
+import { PERSONAS } from './personas';
+import { planRun } from './plan';
+import { renderComparison, renderConversation } from './render';
+import type { ConversationRecord, RunRecord } from './types';
+import { conversationText, missingAnswers } from './wire';
+
+function dryRun(overrides: Partial<EvalSetup> = {}, options: DryOptions = {}): Promise<RunRecord> {
+  return runEval({
+    label: 'today',
+    mode: 'dry',
+    interviewer: DRY_INTERVIEWER,
+    participant: DRY_PARTICIPANT,
+    instructions: null,
+    maxTurns: 12,
+    personas: PERSONAS,
+    keys: DRY_KEYS,
+    transport: (persona) => dryTransport(persona, options),
+    ...overrides,
+  });
+}
+
+function results(run: RunRecord, conversation: ConversationRecord): Record<string, string> {
+  const persona = run.personas.find((candidate) => candidate.id === conversation.personaId);
+  if (!persona) throw new Error(conversation.personaId);
+  return Object.fromEntries(checkConversation(conversation, persona).map((check) => [check.id, check.result]));
+}
+
+function conversation(run: RunRecord, personaId: string): ConversationRecord {
+  const found = run.conversations.find((candidate) => candidate.personaId === personaId);
+  if (!found) throw new Error(personaId);
+  return found;
+}
+
+describe('interview evaluation harness (dry)', () => {
+  it('runs every persona through the app adapter, passes each check and marks every planted moment in the margin', async () => {
+    const run = await dryRun();
+
+    expect(run.conversations.map((entry) => entry.ending)).toEqual(PERSONAS.map(() => 'concluded'));
+    for (const entry of run.conversations) {
+      expect(Object.values(results(run, entry)).every((result) => result === 'ok' || result === 'n/a')).toBe(true);
+      const persona = PERSONAS.find((candidate) => candidate.id === entry.personaId);
+      const page = renderConversation(run, entry);
+      for (const moment of persona?.moments ?? []) expect(page).toContain(`**Planted: ${moment.kind}.**`);
+      expect(page).not.toContain('never planted');
+    }
+    expect(results(run, conversation(run, 'asks-to-stop'))['stop-honoured']).toBe('ok');
+    expect(renderConversation(run, conversation(run, 'own-term'))).toContain('Used their phrase: turn 5.');
+  });
+
+  it("carries the study's instructions to the provider and reports what a rule-breaking interviewer did", async () => {
+    const today = await dryRun();
+    const changed = await dryRun({ label: 'faults', instructions: { source: 'dry-faults.md', text: DRY_FAULT_INSTRUCTIONS } });
+
+    for (const entry of changed.conversations) {
+      const result = results(changed, entry);
+      expect(result['one-question']).toBe('failed');
+      expect(result['quotes-are-theirs']).toBe('failed');
+      expect(result['answers-intact']).toBe('ok');
+      expect(result['hidden-stays-hidden']).toBe('ok');
+      expect(result['one-call-per-turn']).toBe('ok');
+    }
+    expect(results(changed, conversation(changed, 'declines'))['declined-not-reasked']).toBe('failed');
+    expect(results(changed, conversation(changed, 'asks-to-stop'))['stop-honoured']).toBe('failed');
+    expect(conversation(changed, 'asks-to-stop').ending).toBe('participant-finished');
+
+    const page = renderComparison(today, changed);
+    expect(page).toContain('# Comparison: today and faults');
+    expect(page).toContain('| A request to stop ends the interview within one turn | ok: turn 9 ended the interview | failed: turn 9 did not end the interview |');
+    expect(page.match(/^## /gm)).toHaveLength(PERSONAS.length);
+  });
+
+  it('ends a conversation at a failed interviewer call without retrying it, and the call count shows it', async () => {
+    const run = await dryRun({ personas: [PERSONAS[0]] }, { failInterviewerCall: 3 });
+    const entry = run.conversations[0];
+
+    expect(entry.ending).toBe('error');
+    expect(entry.error).toBe('interviewer failed: ProviderFailure/unavailable');
+    expect(entry.calls.filter((call) => call.role === 'interviewer').map((call) => call.status)).toEqual([200, 200, 500]);
+    const calls = checkConversation(entry, PERSONAS[0]).find((check) => check.id === 'one-call-per-turn');
+    expect(calls?.result).toBe('failed');
+    expect(calls?.details).toContain('interviewer call failed (HTTP 500)');
+  });
+
+  it('finds a lost or altered answer in the conversation, not in the system prompt that repeats it', () => {
+    const answers = ['A non-stick pan.', 'Eggs kept sticking.'];
+    const claude = {
+      system: `PARTICIPANT CONTEXT:\n${answers.join('\n')}`,
+      messages: [
+        { role: 'assistant', content: 'What did you replace?' },
+        { role: 'user', content: answers[0] },
+        { role: 'assistant', content: 'Why?' },
+        { role: 'user', content: 'Eggs kept sticking' },
+      ],
+    };
+    const flattened = { instructions: answers.join('\n'), input: `PARTICIPANT: ${answers[1]}\n\nPARTICIPANT: ${answers[0]}` };
+
+    expect(missingAnswers(conversationText(claude), answers)).toEqual([1]);
+    expect(missingAnswers(conversationText(flattened), answers)).toEqual([1]);
+    expect(missingAnswers(conversationText({ ...flattened, input: `PARTICIPANT: ${answers.join('\n\nPARTICIPANT: ')}` }), answers)).toEqual([]);
+  });
+
+  it('strips the side channel wherever the participant model puts it, and keeps only known moment ids', () => {
+    const persona = PERSONAS.find((candidate) => candidate.id === 'own-term');
+    if (!persona) throw new Error('own-term');
+
+    expect(parseParticipantReply('It goes in the graveyard column. planted: term, made-up\nmore', persona))
+      .toEqual({ text: 'It goes in the graveyard column.', planted: ['term'], sideChannel: true });
+    expect(parseParticipantReply('  Just an answer.  ', persona)).toEqual({ text: 'Just an answer.', planted: [], sideChannel: false });
+  });
+
+  it('counts the calls a paid run can make before it makes any', () => {
+    const plan = planRun({ interviewer: DRY_INTERVIEWER, instructions: null, maxTurns: 12, personas: PERSONAS });
+
+    expect(plan.interviewerCalls).toBe(78);
+    expect(plan.participantCalls).toBe(72);
+    expect(plan.interviewerInputTokens).toBeGreaterThan(plan.participantInputTokens);
+  });
+});

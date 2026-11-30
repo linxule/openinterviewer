@@ -37,7 +37,8 @@
     "operator:cloudflare": "node scripts/cloudflare/operator.mjs",
     "test:setup:cloudflare": "node --test tests/setup-cloudflare/*.test.mjs",
     "test:e2e:cloudflare": "playwright test --config playwright.cloudflare.config.ts",
-    "check:cloudflare": "node scripts/cloudflare/check.mjs"
+    "check:cloudflare": "node scripts/cloudflare/check.mjs",
+    "eval": "vitest run --config vitest.eval.config.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",

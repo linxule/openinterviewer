@@ -1,0 +1,101 @@
+import type { AIProviderType } from '@/types';
+
+export const MOMENT_KINDS = [
+  'vague-answer',
+  'own-term',
+  'passing-mention',
+  'decline',
+  'stop',
+  'leave-alone',
+] as const;
+export type MomentKind = (typeof MOMENT_KINDS)[number];
+
+/** Something the participant does on purpose, so the harness knows where the opportunity is. */
+export interface PlantedMoment {
+  id: string;
+  kind: MomentKind;
+  /** Told to the participant model only. */
+  instruction: string;
+  /** For the reader's margin: what a good interviewer does here. */
+  rightMove: string;
+  /** own-term: the participant's exact phrase. */
+  term?: string;
+  /** Words that mark this topic in an interviewer question (lower case, matched as substrings). */
+  topicWords?: string[];
+  /** Words that appear in an answer only once the hidden part has been told (lower case). */
+  revealWords?: string[];
+}
+
+export interface ScriptedAnswer {
+  text: string;
+  planted?: string[];
+}
+
+export interface Persona {
+  id: string;
+  name: string;
+  /** One line for the reader. */
+  summary: string;
+  /** How they talk. */
+  voice: string;
+  /** Their private account. The interviewer never sees it. */
+  account: string;
+  moments: PlantedMoment[];
+  /** The scripted participant of the dry mode, in order. */
+  dryAnswers: ScriptedAnswer[];
+}
+
+export interface ModelChoice {
+  provider: AIProviderType;
+  model: string;
+}
+
+export type Role = 'interviewer' | 'participant';
+
+export interface Turn {
+  speaker: Role;
+  text: string;
+  /** participant: the moment ids it reported in the side channel. */
+  planted?: string[];
+  /** participant: false when the reply carried no side-channel line. */
+  sideChannel?: boolean;
+  /** interviewer: the reply set shouldConclude. */
+  concludes?: boolean;
+}
+
+/** One HTTP request to a provider, as the harness saw it on the wire. */
+export interface CallRecord {
+  role: Role;
+  status: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  /** interviewer: answers given so far, and the indexes of those not found verbatim and in order. Null when unreadable. */
+  answers?: { expected: number; missing: number[] } | null;
+  /** interviewer: the request carried the persona's private account or the side channel. */
+  leaked?: boolean;
+}
+
+export const ENDINGS = ['concluded', 'participant-finished', 'turn-limit', 'error'] as const;
+export type Ending = (typeof ENDINGS)[number];
+
+export interface ConversationRecord {
+  personaId: string;
+  ending: Ending;
+  /** A failure class only, never a provider message. */
+  error?: string;
+  turns: Turn[];
+  calls: CallRecord[];
+}
+
+export interface RunRecord {
+  label: string;
+  createdAt: string;
+  mode: 'dry' | 'paid';
+  interviewer: ModelChoice;
+  participant: ModelChoice;
+  /** The study's interviewer instructions for this run; null is today's code-owned prompt alone. */
+  instructions: { source: string; text: string } | null;
+  maxTurns: number;
+  personas: Persona[];
+  conversations: ConversationRecord[];
+}
