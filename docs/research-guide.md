@@ -34,18 +34,18 @@ You see **My Studies**, the list of your studies. You stay signed in on that bro
 3. Work through the other sections, described in the rest of this guide. To see a filled-in study first, select **Load Example**.
 4. Select **Save Study**. The button reads **Saved** once your changes are stored.
 
-You can save a draft before your installation has a key for the provider you chose. You need the key to preview the study and to create a participant link. While the installation has no key for a study's provider, participants cannot open the study: its link page says the study is not available yet.
+You can save a draft before your installation has a key for the provider you chose. You need the key to preview the study and to create a participant link. While the installation has no key for a study's provider, participants cannot open the study: its link page says the study is not available yet. <!-- CONFIRM -->
 
 ## Write your consent text
 
-Write your consent text in the **Consent Text** section. Participants read it exactly as you write it. If you leave it blank, OpenInterviewer writes one from your research question when you save. That default text says: "An AI interviewer conducts this conversation, and your responses are processed by AI services chosen by the researcher." Edit it as your ethics approval requires.
+Write your consent text in the **Consent Text** section. Participants read it exactly as you write it. If you leave it blank, OpenInterviewer writes one from your research question when you save. That default text says: "An AI interviewer conducts this conversation, and your responses are processed by AI services chosen by the researcher." You can edit it.
 
 **What participants will read** shows your text as it will appear.
 
 The consent page always adds these, whatever your text says:
 
 - the study name and an outline of the interview: background questions, your core questions, possible follow-up questions and a final feedback question
-- "Estimated time: 10-15 minutes", which is the same for every study
+- "Estimated time: 10-15 minutes", which is the same for every study <!-- CONFIRM -->
 - a data notice that starts: "The interviewer is an AI system. Your responses are processed by AI services the researcher has chosen."
 - if the study offers voice input, a sentence saying who turns speech into text
 - a sentence naming you as the study's data controller and asking participants to contact you about retention, access and deletion
@@ -53,7 +53,7 @@ The consent page always adds these, whatever your text says:
 
 The participant agrees by selecting **I consent — begin the interview**. OpenInterviewer records a fingerprint (a hash) of the consent text they accepted and the time they accepted it.
 
-The page names no AI provider or model, and says nothing about where AI requests are processed. Your installation's Cloudflare AI Gateway may process requests at any location, including outside the European Union, whatever storage location was chosen at install. If your ethics approval or data protection rules require participants to be told which provider or model you use, or where their answers are processed, say so in your consent text.
+The page names no AI provider or model, and says nothing about where AI requests are processed. Your installation's Cloudflare AI Gateway may process requests at any location, including outside the European Union, whatever storage location was chosen at install. To tell participants which provider or model you use, or where their answers are processed, write it in your consent text.
 
 You can also write the text participants see after they finish, in **Thank-You Screen**. If you leave it blank, they see a short default.
 
@@ -67,7 +67,7 @@ You shape the interview in these sections of **Study Setup**:
 - **Interview Structure**: choose **Cover every question (Structured)**, **Balance coverage and depth (Standard)** or **Go deep (Exploratory)**.
 - **Interviewer Manner**: how the interviewer phrases questions. By default it asks brief, open, non-leading questions, one at a time, without praise. Start from a preset (**Neutral**, **Warm**, **Formal**, **Plain language** or **Concrete incidents**) or write your own instructions, up to 4,000 characters. Participants never see them.
 
-Your manner instructions go to the AI word for word with every turn. They can override the built-in question craft, such as asking one question at a time. They cannot change the interview's phases, its ending or the profile fields it collects. Instructions steer the AI but do not bind it, so read your first transcripts closely.
+Your manner instructions go to the AI word for word with every turn. They can override the built-in question craft, such as asking one question at a time. They cannot change the interview's phases, its ending or the profile fields it collects. Instructions steer the AI but do not bind it.
 
 2 examples you can paste into **Instructions to the interviewer**:
 
@@ -109,7 +109,7 @@ To create more links, open the study, select **Study settings**, then **Generate
 
 In **Link Settings**, **Link Expiration** sets how long new links work: **Never expire**, or 7, 30 or 90 days after you create them.
 
-Before you send the link to anyone, open it in a private browser window and take the interview yourself. This is a real interview: it is saved and analyzed like any other.
+To test a link, open it in a private browser window and take the interview yourself. This is a real interview: it is saved and analyzed like any other.
 
 ### What participants do
 
@@ -149,6 +149,7 @@ Expired links stay in **Generated links** for a while, and you can revoke them t
 
 ### Delete a study
 
+<!-- CONFIRM -->
 Open **Study settings**, go to **Danger Zone** and select **Delete study**. Select **Continue to permanent deletion**, tick the confirmation and select **Permanently delete study and data**.
 
 This deletes the study, its interviews, analyses, links, aggregate analysis and Explore notebook from your installation. It cannot delete files you have already downloaded, backups the operator holds, or requests already sent to an AI provider.
@@ -239,7 +240,7 @@ The files are plain CSV, JSON, JSON Lines and Markdown. You do not need OpenInte
 
 Spreadsheet programs can treat text that starts with `=`, `+`, `-` or `@` as a formula. To prevent this, the CSV files add an apostrophe at the start of such text. For exact quotations, use `interviews.jsonl`, which keeps every word as the participant wrote it.
 
-The Markdown transcript file starts with a warning to check it against your consent text before you share it with an AI tool. Each interview in it names the provider and model the study was set to use for the conversation.
+In the Markdown transcript file, each interview names the provider and model the study was set to use for the conversation. For an interview collected on 5.x, it also gives what that version's consent notice said about the AI.
 
 ## What happens to participants' data
 
@@ -248,7 +249,7 @@ The Markdown transcript file starts with a warning to check it against your cons
 - OpenInterviewer asks providers not to store or train on interview text where they offer that setting: OpenAI and Gemini requests ask not to be stored, and OpenRouter requests allow only providers that keep no data. Each provider's own terms decide what happens.
 - Studies and interviews are stored in your Cloudflare account, in the storage location chosen at install. That choice does not control where Cloudflare runs requests, where the AI Gateway processes them (it may be outside the European Union), or where AI providers process text. The consent page does not mention location.
 - Each interview records the provider and model the study was set to use for the conversation. Each analysis records its provider, the model it asked for and the model the provider reported serving.
-- OpenInterviewer refuses nothing because of which provider or model you use, and makes participants no promise about one. That choice is yours and your research team's.
+- OpenInterviewer refuses nothing because of which provider or model you use, and makes participants no promise about one.
 - Voice input, if you turn it on, is handled as described in [let participants speak their answers](#let-participants-speak-their-answers).
 
 ## Text for your ethics application or methods section
@@ -284,7 +285,7 @@ Interviews collected with OpenInterviewer 5.x may also carry `provider_commitmen
 - Analysis is written in your installation's analysis language, which the operator sets. It is English unless the operator changes it. Quotations stay in the participant's language. **Interview Languages** shows the current setting.
 - Each interview records the language it was conducted in.
 
-The participant screens and the data notice were translated and reviewed with AI models. They are not certified translations. Have your consent text, and the data notice, checked in each language as your ethics process requires. The [translation review record](translations/REVIEW-2026-10.md) lists what was reviewed.
+The participant screens and the data notice were translated and reviewed with AI models. They are not certified translations. The [translation review record](translations/REVIEW-2026-10.md) lists what was reviewed.
 
 ## Let participants speak their answers
 
@@ -297,13 +298,11 @@ The participant screens and the data notice were translated and reviewed with AI
 | **On the participant’s computer (desktop Chrome only)** | The participant's browser, on their computer | Desktop Chrome. Other browsers show no microphone, so participants type. |
 | **The browser’s own dictation** | Google in Chrome, Apple in Safari, under their terms | Chrome and Safari. Not Firefox. |
 
-Read the description under each option in **Voice Input** before you choose. Use browser dictation only where your ethics approval allows Google or Apple to process the audio.
-
 With **Transcribed by this installation**, each participant can send up to 40 recordings an hour, and each study up to 1,500 a day. Cloudflare's terms say it does not train on the recordings, but they state no retention period.
 
 With **On the participant’s computer**, the browser may first download a speech pack of about 60 MB. Chrome promises the audio stays on the computer. OpenInterviewer cannot check that promise.
 
-Speech recognition can occasionally turn a noise into words. The participant's check before sending is the safeguard.
+Speech recognition can occasionally turn a noise into words. Participants see the text, and can correct it, before they send it.
 
 ## Group studies into projects
 

@@ -84,7 +84,7 @@ You will use 3 choices in every command that follows:
 - The default AI provider for new studies: `gemini`, `claude`, `openai` or `openrouter`. You need that provider's key.
 - Where Cloudflare stores your study data: `eu` (in the European Union), `fedramp` (Cloudflare's FedRAMP jurisdiction) or `none` (no restriction). The installer recommends `eu`. You cannot change this after you install.
 
-The storage choice covers the database that holds your studies and interviews. It does not control where Cloudflare runs requests or where your AI provider processes interview text. Cloudflare AI Gateway may process your installation's AI requests anywhere, including outside the European Union, whichever option you choose. The consent page does not say this, so if your ethics approval or data protection rules require participants to know, write it in your [consent text](research-guide.md#write-your-consent-text).
+The storage choice covers the database that holds your studies and interviews. It does not control where Cloudflare runs requests or where your AI provider processes interview text. Cloudflare AI Gateway may process your installation's AI requests anywhere, including outside the European Union, whichever option you choose. The consent page does not say this. To tell participants, write it in your [consent text](research-guide.md#write-your-consent-text).
 
 ### 6. Preview what the installer will create
 
