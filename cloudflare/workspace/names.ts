@@ -4,7 +4,7 @@
 
 import type { Person } from '../../src/lib/people/types';
 
-type PersonRow = { id: string; email: string; name: string | null; installation_owner: number };
+export type PersonRow = { id: string; email: string; name: string | null; installation_owner: number };
 
 export function personOf(row: PersonRow): Person {
   return { id: row.id, email: row.email, name: row.name, installationOwner: row.installation_owner === 1 };

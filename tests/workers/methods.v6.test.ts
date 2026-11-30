@@ -1,7 +1,8 @@
 // The 6.0 methods at the object boundary: each one is on the object behind
-// the same hold as the 5.x ones and replies `unavailable` until its owning
-// slice builds it. The client keeps from the object what it must not see (a
-// link's code, a budget's key) and gives a lost write as `ambiguous`.
+// the same hold as the 5.x ones, a researcher method is authorized before its
+// step runs, and a step replies `unavailable` until its owning slice builds
+// it. The client keeps from the object what it must not see (a link's code, a
+// budget's key) and gives a lost write as `ambiguous`.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { createHash, createHmac } from 'node:crypto';
@@ -25,6 +26,13 @@ const LOOSE = {
   target: { kind: 'passage', passageId: 'x' }, now: T0,
 } as never;
 
+/** What a researcher method tells an email the installation does not know: nothing of any project, and nobody about itself. */
+function toSomeoneUnknown(method: MethodName): unknown {
+  if (method === 'whoAmI') return { status: 'unknown' };
+  if (method === 'listProjects') return { status: 'projects', projects: [] };
+  return { status: 'not-found' };
+}
+
 function call(stub: unknown, method: MethodName): Promise<{ status: string }> {
   return (stub as Record<string, (input: unknown) => Promise<{ status: string }>>)[method](LOOSE);
 }
@@ -38,10 +46,11 @@ describe('the 6.0 methods on the object', () => {
     }
   });
 
-  it('every method replies unavailable on a ready workspace until its slice builds it', async () => {
+  it('a researcher method refuses a person the installation does not know before its step runs; the rest reply unavailable until built', async () => {
     const stub = workspaceStub();
     for (const method of METHODS) {
-      expect({ method, reply: await call(stub, method) }).toEqual({ method, reply: { status: 'unavailable' } });
+      const reply = method in METHOD_ACTIONS ? toSomeoneUnknown(method) : { status: 'unavailable' };
+      expect({ method, reply: await call(stub, method) }).toEqual({ method, reply });
     }
   });
 
@@ -54,7 +63,7 @@ describe('the 6.0 methods on the object', () => {
     for (const method of Object.keys(METHOD_ACTIONS) as MethodName[]) {
       expect({ method, reply: await call(stub, method) }).toEqual({
         method,
-        reply: METHOD_WRITES[method] ? { status: 'held', reason: 'maintenance' } : { status: 'unavailable' },
+        reply: METHOD_WRITES[method] ? { status: 'held', reason: 'maintenance' } : toSomeoneUnknown(method),
       });
     }
   });
