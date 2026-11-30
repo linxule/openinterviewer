@@ -28,9 +28,13 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 const invalid = { status: 'invalid' } as const;
 const notFound = { status: 'not-found' } as const;
 
-/** The people who saved these versions; a version the upgrade wrote names nobody. */
-function authorsOf(ws: WorkspaceContext, revisions: Pick<StudyRevision, 'createdBy'>[]) {
-  return peopleByIds(ws, revisions.flatMap(({ createdBy }) => (createdBy === 'upgrade' ? [] : [createdBy.by])));
+function savedBy({ createdBy }: Pick<StudyRevision, 'createdBy'>): string[] {
+  return createdBy === 'upgrade' ? [] : [createdBy.by];
+}
+
+/** The people a version names: who saved it (a version the upgrade wrote names nobody) and who added each of its codes. */
+function namedIn(ws: WorkspaceContext, revision: StudyRevision) {
+  return peopleByIds(ws, [...savedBy(revision), ...revision.protocol.reading.codebook.map((code) => code.addedBy)]);
 }
 
 type SummaryRow = {
@@ -78,13 +82,13 @@ export const listStudies: ResearcherStep<'listStudies'> = (ws, _grant, input) =>
 
 export const readStudy: ResearcherStep<'readStudy'> = (ws, _grant, input) => {
   const found = readStudyWithCurrent(ws, input.studyId);
-  return found ? { status: 'found', ...found, people: authorsOf(ws, [found.current]) } : notFound;
+  return found ? { status: 'found', ...found, people: namedIn(ws, found.current) } : notFound;
 };
 
 export const readRevision: ResearcherStep<'readRevision'> = (ws, _grant, input) => {
   if (!isRevision(input.revision)) return invalid;
   const revision = readStoredRevision(ws, input.studyId, input.revision);
-  return revision ? { status: 'found', revision, people: authorsOf(ws, [revision]) } : notFound;
+  return revision ? { status: 'found', revision, people: namedIn(ws, revision) } : notFound;
 };
 
 export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input) => {
@@ -112,7 +116,7 @@ export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input
       interviews: interviews.get(row.revision) ?? 0,
       inProgress: inProgress.get(row.revision) ?? 0,
     }));
-  return revisions.length > 0 ? { status: 'revisions', revisions, people: authorsOf(ws, revisions) } : notFound;
+  return revisions.length > 0 ? { status: 'revisions', revisions, people: peopleByIds(ws, revisions.flatMap(savedBy)) } : notFound;
 };
 
 /** Writes `revision` as the study's current version. */
@@ -164,7 +168,7 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   }
 
   if (found && found.study.revision !== expectedRevision) {
-    return { status: 'stale', current: found.current, people: authorsOf(ws, [found.current]) };
+    return { status: 'stale', current: found.current, people: namedIn(ws, found.current) };
   }
   if (!found && (projectId === null || isFenced(ws, 'study', studyId, now))) return notFound;
   if (!isRevision(revision)) return invalid;

@@ -187,6 +187,8 @@ describe('adding a code', () => {
     if (read.status !== 'found') throw new Error(read.status);
     expect(read.current.createdBy).toEqual({ by: idOf(OWNER) });
     expect(read.current.protocol.reading.codebook.map((code) => code.label)).toEqual(['Letting go', 'Asking for help']);
+    // Who added each code is named with the version, not only who saved it.
+    expect(read.people).toEqual([asPerson(EDITOR), asPerson(OWNER)]);
     expect(read.current.protocol.name).toBe(protocol().name);
 
     // The same label again is the code that exists; no version is written for it.
