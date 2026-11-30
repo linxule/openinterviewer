@@ -1,4 +1,4 @@
-import type { AIProviderType, LinkExpirationOption, ProfileField, VoiceInputMode } from '@/types';
+import type { AIProviderType, ProfileField, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { ReasoningEffort } from '@/lib/providers/effort';
 
@@ -75,8 +75,6 @@ export interface Protocol {
     /** The language readings are written in; quotations stay in the participant's language. */
     language: InterviewLanguage;
   };
-  /** How long a new participant link lasts. */
-  linkExpiration: LinkExpirationOption;
   /** The study this one follows up. */
   parentStudyId?: string;
 }

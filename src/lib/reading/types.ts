@@ -9,6 +9,9 @@ export interface Span {
   end: number;
 }
 
+/** A code from the study's codebook, or a label the model proposed that the codebook does not hold. */
+export type PassageCode = { codeId: string } | { proposed: string };
+
 /** A cited stretch of one interview. The reader, counts, cross-case inputs and the export read it. */
 export interface Passage {
   id: string;
@@ -17,10 +20,9 @@ export interface Passage {
   span: Span | null;
   /** The text at `span`; the model's quote as given when `span` is null. Exported. */
   text: string;
-  /** A codebook id or a label the model proposed; null for none. */
-  code: string | null;
-  /** Written with the passage: why it was marked. */
-  memo: string;
+  code: PassageCode | null;
+  /** The model's own sentence on why it chose the passage; empty for a passage a person added. */
+  modelReason: string;
   /** The model, or the person (a person id) who marked it; the reader shows "added by". */
   origin: 'model' | { by: string };
 }
@@ -63,7 +65,7 @@ export interface CrossCaseReading {
 
 /** The researcher's correction to a passage or pattern. Accepting is explicit; silence is not acceptance. */
 export type Change =
-  | { kind: 'edit'; text: string; code: string | null }
+  | { kind: 'edit'; text: string; code: PassageCode | null }
   | { kind: 'exclude' }
   | { kind: 'accept' };
 

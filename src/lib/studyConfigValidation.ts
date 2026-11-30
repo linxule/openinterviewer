@@ -1,4 +1,4 @@
-import type { StudyConfig } from '@/types';
+import { LINK_EXPIRATION_OPTIONS, type StudyConfig } from '@/types';
 import { BODY_TOO_LARGE_ERROR, readBoundedJsonObject } from './requestBody';
 import { isWellFormedModelId } from './providerRegistry';
 import { isProviderType } from './providers/synthesisModel';
@@ -212,7 +212,7 @@ export function validateStudyConfig(value: unknown): ValidationResult {
     return { ok: false, error: 'Invalid participant link status' };
   }
   if (value.linkExpiration !== undefined
-    && !['never', '7days', '30days', '90days'].includes(value.linkExpiration as string)) {
+    && !(LINK_EXPIRATION_OPTIONS as readonly string[]).includes(value.linkExpiration as string)) {
     return { ok: false, error: 'Invalid link expiration' };
   }
   if (value.enableReasoning !== undefined && typeof value.enableReasoning !== 'boolean') {

@@ -43,8 +43,9 @@ export interface Interview {
   id: string;
   studyId: string;
   /**
-   * The interview's number in its study, assigned when it is kept and never
-   * reused. People, the agent and the export refer to it as "Interview 12".
+   * The interview's number in its study, assigned when it is kept (a 5.x
+   * interview's at the upgrade, in creation order) and never reused. People,
+   * the agent and the export refer to it as "Interview 12".
    */
   number: number;
   /** How the session ended; null for a 5.x interview, whose record is kept as saved. */
@@ -91,7 +92,7 @@ export type Turn =
  * are read from the session's revision and the release's effort rule.
  */
 export interface Execution {
-  /** The build that made the request; the export maps it to the code-owned prompt text. */
+  /** The package version and commit the Worker was built from; the export maps it to the code-owned prompt text. */
   release: string;
   /** The model the provider's response named; null when it named none. */
   model: string | null;

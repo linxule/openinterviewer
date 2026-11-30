@@ -1,4 +1,4 @@
-import type { StudyConfig } from '@/types';
+import { LINK_EXPIRATION_OPTIONS, type StudyConfig } from '@/types';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
 import { isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 
@@ -81,7 +81,7 @@ export function readResearcherDraft(key: string): StoredDraft | null {
       || !['standard', 'structured', 'exploratory'].includes(config.aiBehavior)
       || !['gemini', 'claude', 'openai', 'openrouter'].includes(config.aiProvider)
       || typeof config.aiModel !== 'string'
-      || !['never', '7days', '30days', '90days'].includes(config.linkExpiration)
+      || !(LINK_EXPIRATION_OPTIONS as readonly string[]).includes(config.linkExpiration)
       || ['researcherContact', 'thankYouText', 'interviewerInstructions'].some(field => config[field] !== undefined && typeof config[field] !== 'string')
       || (config.enableReasoning !== undefined && typeof config.enableReasoning !== 'boolean')) return null;
     return {

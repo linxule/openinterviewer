@@ -163,6 +163,21 @@ export interface ParticipantLinkRecord {
 }
 
 /**
+ * A participant link. The exchange reads its study, expiry and revocation;
+ * the study's link list reads its label. The opaque code is never stored.
+ */
+export interface ParticipantLink {
+  id: string;
+  studyId: string;
+  /** The researcher's name for the link, at most 80 characters. */
+  label: string;
+  createdAt: number;
+  /** Chosen when the link is made; null when it does not expire. */
+  expiresAt: number | null;
+  revokedAt: number | null;
+}
+
+/**
  * The researcher-facing view of a link. The opaque URL credential is never
  * stored, so it cannot be returned after the creation response.
  */

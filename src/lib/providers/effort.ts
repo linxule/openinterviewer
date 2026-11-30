@@ -7,7 +7,8 @@ import type { StudyConfig } from '@/types';
  * analysis is queued and runs medium. Every catalog model accepts both levels.
  * No runtime imports: the study form reads these too.
  */
-export type ReasoningEffort = 'low' | 'medium';
+export const REASONING_EFFORTS = ['low', 'medium'] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 export const ANALYSIS_EFFORT: ReasoningEffort = 'medium';
 export const GREETING_EFFORT: ReasoningEffort = 'low';

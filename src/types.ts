@@ -114,7 +114,8 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-6.2-sol';
 export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-6.2-sol';
 
 // Link expiration options
-export type LinkExpirationOption = 'never' | '7days' | '30days' | '90days';
+export const LINK_EXPIRATION_OPTIONS = ['never', '7days', '30days', '90days'] as const;
+export type LinkExpirationOption = (typeof LINK_EXPIRATION_OPTIONS)[number];
 
 /**
  * Participant voice input. 'installation': recordings are transcribed by this
@@ -123,7 +124,8 @@ export type LinkExpirationOption = 'never' | '7days' | '30days' | '90days';
  * 'device': the browser's on-device recognition, with no server fallback.
  * Absent or 'off': no microphone. The consent notice names the processor.
  */
-export type VoiceInputMode = 'off' | 'installation' | 'browser' | 'device';
+export const VOICE_INPUT_MODES = ['off', 'installation', 'browser', 'device'] as const;
+export type VoiceInputMode = (typeof VOICE_INPUT_MODES)[number];
 
 export interface StudyConfig {
   id: string;
