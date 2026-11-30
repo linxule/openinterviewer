@@ -250,7 +250,7 @@ Reply with one JSON object:
 - covered: the ids of the guide items the participant's latest answer covered. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
-- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. If you write both a message and a farewell, the message is sent and the interview goes on.`;
+- farewell: null until the interview is over. To end it, write a farewell in place of a message: your last words, thanking the participant. They cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, is a message; the farewell comes after they have answered it. Write one of message and farewell, and null for the other.`;
 
 const OPENING_STATE = 'Nothing yet. Your message opens the interview.';
 export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then write your farewell.';

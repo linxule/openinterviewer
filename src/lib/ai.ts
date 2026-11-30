@@ -15,12 +15,12 @@ import {
   AIProviderType,
 } from '@/types';
 import type { FollowupStudy } from './providerValidation';
-import { validateInterviewerReply } from './providerValidation';
+import { validateInterviewerReply, type InterviewerModelReply } from './providerValidation';
 import type { ExplorationProviderInput, ExplorationProviderPayload } from './exploration/types';
 import type { Execution, Turn } from './conversation/types';
 import type { ReasoningEffort } from './providers/effort';
 import { interviewerReplySchema, type ProviderJsonSchema } from './providerSchemas';
-import { buildInterviewerPrompt, type InterviewerInput } from './prompts/interview';
+import { buildInterviewerPrompt, foldGuideState, type InterviewerInput } from './prompts/interview';
 import { INTERVIEW_DEADLINE_MS } from './providers/shared';
 
 // Re-export prompts from centralized location
@@ -63,8 +63,8 @@ const INTERVIEWER_MAX_OUTPUT_TOKENS = 4096;
  * revision, the turns so far and the guide state, sent once with no retry.
  * `adapter` is built for the revision's `models.interview` (providerFor).
  */
-export function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply>> {
-  return adapter.structured({
+export async function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply>> {
+  const { value, execution } = await adapter.structured({
     ...buildInterviewerPrompt(input),
     schema: interviewerReplySchema,
     schemaName: 'interviewer_reply',
@@ -73,6 +73,30 @@ export function interviewerTurn(adapter: AIProvider, input: InterviewerInput): P
     deadlineMs: INTERVIEW_DEADLINE_MS,
     operation: 'interviewer-turn',
   }, validateInterviewerReply);
+  return { value: settleInterviewerReply(value, input), execution };
+}
+
+/**
+ * What the participant reads, from the guide state the turns store and never
+ * from the model's words. A message is always answerable, so only a farewell
+ * ends an interview. A reply with both means the model is ready to end: its
+ * message is sent while a closing item is still uncovered, and the turn
+ * records every closing item as covered, so the next reply with both ends on
+ * its farewell. The closing question is asked at most once that way, whatever
+ * the model marks.
+ */
+export function settleInterviewerReply(
+  { message, farewell, ...report }: InterviewerModelReply,
+  { protocol, turns }: Pick<InterviewerInput, 'protocol' | 'turns'>,
+): InterviewerReply {
+  if (farewell === null) return { text: message as string, ...report, concludes: false };
+  if (message === null) return { text: farewell, ...report, concludes: true };
+  const covered = foldGuideState(protocol.guide, turns).covered;
+  const closing = protocol.guide
+    .filter((item) => item.kind === 'closing' && !covered.has(item.id) && !report.covered.includes(item.id))
+    .map((item) => item.id);
+  if (closing.length === 0) return { text: farewell, ...report, concludes: true };
+  return { text: message, ...report, covered: [...report.covered, ...closing], concludes: false };
 }
 
 // Provider interface for interview AI

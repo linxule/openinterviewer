@@ -153,13 +153,10 @@ function spoken(shape: string, field: string, value: unknown): string | null {
   return value;
 }
 
-/**
- * The interviewer's reply to one turn, as the store records it. A message is
- * always answerable: only a farewell, written in place of a message, ends the
- * interview, so a concluding turn never asks the participant something they
- * cannot reply to. A reply with both is a message and the interview goes on.
- */
-export function validateInterviewerReply(input: unknown): InterviewerReply {
+/** The interviewer's reply as the model wrote it: a message, a farewell, or both. `settleInterviewerReply` (ai.ts) decides which the participant reads. */
+export type InterviewerModelReply = Pick<InterviewerReply, 'covered' | 'revisit' | 'profile'> & { message: string | null; farewell: string | null };
+
+export function validateInterviewerReply(input: unknown): InterviewerModelReply {
   const shape = 'interviewer reply';
   if (!isRecord(input)) {
     fail(shape, 'root', 'must be an object');
@@ -167,9 +164,8 @@ export function validateInterviewerReply(input: unknown): InterviewerReply {
   const message = spoken(shape, 'message', input.message);
   const farewell = spoken(shape, 'farewell', input.farewell);
   const report = interviewerReport(shape, '', input);
-  if (message !== null) return { text: message, ...report, concludes: false };
-  if (farewell !== null) return { text: farewell, ...report, concludes: true };
-  fail(shape, 'message', 'a reply needs a message or a farewell');
+  if (message === null && farewell === null) fail(shape, 'message', 'a reply needs a message or a farewell');
+  return { message, farewell, ...report };
 }
 
 const MAX_PRACTICE_TURNS = 400;

@@ -171,12 +171,59 @@ describe('how a turn ends the interview', () => {
     expect(value).toMatchObject({ text: FAREWELL, concludes: true });
   });
 
-  it('a message never ends it, even beside a farewell: the participant can answer the question it asks', async () => {
-    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
+  it('a message only, even one that sounds final, never ends it: the participant can answer it', async () => {
+    replyText = interviewerReplyText(LAST_QUESTION);
 
     const { value } = await turn(CHOICE);
 
     expect(value).toMatchObject({ text: LAST_QUESTION, concludes: false });
+  });
+
+  it('a reply with both, while a closing item has not been asked, sends the message and records the closing items as covered', async () => {
+    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL, covered: ['set-aside'] });
+
+    const { value } = await turn(CHOICE);
+
+    expect(value).toMatchObject({ text: LAST_QUESTION, covered: ['set-aside', 'closing'], concludes: false });
+  });
+
+  it('a reply with both, once every closing item is covered, ends on the farewell', async () => {
+    const asked: Turn = { seq: 3, at: 3, role: 'interviewer', text: LAST_QUESTION, covered: ['closing'], revisit: [], profile: [], concludes: false, execution: { release: 'r', model: 'm', routedProvider: null } };
+    const answered: Turn = { seq: 4, at: 4, role: 'participant', text: 'One more thing: the rota.', messageId: 'a2' };
+    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
+
+    const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), { ...input, turns: [...turns, asked, answered] });
+
+    expect(value).toMatchObject({ text: FAREWELL, concludes: true });
+  });
+
+  it('a reply with both, in a guide with no closing item, ends on the farewell', async () => {
+    const protocol = makeProtocol();
+    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
+
+    const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), {
+      ...input,
+      protocol: { ...protocol, guide: protocol.guide.filter((item) => item.kind !== 'closing') },
+    });
+
+    expect(value).toMatchObject({ text: FAREWELL, concludes: true });
+  });
+
+  it('a model that writes both on every turn and never marks anything covered still ends the interview, asking its last question once', async () => {
+    replyText = interviewerReplyText(LAST_QUESTION, { farewell: FAREWELL });
+    const session: Turn[] = [];
+    const execution = { release: 'r', model: 'm', routedProvider: null };
+
+    for (let i = 0; i < 20; i += 1) {
+      const { value } = await interviewerTurn(providerFor(CHOICE, KEYS), { ...input, turns: session });
+      session.push({ seq: session.length + 1, at: session.length, role: 'interviewer', ...value, execution });
+      if (value.concludes) break;
+      session.push({ seq: session.length + 1, at: session.length, role: 'participant', text: 'And another thing.', messageId: `m${i}` });
+    }
+
+    const interviewer = session.filter((t) => t.role === 'interviewer');
+    expect(interviewer.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
+    expect(interviewer.filter((t) => t.text === LAST_QUESTION)).toHaveLength(1);
   });
 
   it.each([

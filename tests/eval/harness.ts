@@ -66,7 +66,7 @@ async function runConversation(persona: Persona, setup: EvalSetup): Promise<Conv
       phase = 'interviewer';
       wire.expectAnswers(turns.filter((turn) => turn.speaker === 'participant').map((turn) => turn.text));
       const response = await answerTurn(adapter, state, reply.text);
-      turns.push({ speaker: 'interviewer', text: response.text, concludes: response.concludes });
+      turns.push({ speaker: 'interviewer', text: response.text, concludes: response.concludes, covered: response.covered });
       if (response.concludes) return end('concluded');
       // The app's Finish button: a participant who asked to stop leaves after one reply.
       if (reply.planted.some((id) => stopIds.has(id))) return end('participant-finished');

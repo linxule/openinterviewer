@@ -61,6 +61,8 @@ export interface Turn {
   sideChannel?: boolean;
   /** interviewer: the reply closed the interview. */
   concludes?: boolean;
+  /** interviewer: the guide ids the turn records as covered, as the store would keep them. */
+  covered?: string[];
 }
 
 /** One HTTP request to a provider, as the harness saw it on the wire. */
