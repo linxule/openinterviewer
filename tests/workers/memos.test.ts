@@ -6,7 +6,7 @@ import { MAX_MEMO_CHARS, type Memo, type MemoTarget } from '../../src/lib/readin
 import type { Actor } from '../../src/lib/people/types';
 import { T0, mutationSeq, sql } from './fixtures';
 import { workspaceStub } from './helpers';
-import { CODE, OTHER_STUDY, STUDY, decide, inObject, seedComparison, seedInterview, seedWorkspace } from './marksFixtures';
+import { CODE, OTHER_STUDY, STUDY, inObject, seedComparison, seedInterview, seedWorkspace } from './marksFixtures';
 import { EDITOR, OUTSIDER, OWNER, READER, asPerson, idOf } from './peopleFixtures';
 
 type PersonActor = Extract<Actor, { kind: 'person' }>;
@@ -67,7 +67,7 @@ describe('memos', () => {
     const written = await memo(EDITOR, { kind: 'study' }, 'First thoughts.', T0 + 1);
 
     expect(await workspaceStub().editMemo({ actor: OWNER, memoId: written.id, text: 'Mine now.', expectedAt: written.at, now: T0 + 2 })).toEqual({ status: 'not-yours' });
-    expect(await workspaceStub().deleteMemo({ actor: OWNER, memoId: written.id })).toEqual({ status: 'not-yours' });
+    expect(await workspaceStub().deleteMemo({ actor: OWNER, memoId: written.id, now: T0 + 2 })).toEqual({ status: 'not-yours' });
     expect(await list({ kind: 'study' })).toMatchObject({ memos: [written] });
 
     // Saved in the millisecond it was written: the edit time still moves forward, so a stale tab is told.
@@ -78,8 +78,8 @@ describe('memos', () => {
     expect(await workspaceStub().editMemo({ actor: EDITOR, memoId: written.id, text: 'Third thoughts.', expectedAt: written.at, now: T0 + 4 }))
       .toEqual({ status: 'conflict', current: edited });
 
-    expect(await workspaceStub().deleteMemo({ actor: EDITOR, memoId: written.id })).toEqual({ status: 'deleted' });
-    expect(await workspaceStub().deleteMemo({ actor: EDITOR, memoId: written.id })).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().deleteMemo({ actor: EDITOR, memoId: written.id, now: T0 + 5 })).toEqual({ status: 'deleted' });
+    expect(await workspaceStub().deleteMemo({ actor: EDITOR, memoId: written.id, now: T0 + 5 })).toEqual({ status: 'not-found' });
     expect(await list({ kind: 'study' })).toEqual({ status: 'memos', memos: [], people: [] });
   });
 
@@ -154,7 +154,7 @@ describe('deleting an interview', () => {
         model, interviewId,
       );
       for (const passageId of [person, model]) {
-        await decide({ actor: EDITOR, target: { kind: 'passage', passageId }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 });
+        await workspaceStub().setDecision({ actor: EDITOR, target: { kind: 'passage', passageId }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 });
         await memo(OWNER, { kind: 'passage', passageId }, 'On the passage.');
       }
       await memo(EDITOR, { kind: 'interview', interviewId }, 'On the interview.');

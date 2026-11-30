@@ -1,12 +1,13 @@
 // A person's passages and the decisions on passages and patterns, against the
 // real WorkspaceStore SQLite and its real authorization.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { positionsOf, transcriptOf } from '../../cloudflare/workspace/transcript';
+import { transcriptOf } from '../../cloudflare/workspace/transcript';
 import { locateQuote } from '../../src/lib/reading/locate';
-import { targetKey, type Passage, type Span } from '../../src/lib/reading/types';
+import { positionsOf } from '../../src/lib/reading/positions';
+import { MAX_MEMO_CHARS, targetKey, type Passage, type Span } from '../../src/lib/reading/types';
 import { T0, count, mutationSeq, sql } from './fixtures';
 import { workspaceStub } from './helpers';
-import { CODE, OTHER_CODE, OTHER_STUDY, STUDY, decide, inObject, seedComparison, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { CODE, OTHER_CODE, OTHER_STUDY, STUDY, inObject, seedComparison, seedInterview, seedV5Interview, seedWorkspace } from './marksFixtures';
 import { EDITOR, OUTSIDER, OWNER, READER, asPerson, idOf } from './peopleFixtures';
 
 const ANSWER = 'I let it go. Then I let it go again, and nobody noticed 🙂.';
@@ -92,6 +93,27 @@ describe('marking a passage', () => {
     expect(await mark({ turn: 2, start: emoji - 8, end: emoji + 2 })).toMatchObject({ status: 'added', passage: { text: 'noticed 🙂' } });
   });
 
+  it('marks once when the same person sends the same mark again, and again for anything that differs', async () => {
+    const span = spanOf('nobody noticed');
+    const first = await marked('nobody noticed');
+    const before = await mutationSeq();
+
+    // The reply to the first was lost and the page sent it again.
+    expect(await mark(span)).toEqual({ status: 'added', passage: first });
+    expect(await count('passages')).toBe(1);
+    expect(await mutationSeq()).toBe(before);
+
+    const others = [await mark(span, { codeId: CODE.id }), await mark(span, null, INTERVIEW, OWNER), await mark(spanOf('noticed'))];
+    expect(others.map((reply) => reply.status)).toEqual(['added', 'added', 'added']);
+    expect(await count('passages')).toBe(4);
+
+    // Removed and then marked afresh: the mark that was removed stays removed, and this is a new one.
+    await workspaceStub().setDecision({ actor: EDITOR, target: { kind: 'passage', passageId: first.id }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 });
+    const again = await mark(span);
+    expect(again.status === 'added' && again.passage.id).not.toBe(first.id);
+    expect(await count('passages')).toBe(5);
+  });
+
   it('is for people who can edit, on an interview that is kept', async () => {
     expect(await mark(spanOf('nobody noticed'), null, INTERVIEW, READER)).toEqual({ status: 'forbidden' });
     expect(await mark(spanOf('nobody noticed'), null, INTERVIEW, OUTSIDER)).toEqual({ status: 'not-found' });
@@ -121,16 +143,18 @@ describe('a decision', () => {
     const coded = { kind: 'set-code', code: { codeId: CODE.id } } as const;
     const before = await mutationSeq();
 
-    expect(await decide({ actor: EDITOR, target, change: coded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
-    expect(await decide({ actor: OWNER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: coded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
+    // Sent again after a lost reply: it is the decision that stands, by the same person, so it is saved and nothing is written.
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: coded, expectedVersion: 0, now: T0 + 9 })).toEqual({ status: 'saved', version: 1 });
+    expect(await workspaceStub().setDecision({ actor: OWNER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
       status: 'conflict',
       current: { version: 1, by: idOf(EDITOR), at: T0 + 1, target, change: coded },
       people: [asPerson(EDITOR)],
     });
     expect(await mutationSeq()).toBe(before + 1);
-    expect(await decide({ actor: OWNER, target, change: { kind: 'exclude' }, expectedVersion: 1, now: T0 + 3 })).toEqual({ status: 'saved', version: 2 });
+    expect(await workspaceStub().setDecision({ actor: OWNER, target, change: { kind: 'exclude' }, expectedVersion: 1, now: T0 + 3 })).toEqual({ status: 'saved', version: 2 });
     // A null change withdraws the decision; its row stays as the version to compare.
-    expect(await decide({ actor: EDITOR, target, change: null, expectedVersion: 2, now: T0 + 4 })).toEqual({ status: 'saved', version: 3 });
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: null, expectedVersion: 2, now: T0 + 4 })).toEqual({ status: 'saved', version: 3 });
 
     expect(await sql('SELECT * FROM researcher_decisions')).toEqual([{
       target_key: targetKey(target), target_json: JSON.stringify(target), change_json: null, version: 3, author_id: idOf(EDITOR), at: T0 + 4,
@@ -142,11 +166,11 @@ describe('a decision', () => {
     const passage = await marked('nobody noticed');
     const target = { kind: 'passage', passageId: passage.id } as const;
 
-    expect(await decide({ actor: EDITOR, target: { kind: 'passage', passageId: 'passage-gone' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 }))
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target: { kind: 'passage', passageId: 'passage-gone' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 }))
       .toEqual({ status: 'not-found' });
-    expect(await decide({ actor: EDITOR, target, change: { kind: 'exclude' }, expectedVersion: 2, now: T0 })).toEqual({ status: 'not-found' });
-    expect(await decide({ actor: EDITOR, target, change: { kind: 'accept' } as never, expectedVersion: 0, now: T0 })).toEqual({ status: 'invalid' });
-    expect(await decide({ actor: READER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 })).toEqual({ status: 'forbidden' });
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'exclude' }, expectedVersion: 2, now: T0 })).toEqual({ status: 'not-found' });
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'accept' } as never, expectedVersion: 0, now: T0 })).toEqual({ status: 'invalid' });
+    expect(await workspaceStub().setDecision({ actor: READER, target, change: { kind: 'exclude' }, expectedVersion: 0, now: T0 })).toEqual({ status: 'forbidden' });
     expect(await count('researcher_decisions')).toBe(0);
   });
 
@@ -155,14 +179,19 @@ describe('a decision', () => {
     const target = { kind: 'pattern', crossCaseId: 'comparison-1', patternId: 'pattern-1' } as const;
     const reworded = { kind: 'edit', text: 'People set work aside quietly.' } as const;
 
-    expect(await decide({ actor: EDITOR, target, change: reworded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
-    expect(await decide({ actor: OWNER, target, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: reworded, expectedVersion: 0, now: T0 + 1 })).toEqual({ status: 'saved', version: 1 });
+    expect(await workspaceStub().setDecision({ actor: OWNER, target, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 })).toEqual({
       status: 'conflict',
       current: { version: 1, by: idOf(EDITOR), at: T0 + 1, target, change: reworded },
       people: [asPerson(EDITOR)],
     });
-    expect(await decide({ actor: OWNER, target: { ...target, patternId: 'pattern-9' }, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 }))
+    expect(await workspaceStub().setDecision({ actor: OWNER, target: { ...target, patternId: 'pattern-9' }, change: { kind: 'accept' }, expectedVersion: 0, now: T0 + 2 }))
       .toEqual({ status: 'not-found' });
+    // A reworded statement is bounded like a memo.
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'edit', text: 'x'.repeat(MAX_MEMO_CHARS + 1) }, expectedVersion: 1, now: T0 + 3 }))
+      .toEqual({ status: 'invalid' });
+    expect(await workspaceStub().setDecision({ actor: EDITOR, target, change: { kind: 'edit', text: 'x'.repeat(MAX_MEMO_CHARS) }, expectedVersion: 1, now: T0 + 3 }))
+      .toEqual({ status: 'saved', version: 2 });
   });
 
   it('reaches nothing in a project its person is not in, by a code or a pattern paired with what is theirs', async () => {
@@ -172,10 +201,10 @@ describe('a decision', () => {
     await seedComparison('comparison-1', STUDY, 'pattern-night');
     await seedComparison('comparison-other', OTHER_STUDY, 'pattern-other');
 
-    expect(await decide({
+    expect(await workspaceStub().setDecision({
       actor: OUTSIDER, target: { kind: 'passage', passageId: theirs.passage.id }, change: { kind: 'set-code', code: { codeId: CODE.id } }, expectedVersion: 0, now: T0,
     })).toEqual({ status: 'not-found' });
-    expect(await decide({
+    expect(await workspaceStub().setDecision({
       actor: OUTSIDER, target: { kind: 'pattern', crossCaseId: 'comparison-other', patternId: 'pattern-night' }, change: { kind: 'exclude' }, expectedVersion: 0, now: T0,
     })).toEqual({ status: 'not-found' });
     expect(await count('researcher_decisions')).toBe(0);

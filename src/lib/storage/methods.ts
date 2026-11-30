@@ -409,7 +409,7 @@ export type AddMemoReply = ResearcherReply<{ status: 'added'; memo: Memo } | { s
 export type EditMemoInput = { actor: Actor; memoId: string; text: string; expectedAt: number; now: number };
 export type EditMemoReply = ResearcherReply<{ status: 'saved'; memo: Memo } | { status: 'conflict'; current: Memo } | { status: 'not-yours' } | { status: 'too-long' }>;
 
-export type DeleteMemoInput = { actor: Actor; memoId: string };
+export type DeleteMemoInput = { actor: Actor; memoId: string; now: number };
 export type DeleteMemoReply = ResearcherReply<{ status: 'deleted' } | { status: 'not-yours' }>;
 
 // ---------- Export ----------

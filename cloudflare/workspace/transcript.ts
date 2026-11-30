@@ -7,10 +7,11 @@
 
 import type { Turn } from '../../src/lib/conversation/types';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
-import type { TranscriptTurn } from '../../src/lib/reading/locate';
+import { phrasePattern } from '../../src/lib/reading/locate';
+import { positionsOf } from '../../src/lib/reading/positions';
 import type { SearchInterviewsInput, SearchInterviewsReply, Transcript } from '../../src/lib/storage/methods';
 import type { Granted } from './access';
-import type { InterviewMessage, StoredInterview } from '../../src/types';
+import type { StoredInterview } from '../../src/types';
 import { readAnalysisRow } from './analysis';
 import { CorruptRecordError, projectInterview } from './projection';
 import { isPlainObject, logCorruptRecord } from './studies';
@@ -79,27 +80,6 @@ export function transcriptOf(ws: { sql: SqlStorage }, interviewId: string): Tran
   return interview ? stored(ws.sql, interview) : null;
 }
 
-const V5_ROLES = { user: 'participant', ai: 'interviewer', system: 'system' } as const;
-
-/** A 5.x message as a position; an entry that is not a message keeps its place and holds no words. */
-function v5Position(message: Partial<InterviewMessage> | null): TranscriptTurn {
-  const role = message?.role;
-  return role && Object.hasOwn(V5_ROLES, role) && typeof message.content === 'string'
-    ? { role: V5_ROLES[role], text: message.content }
-    : { role: 'system', text: '' };
-}
-
-/**
- * Every position of a transcript, in order: a span's or a model quote's
- * `turn` n is entry n - 1. A 5.x system message keeps its position, and an
- * unreadable record has none.
- */
-export function positionsOf(transcript: Transcript): TranscriptTurn[] {
-  if (transcript.kind === 'turns') return transcript.turns.map(({ role, text }) => ({ role, text }));
-  const messages: unknown = transcript.kind === 'v5' ? transcript.record.transcript : [];
-  return Array.isArray(messages) ? messages.map(v5Position) : [];
-}
-
 /** Whether `at` falls between the two code units of one character: half of one can be neither stored nor sent. */
 export function splitsCharacter(text: string, at: number): boolean {
   return (text.codePointAt(at - 1) ?? 0) > 0xffff;
@@ -130,10 +110,9 @@ type Matches = Extract<SearchInterviewsReply, { status: 'matches' }>;
  * interview's matches are never split across two calls.
  */
 export function searchInterviews(ws: { sql: SqlStorage }, _grant: Granted, input: SearchInterviewsInput): Matches {
-  const words = input.words.split(/\s+/).filter(Boolean);
   const matches: Matches['matches'] = [];
-  if (words.length === 0) return { status: 'matches', matches };
-  const phrase = new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'giu');
+  const phrase = phrasePattern(input.words, 'giu');
+  if (!phrase) return { status: 'matches', matches };
   const interviews = ws.sql
     .exec<InterviewRow & { number: number }>(
       `SELECT id, record_json, session_digest, number FROM interviews

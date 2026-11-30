@@ -6,6 +6,7 @@
 
 import type { Protocol } from '../../src/lib/protocol/types';
 import {
+  MAX_MEMO_CHARS,
   targetKey,
   type Change,
   type CrossCaseReading,
@@ -17,7 +18,8 @@ import {
 import { grantee, type ResearcherStep } from './access';
 import { bumpMutationSeq } from './context';
 import { peopleByIds } from './names';
-import { positionsOf, splitsCharacter, transcriptOf } from './transcript';
+import { positionsOf } from '../../src/lib/reading/positions';
+import { splitsCharacter, transcriptOf } from './transcript';
 
 /** The study an interview, a passage or a comparison's pattern is in; null when it is not there. */
 export function studyOf(sql: SqlStorage, target: Extract<MemoTarget, { kind: 'interview' | 'passage' | 'pattern' }>): string | null {
@@ -53,6 +55,31 @@ export function inCodebook(sql: SqlStorage, studyId: string, codeId: string): bo
   return (JSON.parse(current.protocol_json) as Pick<Protocol, 'reading'>).reading.codebook.some((code) => code.id === codeId);
 }
 
+export type DecisionRow = { target_json: string; change_json: string | null; version: number; author_id: string; at: number };
+
+/** The one row-to-decision mapping. */
+export function decisionOf(row: DecisionRow): ResearcherDecision {
+  return {
+    version: row.version,
+    by: row.author_id,
+    at: row.at,
+    target: JSON.parse(row.target_json),
+    change: row.change_json === null ? null : JSON.parse(row.change_json),
+  };
+}
+
+function currentDecision(sql: SqlStorage, target: DecisionTarget): DecisionRow | undefined {
+  return sql
+    .exec<DecisionRow>('SELECT target_json, change_json, version, author_id, at FROM researcher_decisions WHERE target_key = ?', targetKey(target))
+    .toArray()[0];
+}
+
+/** Whether the decision that stands on a passage excludes it. */
+function isExcluded(sql: SqlStorage, passageId: string): boolean {
+  const decision = currentDecision(sql, { kind: 'passage', passageId });
+  return decision !== undefined && decisionOf(decision).change?.kind === 'exclude';
+}
+
 export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
   const transcript = transcriptOf(ws, input.interviewId);
   const studyId = studyOf(ws.sql, { kind: 'interview', interviewId: input.interviewId });
@@ -68,15 +95,27 @@ export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
   }
   const code = input.code && { codeId: input.code.codeId };
   if (code && !inCodebook(ws.sql, studyId, code.codeId)) return { status: 'not-found' };
+  const by = grantee(grant).id;
+  // The same mark sent again is the mark that stands, so a retry after a lost reply adds nothing. One its
+  // author has since removed does not stand: marking there again is a new passage.
+  const standing = ws.sql
+    .exec<{ id: string }>(
+      `SELECT id FROM passages
+        WHERE interview_id = ? AND added_by = ? AND span_turn = ? AND span_start = ? AND span_end = ? AND code_id IS ?`,
+      input.interviewId, by, turn, start, end, code?.codeId ?? null,
+    )
+    .toArray()
+    .find((row) => !isExcluded(ws.sql, row.id));
   const passage: Passage = {
-    id: crypto.randomUUID(),
+    id: standing?.id ?? crypto.randomUUID(),
     interviewId: input.interviewId,
     text: said.text.slice(start, end),
     source: 'person',
-    by: grantee(grant).id,
+    by,
     span: { turn, start, end },
     code,
   };
+  if (standing) return { status: 'added', passage };
   ws.sql.exec(
     `INSERT INTO passages (id, interview_id, added_by, span_turn, span_start, span_end, text, code_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     passage.id, passage.interviewId, passage.by, turn, start, end, passage.text, code?.codeId ?? null,
@@ -85,26 +124,13 @@ export const addPassage: ResearcherStep<'addPassage'> = (ws, grant, input) => {
   return { status: 'added', passage };
 };
 
-export type DecisionRow = { target_json: string; change_json: string | null; version: number; author_id: string; at: number };
-
-/** The one row-to-decision mapping. */
-export function decisionOf(row: DecisionRow): ResearcherDecision {
-  return {
-    version: row.version,
-    by: row.author_id,
-    at: row.at,
-    target: JSON.parse(row.target_json),
-    change: row.change_json === null ? null : JSON.parse(row.change_json),
-  };
-}
-
-/** The change as stored, or undefined when it is not one this kind of target takes. */
+/** The change as stored, or undefined when it is not one this kind of target takes; a reworded pattern is bounded like a memo. */
 function changeFor(kind: DecisionTarget['kind'], change: Change | null): Change | null | undefined {
   if (change === null) return null;
   if (change.kind === 'exclude') return { kind: 'exclude' };
   if (kind === 'passage') return change.kind === 'set-code' ? { kind: 'set-code', code: change.code && { codeId: change.code.codeId } } : undefined;
   if (change.kind === 'accept') return { kind: 'accept' };
-  return change.kind === 'edit' ? { kind: 'edit', text: change.text } : undefined;
+  return change.kind === 'edit' && change.text.length <= MAX_MEMO_CHARS ? { kind: 'edit', text: change.text } : undefined;
 }
 
 /**
@@ -122,10 +148,11 @@ export const setDecision: ResearcherStep<'setDecision'> = (ws, grant, input) => 
   if (studyId === null) return { status: 'not-found' };
   if (change?.kind === 'set-code' && change.code && !inCodebook(ws.sql, studyId, change.code.codeId)) return { status: 'not-found' };
 
-  const key = targetKey(target);
-  const current = ws.sql
-    .exec<DecisionRow>('SELECT target_json, change_json, version, author_id, at FROM researcher_decisions WHERE target_key = ?', key)
-    .toArray()[0];
+  const by = grantee(grant).id;
+  const changeJson = change === null ? null : JSON.stringify(change);
+  const current = currentDecision(ws.sql, target);
+  // The decision that stands, sent again by the person who made it, is saved already: a retry writes nothing.
+  if (current && current.author_id === by && current.change_json === changeJson) return { status: 'saved', version: current.version };
   if ((current?.version ?? 0) !== input.expectedVersion) {
     return current
       ? { status: 'conflict', current: decisionOf(current), people: peopleByIds(ws, [current.author_id]) }
@@ -136,7 +163,7 @@ export const setDecision: ResearcherStep<'setDecision'> = (ws, grant, input) => 
     `INSERT INTO researcher_decisions (target_key, target_json, change_json, version, author_id, at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (target_key) DO UPDATE SET
          change_json = excluded.change_json, version = excluded.version, author_id = excluded.author_id, at = excluded.at`,
-    key, JSON.stringify(target), change === null ? null : JSON.stringify(change), version, grantee(grant).id, input.now,
+    targetKey(target), JSON.stringify(target), changeJson, version, by, input.now,
   );
   bumpMutationSeq(ws.sql, input.now);
   return { status: 'saved', version };

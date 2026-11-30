@@ -115,7 +115,7 @@ export const deleteMemo: ResearcherStep<'deleteMemo'> = (ws, grant, input) => {
   if (!memo) return { status: 'not-found' };
   if (memo.by !== grantee(grant).id) return { status: 'not-yours' };
   ws.sql.exec('DELETE FROM memos WHERE id = ?', memo.id);
-  bumpMutationSeq(ws.sql, Date.now());
+  bumpMutationSeq(ws.sql, input.now);
   return { status: 'deleted' };
 };
 

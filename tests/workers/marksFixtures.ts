@@ -3,14 +3,10 @@
 // EDITOR edits, OWNER owns and READER reads, a second study in the project
 // only OUTSIDER of them is not shut out of, and kept interviews of both releases.
 import { reset, runInDurableObject } from 'cloudflare:test';
-import { METHOD_ACTIONS, authorize, type AccessTarget, type Action, type Grant, type Granted } from '../../cloudflare/workspace/access';
 import type { WorkspaceContext } from '../../cloudflare/workspace/context';
-import { setDecision } from '../../cloudflare/workspace/passages';
 import type { Turn } from '../../src/lib/conversation/types';
-import type { Actor } from '../../src/lib/people/types';
 import type { Code } from '../../src/lib/protocol/types';
 import type { CrossCaseReading } from '../../src/lib/reading/types';
-import type { SetDecisionInput } from '../../src/lib/storage/methods';
 import type { InterviewMessage, StoredInterview } from '../../src/types';
 import { makeProtocol } from '../fixtures/protocol';
 import { T0, sql } from './fixtures';
@@ -116,27 +112,4 @@ export function inObject<R>(read: (ws: WorkspaceContext) => R | Promise<R>): Pro
     env: testEnv,
     objectName: testEnv.WORKSPACE_ID,
   }));
-}
-
-/**
- * A step the object does not call yet, run as it will be: in one transaction,
- * after the real `authorize` for its action on the target the input names.
- */
-export function afterAuthorize<I extends { actor: Actor }, R>(
-  action: Action,
-  target: AccessTarget,
-  step: (ws: WorkspaceContext, grant: Granted, input: I) => R,
-  input: I,
-): Promise<R | Exclude<Grant, Granted>> {
-  return inObject((ws) => ws.storage.transaction(async () => {
-    const grant = authorize(ws, input.actor, action, target);
-    return grant.status === 'granted' ? step(ws, grant, input) : grant;
-  }));
-}
-
-export function decide(input: SetDecisionInput) {
-  const target: AccessTarget = input.target.kind === 'passage'
-    ? { kind: 'passage', passageId: input.target.passageId }
-    : { kind: 'cross-case', crossCaseId: input.target.crossCaseId };
-  return afterAuthorize(METHOD_ACTIONS.setDecision, target, setDecision, input);
 }

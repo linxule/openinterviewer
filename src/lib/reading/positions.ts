@@ -1,0 +1,26 @@
+import type { Transcript } from '@/lib/storage/methods';
+import type { InterviewMessage } from '@/types';
+import type { TranscriptTurn } from './locate';
+
+const V5_ROLES = { user: 'participant', ai: 'interviewer', system: 'system' } as const;
+
+/** A 5.x message as a position; an entry that is not a message keeps its place and holds no words. */
+function v5Position(message: Partial<InterviewMessage> | null): TranscriptTurn {
+  const role = message?.role;
+  return role && Object.hasOwn(V5_ROLES, role) && typeof message.content === 'string'
+    ? { role: V5_ROLES[role], text: message.content }
+    : { role: 'system', text: '' };
+}
+
+/**
+ * Every position of a kept interview's transcript, in order: a span's or a
+ * model quote's `turn` n is entry n - 1. A 5.x system message keeps its
+ * position, and an unreadable record has none. The object and the browser
+ * both number turns with this, so a passage marked on screen lands where the
+ * object looks for it.
+ */
+export function positionsOf(transcript: Transcript): TranscriptTurn[] {
+  if (transcript.kind === 'turns') return transcript.turns.map(({ role, text }) => ({ role, text }));
+  const messages: unknown = transcript.kind === 'v5' ? transcript.record.transcript : [];
+  return Array.isArray(messages) ? messages.map(v5Position) : [];
+}

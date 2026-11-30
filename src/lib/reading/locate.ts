@@ -10,10 +10,15 @@ export interface TranscriptTurn {
   text: string;
 }
 
-function quotePattern(quote: string): RegExp | null {
-  const words = quote.trim().split(/\s+/).filter(Boolean);
+/**
+ * The words as one phrase: each word character for character, any run of
+ * whitespace between two of them. Null when there are no words. A model's
+ * quote is located with it, and a search finds what was said with it.
+ */
+export function phrasePattern(phrase: string, flags: 'g' | 'giu'): RegExp | null {
+  const words = phrase.split(/\s+/).filter(Boolean);
   if (words.length === 0) return null;
-  return new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g');
+  return new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), flags);
 }
 
 function occurrences(pattern: RegExp, text: string, turn: number): Span[] {
@@ -36,7 +41,7 @@ function occurrences(pattern: RegExp, text: string, turn: number): Span[] {
  * means unlocated; the caller keeps the passage with the model's quote.
  */
 export function locateQuote(transcript: readonly TranscriptTurn[], turn: number, quote: string): Span | null {
-  const pattern = quotePattern(quote);
+  const pattern = phrasePattern(quote, 'g');
   if (!pattern) return null;
   const found = transcript.flatMap((entry, index) => (
     entry.role === 'participant' ? occurrences(pattern, entry.text, index + 1) : []

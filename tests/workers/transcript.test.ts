@@ -1,10 +1,11 @@
 // The one projection of a kept interview's stored words, and the positions
 // spans and model quotes number in it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, positionsOf, searchInterviews, transcriptOf } from '../../cloudflare/workspace/transcript';
+import { SEARCH_INTERVIEWS_PER_CALL, SEARCH_MATCHES_PER_CALL, transcriptOf } from '../../cloudflare/workspace/transcript';
+import { positionsOf } from '../../src/lib/reading/positions';
 import { T0, captureStoreEvents } from './fixtures';
 import { workspaceStub } from './helpers';
-import { OTHER_STUDY, STUDY, afterAuthorize, inObject, seedInterview, seedRecord, seedV5Interview, seedWorkspace } from './marksFixtures';
+import { OTHER_STUDY, STUDY, inObject, seedInterview, seedRecord, seedV5Interview, seedWorkspace } from './marksFixtures';
 import { EDITOR, OUTSIDER } from './peopleFixtures';
 
 beforeEach(seedWorkspace);
@@ -46,9 +47,8 @@ describe('a kept interview\'s transcript', () => {
   });
 });
 
-/** The search as the object will call it: for anyone who can see the study. */
 async function search(words: string, afterNumber?: number, actor = EDITOR) {
-  const reply = await afterAuthorize('see', { kind: 'study', studyId: STUDY }, searchInterviews, { actor, studyId: STUDY, words, afterNumber });
+  const reply = await workspaceStub().searchInterviews({ actor, studyId: STUDY, words, afterNumber });
   if (reply.status !== 'matches') throw new Error(`searchInterviews ${reply.status}`);
   return reply;
 }
