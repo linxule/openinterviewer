@@ -390,7 +390,7 @@ export type SettleRunReply = Reply<
 
 /** From the reader: the object writes the next version from the current one plus this code. */
 export type AddCodeInput = { actor: Actor; studyId: string; label: string; definition?: string; now: number };
-export type AddCodeReply = ResearcherReply<{ status: 'added'; code: Code; revision: number } | { status: 'exists'; code: Code }>;
+export type AddCodeReply = ResearcherReply<{ status: 'added'; code: Code; revision: number; people: Person[] } | { status: 'exists'; code: Code; people: Person[] }>;
 
 /** Any kept interview, read or not; the span lies in a participant turn. */
 export type AddPassageInput = { actor: Actor; interviewId: string; span: Span; code: { codeId: string } | null; now: number };

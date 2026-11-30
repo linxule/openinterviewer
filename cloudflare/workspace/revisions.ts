@@ -202,7 +202,7 @@ export const addCode: ResearcherStep<'addCode'> = (ws, grant, input) => {
   const label = input.label.trim();
   const { protocol } = found.current;
   const existing = protocol.reading.codebook.find((code) => code.label === label);
-  if (existing) return { status: 'exists', code: existing };
+  if (existing) return { status: 'exists', code: existing, people: peopleByIds(ws, [existing.addedBy]) };
 
   const definition = input.definition?.trim();
   const code: Code = { id: crypto.randomUUID(), label, ...(definition ? { definition } : {}), addedBy: author };
@@ -210,7 +210,7 @@ export const addCode: ResearcherStep<'addCode'> = (ws, grant, input) => {
   const revision = found.study.revision + 1;
   if (label === '' || !next.ok || !isRevision(revision)) return invalid;
   advance(ws, { studyId: input.studyId, revision, createdAt: input.now, createdBy: { by: author }, protocol: next.protocol });
-  return { status: 'added', code, revision };
+  return { status: 'added', code, revision, people: peopleByIds(ws, [author]) };
 };
 
 export const deleteStudy: ResearcherStep<'deleteStudy'> = (ws, _grant, input) => {

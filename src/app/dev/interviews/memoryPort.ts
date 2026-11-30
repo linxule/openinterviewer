@@ -144,11 +144,11 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
     async addCode({ label, definition }) {
       if (reader) return { status: 'forbidden' };
       const existing = study.codebook.find((code) => code.label.trim().toLowerCase() === label.trim().toLowerCase());
-      if (existing) return { status: 'exists', code: existing };
+      if (existing) return { status: 'exists', code: existing, people: named([existing.addedBy]) };
       const code: Code = { id: id('code'), label: label.trim(), addedBy: as.person.id, ...(definition ? { definition } : {}) };
       study.codebook.push(code);
       study.revision += 1;
-      return { status: 'added', code, revision: study.revision };
+      return { status: 'added', code, revision: study.revision, people: named([code.addedBy]) };
     },
 
     async addPassage({ interviewId, span, code }) {

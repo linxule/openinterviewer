@@ -181,7 +181,7 @@ describe('adding a code', () => {
     const first = await add(EDITOR, 'Letting go', 'Deciding what not to do');
     const second = await add(OWNER, 'Asking for help');
 
-    expect(first).toMatchObject({ status: 'added', revision: 2, code: { label: 'Letting go', definition: 'Deciding what not to do', addedBy: idOf(EDITOR) } });
+    expect(first).toMatchObject({ status: 'added', revision: 2, code: { label: 'Letting go', definition: 'Deciding what not to do', addedBy: idOf(EDITOR) }, people: [asPerson(EDITOR)] });
     expect(second).toMatchObject({ status: 'added', revision: 3, code: { label: 'Asking for help', addedBy: idOf(OWNER) } });
     const read = await workspaceStub().readStudy({ actor: EDITOR, studyId });
     if (read.status !== 'found') throw new Error(read.status);
@@ -192,7 +192,7 @@ describe('adding a code', () => {
     expect(read.current.protocol.name).toBe(protocol().name);
 
     // The same label again is the code that exists; no version is written for it.
-    expect(await add(OWNER, ' Letting go ')).toEqual({ status: 'exists', code: (first as { code: unknown }).code });
+    expect(await add(OWNER, ' Letting go ')).toEqual({ status: 'exists', code: (first as { code: unknown }).code, people: [asPerson(EDITOR)] });
     expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(3);
   });
 });
