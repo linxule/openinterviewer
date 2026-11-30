@@ -182,9 +182,8 @@ export const bootstrapOwner: OpenStep<'bootstrapOwner'> = async (ws, input) => {
   const email = emailOf(input.email);
   if (email === null) return { status: 'invalid' };
   return ws.storage.transactionSync((): ObjectReply<'bootstrapOwner'> => {
-    // A write's whole gate except its last check, the maintenance state.
-    const checked = gate(ws, 'researcher-mutation');
-    if (!checked.ok && checked.reason !== 'maintenance') return { status: 'held', reason: checked.reason };
+    const checked = gate(ws, 'first-owner');
+    if (!checked.ok) return { status: 'held', reason: checked.reason };
     if (installationOwners(ws) > 0) return { status: 'already-bootstrapped' };
     const person = installationOwnerAt(ws, email, input.now);
     ws.sql.exec(

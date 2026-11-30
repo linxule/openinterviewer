@@ -61,6 +61,8 @@ export function isMaintenanceState(value: unknown): value is MaintenanceState {
  * - researcher-ai: researcher AI budget charges before a paid researcher
  *   call; open or draining, the states a paid no-write call runs in.
  * - job-settlement: dispatch, claim, start, finish; open or draining.
+ * - first-owner: the operator names the installation's first owner; a write
+ *   allowed in every state, because the upgrade does it while frozen.
  */
 export type OperationClass =
   | 'read'
@@ -68,7 +70,8 @@ export type OperationClass =
   | 'participant-session'
   | 'researcher-mutation'
   | 'researcher-ai'
-  | 'job-settlement';
+  | 'job-settlement'
+  | 'first-owner';
 
 /** The maintenance states in which each operation class may proceed. */
 export const OPERATION_STATES: Readonly<Record<OperationClass, ReadonlyArray<MaintenanceState>>> = {
@@ -78,6 +81,7 @@ export const OPERATION_STATES: Readonly<Record<OperationClass, ReadonlyArray<Mai
   'researcher-mutation': ['open'],
   'researcher-ai': ['open', 'draining'],
   'job-settlement': ['open', 'draining'],
+  'first-owner': MAINTENANCE_STATES,
 };
 
 /**
