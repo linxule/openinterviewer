@@ -95,7 +95,7 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
                 options={protocol.languages.map((option) => ({ value: option, label: LANGUAGE_NATIVE_NAMES[option], lang: LANGUAGE_TAGS[option] }))}
               />
             ) : null}
-            <ConsentPage page={renderConsentPage(protocol, language)} onAccept={accept} />
+            <ConsentPage page={renderConsentPage(protocol, language)} heading="h2" onAccept={accept} />
           </>
         ) : null}
 

@@ -106,7 +106,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
 
   const preview = (
     <PreviewToggle title={S.consent.preview} language={language}>
-      <ConsentPage page={renderConsentPage(draft, language)} />
+      <ConsentPage page={renderConsentPage(draft, language)} heading="h2" />
     </PreviewToggle>
   );
 

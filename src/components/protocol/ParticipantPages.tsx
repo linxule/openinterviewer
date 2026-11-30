@@ -13,8 +13,10 @@ import { S } from './strings';
  * is a preview and nothing on it takes focus. A missing translation is a
  * `Gap`, drawn only in a researcher's frame: a save and "Try it" refuse it.
  */
-export function ConsentPage({ page, onAccept, accepting = false }: {
+export function ConsentPage({ page, heading, onAccept, accepting = false }: {
   page: ConsentPageView;
+  /** `h1` when this is the whole page (the participant's own); `h2` inside a researcher's screen, whose place holds the h1. */
+  heading: 'h1' | 'h2';
   onAccept?: () => void;
   accepting?: boolean;
 }) {
@@ -23,8 +25,7 @@ export function ConsentPage({ page, onAccept, accepting = false }: {
     <div lang={LANGUAGE_TAGS[language]} className="space-y-6">
       <div className="space-y-2">
         {page.label !== null ? <Label>{page.label}</Label> : <Gap lang="en">{S.consent.gapPart('page label', language)}</Gap>}
-        {/* An h2: inside a researcher's screen the place's own heading is the h1. */}
-        <Verbatim as="h2" size="display" className="text-ink-900">{page.name}</Verbatim>
+        <Verbatim as={heading} size="display" className="text-ink-900">{page.name}</Verbatim>
       </div>
       {page.blocks.map((block, index) => block !== null ? (
         <Verbatim key={index} size="prose" className="whitespace-pre-wrap text-ink-700">{block}</Verbatim>
