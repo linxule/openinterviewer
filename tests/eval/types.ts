@@ -63,6 +63,8 @@ export interface Turn {
   concludes?: boolean;
   /** interviewer: the guide ids the turn records as covered, as the store would keep them. */
   covered?: string[];
+  /** interviewer: the guide item its message asked, as the model said; null for a follow-up or the farewell. Absent in runs made before it was recorded. */
+  asks?: string | null;
 }
 
 /** One HTTP request to a provider, as the harness saw it on the wire. */
@@ -77,7 +79,8 @@ export interface CallRecord {
   leaked?: boolean;
 }
 
-export const ENDINGS = ['concluded', 'participant-finished', 'turn-limit', 'error'] as const;
+/** `input-full`: the conversation passed the length limit, where the product stores the answer and offers only Finish. `turn-limit`: the harness's fuse. */
+export const ENDINGS = ['concluded', 'participant-finished', 'input-full', 'turn-limit', 'error'] as const;
 export type Ending = (typeof ENDINGS)[number];
 
 export interface ConversationRecord {
@@ -100,6 +103,12 @@ export interface RunRecord {
   /** The study's interviewer instructions for this run, as its one instruction block; null is a new study's default block. */
   instructions: { source: string; text: string } | null;
   maxTurns: number;
+  /** The conversation's length limit in characters, as the product's MODEL_INPUT_CHARS or smaller. Absent in older runs. */
+  inputLimit?: number;
+  /** A block added after the instructions for this run, such as a pace the interviewer is to keep. */
+  addedInstructions?: { source: string; title: string; text: string } | null;
+  /** The most follow-ups on one guide question the added instructions allow; the follow-up check runs only when set. */
+  followUpLimit?: number | null;
   /** Conversations per persona. Absent in runs made before repeats: 1. */
   repeats?: number;
   personas: Persona[];

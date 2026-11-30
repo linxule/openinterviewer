@@ -67,6 +67,15 @@ describe('the interviewer prompt', () => {
     expect(near.input).toContain(CLOSE_STATE);
     expect(near.input).toContain(long);
   });
+
+  it('closes at the same share of a smaller input limit when one is given', () => {
+    const protocol = makeProtocol();
+    const limit = 2_000;
+    const answer = 'word '.repeat(limit * CLOSE_AT_SHARE / 5);
+
+    expect(buildInterviewerPrompt({ protocol, language: 'en', turns: conversation, minutesSinceConsent: 5, inputLimit: limit }).input).not.toContain(CLOSE_STATE);
+    expect(buildInterviewerPrompt({ protocol, language: 'en', turns: [...conversation, participant(5, answer)], minutesSinceConsent: 5, inputLimit: limit }).input).toContain(CLOSE_STATE);
+  });
 });
 
 describe('foldGuideState', () => {

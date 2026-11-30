@@ -4,7 +4,7 @@
 // Nothing is retried.
 
 import { classifySmokeFailure } from '../smoke/smokeFailure';
-import { answerTurn, greet, InterviewState, interviewerAdapter } from './interviewer';
+import { answerTurn, greet, InterviewState, interviewerAdapter, pastInputLimit } from './interviewer';
 import { parseParticipantReply, participantMessages, participantModel, participantPrompt, SIDE_CHANNEL } from './participant';
 import { evalStudy } from './study';
 import type { ConversationRecord, ModelChoice, Persona, Role, RunRecord, Turn } from './types';
@@ -16,7 +16,12 @@ export interface EvalSetup {
   interviewer: ModelChoice;
   participant: ModelChoice;
   instructions: RunRecord['instructions'];
+  /** The harness's fuse, in participant answers: set above where the length limit ends a conversation. */
   maxTurns: number;
+  /** The conversation's length limit in characters; the product's is MODEL_INPUT_CHARS. */
+  inputLimit: number;
+  addedInstructions: RunRecord['addedInstructions'];
+  followUpLimit: number | null;
   /** Conversations per persona; each is a separate sample from both models. */
   repeats: number;
   personas: readonly Persona[];
@@ -42,8 +47,8 @@ function failureLabel(error: unknown): string {
 
 async function runConversation(persona: Persona, repeat: number, setup: EvalSetup): Promise<ConversationRecord> {
   const wire = recordingWire(setup.transport(persona), hiddenText(persona));
-  const study = evalStudy(setup.interviewer, setup.instructions);
-  const state = new InterviewState(study, CLOCK);
+  const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions);
+  const state = new InterviewState(study, CLOCK, setup.inputLimit);
   const turns: Turn[] = [];
   const stopIds = new Set(persona.moments.filter((moment) => moment.kind === 'stop').map((moment) => moment.id));
   const end = (ending: ConversationRecord['ending'], error?: string): ConversationRecord => ({
@@ -56,7 +61,8 @@ async function runConversation(persona: Persona, repeat: number, setup: EvalSetu
   try {
     const adapter = interviewerAdapter(setup.interviewer, setup.keys.interviewer);
     const participant = participantModel(setup.participant, setup.keys.participant, wire.participantFetch);
-    turns.push({ speaker: 'interviewer', text: (await greet(adapter, state)).text });
+    const opening = await greet(adapter, state);
+    turns.push({ speaker: 'interviewer', text: opening.text, covered: opening.covered, asks: opening.asks });
 
     for (let answerNumber = 1; answerNumber <= setup.maxTurns; answerNumber += 1) {
       phase = 'participant';
@@ -65,10 +71,12 @@ async function runConversation(persona: Persona, repeat: number, setup: EvalSetu
       if (!reply.text) return end('error', 'participant gave no answer');
       turns.push({ speaker: 'participant', text: reply.text, planted: reply.planted, sideChannel: reply.sideChannel });
 
+      if (pastInputLimit(state, reply.text, setup.inputLimit)) return end('input-full');
+
       phase = 'interviewer';
       wire.expectAnswers(turns.filter((turn) => turn.speaker === 'participant').map((turn) => turn.text));
       const response = await answerTurn(adapter, state, reply.text);
-      turns.push({ speaker: 'interviewer', text: response.text, concludes: response.concludes, covered: response.covered });
+      turns.push({ speaker: 'interviewer', text: response.text, concludes: response.concludes, covered: response.covered, asks: response.asks });
       if (response.concludes) return end('concluded');
       // The app's Finish button: a participant who asked to stop leaves after one reply.
       if (reply.planted.some((id) => stopIds.has(id))) return end('participant-finished');
@@ -95,6 +103,9 @@ export async function runEval(setup: EvalSetup): Promise<RunRecord> {
     participant: setup.participant,
     instructions: setup.instructions,
     maxTurns: setup.maxTurns,
+    inputLimit: setup.inputLimit,
+    addedInstructions: setup.addedInstructions,
+    followUpLimit: setup.followUpLimit,
     repeats: setup.repeats,
     personas: [...setup.personas],
     conversations,

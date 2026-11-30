@@ -211,6 +211,8 @@ export interface InterviewerInput {
   /** Every turn so far, in order. */
   turns: readonly PromptTurn[];
   minutesSinceConsent: number;
+  /** The conversation's length limit in characters; MODEL_INPUT_CHARS unless a smaller one is given (the evaluation's). */
+  inputLimit?: number;
 }
 
 /** Every provider receives these two strings: `system` is the same for every turn of a revision and language. */
@@ -249,7 +251,7 @@ const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
 Reply with one JSON object:
 - next: decide this first. "continue" if the participant will answer what you write; "end" if it ends the interview.
 - text: what the participant reads, as plain text. When next is "continue", what you say next, which they answer. When next is "end", your farewell, thanking them: they cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, continues; the end comes after they have answered it.
-- asks: the id of the guide item your text asks, or null when it asks none of them (a follow-up on what was said, or the farewell).
+- asks: the id of the guide item your text asks, written as the guide writes it, or null when it asks none of them (a follow-up on what was said, or the farewell).
 - covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".`;
@@ -262,12 +264,12 @@ function guideLine(item: GuideItem): string {
   if (item.kind === 'profile') {
     const { label, extractionHint, required, options } = item.field;
     return [
-      `- [${item.id}] (profile${required ? ', required' : ''}) ${label}: ${extractionHint}`,
+      `- ${item.id} (profile${required ? ', required' : ''}): ${label}: ${extractionHint}`,
       ...(options?.length ? [`    Options: ${options.join(' | ')}`] : []),
     ].join('\n');
   }
   return [
-    `- [${item.id}] (${item.kind}) ${item.text}`,
+    `- ${item.id} (${item.kind}): ${item.text}`,
     ...item.probes.map((probe) => `    Probe: ${probe}`),
   ].join('\n');
 }
@@ -296,13 +298,13 @@ function guideRecord(guide: readonly GuideItem[], state: GuideState, minutes: nu
   const questions = guide.filter((item) => item.kind !== 'profile');
   const items = questions.map((item) => {
     const at = state.covered.get(item.id);
-    return `[${item.id}] ${at === undefined ? 'not asked' : `asked or answered by turn ${at}`}`;
+    return `- ${item.id}: ${at === undefined ? 'not asked' : `asked or answered by turn ${at}`}`;
   });
   const profile = guide.flatMap((item) => {
     if (item.kind !== 'profile') return [];
     const update = state.profile.get(item.id);
-    if (!update) return [`[${item.id}] pending`];
-    return [`[${item.id}] ${update.status}${update.value === null ? '' : `: "${update.value}"`}`];
+    if (!update) return [`${item.id}: pending`];
+    return [`${item.id}: ${update.status}${update.value === null ? '' : ` "${update.value}"`}`];
   });
   const allAsked = questions.length > 0 && questions.every((item) => state.covered.has(item.id));
   return [
@@ -323,7 +325,7 @@ export function renderTurns(turns: readonly PromptTurn[]): string {
     .join('\n\n');
 }
 
-export function buildInterviewerPrompt({ protocol, language, turns, minutesSinceConsent }: InterviewerInput): InterviewerPrompt {
+export function buildInterviewerPrompt({ protocol, language, turns, minutesSinceConsent, inputLimit }: InterviewerInput): InterviewerPrompt {
   const instructions = protocol.instructions.map(({ title, text }) => (title ? `${title}\n${text}` : text));
   const system = [
     ...instructions,
@@ -334,7 +336,7 @@ export function buildInterviewerPrompt({ protocol, language, turns, minutesSince
   ].join('\n\n');
   const conversation = renderTurns(turns);
   const state = foldGuideState(protocol.guide, turns);
-  const nearLimit = conversation.length >= MODEL_INPUT_CHARS * CLOSE_AT_SHARE;
+  const nearLimit = conversation.length >= (inputLimit ?? MODEL_INPUT_CHARS) * CLOSE_AT_SHARE;
   // The record comes first, so the last thing the model reads is the participant's latest answer.
   const input = [
     guideRecord(protocol.guide, state, minutesSinceConsent, nearLimit),

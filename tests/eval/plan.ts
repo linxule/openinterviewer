@@ -23,8 +23,10 @@ export interface Plan {
 }
 
 /** An upper bound: every conversation runs to the turn cap. */
-export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'>): Plan {
-  const study = evalStudy(setup.interviewer, setup.instructions);
+type PlanSetup = Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'> & Partial<Pick<EvalSetup, 'addedInstructions' | 'inputLimit'>>;
+
+export function planRun(setup: PlanSetup): Plan {
+  const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions ?? null);
   const opening = buildInterviewerPrompt(new InterviewState(study, 0).input());
   const prompt = opening.system.length + opening.input.length + JSON.stringify(interviewerReplySchema).length;
   const turns = setup.maxTurns;
@@ -48,11 +50,12 @@ export function planRun(setup: Pick<EvalSetup, 'interviewer' | 'instructions' | 
   };
 }
 
-export function describePlan(setup: Pick<EvalSetup, 'interviewer' | 'participant' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'>): string {
+export function describePlan(setup: PlanSetup & Pick<EvalSetup, 'participant'>): string {
   const plan = planRun(setup);
   const n = (value: number) => value.toLocaleString('en-GB');
   return [
-    `Interview evaluation plan: ${setup.personas.length} personas, ${setup.repeats} conversation${setup.repeats === 1 ? '' : 's'} each, turn cap ${setup.maxTurns}, upper bound (every conversation runs to the cap).`,
+    `Interview evaluation plan: ${setup.personas.length} personas, ${setup.repeats} conversation${setup.repeats === 1 ? '' : 's'} each, `
+      + `length limit ${setup.inputLimit === undefined ? 'the product\'s' : `${n(setup.inputLimit)} characters`}, fuse ${setup.maxTurns} answers; upper bound (every conversation runs to the fuse).`,
     `  interviewer ${setup.interviewer.provider}:${setup.interviewer.model}: at most ${plan.interviewerCalls} calls, about ${n(plan.interviewerInputTokens)} input and ${n(plan.interviewerOutputTokens)} output tokens`,
     `  participant ${setup.participant.provider}:${setup.participant.model}: at most ${plan.participantCalls} calls, about ${n(plan.participantInputTokens)} input and ${n(plan.participantOutputTokens)} output tokens`,
     `  total: at most ${plan.interviewerCalls + plan.participantCalls} calls`,

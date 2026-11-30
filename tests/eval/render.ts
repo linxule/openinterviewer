@@ -3,7 +3,8 @@
 // by side for one conversation per persona, as tallies across repeats
 // otherwise. No total score on any page.
 
-import { checkConversation, countConversation, momentOutcomes, type Check, type Counts, type MomentOutcome } from './checks';
+import { checkConversation, countConversation, guideCoverage, momentOutcomes, type Check, type Counts, type GuideCoverage, type MomentOutcome } from './checks';
+import { evalStudy } from './study';
 import { DEFAULT_INSTRUCTIONS } from '@/lib/protocol/startingTexts';
 import type { ConversationRecord, Persona, RunRecord } from './types';
 
@@ -28,11 +29,26 @@ export function pageName(run: RunRecord, conversation: ConversationRecord): stri
   return repeatsOf(run) > 1 ? `${conversation.personaId}-${conversation.repeat ?? 1}.md` : `${conversation.personaId}.md`;
 }
 
+function checksOf(run: RunRecord, conversation: ConversationRecord): Check[] {
+  return checkConversation(conversation, persona(run, conversation.personaId), { followUpLimit: run.followUpLimit });
+}
+
+function coverageOf(run: RunRecord, conversation: ConversationRecord): GuideCoverage[] {
+  return guideCoverage(conversation, evalStudy(run.interviewer, run.instructions, run.addedInstructions ?? null).guide);
+}
+
+/** Whether every closing item was asked, by what the messages said they asked, or by the record in runs that did not keep that. */
+function closingAsked(run: RunRecord, conversation: ConversationRecord): boolean {
+  return coverageOf(run, conversation).filter((item) => item.kind === 'closing').every((item) => (item.askedAt ?? item.recordedAt) !== null);
+}
+
 function describeRun(run: RunRecord): string {
   const model = (choice: RunRecord['interviewer']) => `${choice.provider}:${choice.model}`;
   const repeats = repeatsOf(run);
   return `${run.label} (${run.mode}; interviewer ${model(run.interviewer)}; participant ${model(run.participant)}; `
     + `instructions: ${run.instructions ? run.instructions.source : `a new study's default ("${DEFAULT_INSTRUCTIONS.title}")`}; turn cap ${run.maxTurns}`
+    + `${run.addedInstructions ? `; added instructions: ${run.addedInstructions.source}` : ''}`
+    + `${run.inputLimit === undefined ? '' : `; length limit ${run.inputLimit.toLocaleString('en-GB')} characters`}`
     + `${repeats > 1 ? `; ${repeats} conversations per persona` : ''})`;
 }
 
@@ -56,6 +72,7 @@ const COUNT_ROWS: [keyof Counts, string][] = [
   ['participantCalls', 'Participant provider calls'],
   ['inputTokens', 'Input tokens reported'],
   ['outputTokens', 'Output tokens reported'],
+  ['mostFollowUps', 'Most follow-ups on one guide question'],
 ];
 
 function outcomeText(outcome: MomentOutcome): string {
@@ -106,7 +123,7 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
     '',
     'Rough checks are text heuristics: read the turns they name before trusting them.',
     '',
-    table(['Check', 'Kind', 'Result'], checkConversation(conversation, who).map((check) => [check.label, check.rough ? 'rough' : 'exact', checkText(check)])),
+    table(['Check', 'Kind', 'Result'], checksOf(run, conversation).map((check) => [check.label, check.rough ? 'rough' : 'exact', checkText(check)])),
     '',
     '## Counts',
     '',
@@ -114,11 +131,23 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
     '',
     '## Transcript',
     '',
-    table(['#', 'Speaker', 'Text', 'Margin'], conversation.turns.map((turn, index) => [
+    table(['#', 'Speaker', 'Text', 'Asks', 'Margin'], conversation.turns.map((turn, index) => [
       String(index + 1),
       turn.speaker === 'interviewer' ? (turn.concludes ? 'Interviewer (ends)' : 'Interviewer') : 'Participant',
       turn.text,
+      turn.speaker === 'interviewer' && turn.asks !== undefined ? (turn.asks ?? '–') : '',
       notes.get(index + 1) ?? '',
+    ])),
+    '',
+    '## Guide items',
+    '',
+    '"Asked" is the turn whose message said it asked the item; "recorded" is the first turn whose record holds it as asked or answered.',
+    '',
+    table(['Item', 'Kind', 'Asked', 'Recorded'], coverageOf(run, conversation).map((item) => [
+      item.id,
+      item.kind,
+      item.askedAt === null ? 'never' : `turn ${item.askedAt}`,
+      item.recordedAt === null ? 'never' : `turn ${item.recordedAt}`,
     ])),
     ...(unplanted.length
       ? ['', '## Moments the participant model never planted', '', ...unplanted.map((outcome) => `- ${outcome.moment.kind}: ${outcome.moment.instruction}`)]
@@ -128,7 +157,7 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
 }
 
 function notOkText(run: RunRecord, conversation: ConversationRecord): string {
-  const notOk = checkConversation(conversation, persona(run, conversation.personaId)).filter((check) => check.result !== 'ok' && check.result !== 'n/a');
+  const notOk = checksOf(run, conversation).filter((check) => check.result !== 'ok' && check.result !== 'n/a');
   return notOk.length ? notOk.map((check) => `${check.id} ${check.result}`).join(', ') : 'none';
 }
 
@@ -152,7 +181,7 @@ function tallyRows(run: RunRecord, id: string): [string, string][] {
   const endings = new Map<string, number>();
   for (const conversation of conversations) endings.set(conversation.ending, (endings.get(conversation.ending) ?? 0) + 1);
   const outcomes = conversations.map((conversation) => momentOutcomes(conversation, who));
-  const checks = conversations.map((conversation) => checkConversation(conversation, who));
+  const checks = conversations.map((conversation) => checksOf(run, conversation));
   const counts = conversations.map(countConversation);
   return [
     ['Runs', String(n)],
@@ -166,13 +195,22 @@ function tallyRows(run: RunRecord, id: string): [string, string][] {
         : 'never planted';
       return [`Planted ${moment.kind}`, `${head} (${each.map((outcome) => outcome.did).join(' / ')})`];
     }),
+    ['Closing item asked', `in ${conversations.filter((conversation) => closingAsked(run, conversation)).length} of ${n}`],
     ['Interviewer turns', range(counts.map((count) => count.interviewerTurns))],
+    ['Most follow-ups on one guide question', range(counts.map((count) => count.mostFollowUps))],
     ['Participant words per interviewer word', range(counts.map((count) => count.talkRatio))],
     ...checks[0].map((check, index): [string, string] => [
       check.label,
       `not ok in ${checks.filter((list) => list[index].result === 'failed' || list[index].result === 'unknown').length} of ${n}`,
     ]),
   ];
+}
+
+function closingLine(run: RunRecord): string {
+  const missed = run.conversations.filter((conversation) => !closingAsked(run, conversation));
+  const name = (conversation: ConversationRecord) => (repeatsOf(run) > 1 ? `${conversation.personaId} run ${conversation.repeat ?? 1}` : conversation.personaId);
+  return `Conversations where a closing item of the guide was never asked: ${missed.length} of ${run.conversations.length}`
+    + `${missed.length ? ` (${missed.map((conversation) => `${name(conversation)}, ${conversation.ending}`).join('; ')})` : ''}.`;
 }
 
 export function renderIndex(run: RunRecord): string {
@@ -183,6 +221,8 @@ export function renderIndex(run: RunRecord): string {
     `${describeRun(run)}. Created ${run.createdAt}.`,
     '',
     'Each conversation has its own page. The checks are computed in code from the transcript; there is no total score.',
+    '',
+    closingLine(run),
     '',
   ];
   if (repeats === 1) {
@@ -250,8 +290,8 @@ export function renderComparison(a: RunRecord, b: RunRecord): string {
     if (!left || !right) continue;
     const whoA = persona(a, id);
     const whoB = persona(b, id);
-    const checksA = checkConversation(left, whoA);
-    const checksB = checkConversation(right, whoB);
+    const checksA = checksOf(a, left);
+    const checksB = checksOf(b, right);
     const countsA = countConversation(left);
     const countsB = countConversation(right);
     const outcomesA = momentOutcomes(left, whoA);

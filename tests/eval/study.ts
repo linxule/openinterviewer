@@ -5,9 +5,9 @@ import type { ModelChoice, RunRecord } from './types';
 /**
  * The one synthetic study every persona is interviewed for. The run's
  * instructions are its one instruction block; with none, it has a new study's
- * default block.
+ * default block. An added block (a pace, for example) follows it.
  */
-export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['instructions']): Protocol {
+export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['instructions'], added: RunRecord['addedInstructions'] = null): Protocol {
   return {
     name: 'Keeping up with work',
     description: 'A synthetic study for the interview evaluation. No real participant takes part.',
@@ -23,7 +23,10 @@ export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['ins
       { id: 'afterwards', kind: 'question', text: 'What happens to the things you set aside?', probes: [] },
       { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add', probes: [] },
     ],
-    instructions: instructions ? [{ title: '', text: instructions.text }] : [{ ...DEFAULT_INSTRUCTIONS }],
+    instructions: [
+      ...(instructions ? [{ title: '', text: instructions.text }] : [{ ...DEFAULT_INSTRUCTIONS }]),
+      ...(added ? [{ title: added.title, text: added.text }] : []),
+    ],
     thankYou: { en: 'Thank you.' },
     voice: 'off',
     unfinished: 'discard',

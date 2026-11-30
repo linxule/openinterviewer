@@ -200,12 +200,22 @@ describe('how a turn ends the interview', () => {
     expect(schema.properties.next.enum).toEqual(['continue', 'end']);
   });
 
-  it('the guide item a message asks is recorded on that turn, so it is no longer outstanding', async () => {
+  it('the guide item a message asks is recorded on that turn, so it is no longer outstanding, and the turn says what it asked', async () => {
     replyText = interviewerReplyText(LAST_QUESTION, { asks: 'closing' });
 
-    const { value } = await turn(CHOICE);
+    const { value, asks } = await turn(CHOICE);
 
     expect(value).toMatchObject({ text: LAST_QUESTION, covered: ['closing'], concludes: false });
+    expect(asks).toBe('closing');
+  });
+
+  it('a guide id written in brackets is recorded as the guide id, so the record does not keep it outstanding', async () => {
+    replyText = interviewerReplyText(LAST_QUESTION, { asks: '[closing]', covered: ['[set-aside]'] });
+
+    const { value, asks } = await turn(CHOICE);
+
+    expect(value.covered).toEqual(['set-aside', 'closing']);
+    expect(asks).toBe('closing');
   });
 
   it('a model that asks what the state lists and never marks anything covered asks each guide item once, then is told nothing is outstanding', async () => {
@@ -213,7 +223,7 @@ describe('how a turn ends the interview', () => {
     const prompts: string[] = [];
     respond = (prompt) => {
       prompts.push(prompt);
-      const next = /^\[([^\]]+)\] not asked$/m.exec(prompt)?.[1];
+      const next = /^- ([^:\s]+): not asked$/m.exec(prompt)?.[1];
       return next ? interviewerReplyText(`Question for ${next}?`, { asks: next }) : interviewerReplyText(FAREWELL, { ends: true });
     };
     const session: Turn[] = [];
@@ -229,7 +239,7 @@ describe('how a turn ends the interview', () => {
     const asked = session.filter((t) => t.role === 'interviewer' && !t.concludes).map((t) => t.text);
     expect(asked).toEqual(['Question for opening?', 'Question for set-aside?', 'Question for closing?']);
     expect(session.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
-    expect(prompts.at(-1)).toContain(`[closing] asked or answered by turn 5\n${ALL_ASKED}`);
+    expect(prompts.at(-1)).toContain(`- closing: asked or answered by turn 5\n${ALL_ASKED}`);
   });
 
   it.each([

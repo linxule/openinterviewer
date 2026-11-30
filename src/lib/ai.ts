@@ -62,8 +62,10 @@ const INTERVIEWER_MAX_OUTPUT_TOKENS = 4096;
  * One interviewer turn, the opening included: the prompt built from the
  * revision, the turns so far and the guide state, sent once with no retry.
  * `adapter` is built for the revision's `models.interview` (providerFor).
+ * `asks` is the guide item the reply's message asks, as the model said; the
+ * stored turn carries it inside `covered`.
  */
-export async function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply>> {
+export async function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply> & { asks: string | null }> {
   const { value, execution } = await adapter.structured({
     ...buildInterviewerPrompt(input),
     schema: interviewerReplySchema,
@@ -73,7 +75,7 @@ export async function interviewerTurn(adapter: AIProvider, input: InterviewerInp
     deadlineMs: INTERVIEW_DEADLINE_MS,
     operation: 'interviewer-turn',
   }, validateInterviewerReply);
-  return { value: settleInterviewerReply(value), execution };
+  return { value: settleInterviewerReply(value), execution, asks: value.ends ? null : value.asks };
 }
 
 /**

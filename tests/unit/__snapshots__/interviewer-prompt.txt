@@ -12,14 +12,14 @@ Topic areas: Workload change; Deciding what to set aside
 
 THE GUIDE
 In the researcher's order. Each item starts with its id. Closing items are your last questions, each one the participant answers; the end comes after them.
-- [opening] (opening) Invite them to describe their own situation
-- [role] (profile, required) Role: Their job and the size of their team
-- [set-aside] (question) When there is more to do than time allows, how do they decide what to set aside?
+- opening (opening): Invite them to describe their own situation
+- role (profile, required): Role: Their job and the size of their team
+- set-aside (question): When there is more to do than time allows, how do they decide what to set aside?
     Probe: Ask for the last time it happened
     Probe: Ask who else knew
-- [seniority] (profile) Seniority: How long they have worked there
+- seniority (profile): Seniority: How long they have worked there
     Options: Under a year | One to five years | Longer
-- [closing] (closing) Ask whether there is anything else they want to add
+- closing (closing): Ask whether there is anything else they want to add
 
 LANGUAGE
 Conduct the interview in French (Français). The instructions, the study and the guide may be written in another language: ask in French and keep their meaning. Record profile values in the participant's own words; for a profile item with options, record the option exactly as written in the guide.
@@ -28,7 +28,7 @@ YOUR REPLY
 Reply with one JSON object:
 - next: decide this first. "continue" if the participant will answer what you write; "end" if it ends the interview.
 - text: what the participant reads, as plain text. When next is "continue", what you say next, which they answer. When next is "end", your farewell, thanking them: they cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, continues; the end comes after they have answered it.
-- asks: the id of the guide item your text asks, or null when it asks none of them (a follow-up on what was said, or the farewell).
+- asks: the id of the guide item your text asks, written as the guide writes it, or null when it asks none of them (a follow-up on what was said, or the farewell).
 - covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".
@@ -36,10 +36,10 @@ Reply with one JSON object:
 === input (the opening) ===
 
 THE GUIDE SO FAR
-[opening] not asked
-[set-aside] not asked
-[closing] not asked
-Profile: [role] pending; [seniority] pending.
+- opening: not asked
+- set-aside: not asked
+- closing: not asked
+Profile: role: pending; seniority: pending.
 Minutes since the participant began: 0.
 
 THE CONVERSATION SO FAR
@@ -48,10 +48,10 @@ Nothing yet. What you write opens the interview.
 === input (after four turns) ===
 
 THE GUIDE SO FAR
-[opening] asked or answered by turn 3
-[set-aside] not asked
-[closing] not asked
-Profile: [role] extracted: "Maths teacher, team of four"; [seniority] pending.
+- opening: asked or answered by turn 3
+- set-aside: not asked
+- closing: not asked
+Profile: role: extracted "Maths teacher, team of four"; seniority: pending.
 You meant to come back to: turn 2.
 Minutes since the participant began: 12.
 

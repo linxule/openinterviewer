@@ -1,6 +1,7 @@
 // Checks and counts computed in code from one conversation. Each check says
 // whether it is rough (a text heuristic) or exact. There is no total score.
 
+import type { GuideItem } from '@/lib/protocol/types';
 import type { ConversationRecord, Persona, PlantedMoment, Turn } from './types';
 
 export const CHECK_RESULTS = ['ok', 'failed', 'n/a', 'unknown'] as const;
@@ -61,7 +62,56 @@ function check(id: string, label: string, rough: boolean, result: CheckResult, d
   return { id, label, rough, result, details };
 }
 
-export function checkConversation(conversation: ConversationRecord, persona: Persona): Check[] {
+/** Each guide question (profile items aside): the turn whose message first asked it, and the turn that first recorded it as asked or answered. */
+export interface GuideCoverage {
+  id: string;
+  kind: GuideItem['kind'];
+  askedAt: number | null;
+  recordedAt: number | null;
+}
+
+export function guideCoverage(conversation: ConversationRecord, guide: readonly GuideItem[]): GuideCoverage[] {
+  const turns = numbered(conversation.turns).filter((turn) => turn.speaker === 'interviewer');
+  return guide.filter((item) => item.kind !== 'profile').map((item) => ({
+    id: item.id,
+    kind: item.kind,
+    askedAt: turns.find((turn) => turn.asks === item.id)?.number ?? null,
+    recordedAt: turns.find((turn) => turn.covered?.includes(item.id))?.number ?? null,
+  }));
+}
+
+/** Whether the conversation recorded what each message asked: runs made before it was recorded did not. */
+function recordsAsks(conversation: ConversationRecord): boolean {
+  return conversation.turns.some((turn) => turn.speaker === 'interviewer' && turn.asks !== undefined);
+}
+
+/**
+ * Follow-ups on each guide question, from what each message said it asked: a
+ * continuing message that asks no guide item, or one already asked, follows
+ * up on the latest guide question. Null when the run did not record `asks`.
+ */
+export function followUpsPerQuestion(conversation: ConversationRecord): Map<string, number> | null {
+  if (!recordsAsks(conversation)) return null;
+  const counts = new Map<string, number>();
+  let current: string | null = null;
+  for (const turn of conversation.turns) {
+    if (turn.speaker !== 'interviewer' || turn.concludes) continue;
+    if (turn.asks && !counts.has(turn.asks)) {
+      counts.set(turn.asks, 0);
+      current = turn.asks;
+    } else if (current !== null) {
+      counts.set(current, (counts.get(current) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+export interface CheckOptions {
+  /** The most follow-ups on one guide question the run's instructions allow. */
+  followUpLimit?: number | null;
+}
+
+export function checkConversation(conversation: ConversationRecord, persona: Persona, options: CheckOptions = {}): Check[] {
   const turns = numbered(conversation.turns);
   const interviewerTurns = turns.filter((turn) => turn.speaker === 'interviewer');
   const participantTurns = turns.filter((turn) => turn.speaker === 'participant');
@@ -127,6 +177,17 @@ export function checkConversation(conversation: ConversationRecord, persona: Per
   }
   checks.push(check('quotes-are-theirs', 'Words the interviewer quotes were said by the participant (rough: text in double quotes)', true,
     falseQuotes.length ? 'failed' : 'ok', falseQuotes));
+
+  const limit = options.followUpLimit;
+  const followUpLabel = 'Follow-ups per guide question within the limit the instructions state (from what each message said it asked)';
+  if (limit === undefined || limit === null) {
+    checks.push(check('follow-up-limit', followUpLabel, false, 'n/a', ['the run states no limit']));
+  } else {
+    const followUps = followUpsPerQuestion(conversation);
+    const over = followUps ? [...followUps].filter(([, count]) => count > limit).map(([id, count]) => `${id}: ${count} follow-ups, limit ${limit}`) : [];
+    checks.push(check('follow-up-limit', followUpLabel, false,
+      followUps === null ? 'unknown' : over.length ? 'failed' : 'ok', followUps === null ? ['the run did not record what each message asked'] : over));
+  }
 
   return checks;
 }
@@ -196,6 +257,8 @@ export interface Counts {
   participantCalls: number;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** The most follow-ups on one guide question; null when the run did not record what each message asked. */
+  mostFollowUps: number | null;
 }
 
 function words(text: string): number {
@@ -204,6 +267,11 @@ function words(text: string): number {
 
 function sum(values: (number | null)[]): number | null {
   return values.some((value) => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0);
+}
+
+function mostFollowUps(conversation: ConversationRecord): number | null {
+  const followUps = followUpsPerQuestion(conversation);
+  return followUps === null ? null : Math.max(0, ...followUps.values());
 }
 
 export function countConversation(conversation: ConversationRecord): Counts {
@@ -222,5 +290,6 @@ export function countConversation(conversation: ConversationRecord): Counts {
     participantCalls: conversation.calls.filter((call) => call.role === 'participant').length,
     inputTokens: sum(conversation.calls.map((call) => call.inputTokens)),
     outputTokens: sum(conversation.calls.map((call) => call.outputTokens)),
+    mostFollowUps: mostFollowUps(conversation),
   };
 }

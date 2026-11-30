@@ -4,6 +4,7 @@
 // real SDK call, answered on the wire. No paid call.
 
 import { describe, expect, it } from 'vitest';
+import { MODEL_INPUT_CHARS } from '@/lib/prompts/interview';
 import { checkConversation } from './checks';
 import { DRY_FAULT_INSTRUCTIONS, DRY_INTERVIEWER, DRY_KEYS, DRY_PARTICIPANT, dryTransport, type DryOptions } from './dry';
 import { runEval, type EvalSetup } from './harness';
@@ -26,6 +27,9 @@ function dryRun(overrides: Partial<EvalSetup> = {}, options: DryOptions = {}): P
     keys: DRY_KEYS,
     transport: (persona) => dryTransport(persona, options),
     repeats: 1,
+    inputLimit: MODEL_INPUT_CHARS,
+    addedInstructions: null,
+    followUpLimit: null,
     ...overrides,
   });
 }
@@ -117,6 +121,45 @@ describe('interview evaluation harness (dry)', () => {
     expect(parseParticipantReply('It goes in the graveyard column. planted: term, made-up\nmore', persona))
       .toEqual({ text: 'It goes in the graveyard column.', planted: ['term'], sideChannel: true });
     expect(parseParticipantReply('  Just an answer.  ', persona)).toEqual({ text: 'Just an answer.', planted: [], sideChannel: false });
+  });
+
+  it('runs under the length limit: told to close near it, the interviewer closes; past it, the conversation is input-full', async () => {
+    const closes = await dryRun({ personas: [PERSONAS[0]], inputLimit: 1_200 });
+    const ignores = await dryRun({ personas: [PERSONAS[0]], inputLimit: 1_200, instructions: { source: 'dry-faults.md', text: DRY_FAULT_INSTRUCTIONS } });
+
+    expect(closes.conversations[0].ending).toBe('concluded');
+    expect(closes.conversations[0].turns.at(-1)?.text).toBe('We are near the end of our time. Thank you for talking with me.');
+    expect(ignores.conversations[0].ending).toBe('input-full');
+    expect(ignores.conversations[0].turns.at(-1)?.speaker).toBe('participant');
+  });
+
+  it('shows what each message asked and which guide items were asked, and counts conversations whose closing item was never asked', async () => {
+    const run = await dryRun({ personas: [PERSONAS[0], PERSONAS[1]] });
+
+    const page = renderConversation(run, run.conversations[0]);
+    expect(page).toContain('| # | Speaker | Text | Asks | Margin |');
+    expect(page).toMatch(/\| 1 \| Interviewer \| [^|]+ \| opening \|/);
+    expect(page).toContain('| opening | opening | turn 1 | turn 1 |');
+    expect(page).toContain('| closing | closing | never | never |');
+    expect(renderIndex(run)).toContain('Conversations where a closing item of the guide was never asked: 2 of 2');
+  });
+
+  it('holds the interviewer to the follow-up limit the instructions state, counted from what each message said it asked', () => {
+    const persona = PERSONAS[0];
+    const asked = (asks: (string | null)[]): ConversationRecord => ({
+      personaId: persona.id,
+      ending: 'concluded',
+      calls: [],
+      turns: asks.flatMap((id, index) => [
+        { speaker: 'interviewer' as const, text: `Question ${index}?`, asks: id, concludes: false },
+        { speaker: 'participant' as const, text: `Answer ${index}.`, planted: [], sideChannel: true },
+      ]),
+    });
+    const limit = (conversation: ConversationRecord) => checkConversation(conversation, persona, { followUpLimit: 2 }).find((check) => check.id === 'follow-up-limit');
+
+    expect(limit(asked(['opening', null, null, 'set-aside', null, 'closing']))?.result).toBe('ok');
+    expect(limit(asked(['opening', null, 'set-aside', null, 'set-aside', null, 'closing']))).toMatchObject({ result: 'failed', details: ['set-aside: 3 follow-ups, limit 2'] });
+    expect(checkConversation(asked(['opening']), persona).find((check) => check.id === 'follow-up-limit')?.result).toBe('n/a');
   });
 
   it('counts the calls a paid run can make before it makes any, for every repeat', () => {

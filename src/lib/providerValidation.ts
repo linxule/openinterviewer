@@ -128,6 +128,16 @@ function validateProfileUpdates(shape: string, field: string, input: unknown): P
 }
 
 /** What an interviewer reports with each reply. Guide ids and turn numbers are checked for shape only; the prompt's fold ignores any the guide or transcript does not hold. */
+/**
+ * A guide id as the guide holds it. A model sometimes writes an id the way a
+ * prompt once printed it, in square brackets; recorded as written, the item
+ * would stay outstanding in the record after it was asked.
+ */
+function guideId(id: string): string {
+  const trimmed = id.trim();
+  return /^\[[^\]]+\]$/.test(trimmed) ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
 function interviewerReport(shape: string, prefix: string, input: UnknownRecord): Pick<InterviewerReply, 'covered' | 'revisit' | 'profile'> {
   if (!isStringArray(input.covered, MAX_PROVIDER_LIST_ITEMS, MAX_FIELD_ID)) {
     fail(shape, `${prefix}covered`, 'must be an array of guide ids');
@@ -140,9 +150,9 @@ function interviewerReport(shape: string, prefix: string, input: UnknownRecord):
     fail(shape, `${prefix}revisit`, 'must be an array of turn numbers');
   }
   return {
-    covered: input.covered,
+    covered: input.covered.map(guideId),
     revisit: input.revisit as number[],
-    profile: validateProfileUpdates(shape, `${prefix}profile`, input.profile),
+    profile: validateProfileUpdates(shape, `${prefix}profile`, input.profile).map((update) => ({ ...update, fieldId: guideId(update.fieldId) })),
   };
 }
 
@@ -169,7 +179,7 @@ export function validateInterviewerReply(input: unknown): InterviewerModelReply 
   if (asks !== null && !(isNonEmptyString(asks) && asks.length <= MAX_FIELD_ID)) {
     fail(shape, 'asks', 'must be a guide id or null');
   }
-  return { ends: input.next === 'end', text: input.text, asks, ...interviewerReport(shape, '', input) };
+  return { ends: input.next === 'end', text: input.text, asks: asks === null ? null : guideId(asks), ...interviewerReport(shape, '', input) };
 }
 
 const MAX_PRACTICE_TURNS = 400;
