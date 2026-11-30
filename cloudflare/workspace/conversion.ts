@@ -17,7 +17,7 @@ import { statementsStep, type Migration, type MigrationStep } from './schema';
 /** A 5.x study configuration written as the protocol of stored words that 5.4 rendered (src/lib/protocol). */
 export type UpgradeProtocol = (
   config: StudyConfig,
-  options: { model: ModelChoice; transport: V5Transport; readingLanguage: InterviewLanguage },
+  options: { defaultModel: ModelChoice; transport: V5Transport; readingLanguage: InterviewLanguage },
 ) => Protocol;
 
 export type ConversionInputs = {
@@ -72,7 +72,7 @@ function writeRevisions({ upgradeProtocol, defaultModel, transport, readingLangu
       for (const row of rows) {
         const config = JSON.parse(row.config_json) as StudyConfig;
         const named = config.aiProvider && config.aiModel ? { provider: config.aiProvider, model: config.aiModel } : null;
-        const protocol = upgradeProtocol(config, { model: named ?? defaultModel, transport, readingLanguage });
+        const protocol = upgradeProtocol(config, { defaultModel, transport, readingLanguage });
         const revision = row.revision + 1;
         sql.exec(
           `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, ?, ?, NULL, ?)`,

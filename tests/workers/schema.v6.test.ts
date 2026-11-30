@@ -37,9 +37,10 @@ function upgrading(options: { failOnCall?: number } = {}): ConversionInputs & { 
     transport: 'cloudflare-gateway',
     readingLanguage: 'en',
     upgradeProtocol(config, inputs) {
-      calls.push({ id: config.id, model: inputs.model.model });
+      const protocol = upgradeProtocol(config, inputs);
+      calls.push({ id: config.id, model: protocol.models.interview.model });
       if (calls.length === options.failOnCall) throw new Error('cut');
-      return upgradeProtocol(config, inputs);
+      return protocol;
     },
   };
 }
