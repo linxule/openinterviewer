@@ -47,7 +47,7 @@ const Landing: React.FC = () => {
             </div>
 
             <p className="max-w-measure font-sans text-[17px] leading-[28px] text-ink-700">
-              Turn a research guide into an adaptive interview. Participants get thoughtful follow-ups; researchers get interpretations linked back to transcript evidence.
+              Turn an interview guide into an adaptive conversation. The interviewer follows up on answers, and every reading or comparison cites exact transcript passages.
             </p>
 
             <div className="flex flex-col items-start gap-x-6 gap-y-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -55,7 +55,7 @@ const Landing: React.FC = () => {
                 href="/demo"
                 className="inline-flex min-h-11 items-center justify-center border-2 border-action bg-action px-5 font-sans text-body font-bold text-paper-1 transition-colors hover:bg-paper-1 hover:text-action"
               >
-                Try the scripted demo · 2 min
+                Try the scripted demo
               </Link>
               <Link
                 href="/self-host"
@@ -66,7 +66,7 @@ const Landing: React.FC = () => {
             </div>
 
             <Disclosure title="Safe to try immediately">
-              Fictional participant, fixed branches, no account, API key, live AI, interview API call, or saved data.
+              Walk through the participant interview and all 5 study places (Overview, Protocol, Interviews, Analysis, and Files) in your browser. Fictional participant, fixed branches, no sign-in, no API key, no live AI requests, and no saved data.
             </Disclosure>
           </section>
 
@@ -74,25 +74,25 @@ const Landing: React.FC = () => {
             <div>
               <Label>The research loop</Label>
               <h2 id="workflow-heading" className="mt-2 font-sans text-[24px] font-semibold leading-[32px] text-ink-900">
-                From a question to evidence you can inspect.
+                From a question to evidence you can inspect
               </h2>
             </div>
             <ol>
               {[
                 {
                   step: '01',
-                  title: 'Frame the study',
-                  description: 'Define a research question, topic guide, and the context you need from participants.',
+                  title: 'Compose the study',
+                  description: 'Write your consent page, interview guide, interviewer instructions, and codebook as editable blocks.',
                 },
                 {
                   step: '02',
                   title: 'Follow the thread',
-                  description: 'Probe what a participant means instead of mechanically asking the next prepared question.',
+                  description: 'Share a participant link so the interviewer can follow up on each answer instead of reading a fixed script.',
                 },
                 {
                   step: '03',
-                  title: 'Trace the insight',
-                  description: 'Review interpretations, nuances, and hypotheses alongside their transcript evidence.',
+                  title: 'Trace every claim',
+                  description: 'Mark passages by hand and check single-interview readings and cross-interview comparisons against the exact transcript turns.',
                 },
               ].map(({ step, title, description }) => (
                 <li key={step} className="grid grid-cols-[3rem_1fr] gap-4 border-t border-ink-300 py-5">
@@ -115,10 +115,10 @@ const Landing: React.FC = () => {
                 Configured researcher workspace
               </h2>
               <p className="mt-2 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">
-                Sign in to your workspace. It uses the provider keys and storage its operator configured.
+                Sign in with your email through Cloudflare Access to open your projects and studies on this installation.
               </p>
               <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
-                Open researcher workspace
+                Open studies
               </span>
             </Link>
 
@@ -127,10 +127,10 @@ const Landing: React.FC = () => {
                 Self-host
               </h2>
               <p className="mt-2 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">
-                Deploy the MIT-licensed application to your own Cloudflare account with your own provider keys.
+                Install the MIT-licensed app on your own Cloudflare account with your own AI provider keys and Cloudflare AI Gateway.
               </p>
               <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
-                View deployment guide
+                See what you need
               </span>
             </Link>
           </section>

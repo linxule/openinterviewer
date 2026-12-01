@@ -1,61 +1,73 @@
 # OpenInterviewer
 
-OpenInterviewer runs qualitative research interviews in which an AI interviewer asks your questions and follows up on participants' answers. You install it on your own Cloudflare account, share a link with participants, and read, analyze and export the transcripts.
+OpenInterviewer runs qualitative research interviews in which an AI interviewer asks your questions and follows up on participants' answers. You run it on your own Cloudflare account, share participant links, and read, code, compare, and export the transcripts.
 
-It is for researchers who want to run adaptive interviews at scale and keep the data in an account they control. You do not need to be a developer to install it or run a study.
+We built it for researchers who run adaptive interviews under their own ethics approval and keep every record in their own account. You do not need to write code to install it or run a study.
 
-## What you need
+## Try the demo
 
-- a Cloudflare account on the Workers Paid plan
-- an API key from Google Gemini, Anthropic Claude, OpenAI or OpenRouter
-- 2 Cloudflare AI Gateway tokens, which the [install guide](docs/install.md) explains
-- a computer with git and Node.js 24.19 or newer, to run the installer
+[Try the live scripted demo](https://open-interview.linxule.com/demo) in your browser with no sign-in and no AI requests. You walk through a participant's consent page, adaptive interview, and thank-you reference using pre-written data. You can also inspect all 5 study places (Overview, Protocol, Interviews, Analysis, and Files) in Paper and Night. Every installation serves this same walkthrough at `/demo`.
 
-## Try it without installing
+To test the full app on your computer without accounts or API keys, [run OpenInterviewer locally with simulated replies](docs/development.md#run-the-application-locally).
 
-Every installation has a demo at `/demo` that needs no sign-in. It walks through a made-up interview and the notes a researcher would get from it. Every answer in it is pre-written: it calls no AI and saves nothing.
+## What you can do
 
-To run the whole application on your own computer, with made-up AI replies and no accounts, see [run the application locally](docs/development.md#run-the-application-locally).
+With OpenInterviewer, you can:
 
-## Install it on your own Cloudflare account
-
-Follow the [install guide](docs/install.md). It ends with you signed in to your installation.
-
-## Run a study
-
-Follow the [research guide](docs/research-guide.md): create a study, write your consent text, share links, analyze interviews and export your data.
-
-## Look after an installation
-
-To update, back up, restore or repair an installation, use the [operator runbook](docs/operations/runbook.md). The [installer reference](docs/operations/installer.md) lists every installer command and option. If you are upgrading from 5.4.x, follow [upgrade to 6.0](docs/operations/upgrade-to-6.md).
-
-An AI agent that operates an installation can use the [agent skill](skills/openinterviewer-cloudflare/SKILL.md).
+- compose a study from blocks, including consent clauses, the interview guide, interviewer instructions, the thank-you page, the codebook, and models
+- preview the exact participant consent page beside the editor in up to 6 languages (English, Chinese, French, Japanese, Korean, and Spanish)
+- practice an unsaved draft in your browser without recording an interview
+- let participants type or speak their answers while the server saves each turn before the interviewer replies
+- let participants finish from the first turn, resume in the same browser, or leave and delete their answers immediately
+- mark and code passages by hand and attach memos to studies, interviews, passages, codes, and findings
+- request single-interview readings, run cross-interview comparisons with quote citations, and ask questions across transcripts
+- work in projects with teammates as Owner, Can edit, or Can read through Cloudflare Access email sign-in
+- connect Claude Code or Codex to `/mcp` to set up studies, manage participant links, and read exports with 4 built-in skills
+- export everything in open formats (`Markdown`, `CSV`, `JSON`, and `JSON Lines`) with no limit on interview count
 
 ## What happens to participants' data
 
-- Every new study starts with editable consent text stating that an AI interviewer conducts the conversation, and you see the exact participant consent page beside the editor in every study language.
-- Interview text goes to the AI provider chosen for the task, through the installation's own Cloudflare AI Gateway, which keeps no logs and no cache.
-- Studies, turns, passages, memos and readings are stored in the installation's own Cloudflare account.
-- Each interview turn and each model reading or comparison records the AI provider, the model requested and the model the provider reported serving. Exports include all of them in open formats (`Markdown`, `CSV`, `JSON` and `JSON Lines`) with no interview-count cap.
+When you run a study:
 
-The research guide explains [what happens to participants' data](docs/research-guide.md#what-happens-to-participants-data) in full.
+- you write the consent clauses yourself and preview the exact consent page participants read
+- interview and analysis requests go through your Cloudflare AI Gateway with logging and caching turned off
+- studies, turns, passages, readings, comparisons, and memos stay in one SQLite Durable Object in your Cloudflare account
+- each turn, reading, and comparison records the provider, requested model, and served model for your methods section
+
+Read [what happens to participants' data in the research guide](docs/research-guide.md#what-happens-to-participants-data) for storage jurisdictions, provider retention flags, and voice input options.
+
+## What you need to install it
+
+To install OpenInterviewer, you need:
+
+- a Cloudflare account on the Workers Paid plan with Cloudflare Zero Trust enabled
+- a custom domain on that Cloudflare account
+- an API key from Google Gemini, Anthropic Claude, OpenAI, or OpenRouter
+- 2 Cloudflare AI Gateway tokens (see [the 2 AI Gateway tokens in the install guide](docs/install.md#the-2-ai-gateway-tokens))
+- git and Node.js 24.19 or newer on your computer
+
+## Guides
+
+Follow the guide for your task:
+
+- [install OpenInterviewer](docs/install.md) to set up a new installation on your Cloudflare account
+- [run a study with the research guide](docs/research-guide.md) to write consent clauses, collect interviews, analyze transcripts, and export files
+- [maintain an installation with the operator runbook](docs/operations/runbook.md) to verify readiness, update releases, and run backups or restores
+- [check the installer reference](docs/operations/installer.md) for every installer command, option, exit code, and refusal
+- [upgrade from 5.4.x to 6.0.0](docs/operations/upgrade-to-6.md) for the one-way migration from 5.4.6
+- [use the Cloudflare operator skill](skills/openinterviewer-cloudflare/SKILL.md) when an AI coding agent runs the installer or operator CLI for you
 
 ## What changed
 
-Read the [release notes](docs/releases/). The latest is [6.0.0](docs/releases/v6.0.0.md).
+Read the [release notes](docs/releases/), including what changed in [OpenInterviewer 6.0.0](docs/releases/v6.0.0.md).
 
 ## Contribute
 
-Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) and the repository map in [`AGENTS.md`](AGENTS.md). The [development guide](docs/development.md) lists the checks, test lanes and release steps.
+Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) and the architecture map in [`AGENTS.md`](AGENTS.md). Read the [development and verification guide](docs/development.md) for the test lanes, local preview, and release steps.
 
 ## Acknowledgments
 
-Thank you to [@8888oukaouka-spec](https://github.com/8888oukaouka-spec) for the
-[openinterviewerver02 fork](https://github.com/8888oukaouka-spec/openinterviewerver02),
-its study-deletion prototype and historical-analysis change, and the research
-workflow proposal that helped shape v5's evidence exploration, and for the ideas
-behind interview languages, voice input, Markdown export (5.1) and projects (5.3). See
-[the acknowledgments](docs/acknowledgments.md) for the contributions and source commits.
+Thank you to [@8888oukaouka-spec](https://github.com/8888oukaouka-spec) for the [openinterviewerver02 fork](https://github.com/8888oukaouka-spec/openinterviewerver02), which inspired study deletion, historical comparisons, and transcript exploration. Her fork and workflow notes also shaped interview languages, voice input, `Markdown` exports, and projects. Read the [full acknowledgments](docs/acknowledgments.md) for the history of each contribution and source commit.
 
 ## License
 
