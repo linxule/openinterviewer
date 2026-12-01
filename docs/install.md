@@ -9,11 +9,11 @@ For every installer option and every refusal, see the [installer reference](oper
 ## What you need before you start
 
 - A Cloudflare account on the Workers Paid plan, which is the plan OpenInterviewer is supported on. The Free plan limits each request to 10 ms of CPU time, which is too little for OpenInterviewer.
-- A `workers.dev` subdomain on that account. You can see it, or set one up, in the Cloudflare dashboard under **Workers & Pages**, then **Account details**. Your installation's web address uses it.
+- Cloudflare Zero Trust (Access) on that account, so researchers sign in with their email address while `/p/*` participant links bypass Access, and a custom domain routed to the installation's Worker (`workers.dev` is disabled so Access cannot be bypassed).
 - An API key from at least one AI provider: Google Gemini, Anthropic Claude, OpenAI or OpenRouter. Create it on the provider's own website. The provider bills this key for every interview and analysis.
 - 2 Cloudflare API tokens for AI Gateway, both created for the account you install into. Every AI request your installation makes goes through your own Cloudflare AI Gateway.
 - A computer with git, Node.js 24.19 or newer, and a terminal.
-- An administrator password for signing in. It must be at least 16 characters. It can be up to 1,009 characters if it uses only plain English letters, numbers and symbols, and fewer if it uses other characters. Do not reuse it anywhere else.
+- The email address of the first installation owner, who can create projects and invite collaborators.
 
 ### The 2 AI Gateway tokens
 
@@ -119,15 +119,10 @@ Paste the management token and press Enter. Nothing appears while you paste. The
 Choose where the installer should save your operator token. The operator token lets you run maintenance commands later, such as backups. The installer writes it once to a new file. The file must be outside the `openinterviewer` folder, and must not exist yet. The [installer reference](operations/installer.md#where-the-operator-token-goes) lists the other rules. This example puts it in your home folder:
 
 ```bash
-npm run setup:cloudflare -- apply --install acme --env production --provider gemini --jurisdiction eu --operator-token-file ~/openinterviewer-acme-operator-token --yes
+npm run setup:cloudflare -- apply --install acme --env production --origin https://interviews.example.org --provider gemini --jurisdiction eu --operator-token-file ~/openinterviewer-acme-operator-token --yes
 ```
 
-The installer asks for 4 secrets, one at a time. Nothing appears while you type or paste:
-
-1. `ADMIN_PASSWORD (input hidden): ` your administrator password
-2. `ADMIN_PASSWORD again (input hidden): ` the same password again
-3. `GEMINI_API_KEY (input hidden): ` your provider key (the name matches your provider: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`)
-4. `CF_AI_GATEWAY_TOKEN (input hidden): ` your Run token
+The installer asks for your provider key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`), your AI Gateway Run token (`CF_AI_GATEWAY_TOKEN`), and any installation credentials not passed on standard input. Nothing appears while you type or paste.
 
 The installer then creates your installation step by step and prints a line for each step. One line says:
 
@@ -139,7 +134,7 @@ When it finishes, it prints:
 
 ```text
 Installation acme (production) is ready.
-  URL        https://oi-acme.<your-subdomain>.workers.dev
+  URL        https://interviews.example.org
 ```
 
 followed by lines for the Worker, AI Gateway, version and receipt. The URL is your installation's web address. Write it down.
@@ -149,12 +144,8 @@ If you keep your secrets in a password manager that can print them, you can pass
 ### 9. Sign in for the first time
 
 1. Open your installation's web address in a browser.
-2. Select **Researcher sign in**. You can also go straight to the address followed by `/login`.
-3. On the **Researcher Login** page, type your administrator password in **Password** and select **Login**.
-
-You see **My Studies**, with **No Studies Yet**. Your installation is ready. You stay signed in on that browser for 7 days, or until you select **Log out**.
-
-If the page says "Invalid password", check the password and try again. After too many failed attempts it says "Too many sign-in attempts. Please wait before trying again."
+2. Sign in through Cloudflare Access with the installation owner's email address (using a one-time code or an identity provider configured in Cloudflare Zero Trust).
+3. Set your display name on first visit, then select **Create project** to create your first project and invite teammates as **Owner**, **Can edit** or **Can read**.
 
 ## Keep your records safe
 

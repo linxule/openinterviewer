@@ -1,347 +1,227 @@
 # Research guide
 
-This guide takes you through a study in OpenInterviewer, from signing in to exporting your data. It is for researchers. It assumes someone has already installed OpenInterviewer: if not, start with the [install guide](install.md).
+This guide walks through running a study in OpenInterviewer 6.0, from signing in to reading transcripts and exporting your files. It assumes OpenInterviewer is already installed on your Cloudflare account; if not, start with the [install guide](install.md).
 
-The sections follow the order you will need them:
+The sections follow the order of a study:
 
-1. [Sign in](#sign-in)
-2. [Create a study](#create-a-study)
-3. [Write your consent text](#write-your-consent-text)
-4. [Set up the interviewer](#set-up-the-interviewer)
-5. [Choose the AI model and how much it reasons](#choose-the-ai-model-and-how-much-it-reasons)
-6. [Preview the study](#preview-the-study)
-7. [Share a participant link](#share-a-participant-link)
-8. [Change a study after you start collecting](#change-a-study-after-you-start-collecting)
-9. [Watch interviews arrive](#watch-interviews-arrive)
-10. [Read each interview and its analysis](#read-each-interview-and-its-analysis)
-11. [Analyze several interviews together](#analyze-several-interviews-together)
-12. [Ask questions with Explore](#ask-questions-with-explore)
-13. [Export your data](#export-your-data)
+1. [Sign in, projects and roles](#sign-in-projects-and-roles)
+2. [Create a study and edit its protocol](#create-a-study-and-edit-its-protocol)
+3. [Write consent text and participant pages](#write-consent-text-and-participant-pages)
+4. [Shape the interview guide and instructions](#shape-the-interview-guide-and-instructions)
+5. [Choose models, reasoning, languages and voice](#choose-models-reasoning-languages-and-voice)
+6. [Try your draft before saving](#try-your-draft-before-saving)
+7. [Save versions and work with teammates](#save-versions-and-work-with-teammates)
+8. [Share participant links and manage collection](#share-participant-links-and-manage-collection)
+9. [Read interviews, mark passages and request readings](#read-interviews-mark-passages-and-request-readings)
+10. [Compare interviews, ask questions and write memos](#compare-interviews-ask-questions-and-write-memos)
+11. [Download your files and delete a study](#download-your-files-and-delete-a-study)
 
-Reference sections follow: [what happens to participants' data](#what-happens-to-participants-data), [text for your ethics application or methods section](#text-for-your-ethics-application-or-methods-section), languages, voice, projects, limits, the sample study and the interviewer's built-in instructions.
+Reference sections follow: [what happens to participants' data](#what-happens-to-participants-data), [facts for your methods section](#facts-for-your-methods-section), [languages](#offer-the-interview-in-other-languages), [voice input](#let-participants-speak-their-answers), [AI request limits](#limits-on-the-ai-requests-you-start), [the sample study](#load-the-sample-study), and [question-craft instructions](#the-interviewers-built-in-instructions).
 
-## Sign in
+## Sign in, projects and roles
 
-1. Open your installation's web address and select **Researcher sign in**.
-2. Type the administrator password in **Password** and select **Login**.
+Open your installation's web address and sign in through Cloudflare Access with your email address. On your first visit, set the display name that appears beside versions, codes, passages and memos you create.
 
-You see **My Studies**, the list of your studies. You stay signed in on that browser for 7 days, or until you select **Log out**. Every researcher on an installation signs in with the same administrator password.
+Every study belongs to a project. The **Studies** page lists studies under their project, and selecting the project's name opens the project page with its studies, **People** and **Download project**:
 
-## Create a study
+- **Installation owners** can open **Installation** (`/installation`) to see readiness in plain words, load or clear the sample study, manage installation owners, create projects, and copy a study into a project.
+- **Project roles** are **Owner**, **Can edit** and **Can read**:
+  - **Owner** can edit studies, invite or remove members, change roles, transfer ownership, rename or delete an empty project, and delete a study.
+  - **Can edit** can create and edit studies, manage links and collection, mark passages, add codes and memos, run readings and comparisons, and download all files.
+  - **Can read** sees "You can read this project" in the study header, can read every place, transcript, reading, comparison and memo, and can download all study and project files. Write controls and new paid AI actions are absent.
+- Inviting a teammate adds their email and role and shows the address to send them; OpenInterviewer does not send invitation email. Removing a member refuses their next request while keeping their name on work they already authored.
 
-1. On **My Studies**, select **Create Study**. The **Study Setup** page opens.
-2. Under **Study Details**, fill in **Study Name** and **Research Question**. Both are required. **Researcher Contact** is optional: participants see it on the consent page and after they finish.
-3. Work through the other sections, described in the rest of this guide. To see a filled-in study first, select **Load Example**.
-4. Select **Save Study**. The button reads **Saved** once your changes are stored.
+The shell header also includes a **Night** / **Paper** toggle for researcher screens. Participant pages always appear on paper.
 
-You can save a draft before your installation has a key for the provider you chose. You need the key to preview the study and to create a participant link. While the installation has no key for a study's provider, participants cannot open the study: its link page says the study is not available yet. <!-- CONFIRM -->
+## Create a study and edit its protocol
 
-## Write your consent text
+Inside a project, select **New study** to open a study in **Protocol**. Every study has five places in its header:
 
-Write your consent text in the **Consent Text** section. Participants read it exactly as you write it. If you leave it blank, OpenInterviewer writes one from your research question when you save. That default text says: "An AI interviewer conducts this conversation, and your responses are processed by AI services chosen by the researcher." You can edit it.
+- **Overview** (`/studies/<id>`): collection status, active interview counts, participant links, recent interviews and the study memo.
+- **Protocol** (`/studies/<id>/protocol`): the study's consent page, interview guide, interviewer instructions, thank-you page, codebook, settings and version history.
+- **Interviews** (`/studies/<id>/interviews`): permanent numbered interviews (`Interview 1`, `Interview 2`, …), search by number, participant reference or words, and individual interview pages.
+- **Analysis** (`/studies/<id>/analysis`): codebook, marked passages across interviews, the code-by-interview matrix, cross-interview comparisons and **Ask**.
+- **Files** (`/studies/<id>/files`): full study and project downloads, individual open-format tables, rendered consent pages for every version and language, and (for the project owner) **Delete study**.
 
-**What participants will read** shows your text as it will appear.
+You can save a study protocol before your installation holds an API key for its chosen provider. While a provider key is missing, **"Try it"** and participant sessions for that provider are unavailable, and opening a participant link tells the participant that the study is not available yet.
 
-The consent page always adds these, whatever your text says:
+## Write consent text and participant pages
 
-- the study name and an outline of the interview: background questions, your core questions, possible follow-up questions and a final feedback question
-- "Estimated time: 10-15 minutes", which is the same for every study <!-- CONFIRM -->
-- a data notice that starts: "The interviewer is an AI system. Your responses are processed by AI services the researcher has chosen."
-- if the study offers voice input, a sentence saying who turns speech into text
-- a sentence naming you as the study's data controller and asking participants to contact you about retention, access and deletion
-- your researcher contact, if you gave one
+In **Protocol**, the consent page and thank-you page are ordered blocks of clauses that you edit directly, move with keyboard-accessible row controls, or remove. Use **Paste your consent text** to split pasted text into one block per paragraph in source order without rewording.
 
-The participant agrees by selecting **I consent — begin the interview**. OpenInterviewer records a fingerprint (a hash) of the consent text they accepted and the time they accepted it.
+Beside the consent and thank-you blocks sits the live participant page preview, rendered by the same component participants see in each of the study's languages:
 
-The page names no AI provider or model, and says nothing about where AI requests are processed. Your installation's Cloudflare AI Gateway may process requests at any location, including outside the European Union, whatever storage location was chosen at install. To tell participants which provider or model you use, or where their answers are processed, write it in your consent text.
+- New studies start with editable clauses stating the study purpose, that an AI interviewer conducts the conversation and AI services chosen by the researcher process responses, and how to reach the researcher.
+- When voice input or a setting has a matching disclosure clause, **Protocol** offers **Add this sentence** once rather than inserting hidden text at run time.
+- There is no fixed time estimate added by the app. Include your own duration in a consent clause if you want participants to see one.
+- Your installation's Cloudflare AI Gateway may process requests at any location, including outside the European Union, regardless of the Durable Object storage jurisdiction chosen at install. The consent page names no provider, model or location unless your clauses state them.
 
-You can also write the text participants see after they finish, in **Thank-You Screen**. If you leave it blank, they see a short default.
+## Shape the interview guide and instructions
 
-## Set up the interviewer
+Under **Interview guide** and **Interviewer instructions** in **Protocol**:
 
-You shape the interview in these sections of **Study Setup**:
+- **Interview guide** holds ordered items: opening items, your questions, profile fields to gather (placed wherever you want them in the flow), and closing items. **Paste your interview guide** splits pasted lines in source order without rewording.
+- **Interviewer instructions** holds one or more plain-text blocks sent as the stable prefix of every interviewer turn. New studies start with one short default block:
 
-- **Profile Fields**: background facts the interviewer gathers first, such as current role or industry. Select **Add Custom** to add your own, and mark each one required or optional.
-- **Core Questions**: the questions every interview covers. Select **Add Question** to add one.
-- **Topic Areas**: areas the interviewer may explore. Select **Add Topic** to add one.
-- **Interview Structure**: choose **Cover every question (Structured)**, **Balance coverage and depth (Standard)** or **Go deep (Exploratory)**.
-- **Interviewer Manner**: how the interviewer phrases questions. By default it asks brief, open, non-leading questions, one at a time, without praise. Start from a preset (**Neutral**, **Warm**, **Formal**, **Plain language** or **Concrete incidents**) or write your own instructions, up to 4,000 characters. Participants never see them.
+  > Ask one question at a time. Follow the guide, but do not ask about something the participant has already explained. When an answer is general, ask for a specific occasion. Use their words. If they decline, move on. If they want to finish, finish.
 
-Your manner instructions go to the AI word for word with every turn. They can override the built-in question craft, such as asking one question at a time. They cannot change the interview's phases, its ending or the profile fields it collects. Instructions steer the AI but do not bind it.
+- **Add instructions** lets you insert starting templates into your draft — such as planned probes, structured order, reflecting back, closing summary, debrief, support information, neutral stance, concrete incidents, plain language, or the 5.x `QUESTION CRAFT` block — which you can then edit freely.
 
-2 examples you can paste into **Instructions to the interviewer**:
+## Choose models, reasoning, languages and voice
 
-- "Use polite (desu/masu) register." This changes how the interviewer speaks in Japanese. The language itself is a [study setting](#offer-the-interview-in-other-languages).
-- "Ask two short, open questions per turn. Do not suggest answers or evaluate responses." This overrides the one-question rule. Preview the study to check the result.
+In **Settings** inside **Protocol**:
 
-The full built-in instructions are at the end of this guide, in [the interviewer's built-in instructions](#the-interviewers-built-in-instructions).
+- **Models** can be chosen for `conversation`, `reading`, `crossCase` and `followUp` across Google Gemini, Anthropic Claude, OpenAI and OpenRouter (including custom `provider/model` IDs on OpenRouter). Every request goes through your installation's Cloudflare AI Gateway. A saved study keeps its chosen model IDs even if later releases update the suggested list.
+- **Interviewer reasoning** sets **Low (default)** or **Medium** for conversation turns. Readings and comparisons always run at medium.
+- **Unfinished interviews** sets whether sessions that end without concluding (`timed-out`, `ended-by-researcher`, `link-revoked`, `abandoned`) are set to `keep` (marked **Unfinished**) or `discard`. A participant who selects **Finish** is always treated as complete and kept; a participant who selects **Leave and delete** always deletes their turns immediately.
+- **Study colour** previews the study's accent ground live in the frame before you save.
 
-## Choose the AI model and how much it reasons
+## Try your draft before saving
 
-In **AI Provider**, choose the provider and the model. Every request goes through your installation's Cloudflare AI Gateway. You can only choose providers whose key your installation holds. If a study's provider has no key, the section says so, for example "Anthropic Claude is not available", and shows the command that adds the key. Ask whoever runs your installation to run it, as the [operator runbook](operations/runbook.md#add-replace-or-remove-provider-keys) describes.
+Select **Try it** in **Protocol** to run a practice interview against your current unsaved draft. Practice turns use the draft's conversation model and count toward [researcher AI request limits](#limits-on-the-ai-requests-you-start), without saving a version or creating an interview record in **Interviews**.
 
-The **Model** list shows suggested models for each provider. For OpenRouter, you can also choose **Custom provider/model ID…** and type any OpenRouter model ID in the form `provider/model`.
+## Save versions and work with teammates
 
-A study keeps the model you saved. If a later release no longer lists it, the form shows it as "(saved; not one of the listed models)" and keeps using it. If the provider stops serving a model, interview turns and analysis that use it fail with the provider's error. Choose another model when that happens.
+Selecting **Save** writes a new immutable **version** (version 1, version 2, and so on) attributed to you, and confirms: "Anyone opening the participant link now will see version N." Working drafts stay isolated in the browser per person, study and starting version.
 
-**Interviewer reasoning** sets how much the AI reasons before each reply to a participant:
+If a collaborator saved a new version while you were editing from the same starting version, **Protocol** keeps your draft and shows what their saved version says beside what your draft says where they differ. Choose **Use saved version** or **Save my draft as the next version**; nothing is silently merged.
 
-- **Low (default)** keeps replies quick.
-- **Medium** can improve follow-up questions, but each reply is slower and costs more.
+## Share participant links and manage collection
 
-Analysis always runs at medium. A custom OpenRouter model ignores this setting and runs at its own default.
+On **Overview**, create named participant links with an optional expiry chosen per link. Copy a new link's address when it is shown; only its hash is stored, so the full address cannot be shown again.
 
-## Preview the study
+### What participants experience
 
-Before you share a link, select **Preview** at the top of **Study Setup**, or **Preview Saved Study** at the bottom. You take the interview as a participant would, then see a preview of the analysis.
+1. Opening `/p/<code>` offers the study's language selector (when multilingual) and the current version's consent page, bound to that version.
+2. Selecting the consent button opens the interview and generates the opening turn.
+3. Each sent answer is stored on the server before the provider is called and marked **Saved** as soon as the store records it (up to 20,000 characters per answer, with a 120,000-character transcript budget).
+4. Reopening the same link in the same browser while the session is open (up to 24 hours idle or 7 days from consent) offers **Continue** or **Start a new one**. On a shared lab computer, create one link per participant so the next person does not see **Continue** on the previous browser session.
+5. **Finish** is available from the first turn and requires no extra save screen. **Leave and delete** deletes the session's turns immediately.
+6. When an interview is kept, the ending screen displays the thank-you page and an 8-character reference (`shortInterviewId`) that the participant can quote if they write to you later.
 
-Preview runs the study as you last saved it, so save first. Preview interviews are not added to your study data. They do count toward your [AI request limits](#limits-on-the-ai-requests-you-start), and your provider charges for them.
+### Live edits, pausing, ending active sessions and revoking links
 
-## Share a participant link
+| Action | Not yet started | On the consent page | Interview in progress |
+| --- | --- | --- | --- |
+| Save a new version | Gets the new version | Keeps the offered version | Continues on its version |
+| Pause new interviews | Sees study is not taking new participants | Refused at consent | Continues and can finish |
+| End all interviews now | — | — | Ends immediately as `ended-by-researcher`, kept or deleted per its version's rule |
+| Revoke a link | Sees link no longer works | Refused at consent | Sessions from that link end as `link-revoked`, per their version's rule |
+| Link expires | Sees link has expired | Refused at consent | Continues and can finish |
 
-1. On **Study Setup**, save the study.
-2. Under **Participant Link**, select **Generate Participant Link**.
-3. Select **Copy** and send the link to your participants.
+## Read interviews, mark passages and request readings
 
-Copy the link when you create it. You cannot see it again later.
+**Interviews** lists kept interviews by their permanent study number (`Interview 1`, `Interview 2`, …), end date and ending (**Complete**, **Participant chose Finish**, **Time limit reached**, **Ended from the study page**, **Link revoked**, or `unknown` for 5.x records). Deleting `Interview 3` removes its turns, passages, readings and memos and leaves `Interview 4` numbered `4`. Search accepts an interview number, a participant's 8-character reference (showing all matches if more than one shares those 8 characters), or words in the transcript.
 
-To create more links, open the study, select **Study settings**, then **Generate New Link** under **Link Management**. **Generated links** lists every link with its status: **Active**, **Revoked**, **Expired** or **Globally disabled**.
+Inside an interview:
 
-In **Link Settings**, **Link Expiration** sets how long new links work: **Never expire**, or 7, 30 or 90 days after you create them.
+- **Mark passages without waiting for AI**: every participant answer has a keyboard- and screen-reader-accessible **Mark a passage** action (selecting text with a pointer is a shortcut to the same action). Choose exact character offsets, apply a code from the codebook or add a new code (`addCode` writes a codebook-only version), and attach memos.
+- **Model readings**: complete interviews automatically queue a first reading, and **Get a new reading** adds a new reading generation using the study's `reading` model. Each reading produces a summary and suggested passages with exact character offsets (or marks a quote "Not found in the transcript" without underlining it). You can exclude or recode any passage; human passages stay on the interview across reading generations and are never sent into single-interview reading prompts.
+- When a provider call was interrupted after starting, the run settles as needing recovery so you never pay twice automatically; starting a new reading makes an explicit new request.
 
-To test a link, open it in a private browser window and take the interview yourself. This is a real interview: it is saved and analyzed like any other.
+## Compare interviews, ask questions and write memos
 
-### What participants do
+In **Analysis**:
 
-1. Open the link. If the study offers more than one language, choose one.
-2. Read the consent page and select **I consent — begin the interview**.
-3. Answer the interviewer's questions.
-4. Select **Continue to save interview** at the end, or **Finish early** to stop sooner.
-5. Wait for "Your responses have been saved. It is now safe to close this tab."
+- **Codebook and passages** show every code (with who added it), marked passages across interviews, who corrected or excluded a passage, and a computed **code-by-interview matrix** that makes no model call.
+- **Comparisons** (`cross-case` runs) analyze selected interviews using the effective passages of each interview's latest reading (excluding rejected passages and applying recodes) plus each human-marked passage once. Every comparison records its exact input snapshot in `run_sources`, reports distinct interview counts in plain words ("Supporting passages from X of Y interviews · challenging passages from Z · no passage cited from W"), and offers **Start a follow-up study** beside each finding. If a source interview is later deleted, its words leave `run_sources` and the comparison notes how many interviews were deleted after it ran.
+- **Ask** answers free-form questions directly over up to 100 selected transcripts with located citations, keeping saved answers in the study notebook.
+- **Memos** can be written on the study (**Overview**), an interview, a passage, a code or a comparison finding; authors can edit or delete their own memos.
 
-If saving fails, the participant keeps the tab open and selects **Retry save**. Once it is saved, they can close the tab. Analysis runs afterwards and does not need them.
+## Download your files and delete a study
 
-## Change a study after you start collecting
+Open the study's **Files** place (`/studies/<id>/files`), or select **Download project** on the project page. Every member with **Owner**, **Can edit** or **Can read** access can download every format:
 
-You can edit a study at any time: open it, select **Study settings**, then **Edit study**. When you save a change, **Study Setup** reminds you: "Saving changes keeps completed interviews as they were collected. Anyone in the middle of an interview will have to start again."
+| Download | Endpoint / Place | Contents |
+| --- | --- | --- |
+| **Download study archive (.zip)** | **Files** (`/api/export/studies/<id>?format=zip`) | Full study package in open formats with `manifest.json` |
+| **Transcripts (.md)** | **Files** (`?format=transcripts`) | Combined plain-fact Markdown transcripts with turn numbers and metadata |
+| **Interviews (.csv)** | **Files** (`?format=interviews-csv`) | One row per interview: number, reference, version, ending, language, consent facts, turn/passage/reading counts |
+| **Turns (.csv)** | **Files** (`?format=turns-csv`) | One row per turn across all interviews, with 1-based position, speaker, text and turn execution provenance |
+| **Readings (.csv)** | **Files** (`?format=readings-csv`) | One row per model reading or 5.x synthesis, with requested/served model and summary |
+| **Passages (.csv)** | **Files** (`?format=passages-csv`) | One row per human or model passage, with span offsets, effective code, exclusion state and author/decision attribution |
+| **Codes (.csv)** | **Files** (`?format=codes-csv`) | Current codebook with definitions and creator names |
+| **Memos (.csv)** | **Files** (`?format=memos-csv`) | Every study, interview, passage, code and finding memo with target and author name |
+| **Study record (.json)** & **Interviews (.jsonl)** | **Files** (`?format=json`, `?format=jsonl`) | Structured study protocol/versions/comparisons/memos JSON, and one self-contained JSON record per interview line |
+| **Consent pages (.md)** | **Files** (`?format=consent&version=<v>&language=<lang>`) | Exact rendered participant consent page for each protocol version and language (**View** on paper in **Files** or **Download**) |
+| **Download project (.zip / .md)** | **Files** or Project page (`/api/export/projects/<id>?format=zip\|transcripts`) | Every study in the project streamed into one archive with `project-manifest.json` or one combined Markdown document |
 
-When you save a change:
+Each study archive `.zip` contains `README.md` (plain-fact data dictionary), `study.json`, `consent/version-<v>-<lang>.md` for every version with rendered consent pages, `instructions/version-<v>.md` for every version's interviewer instructions, `transcripts.md`, `interviews.jsonl`, `interviews.csv`, `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv` (plus `legacy-5x/` when 5.x syntheses, aggregates or explorations exist), and `manifest.json` written last with SHA-256 digests and row counts.
 
-- The study's revision number goes up by one.
-- Links you have shared keep working. Anyone who opens one afterwards sees the study as it is now, including your new consent text.
-- Completed interviews keep the settings, consent text and revision they were collected under.
-- A participant in the middle of an interview cannot continue. They see "This study was updated, so this interview cannot continue. Reopen your study link and start again." What they already wrote stays on their screen, but it is not saved.
-
-Saving without any change does not change the revision.
-
-To avoid restarting anyone's interview, make changes before you share links, or pause the study first.
-
-### When a link expires
-
-An expired link stops new participants from starting. A participant who opened it before it expired can finish and save their interview: their session lasts up to 4 hours. To stop participants who are already inside, revoke the link or pause participant access, as described below.
-
-Expired links stay in **Generated links** for a while, and you can revoke them there.
-
-### Pause, resume or revoke
-
-- To stop everyone, including participants in the middle of an interview, open **Study settings** and use the **Participant Access** switch. It shows **OPEN · PAUSE** while open and **PAUSED · RESUME** while paused. Pausing does not change the revision, and your links work again when you resume.
-- To stop one link, select **Revoke** next to it in **Generated links**. Anyone using that link stops, including participants in the middle of an interview. A revoked link does not work again.
+Export v2 has **no 500-interview or 1,000-interview cap**: interviews stream in pages from a snapshot digest, and if the study changes while an export is streaming, the stream aborts before writing `manifest.json` or the completion footer so a partial or mixed download never looks complete. CSV cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` against spreadsheet formula execution; `interviews.jsonl` and `study.json` carry the raw strings.
 
 ### Delete a study
 
-<!-- CONFIRM -->
-Open **Study settings**, go to **Danger Zone** and select **Delete study**. Select **Continue to permanent deletion**, tick the confirmation and select **Permanently delete study and data**.
-
-This deletes the study, its interviews, analyses, links, aggregate analysis and Explore notebook from your installation. It cannot delete files you have already downloaded, backups the operator holds, or requests already sent to an AI provider.
-
-## Watch interviews arrive
-
-Open the study from **My Studies**. The **Interviews** tab lists every saved interview with when it was conducted and its analysis status. The page does not refresh by itself: reload it to see new interviews.
-
-**Interviews**, at the top of every page, lists interviews from all your studies.
-
-## Read each interview and its analysis
-
-Select an interview to open it. You see:
-
-- the **Transcript** and **Analysis** tabs
-- **Conducting provider and model**: the provider and model the study was set to use when the interview was saved
-- the interviewer instructions in force when it was saved
-- **Download transcript** and **Download JSON**
-
-Analysis starts by itself after the participant saves. The **Analysis** tab shows its state:
-
-- **Analysis pending** or **Analysis queued**: waiting to start
-- **Analysis running**: in progress
-- **Analysis failed**: select **Run analysis**
-- **Analysis needs recovery**: the request may have reached the provider, but OpenInterviewer could not confirm the result. See [when analysis needs recovery](#when-analysis-needs-recovery).
-
-To analyze every interview still waiting in a study, select **Analyze N pending** on the **Interviews** tab, where N is the number waiting.
-
-Analysis uses the study's provider and model at the time it runs. If you change the model after an interview was collected, analyzing it again uses the new model. The analysis records the model it asked for and the model the provider reported serving.
-
-### When analysis needs recovery
-
-The interview is saved. The page says: "This interview is saved, but we could not confirm the analysis result. Running it again may make another paid provider request." Select **Run analysis again** when you are ready to pay for that request.
-
-## Analyze several interviews together
-
-On the study's **Overview** tab, **Aggregate Analysis** looks for themes across interviews.
-
-1. Select **Choose analysis dataset** to pick which interviews to include, by revision, by interview or by profile field. Without a choice, it uses the interviews from the study's current revision.
-2. Select **Analyze selected interviews**. It reads **Re-analyze selected interviews** once there is a result.
-
-Every selected interview needs a finished analysis first. One analyzed interview is enough.
-
-After an aggregate analysis, **Create Follow-up Study** drafts a new study from its findings, for you to review and save.
-
-## Ask questions with Explore
-
-The **Explore** tab answers your own questions about the interviews in one study, with quotations from the transcripts.
-
-1. Under **Choose the research dataset**, pick the interviews: by revision, by interview or by profile field. Select **Apply dataset selection**.
-2. Under **Ask of the selected transcripts**, write your question. For example, ask for provisional groupings of participants, common concerns, unexpected themes, or evidence for and against a hypothesis.
-3. Read the answer. It separates quotations that support, challenge or leave the answer uncertain.
-
-Explore reads the saved transcripts, including interviews whose own analysis is pending or failed. A quotation it finds in a transcript is real. That does not prove its interpretation is right or that a theme is common.
-
-Each answer is saved in the **Study notebook** with your question, the interviews it read and the model that answered. You can select **Download answer** or **Continue from this question**.
-
-Explore reads at most 100 interviews in one question, and less if they are long. If your selection is too large, it refuses before contacting the provider: choose fewer interviews or export them. It never samples your selection without telling you. Each study keeps at most 500 answers.
-
-If an answer is interrupted, it is marked as needing recovery. Select **Start a new paid attempt** to try again; the provider charges for it.
-
-## Export your data
-
-| What you want | Where to find it | What you get |
-| --- | --- | --- |
-| Everything in one study | **Study settings**, then **Export this study** | A ZIP file |
-| Every study, or one chosen study | **Interviews** page, then **Export All** or **Export selected study** | A ZIP file |
-| Transcripts to read | **Study settings**, then **Export transcripts (.md)** | One Markdown file |
-| A project's transcripts | **···** next to the project on **My Studies**, then **Export transcripts** | One Markdown file |
-| One interview | The interview page, **Download transcript** or **Download JSON** | One file |
-
-Each ZIP file contains:
-
-| File | What it holds | Open it with |
-| --- | --- | --- |
-| `analysis/README.md` | The data dictionary: what every column and field means | Any text editor |
-| `analysis/interviews.csv` | One row per interview: study settings at collection, AI models used, consent record, analysis summary and one column per profile field | A spreadsheet |
-| `analysis/interviews.jsonl` | The same, one interview per line, with every turn's exact text | A coding tool such as R or Python |
-| `analysis/turns/001.csv` and so on | One file per interview, one row per turn | A spreadsheet |
-| `analysis/profile_fields.csv` | One row per profile answer, with the field's label at collection | A spreadsheet |
-| `summary.csv` | One row per interview: date, length in minutes, number of messages and themes, key insight and analysis status | A spreadsheet |
-| `001_<date>_<id>.json` and so on | The full stored record of each interview | A coding tool |
-| `001_<date>_<id>.md` and so on | Each interview's transcript and analysis | Any text editor |
-| `aggregates/` | The aggregate analysis | A coding tool |
-| `explorations/` | The Explore notebook answers | A coding tool |
-
-The files are plain CSV, JSON, JSON Lines and Markdown. You do not need OpenInterviewer, or any of its code, to read them.
-
-Spreadsheet programs can treat text that starts with `=`, `+`, `-` or `@` as a formula. To prevent this, the CSV files add an apostrophe at the start of such text. For exact quotations, use `interviews.jsonl`, which keeps every word as the participant wrote it.
-
-In the Markdown transcript file, each interview names the provider and model the study was set to use for the conversation. For an interview collected on 5.x, it also gives what that version's consent notice said about the AI.
+In **Files**, only the project **Owner** sees **Delete study**. Selecting **Delete study** opens one inline confirmation stating how many interviews will be removed; selecting **Delete study** again permanently deletes the study and its interviews, turns, readings, comparisons, passages, memos and links from the installation. It cannot remove files already downloaded, operator backups or requests already sent to an AI provider.
 
 ## What happens to participants' data
 
-- The interviewer is an AI. The consent page always says so.
-- Interview text goes to the AI provider you chose for the study, through your installation's own Cloudflare AI Gateway. The installer sets the gateway to keep no logs and no cache.
-- OpenInterviewer asks providers not to store or train on interview text where they offer that setting: OpenAI and Gemini requests ask not to be stored, and OpenRouter requests allow only providers that keep no data. Each provider's own terms decide what happens.
-- Studies and interviews are stored in your Cloudflare account, in the storage location chosen at install. That choice does not control where Cloudflare runs requests, where the AI Gateway processes them (it may be outside the European Union), or where AI providers process text. The consent page does not mention location.
-- Each interview records the provider and model the study was set to use for the conversation. Each analysis records its provider, the model it asked for and the model the provider reported serving.
-- OpenInterviewer refuses nothing because of which provider or model you use, and makes participants no promise about one.
-- Voice input, if you turn it on, is handled as described in [let participants speak their answers](#let-participants-speak-their-answers).
+- Interview text and analysis inputs go to the AI provider chosen for the study task, through your installation's own Cloudflare AI Gateway configured with no logs and no cache.
+- OpenInterviewer sets zero-retention flags where providers support them (OpenAI and Gemini requests ask not to be stored; OpenRouter requests restrict routing to providers that do not retain data). Each provider's own terms govern its processing.
+- Studies, turns, readings, passages and memos are stored in your Cloudflare account's Durable Object under the jurisdiction chosen at install (`eu`, `fedramp` or `none`). That jurisdiction governs Durable Object storage, not where Cloudflare Workers, Cloudflare AI Gateway or AI providers process requests in transit.
+- Every 6.0 interviewer turn and every reading or comparison records the provider, the requested model, the served model reported by the provider (`null` when unreported) and any OpenRouter upstream `routedProvider`.
+- Voice input, when enabled, is handled as described in [let participants speak their answers](#let-participants-speak-their-answers).
 
-## Text for your ethics application or methods section
+## Facts for your methods section
 
-You can adapt this text:
+Where each methods fact lives in the Export v2 study archive:
 
-> Interviews were conducted with OpenInterviewer, an open-source AI interviewing tool, installed on the research team's own Cloudflare account. Before each interview, participants read the consent text written by the research team and a fixed notice stating that the interviewer is an AI system. OpenInterviewer recorded a hash of the consent text each participant accepted and the time of acceptance. For each interview, it recorded the AI provider and model selected to conduct the conversation, the interviewer instructions in force, and the study settings at the time of collection. For each analysis, it recorded the provider, the model requested, the model the provider reported, and, for routed providers, the upstream provider that served the request.
-
-Where each record is in the export:
-
-| Record | `analysis/interviews.csv` and `interviews.jsonl` | Per-interview `.json` file |
+| Fact | `interviews.csv` / `turns.csv` / `readings.csv` | `interviews.jsonl` / `study.json` |
 | --- | --- | --- |
-| Provider selected for the conversation | `conducted_by_provider` | `conductedByProvider` |
-| Model selected for the conversation | `conducted_by_model` | `conductedByModel` |
-| Interviewer reasoning for the conversation | Not included | `collectionConfig.enableReasoning`: `true` means medium; absent or `false` means low |
-| Interviewer instructions in force | Not included | `conductedWithInstructions` |
-| Study settings at collection | `study_revision`, `research_question`, `core_questions`, `topic_areas` | `collectionConfig` |
-| Consent fingerprint and time | `consent_hash`, `consent_accepted_at_utc` | `consentHash`, `consentAcceptedAt` |
-| Analysis provider | `analysis_provider` | `aiProvider` |
-| Model the analysis requested | `analysis_requested_model` | `requestedAiModel` |
-| Model the provider reported | `analysis_model` | `aiModel` |
-| Upstream provider, for OpenRouter | `analysis_routed_provider` | `routedProvider` |
-
-Analysis always runs at medium reasoning. The conversation fields record the model the study requested, not a model the provider reported. The data dictionary in `analysis/README.md` defines every field.
-
-Interviews collected with OpenInterviewer 5.x may also carry `provider_commitment` and `consent_transport`. These record what that version's consent notice told participants about the AI provider. Read [the 6.0.0 release notes](releases/v6.0.0.md) if your study has such interviews.
+| Protocol version and rendered consent page | `interviews.csv`: `protocol_version`, `language` | `consent/version-<v>-<lang>.md` and `study.json`: `revisions` |
+| Interviewer instructions in force | `interviews.csv`: `protocol_version` | `instructions/version-<v>.md` and `study.json`: `revisions[].protocol.instructions` |
+| Turn-by-turn conversation model provenance (6.0) | `turns.csv`: `provider`, `requested_model`, `served_model`, `routed_provider`, `reasoning` | `interviews.jsonl`: `turns[].execution` |
+| Conversation model recorded on 5.x interviews | `interviews.csv`: `legacy_conducted_by_provider`, `legacy_conducted_by_model`, `legacy_provider_commitment`, `legacy_consent_transport` | `interviews.jsonl`: `legacyV5` |
+| Reading model provenance | `readings.csv`: `provider`, `requested_model`, `served_model`, `routed_provider` | `interviews.jsonl`: `readings[].execution` |
+| Human and model passages & researcher decisions | `passages.csv`: `source`, `effective_code`, `excluded`, `added_by_name`, `decision_by_name` | `interviews.jsonl`: `passages`, `decisions` |
+| Cross-interview comparisons & source pins | — | `study.json`: `comparisons` (`sourceInterviewIds`, `sourcePassages`, `deletedInterviewCount`, `execution`) |
 
 ## Offer the interview in other languages
 
-**Interview Languages** lists the languages participants may choose: English, Simplified Chinese, French, Japanese, Korean and Spanish. With more than one, the consent page opens with a language choice. The consent page, data notice, interview and thank-you screen then use that language, and the interviewer conducts the whole interview in it.
+Studies can offer English, Simplified Chinese, French, Japanese, Korean and Spanish:
 
-- Write consent text for each language. If you leave one blank, it is written from your research question in that language when you save.
-- Analysis is written in your installation's analysis language, which the operator sets. It is English unless the operator changes it. Quotations stay in the participant's language. **Interview Languages** shows the current setting.
-- Each interview records the language it was conducted in.
-
-The participant screens and the data notice were translated and reviewed with AI models. They are not certified translations. The [translation review record](translations/REVIEW-2026-10.md) lists what was reviewed.
+- With multiple languages enabled in **Protocol**, participants pick their language before reading the consent page, and the consent page, interview UI, interviewer turns and thank-you page all use that language.
+- Every study language requires complete consent and thank-you text in **Protocol** before a version can be saved; missing translations are highlighted directly beside the preview.
+- Readings and comparisons write their summaries in `protocol.reading.language` while keeping quotations in the participant's language.
+- Participant UI translations were drafted and reviewed with AI models and are not certified human translations; see the [translation review record](translations/REVIEW-2026-10.md).
 
 ## Let participants speak their answers
 
-**Voice Input** lets participants speak an answer instead of typing it. The text appears in their answer box, and they can check and edit it before selecting **Send**. Nothing is sent until they do. The consent page says who turns speech into text.
+**Voice input** lets participants speak an answer into their reply box, where they can read and edit the text before sending:
 
 | Option | Who turns speech into text | Where it works |
 | --- | --- | --- |
 | **Off** (default) | Nobody: participants type | Everywhere |
-| **Transcribed by this installation (Cloudflare Workers AI)** | Cloudflare, in your account. Recordings of up to 1 minute are sent once and not kept by OpenInterviewer. | Current browsers on phones and computers |
-| **On the participant’s computer (desktop Chrome only)** | The participant's browser, on their computer | Desktop Chrome. Other browsers show no microphone, so participants type. |
-| **The browser’s own dictation** | Google in Chrome, Apple in Safari, under their terms | Chrome and Safari. Not Firefox. |
+| **Transcribed by this installation (Cloudflare Workers AI)** (`installation`) | Cloudflare Workers AI in your account; clips up to 1 minute are transcribed once and never stored by OpenInterviewer | Current phone and desktop browsers |
+| **On the participant's computer (desktop Chrome only)** (`device`) | Local browser recognition (`processLocally = true`) after an ~60 MB language pack download; never falls back to a remote service | Desktop Chrome only |
+| **The browser's own dictation** (`browser`) | Google in Chrome, Apple in Safari, under their terms | Chrome and Safari (not Firefox) |
 
-With **Transcribed by this installation**, each participant can send up to 40 recordings an hour, and each study up to 1,500 a day. Cloudflare's terms say it does not train on the recordings, but they state no retention period.
-
-With **On the participant’s computer**, the browser may first download a speech pack of about 60 MB. Chrome promises the audio stays on the computer. OpenInterviewer cannot check that promise.
-
-Speech recognition can occasionally turn a noise into words. Participants see the text, and can correct it, before they send it.
-
-## Group studies into projects
-
-On **My Studies**, you can group studies into projects:
-
-- Select **New project** and give it a name. Select **+ Study** in a project to create a study in it.
-- In a study's actions menu, select **Move to project…** or **Ungroup**.
-- In a project's **···** menu, select **Rename**, **Export transcripts** or **Delete project**.
-
-Projects only organize your list. Moving a study does not change its revision, settings, links or interviews. Deleting a project moves its studies to **Ungrouped** and deletes no study or interview.
+Installation transcription admits up to 40 clips per participant session per hour and 1,500 per study per day.
 
 ## Limits on the AI requests you start
 
-OpenInterviewer limits the AI requests researchers start, so that a mistake cannot run up a large bill. Each limit applies to your signed-in session and to the whole installation. Signing in again does not reset the installation's limit.
+OpenInterviewer bounds researcher-initiated AI calls across the installation so an accidental loop cannot run up an unbounded provider bill:
 
 | Request | Per session | Per installation |
 | --- | --- | --- |
-| Preview greeting | 10 per 10 minutes | 200 per day |
-| Preview turn | 60 per hour | 1,000 per day |
-| Preview voice clip | 40 per hour | 300 per day |
-| Preview analysis | 10 per hour | 100 per day |
-| Aggregate analysis | 20 per hour | 100 per day |
-| Explore question | 20 per hour | 100 per day |
-| Follow-up study | 20 per hour | 100 per day |
-| Run analysis | 100 per hour | 500 per day |
+| Practice / preview greeting | 10 per 10 minutes | 200 per day |
+| Practice / preview turn | 60 per hour | 1,000 per day |
+| Practice / preview voice clip | 40 per hour | 300 per day |
+| Practice / preview analysis | 10 per hour | 100 per day |
+| Comparison / aggregate run | 20 per hour | 100 per day |
+| Ask / Explore question | 20 per hour | 100 per day |
+| Follow-up study draft | 20 per hour | 100 per day |
+| Request reading / Run analysis | 100 per hour | 500 per day |
 
-At a limit, you see "Too many AI requests from this workspace. Please wait before trying again." Nothing is sent to the provider, so nothing is charged. Each period starts at your first request and resets when it ends.
-
-**Run analysis** counts only when it starts new work. Asking again while an analysis is already running does not count. Participants' interviews have their own limits and never count here.
+At a limit, the request is refused with HTTP 429 before contacting the provider. Participant interview turns have separate per-session and per-study budgets and never consume the researcher budget.
 
 ## Load the sample study
 
-On **My Studies**, select **Load Sample** to add a made-up study with made-up interviews. Use it to explore the study pages and aggregate analysis without collecting data. Loading it makes no AI request. Select **Clear Sample** to remove it. **Clear Sample** removes only the sample, not other studies.
-
-To try a test version of your own study, select **Duplicate as test study** in its actions menu. This copies the settings only, not interviews, links or analyses.
+Installation owners can load or clear the synthetic sample study from **Installation** (`/installation`) without making any AI provider calls, or use **Copy study** to start a new study from an existing study's protocol without copying interviews or links.
 
 ## The interviewer's built-in instructions
 
-This is the interviewer's built-in guidance on asking questions, as the AI receives it. The capital letters are part of the prompt. You can quote it in a methods appendix. Your **Interviewer Manner** instructions can override it.
+New 6.0 studies start with the short editable block shown in [shape the interview guide and instructions](#shape-the-interview-guide-and-instructions). Studies upgraded from 5.x — and any 6.0 study where you insert the question-craft template in **Add instructions** — include the full `QUESTION CRAFT` block below verbatim, which you can quote in a methods appendix or edit in **Protocol**:
 
 ```
 QUESTION CRAFT:

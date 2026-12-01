@@ -33,10 +33,10 @@ An AI agent that operates an installation can use the [agent skill](skills/openi
 
 ## What happens to participants' data
 
-- The consent page always tells participants that the interviewer is an AI system.
-- Interview text goes to the AI provider the researcher chose, through the installation's own Cloudflare AI Gateway, which keeps no logs.
-- Studies and interviews are stored in the researcher's own Cloudflare account.
-- Each interview records the AI provider and model the study was set to use for the conversation. Each analysis records the provider, the model it asked for and the model the provider reported serving. The export includes all of them.
+- Every new study starts with editable consent text stating that an AI interviewer conducts the conversation, and you see the exact participant consent page beside the editor in every study language.
+- Interview text goes to the AI provider chosen for the task, through the installation's own Cloudflare AI Gateway, which keeps no logs and no cache.
+- Studies, turns, passages, memos and readings are stored in the installation's own Cloudflare account.
+- Each interview turn and each model reading or comparison records the AI provider, the model requested and the model the provider reported serving. Exports include all of them in open formats (`Markdown`, `CSV`, `JSON` and `JSON Lines`) with no interview-count cap.
 
 The research guide explains [what happens to participants' data](docs/research-guide.md#what-happens-to-participants-data) in full.
 
