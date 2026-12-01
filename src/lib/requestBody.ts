@@ -10,13 +10,10 @@ export type BoundedJsonObjectResult =
   | { ok: false; status: 400 | 413 };
 
 /**
- * The body's bytes, or null once they exceed `maximumBytes`. The stream is
- * read chunk by chunk and cancelled as soon as the running total passes the
- * bound, so a body without Content-Length (chunked) is never buffered past it.
- * Throws when the body cannot be read (already used, aborted, not bytes).
+ * Read the stream's bytes, or cancel and return null before buffering a chunk
+ * that would exceed the limit. A missing body is empty; an unreadable stream throws.
  */
-async function readBodyBytes(request: Request, maximumBytes: number): Promise<Uint8Array | null> {
-  const body = request.body;
+export async function readStreamBytes(body: ReadableStream<Uint8Array> | null, maximumBytes: number): Promise<Uint8Array | null> {
   if (body === null) return new Uint8Array(0);
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -68,7 +65,7 @@ export async function readBoundedJsonObject(
   if (declaresMoreThan(request, maximumBytes)) return { ok: false, status: 413 };
 
   try {
-    const bytes = await readBodyBytes(request, maximumBytes);
+    const bytes = await readStreamBytes(request.body, maximumBytes);
     if (bytes === null) return { ok: false, status: 413 };
     // Decoded as Request.text() decodes (UTF-8, BOM stripped, invalid bytes
     // replaced). Replacement can grow the text, so the decoded length is
@@ -98,7 +95,7 @@ export type BoundedBytesResult =
 export async function readBoundedBytes(request: Request, maximumBytes: number): Promise<BoundedBytesResult> {
   if (declaresMoreThan(request, maximumBytes)) return { ok: false, status: 413 };
   try {
-    const bytes = await readBodyBytes(request, maximumBytes);
+    const bytes = await readStreamBytes(request.body, maximumBytes);
     return bytes === null ? { ok: false, status: 413 } : { ok: true, bytes };
   } catch {
     return { ok: false, status: 400 };

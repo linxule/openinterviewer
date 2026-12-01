@@ -1,6 +1,6 @@
 import { operations, operationByName } from './catalog';
 import { Intrinsics } from './intrinsics';
-import { LIMITS, SandboxLimitError, SandboxStop } from './limits';
+import { LIMITS, SandboxLimitError, SandboxStop, withWallDeadline } from './limits';
 import { parseProgram, type Expr, type Stmt } from './syntax';
 import { Callable, caughtValue, copyData, elements, type Fields, invoke, isRecord, json, keyOf, MAX_WORK_BYTES, Meter, Pattern, primitive, record, settle, Thrown } from './values';
 
@@ -358,20 +358,11 @@ class Interpreter {
 export async function executeSandbox(source: string, args: Fields, call: OperationCall) {
   const interpreter = new Interpreter(args, call);
   const ast = parseProgram(source);
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      interpreter.run(ast),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          try { interpreter.meter.stop(new SandboxLimitError('maxWallMs exceeded; an operation already sent may have committed')); }
-          catch (error) { reject(error); }
-        }, Math.max(0, LIMITS.maxWallMs - (Date.now() - interpreter.meter.start)));
-      }),
-    ]);
+    return await withWallDeadline(() => interpreter.run(ast), interpreter.meter.start);
   } catch (error) {
     if (error instanceof Thrown) throw new Error(isRecord(error.value) && typeof error.value.message === 'string'
       ? error.value.message : String(primitive(error.value)));
     throw error;
-  } finally { clearTimeout(timer); interpreter.meter.close(); }
+  } finally { interpreter.meter.close(); }
 }

@@ -1,13 +1,28 @@
+export const MAX_WALL_MS = 25_000;
+export const MAX_RESULT_BYTES = 262_144;
+export const MAX_INTERVIEW_EXPORT_BYTES = 16 * 1024 * 1024;
+
 export const LIMITS = {
   maxSourceBytes: 32_768, maxAstNodes: 2_500, maxSteps: 25_000,
-  maxCallDepth: 32, maxWallMs: 25_000, maxOiCalls: 40, maxPaidCalls: 2,
-  maxResultBytes: 262_144, maxLogBytes: 32_768,
+  maxCallDepth: 32, maxWallMs: MAX_WALL_MS, maxOiCalls: 40, maxPaidCalls: 2,
+  maxResultBytes: MAX_RESULT_BYTES, maxLogBytes: 32_768,
 } as const;
 
 // These errors terminate the program, not just its current try block.
 export class SandboxStop extends Error {}
 export class SandboxSecurityError extends SandboxStop {}
 export class SandboxLimitError extends SandboxStop {}
+
+export async function withWallDeadline<T>(run: () => Promise<T>, start = Date.now()): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new SandboxLimitError('maxWallMs exceeded; an operation already sent may have committed')),
+        Math.max(0, start + MAX_WALL_MS - Date.now()));
+    });
+    return await Promise.race([run(), deadline]);
+  } finally { clearTimeout(timer); }
+}
 
 const forbidden = new Set([
   '__proto__', 'prototype', 'constructor', 'mainModule', 'process', 'globalThis',

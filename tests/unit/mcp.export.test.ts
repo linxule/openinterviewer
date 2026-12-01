@@ -1,11 +1,18 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
+import type { FoundExportStudy } from '@/lib/export/v6';
 import { readStudyExport } from '@/lib/mcp/export';
 import type { WorkspaceMethods } from '@/lib/storage/methods';
 import { ADA, revisionBy } from '../fixtures/workerRuntime';
 
+const studyId = 'field-study', snapshot = 'snapshot-a';
+const found: FoundExportStudy = {
+  status: 'found', snapshot, interviewCount: 1,
+  study: { id: studyId, projectId: 'p', createdAt: 1, updatedAt: 2, collecting: 'open', revision: 1 },
+  revisions: [revisionBy(ADA, { studyId })], aggregate: null, crossCase: [], memos: [], decisions: [], explorations: [], people: [],
+};
+
 it('reassembles every RPC part before slicing Markdown and drops it all if the final fence changes', async () => {
-  const studyId = 'field-study', snapshot = 'snapshot-a';
   const cursor = { interviewNumber: 8, turnOffset: 1, passageOffset: 0, readingOffset: 0, decisionOffset: 0, memoOffset: 0 };
   let changed = false;
   const port: Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'> = {
@@ -13,9 +20,7 @@ it('reassembles every RPC part before slicing Markdown and drops it all if the f
       expect(input.actor).toEqual(ADA);
       expect(input.expectedSnapshot).toBe(snapshot);
       if (input.verifyOnly && changed) return { status: 'changed' };
-      return { status: 'found', snapshot, interviewCount: 3,
-        study: {id: studyId, projectId: 'p', createdAt: 1, updatedAt: 2, collecting: 'open', revision: 1},
-        revisions: [revisionBy(ADA, {studyId})], aggregate: null, crossCase: [], memos: [], decisions: [], explorations: [], people: [] };
+      return { ...found, interviewCount: 3 };
     },
     readExportInterviews: async input => {
       expect(input).toMatchObject({ actor: ADA, studyId, cursor: 4, expectedSnapshot: snapshot, paged: true, maximum: 1 });
@@ -36,4 +41,43 @@ it('reassembles every RPC part before slicing Markdown and drops it all if the f
   expect(await readStudyExport(port, ADA, { ...input, offset, limit: 1 })).toMatchObject({ markdown: '🧪', nextOffset: offset + 2 });
   changed = true;
   expect(await readStudyExport(port, ADA, input)).toEqual({ status: 'changed' });
+});
+
+it.each(['interview', 'manifest'] as const)('stops reading RPC parts when one interview exceeds 16 MiB for %s', async artifact => {
+  let pages = 0;
+  const text = '猫'.repeat(2048);
+  const port: Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'> = {
+    readExportStudy: async () => found,
+    readExportInterviews: async ({ partCursor }) => {
+      if (++pages > 3) return { status: 'unavailable' };
+      const start = partCursor?.turnOffset ?? 0;
+      const turns = Array.from({ length: 1024 }, (_, i) => ({
+        role: 'participant' as const, seq: start + i + 1, at: 1, messageId: 'm' + (start + i), text,
+      }));
+      return {
+        status: 'page', nextCursor: null,
+        nextPartCursor: { interviewNumber: 1, turnOffset: start + turns.length, passageOffset: 0, readingOffset: 0, decisionOffset: 0, memoOffset: 0 },
+        items: [{
+          interview: { id: 'i', studyId, number: 1, completedAt: 10, ended: { sessionDigest: 'digest', how: 'concluded', at: 10 } },
+          transcript: { kind: 'turns', revision: 1, language: 'en', turns }, readings: [], decisions: [], passages: [], memos: [],
+        }],
+      };
+    },
+  };
+  expect(await readStudyExport(port, ADA, { studyId, artifact })).toEqual({ status: 'too-large' });
+  expect(pages).toBe(3);
+});
+
+it('refuses a manifest whose compressed data fits but whose decompressed UTF-8 exceeds 256 KiB', async () => {
+  const revision = found.revisions[0];
+  let name = revision.protocol.name;
+  const port: Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'> = {
+    readExportStudy: async () => ({ ...found, interviewCount: 0,
+      revisions: [{ ...revision, protocol: { ...revision.protocol, name } }] }),
+    readExportInterviews: async () => ({ status: 'page', items: [], nextCursor: null }),
+  };
+  const input = { studyId, artifact: 'manifest' } as const;
+  expect(await readStudyExport(port, ADA, input)).toMatchObject({ status: 'artifact', manifest: { studyName: name, complete: true } });
+  name = '猫'.repeat(90_000);
+  expect((await readStudyExport(port, ADA, input)).status).toBe('too-large');
 });

@@ -1,3 +1,4 @@
+import { utf8Bytes } from '@/lib/byteSize';
 import { noStoreJson } from '@/lib/noStoreJson';
 import { RELEASE } from '@/lib/release';
 import { readBoundedBytes } from '@/lib/requestBody';
@@ -5,15 +6,22 @@ import { resolveResearcherActor } from '@/lib/researcherActor';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { researcherBridge } from './bridge';
 import { searchOperations } from './catalog';
+import { MAX_RESULT_BYTES, withWallDeadline } from './limits';
 import { packedSkills } from './packedSkills.generated';
 import { executeSandbox, type OperationCall } from './sandbox';
 import { isRecord, type Fields } from './values';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_BATCH = 16;
+const RESULT_TOO_LARGE = 'Result exceeds 256 KiB; project, paginate, or slice in execute';
 const headers = { 'Cache-Control': 'no-store' };
 const text = (value: string) => ({ content: [{ type: 'text', text: value }] });
-const toolResult = (v: unknown) => text(JSON.stringify(v));
+const exceedsResultLimit = (value: string) => value.length > MAX_RESULT_BYTES || utf8Bytes(value) > MAX_RESULT_BYTES;
+function toolResult(value: unknown) {
+  const content = typeof value === 'string' ? value : JSON.stringify(value);
+  if (exceedsResultLimit(content)) throw new Error(RESULT_TOO_LARGE);
+  return text(content);
+}
 const string = { type: 'string' };
 const object = { type: 'object', additionalProperties: true };
 function tool(name: string, description: string, properties: Fields = {}, required: string[] = []) {
@@ -47,16 +55,17 @@ async function callTool(params: Fields, call: OperationCall) {
     switch (descriptor.name) {
       case 'search': return toolResult(searchOperations(args));
       case 'execute': return toolResult(await executeSandbox(args.code as string, args.args as Fields ?? {}, call));
-      case 'call_operation': return toolResult(await call(args.operation as string, args.input as Fields ?? {}));
+      case 'call_operation': return toolResult(await withWallDeadline(() => call(args.operation as string, args.input as Fields ?? {})));
       case 'list_skills': return toolResult({ skills });
       case 'read_skill': {
         const skill = packedSkills.find(s => s.slug === args.slug);
         if (!skill) throw new Error('Unknown skill');
-        return text(skill.markdown);
+        return toolResult(skill.markdown);
       }
     }
   } catch (error) {
-    return { ...text(error instanceof Error ? error.message : 'Tool failed'), isError: true };
+    const message = error instanceof Error ? error.message : 'Tool failed';
+    return { ...text(exceedsResultLimit(message) ? RESULT_TOO_LARGE : message), isError: true };
   }
 }
 async function dispatch(method: string, params: Fields, call: OperationCall) {

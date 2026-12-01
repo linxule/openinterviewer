@@ -11,15 +11,15 @@ Read the document for the task before you act:
 
 - first installation: `docs/install.md`
 - every installer command, option, refusal and exit code: `docs/operations/installer.md`
-- updates, backups, restores, maintenance states, keys, the password, readiness codes and deleting an installation: `docs/operations/runbook.md`
+- updates, backups, restores, maintenance states, keys, Access service tokens, readiness codes and deleting an installation: `docs/operations/runbook.md`
 - moving an installation from 5.4.x: `docs/operations/upgrade-to-6.md`
 
 ## Hard rules
 
 - Get the person's explicit go-ahead before any action that touches their Cloudflare account, creates billable resources, deploys or uses a provider key. `plan` and `verify` are read-only and need none.
 - Never delete resources, change DNS or custom domains, replace secrets or the recovery epoch, change the jurisdiction or make a paid provider request unless the person asks for that specific action.
-- Pass secrets only on standard input with `--secrets-stdin`, or let the person type them at the hidden prompt. Never put a secret in a command-line argument, a file in the repository, a log or a chat message. Fetch a secret only when the person asks you to. Never read the operator token file.
-- `CF_AI_GATEWAY_ADMIN_TOKEN` goes in the installer's environment only.
+- Pass secrets only on standard input with `--secrets-stdin`, or let the person type them at the hidden prompt. Never put a secret in a command-line argument, a file in the repository, a log or a chat message. Fetch a secret only when the person asks you to. Never read the operator token or service token files.
+- `CF_AI_GATEWAY_ADMIN_TOKEN` and `CF_ACCESS_ADMIN_TOKEN` go in the installer's environment only.
 - Never run `wrangler deploy`, `wrangler rollback` or `wrangler versions deploy`, and never edit the Worker in the dashboard. Your shell has no terminal, so `wrangler` answers its own prompts yes, including the one that lists a changed `ANALYSIS_RECOVERY_EPOCH`. Roll back with `update` from the previous release's checkout (runbook, "Roll back a release").
 - Use the existing `wrangler login` session (`node_modules/.bin/wrangler whoami` shows it) or a `CLOUDFLARE_API_TOKEN` the person already set. If there is neither, ask the person to run `node_modules/.bin/wrangler login`. If the session reaches several accounts, ask which one and pass `--account-id`.
 - Treat every refusal as a reason to stop and ask: a collision, drift, a resource the installer cannot show it created, or a gateway that breaks the policy. Never delete, rename, adopt or correct something to get past one.
@@ -32,7 +32,7 @@ Ask only what you cannot find out:
 - Install, update, or one operation on an existing installation? An existing installation has a receipt at `cloudflare/installations/<install>-<env>/receipt.json`, or under the folder given with `--state-dir`.
 - The installation name and environment (`production` or `staging`).
 - For a first installation: the default provider, other provider keys, the jurisdiction and whether a web address exists. The install guide explains each. The jurisdiction cannot be changed later, and it does not cover AI Gateway processing: where participants must be told, the researcher says so in the consent text.
-- For an update: which one operation. Each run does one thing: deploy the release, change the default provider, add, replace or forget provider keys, replace the Run token or change the administrator password.
+- For an update: which one operation. Each run does one thing: deploy the release, change the default provider, add, replace or forget provider keys, replace the Run token or change the Cloudflare Access settings (`--change-access`).
 
 ## Prepare the release
 
@@ -62,7 +62,7 @@ If an `update` operation stops part way, the same command finishes it. Every oth
 
 ## Run the operator CLI
 
-The operator CLI changes maintenance states, backs up, imports and restores. It reads the administrator password and the operator token from standard input as JSON, or asks for them. Only the person supplies them.
+The operator CLI changes maintenance states, backs up, imports and restores. In 6.0 it reads the Cloudflare Access service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`) and `OPERATOR_TOKEN` as one JSON object on standard input, or asks for them at hidden prompts in a terminal. It does not read them from the environment. Only the person supplies them.
 
 A state change, restore or activation whose reply is lost exits 1 with `outcome unknown`. Never repeat it: run `status` first (runbook, "When the outcome is unknown").
 

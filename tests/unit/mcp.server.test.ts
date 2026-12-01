@@ -4,9 +4,10 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { GET, POST, DELETE } from '@/app/mcp/route';
 import { POST as browserRpc } from '@/app/api/rpc/route';
 import { createDevAccessJwks } from '@/lib/accessDevJwks';
+import { LIMITS } from '@/lib/mcp/limits';
 import { resolveResearcherActor } from '@/lib/researcherActor';
 import { RESEARCHER_RPC_METHODS } from '@/lib/storage/methods';
-import { ADA, analysisQueue, clearInvocation, cloudflareEnv, installInvocation, ORIGIN, scriptedWorkspace, stubEnv, withActorVerifier } from '../fixtures/workerRuntime';
+import { ADA, analysisQueue, clearInvocation, cloudflareEnv, installInvocation, memoBy, ORIGIN, scriptedWorkspace, stubEnv, withActorVerifier } from '../fixtures/workerRuntime';
 
 const ws = scriptedWorkspace();
 let jwks: Awaited<ReturnType<typeof createDevAccessJwks>>;
@@ -34,6 +35,43 @@ async function tool(name: string, args = {}) {
   return result.content[0].text as string;
 }
 const call = async (operation: string, input = {}) => JSON.parse(await tool('call_operation', { operation, input }));
+
+it('counts serialized UTF-8 bytes for direct replies and lets execute project the same data', async () => {
+  const input = { studyId: 'study-1', target: { kind: 'study' } };
+  const memos = Array.from({ length: 32 }, (_, i) => memoBy(ADA, { id: 'm' + i, text: '' }));
+  const reply = { status: 'memos', people: [], memos };
+  const textBytes = LIMITS.maxResultBytes - Buffer.byteLength(JSON.stringify(reply));
+  for (const memo of memos) memo.text = '猫'.repeat(Math.floor(textBytes / (3 * memos.length)));
+  memos[0].text += 'x'.repeat(textBytes % (3 * memos.length));
+  ws.reset({ listMemos: () => reply });
+  const args = { operation: 'listMemos', input };
+  expect(Buffer.byteLength(await tool('call_operation', args))).toBe(LIMITS.maxResultBytes);
+
+  memos[0].text += 'x';
+  const response = await (await POST(req(rpc('tools/call', { name: 'call_operation', arguments: args })))).json();
+  expect(response.result.isError).toBe(true);
+  expect(response.result.content).toEqual([{ type: 'text', text: 'Result exceeds 256 KiB; project, paginate, or slice in execute' }]);
+  const projected = JSON.parse(await tool('execute', { code: 'return (await oi.memos.list(args)).memos.length', args: input }));
+  expect(projected.result).toBe(reply.memos.length);
+});
+it('returns a tool error at the direct-call deadline without retrying a delayed write', async () => {
+  vi.useFakeTimers();
+  const started = Promise.withResolvers<void>();
+  const stored = Promise.withResolvers<{ status: 'saved' }>();
+  try {
+    ws.reset({ setName: () => { started.resolve(); return stored.promise; } });
+    const response = POST(req(rpc('tools/call', { name: 'call_operation', arguments: { operation: 'setName', input: { name: 'Ada' } } })));
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(LIMITS.maxWallMs);
+    const { result } = await (await response).json();
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/maxWallMs exceeded.*may have committed/);
+    expect(ws.methods()).toEqual(['setName']);
+  } finally {
+    stored.resolve({ status: 'saved' });
+    vi.useRealTimers();
+  }
+});
 
 it('only admits personal Access tokens; caches no refusal, advertises Bearer only on 401', async () => {
   for (const bad of [null, 'Bearer invalid']) {
