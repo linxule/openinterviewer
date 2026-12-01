@@ -29,7 +29,7 @@ import { classifyProviderException, providerKeyFromEnv } from '../analysis/execu
 import type { ObjectReply, OpenStep, ResearcherStep } from './access';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
 import { deleteInterviewMarks } from './memos';
-import { armAlarmNoLaterThan, bumpMutationSeq, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
+import { armAlarmNoLaterThan, bumpMutationSeq, DELETION_FENCE_TTL_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
 import { resolveLink } from './participants';
 import {
   holdFor,
@@ -530,8 +530,15 @@ export const beginTurn = async (
   const call = (async (): Promise<BeginTurnReply> => {
     const began = Date.now();
     const outcome = await askInterviewer(ws.env, claim, input.now);
+    const at = input.now + (Date.now() - began);
     try {
-      return ws.storage.transactionSync(() => settleTurn(ws, claim, outcome, input.now + (Date.now() - began)));
+      return await ws.storage.transaction(async () => {
+        const settled = settleTurn(ws, claim, outcome, at);
+        if (settled.status === 'recorded' && settled.ended?.how === 'concluded') {
+          await armAlarmNoLaterThan(ws.storage, at);
+        }
+        return settled;
+      });
     } catch (error) {
       logStorageFailure('beginTurn', error);
       return unavailable;
@@ -596,21 +603,22 @@ export const startSession: OpenStep<'startSession'> = async (ws, input) => {
 };
 
 /** The participant ends an open session as `how`: null once done, or why it was not theirs to end. */
-function endByParticipant(
+async function endByParticipant(
   ws: WorkspaceContext,
   input: { sessionDigest: string; now: number },
   how: 'finished' | 'withdrawn',
-): Methods.Held | Methods.Unavailable | Methods.Invalid | Methods.NotFound | ({ status: 'already-ended' } & Ended) | null {
+): Promise<Methods.Held | Methods.Unavailable | Methods.Invalid | Methods.NotFound | ({ status: 'already-ended' } & Ended) | null> {
   try {
     if (!isHex64(input?.sessionDigest) || !isSafeTime(input.now)) return invalid;
-    return ws.storage.transactionSync(() => {
+    return await ws.storage.transaction(async () => {
       const held = holdFor(ws, 'participant-session');
       if (held) return held;
       const session = readSession(ws, input.sessionDigest);
       if (!session) return notFound;
       const ended = endedOrLapse(ws, session, input.now);
       if (ended) return { status: 'already-ended' as const, ...ended };
-      endSession(ws, session, how, input.now);
+      const { kept } = endSession(ws, session, how, input.now);
+      if (kept && isComplete(how)) await armAlarmNoLaterThan(ws.storage, input.now);
       return null;
     });
   } catch (error) {
@@ -619,9 +627,9 @@ function endByParticipant(
   }
 }
 
-export const finishSession: OpenStep<'finishSession'> = async (ws, input) => endByParticipant(ws, input, 'finished') ?? { status: 'finished' };
+export const finishSession: OpenStep<'finishSession'> = async (ws, input) => (await endByParticipant(ws, input, 'finished')) ?? { status: 'finished' };
 /** "Leave and delete": the turns go at once and no interview is kept. */
-export const leaveSession: OpenStep<'leaveSession'> = async (ws, input) => endByParticipant(ws, input, 'withdrawn') ?? { status: 'deleted' };
+export const leaveSession: OpenStep<'leaveSession'> = async (ws, input) => (await endByParticipant(ws, input, 'withdrawn')) ?? { status: 'deleted' };
 
 /** What the participant's pages show beyond the conversation, from the session's version in its language. */
 function pageOf(protocol: Protocol, language: InterviewLanguage, studyId: string): Methods.SessionPage {
@@ -794,8 +802,33 @@ export const deleteInterview: ResearcherStep<'deleteInterview'> = (ws, _grant, i
   if (!row) return notFound;
   deleteInterviewMarks(ws, row.study_id, interviewId);
   sql.exec(`DELETE FROM readings WHERE interview_id = ?`, interviewId);
+  // Record each comparison whose source interview is being removed before its run_sources rows leave.
+  sql.exec(
+    `UPDATE analysis_runs
+        SET model_json = json_set(model_json, '$.deletedInterviews', COALESCE(json_extract(model_json, '$.deletedInterviews'), 0) + 1)
+      WHERE kind = 'crossCase' AND EXISTS (SELECT 1 FROM run_sources s WHERE s.run_id = analysis_runs.id AND s.interview_id = ?)`,
+    interviewId,
+  );
+  sql.exec(
+    `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+     SELECT 'run-cancelled', id, 'deleted', ?, 'deleted', NULL, ?, ? FROM analysis_runs WHERE interview_id = ?
+     ON CONFLICT (operation_family, key_digest) DO UPDATE SET
+       disposition = 'deleted', result_json = NULL, expires_at = excluded.expires_at`,
+    interviewId, now, now + DELETION_FENCE_TTL_MS, interviewId,
+  );
   sql.exec(`DELETE FROM run_sources WHERE interview_id = ?`, interviewId);
   sql.exec(`DELETE FROM analysis_runs WHERE interview_id = ?`, interviewId);
+  sql.exec(
+    `WITH RECURSIVE doomed(id) AS (
+       SELECT a.id FROM exploration_answers a, json_each(a.record_json, '$.scope.sources') s
+        WHERE a.study_id = ? AND json_extract(s.value, '$.interviewId') = ?
+       UNION
+       SELECT c.id FROM exploration_answers c JOIN doomed d ON json_extract(c.record_json, '$.parentAnswerId') = d.id
+        WHERE c.study_id = ?
+     )
+     DELETE FROM exploration_answers WHERE id IN (SELECT id FROM doomed)`,
+    row.study_id, interviewId, row.study_id,
+  );
   // A 5.x interview's synthesis and what was queued or charged for it.
   sql.exec(`DELETE FROM analysis_jobs WHERE interview_id = ?`, interviewId);
   sql.exec(`DELETE FROM analysis WHERE interview_id = ?`, interviewId);

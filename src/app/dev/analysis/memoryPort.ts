@@ -1,0 +1,260 @@
+import type { AnalysisPlacePort } from '@/components/studyAnalysis';
+import type { ExplorationAnswer } from '@/lib/exploration/types';
+import type { Person, ProjectRole } from '@/lib/people/types';
+import { followupProtocol } from '@/lib/prompts/reading';
+import type { Code, Protocol } from '@/lib/protocol/types';
+import { effectivePassages, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
+import { targetKey, type Memo } from '@/lib/reading/types';
+import type { SyntheticAnalysisDataset } from './fixtures';
+
+export interface MemoryAnalysisController {
+  port: AnalysisPlacePort;
+  dataset: SyntheticAnalysisDataset;
+  savedProtocols: Array<{ studyId: string; projectId?: string; protocol: Protocol }>;
+}
+
+export function createMemoryAnalysisPort(
+  dataset: SyntheticAnalysisDataset,
+  viewer: { person: Person; role: ProjectRole },
+): MemoryAnalysisController {
+  const canWrite = viewer.role === 'write' || viewer.role === 'owner';
+  const savedProtocols: Array<{ studyId: string; projectId?: string; protocol: Protocol }> = [];
+
+  const port: AnalysisPlacePort = {
+    async listInterviews({ studyId }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      return { status: 'interviews', interviews: dataset.interviews.map((i) => i.item) };
+    },
+
+    async readInterview({ studyId, number }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      const found = dataset.interviews.find((i) => i.item.number === number);
+      if (!found) return { status: 'not-found' };
+      return { status: 'found', interview: found.item, transcript: found.transcript };
+    },
+
+    async listReadings({ interviewId }) {
+      const found = dataset.interviews.find((i) => i.item.id === interviewId);
+      if (!found) return { status: 'not-found' };
+      const passageIds = new Set(found.passages.map((p) => p.id));
+      const decisions = dataset.decisions.filter(
+        (d) => d.target.kind === 'passage' && passageIds.has(d.target.passageId),
+      );
+      return {
+        status: 'readings',
+        readings: found.readings,
+        passages: found.passages,
+        decisions,
+        people: dataset.people,
+      };
+    },
+
+    async listCrossCaseReadings({ studyId }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      const decisions = dataset.decisions.filter((d) => d.target.kind === 'pattern');
+      return {
+        status: 'cross-case-readings',
+        readings: [...dataset.comparisons],
+        runs: [...dataset.comparisonRuns],
+        decisions,
+        people: dataset.people,
+      };
+    },
+
+    async requestCrossCase({ studyId, interviewIds }) {
+      if (!canWrite) return { status: 'forbidden' };
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      const selected = dataset.interviews.filter((i) => interviewIds.includes(i.item.id));
+      let totalPassages = 0;
+      for (const entry of selected) {
+        const latest = entry.readings[entry.readings.length - 1]?.id ?? null;
+        const pinned = entry.passages.filter((p): p is ModelPassage => p.source === 'reading' && p.readingId === latest);
+        const manual = entry.passages.filter((p): p is PersonPassage => p.source === 'person');
+        totalPassages += effectivePassages(pinned, manual, dataset.decisions).length;
+      }
+      if (totalPassages === 0) return { status: 'empty' };
+      const runId = `run-cc-${dataset.comparisonRuns.length + 2}`;
+      dataset.comparisonRuns.push({
+        runId,
+        specRevision: dataset.found.study.revision,
+        state: 'pending',
+        allocatedAt: Date.now(),
+      });
+      return { status: 'accepted', runId };
+    },
+
+    async addCode({ studyId, label, definition }) {
+      if (!canWrite) return { status: 'forbidden' };
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      const codebook = dataset.found.current.protocol.reading.codebook;
+      const existing = codebook.find((c) => c.label.toLowerCase() === label.trim().toLowerCase());
+      if (existing) return { status: 'exists', code: existing, people: dataset.people };
+      const code: Code = {
+        id: `code-${codebook.length + 1}`,
+        label: label.trim(),
+        ...(definition?.trim() ? { definition: definition.trim() } : {}),
+        addedBy: viewer.person.id,
+      };
+      codebook.push(code);
+      dataset.found.study.revision += 1;
+      return { status: 'added', code, revision: dataset.found.study.revision, people: dataset.people };
+    },
+
+    async setDecision({ target, change, expectedVersion }) {
+      if (!canWrite) return { status: 'forbidden' };
+      const key = targetKey(target);
+      const current = dataset.decisions.find((d) => targetKey(d.target) === key);
+      const currentVersion = current?.version ?? 0;
+      if (expectedVersion !== currentVersion && current) {
+        return { status: 'conflict', current, people: dataset.people };
+      }
+      const nextVersion = currentVersion + 1;
+      const updated = {
+        target,
+        change,
+        version: nextVersion,
+        by: viewer.person.id,
+        at: Date.now(),
+      } as (typeof dataset.decisions)[number];
+      dataset.decisions = [...dataset.decisions.filter((d) => targetKey(d.target) !== key), updated];
+      return { status: 'saved', version: nextVersion };
+    },
+
+    async saveRevision(input) {
+      if (!canWrite) return { status: 'forbidden' };
+      savedProtocols.push({
+        studyId: input.studyId,
+        ...('projectId' in input ? { projectId: input.projectId } : {}),
+        protocol: input.protocol,
+      });
+      return { status: 'saved', revision: input.expectedRevision + 1 };
+    },
+
+    async listMemos({ studyId, target, withPassages }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      if (withPassages && target.kind === 'interview') {
+        const foundInt = dataset.interviews.find((i) => i.item.id === target.interviewId);
+        const passageIds = new Set(foundInt?.passages.map((p) => p.id) ?? []);
+        const memos = dataset.memos.filter(
+          (m) =>
+            targetKey(m.target) === targetKey(target)
+            || (m.target.kind === 'passage' && passageIds.has(m.target.passageId)),
+        );
+        return { status: 'memos', memos, people: dataset.people };
+      }
+      const memos = dataset.memos.filter((m) => targetKey(m.target) === targetKey(target));
+      return { status: 'memos', memos, people: dataset.people };
+    },
+
+    async addMemo({ studyId, target, text }) {
+      if (!canWrite) return { status: 'forbidden' };
+      const memo: Memo = {
+        id: `memo-${dataset.memos.length + 1}`,
+        studyId,
+        target,
+        by: viewer.person.id,
+        at: Date.now(),
+        editedAt: null,
+        text,
+      };
+      dataset.memos.push(memo);
+      return { status: 'added', memo };
+    },
+
+    async editMemo({ memoId, text, expectedAt }) {
+      if (!canWrite) return { status: 'forbidden' };
+      const found = dataset.memos.find((m) => m.id === memoId);
+      if (!found) return { status: 'not-found' };
+      if (found.by !== viewer.person.id) return { status: 'not-yours' };
+      const currentAt = found.editedAt ?? found.at;
+      if (currentAt !== expectedAt) return { status: 'conflict', current: found };
+      found.text = text;
+      found.editedAt = Date.now();
+      return { status: 'saved', memo: { ...found } };
+    },
+
+    async deleteMemo({ memoId }) {
+      if (!canWrite) return { status: 'forbidden' };
+      const found = dataset.memos.find((m) => m.id === memoId);
+      if (!found) return { status: 'not-found' };
+      if (found.by !== viewer.person.id) return { status: 'not-yours' };
+      dataset.memos = dataset.memos.filter((m) => m.id !== memoId);
+      return { status: 'deleted' };
+    },
+
+    async draftFollowup({ studyId, crossCaseId, patternId }) {
+      if (!canWrite) return { status: 'forbidden' };
+      const view = dataset.comparisons.find((c) => c.reading.id === crossCaseId);
+      const pattern = view?.reading.patterns.find((p) => p.id === patternId);
+      if (!view || !pattern) return { status: 'not-found' };
+      const suggestion = {
+        name: `Follow-up: ${pattern.heading.slice(0, 60)}`,
+        researchQuestion: `Why do some students verify generated steps privately while others rely on peer group chats?`,
+        coreQuestions: [
+          'Walk me through the last assignment where you checked an AI answer before submitting.',
+          'What makes a piece of coursework feel too personal to put into a tool?',
+          'When you share an answer in a group chat, how do classmates react?',
+        ],
+      };
+      const protocol = followupProtocol(dataset.found.current.protocol, studyId, suggestion);
+      return {
+        status: 'generated',
+        protocol,
+        suggestion,
+        execution: {
+          release: '6.0.0',
+          model: dataset.found.current.protocol.models.crossCase.model,
+          routedProvider: null,
+        },
+      };
+    },
+
+    async listQuestions({ studyId }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      return { status: 'answers', answers: [...dataset.answers] };
+    },
+
+    async askQuestion({ studyId, question }) {
+      if (!canWrite) return { status: 'forbidden' };
+      if (dataset.interviews.length === 0) return { status: 'empty' };
+      const answer: ExplorationAnswer = {
+        id: `ask-${dataset.answers.length + 1}`,
+        studyId,
+        question,
+        scope: {
+          studyId,
+          selection: {},
+          sources: dataset.interviews.map((i) => ({
+            interviewId: i.item.id,
+            studyRevision: 3,
+            contentHash: 'd'.repeat(64),
+          })),
+          totalSaved: dataset.interviews.length,
+          selectedCount: dataset.interviews.length,
+          excludedCount: 0,
+          unknownProfileCount: 0,
+          pendingAnalysisCount: 0,
+          sourceFingerprint: 'e'.repeat(64),
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        status: 'complete',
+        requestFingerprint: 'f'.repeat(64),
+        execution: {
+          provider: dataset.found.current.protocol.models.explore.provider,
+          requestedModel: dataset.found.current.protocol.models.explore.model,
+          model: dataset.found.current.protocol.models.explore.model,
+        },
+        result: {
+          answer: 'Across the saved transcripts, verification habits split between private paper re-derivation and group-chat spot checks.',
+          findings: [],
+          limitations: [],
+        },
+      };
+      dataset.answers.unshift(answer);
+      return { status: 'answered', answer };
+    },
+  };
+
+  return { port, dataset, savedProtocols };
+}

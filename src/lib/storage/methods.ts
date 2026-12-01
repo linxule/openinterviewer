@@ -19,6 +19,7 @@ import type {
   MemoTarget,
   Passage,
   PassageChange,
+  PassageCode,
   PatternChange,
   Reading,
   ResearcherDecision,
@@ -331,11 +332,37 @@ export type ListReadingsReply = ResearcherReply<{
   people: Person[];
 }>;
 
-export type CrossCaseView = { reading: CrossCaseReading; sources: RunSource[]; specRevision: number };
+export type CrossCaseSourcePassage = {
+  id: string;
+  interviewId: string;
+  text: string;
+  code: PassageCode | null;
+};
+
+export type CrossCaseRunStatus = {
+  runId: string;
+  specRevision: number;
+  state: Exclude<RunState, 'complete'>;
+  allocatedAt: number;
+};
+
+export type CrossCaseView = {
+  reading: CrossCaseReading;
+  sources: RunSource[];
+  /** The passages the comparison read, with their words and codes as they stood when it ran. */
+  passages?: CrossCaseSourcePassage[];
+  specRevision: number;
+  execution?: Execution | null;
+  completedAt?: number | null;
+  /** Interviews the comparison read that have since been deleted. */
+  deletedInterviews?: number;
+};
 export type ListCrossCaseReadingsInput = { actor: Actor; studyId: string };
 export type ListCrossCaseReadingsReply = ResearcherReply<{
   status: 'cross-case-readings';
   readings: CrossCaseView[];
+  /** Non-complete comparison runs on this study, oldest first. */
+  runs?: CrossCaseRunStatus[];
   decisions: ResearcherDecision[];
   people: Person[];
 }>;

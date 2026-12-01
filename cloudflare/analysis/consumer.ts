@@ -9,6 +9,7 @@ import {
   QUEUED_SYNTHESIS_DEADLINE_MS,
   validateAnalysisMessage,
   type AnalysisMessageV1,
+  type AnalysisRunMessageV1,
   type ClaimAnalysisJobInput,
   type ClaimAnalysisJobOutcome,
   type FinishAnalysisJobInput,
@@ -17,9 +18,17 @@ import {
   type MarkStartedInput,
   type MarkStartedOutcome,
 } from '../../src/lib/storage/analysisProtocol';
+import type { MethodTypes, RunOutcome } from '../../src/lib/storage/methods';
 import type { Synthesizer } from '../../src/lib/ai';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore';
-import { executeQueuedSynthesis, loadQueuedSynthesisProvider, providerKeyFromEnv } from './execute';
+import {
+  executeQueuedRun,
+  executeQueuedSynthesis,
+  loadQueuedRunProvider,
+  loadQueuedSynthesisProvider,
+  providerKeyFromEnv,
+  type StructuredRunner,
+} from './execute';
 import { providerEndpoint, resolveProviderRoute } from '../../src/lib/providers/endpoint';
 import { logJobEvent } from './telemetry';
 
@@ -46,6 +55,9 @@ type JobRpc = {
   claimAnalysisJob(input: ClaimAnalysisJobInput): Promise<ClaimAnalysisJobOutcome>;
   markAnalysisStarted(input: MarkStartedInput): Promise<MarkStartedOutcome>;
   finishAnalysisJob(input: FinishAnalysisJobInput): Promise<FinishAnalysisJobOutcome>;
+  claimRun(input: MethodTypes['claimRun']['input']): Promise<MethodTypes['claimRun']['reply']>;
+  startRun(input: MethodTypes['startRun']['input']): Promise<MethodTypes['startRun']['reply']>;
+  settleRun(input: MethodTypes['settleRun']['input']): Promise<MethodTypes['settleRun']['reply']>;
 };
 
 export async function handleAnalysisBatch(
@@ -73,13 +85,13 @@ async function handleMessage(message: Message<unknown>, env: ConsumerEnv, option
     message.ack();
     return;
   }
-  const job = validation.message;
-  if (job.workspaceId !== env.WORKSPACE_ID) {
+  const item = validation.message;
+  if (item.workspaceId !== env.WORKSPACE_ID) {
     logJobEvent({ operation: 'consume', reason: 'workspace-identity-mismatch' });
     message.ack();
     return;
   }
-  if (job.recoveryEpoch !== env.ANALYSIS_RECOVERY_EPOCH) {
+  if (item.recoveryEpoch !== env.ANALYSIS_RECOVERY_EPOCH) {
     logJobEvent({ operation: 'consume', reason: 'epoch-mismatch' });
     message.ack();
     return;
@@ -87,7 +99,9 @@ async function handleMessage(message: Message<unknown>, env: ConsumerEnv, option
   const progress = { providerStarted: false };
   let disposition: Disposition;
   try {
-    disposition = await processJob(job, env, options, progress);
+    disposition = 'runId' in item
+      ? await processRun(item, env, options, progress)
+      : await processJob(item, env, options, progress);
   } catch (error) {
     // Unexpected fault. Before the start marker nothing was paid for: retry
     // the transport. After it, the started job's lease watchdog covers it.
@@ -262,6 +276,142 @@ async function processJob(
   }
   if (settled.value.status !== 'written') {
     logJobEvent({ operation: 'finish', reason: finishReason(settled.value.status) });
+  }
+  return 'ack';
+}
+
+async function processRun(
+  run: AnalysisRunMessageV1,
+  env: ConsumerEnv,
+  options: ConsumerOptions,
+  progress: { providerStarted: boolean },
+): Promise<Disposition> {
+  const claimNonce = crypto.randomUUID();
+  const deadlineMs = options.synthesisDeadlineMs ?? QUEUED_SYNTHESIS_DEADLINE_MS;
+  const fence = { runId: run.runId, recoveryEpoch: run.recoveryEpoch, claimNonce };
+
+  const claim = await withOneReplay(
+    (stub) => stub.claimRun({ ...fence, now: Date.now() }),
+    env,
+  );
+  if (!claim.ok) {
+    logJobEvent({ operation: 'claim', reason: 'unknown-outcome' });
+    return 'retry';
+  }
+  const claimed = claim.value;
+  switch (claimed.status) {
+    case 'claimed':
+      break;
+    case 'unavailable':
+      logJobEvent({ operation: 'claim', reason: 'unavailable' });
+      return 'retry';
+    case 'corrupt':
+      logJobEvent({ operation: 'claim', reason: 'corrupt-record' });
+      return 'ack';
+    case 'held':
+      logJobEvent({ operation: 'claim', reason: 'maintenance-hold' });
+      return 'ack';
+    case 'not-found':
+    case 'cancelled':
+      logJobEvent({ operation: 'claim', reason: 'not-found' });
+      return 'ack';
+    case 'busy':
+      logJobEvent({ operation: 'claim', reason: 'claim-lost' });
+      return 'ack';
+    case 'stale':
+    case 'terminal':
+    case 'invalid':
+      logJobEvent({ operation: 'claim', reason: 'generation-stale' });
+      return 'ack';
+  }
+
+  const modelChoice = claimed.input.kind === 'reading'
+    ? claimed.input.protocol.models.reading
+    : claimed.input.protocol.models.crossCase;
+  const settle = (outcome: RunOutcome) => withOneReplay(
+    (stub) => stub.settleRun({ ...fence, now: Date.now(), outcome }),
+    env,
+  );
+
+  const route = resolveProviderRoute(env);
+  const key = providerKeyFromEnv(env, modelChoice.provider);
+  let provider: StructuredRunner | null = null;
+  if (route.ok && key) {
+    try {
+      provider = await loadQueuedRunProvider(
+        modelChoice.provider,
+        modelChoice.model,
+        key,
+        providerEndpoint(modelChoice.provider, route.route),
+      );
+    } catch {
+      provider = null;
+    }
+  }
+  if (!provider || !route.ok) {
+    logJobEvent({
+      operation: 'execute',
+      reason: !route.ok
+        ? 'provider-route-invalid'
+        : key ? 'provider-failure' : 'provider-key-missing',
+      provider: modelChoice.provider,
+    });
+    const recorded = await settle({ kind: 'failed', failureKind: 'provider' });
+    if (!recorded.ok) logJobEvent({ operation: 'finish', reason: 'unknown-outcome' });
+    return 'ack';
+  }
+
+  const start = await withOneReplay(
+    (stub) => stub.startRun({
+      ...fence,
+      requiredRemainingMs: deadlineMs + ANALYSIS_ATTACH_MARGIN_MS,
+      now: Date.now(),
+    }),
+    env,
+  );
+  if (!start.ok) {
+    logJobEvent({ operation: 'start', reason: 'unknown-outcome' });
+    return 'retry';
+  }
+  switch (start.value.status) {
+    case 'started':
+      break;
+    case 'unavailable':
+      logJobEvent({ operation: 'start', reason: 'unavailable' });
+      return 'retry';
+    case 'lease-expired':
+      logJobEvent({ operation: 'start', reason: 'lease-expired' });
+      return 'ack';
+    case 'held':
+      logJobEvent({ operation: 'start', reason: 'maintenance-hold' });
+      return 'ack';
+    case 'corrupt':
+      logJobEvent({ operation: 'start', reason: 'corrupt-record' });
+      return 'ack';
+    case 'stale':
+    case 'invalid':
+      logJobEvent({ operation: 'start', reason: 'generation-stale' });
+      return 'ack';
+  }
+
+  progress.providerStarted = true;
+  const startedAt = Date.now();
+  const classified = await executeQueuedRun(provider, claimed.input, deadlineMs);
+  logJobEvent({
+    operation: 'execute',
+    ...(classified.reason ? { reason: classified.reason } : {}),
+    provider: modelChoice.provider,
+    durationMs: Date.now() - startedAt,
+  });
+
+  const settled = await settle(classified.outcome);
+  if (!settled.ok) {
+    logJobEvent({ operation: 'finish', reason: 'unknown-outcome' });
+    return 'ack';
+  }
+  if (settled.value.status !== 'written') {
+    const status = settled.value.status === 'invalid' ? 'stale' : settled.value.status;
+    logJobEvent({ operation: 'finish', reason: finishReason(status) });
   }
   return 'ack';
 }

@@ -90,8 +90,17 @@ export type AnalysisMessageV1 = {
   recoveryEpoch: string;
 };
 
+/** Identifier-only Queue envelope for a 6.0 reading or cross-case run. */
+export type AnalysisRunMessageV1 = {
+  v: 1;
+  workspaceId: string;
+  runId: string;
+  recoveryEpoch: string;
+};
+
 const INTERVIEW_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const JOB_ID = /^[a-f0-9-]{36}$/;
+const RUN_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const WORKSPACE_ID = /^ws_[a-f0-9]{32}$/;
 const EPOCH = /^ep_[a-f0-9]{32}$/;
 
@@ -104,7 +113,7 @@ export function isValidRecoveryEpoch(value: unknown): value is string {
 }
 
 export type MessageValidation =
-  | { status: 'valid'; message: AnalysisMessageV1 }
+  | { status: 'valid'; message: AnalysisMessageV1 | AnalysisRunMessageV1 }
   | { status: 'unknown-version' }
   | { status: 'invalid' };
 
@@ -118,6 +127,20 @@ export function validateAnalysisMessage(body: unknown): MessageValidation {
       : { status: 'invalid' };
   }
   const keys = Object.keys(record).sort();
+  if ('runId' in record) {
+    const expectedRun = ['recoveryEpoch', 'runId', 'v', 'workspaceId'];
+    if (keys.length !== expectedRun.length || keys.some((key, index) => key !== expectedRun[index])) {
+      return { status: 'invalid' };
+    }
+    if (
+      !isValidWorkspaceId(record.workspaceId)
+      || typeof record.runId !== 'string' || !RUN_ID.test(record.runId)
+      || !isValidRecoveryEpoch(record.recoveryEpoch)
+    ) {
+      return { status: 'invalid' };
+    }
+    return { status: 'valid', message: record as unknown as AnalysisRunMessageV1 };
+  }
   const expected = ['generation', 'interviewId', 'jobId', 'recoveryEpoch', 'v', 'workspaceId'];
   if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
     return { status: 'invalid' };

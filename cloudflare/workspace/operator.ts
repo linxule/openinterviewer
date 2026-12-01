@@ -62,7 +62,7 @@ import { decodeAnswerRow } from './exploration';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { projectProtocol } from '../../src/lib/protocol/project';
 import { targetKey, type DecisionTarget, type MemoTarget } from '../../src/lib/reading/types';
-import { readJob, settleJob, type JobRow } from './analysis';
+import { readJob, readRun, settleJob, settleRunTerminal, type JobRow, type RunRow } from './analysis';
 import { CONVERSION_VERSION } from './conversion';
 import { runningCalls } from './conversation';
 
@@ -124,7 +124,11 @@ export async function operatorStatus(ws: WorkspaceContext): Promise<Rpc.Operator
     const jobs = { pending: 0, claimed: 0, started: 0, recoveryRequired: 0, oldestActiveAgeMs: null as number | null };
     for (const row of ws.sql
       .exec<{ state: string; n: number; oldest: number | null }>(
-        `SELECT state, COUNT(*) AS n, MIN(allocated_at) AS oldest FROM analysis_jobs GROUP BY state`,
+        `SELECT state, COUNT(*) AS n, MIN(allocated_at) AS oldest FROM (
+           SELECT state, allocated_at FROM analysis_jobs
+           UNION ALL
+           SELECT state, allocated_at FROM analysis_runs
+         ) GROUP BY state`,
       )
       .toArray()) {
       if (row.state === 'pending') jobs.pending = row.n;
@@ -211,7 +215,11 @@ function inFlightCounts(sql: SqlStorage, now: number): InFlightCounts {
   const counts: InFlightCounts = { claimed: 0, started: 0 };
   for (const row of sql
     .exec<{ state: string; n: number }>(
-      `SELECT state, COUNT(*) AS n FROM analysis_jobs WHERE state IN ('claimed', 'started') GROUP BY state`,
+      `SELECT state, COUNT(*) AS n FROM (
+         SELECT state FROM analysis_jobs WHERE state IN ('claimed', 'started')
+         UNION ALL
+         SELECT state FROM analysis_runs WHERE state IN ('claimed', 'started')
+       ) GROUP BY state`,
     )
     .toArray()) {
     if (row.state === 'claimed') counts.claimed = row.n;
@@ -256,6 +264,17 @@ function jobsInStates(sql: SqlStorage, states: ReadonlyArray<'pending' | 'claime
     .filter((job): job is JobRow => job !== null);
 }
 
+function runsInStates(sql: SqlStorage, states: ReadonlyArray<'pending' | 'claimed' | 'started'>): RunRow[] {
+  return sql
+    .exec<{ id: string }>(
+      `SELECT id FROM analysis_runs WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY id`,
+      ...states,
+    )
+    .toArray()
+    .map((row) => readRun(sql, row.id))
+    .filter((run): run is RunRow => run !== null);
+}
+
 /**
  * Terminal recovery-required through the jobs module's settlement (receipt
  * without a claim, projection onto the current generation, mutation
@@ -264,6 +283,11 @@ function jobsInStates(sql: SqlStorage, states: ReadonlyArray<'pending' | 'claime
 function settleRecoveryRequired(sql: SqlStorage, job: JobRow, now: number): void {
   settleJob(sql, job, { state: 'recovery-required' }, null, now);
   sql.exec(`UPDATE analysis_jobs SET claim_nonce = NULL, claim_expires_at = NULL WHERE job_id = ?`, job.job_id);
+}
+
+function settleRunRecoveryRequired(sql: SqlStorage, run: RunRow, now: number): void {
+  settleRunTerminal(sql, run, { state: 'recovery-required' }, null, now);
+  sql.exec(`UPDATE analysis_runs SET claim_nonce = NULL, claim_expires_at = NULL WHERE id = ?`, run.id);
 }
 
 /**
@@ -295,6 +319,24 @@ function classifyInFlight(sql: SqlStorage, now: number, dueAt: number): InFlight
       now,
       job.interview_id,
       job.generation,
+    );
+    bumpMutationSeq(sql, now);
+    counts.claimed += 1;
+  }
+  for (const run of runsInStates(sql, ['claimed', 'started'])) {
+    if (run.state === 'started') {
+      settleRunRecoveryRequired(sql, run, now);
+      counts.started += 1;
+      continue;
+    }
+    sql.exec(
+      `UPDATE analysis_runs
+          SET state = 'pending', claim_nonce = NULL, claimed_at = NULL, claim_expires_at = NULL,
+              dispatch_state = 'unsent', next_due_at = ?, updated_at = ?
+        WHERE id = ?`,
+      dueAt,
+      now,
+      run.id,
     );
     bumpMutationSeq(sql, now);
     counts.claimed += 1;
@@ -575,6 +617,9 @@ function rowWithinLimits(family: BackupFamily, row: Record<string, string | numb
     return utf8Bytes(row.synthesis_json) <= MAX_ATTACHED_SYNTHESIS_BYTES;
   }
   if (family.name === 'aggregates') return utf8Bytes(row.aggregate_json as string) <= MAX_STORED_AGGREGATE_BYTES;
+  if (family.name === 'cross_case_readings' && typeof row.reading_json === 'string') {
+    return utf8Bytes(row.reading_json) <= MAX_STORED_AGGREGATE_BYTES;
+  }
   return true;
 }
 
@@ -929,11 +974,13 @@ export async function activateRecoveryEpoch(ws: WorkspaceContext, input: Rpc.Act
       // generation's paid outcome is uncertain, so none resumes automatically.
       const restored = jobsInStates(ws.sql, ['pending', 'claimed', 'started']);
       for (const job of restored) settleRecoveryRequired(ws.sql, job, now);
+      const restoredRuns = runsInStates(ws.sql, ['pending', 'claimed', 'started']);
+      for (const run of restoredRuns) settleRunRecoveryRequired(ws.sql, run, now);
       // A restored notebook reservation may have reached its provider before
       // the snapshot. Never resume or repeat it automatically. A signed,
       // known-result receipt can still settle this exact attempt save-only.
       const reconciledExplorations = classifyExplorations(ws.sql, now, 'restored-attempt');
-      const reconciledJobs = restored.length;
+      const reconciledJobs = restored.length + restoredRuns.length;
       ws.sql.exec(`UPDATE workspace_meta SET activated_epoch = ?, updated_at = ? WHERE singleton = 1`, configured, now);
       // workspace_meta changed: a backup taken in recovery must see a new watermark.
       bumpMutationSeq(ws.sql, now);

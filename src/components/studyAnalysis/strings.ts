@@ -1,0 +1,156 @@
+import { READING_WORDS } from '@/components/ui';
+
+export const S = {
+  loading: 'Loading study analysis…',
+  notLoaded: 'This study’s analysis could not be loaded right now.',
+  retry: 'Try again',
+  noInterviews: 'No kept interviews yet. Markings, codes and comparisons appear here as interviews finish.',
+  interviewName: (n: number) => `Interview ${n}`,
+  interviewShort: (n: number) => `Int. ${n}`,
+  turnLabel: (n: number, turn: number) => `${n}.t${turn}`,
+  turnCoord: (n: number, turn: number) => `Interview ${n} · turn ${turn}`,
+  openTranscript: READING_WORDS.openTranscript,
+  unknownPerson: 'Someone on this project',
+  noCode: 'No code',
+
+  codes: {
+    title: 'Codes',
+    intro: 'Codes in the study’s codebook, with who added each and how many interviews carry it.',
+    empty: 'No codes in the codebook yet.',
+    addedBy: (name: string) => `added by ${name}`,
+    interviewsCount: (withCode: number, total: number) =>
+      `${withCode} of ${total} ${total === 1 ? 'interview' : 'interviews'}`,
+    openForm: 'Add a code',
+    labelField: 'Code name',
+    definitionField: 'Definition',
+    save: 'Add code',
+    saving: 'Adding…',
+    cancel: 'Cancel',
+    added: (label: string) => `Added “${label}” to the codebook.`,
+    exists: (label: string) => `“${label}” is already in the codebook.`,
+    proposedHeading: 'Suggested by a model reading',
+    addToCodebook: 'Add to codebook',
+  },
+
+  matrix: {
+    title: 'Codes across interviews',
+    intro: 'Passages per code and interview, counted from the latest reading and researchers’ marks.',
+    codeColumn: 'Code',
+    interviewsColumn: 'Interviews',
+    cellLabel: (code: string, interviewNumber: number, count: number) =>
+      `${code}, Interview ${interviewNumber}: ${count} ${count === 1 ? 'passage' : 'passages'}`,
+    showAll: 'Show all passages',
+  },
+
+  passages: {
+    title: 'Passages across interviews',
+    intro: (passagesCount: number, interviewsWithPassages: number, totalInterviews: number) =>
+      `${passagesCount} ${passagesCount === 1 ? 'passage' : 'passages'} across ${interviewsWithPassages} of ${totalInterviews} ${totalInterviews === 1 ? 'interview' : 'interviews'}.`,
+    empty: 'No passages marked or suggested yet. Open an interview to mark a passage or request a reading.',
+    filteredEmpty: 'No passages match this filter.',
+    filterCode: 'Code',
+    allCodes: 'All codes',
+    filterInterview: 'Interview',
+    allInterviews: 'All interviews',
+    clearFilter: 'Show all passages',
+  },
+
+  mode: {
+    legend: 'Across interviews',
+    compare: 'Compare marked passages',
+    ask: 'Ask about whole transcripts',
+  },
+
+  comparisons: {
+    title: 'Comparisons',
+    intro: 'Patterns and divergences across the passages marked or kept on the study’s interviews.',
+    none: 'No comparison yet.',
+    noPassagesYet: 'Mark a passage or complete an interview reading before running a comparison.',
+    run: 'Run comparison',
+    running: 'Starting…',
+    runAgain: 'Get a new comparison',
+    queued: 'A comparison is running. Check back shortly for the result.',
+    checkStatus: 'Check status',
+    failed: 'The last comparison failed before it could be saved.',
+    recoveryRequired: 'The last comparison did not confirm whether it finished. Run a new comparison when ready.',
+    choose: 'Saved comparison',
+    option: (index: number, total: number, date: string | null) =>
+      date ? `${READING_WORDS.comparison} ${index} of ${total} · ${date}` : `${READING_WORDS.comparison} ${index} of ${total}`,
+    by: 'Comparison by',
+    noModelNamed: 'model not named',
+    codebookVersion: (v: number) => `Codebook from version ${v}`,
+    interviewsRead: (n: number) => `${n} ${n === 1 ? 'interview' : 'interviews'} read`,
+    deletedNote: (n: number) =>
+      n === 1
+        ? '1 interview was deleted after this comparison.'
+        : `${n} interviews were deleted after this comparison.`,
+    countsLine: (supported: number, total: number, challenged: number, noPassageCited: number) =>
+      `Supporting passages from ${supported} of ${total} ${total === 1 ? 'interview' : 'interviews'} · challenging passages from ${challenged} · no passage cited from ${noPassageCited}`,
+    supportingLabel: 'Supporting',
+    challengingLabel: 'Challenging',
+    divergencesHeading: 'Divergences',
+    limitationsHeading: 'What these passages cannot tell us',
+    snapshotTitle: 'Passages this comparison read',
+    snapshotSummary: (passagesCount: number, interviewsCount: number) =>
+      `${passagesCount} ${passagesCount === 1 ? 'passage' : 'passages'} from ${interviewsCount} ${interviewsCount === 1 ? 'interview' : 'interviews'}, as they stood when this comparison ran.`,
+    snapshotNoPassages: 'Read with no marked passages.',
+    patternSuggested: 'Suggested finding',
+    patternKeptBy: (name: string) => `Kept by ${name}`,
+    patternEditedBy: (name: string) => `Edited by ${name}`,
+    patternRemovedBy: (name: string) => `Removed by ${name}`,
+    keepPattern: 'Keep',
+    editPattern: 'Edit',
+    removePattern: 'Remove',
+    restorePattern: 'Restore',
+    headingField: 'Heading',
+    ideaField: 'Central idea',
+    saveEdit: 'Save finding',
+    savingEdit: 'Saving…',
+    cancelEdit: 'Cancel',
+    conflictBy: (name: string) => `${name} updated this finding first; showing their change.`,
+    startFollowup: 'Start a follow-up study',
+    draftingFollowup: 'Drafting follow-up…',
+    followupHeading: 'Follow-up study draft',
+    followupName: 'Study name',
+    followupQuestion: 'Research question',
+    followupGuide: 'Proposed guide questions',
+    createFollowup: 'Create follow-up study',
+    creatingFollowup: 'Creating…',
+    cancelFollowup: 'Dismiss',
+    followupCreated: (name: string) => `Created follow-up study “${name}”.`,
+    openFollowup: 'Open follow-up study',
+    requested: 'Comparison queued.',
+    limited: (seconds: number) => `Shared AI budget reached. Try again in ${seconds} seconds.`,
+    unconfirmed: 'Could not confirm whether that change was saved.',
+  },
+
+  ask: {
+    title: 'Ask about whole transcripts',
+    intro: 'Reads the full text of the study’s kept interviews directly with the exploration model, rather than marked passages.',
+    questionField: 'Question',
+    submit: 'Ask transcripts',
+    submitting: 'Asking…',
+    empty: 'No saved transcript questions yet.',
+    interviewsScope: (selected: number, total: number) =>
+      selected === total
+        ? `${selected} ${selected === 1 ? 'interview' : 'interviews'}`
+        : `${selected} of ${total} interviews`,
+    supporting: 'Supporting',
+    challenging: 'Challenging',
+    uncertain: 'Uncertain',
+    limitations: 'Limitations',
+    failed: 'This question failed before an answer was returned.',
+    recoveryRequired: 'This question was interrupted before its outcome was confirmed.',
+    running: 'Running…',
+    asked: 'Answer saved.',
+  },
+
+  reply: {
+    held: 'This workspace is temporarily paused for maintenance.',
+    unavailable: 'Could not reach the study store. Try again.',
+    forbidden: 'You do not have permission for that action.',
+    'not-found': 'That record is no longer available.',
+    invalid: 'That request was not accepted.',
+    ambiguous: 'Could not confirm whether that change was saved.',
+  },
+} as const;

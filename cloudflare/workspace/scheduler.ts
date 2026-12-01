@@ -7,7 +7,7 @@
 // awaited Queue send lets an operator freeze commit mid-alarm, and frozen or
 // recovery must suspend dispatch, watchdog and cleanup.
 
-import type { AnalysisMessageV1 } from '../../src/lib/storage/analysisProtocol';
+import type { AnalysisMessageV1, AnalysisRunMessageV1 } from '../../src/lib/storage/analysisProtocol';
 import {
   ANALYSIS_ALARM_BATCH,
   ANALYSIS_ALARM_FAILURE_RETRY_MS,
@@ -30,7 +30,19 @@ import {
   type WorkspaceContext,
   type WorkspaceMeta,
 } from './context';
-import { lastConsumerContactAt, liveParent, readAnalysisRow, readJob, settleJob, type JobRow } from './analysis';
+import {
+  lastConsumerContactAt,
+  liveParent,
+  liveRunParent,
+  readAnalysisRow,
+  readJob,
+  readRun,
+  removeOrphanedRun,
+  settleJob,
+  settleRunTerminal,
+  type JobRow,
+  type RunRow,
+} from './analysis';
 import { CorruptRecordError } from './projection';
 import { lapseSessions, nextLapseAt } from './conversation';
 
@@ -45,7 +57,11 @@ export const QUARANTINE_MAX_MS = 60 * 60 * 1000;
 /** Quarantine entries kept per object; the least recently failing is dropped first. */
 const QUARANTINE_CAPACITY = 256;
 
-type PendingSend = { jobId: string; attempt: number; message: AnalysisMessageV1 };
+type PendingSend =
+  | { kind: 'job'; jobId: string; attempt: number; message: AnalysisMessageV1 }
+  | { kind: 'run'; runId: string; attempt: number; message: AnalysisRunMessageV1 };
+
+type DueItem = { kind: 'job' | 'run'; id: string; key: string };
 
 type Settlement =
   | { kind: 'settled' }
@@ -158,22 +174,29 @@ async function runScheduler(ws: WorkspaceContext): Promise<void> {
   const scanAt = Date.now();
   const skipped = activeQuarantine(quarantine, scanAt);
   const due = ws.sql
-    .exec<{ job_id: string }>(
-      `SELECT job_id FROM analysis_jobs
-        WHERE next_due_at IS NOT NULL AND next_due_at <= ?
-        ORDER BY next_due_at, job_id LIMIT ?`,
+    .exec<{ kind: 'job' | 'run'; item_id: string }>(
+      `SELECT kind, item_id FROM (
+         SELECT 'job' AS kind, job_id AS item_id, next_due_at FROM analysis_jobs WHERE next_due_at IS NOT NULL AND next_due_at <= ?
+         UNION ALL
+         SELECT 'run' AS kind, id AS item_id, next_due_at FROM analysis_runs WHERE next_due_at IS NOT NULL AND next_due_at <= ?
+       ) ORDER BY next_due_at, kind, item_id LIMIT ?`,
+      scanAt,
       scanAt,
       ANALYSIS_ALARM_BATCH + 1 + skipped.size,
     )
     .toArray()
-    .map((row) => row.job_id)
-    .filter((jobId) => !skipped.has(jobId));
-  for (const jobId of due.slice(0, ANALYSIS_ALARM_BATCH)) {
+    .map((row): DueItem => ({
+      kind: row.kind,
+      id: row.item_id,
+      key: row.kind === 'job' ? row.item_id : `run:${row.item_id}`,
+    }))
+    .filter((item) => !skipped.has(item.key));
+  for (const item of due.slice(0, ANALYSIS_ALARM_BATCH)) {
     let settlement: Settlement;
     try {
-      settlement = await settleDueJob(ws, jobId);
+      settlement = item.kind === 'job' ? await settleDueJob(ws, item.id) : await settleDueRun(ws, item.id);
     } catch (error) {
-      quarantineRow(quarantine, jobId, error instanceof CorruptRecordError ? 'corrupt-record' : 'unavailable', error);
+      quarantineRow(quarantine, item.key, error instanceof CorruptRecordError ? 'corrupt-record' : 'unavailable', error);
       continue;
     }
     if (settlement.kind === 'held') {
@@ -181,10 +204,10 @@ async function runScheduler(ws: WorkspaceContext): Promise<void> {
       return;
     }
     if (settlement.kind === 'corrupt') {
-      quarantineRow(quarantine, jobId, 'corrupt-record');
+      quarantineRow(quarantine, item.key, 'corrupt-record');
       continue;
     }
-    quarantine.delete(jobId);
+    quarantine.delete(item.key);
     if (settlement.kind === 'send') {
       const sent = await dispatch(ws, settlement.send);
       if (sent !== 'ok') {
@@ -299,6 +322,7 @@ function reserveDispatch(sql: SqlStorage, job: JobRow, meta: WorkspaceMeta, now:
     logJobEvent({ operation: 'watchdog', reason: 'claim-lost' });
   }
   return {
+    kind: 'job',
     jobId: job.job_id,
     attempt,
     message: {
@@ -308,6 +332,104 @@ function reserveDispatch(sql: SqlStorage, job: JobRow, meta: WorkspaceMeta, now:
       jobId: job.job_id,
       generation: job.generation,
       recoveryEpoch: job.recovery_epoch,
+    },
+  };
+}
+
+/** Decide one due 6.0 analysis run. Commits its new state and wake-up before any send. */
+async function settleDueRun(ws: WorkspaceContext, runId: string): Promise<Settlement> {
+  const { sql, storage } = ws;
+  const now = Date.now();
+  return storage.transaction(async (): Promise<Settlement> => {
+    const gated = gate(ws, 'job-settlement');
+    if (!gated.ok) return { kind: 'held', reason: gated.reason };
+    const meta = gated.meta;
+    const run = readRun(sql, runId);
+    if (!run || run.next_due_at === null || run.next_due_at > now) return { kind: 'settled' };
+    if (!isNonterminalJobState(run.state)) {
+      sql.exec(`UPDATE analysis_runs SET next_due_at = NULL, updated_at = ? WHERE id = ?`, now, runId);
+      return { kind: 'settled' };
+    }
+    const parent = liveRunParent(ws, run);
+    if (!parent) {
+      removeOrphanedRun(sql, run, now);
+      return { kind: 'settled' };
+    }
+    if (run.kind === 'crossCase') {
+      const remainingPassages = sql
+        .exec<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM run_sources s
+             JOIN interviews i ON i.id = s.interview_id AND i.study_id = ?
+            WHERE s.run_id = ? AND s.passage_id IS NOT NULL AND i.number IS NOT NULL`,
+          run.study_id,
+          run.id,
+        )
+        .one().n;
+      if (remainingPassages === 0) {
+        settleRunTerminal(sql, run, { state: 'cancelled' }, null, now);
+        return { kind: 'settled' };
+      }
+    }
+    if (run.recovery_epoch !== meta.activatedEpoch) {
+      settleRunTerminal(sql, run, { state: 'recovery-required' }, null, now);
+      logJobEvent({ operation: 'watchdog', reason: 'epoch-mismatch' });
+      return { kind: 'settled' };
+    }
+    if ((run.state === 'claimed' || run.state === 'started') && run.claim_expires_at !== null && run.claim_expires_at > now) {
+      sql.exec(`UPDATE analysis_runs SET next_due_at = ?, updated_at = ? WHERE id = ?`, run.claim_expires_at, now, runId);
+      await armAlarmNoLaterThan(storage, run.claim_expires_at);
+      return { kind: 'settled' };
+    }
+    if (run.state === 'started') {
+      settleRunTerminal(sql, run, { state: 'recovery-required' }, null, now);
+      logJobEvent({ operation: 'watchdog', reason: 'lease-expired' });
+      return { kind: 'settled' };
+    }
+    if (now - run.allocated_at >= ANALYSIS_MAX_PRESTART_AGE_MS) return exhaustRun(sql, run, now);
+    if (run.state === 'pending' && run.dispatch_state === 'sent' && consumerContactSince(ws, run.updated_at)) {
+      const dueAt = now + ANALYSIS_WATCHDOG_AFTER_SEND_MS;
+      sql.exec(`UPDATE analysis_runs SET next_due_at = ?, updated_at = ? WHERE id = ?`, dueAt, now, runId);
+      await armAlarmNoLaterThan(storage, dueAt);
+      return { kind: 'settled' };
+    }
+    if (run.dispatch_attempts >= ANALYSIS_MAX_DISPATCH_ATTEMPTS) return exhaustRun(sql, run, now);
+    const send = reserveRunDispatch(sql, run, meta, now);
+    await armAlarmNoLaterThan(storage, now + dispatchBackoffMs(send.attempt));
+    return { kind: 'send', send };
+  });
+}
+
+function exhaustRun(sql: SqlStorage, run: RunRow, now: number): Settlement {
+  settleRunTerminal(sql, run, { state: 'failed', failureKind: 'provider' }, null, now);
+  logJobEvent({ operation: 'dispatch', reason: 'dispatch-exhausted' });
+  return { kind: 'settled' };
+}
+
+function reserveRunDispatch(sql: SqlStorage, run: RunRow, meta: WorkspaceMeta, now: number): PendingSend {
+  const attempt = run.dispatch_attempts + 1;
+  sql.exec(
+    `UPDATE analysis_runs
+        SET state = 'pending', claim_nonce = NULL, claimed_at = NULL, claim_expires_at = NULL,
+            dispatch_state = 'reserved', dispatch_attempts = ?, next_due_at = ?, updated_at = ?
+      WHERE id = ?`,
+    attempt,
+    now + dispatchBackoffMs(attempt),
+    now,
+    run.id,
+  );
+  if (run.state === 'claimed') {
+    bumpMutationSeq(sql, now);
+    logJobEvent({ operation: 'watchdog', reason: 'claim-lost' });
+  }
+  return {
+    kind: 'run',
+    runId: run.id,
+    attempt,
+    message: {
+      v: 1,
+      workspaceId: meta.workspaceId,
+      runId: run.id,
+      recoveryEpoch: run.recovery_epoch,
     },
   };
 }
@@ -335,14 +457,23 @@ async function dispatch(ws: WorkspaceContext, send: PendingSend): Promise<'ok' |
     const dueAt = now + ANALYSIS_WATCHDOG_AFTER_SEND_MS;
     // Only the reservation that was sent may be acknowledged; a claim or a
     // newer reservation that raced this send keeps its own state.
-    const cursor = ws.sql.exec(
-      `UPDATE analysis_jobs SET dispatch_state = 'sent', next_due_at = ?, updated_at = ?
-        WHERE job_id = ? AND state = 'pending' AND dispatch_state = 'reserved' AND dispatch_attempts = ?`,
-      dueAt,
-      now,
-      send.jobId,
-      send.attempt,
-    );
+    const cursor = send.kind === 'job'
+      ? ws.sql.exec(
+          `UPDATE analysis_jobs SET dispatch_state = 'sent', next_due_at = ?, updated_at = ?
+            WHERE job_id = ? AND state = 'pending' AND dispatch_state = 'reserved' AND dispatch_attempts = ?`,
+          dueAt,
+          now,
+          send.jobId,
+          send.attempt,
+        )
+      : ws.sql.exec(
+          `UPDATE analysis_runs SET dispatch_state = 'sent', next_due_at = ?, updated_at = ?
+            WHERE id = ? AND state = 'pending' AND dispatch_state = 'reserved' AND dispatch_attempts = ?`,
+          dueAt,
+          now,
+          send.runId,
+          send.attempt,
+        );
     cursor.toArray();
     // A long backoff may have armed later than the watchdog check.
     if (cursor.rowsWritten > 0) await armAlarmNoLaterThan(ws.storage, dueAt);
@@ -446,15 +577,19 @@ function nextCleanupAt(sql: SqlStorage, now: number): number | null {
 function nextJobWakeAt(sql: SqlStorage, quarantine: Map<string, QuarantineEntry>, now: number): number | null {
   const skipped = activeQuarantine(quarantine, now);
   const rows = sql
-    .exec<{ job_id: string; next_due_at: number }>(
-      `SELECT job_id, next_due_at FROM analysis_jobs WHERE next_due_at IS NOT NULL
-        ORDER BY next_due_at, job_id LIMIT ?`,
+    .exec<{ kind: 'job' | 'run'; item_id: string; next_due_at: number }>(
+      `SELECT kind, item_id, next_due_at FROM (
+         SELECT 'job' AS kind, job_id AS item_id, next_due_at FROM analysis_jobs WHERE next_due_at IS NOT NULL
+         UNION ALL
+         SELECT 'run' AS kind, id AS item_id, next_due_at FROM analysis_runs WHERE next_due_at IS NOT NULL
+       ) ORDER BY next_due_at, kind, item_id LIMIT ?`,
       skipped.size + 1,
     )
     .toArray();
   const candidates: number[] = [];
   for (const row of rows) {
-    const entry = skipped.has(row.job_id) ? quarantine.get(row.job_id) : undefined;
+    const key = row.kind === 'job' ? row.item_id : `run:${row.item_id}`;
+    const entry = skipped.has(key) ? quarantine.get(key) : undefined;
     if (!entry) {
       candidates.push(row.next_due_at);
       break;

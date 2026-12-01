@@ -7,7 +7,7 @@ import {
   isExplorationReservation, isFailExplorationInput, parseExplorationAnswer,
 } from '../../src/lib/exploration/validation';
 import { bumpMutationSeq, gate, type WorkspaceContext } from './context';
-import { decodeStudyRow, isPlainObject, logCorruptRecord, logStorageFailure, readStudyRow } from './studies';
+import { decodeStudyRow, isPlainObject, logCorruptRecord, logStorageFailure, readStudyRow, readStudyWithCurrent } from './studies';
 
 type AnswerRow = {
   id: string; study_id: string; record_json: string; request_fingerprint: string;
@@ -31,15 +31,18 @@ function readAnswer(ws: WorkspaceContext, studyId: string, id: string): E.Explor
 
 function parentReady(ws: WorkspaceContext, studyId: string): 'ready' | 'missing' | 'corrupt' {
   const row = readStudyRow(ws, studyId);
-  return !row ? 'missing' : decodeStudyRow(row) ? 'ready' : 'corrupt';
+  if (!row) return 'missing';
+  if (row.config_json === null) return readStudyWithCurrent(ws, studyId) ? 'ready' : 'corrupt';
+  return decodeStudyRow(row) ? 'ready' : 'corrupt';
 }
 
 function sourcesLive(ws: WorkspaceContext, answer: E.ExplorationAnswer): boolean {
   return answer.scope.sources.every(source => {
     const row = ws.sql.exec<{ study_id: string; study_revision: number | null }>(
-      `SELECT study_id, COALESCE(study_revision, CASE WHEN json_valid(record_json)
-         THEN json_extract(record_json, '$.studyRevision') END) AS study_revision
-       FROM interviews WHERE id = ?`, source.interviewId,
+      `SELECT i.study_id, COALESCE(s.revision, i.study_revision, CASE WHEN i.record_json IS NOT NULL AND json_valid(i.record_json)
+         THEN json_extract(i.record_json, '$.studyRevision') END) AS study_revision
+       FROM interviews i LEFT JOIN sessions s ON s.id_digest = i.session_digest
+       WHERE i.id = ?`, source.interviewId,
     ).toArray()[0];
     return row && row.study_id === answer.studyId && row.study_revision === source.studyRevision;
   });

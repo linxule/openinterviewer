@@ -1,0 +1,739 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { personName, withPeople } from '@/components/interviews/port';
+import { codeLabel } from '@/components/passages/shown';
+import {
+  Button,
+  Citation,
+  Code as CodePart,
+  Coordinate,
+  Empty,
+  Facts,
+  Field,
+  Label,
+  MarkedName,
+  Section,
+  TextLink,
+  Time,
+  Verbatim,
+  useAnnounce,
+  useFocusNext,
+} from '@/components/ui';
+import { cn } from '@/lib/cn';
+import type { Person } from '@/lib/people/types';
+import type { Code, Protocol } from '@/lib/protocol/types';
+import { patternCounts } from '@/lib/reading/crossCase';
+import { targetKey, type PatternChange, type ResearcherDecision } from '@/lib/reading/types';
+import type { CrossCaseRunStatus, CrossCaseSourcePassage, CrossCaseView } from '@/lib/storage/methods';
+import type { AnalysisPlacePort } from './port';
+import { S } from './strings';
+
+export interface PassageCitationContext {
+  interviewNumber: number;
+  turn: number | null;
+  questionText: string | null;
+}
+
+type PatternDecision = Extract<ResearcherDecision, { target: { kind: 'pattern' } }>;
+
+export interface ComparisonsSectionProps {
+  studyId: string;
+  projectId: string;
+  interviewsHref: string;
+  studyHrefPrefix?: string;
+  person: Person;
+  people: readonly Person[];
+  codebook: readonly Code[];
+  interviewIds: readonly string[];
+  interviewNumberById: ReadonlyMap<string, number>;
+  passageContextById: ReadonlyMap<string, PassageCitationContext>;
+  hasPassages: boolean;
+  readings: readonly CrossCaseView[];
+  runs: readonly CrossCaseRunStatus[];
+  decisions: readonly ResearcherDecision[];
+  canWrite: boolean;
+  port: Pick<AnalysisPlacePort, 'requestCrossCase' | 'setDecision' | 'draftFollowup' | 'saveRevision'>;
+  onReload: () => Promise<void>;
+  onPatternDecision: (decision: PatternDecision, named?: readonly Person[]) => void;
+}
+
+const DAY = { day: 'numeric', month: 'short', year: 'numeric' } as const;
+
+function nowMillis(): number {
+  return Date.now();
+}
+
+export function ComparisonsSection({
+  studyId,
+  projectId,
+  interviewsHref,
+  studyHrefPrefix = '/studies',
+  person,
+  people,
+  codebook,
+  interviewIds,
+  interviewNumberById,
+  passageContextById,
+  hasPassages,
+  readings,
+  runs,
+  decisions,
+  canWrite,
+  port,
+  onReload,
+  onPatternDecision,
+}: ComparisonsSectionProps) {
+  const announce = useAnnounce();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [runBusy, setRunBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const runKeyRef = useRef<string | null>(null);
+
+  // Pattern editing state
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editIdea, setEditIdea] = useState('');
+  const [decisionBusyKey, setDecisionBusyKey] = useState<string | null>(null);
+  const [patternMessages, setPatternMessages] = useState<Record<string, string>>({});
+
+  // Follow-up study state per pattern
+  const [draftingPatternKey, setDraftingPatternKey] = useState<string | null>(null);
+  const [followupDraft, setFollowupDraft] = useState<{
+    patternKey: string;
+    protocol: Protocol;
+    name: string;
+    researchQuestion: string;
+    questions: string[];
+  } | null>(null);
+  const [creatingFollowup, setCreatingFollowup] = useState(false);
+  const [createdFollowup, setCreatedFollowup] = useState<{
+    patternKey: string;
+    studyId: string;
+    name: string;
+  } | null>(null);
+  const createKeyRef = useRef<string | null>(null);
+
+  const messageRef = useRef<HTMLParagraphElement>(null);
+  const editIdeaRef = useRef<HTMLTextAreaElement>(null);
+  const followupNameRef = useRef<HTMLInputElement>(null);
+  const createdRef = useRef<HTMLParagraphElement>(null);
+
+  const focusNext = useFocusNext<'message' | 'edit' | 'followup' | 'created'>((target) => {
+    if (target === 'edit') return editIdeaRef.current;
+    if (target === 'followup') return followupNameRef.current;
+    if (target === 'created') return createdRef.current;
+    return messageRef.current;
+  });
+
+  const open = readings.find((entry) => entry.reading.id === selectedId) ?? readings[readings.length - 1] ?? null;
+  const activeRun = runs.find((run) => run.state === 'pending' || run.state === 'claimed' || run.state === 'started') ?? null;
+  const latestNonComplete = runs[runs.length - 1] ?? null;
+
+  const say = (words: string) => {
+    announce(words);
+    if (message === words) {
+      messageRef.current?.focus();
+      return;
+    }
+    setMessage(words);
+    focusNext('message');
+  };
+
+  const requestRun = async () => {
+    runKeyRef.current ??= crypto.randomUUID();
+    setRunBusy(true);
+    setMessage(null);
+    const reply = await port.requestCrossCase({
+      studyId,
+      interviewIds: [...interviewIds],
+      idempotencyKey: runKeyRef.current,
+    });
+    setRunBusy(false);
+    if (reply.status === 'ambiguous') {
+      say(S.comparisons.unconfirmed);
+      return;
+    }
+    runKeyRef.current = null;
+    if (reply.status === 'accepted' || reply.status === 'existing') {
+      await onReload();
+      say(S.comparisons.requested);
+      return;
+    }
+    if (reply.status === 'empty') {
+      say(S.comparisons.noPassagesYet);
+      return;
+    }
+    if (reply.status === 'limited') {
+      say(S.comparisons.limited(reply.retryAfterSeconds));
+      return;
+    }
+    say(S.reply[reply.status]);
+  };
+
+  const decidePattern = async (
+    crossCaseId: string,
+    patternId: string,
+    expectedVersion: number,
+    change: PatternChange | null,
+    doneWords: string,
+  ) => {
+    const target = { kind: 'pattern', crossCaseId, patternId } as const;
+    const key = targetKey(target);
+    setDecisionBusyKey(key);
+    const reply = await port.setDecision({ target, change, expectedVersion });
+    setDecisionBusyKey(null);
+    if (reply.status === 'saved') {
+      onPatternDecision({ version: reply.version, by: person.id, at: nowMillis(), target, change });
+      setEditingKey(null);
+      setPatternMessages((prev) => ({ ...prev, [key]: doneWords }));
+      announce(doneWords);
+      return;
+    }
+    if (reply.status === 'conflict') {
+      const current = reply.current as PatternDecision;
+      onPatternDecision(current, reply.people);
+      setEditingKey(null);
+      const who = personName(withPeople(people, reply.people), current.by) ?? S.unknownPerson;
+      const conflictWords = S.comparisons.conflictBy(who);
+      setPatternMessages((prev) => ({ ...prev, [key]: conflictWords }));
+      announce(conflictWords);
+      return;
+    }
+    const errWords = S.reply[reply.status];
+    setPatternMessages((prev) => ({ ...prev, [key]: errWords }));
+    announce(errWords);
+  };
+
+  const startFollowup = async (crossCaseId: string, patternId: string) => {
+    const key = `${crossCaseId}:${patternId}`;
+    setDraftingPatternKey(key);
+    setCreatedFollowup(null);
+    const reply = await port.draftFollowup({ studyId, crossCaseId, patternId });
+    setDraftingPatternKey(null);
+    if (reply.status === 'generated') {
+      const questions = reply.protocol.guide
+        .filter((item): item is Exclude<Protocol['guide'][number], { kind: 'profile' }> => item.kind !== 'profile')
+        .filter((item) => item.kind === 'question')
+        .map((item) => item.text);
+      setFollowupDraft({
+        patternKey: key,
+        protocol: reply.protocol,
+        name: reply.protocol.name,
+        researchQuestion: reply.protocol.researchQuestion,
+        questions,
+      });
+      focusNext('followup');
+      return;
+    }
+    if (reply.status === 'limited') {
+      say('Shared AI budget reached. Try again shortly.');
+      return;
+    }
+    say('Could not draft the follow-up study right now.');
+  };
+
+  const createFollowup = async () => {
+    if (!followupDraft) return;
+    createKeyRef.current ??= crypto.randomUUID();
+    const newStudyId = `study-${crypto.randomUUID().slice(0, 12)}`;
+    const nextProtocol: Protocol = {
+      ...followupDraft.protocol,
+      name: followupDraft.name.trim() || followupDraft.protocol.name,
+      researchQuestion: followupDraft.researchQuestion.trim() || followupDraft.protocol.researchQuestion,
+      parentStudyId: studyId,
+    };
+    setCreatingFollowup(true);
+    const reply = await port.saveRevision({
+      studyId: newStudyId,
+      projectId,
+      expectedRevision: 0,
+      protocol: nextProtocol,
+      idempotencyKey: createKeyRef.current,
+    });
+    setCreatingFollowup(false);
+    if (reply.status === 'saved') {
+      createKeyRef.current = null;
+      const created = { patternKey: followupDraft.patternKey, studyId: newStudyId, name: nextProtocol.name };
+      setFollowupDraft(null);
+      setCreatedFollowup(created);
+      announce(S.comparisons.followupCreated(created.name));
+      focusNext('created');
+      return;
+    }
+    say(reply.status === 'ambiguous' ? S.comparisons.unconfirmed : S.reply[reply.status === 'stale' || reply.status === 'key-reused' ? 'invalid' : reply.status]);
+  };
+
+  const snapshotMap = new Map<string, CrossCaseSourcePassage>(
+    (open?.passages ?? []).map((passage) => [passage.id, passage]),
+  );
+
+  const renderPassageCitations = (ids: readonly string[]) => {
+    const present = ids.flatMap((id) => {
+      const snap = snapshotMap.get(id);
+      return snap ? [snap] : [];
+    });
+    if (present.length === 0) return null;
+    return (
+      <span className="space-x-1.5">
+        {present.map((snap, idx) => {
+          const ctx = passageContextById.get(snap.id);
+          const number = ctx?.interviewNumber ?? interviewNumberById.get(snap.interviewId) ?? idx + 1;
+          const turn = ctx?.turn ?? null;
+          const label = turn !== null ? S.turnLabel(number, turn) : `Int.${number}`;
+          return (
+            <Citation key={snap.id} label={label} question={ctx?.questionText ?? undefined}>
+              <span className="block space-y-1.5">
+                <span className="flex flex-wrap items-baseline justify-between gap-2 font-sans text-meta text-ink-500">
+                  <Coordinate>{turn !== null ? S.turnCoord(number, turn) : S.interviewName(number)}</Coordinate>
+                  <TextLink href={turn !== null ? `${interviewsHref}/${number}#turn-${turn}` : `${interviewsHref}/${number}`}>
+                    {S.openTranscript}
+                  </TextLink>
+                </span>
+                <span className="block text-prose text-ink-900">{snap.text}</span>
+              </span>
+            </Citation>
+          );
+        })}
+      </span>
+    );
+  };
+
+  const runAction = canWrite && !activeRun && hasPassages ? (
+    <Button variant="text" disabled={runBusy} onClick={() => void requestRun()}>
+      {runBusy ? S.comparisons.running : open ? S.comparisons.runAgain : S.comparisons.run}
+    </Button>
+  ) : undefined;
+
+  const decisionMap = new Map(
+    decisions.flatMap((decision) =>
+      decision.target.kind === 'pattern' ? [[targetKey(decision.target), decision as PatternDecision] as const] : [],
+    ),
+  );
+
+  return (
+    <Section id="comparisons" title={S.comparisons.title} intro={S.comparisons.intro} actions={open ? runAction : undefined}>
+      {message ? (
+        <p ref={messageRef} tabIndex={-1} className="max-w-measure font-sans text-body text-ink-900">
+          {message}
+        </p>
+      ) : null}
+
+      {activeRun ? (
+        <p className="max-w-measure font-sans text-body text-ink-900">
+          {S.comparisons.queued}{' '}
+          <Button variant="text" onClick={() => void onReload()}>
+            {S.comparisons.checkStatus}
+          </Button>
+        </p>
+      ) : latestNonComplete?.state === 'failed' ? (
+        <p className="max-w-measure font-sans text-meta text-error">{S.comparisons.failed}</p>
+      ) : latestNonComplete?.state === 'recovery-required' ? (
+        <p className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
+      ) : null}
+
+      {!open && !activeRun ? (
+        <Empty
+          action={
+            canWrite && hasPassages ? (
+              <Button variant="primary" disabled={runBusy} onClick={() => void requestRun()}>
+                {runBusy ? S.comparisons.running : S.comparisons.run}
+              </Button>
+            ) : undefined
+          }
+        >
+          {hasPassages ? S.comparisons.none : S.comparisons.noPassagesYet}
+        </Empty>
+      ) : null}
+
+      {open ? (
+        <div className="space-y-6">
+          {readings.length > 1 ? (
+            <Field label={S.comparisons.choose}>
+              <select
+                value={open.reading.id}
+                onChange={(event) => setSelectedId(event.target.value)}
+              >
+                {readings.map((entry, index) => (
+                  <option key={entry.reading.id} value={entry.reading.id}>
+                    {S.comparisons.option(
+                      index + 1,
+                      readings.length,
+                      entry.completedAt ? new Intl.DateTimeFormat(undefined, DAY).format(entry.completedAt) : null,
+                    )}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+
+          <div className="space-y-1 font-sans">
+            <p>
+              <Facts
+                items={[
+                  open.execution ? (
+                    <>
+                      {S.comparisons.by}{' '}
+                      {open.execution.model === null ? (
+                        S.comparisons.noModelNamed
+                      ) : (
+                        <Coordinate>{open.execution.model}</Coordinate>
+                      )}
+                      {open.completedAt ? (
+                        <>
+                          , <Time at={open.completedAt} />
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    S.comparisons.interviewsRead(open.sources.length)
+                  ),
+                  S.comparisons.codebookVersion(open.specRevision),
+                  S.comparisons.interviewsRead(open.sources.length),
+                ]}
+              />
+            </p>
+            {(open.deletedInterviews ?? 0) > 0 ? (
+              <p className="text-meta font-semibold text-ink-900">
+                {S.comparisons.deletedNote(open.deletedInterviews ?? 0)}
+              </p>
+            ) : null}
+          </div>
+
+          <ul className="space-y-6">
+            {open.reading.patterns.map((pattern) => {
+              const pTarget = { kind: 'pattern', crossCaseId: open.reading.id, patternId: pattern.id } as const;
+              const pKey = targetKey(pTarget);
+              const pDecision = decisionMap.get(pKey);
+              const change = pDecision?.change ?? null;
+              const isExcluded = change?.kind === 'exclude';
+              const shownHeading = pattern.heading;
+              const shownIdea = change?.kind === 'edit' ? change.text : pattern.centralIdea;
+              const authorName = pDecision ? personName(people, pDecision.by) ?? S.unknownPerson : null;
+              const counts = patternCounts(pattern, open.sources, decisions);
+              const followupKey = `${open.reading.id}:${pattern.id}`;
+              const isEditing = editingKey === pKey;
+              const isBusy = decisionBusyKey === pKey;
+
+              return (
+                <li
+                  key={pattern.id}
+                  className={cn(
+                    'space-y-3 pl-4 font-sans',
+                    isExcluded
+                      ? 'border-l-2 border-ink-400'
+                      : change
+                        ? 'border-l-4 border-ink-900'
+                        : 'border-l-2 border-dashed border-ink-900',
+                  )}
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <h3 className={cn('text-heading text-ink-900', isExcluded && 'line-through text-ink-500')}>
+                        {shownHeading}
+                      </h3>
+                      <span className="text-meta text-ink-500">
+                        {change === null ? (
+                          S.comparisons.patternSuggested
+                        ) : change.kind === 'exclude' ? (
+                          S.comparisons.patternRemovedBy(authorName ?? S.unknownPerson)
+                        ) : (
+                          <>
+                            {change.kind === 'accept' ? 'Kept by ' : 'Edited by '}
+                            <MarkedName>{authorName ?? S.unknownPerson}</MarkedName>
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    {!isExcluded ? (
+                      <p className="max-w-measure text-body text-ink-700">{shownIdea}</p>
+                    ) : null}
+                  </div>
+
+                  {!isExcluded ? (
+                    <div className="space-y-2">
+                      <p className="text-meta font-medium text-ink-700">
+                        {S.comparisons.countsLine(
+                          counts.supported,
+                          open.sources.length,
+                          counts.challenged,
+                          counts.noPassageCited,
+                        )}
+                      </p>
+                      <div className="space-y-1.5 text-meta text-ink-700">
+                        {pattern.supporting.length > 0 ? (
+                          <div>
+                            <span className="mr-2 font-semibold text-ink-900">{S.comparisons.supportingLabel}:</span>
+                            {renderPassageCitations(pattern.supporting)}
+                          </div>
+                        ) : null}
+                        {pattern.challenging.length > 0 ? (
+                          <div>
+                            <span className="mr-2 font-semibold text-ink-900">{S.comparisons.challengingLabel}:</span>
+                            {renderPassageCitations(pattern.challenging)}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {isEditing && canWrite ? (
+                    <form
+                      className="max-w-measure space-y-3 pt-1"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!isBusy && editIdea.trim()) {
+                          void decidePattern(
+                            open.reading.id,
+                            pattern.id,
+                            pDecision?.version ?? 0,
+                            { kind: 'edit', text: editIdea.trim() },
+                            'Finding updated.',
+                          );
+                        }
+                      }}
+                    >
+                      <Field label={S.comparisons.ideaField}>
+                        <textarea
+                          ref={editIdeaRef}
+                          rows={3}
+                          value={editIdea}
+                          maxLength={8000}
+                          onChange={(event) => setEditIdea(event.target.value)}
+                        />
+                      </Field>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          disabled={isBusy || !editIdea.trim()}
+                        >
+                          {isBusy ? S.comparisons.savingEdit : S.comparisons.saveEdit}
+                        </Button>
+                        <Button disabled={isBusy} onClick={() => setEditingKey(null)}>
+                          {S.comparisons.cancelEdit}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {canWrite && !isEditing ? (
+                    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1">
+                      {isExcluded ? (
+                        <Button
+                          variant="text"
+                          disabled={isBusy}
+                          onClick={() => void decidePattern(open.reading.id, pattern.id, pDecision?.version ?? 0, null, 'Finding restored.')}
+                        >
+                          {S.comparisons.restorePattern}
+                        </Button>
+                      ) : (
+                        <>
+                          {change?.kind !== 'accept' ? (
+                            <Button
+                              variant="text"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void decidePattern(
+                                  open.reading.id,
+                                  pattern.id,
+                                  pDecision?.version ?? 0,
+                                  { kind: 'accept' },
+                                  'Finding kept.',
+                                )
+                              }
+                            >
+                              {S.comparisons.keepPattern}
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="text"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setEditIdea(shownIdea);
+                              setEditingKey(pKey);
+                              focusNext('edit');
+                            }}
+                          >
+                            {S.comparisons.editPattern}
+                          </Button>
+                          <Button
+                            variant="text"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void decidePattern(
+                                open.reading.id,
+                                pattern.id,
+                                pDecision?.version ?? 0,
+                                { kind: 'exclude' },
+                                'Finding removed.',
+                              )
+                            }
+                          >
+                            {S.comparisons.removePattern}
+                          </Button>
+                          <Button
+                            variant="text"
+                            disabled={draftingPatternKey === followupKey}
+                            onClick={() => void startFollowup(open.reading.id, pattern.id)}
+                          >
+                            {draftingPatternKey === followupKey
+                              ? S.comparisons.draftingFollowup
+                              : S.comparisons.startFollowup}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {patternMessages[pKey] ? (
+                    <p className="text-meta text-ink-900">{patternMessages[pKey]}</p>
+                  ) : null}
+
+                  {followupDraft?.patternKey === followupKey && canWrite ? (
+                    <div className="mt-2 max-w-measure space-y-3 border-l-2 border-ink-900 bg-paper-2 p-4">
+                      <Label>{S.comparisons.followupHeading}</Label>
+                      <Field label={S.comparisons.followupName}>
+                        <input
+                          ref={followupNameRef}
+                          type="text"
+                          value={followupDraft.name}
+                          maxLength={200}
+                          onChange={(event) =>
+                            setFollowupDraft((prev) => (prev ? { ...prev, name: event.target.value } : null))
+                          }
+                        />
+                      </Field>
+                      <Field label={S.comparisons.followupQuestion}>
+                        <textarea
+                          rows={2}
+                          value={followupDraft.researchQuestion}
+                          maxLength={4000}
+                          onChange={(event) =>
+                            setFollowupDraft((prev) =>
+                              prev ? { ...prev, researchQuestion: event.target.value } : null,
+                            )
+                          }
+                        />
+                      </Field>
+                      <div className="space-y-1">
+                        <Label>{S.comparisons.followupGuide}</Label>
+                        <ol className="list-decimal space-y-1 pl-5 text-meta text-ink-700">
+                          {followupDraft.questions.map((q, idx) => (
+                            <li key={idx}>{q}</li>
+                          ))}
+                        </ol>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="primary"
+                          disabled={creatingFollowup}
+                          onClick={() => void createFollowup()}
+                        >
+                          {creatingFollowup ? S.comparisons.creatingFollowup : S.comparisons.createFollowup}
+                        </Button>
+                        <Button disabled={creatingFollowup} onClick={() => setFollowupDraft(null)}>
+                          {S.comparisons.cancelFollowup}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {createdFollowup?.patternKey === followupKey ? (
+                    <p ref={createdRef} tabIndex={-1} className="text-body font-medium text-ink-900">
+                      {S.comparisons.followupCreated(createdFollowup.name)}{' '}
+                      <TextLink href={`${studyHrefPrefix}/${createdFollowup.studyId}/protocol`}>
+                        {S.comparisons.openFollowup}
+                      </TextLink>
+                    </p>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+
+          {open.reading.divergences.length > 0 ? (
+            <div className="space-y-3 pt-2 font-sans">
+              <Label>{S.comparisons.divergencesHeading}</Label>
+              <ul className="space-y-4">
+                {open.reading.divergences.map((divergence, idx) => (
+                  <li key={idx} className="space-y-2 border-l-2 border-ink-300 pl-4">
+                    <p className="text-body font-semibold text-ink-900">{divergence.topic}</p>
+                    <ul className="space-y-1.5 text-meta text-ink-700">
+                      {divergence.positions.map((pos, pIdx) => (
+                        <li key={pIdx} className="space-y-1">
+                          <span className="block">{pos.description}</span>
+                          {renderPassageCitations(pos.passages)}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {open.reading.limitations.length > 0 ? (
+            <div className="space-y-2 pt-2 font-sans">
+              <Label>{S.comparisons.limitationsHeading}</Label>
+              <ul className="list-disc space-y-1 pl-5 max-w-measure text-meta text-ink-700">
+                {open.reading.limitations.map((limitation, idx) => (
+                  <li key={idx}>{limitation}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <Section
+            id="comparison-snapshot"
+            title={S.comparisons.snapshotTitle}
+            fold={{
+              open: snapshotOpen,
+              onToggle: () => setSnapshotOpen((prev) => !prev),
+              summary: S.comparisons.snapshotSummary(open.passages?.length ?? 0, open.sources.length),
+            }}
+          >
+            <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
+              {open.sources.map((source, idx) => {
+                const number = interviewNumberById.get(source.interviewId) ?? idx + 1;
+                const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
+                return (
+                  <li key={source.interviewId} className="space-y-2 py-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-semibold text-ink-900">{S.interviewName(number)}</span>
+                      <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
+                    </div>
+                    {sourcePassages.length === 0 ? (
+                      <p className="text-meta text-ink-500">{S.comparisons.snapshotNoPassages}</p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {sourcePassages.map((snap) => {
+                          const rendered = snap.code ? codeLabel(snap.code, codebook) : null;
+                          return (
+                            <li key={snap.id} className="space-y-0.5 pl-3 border-l-2 border-ink-300">
+                              <div className="text-meta">
+                                {rendered ? (
+                                  <CodePart label={rendered.label} proposed={rendered.proposed} />
+                                ) : (
+                                  <span className="text-ink-500">{S.noCode}</span>
+                                )}
+                              </div>
+                              <Verbatim size="prose" className="text-ink-900">
+                                {`“${snap.text}”`}
+                              </Verbatim>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+        </div>
+      ) : null}
+    </Section>
+  );
+}

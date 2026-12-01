@@ -1,0 +1,422 @@
+import { followupStudyResponseSchema, type AIProvider } from '@/lib/ai';
+import type { Execution } from '@/lib/conversation/types';
+import { assertExplorationCorpus, datasetDigest, immutableSourceContentHash } from '@/lib/exploration/dataset';
+import { resolveExplorationPayload } from '@/lib/exploration/evidence';
+import { recoverInterruptedAnswer } from '@/lib/exploration/server';
+import {
+  EXPLORATION_ATTEMPT_DEADLINE_MS,
+  MAX_EXPLORATION_ANSWERS,
+  MAX_EXPLORATION_PROMPT_BYTES,
+  type CompleteExplorationInput,
+  type DatasetManifest,
+  type ExplorationAnswer,
+  type ExplorationStorePort,
+} from '@/lib/exploration/types';
+import { isExplorationAnswer, isExplorationId, isExplorationQuestion } from '@/lib/exploration/validation';
+import type { Actor, ProjectRole } from '@/lib/people/types';
+import { explorationPromptBytes } from '@/lib/prompts/exploration';
+import { buildFollowupFromPatternPrompt, followupProtocol } from '@/lib/prompts/reading';
+import type { GuideItem, Protocol } from '@/lib/protocol/types';
+import { ProviderFailure, ProviderTimeoutError } from '@/lib/providerErrors';
+import { providerFor, type AIProviderKeys } from '@/lib/providers';
+import { ANALYSIS_EFFORT } from '@/lib/providers/effort';
+import { SYNTHESIS_DEADLINE_MS } from '@/lib/providers/shared';
+import { validateFollowupStudy, type FollowupStudy } from '@/lib/providerValidation';
+import type { WorkspaceMethods } from '@/lib/storage/methods';
+import type { InterviewMessage, StoredInterview, StudyConfig } from '@/types';
+
+const FOLLOWUP_MAX_OUTPUT_TOKENS = 4096;
+
+async function projectRoleOf(
+  methods: Pick<WorkspaceMethods, 'whoAmI'>,
+  actor: Actor,
+  projectId: string,
+): Promise<ProjectRole | null | 'unavailable'> {
+  const me = await methods.whoAmI({ actor });
+  if (me.status === 'unknown') return null;
+  if (me.status !== 'person') return 'unavailable';
+  return me.memberships.find((m) => m.projectId === projectId)?.role ?? null;
+}
+
+export type GenerateFollowupOutcome =
+  | { status: 'generated'; protocol: Protocol; suggestion: FollowupStudy; execution: Execution }
+  | { status: 'not-found' | 'forbidden' | 'limited' | 'provider-unconfigured' | 'failed' | 'unavailable' };
+
+export async function generateFollowupFromComparison(input: {
+  actor: Actor;
+  studyId: string;
+  crossCaseId: string;
+  patternId: string;
+  methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listCrossCaseReadings'>;
+  keys: AIProviderKeys;
+  chargeBudget: () => Promise<'admitted' | 'limited' | 'unavailable'>;
+}): Promise<GenerateFollowupOutcome> {
+  const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
+  if (studyReply.status === 'not-found') return { status: 'not-found' };
+  if (studyReply.status === 'forbidden') return { status: 'forbidden' };
+  if (studyReply.status !== 'found') return { status: 'unavailable' };
+
+  const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
+  if (role === 'unavailable') return { status: 'unavailable' };
+  if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
+
+  const comparisons = await input.methods.listCrossCaseReadings({ actor: input.actor, studyId: input.studyId });
+  if (comparisons.status === 'not-found') return { status: 'not-found' };
+  if (comparisons.status === 'forbidden') return { status: 'forbidden' };
+  if (comparisons.status !== 'cross-case-readings') return { status: 'unavailable' };
+
+  const view = comparisons.readings.find((entry) => entry.reading.id === input.crossCaseId);
+  const pattern = view?.reading.patterns.find((entry) => entry.id === input.patternId);
+  if (!view || !pattern) return { status: 'not-found' };
+
+  const passageMap = new Map((view.passages ?? []).map((passage) => [passage.id, passage.text]));
+  const supportingQuotes = pattern.supporting.flatMap((id) => {
+    const text = passageMap.get(id);
+    return text === undefined ? [] : [text];
+  });
+  const challengingQuotes = pattern.challenging.flatMap((id) => {
+    const text = passageMap.get(id);
+    return text === undefined ? [] : [text];
+  });
+
+  const parentProtocol = studyReply.current.protocol;
+  let adapter: AIProvider;
+  try {
+    adapter = providerFor(parentProtocol.models.crossCase, input.keys);
+  } catch {
+    return { status: 'provider-unconfigured' };
+  }
+
+  const budget = await input.chargeBudget();
+  if (budget === 'limited') return { status: 'limited' };
+  if (budget !== 'admitted') return { status: 'unavailable' };
+
+  try {
+    const prompt = buildFollowupFromPatternPrompt(parentProtocol, {
+      heading: pattern.heading,
+      centralIdea: pattern.centralIdea,
+      supportingQuotes,
+      challengingQuotes,
+    });
+    const { value, execution } = await adapter.structured(
+      {
+        ...prompt,
+        schema: followupStudyResponseSchema,
+        schemaName: 'followup_study',
+        effort: ANALYSIS_EFFORT,
+        maxOutputTokens: FOLLOWUP_MAX_OUTPUT_TOKENS,
+        deadlineMs: SYNTHESIS_DEADLINE_MS,
+        operation: 'followup-study',
+      },
+      validateFollowupStudy,
+    );
+    return {
+      status: 'generated',
+      protocol: followupProtocol(parentProtocol, input.studyId, value),
+      suggestion: value,
+      execution,
+    };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
+export type ListTranscriptQuestionsOutcome =
+  | { status: 'answers'; answers: ExplorationAnswer[] }
+  | { status: 'not-found' | 'forbidden' | 'unavailable' };
+
+export async function listTranscriptQuestions(input: {
+  actor: Actor;
+  studyId: string;
+  methods: Pick<WorkspaceMethods, 'readStudy'>;
+  notebook: ExplorationStorePort;
+}): Promise<ListTranscriptQuestionsOutcome> {
+  const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
+  if (studyReply.status === 'not-found') return { status: 'not-found' };
+  if (studyReply.status === 'forbidden') return { status: 'forbidden' };
+  if (studyReply.status !== 'found') return { status: 'unavailable' };
+
+  const loaded = await input.notebook.list({ studyId: input.studyId, maximum: MAX_EXPLORATION_ANSWERS, pageSize: 25 });
+  if (loaded.status !== 'ok') return { status: 'unavailable' };
+  const answers: ExplorationAnswer[] = [];
+  for (const answer of loaded.answers) {
+    answers.push(await recoverInterruptedAnswer(input.notebook, answer));
+  }
+  return { status: 'answers', answers };
+}
+
+type PromptGuideItem = Exclude<GuideItem, { kind: 'profile' }>;
+
+function protocolToExploreStudyConfig(studyId: string, protocol: Protocol): StudyConfig {
+  return {
+    id: studyId,
+    name: protocol.name,
+    description: protocol.description,
+    researchQuestion: protocol.researchQuestion,
+    coreQuestions: protocol.guide
+      .filter((item): item is PromptGuideItem => item.kind !== 'profile')
+      .filter((item) => item.kind === 'question')
+      .map((item) => item.text),
+    topicAreas: protocol.topicAreas,
+    profileSchema: protocol.guide
+      .filter((item): item is Extract<GuideItem, { kind: 'profile' }> => item.kind === 'profile')
+      .map((item) => ({ id: item.id, ...item.field })),
+    aiBehavior: 'standard',
+    consentText: '',
+    linksEnabled: true,
+    aiProvider: protocol.models.explore.provider,
+    aiModel: protocol.models.explore.model,
+    createdAt: 0,
+  };
+}
+
+function readInterviewToStored(
+  studyId: string,
+  studyName: string,
+  found: Extract<Awaited<ReturnType<WorkspaceMethods['readInterview']>>, { status: 'found' }>,
+): StoredInterview | null {
+  if (found.transcript.kind === 'unreadable') return null;
+  if (found.transcript.kind === 'v5') {
+    return {
+      ...found.transcript.record,
+      id: found.interview.id,
+      studyId,
+      status: 'completed',
+    };
+  }
+  const messages: InterviewMessage[] = found.transcript.turns.map((turn) => ({
+    id: `turn-${turn.seq}`,
+    role: turn.role === 'interviewer' ? 'ai' : 'user',
+    content: turn.text,
+    timestamp: turn.at,
+  }));
+  const profileFields = found.transcript.turns.flatMap((turn) => (turn.role === 'interviewer' ? turn.profile : []));
+  return {
+    id: found.interview.id,
+    studyId,
+    studyName,
+    studyRevision: found.transcript.revision,
+    status: 'completed',
+    transcript: messages,
+    participantProfile: {
+      id: found.interview.id,
+      fields: profileFields,
+      rawContext: '',
+      timestamp: found.interview.completedAt,
+    },
+    behaviorData: { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
+    synthesis: null,
+    createdAt: found.interview.ended?.at ?? found.interview.completedAt,
+    completedAt: found.interview.completedAt,
+  };
+}
+
+export type AskWholeTranscriptsOutcome =
+  | { status: 'answered'; answer: ExplorationAnswer; unsaved?: boolean }
+  | {
+      status:
+        | 'invalid'
+        | 'empty'
+        | 'too-large'
+        | 'key-reuse'
+        | 'quota'
+        | 'not-found'
+        | 'forbidden'
+        | 'provider-unconfigured'
+        | 'unavailable';
+    };
+
+export async function askWholeTranscripts(input: {
+  actor: Actor;
+  studyId: string;
+  question: string;
+  interviewIds?: readonly string[];
+  parentAnswerId?: string;
+  idempotencyKey: string;
+  methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listInterviews' | 'readInterview'>;
+  notebook: ExplorationStorePort;
+  keys: AIProviderKeys;
+  chargeBudget: () => Promise<'admitted' | 'limited' | 'unavailable'>;
+}): Promise<AskWholeTranscriptsOutcome> {
+  if (
+    !isExplorationQuestion(input.question)
+    || typeof input.idempotencyKey !== 'string'
+    || !/^[A-Za-z0-9_-]{16,128}$/.test(input.idempotencyKey)
+    || (input.parentAnswerId !== undefined && !isExplorationId(input.parentAnswerId))
+    || (input.interviewIds !== undefined && (!Array.isArray(input.interviewIds) || !input.interviewIds.every(isExplorationId)))
+  ) {
+    return { status: 'invalid' };
+  }
+
+  const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
+  if (studyReply.status === 'not-found') return { status: 'not-found' };
+  if (studyReply.status === 'forbidden') return { status: 'forbidden' };
+  if (studyReply.status !== 'found') return { status: 'unavailable' };
+
+  const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
+  if (role === 'unavailable') return { status: 'unavailable' };
+  if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
+
+  const question = input.question.trim();
+  const sortedIds = input.interviewIds ? [...new Set(input.interviewIds)].sort() : undefined;
+  const selection = sortedIds ? { interviewIds: sortedIds } : {};
+  const requestFingerprint = await datasetDigest({ question, selection, parentAnswerId: input.parentAnswerId ?? null });
+  const keyDigest = await datasetDigest({ studyId: input.studyId, researcherId: null, key: input.idempotencyKey });
+
+  const existing = await input.notebook.lookup({ studyId: input.studyId, keyDigest, requestFingerprint });
+  if (existing.status === 'found') {
+    return { status: 'answered', answer: await recoverInterruptedAnswer(input.notebook, existing.answer) };
+  }
+  if (existing.status === 'key-reuse') return { status: 'key-reuse' };
+  if (existing.status === 'unavailable') return { status: 'unavailable' };
+
+  let previousQuestions: string[] | undefined;
+  if (input.parentAnswerId) {
+    const parent = await input.notebook.get({ studyId: input.studyId, answerId: input.parentAnswerId });
+    if (parent.status === 'unavailable') return { status: 'unavailable' };
+    if (parent.status !== 'found' || parent.answer.status !== 'complete') return { status: 'invalid' };
+    previousQuestions = [parent.answer.question];
+  }
+
+  const listed = await input.methods.listInterviews({ actor: input.actor, studyId: input.studyId });
+  if (listed.status !== 'interviews') return { status: 'unavailable' };
+  const allItems = listed.interviews;
+
+  const wantedSet = sortedIds ? new Set(sortedIds) : null;
+  const selectedSummaries = wantedSet ? allItems.filter((item) => wantedSet.has(item.id)) : allItems;
+  if (wantedSet && selectedSummaries.length !== wantedSet.size) return { status: 'not-found' };
+  if (selectedSummaries.length === 0) return { status: 'empty' };
+
+  const protocol = studyReply.current.protocol;
+  const storedInterviews: StoredInterview[] = [];
+  for (const item of selectedSummaries) {
+    const detail = await input.methods.readInterview({ actor: input.actor, studyId: input.studyId, number: item.number });
+    if (detail.status !== 'found') return { status: 'unavailable' };
+    const converted = readInterviewToStored(input.studyId, protocol.name, detail);
+    if (converted) storedInterviews.push(converted);
+  }
+
+  const corpus = assertExplorationCorpus(storedInterviews);
+  if (corpus.status === 'empty') return { status: 'empty' };
+  if (corpus.status === 'too-large') return { status: 'too-large' };
+
+  const studyConfig = protocolToExploreStudyConfig(input.studyId, protocol);
+  const providerInput = {
+    question,
+    studyConfig,
+    interviews: storedInterviews,
+    ...(previousQuestions ? { previousQuestions } : {}),
+  };
+  if (explorationPromptBytes(providerInput) > MAX_EXPLORATION_PROMPT_BYTES) return { status: 'too-large' };
+
+  let adapter: AIProvider;
+  try {
+    adapter = providerFor(protocol.models.explore, input.keys);
+  } catch {
+    return { status: 'provider-unconfigured' };
+  }
+
+  const sources = await Promise.all(
+    storedInterviews.map(async (interview) => ({
+      interviewId: interview.id,
+      studyRevision: interview.studyRevision ?? null,
+      contentHash: await immutableSourceContentHash(interview),
+    })),
+  );
+  const sourceFingerprint = await datasetDigest(sources);
+  const scope: DatasetManifest = {
+    studyId: input.studyId,
+    selection,
+    sources,
+    totalSaved: allItems.length,
+    selectedCount: storedInterviews.length,
+    excludedCount: Math.max(0, allItems.length - storedInterviews.length),
+    unknownProfileCount: 0,
+    pendingAnalysisCount: 0,
+    sourceFingerprint,
+  };
+
+  const now = Date.now();
+  const reservation: ExplorationAnswer = {
+    id: crypto.randomUUID(),
+    studyId: input.studyId,
+    question,
+    ...(input.parentAnswerId ? { parentAnswerId: input.parentAnswerId } : {}),
+    scope,
+    createdAt: now,
+    updatedAt: now,
+    status: 'running',
+    requestFingerprint,
+  };
+  const reserved = await input.notebook.reserve({
+    answer: reservation,
+    expectedStudyRevision: studyReply.study.revision,
+    keyDigest,
+  });
+  if (reserved.status === 'replay') {
+    return { status: 'answered', answer: await recoverInterruptedAnswer(input.notebook, reserved.answer) };
+  }
+  if (reserved.status === 'key-reuse') return { status: 'key-reuse' };
+  if (reserved.status === 'quota') return { status: 'quota' };
+  if (reserved.status === 'study-not-found') return { status: 'not-found' };
+  if (reserved.status !== 'created') return { status: 'unavailable' };
+
+  const admitted = reserved.answer;
+  const budget = await input.chargeBudget();
+  if (budget !== 'admitted') {
+    const failureKind = budget === 'limited' ? 'budget-limited' : 'budget-unavailable';
+    const failed = await input.notebook.fail({
+      studyId: input.studyId,
+      answerId: admitted.id,
+      requestFingerprint,
+      status: 'failed',
+      failureKind,
+      now: Date.now(),
+    });
+    return {
+      status: 'answered',
+      answer: failed.status === 'saved' ? failed.answer : { ...admitted, updatedAt: Date.now(), status: 'failed', failureKind },
+    };
+  }
+
+  let completion: CompleteExplorationInput;
+  let completed: ExplorationAnswer;
+  try {
+    const generated = await adapter.exploreStudy(providerInput, EXPLORATION_ATTEMPT_DEADLINE_MS);
+    const execution = generated.execution;
+    completion = {
+      studyId: input.studyId,
+      answerId: admitted.id,
+      requestFingerprint,
+      result: resolveExplorationPayload(generated.value, storedInterviews),
+      execution,
+      now: Date.now(),
+    };
+    completed = { ...admitted, updatedAt: completion.now, status: 'complete', result: completion.result, execution };
+    if (!isExplorationAnswer(completed)) throw new ProviderFailure('invalid-response', 'Invalid exploration artifact');
+  } catch (error) {
+    const uncertain = error instanceof ProviderTimeoutError || !(error instanceof ProviderFailure) || error.kind === 'unavailable';
+    const status = uncertain ? 'recovery-required' : 'failed';
+    const failureKind = error instanceof ProviderTimeoutError
+      ? 'provider-timeout'
+      : error instanceof ProviderFailure
+        ? `provider-${error.kind}`
+        : 'provider-unavailable';
+    const failed = await input.notebook.fail({
+      studyId: input.studyId,
+      answerId: admitted.id,
+      requestFingerprint,
+      status,
+      failureKind,
+      now: Date.now(),
+    });
+    return {
+      status: 'answered',
+      answer: failed.status === 'saved' ? failed.answer : { ...admitted, updatedAt: Date.now(), status, failureKind },
+    };
+  }
+
+  const saved = await input.notebook.complete(completion).catch(() => ({ status: 'unavailable' as const }));
+  if (saved.status === 'saved') return { status: 'answered', answer: saved.answer };
+  return { status: 'answered', answer: completed, unsaved: true };
+}

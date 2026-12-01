@@ -121,10 +121,16 @@ export async function armAlarmNoLaterThan(storage: DurableObjectStorage, dueAt: 
   }
 }
 
-/** Earliest pending job wake-up, or null when no nonterminal job needs one. */
+/** Earliest pending job or run wake-up, or null when no nonterminal work needs one. */
 export function earliestJobDue(sql: SqlStorage): number | null {
   const row = sql
-    .exec<{ due: number | null }>(`SELECT MIN(next_due_at) AS due FROM analysis_jobs WHERE next_due_at IS NOT NULL`)
+    .exec<{ due: number | null }>(
+      `SELECT MIN(due) AS due FROM (
+         SELECT MIN(next_due_at) AS due FROM analysis_jobs WHERE next_due_at IS NOT NULL
+         UNION ALL
+         SELECT MIN(next_due_at) AS due FROM analysis_runs WHERE next_due_at IS NOT NULL
+       )`,
+    )
     .one();
   return typeof row.due === 'number' ? row.due : null;
 }

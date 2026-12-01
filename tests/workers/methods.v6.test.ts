@@ -53,6 +53,7 @@ describe('the 6.0 methods on the object', () => {
     // Built: the loose input names no email, no link and no session.
     const built: MethodName[] = [
       'bootstrapOwner', 'enterLink', 'startSession', 'beginTurn', 'finishSession', 'leaveSession', 'sessionState', 'admitTranscription',
+      'claimRun', 'startRun', 'settleRun',
     ];
     for (const method of METHODS) {
       const open = built.includes(method) ? { status: 'invalid' } : { status: 'unavailable' };

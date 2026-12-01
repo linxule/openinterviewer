@@ -1,5 +1,7 @@
 import { LANGUAGE_ENGLISH_NAMES, type InterviewLanguage } from '@/lib/i18n/languages';
+import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
+import type { FollowupStudy } from '@/lib/providerValidation';
 import { passageRef } from '@/lib/reading/crossCase';
 import type { TranscriptTurn } from '@/lib/reading/locate';
 import type { InterviewPassages } from '@/lib/reading/passages';
@@ -113,5 +115,91 @@ export function buildCrossCasePrompt(
       interviewsWithNoPassage: interviews.filter((interview) => interview.passages.length === 0).map((interview) => interview.number),
     }),
     refs,
+  };
+}
+
+const FOLLOWUP_PATTERN_SYSTEM = `You help a researcher design a follow-up interview study from one finding of a
+cross-case comparison.
+
+${DATA_NOT_INSTRUCTIONS}
+
+Return:
+- name: a concise, clear title for the follow-up study.
+- researchQuestion: the central question the follow-up study investigates, probing what the finding
+  left open, tense or unexplained.
+- coreQuestions: 3 to 6 open, non-leading interview questions to ask participants in the follow-up.`;
+
+export interface FollowupPatternInput {
+  heading: string;
+  centralIdea: string;
+  supportingQuotes: readonly string[];
+  challengingQuotes: readonly string[];
+}
+
+/** Prompt for generating a follow-up study from one cross-case finding (`models.crossCase`). */
+export function buildFollowupFromPatternPrompt(
+  parent: Pick<Protocol, 'name' | 'researchQuestion' | 'reading'>,
+  pattern: FollowupPatternInput,
+): ReadingPrompt {
+  const language = parent.reading.language;
+  const languageName = LANGUAGE_ENGLISH_NAMES[language];
+  return {
+    system: `${FOLLOWUP_PATTERN_SYSTEM}\n\nWrite name, researchQuestion and coreQuestions in ${languageName}.`,
+    input: JSON.stringify({
+      parentStudyName: parent.name,
+      parentResearchQuestion: parent.researchQuestion,
+      finding: {
+        heading: pattern.heading,
+        centralIdea: pattern.centralIdea,
+        supportingPassages: pattern.supportingQuotes.slice(0, 12),
+        challengingPassages: pattern.challengingQuotes.slice(0, 12),
+      },
+    }),
+  };
+}
+
+/**
+ * Turns a generated `FollowupStudy` into a 6.0 `Protocol` inheriting the
+ * parent study's languages, models and voice settings, and naming
+ * `parentStudyId` alone (Ruling 25.5).
+ */
+export function followupProtocol(parent: Protocol, parentStudyId: string, suggestion: FollowupStudy): Protocol {
+  const name = suggestion.name.trim().slice(0, 200) || `Follow-up: ${parent.name}`.slice(0, 200);
+  const researchQuestion = suggestion.researchQuestion.trim().slice(0, 4_000);
+  const base = startingProtocol({
+    name,
+    researchQuestion,
+    languages: parent.languages,
+    model: parent.models.interview,
+    readingLanguage: parent.reading.language,
+  });
+  const opening = base.guide[0];
+  const closing = base.guide[base.guide.length - 1];
+  const questions = suggestion.coreQuestions
+    .map((question) => question.trim().slice(0, 4_000))
+    .filter((question) => question.length > 0)
+    .slice(0, 20)
+    .map((text, index) => ({
+      id: `q${index + 1}`,
+      kind: 'question' as const,
+      text,
+      probes: [] as string[],
+    }));
+  return {
+    ...base,
+    ...(parent.ground ? { ground: parent.ground } : {}),
+    guide: [opening, ...questions, closing],
+    instructions: parent.instructions.map((item) => ({ ...item })),
+    ...(parent.researcherContact ? { researcherContact: parent.researcherContact } : {}),
+    voice: parent.voice,
+    unfinished: parent.unfinished,
+    models: {
+      interview: { ...parent.models.interview },
+      reading: { ...parent.models.reading },
+      crossCase: { ...parent.models.crossCase },
+      explore: { ...parent.models.explore },
+    },
+    conversationReasoning: parent.conversationReasoning,
+    parentStudyId,
   };
 }
