@@ -2,12 +2,10 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 import { noStoreJson } from '@/lib/noStoreJson';
-import { resolveAnalysisRouteActor } from '@/lib/reading/routeActor';
+import { chargePersonAiBudget, resolveAnalysisRoute } from '@/lib/reading/routeActor';
 import { askWholeTranscripts, listTranscriptQuestions } from '@/lib/reading/studyActions';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
-import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
-import { providerKeysFromContext } from '@/lib/researcherContext';
 import { mapReadinessHold, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/ask';
@@ -17,7 +15,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const resolved = await resolveAnalysisRouteActor(request, ROUTE);
+    const resolved = await resolveAnalysisRoute(request, ROUTE);
     if (!resolved.ok) return resolved.response;
 
     const { id: studyId } = await params;
@@ -25,7 +23,7 @@ export async function GET(
       actor: resolved.actor,
       studyId,
       methods: resolved.methods,
-      notebook: resolved.context.store.exploration,
+      notebook: resolved.store.exploration,
     });
     switch (outcome.status) {
       case 'answers':
@@ -54,11 +52,11 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const resolved = await resolveAnalysisRouteActor(request, ROUTE, { mutation: true });
+    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
     if (!resolved.ok) return resolved.response;
 
     const { id: studyId } = await params;
-    const readiness = await resolved.context.store.readiness();
+    const readiness = await resolved.store.readiness();
     if (readiness.status === 'unavailable') {
       return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
     }
@@ -79,18 +77,20 @@ export async function POST(
       ...(typeof parentAnswerId === 'string' ? { parentAnswerId } : {}),
       idempotencyKey,
       methods: resolved.methods,
-      notebook: resolved.context.store.exploration,
-      keys: providerKeysFromContext(resolved.context),
-      chargeBudget: async () => {
-        const limited = await researcherAiBudgetResponse(request, 'exploration', resolved.context.store, ROUTE);
-        if (!limited) return 'admitted';
-        return limited.status === 429 ? 'limited' : 'unavailable';
-      },
+      notebook: resolved.store.exploration,
+      keys: resolved.keys,
+      chargeBudget: () => chargePersonAiBudget(resolved.store, 'exploration', resolved.actor),
     });
 
     switch (outcome.status) {
       case 'answered':
         return noStoreJson({ answer: outcome.answer, ...(outcome.unsaved ? { unsaved: true } : {}) });
+      case 'limited':
+        return noStoreJson(
+          { error: 'AI budget limit reached. Try again shortly.', retryAfterSeconds: outcome.retryAfterSeconds },
+          429,
+          { 'Retry-After': String(Math.max(1, Math.ceil(outcome.retryAfterSeconds))) },
+        );
       case 'invalid':
         return noStoreJson({ error: 'Enter a question and request key.' }, 400);
       case 'empty':

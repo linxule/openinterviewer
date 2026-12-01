@@ -11,7 +11,7 @@ export default function AnalysisPage() {
   );
   return (
     <StudyPlace place="analysis">
-      {({ frame, person, found, project }) => (
+      {({ frame, person, found, project, refresh }) => (
         <AnalysisPlace
           frame={frame}
           person={person}
@@ -19,6 +19,7 @@ export default function AnalysisPage() {
           projectId={project.id}
           port={analysisPort}
           interviewsHref={`/studies/${frame.studyId}/interviews`}
+          onRefreshStudy={refresh}
         />
       )}
     </StudyPlace>

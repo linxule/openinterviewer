@@ -23,7 +23,9 @@ import { ANALYSIS_EFFORT } from '@/lib/providers/effort';
 import { SYNTHESIS_DEADLINE_MS } from '@/lib/providers/shared';
 import { validateFollowupStudy, type FollowupStudy } from '@/lib/providerValidation';
 import type { WorkspaceMethods } from '@/lib/storage/methods';
+import { collectPages } from '@/lib/storage/pages';
 import type { InterviewMessage, StoredInterview, StudyConfig } from '@/types';
+import type { PersonBudgetOutcome } from './routeActor';
 
 const FOLLOWUP_MAX_OUTPUT_TOKENS = 4096;
 
@@ -40,7 +42,8 @@ async function projectRoleOf(
 
 export type GenerateFollowupOutcome =
   | { status: 'generated'; protocol: Protocol; suggestion: FollowupStudy; execution: Execution }
-  | { status: 'not-found' | 'forbidden' | 'limited' | 'provider-unconfigured' | 'failed' | 'unavailable' };
+  | { status: 'limited'; retryAfterSeconds: number }
+  | { status: 'not-found' | 'forbidden' | 'provider-unconfigured' | 'failed' | 'unavailable' };
 
 export async function generateFollowupFromComparison(input: {
   actor: Actor;
@@ -49,7 +52,7 @@ export async function generateFollowupFromComparison(input: {
   patternId: string;
   methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listCrossCaseReadings'>;
   keys: AIProviderKeys;
-  chargeBudget: () => Promise<'admitted' | 'limited' | 'unavailable'>;
+  chargeBudget: () => Promise<PersonBudgetOutcome>;
 }): Promise<GenerateFollowupOutcome> {
   const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
   if (studyReply.status === 'not-found') return { status: 'not-found' };
@@ -88,8 +91,8 @@ export async function generateFollowupFromComparison(input: {
   }
 
   const budget = await input.chargeBudget();
-  if (budget === 'limited') return { status: 'limited' };
-  if (budget !== 'admitted') return { status: 'unavailable' };
+  if (budget.status === 'limited') return { status: 'limited', retryAfterSeconds: budget.retryAfterSeconds };
+  if (budget.status !== 'admitted') return { status: 'unavailable' };
 
   try {
     const prompt = buildFollowupFromPatternPrompt(parentProtocol, {
@@ -136,11 +139,26 @@ export async function listTranscriptQuestions(input: {
   if (studyReply.status === 'forbidden') return { status: 'forbidden' };
   if (studyReply.status !== 'found') return { status: 'unavailable' };
 
-  const loaded = await input.notebook.list({ studyId: input.studyId, maximum: MAX_EXPLORATION_ANSWERS, pageSize: 25 });
-  if (loaded.status !== 'ok') return { status: 'unavailable' };
   const answers: ExplorationAnswer[] = [];
-  for (const answer of loaded.answers) {
-    answers.push(await recoverInterruptedAnswer(input.notebook, answer));
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  while (answers.length < MAX_EXPLORATION_ANSWERS) {
+    const loaded = await input.notebook.list({
+      studyId: input.studyId,
+      maximum: MAX_EXPLORATION_ANSWERS,
+      pageSize: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (loaded.status !== 'ok') return { status: 'unavailable' };
+    for (const answer of loaded.answers) {
+      answers.push(await recoverInterruptedAnswer(input.notebook, answer));
+      if (answers.length >= MAX_EXPLORATION_ANSWERS) break;
+    }
+    const next = loaded.nextCursor ?? null;
+    if (!next) break;
+    if (seenCursors.has(next)) return { status: 'unavailable' };
+    seenCursors.add(next);
+    cursor = next;
   }
   return { status: 'answers', answers };
 }
@@ -213,6 +231,7 @@ function readInterviewToStored(
 
 export type AskWholeTranscriptsOutcome =
   | { status: 'answered'; answer: ExplorationAnswer; unsaved?: boolean }
+  | { status: 'limited'; retryAfterSeconds: number }
   | {
       status:
         | 'invalid'
@@ -236,7 +255,7 @@ export async function askWholeTranscripts(input: {
   methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listInterviews' | 'readInterview'>;
   notebook: ExplorationStorePort;
   keys: AIProviderKeys;
-  chargeBudget: () => Promise<'admitted' | 'limited' | 'unavailable'>;
+  chargeBudget: () => Promise<PersonBudgetOutcome>;
 }): Promise<AskWholeTranscriptsOutcome> {
   if (
     !isExplorationQuestion(input.question)
@@ -278,9 +297,13 @@ export async function askWholeTranscripts(input: {
     previousQuestions = [parent.answer.question];
   }
 
-  const listed = await input.methods.listInterviews({ actor: input.actor, studyId: input.studyId });
+  const listed = await collectPages(
+    (cursor) => input.methods.listInterviews({ actor: input.actor, studyId: input.studyId, ...(cursor ? { cursor } : {}) }),
+    'interviews',
+    (page) => page.interviews,
+  );
   if (listed.status !== 'interviews') return { status: 'unavailable' };
-  const allItems = listed.interviews;
+  const allItems = listed.items;
 
   const wantedSet = sortedIds ? new Set(sortedIds) : null;
   const selectedSummaries = wantedSet ? allItems.filter((item) => wantedSet.has(item.id)) : allItems;
@@ -363,9 +386,9 @@ export async function askWholeTranscripts(input: {
 
   const admitted = reserved.answer;
   const budget = await input.chargeBudget();
-  if (budget !== 'admitted') {
-    const failureKind = budget === 'limited' ? 'budget-limited' : 'budget-unavailable';
-    const failed = await input.notebook.fail({
+  if (budget.status !== 'admitted') {
+    const failureKind = budget.status === 'limited' ? 'budget-limited' : 'budget-unavailable';
+    await input.notebook.fail({
       studyId: input.studyId,
       answerId: admitted.id,
       requestFingerprint,
@@ -373,10 +396,10 @@ export async function askWholeTranscripts(input: {
       failureKind,
       now: Date.now(),
     });
-    return {
-      status: 'answered',
-      answer: failed.status === 'saved' ? failed.answer : { ...admitted, updatedAt: Date.now(), status: 'failed', failureKind },
-    };
+    if (budget.status === 'limited') {
+      return { status: 'limited', retryAfterSeconds: budget.retryAfterSeconds };
+    }
+    return { status: 'unavailable' };
   }
 
   let completion: CompleteExplorationInput;

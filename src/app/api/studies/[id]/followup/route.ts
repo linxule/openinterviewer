@@ -1,12 +1,10 @@
 export const dynamic = 'force-dynamic';
 
 import { noStoreJson } from '@/lib/noStoreJson';
-import { resolveAnalysisRouteActor } from '@/lib/reading/routeActor';
+import { chargePersonAiBudget, resolveAnalysisRoute } from '@/lib/reading/routeActor';
 import { generateFollowupFromComparison } from '@/lib/reading/studyActions';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
-import { researcherAiBudgetResponse } from '@/lib/researcherAiBudget';
-import { providerKeysFromContext } from '@/lib/researcherContext';
 import { mapReadinessHold, PAID_CALL_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/followup';
@@ -16,7 +14,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const resolved = await resolveAnalysisRouteActor(request, ROUTE, { mutation: true });
+    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
     if (!resolved.ok) return resolved.response;
 
     const { id: studyId } = await params;
@@ -30,7 +28,7 @@ export async function POST(
       return noStoreJson({ error: 'Choose a comparison finding to start from.' }, 400);
     }
 
-    const readiness = await resolved.context.store.readiness();
+    const readiness = await resolved.store.readiness();
     if (readiness.status === 'unavailable') {
       return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
     }
@@ -43,12 +41,8 @@ export async function POST(
       crossCaseId,
       patternId,
       methods: resolved.methods,
-      keys: providerKeysFromContext(resolved.context),
-      chargeBudget: async () => {
-        const limited = await researcherAiBudgetResponse(request, 'followup', resolved.context.store, ROUTE);
-        if (!limited) return 'admitted';
-        return limited.status === 429 ? 'limited' : 'unavailable';
-      },
+      keys: resolved.keys,
+      chargeBudget: () => chargePersonAiBudget(resolved.store, 'followup', resolved.actor),
     });
 
     switch (outcome.status) {
@@ -59,7 +53,11 @@ export async function POST(
       case 'forbidden':
         return noStoreJson({ error: 'You cannot start a follow-up study in this project.' }, 403);
       case 'limited':
-        return noStoreJson({ error: 'AI budget limit reached. Try again shortly.' }, 429);
+        return noStoreJson(
+          { error: 'AI budget limit reached. Try again shortly.', retryAfterSeconds: outcome.retryAfterSeconds },
+          429,
+          { 'Retry-After': String(Math.max(1, Math.ceil(outcome.retryAfterSeconds))) },
+        );
       case 'provider-unconfigured':
         return noStoreJson({ error: 'The comparison model is not configured on this installation.' }, 502);
       case 'failed':

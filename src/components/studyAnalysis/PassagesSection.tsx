@@ -72,7 +72,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
     const key = codeFilterKey(item.shown.code);
     if (!codeOptions.has(key)) {
       if (item.shown.code === null) codeOptions.set('none', S.noCode);
-      else codeOptions.set(key, `${ codeLabel(item.shown.code, codebook).label } (proposed)`);
+      else codeOptions.set(key, S.passages.proposedSuffix(codeLabel(item.shown.code, codebook).label));
     }
   }
 
@@ -160,7 +160,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
                     <Facts
                       items={[
                         S.interviewName(item.interviewNumber),
-                        ...(span ? [<Coordinate key="t">{`t.${span.turn}`}</Coordinate>] : []),
+                        ...(span ? [<Coordinate key="t">{S.turnShort(span.turn)}</Coordinate>] : []),
                       ]}
                     />
                     <TextLink href={href}>{S.openTranscript}</TextLink>
@@ -171,7 +171,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
                       <Verbatim size="prose" className="text-ink-900">
                         {`“${passage.text}”`}{' '}
                         <Citation
-                          label={`t.${span.turn}`}
+                          label={S.turnShort(span.turn)}
                           question={item.questionText ?? undefined}
                         >
                           <span className="block space-y-1">

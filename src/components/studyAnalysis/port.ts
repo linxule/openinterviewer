@@ -4,6 +4,7 @@ import type { Execution } from '@/lib/conversation/types';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { Protocol } from '@/lib/protocol/types';
 import type { FollowupStudy } from '@/lib/providerValidation';
+import { createResearcherRpc } from '@/services/researcherRpc';
 
 export type DraftFollowupReply =
   | { status: 'generated'; protocol: Protocol; suggestion: FollowupStudy; execution: Execution }
@@ -150,6 +151,8 @@ export const UNSERVED_ANALYSIS_PORT: AnalysisPlacePort = {
   ...liveFollowupAndAsk,
 };
 
+const liveCrossCaseRpc = createResearcherRpc().port(['listCrossCaseReadings', 'requestCrossCase']);
+
 /** Builds an `AnalysisPlacePort` from `ResearcherPorts` before or after `ports.analysis` is wired. */
 export function composeAnalysisPort(ports: {
   interviews: InterviewsPort;
@@ -161,8 +164,8 @@ export function composeAnalysisPort(ports: {
     listInterviews: ports.interviews.listInterviews,
     readInterview: ports.interviews.readInterview,
     listReadings: ports.interviews.listReadings,
-    listCrossCaseReadings: unavailable,
-    requestCrossCase: unavailable,
+    listCrossCaseReadings: liveCrossCaseRpc.listCrossCaseReadings,
+    requestCrossCase: liveCrossCaseRpc.requestCrossCase,
     addCode: ports.interviews.addCode,
     setDecision: ports.interviews.setDecision,
     saveRevision: ports.protocol.saveRevision,

@@ -91,13 +91,11 @@ export function ComparisonsSection({
   const [message, setMessage] = useState<string | null>(null);
   const runKeyRef = useRef<string | null>(null);
 
-  // Pattern editing state
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editIdea, setEditIdea] = useState('');
   const [decisionBusyKey, setDecisionBusyKey] = useState<string | null>(null);
   const [patternMessages, setPatternMessages] = useState<Record<string, string>>({});
 
-  // Follow-up study state per pattern
   const [draftingPatternKey, setDraftingPatternKey] = useState<string | null>(null);
   const [followupDraft, setFollowupDraft] = useState<{
     patternKey: string;
@@ -128,7 +126,21 @@ export function ComparisonsSection({
 
   const open = readings.find((entry) => entry.reading.id === selectedId) ?? readings[readings.length - 1] ?? null;
   const activeRun = runs.find((run) => run.state === 'pending' || run.state === 'claimed' || run.state === 'started') ?? null;
-  const latestNonComplete = runs[runs.length - 1] ?? null;
+  const latestNonComplete = runs.reduce<CrossCaseRunStatus | null>(
+    (latest, run) => (latest === null || run.allocatedAt >= latest.allocatedAt ? run : latest),
+    null,
+  );
+  const latestCompletedAt = readings.reduce<number | null>(
+    (latest, entry) =>
+      entry.completedAt != null && (latest === null || entry.completedAt > latest) ? entry.completedAt : latest,
+    null,
+  );
+  const shownFailureRun =
+    !activeRun
+    && latestNonComplete !== null
+    && (readings.length === 0 || (latestCompletedAt !== null && latestNonComplete.allocatedAt > latestCompletedAt))
+      ? latestNonComplete
+      : null;
 
   const say = (words: string) => {
     announce(words);
@@ -227,10 +239,10 @@ export function ComparisonsSection({
       return;
     }
     if (reply.status === 'limited') {
-      say('Shared AI budget reached. Try again shortly.');
+      say(S.comparisons.followupLimited);
       return;
     }
-    say('Could not draft the follow-up study right now.');
+    say(S.comparisons.followupFailed);
   };
 
   const createFollowup = async () => {
@@ -261,7 +273,11 @@ export function ComparisonsSection({
       focusNext('created');
       return;
     }
-    say(reply.status === 'ambiguous' ? S.comparisons.unconfirmed : S.reply[reply.status === 'stale' || reply.status === 'key-reused' ? 'invalid' : reply.status]);
+    say(
+      reply.status === 'ambiguous'
+        ? S.comparisons.unconfirmed
+        : S.reply[reply.status === 'stale' || reply.status === 'key-reused' ? 'invalid' : reply.status],
+    );
   };
 
   const snapshotMap = new Map<string, CrossCaseSourcePassage>(
@@ -274,28 +290,49 @@ export function ComparisonsSection({
       return snap ? [snap] : [];
     });
     if (present.length === 0) return null;
+    const locatedItems: Array<{ snap: CrossCaseSourcePassage; number: number; turn: number; questionText: string | null }> = [];
+    const unlocatedItems: Array<{ snap: CrossCaseSourcePassage; number: number | undefined }> = [];
+    for (const snap of present) {
+      const ctx = passageContextById.get(snap.id);
+      const number = ctx?.interviewNumber ?? interviewNumberById.get(snap.interviewId);
+      const turn = ctx?.turn ?? null;
+      if (number !== undefined && turn !== null) {
+        locatedItems.push({ snap, number, turn, questionText: ctx?.questionText ?? null });
+      } else {
+        unlocatedItems.push({ snap, number });
+      }
+    }
+
     return (
-      <span className="space-x-1.5">
-        {present.map((snap, idx) => {
-          const ctx = passageContextById.get(snap.id);
-          const number = ctx?.interviewNumber ?? interviewNumberById.get(snap.interviewId) ?? idx + 1;
-          const turn = ctx?.turn ?? null;
-          const label = turn !== null ? S.turnLabel(number, turn) : `Int.${number}`;
-          return (
-            <Citation key={snap.id} label={label} question={ctx?.questionText ?? undefined}>
-              <span className="block space-y-1.5">
-                <span className="flex flex-wrap items-baseline justify-between gap-2 font-sans text-meta text-ink-500">
-                  <Coordinate>{turn !== null ? S.turnCoord(number, turn) : S.interviewName(number)}</Coordinate>
-                  <TextLink href={turn !== null ? `${interviewsHref}/${number}#turn-${turn}` : `${interviewsHref}/${number}`}>
-                    {S.openTranscript}
-                  </TextLink>
+      <>
+        {locatedItems.length > 0 ? (
+          <span className="space-x-1.5">
+            {locatedItems.map(({ snap, number, turn, questionText }) => (
+              <Citation key={snap.id} label={S.turnLabel(number, turn)} question={questionText ?? undefined}>
+                <span className="block space-y-1.5">
+                  <span className="flex flex-wrap items-baseline justify-between gap-2 font-sans text-meta text-ink-500">
+                    <Coordinate>{S.turnCoord(number, turn)}</Coordinate>
+                    <TextLink href={`${interviewsHref}/${number}#turn-${turn}`}>{S.openTranscript}</TextLink>
+                  </span>
+                  <span className="block text-prose text-ink-900">{snap.text}</span>
                 </span>
-                <span className="block text-prose text-ink-900">{snap.text}</span>
-              </span>
-            </Citation>
-          );
-        })}
-      </span>
+              </Citation>
+            ))}
+          </span>
+        ) : null}
+        {unlocatedItems.length > 0 ? (
+          <div className="mt-2 space-y-2">
+            {unlocatedItems.map(({ snap, number }) => (
+              <div key={snap.id} className="border-l-2 border-dashed border-ink-900 pl-3 font-sans">
+                <p className="text-meta text-ink-500">
+                  {number !== undefined ? `${S.interviewName(number)} · ${S.notFoundInTranscript}` : S.notFoundInTranscript}
+                </p>
+                <p className="mt-0.5 text-body text-ink-700">{`“${snap.text}”`}</p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </>
     );
   };
 
@@ -326,9 +363,9 @@ export function ComparisonsSection({
             {S.comparisons.checkStatus}
           </Button>
         </p>
-      ) : latestNonComplete?.state === 'failed' ? (
+      ) : shownFailureRun?.state === 'failed' ? (
         <p className="max-w-measure font-sans text-meta text-error">{S.comparisons.failed}</p>
-      ) : latestNonComplete?.state === 'recovery-required' ? (
+      ) : shownFailureRun?.state === 'recovery-required' ? (
         <p className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
       ) : null}
 
@@ -385,9 +422,7 @@ export function ComparisonsSection({
                         </>
                       ) : null}
                     </>
-                  ) : (
-                    S.comparisons.interviewsRead(open.sources.length)
-                  ),
+                  ) : null,
                   S.comparisons.codebookVersion(open.specRevision),
                   S.comparisons.interviewsRead(open.sources.length),
                 ]}
@@ -439,7 +474,7 @@ export function ComparisonsSection({
                           S.comparisons.patternRemovedBy(authorName ?? S.unknownPerson)
                         ) : (
                           <>
-                            {change.kind === 'accept' ? 'Kept by ' : 'Edited by '}
+                            {change.kind === 'accept' ? S.comparisons.patternKeptPrefix : S.comparisons.patternEditedPrefix}
                             <MarkedName>{authorName ?? S.unknownPerson}</MarkedName>
                           </>
                         )}
@@ -489,7 +524,7 @@ export function ComparisonsSection({
                             pattern.id,
                             pDecision?.version ?? 0,
                             { kind: 'edit', text: editIdea.trim() },
-                            'Finding updated.',
+                            S.comparisons.findingUpdated,
                           );
                         }
                       }}
@@ -524,7 +559,9 @@ export function ComparisonsSection({
                         <Button
                           variant="text"
                           disabled={isBusy}
-                          onClick={() => void decidePattern(open.reading.id, pattern.id, pDecision?.version ?? 0, null, 'Finding restored.')}
+                          onClick={() =>
+                            void decidePattern(open.reading.id, pattern.id, pDecision?.version ?? 0, null, S.comparisons.findingRestored)
+                          }
                         >
                           {S.comparisons.restorePattern}
                         </Button>
@@ -540,7 +577,7 @@ export function ComparisonsSection({
                                   pattern.id,
                                   pDecision?.version ?? 0,
                                   { kind: 'accept' },
-                                  'Finding kept.',
+                                  S.comparisons.findingKept,
                                 )
                               }
                             >
@@ -567,7 +604,7 @@ export function ComparisonsSection({
                                 pattern.id,
                                 pDecision?.version ?? 0,
                                 { kind: 'exclude' },
-                                'Finding removed.',
+                                S.comparisons.findingRemoved,
                               )
                             }
                           >
@@ -695,14 +732,18 @@ export function ComparisonsSection({
             }}
           >
             <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
-              {open.sources.map((source, idx) => {
-                const number = interviewNumberById.get(source.interviewId) ?? idx + 1;
+              {open.sources.map((source) => {
+                const number = interviewNumberById.get(source.interviewId);
                 const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
                 return (
                   <li key={source.interviewId} className="space-y-2 py-3">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="font-semibold text-ink-900">{S.interviewName(number)}</span>
-                      <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
+                      <span className="font-semibold text-ink-900">
+                        {number !== undefined ? S.interviewName(number) : S.deletedInterview}
+                      </span>
+                      {number !== undefined ? (
+                        <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
+                      ) : null}
                     </div>
                     {sourcePassages.length === 0 ? (
                       <p className="text-meta text-ink-500">{S.comparisons.snapshotNoPassages}</p>
@@ -710,8 +751,10 @@ export function ComparisonsSection({
                       <ul className="space-y-2">
                         {sourcePassages.map((snap) => {
                           const rendered = snap.code ? codeLabel(snap.code, codebook) : null;
+                          const ctx = passageContextById.get(snap.id);
+                          const isLocated = ctx?.turn != null && number !== undefined;
                           return (
-                            <li key={snap.id} className="space-y-0.5 pl-3 border-l-2 border-ink-300">
+                            <li key={snap.id} className="space-y-0.5 border-l-2 border-ink-300 pl-3">
                               <div className="text-meta">
                                 {rendered ? (
                                   <CodePart label={rendered.label} proposed={rendered.proposed} />
@@ -719,9 +762,16 @@ export function ComparisonsSection({
                                   <span className="text-ink-500">{S.noCode}</span>
                                 )}
                               </div>
-                              <Verbatim size="prose" className="text-ink-900">
-                                {`“${snap.text}”`}
-                              </Verbatim>
+                              {isLocated ? (
+                                <Verbatim size="prose" className="text-ink-900">
+                                  {`“${snap.text}”`}
+                                </Verbatim>
+                              ) : (
+                                <>
+                                  <p className="text-meta text-ink-500">{S.notFoundInTranscript}</p>
+                                  <p className="text-body text-ink-700">{`“${snap.text}”`}</p>
+                                </>
+                              )}
                             </li>
                           );
                         })}

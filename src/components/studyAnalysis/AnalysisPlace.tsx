@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { withPeople, type StudyFound } from '@/components/interviews/port';
+import { listAllInterviews, withPeople, type StudyFound } from '@/components/interviews/port';
 import { Memos } from '@/components/memos/Memos';
 import { shownPassages, type PassageDecision } from '@/components/passages/shown';
 import {
@@ -33,7 +33,8 @@ import type {
   MethodReply,
   Transcript,
 } from '@/lib/storage/methods';
-import { AskSection } from './AskSection';
+import type { InterviewMessage } from '@/types';
+import { AskSection, type LoadedTranscriptForEvidence } from './AskSection';
 import { CodesSection } from './CodesSection';
 import { ComparisonsSection, type PassageCitationContext } from './ComparisonsSection';
 import { MatrixSection } from './MatrixSection';
@@ -60,6 +61,7 @@ export interface AnalysisPlaceProps {
   port: AnalysisPlacePort;
   interviewsHref: string;
   studyHrefPrefix?: string;
+  onRefreshStudy?: () => void;
 }
 
 type Mode = 'compare' | 'ask';
@@ -89,6 +91,17 @@ function turnContextOf(transcript: Transcript | null, turnNumber: number): { que
   return { questionText, turnText: turn.text };
 }
 
+function transcriptMessagesOf(transcript: Transcript | null): InterviewMessage[] | null {
+  if (!transcript || transcript.kind === 'unreadable') return null;
+  if (transcript.kind === 'v5') return transcript.record.transcript;
+  return transcript.turns.map((turn) => ({
+    id: `turn-${turn.seq}`,
+    role: turn.role === 'interviewer' ? 'ai' : 'user',
+    content: turn.text,
+    timestamp: turn.at,
+  }));
+}
+
 export function AnalysisPlace({
   frame,
   person,
@@ -97,6 +110,7 @@ export function AnalysisPlace({
   port,
   interviewsHref,
   studyHrefPrefix = '/studies',
+  onRefreshStudy,
 }: AnalysisPlaceProps) {
   const canWrite = frame.role === 'write' || frame.role === 'owner';
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -132,7 +146,7 @@ export function AnalysisPlace({
   const loadAll = useCallback(async () => {
     setStatus('loading');
     const [interviewsReply, crossCaseReply, questionsReply, studyMemosReply] = await Promise.all([
-      port.listInterviews({ studyId: frame.studyId }),
+      listAllInterviews(port, frame.studyId),
       port.listCrossCaseReadings({ studyId: frame.studyId }),
       port.listQuestions({ studyId: frame.studyId }),
       port.listMemos({ studyId: frame.studyId, target: { kind: 'study' } }),
@@ -174,7 +188,6 @@ export function AnalysisPlace({
       (entry): entry is LoadedInterviewAnalysis & { memos: Memo[] | null } => entry !== null,
     );
 
-    // Merge all named people from every reply.
     let mergedPeople = withPeople([person], found.people);
     for (const entry of validInterviews) mergedPeople = withPeople(mergedPeople, entry.namedPeople);
     if (crossCaseReply.status === 'cross-case-readings') {
@@ -233,11 +246,12 @@ export function AnalysisPlace({
   );
 
   const handleCodeAdded = useCallback(
-    (code: Code) => {
+    (code: Code, named?: readonly Person[], added?: boolean) => {
       setCodebook((prev) => (prev.some((existing) => existing.id === code.id) ? prev : [...prev, code]));
-      setPeople((prev) => withPeople(prev, [person]));
+      setPeople((prev) => withPeople(prev, [...(named ?? []), person]));
+      if (added !== false) onRefreshStudy?.();
     },
-    [person],
+    [onRefreshStudy, person],
   );
 
   const handlePassageDecision = useCallback(
@@ -264,15 +278,28 @@ export function AnalysisPlace({
     [],
   );
 
-  const { effectiveByInterview, matrix, passageItems, passageContextById, allDecisions, interviewNumberById } = useMemo(() => {
+  const {
+    effectiveByInterview,
+    matrix,
+    passageItems,
+    passageContextById,
+    allDecisions,
+    interviewNumberById,
+    transcriptsById,
+  } = useMemo(() => {
     const numberMap = new Map<string, number>();
     const contextMap = new Map<string, PassageCitationContext>();
+    const transcriptsMap = new Map<string, LoadedTranscriptForEvidence>();
     const perInterviewEffective: InterviewPassages[] = [];
     const items: StudyPassageItem[] = [];
     const combinedDecisions: ResearcherDecision[] = [...patternDecisions];
 
     for (const entry of interviewsData) {
       numberMap.set(entry.interview.id, entry.interview.number);
+      const messages = transcriptMessagesOf(entry.transcript);
+      if (messages) {
+        transcriptsMap.set(entry.interview.id, { number: entry.interview.number, messages });
+      }
       const openReadingId = latestCompletedReadingId(entry.readings);
       const pinned = entry.passages.filter(
         (p): p is ModelPassage => p.source === 'reading' && p.readingId === openReadingId,
@@ -323,6 +350,7 @@ export function AnalysisPlace({
       passageContextById: contextMap,
       allDecisions: combinedDecisions,
       interviewNumberById: numberMap,
+      transcriptsById: transcriptsMap,
     };
   }, [codebook, interviewsData, patternDecisions, people]);
 
@@ -390,7 +418,7 @@ export function AnalysisPlace({
                   onCodeFilterChange={setCodeFilter}
                   onInterviewFilterChange={setInterviewFilter}
                   port={port}
-                  onCodeAdded={handleCodeAdded}
+                  onCodeAdded={(code) => handleCodeAdded(code, undefined, true)}
                   onDecision={handlePassageDecision}
                   onReloadInterview={reloadOneInterview}
                 />
@@ -432,7 +460,7 @@ export function AnalysisPlace({
                   <AskSection
                     studyId={frame.studyId}
                     interviewsHref={interviewsHref}
-                    interviewNumberById={interviewNumberById}
+                    transcriptsById={transcriptsById}
                     answers={answers}
                     canWrite={canWrite}
                     port={port}
@@ -449,7 +477,7 @@ export function AnalysisPlace({
               person={person}
               canWrite={canWrite}
               initial={passageMemos ?? undefined}
-              layout={{ kind: 'section', id: 'study-memos', title: 'Study memos' }}
+              layout={{ kind: 'section', id: 'study-memos', title: S.studyMemos }}
             />
           </div>
         )}

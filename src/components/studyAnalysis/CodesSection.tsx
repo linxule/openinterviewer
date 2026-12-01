@@ -17,7 +17,7 @@ export interface CodesSectionProps {
   people: readonly Person[];
   canWrite: boolean;
   port: Pick<AnalysisPlacePort, 'addCode'>;
-  onCodeAdded: (code: Code) => void;
+  onCodeAdded: (code: Code, named?: readonly Person[], added?: boolean) => void;
   onSelectCode: (codeFilter: string) => void;
 }
 
@@ -73,7 +73,7 @@ export function CodesSection({
     });
     setBusy(false);
     if (reply.status === 'added' || reply.status === 'exists') {
-      onCodeAdded(reply.code);
+      onCodeAdded(reply.code, reply.people, reply.status === 'added');
       const words = reply.status === 'added' ? S.codes.added(reply.code.label) : S.codes.exists(reply.code.label);
       setMessage(words);
       announce(words);

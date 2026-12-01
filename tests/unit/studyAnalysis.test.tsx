@@ -1,13 +1,33 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { ANA, BEN, buildDataset, frameFor, ROLES, type As, type Fixture } from '@/app/dev/analysis/fixtures';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ANA,
+  BEN,
+  buildDataset,
+  frameFor,
+  ROLES,
+  type As,
+  type Fixture,
+  type SyntheticAnalysisDataset,
+} from '@/app/dev/analysis/fixtures';
 import { createMemoryAnalysisPort } from '@/app/dev/analysis/memoryPort';
-import { AnalysisPlace } from '@/components/studyAnalysis';
+import { AnalysisPlace, type AnalysisPlacePort } from '@/components/studyAnalysis';
+import type { Person } from '@/lib/people/types';
 import { buildFollowupFromPatternPrompt, followupProtocol } from '@/lib/prompts/reading';
 
-function renderAnalysis(fixture: Fixture = 'day60', as: As = 'editor') {
+function renderAnalysis(
+  fixture: Fixture = 'day60',
+  as: As = 'editor',
+  options: {
+    mutate?: (dataset: SyntheticAnalysisDataset) => void;
+    wrapPort?: (port: AnalysisPlacePort, dataset: SyntheticAnalysisDataset) => AnalysisPlacePort;
+    onRefreshStudy?: () => void;
+  } = {},
+) {
   const dataset = buildDataset(fixture);
+  options.mutate?.(dataset);
   const controller = createMemoryAnalysisPort(dataset, { person: ROLES[as].me, role: ROLES[as].role });
+  const port = options.wrapPort ? options.wrapPort(controller.port, dataset) : controller.port;
   const frame = frameFor(dataset, as);
   const utils = render(
     <AnalysisPlace
@@ -15,8 +35,9 @@ function renderAnalysis(fixture: Fixture = 'day60', as: As = 'editor') {
       person={ROLES[as].me}
       found={dataset.found}
       projectId={dataset.projectId}
-      port={controller.port}
+      port={port}
       interviewsHref="/studies/study-classroom-spring/interviews"
+      onRefreshStudy={options.onRefreshStudy}
     />,
   );
   return { ...utils, dataset, controller };
@@ -193,6 +214,194 @@ describe('6.0 Analysis place UI', () => {
     expect(within(askRegion).getByText('When do participants mention tutors, lab partners or classmates?')).toBeTruthy();
     expect(within(askRegion).queryByLabelText('Question')).toBeNull();
     expect(within(askRegion).queryByRole('button', { name: 'Ask transcripts' })).toBeNull();
+  });
+
+  it('renders unlocated quotes in sans-serif with "Not found in the transcript" and never underlines or fabricates Interview 1 in Comparisons or Ask', async () => {
+    renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        // 1. Unlocated model passage on Interview 12 (span: null) + passage from a deleted interview (int-999).
+        const int12 = dataset.interviews.find((i) => i.item.id === 'int-12')!;
+        int12.passages.push({
+          id: 'p-12-unlocated',
+          interviewId: 'int-12',
+          source: 'reading',
+          readingId: 'rd-12-1',
+          span: null,
+          text: 'Paraphrased words that do not occur verbatim in turn two.',
+          code: { codeId: 'code-origin' },
+          modelReason: 'Model paraphrased instead of quoting verbatim.',
+        });
+        const comp = dataset.comparisons[0];
+        comp.passages = [
+          ...(comp.passages ?? []),
+          {
+            id: 'p-12-unlocated',
+            interviewId: 'int-12',
+            text: 'Paraphrased words that do not occur verbatim in turn two.',
+            code: { codeId: 'code-origin' },
+          },
+          {
+            id: 'p-deleted-999',
+            interviewId: 'int-999',
+            text: 'Quote saved before Interview 999 was deleted.',
+            code: null,
+          },
+        ];
+        comp.sources.push({ interviewId: 'int-999', passageIds: ['p-deleted-999'] });
+        comp.reading.patterns[0].supporting.push('p-12-unlocated', 'p-deleted-999');
+
+        // 2. Ask answer with 1 verified quote, 1 hallucinated quote on Interview 3, and 1 quote on deleted int-999.
+        dataset.answers[0].result!.findings[0].challenging = [
+          {
+            interviewId: 'int-3',
+            turnIndex: 2,
+            quote: 'Hallucinated sentence absent from Interview 3.',
+          },
+        ];
+        dataset.answers[0].result!.findings[0].uncertain = [
+          {
+            interviewId: 'int-999',
+            turnIndex: 2,
+            quote: 'Quote referencing an interview no longer in the study.',
+          },
+        ];
+      },
+    });
+
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+    expect(within(comparisons).getByText('Interview 12 · Not found in the transcript')).toBeTruthy();
+    const unlocatedComparisonQuote = within(comparisons).getByText(
+      '“Paraphrased words that do not occur verbatim in turn two.”',
+    );
+    expect(unlocatedComparisonQuote.closest('.font-serif')).toBeNull();
+    expect(unlocatedComparisonQuote.closest('button')).toBeNull();
+    expect(within(comparisons).queryByText(/Interview 1\b/)).toBeNull();
+
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Show Passages this comparison read' }));
+    const snapshot = screen.getByRole('region', { name: 'Passages this comparison read' });
+    expect(within(snapshot).getByText('Deleted interview')).toBeTruthy();
+    const deletedSnapQuote = within(snapshot).getByText('“Quote saved before Interview 999 was deleted.”');
+    expect(deletedSnapQuote.closest('.font-serif')).toBeNull();
+    expect(within(snapshot).queryByText(/Interview 1\b/)).toBeNull();
+
+    // Switch to Ask about whole transcripts and verify render-time resolveEvidenceRef!
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    const askRegion = await screen.findByRole('region', { name: 'Ask about whole transcripts' });
+
+    // Verified quote on Interview 12 turn 4 renders a <Citation> with preceding interviewer question.
+    const verifiedBtn = within(askRegion).getByRole('button', { name: '12.t4' });
+    fireEvent.click(verifiedBtn);
+    expect(within(askRegion).getByText('Is there anything you never put into it?')).toBeTruthy();
+    expect(
+      within(askRegion).getByText('If it sounds polished in a way that is not mine, my tutor hears it immediately.'),
+    ).toBeTruthy();
+
+    // Hallucinated quote on Interview 3 and deleted-interview quote render sans-serif "Not found in the transcript", never <Citation> or Interview 1!
+    expect(within(askRegion).queryByRole('button', { name: '3.t2' })).toBeNull();
+    expect(within(askRegion).queryByRole('button', { name: '1.t2' })).toBeNull();
+    expect(within(askRegion).getByText('Interview 3 · Not found in the transcript')).toBeTruthy();
+    expect(within(askRegion).getByText('Not found in the transcript')).toBeTruthy();
+    const hallucinatedNode = within(askRegion).getByText('“Hallucinated sentence absent from Interview 3.”');
+    expect(hallucinatedNode.closest('.font-serif')).toBeNull();
+    expect(hallucinatedNode.closest('button')).toBeNull();
+    expect(within(askRegion).queryByText(/Interview 1\b/)).toBeNull();
+  });
+
+  it('hides historical failed comparison runs older than a completed comparison, shows newer failures, and avoids duplicate Facts items', async () => {
+    const { unmount } = renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        const completedAt = dataset.comparisons[0].completedAt!;
+        dataset.comparisons[0].execution = null;
+        dataset.comparisonRuns = [
+          {
+            runId: 'run-old-failed',
+            specRevision: 2,
+            state: 'failed',
+            allocatedAt: completedAt - 60_000,
+          },
+        ];
+      },
+    });
+
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+    expect(within(comparisons).queryByText('The last comparison failed before it could be saved.')).toBeNull();
+    expect(within(comparisons).getByText('Codebook from version 3').parentElement?.textContent).toBe(
+      'Codebook from version 3 · 4 interviews read',
+    );
+    unmount();
+
+    renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        const completedAt = dataset.comparisons[0].completedAt!;
+        dataset.comparisonRuns = [
+          {
+            runId: 'run-newer-failed',
+            specRevision: 3,
+            state: 'failed',
+            allocatedAt: completedAt + 60_000,
+          },
+        ];
+      },
+    });
+    const newerComparisons = await screen.findByRole('region', { name: 'Comparisons' });
+    expect(within(newerComparisons).getByText('The last comparison failed before it could be saved.')).toBeTruthy();
+  });
+
+  it('refreshes study shell on added codes, merges collaborator people on existing codes, and pages listInterviews across cursors', async () => {
+    const ELENA: Person = {
+      id: 'person-elena',
+      email: 'elena.rostova@uni.edu',
+      name: 'Elena Rostova',
+      installationOwner: false,
+    };
+    const onRefreshStudy = vi.fn();
+    let listCalls = 0;
+
+    renderAnalysis('day60', 'editor', {
+      onRefreshStudy,
+      wrapPort: (base, dataset) => ({
+        ...base,
+        async listInterviews({ studyId, cursor }) {
+          if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+          listCalls += 1;
+          const items = dataset.interviews.map((i) => i.item);
+          if (!cursor) {
+            return { status: 'interviews', interviews: items.slice(0, 2), nextCursor: 'page-2' };
+          }
+          return { status: 'interviews', interviews: items.slice(2) };
+        },
+        async addCode(input) {
+          if (input.label === 'Collaborator code') {
+            return {
+              status: 'exists',
+              code: { id: 'code-collab', label: 'Collaborator code', addedBy: ELENA.id },
+              people: [ELENA],
+            };
+          }
+          return base.addCode(input);
+        },
+      }),
+    });
+
+    const codesRegion = await screen.findByRole('region', { name: 'Codes' });
+    expect(listCalls).toBe(2);
+    const matrixRegion = screen.getByRole('region', { name: 'Codes across interviews' });
+    expect(within(matrixRegion).getByText('Int. 41')).toBeTruthy();
+
+    // 1. Adding a brand-new code triggers onRefreshStudy() so Protocol sees the incremented revision.
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add a code' }));
+    fireEvent.change(within(codesRegion).getByLabelText('Code name'), { target: { value: 'Fresh code' } });
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add code' }));
+    await within(codesRegion).findByText('Added “Fresh code” to the codebook.');
+    expect(onRefreshStudy).toHaveBeenCalledTimes(1);
+
+    // 2. Adding a label that a collaborator just created ('exists') merges reply.people without redundant refresh.
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add a code' }));
+    fireEvent.change(within(codesRegion).getByLabelText('Code name'), { target: { value: 'Collaborator code' } });
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add code' }));
+    await within(codesRegion).findByText('“Collaborator code” is already in the codebook.');
+    expect(within(codesRegion).getByText('added by Elena Rostova')).toBeTruthy();
+    expect(onRefreshStudy).toHaveBeenCalledTimes(1);
   });
 });
 
