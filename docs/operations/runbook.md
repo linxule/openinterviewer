@@ -57,6 +57,8 @@ Anyone can read the 2 public readiness endpoints without signing in:
 
 ## Update to a new release
 
+Deploy outside interviewing hours: every deploy restarts the workspace store and interrupts interviewer calls in flight (the participant's answer is already saved, and the turn settles as uncertain so they can ask again).
+
 First find out whether the release changes the workspace store's schema. The release notes say so. To check:
 
 1. Build the new release (step 3 below), then read `schema.current` in `dist/cloudflare/artifact/manifest.json`.
