@@ -1,112 +1,334 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import DemoSimulation from '@/components/DemoSimulation';
 
-function beginDemo() {
-  fireEvent.click(screen.getByRole('button', { name: /begin scripted interview/i }));
+function click(name: string | RegExp) {
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
-function completeProjectPath() {
-  fireEvent.click(screen.getByRole('button', { name: /useful for a work project/i }));
-  fireEvent.click(screen.getByRole('button', { name: /forgotten which project/i }));
-  fireEvent.click(screen.getByRole('button', { name: /one-line note in my own words/i }));
+function place(name: string) {
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Study' })).getByRole('button', { name }));
+}
+
+function choose(id: string) {
+  fireEvent.click(screen.getByTestId(`demo-choice-${id}`));
+}
+
+function switchSide(side: 'participant' | 'researcher') {
+  fireEvent.click(screen.getByTestId(`demo-side-${side}`));
+}
+
+function select(name: string) {
+  fireEvent.click(screen.getByRole('radio', { name }));
+}
+
+function beginInterview() {
+  click('Begin participant walkthrough');
+  click('I agree — start interview');
 }
 
 describe('DemoSimulation', () => {
-  it('presents a study on its colour ground, a persistent disclosure, and synchronous focus into choices', () => {
+  it('starts on the study ground, discloses the fiction, and enters consent before any answers', () => {
     const { container } = render(<DemoSimulation />);
+    expect(container.querySelector('[data-ground="teal"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-surface="sheet"]')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /see an interview from both sides/i })).toBeInTheDocument();
+    const disclosure = screen.getByRole('complementary', { name: 'Demo disclosure' });
+    expect(disclosure).toHaveTextContent(/maya is fictional/i);
+    expect(disclosure).toHaveTextContent(/both sides run in browser memory/i);
+    expect(screen.getByRole('group', { name: 'Demo perspective' })).toContainElement(
+      screen.getByRole('button', { name: 'Participant side', pressed: true }),
+    );
+    expect(screen.queryByRole('button', { name: 'Reset demo' })).not.toBeInTheDocument();
 
-    expect(container.querySelector('[data-ground="teal"]')).not.toBeNull();
-    expect(container.querySelector('[data-surface="sheet"]')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: /see an interview become a reading/i })).toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: /demo disclosure/i })).toHaveTextContent(/maya is fictional/i);
+    click('Begin participant walkthrough');
+    expect(screen.getByRole('heading', { level: 1, name: 'Reading lists people actually return to' })).toHaveFocus();
+    expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('I agree — start interview');
+    expect(screen.queryByTestId('demo-progress')).not.toBeInTheDocument();
 
-    beginDemo();
+    select('中文');
+    expect(screen.getByText(/本研究想了解/)).toBeInTheDocument();
+    expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('我同意，开始访谈');
+    select('Español');
+    expect(screen.getByText(/Participar es tu decisión/)).toBeInTheDocument();
+    click('Acepto — iniciar la entrevista');
 
-    expect(screen.getByRole('heading', { level: 1, name: /scripted interview/i })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/question 1 of 3/i);
-    const group = screen.getByRole('group', { name: /choose maya’s answer/i });
-    expect(group).toHaveFocus();
-    expect(screen.getByRole('button', { name: /useful for a work project/i })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Question 1 of 3');
+    expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
+    expect(screen.queryByTestId('demo-finish-early')).not.toBeInTheDocument();
+
+    click('Reset demo');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('See an interview from both sides');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    click('Begin participant walkthrough');
+    expect(screen.getByRole('radio', { name: 'English' })).toBeChecked();
   });
 
-  it('closes the loop from an adaptive branch to human marks, model suggestions, and citation trace', () => {
+  it.each([
+    {
+      path: 'project', second: 'project-context-lost', third: 'project-own-note', label: 'Project context',
+      probe: /saved it for a specific future use/i, quote: /forgotten which project/i, theme: 'Lost context creates re-entry work',
+    },
+    {
+      path: 'recommendation', second: 'recommendation-obligation', third: 'recommendation-dismiss', label: 'Borrowed relevance',
+      probe: /recommendation carried someone else’s judgment/i, quote: /felt like an obligation/i, theme: 'Borrowed relevance decays without a reason',
+    },
+    {
+      path: 'curiosity', second: 'curiosity-crowded-list', third: 'curiosity-expire', label: 'Fading curiosity',
+      probe: /curiosity was enough to save it/i, quote: /dozens of saved pieces/i, theme: 'Saved curiosity becomes undifferentiated backlog',
+    },
+  ])('keeps the $path branch and its actual turn 4 together across sides', ({ path, second, third, label, probe, quote, theme }) => {
     render(<DemoSimulation />);
-    beginDemo();
-    completeProjectPath();
+    beginInterview();
 
-    expect(screen.getByRole('status')).toHaveTextContent(/interview complete/i);
-    expect(screen.getByText(/compare this account with other interviews/i)).toBeInTheDocument();
-    const viewReadingButton = screen.getByRole('button', { name: /see researcher reading/i });
-    expect(viewReadingButton).toHaveFocus();
+    choose(path);
+    expect(screen.getByRole('status')).toHaveTextContent(`Question 2 of 3 · Path: ${label}`);
+    expect(within(screen.getByRole('log')).getByText(probe)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
+    choose(second);
+    expect(screen.getByRole('status')).toHaveTextContent('Question 3 of 3');
+    choose(third);
 
-    fireEvent.click(viewReadingButton);
+    expect(screen.getByTestId('demo-progress')).toHaveTextContent('Interview complete');
+    expect(screen.getAllByTestId('demo-message-ai')).toHaveLength(4);
+    expect(screen.getByTestId('demo-finish-complete')).toHaveFocus();
+    click('See researcher reading');
 
-    const readingHeading = screen.getByRole('heading', { level: 1, name: /illustrative reading/i });
-    expect(readingHeading).toHaveFocus();
-    expect(screen.getByTestId('demo-insight-disclosure')).toHaveTextContent(/no model analyzed maya/i);
-    expect(screen.getByText(/lost context creates re-entry work/i)).toBeInTheDocument();
-    expect(screen.getByText(/marked by ana silva:/i)).toBeInTheDocument();
-    expect(screen.getByText(/suggested passage:/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Interview 4' })).toHaveFocus();
+    expect(screen.getByTestId('demo-insight-disclosure')).toHaveTextContent('No model analyzed Maya');
+    expect(screen.getByRole('heading', { name: theme })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(quote);
 
-    // Keeping a model suggestion promotes it to Kept by Ana Silva and focuses Undo keep synchronously.
-    fireEvent.click(screen.getByRole('button', { name: /keep suggestion/i }));
-    expect(screen.getByText(/kept by ana silva:/i)).toBeInTheDocument();
-    const undoButton = screen.getByRole('button', { name: /undo keep/i });
-    expect(undoButton).toHaveFocus();
-
-    fireEvent.click(undoButton);
-    expect(screen.getByText(/suggested passage:/i)).toBeInTheDocument();
+    switchSide('participant');
+    click('Continue to thank-you page');
+    expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toHaveFocus();
+    expect(screen.getByText('4f8a2c91')).toBeInTheDocument();
+    expect(screen.getByText(/\bComplete$/)).toBeInTheDocument();
+    click('Open Interview 4 on the researcher side');
+    expect(screen.getByRole('heading', { level: 1, name: 'Interview 4' })).toHaveFocus();
   });
 
-  it('keeps the alternate project evidence aligned with its branch-level reading', () => {
+  it('keeps a partial interview when Maya chooses Finish, but does not invent later evidence', () => {
     render(<DemoSimulation />);
-    beginDemo();
+    click('Begin participant walkthrough');
+    select('Español');
+    click('Acepto — iniciar la entrevista');
+    choose('recommendation');
+    click('Finish');
 
-    fireEvent.click(screen.getByRole('button', { name: /useful for a work project/i }));
-    fireEvent.click(screen.getByRole('button', { name: /could not remember why i had saved it/i }));
-    fireEvent.click(screen.getByRole('button', { name: /project name and the question/i }));
-    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Gracias' })).toHaveFocus();
+    expect(screen.getByText(/Gracias por contarnos/)).toBeInTheDocument();
+    expect(screen.getByText('4f8a2c91')).toBeInTheDocument();
+    expect(screen.getByText(/Participant chose Finish$/)).toBeInTheDocument();
+    click('Open Interview 4 on the researcher side');
+    expect(within(screen.getByRole('list', { name: 'Transcript' })).getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.getByText('No reading yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 't.4' })).not.toBeInTheDocument();
+    place('Overview');
+    expect(screen.getByText(/1 ended with Finish/)).toBeInTheDocument();
+  });
 
-    expect(screen.getAllByText(/could not remember why i had saved it/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/lost context creates re-entry work/i)).toBeInTheDocument();
+  it('deletes the attempt rather than keeping it, then offers a clean start', () => {
+    render(<DemoSimulation />);
+    beginInterview();
+    choose('project');
+    choose('project-context-lost');
+    click('Leave and delete');
+
+    expect(screen.getByRole('heading', { name: 'Answers deleted from this demo.' })).toHaveFocus();
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
+    switchSide('researcher');
+    place('Interviews');
+    expect(within(screen.getByRole('list', { name: 'Kept interviews' })).getAllByRole('button')).toHaveLength(3);
+    place('Files');
+    expect(screen.getByLabelText('transcripts.md preview')).not.toHaveTextContent('4f8a2c91');
+
+    switchSide('participant');
+    click('Start again');
+    click('I agree — start interview');
+    expect(screen.getByRole('status')).toHaveTextContent('Question 1 of 3');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Path:');
+    expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
+  });
+
+  it('offers the five places, toggles collection, and opens an example participant link in memory', () => {
+    render(<DemoSimulation />);
+    click('Open researcher workspace');
+    expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toHaveFocus();
+    expect(within(screen.getByRole('navigation', { name: 'Study' })).getAllByRole('button').map((button) => button.textContent))
+      .toEqual(['Overview', 'Protocol', 'Interviews', 'Analysis', 'Files']);
+    expect(screen.getByText('Version 1')).toBeInTheDocument();
+    expect(screen.getByText(/3 complete/)).toBeInTheDocument();
+    expect(screen.getByText('Taking participants')).toBeInTheDocument();
+
+    click('Pause collection');
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+    expect(screen.getByText('Collection paused.')).toHaveFocus();
+    click('Resume collection');
+    expect(screen.getByText('Collection resumed.')).toHaveFocus();
+
+    click('Take Interview 4 as participant');
+    expect(screen.getByTestId('demo-consent-accept')).toBeInTheDocument();
+    switchSide('researcher');
+    expect(screen.getByText('Reader panel')).toBeInTheDocument();
+    click('Create participant link');
+    expect(screen.getByDisplayValue('https://demo.example/p/reader-panel-2')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /copy this participant link now/i })).toHaveFocus();
+    click('Open as participant');
+    expect(screen.getByTestId('demo-consent-accept')).toBeInTheDocument();
+    switchSide('researcher');
+    click('Done');
+    expect(screen.queryByDisplayValue('https://demo.example/p/reader-panel-2')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create participant link' })).toHaveFocus();
+    expect(screen.getByText('Reader panel 2')).toBeInTheDocument();
+  });
+
+  it('shares consent, color, guide edits, and thank-you text without losing an open interview', () => {
+    const { container } = render(<DemoSimulation />);
+    click('Begin participant walkthrough');
+    switchSide('researcher');
+    place('Protocol');
+    expect(screen.getByRole('heading', { level: 1, name: 'Protocol' })).toHaveFocus();
+    const preview = screen.getByRole('region', { name: 'What a participant reads' });
+    select('中文');
+    expect(preview).toHaveTextContent('我同意，开始访谈');
+    select('English');
+
+    click(/block 1 of 3,\s*this study asks/i);
+    const clause = screen.getByRole('textbox', { name: 'Consent clause 1' });
+    expect(clause).toHaveFocus();
+    const newClause = 'We are studying how people find a saved article again.';
+    fireEvent.change(clause, { target: { value: newClause } });
+    expect(preview).toHaveTextContent(newClause);
+    select('Cobalt');
+    expect(container.querySelector('[data-study]')).toHaveAttribute('data-ground', 'cobalt');
+    click('Save version');
+    expect(screen.getByText('Saved as version 2.')).toHaveFocus();
+
+    switchSide('participant');
+    expect(screen.getByText(newClause)).toBeInTheDocument();
+    expect(container.querySelector('[data-participant]')).toHaveAttribute('data-ground', 'cobalt');
+    click('I agree — start interview');
+    choose('project');
+    switchSide('researcher');
+    expect(screen.getByRole('heading', { level: 1, name: 'Protocol' })).toHaveFocus();
+    click(/block 3 of 3,\s*what would help you decide/i);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Follow-up 2' }), { target: { value: 'What would help you open it next week?' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Thank-you text' }), { target: { value: 'Thanks for sharing your reading habits.' } });
+    place('Overview');
+    expect(screen.getByText('Version 2')).toBeInTheDocument();
+    switchSide('participant');
+    expect(screen.getByRole('status')).toHaveTextContent('Question 2 of 3 · Path: Project context');
+    expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
+    choose('project-moved-on');
+    expect(within(screen.getByRole('log')).getByText('What would help you open it next week?')).toBeInTheDocument();
+    choose('project-question');
+    click('Continue to thank-you page');
+    expect(screen.getByText('Thanks for sharing your reading habits.')).toBeInTheDocument();
+    click('Open Interview 4 on the researcher side');
+    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/could not remember why i had saved it/i);
     expect(screen.getByText(/reconstructing purpose becomes part of the cost/i)).toBeInTheDocument();
   });
 
-  it('changes both the probe and the illustrative reading when another path is chosen', () => {
+  it('loads the sample, searches by reference and words, and carries keeps, memos, and codes into analysis and files', () => {
     render(<DemoSimulation />);
-    beginDemo();
+    switchSide('researcher');
+    place('Analysis');
+    expect(screen.getAllByText('Supporting passages from 2 of 3 interviews')).toHaveLength(3);
+    place('Overview');
+    click('Complete Interview 4 with sample answers');
+    expect(screen.getByRole('button', { name: /Interview 4 · Maya/ })).toHaveFocus();
+    expect(screen.getByText(/4 complete/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /headline made me curious/i }));
-    expect(screen.getByText(/curiosity was enough to save it/i)).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/path: fading curiosity/i);
+    place('Protocol');
+    fireEvent.change(screen.getByRole('textbox', { name: 'New code' }), { target: { value: 'Reading cue' } });
+    click('Add code');
+    expect(screen.getByText('Added “Reading cue” to the codebook.')).toHaveFocus();
 
-    fireEvent.click(screen.getByRole('button', { name: /dozens of saved pieces/i }));
-    fireEvent.click(screen.getByRole('button', { name: /older items quietly expire/i }));
-    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
+    place('Interviews');
+    const search = screen.getByRole('searchbox', { name: 'Search interviews' });
+    for (const query of ['4', 'Interview 4', 'Maya', '4f8a2c91', 'which project it was for']) {
+      fireEvent.change(search, { target: { value: query } });
+      const matches = within(screen.getByRole('list', { name: 'Kept interviews' })).getAllByRole('button');
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toHaveTextContent('Interview 4 · Maya');
+    }
+    click(/Interview 4 · Maya/);
+    expect(screen.getByText('Marked by Ana Silva:')).toBeInTheDocument();
+    expect(screen.getByText('Suggested passage:')).toBeInTheDocument();
+    click('Keep suggestion');
+    expect(screen.getByText('Kept by Ana Silva:')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo keep' })).toHaveFocus();
+    const text = 'Compare this note with the engineer’s incident cue.';
+    fireEvent.change(screen.getByRole('textbox', { name: 'Memo' }), { target: { value: text } });
+    switchSide('participant');
+    expect(screen.getByTestId('demo-progress')).toHaveTextContent('Interview complete');
+    switchSide('researcher');
+    expect(screen.getByRole('textbox', { name: 'Memo' })).toHaveValue(text);
+    click('Add memo');
+    expect(screen.getByText('Memo added.')).toHaveFocus();
+    expect(screen.getByText(text)).toBeInTheDocument();
 
-    expect(screen.getByText(/saved curiosity becomes undifferentiated backlog/i)).toBeInTheDocument();
-    expect(screen.getByText(/original spark restored or permission for the item to disappear/i)).toBeInTheDocument();
+    place('Analysis');
+    expect(screen.getByText('Supporting passages from 3 of 4 interviews')).toBeInTheDocument();
+    expect(screen.getAllByText('Supporting passages from 2 of 4 interviews')).toHaveLength(2);
+    const matrix = screen.getByRole('table', { name: 'Code-by-interview matrix' });
+    expect(within(matrix).getByRole('rowheader', { name: 'Reading cue' })).toBeInTheDocument();
+    const proposed = within(matrix).getByRole('row', { name: /Intent at save time/ });
+    expect(within(proposed).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['0', '0', '0', '1']);
+
+    place('Files');
+    expect(screen.getByLabelText('transcripts.md preview')).toHaveTextContent(text);
+    expect(screen.getByLabelText('transcripts.md preview')).toHaveTextContent('4f8a2c91');
+    select('passages.csv');
+    expect(screen.getByLabelText('passages.csv preview')).toHaveTextContent(/4f8a2c91.*Intent at save time/);
+    select('interviews.csv');
+    expect(screen.getByLabelText('interviews.csv preview')).toHaveTextContent('4f8a2c91');
+    select('study.json');
+    expect(JSON.parse(screen.getByLabelText('study.json preview').textContent!)).toMatchObject({
+      protocol: { codebook: expect.arrayContaining(['Reading cue']) },
+      interviews: expect.arrayContaining([expect.objectContaining({ number: 4, memos: [expect.objectContaining({ text })] })]),
+    });
+    select('consent-en.md');
+    expect(screen.getByLabelText('consent-en.md preview')).toHaveTextContent('I agree — start interview');
+
+    place('Interviews');
+    click(/Interview 4 · Maya/);
+    click('Undo keep');
+    expect(screen.getByRole('button', { name: 'Keep suggestion' })).toHaveFocus();
+    expect(screen.getByText('Suggested passage:')).toBeInTheDocument();
+    place('Analysis');
+    expect(screen.queryByRole('rowheader', { name: /Intent at save time/ })).not.toBeInTheDocument();
+    place('Files');
+    select('passages.csv');
+    expect(screen.getByLabelText('passages.csv preview')).not.toHaveTextContent('Intent at save time');
   });
 
-  it('traces a citation back to the transcript with Turn trace-draw and replays cleanly', () => {
-    render(<DemoSimulation />);
-    beginDemo();
-    completeProjectPath();
-    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
+  it('uses in-memory Night only on the researcher side and never accesses browser storage', () => {
+    localStorage.clear();
+    const read = vi.spyOn(Storage.prototype, 'getItem');
+    const write = vi.spyOn(Storage.prototype, 'setItem');
 
-    fireEvent.click(screen.getByRole('button', { name: /trace in transcript/i }));
+    const { container } = render(<DemoSimulation />);
+    switchSide('researcher');
+    place('Protocol');
+    const scope = container.querySelector('[data-researcher-scope]');
+    const preview = screen.getByRole('region', { name: 'What a participant reads' });
+    expect(scope).toHaveAttribute('data-theme', 'paper');
+    expect(scope?.querySelector('script')).toBeNull();
+    click('Night');
+    expect(scope).toHaveAttribute('data-theme', 'night');
+    expect(screen.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'true');
+    expect(preview).toHaveAttribute('data-theme', 'paper');
 
-    const tracedTurn = screen.getByTestId('demo-evidence-turn');
-    expect(tracedTurn).toHaveFocus();
-    expect(tracedTurn.querySelector('.trace-draw')).not.toBeNull();
-    expect(screen.getByRole('button', { name: /return to researcher reading/i })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /return to researcher reading/i }));
-    fireEvent.click(screen.getByRole('button', { name: /replay another path/i }));
-
-    expect(screen.getByRole('status')).toHaveTextContent(/question 1 of 3/i);
-    expect(screen.queryByText(/path: project context/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('group', { name: /choose maya’s answer/i })).toHaveFocus();
+    switchSide('participant');
+    click('Begin participant walkthrough');
+    expect(container.querySelector('[data-participant]')).toHaveAttribute('data-theme', 'paper');
+    expect(screen.queryByRole('button', { name: 'Night' })).not.toBeInTheDocument();
+    switchSide('researcher');
+    expect(container.querySelector('[data-researcher-scope]')).toHaveAttribute('data-theme', 'night');
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(localStorage.getItem('oi-theme')).toBeNull();
   });
 });

@@ -1,29 +1,36 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
 import DemoSimulation from '@/components/DemoSimulation';
 
-function beginDemo() {
-  fireEvent.click(screen.getByRole('button', { name: /begin scripted interview/i }));
+function click(name: string | RegExp) {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+function place(name: string) {
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Study' })).getByRole('button', { name }));
 }
 
 function completeProjectPath() {
-  fireEvent.click(screen.getByRole('button', { name: /useful for a work project/i }));
-  fireEvent.click(screen.getByRole('button', { name: /forgotten which project/i }));
-  fireEvent.click(screen.getByRole('button', { name: /one-line note in my own words/i }));
+  fireEvent.click(screen.getByTestId('demo-choice-project'));
+  fireEvent.click(screen.getByTestId('demo-choice-project-context-lost'));
+  fireEvent.click(screen.getByTestId('demo-choice-project-own-note'));
 }
 
 describe('DemoSimulation trace grammar', () => {
-  it('shows the reading-view citation unfolded with its interviewer question and toggles cleanly, including Escape', () => {
+  it('unfolds Maya’s exact turn 4 and its question, and returns focus to the citation on Escape', () => {
     render(<DemoSimulation />);
-    beginDemo();
+    click('Begin participant walkthrough');
+    click('I agree — start interview');
     completeProjectPath();
-    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
+    click('See researcher reading');
 
     const trigger = screen.getByRole('button', { name: 't.4' });
+    const note = screen.getByRole('region', { name: 't.4' });
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/forgotten which project it was for/i);
-    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/when you came back, what got in the way/i);
-    expect(screen.getByText('Maya · Interview 1 · turn 4')).toBeInTheDocument();
+    expect(note).toHaveTextContent('I had forgotten which project it was for, so opening it felt like work before the reading even started.');
+    expect(note).toHaveTextContent(/when you came back, what got in the way/i);
+    expect(note).toHaveTextContent('Scripted demo · Maya · turn 4');
+    expect(screen.getByText(/^Reconstructing purpose becomes part of the cost of reading/)).toBeInTheDocument();
 
     fireEvent.keyDown(trigger, { key: 'Escape' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -35,28 +42,74 @@ describe('DemoSimulation trace grammar', () => {
     expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/forgotten which project it was for/i);
   });
 
-  it('keeps the log and status regions as siblings, one of each, on the interview view without coordinates until traced', () => {
+  it('keeps status and log as siblings and never shows coordinates or marks during the participant interview', () => {
     const { container } = render(<DemoSimulation />);
-    beginDemo();
+    click('Begin participant walkthrough');
+    click('I agree — start interview');
+    fireEvent.click(screen.getByTestId('demo-choice-project'));
+    fireEvent.click(screen.getByTestId('demo-choice-project-context-lost'));
 
-    const statusNodes = screen.getAllByRole('status');
-    const logNodes = container.querySelectorAll('[role="log"]');
-
-    expect(statusNodes).toHaveLength(1);
-    expect(logNodes).toHaveLength(1);
-    expect(logNodes[0].contains(statusNodes[0])).toBe(false);
-    expect(screen.queryByText('t. 1')).not.toBeInTheDocument();
+    const statuses = screen.getAllByRole('status');
+    const logs = screen.getAllByRole('log');
+    expect(statuses).toHaveLength(1);
+    expect(logs).toHaveLength(1);
+    expect(statuses[0].parentElement).toBe(logs[0].parentElement);
+    expect(within(logs[0]).getByText(/forgotten which project it was for/i)).toBeInTheDocument();
+    expect(within(logs[0]).queryByText(/^t\. \d+$/)).not.toBeInTheDocument();
+    expect(container.querySelector('mark')).toBeNull();
   });
 
-  it('carries no icon svgs across intro, interview, or reading views', () => {
+  it('lands directly on the traced words from a reading or comparison and can replay Maya’s interview', () => {
+    render(<DemoSimulation />);
+    click('Open researcher workspace');
+    click('Complete Interview 4 with sample answers');
+    click(/Interview 4 · Maya/);
+
+    click('Trace in transcript');
+    const turn = screen.getByTestId('demo-evidence-turn');
+    expect(turn).toHaveFocus();
+    expect(turn.querySelector('.trace-draw')).toBeInTheDocument();
+    expect(turn).toHaveTextContent('t. 4');
+    expect(turn).toHaveTextContent(/forgotten which project/i);
+
+    place('Analysis');
+    click('Interview 3 · t.4');
+    const citation = screen.getByRole('region', { name: 'Interview 3 · t.4' });
+    fireEvent.click(within(citation).getByRole('button', { name: 'Trace in interview' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Interview 3' })).toBeInTheDocument();
+    const engineerTurn = screen.getByTestId('demo-evidence-turn');
+    expect(engineerTurn).toHaveFocus();
+    expect(engineerTurn.querySelector('.trace-draw')).toBeInTheDocument();
+    expect(engineerTurn).toHaveTextContent('I had to open five that looked alike');
+
+    click('All interviews');
+    expect(screen.getByRole('heading', { level: 1, name: 'Interviews' })).toHaveFocus();
+    click(/Interview 4 · Maya/);
+    click('Replay another path');
+    expect(screen.getByTestId('demo-progress')).toHaveTextContent('Question 1 of 3');
+    expect(screen.getByTestId('demo-progress')).not.toHaveTextContent('Path:');
+    expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
+    expect(screen.queryByTestId('demo-evidence-turn')).not.toBeInTheDocument();
+  });
+
+  it('renders no icon SVGs in participant or researcher views', () => {
     const { container } = render(<DemoSimulation />);
-    expect(container.querySelectorAll('svg')).toHaveLength(0);
+    const noIcons = () => expect(container.querySelectorAll('svg')).toHaveLength(0);
 
-    beginDemo();
-    expect(container.querySelectorAll('svg')).toHaveLength(0);
-
+    noIcons();
+    click('Begin participant walkthrough');
+    noIcons();
+    click('I agree — start interview');
+    noIcons();
     completeProjectPath();
-    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
-    expect(container.querySelectorAll('svg')).toHaveLength(0);
+    noIcons();
+    click('Continue to thank-you page');
+    noIcons();
+    click('Open Interview 4 on the researcher side');
+    noIcons();
+    for (const name of ['Overview', 'Protocol', 'Interviews', 'Analysis', 'Files']) {
+      place(name);
+      noIcons();
+    }
   });
 });

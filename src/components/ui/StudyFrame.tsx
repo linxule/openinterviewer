@@ -38,11 +38,16 @@ export function PageHeading({ title, actions, level = 'page' }: PageHeadingProps
   )
 }
 
-export interface StudyFrameProps {
+type StudyProject = { name: string; href?: string; onSelect?: () => void }
+
+// Route-backed places also use the frame's project address for their own links.
+export interface StudyFrameProps<Project extends StudyProject = StudyProject & { href: string }> {
   studyId: string
   studyName: string
-  project: { name: string; href: string }
+  project: Project
   place: Place
+  /** Show the places as buttons when changing places does not change the route. */
+  onSelectPlace?: (place: Place) => void
   /** The place's heading, which takes focus when the place opens: "Overview", "Interview 12". */
   heading: string
   /** The person's role in the study's project. A reader is told once, here. */
@@ -78,6 +83,7 @@ export function StudyFrame({
   studyName,
   project,
   place,
+  onSelectPlace,
   heading,
   role,
   state,
@@ -85,7 +91,7 @@ export function StudyFrame({
   unsaved = false,
   ground,
   children,
-}: StudyFrameProps) {
+}: StudyFrameProps<StudyProject>) {
   const head = useRef<HTMLElement>(null)
   const [away, setAway] = useState(false)
   useEffect(() => {
@@ -98,6 +104,7 @@ export function StudyFrame({
   const places = unsaved ? PLACES.filter((item) => item.id === 'protocol') : PLACES
   const standing = unsaved ? (state ?? STUDY_STATE_WORDS.unsaved) : state
   const cover = place === 'overview' || unsaved
+  const projectAction = 'inline-flex min-h-11 items-center text-meta font-semibold text-action md:min-h-8'
   const stands = standing || role === 'read' ? (
     <p className={cn('text-meta font-semibold', cover ? 'mt-4' : 'pb-1')}>
       {standing}
@@ -108,9 +115,13 @@ export function StudyFrame({
   return (
     <div data-study="" data-ground={studyGround(studyId, ground)} className="font-sans">
       <header ref={head} data-surface="field" className={cn('bleed bg-paper-0 pt-2 text-ink-900', cover ? 'pb-5 sm:pb-7' : 'pb-4')}>
-        <Link href={project.href} className="inline-flex min-h-11 items-center text-meta font-semibold text-action md:min-h-8">
-          {project.name}
-        </Link>
+        {project.href !== undefined ? (
+          <Link href={project.href} className={projectAction}>{project.name}</Link>
+        ) : project.onSelect ? (
+          <button type="button" onClick={project.onSelect} className={projectAction}>{project.name}</button>
+        ) : (
+          <span className="inline-flex min-h-11 items-center text-meta font-semibold text-ink-900 md:min-h-8">{project.name}</span>
+        )}
         {cover ? (
           <>
             <Verbatim as="p" size="cover" className="mt-1 max-w-[18ch] text-balance text-study-name">
@@ -130,20 +141,22 @@ export function StudyFrame({
           <ul className="flex flex-wrap gap-x-6 gap-y-1">
             {places.map((item) => {
               const current = item.id === place
+              const itemProps = {
+                'aria-current': current ? 'page' as const : undefined,
+                className: cn(
+                  'flex min-h-11 items-center border-b-[3px] pb-1 text-place transition-colors md:min-h-10',
+                  current
+                    ? 'border-study-name font-bold text-study-name'
+                    : 'border-transparent font-medium text-ink-900 hover:border-current'
+                ),
+              }
               return (
                 <li key={item.id}>
-                  <Link
-                    href={`/studies/${studyId}${item.segment}`}
-                    aria-current={current ? 'page' : undefined}
-                    className={cn(
-                      'flex min-h-11 items-center border-b-[3px] pb-1 text-place transition-colors md:min-h-10',
-                      current
-                        ? 'border-study-name font-bold text-study-name'
-                        : 'border-transparent font-medium text-ink-900 hover:border-current'
-                    )}
-                  >
-                    {item.label}
-                  </Link>
+                  {onSelectPlace ? (
+                    <button type="button" onClick={() => onSelectPlace(item.id)} {...itemProps}>{item.label}</button>
+                  ) : (
+                    <Link href={`/studies/${studyId}${item.segment}`} {...itemProps}>{item.label}</Link>
+                  )}
                 </li>
               )
             })}

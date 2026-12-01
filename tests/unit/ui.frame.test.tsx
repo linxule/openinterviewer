@@ -1,5 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { StudyFrame } from '@/components/ui';
 
 function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
@@ -47,6 +47,22 @@ describe('StudyFrame', () => {
     screen.getByRole('link', { name: 'Teachers and AI' }).focus();
     rerender(frame({ place: 'analysis', heading: 'Analysis' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Analysis' })).toHaveFocus();
+  });
+
+  it('selects places and a project without rendering route links', () => {
+    const onSelectPlace = vi.fn();
+    const onSelect = vi.fn();
+    const { rerender } = render(frame({ project: { name: 'Reading habits project', onSelect }, onSelectPlace }));
+    const nav = screen.getByRole('navigation', { name: 'Study' });
+    expect(within(nav).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Interviews' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(within(nav).getByRole('button', { name: 'Analysis' }));
+    expect(onSelectPlace).toHaveBeenCalledWith('analysis');
+    fireEvent.click(screen.getByRole('button', { name: 'Reading habits project' }));
+    expect(onSelect).toHaveBeenCalledOnce();
+
+    rerender(frame({ project: { name: 'Reading habits project' }, onSelectPlace }));
+    expect(screen.getByText('Reading habits project').tagName).toBe('SPAN');
   });
 
   it('says once that a reader can read, and says nothing to an editor', () => {
