@@ -324,6 +324,13 @@ export const seedSampleStudy: ResearcherStep<'seedSampleStudy'> = async (ws, gra
       SAMPLE_PROJECT_ID,
       grant.person.id,
     );
+  } else {
+    ws.sql.exec(
+      `INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'write')
+       ON CONFLICT (project_id, person_id) DO NOTHING`,
+      SAMPLE_PROJECT_ID,
+      grant.person.id,
+    );
   }
 
   ws.sql.exec(`DELETE FROM deletion_fences WHERE kind = 'study' AND target_id = ? AND sample_fixture = 1`, studyId);
@@ -382,19 +389,20 @@ export const clearSampleStudy: ResearcherStep<'clearSampleStudy'> = (ws, _grant,
     if (realInterviews > 0 || sessions > 0) return { status: 'has-participant-data' };
   }
 
-  const touchedProjects = new Set<string>();
-  for (const { id: studyId, project_id: projectId } of sampleStudies) {
-    if (projectId) touchedProjects.add(projectId);
+  for (const { id: studyId } of sampleStudies) {
     removeStudy(ws, studyId, now, true);
   }
 
-  for (const projectId of touchedProjects) {
+  const sampleProjectExists = ws.sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM projects WHERE id = ?`, SAMPLE_PROJECT_ID)
+    .one().n;
+  if (sampleProjectExists > 0) {
     const remaining = ws.sql
-      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM studies WHERE project_id = ?`, projectId)
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM studies WHERE project_id = ?`, SAMPLE_PROJECT_ID)
       .one().n;
     if (remaining === 0) {
-      ws.sql.exec(`DELETE FROM project_members WHERE project_id = ?`, projectId);
-      ws.sql.exec(`DELETE FROM projects WHERE id = ?`, projectId);
+      ws.sql.exec(`DELETE FROM project_members WHERE project_id = ?`, SAMPLE_PROJECT_ID);
+      ws.sql.exec(`DELETE FROM projects WHERE id = ?`, SAMPLE_PROJECT_ID);
       bumpMutationSeq(ws.sql, now);
     }
   }

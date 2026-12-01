@@ -275,9 +275,19 @@ describe('proxy Access page protection', () => {
       expect(res.status, participantPath).toBe(200);
     }
 
-    // Researcher routes fail closed (503) when Access configuration is missing.
+    // Researcher routes fail closed (503) when Access configuration is missing or partial (e.g. only CF_ACCESS_OPERATOR_AUD + SESSION_SECRET).
     const unconfigured = await proxy(new NextRequest('https://study.example.edu/projects/p1'));
     expect(unconfigured.status).toBe(503);
+
+    installInvocation(
+      {
+        SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
+        CF_ACCESS_OPERATOR_AUD: OPERATOR_AUD,
+      },
+      { kind: 'address', address: '203.0.113.8' },
+    );
+    const partialOperatorOnly = await proxy(new NextRequest('https://study.example.edu/projects/p1'));
+    expect(partialOperatorOnly.status).toBe(503);
   });
 });
 

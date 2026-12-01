@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useMe } from '@/components/shell/me';
-import { Button, Field, useFocusNext } from '@/components/ui';
+import { Button, Field, Sheet, useFocusNext } from '@/components/ui';
 import { MAX_PERSON_NAME_CHARS } from '@/lib/people/types';
 import { usePeoplePort } from './port';
 import { S } from './strings';
@@ -76,69 +76,73 @@ export function FirstVisitNamePrompt() {
 
   if (savedOutcome) {
     return (
-      <section
-        aria-label={S.firstVisit.heading}
-        className="mb-8 max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
-      >
-        <p ref={outcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
-          {savedOutcome}
-        </p>
-        <div className="mt-3">
-          <Button
-            type="button"
-            variant="quiet"
-            onClick={() => {
-              focusNext('heading');
-              setSavedOutcome(null);
-              setDismissed(true);
-            }}
-          >
-            {S.people.done}
-          </Button>
-        </div>
-      </section>
+      <Sheet className="mb-8 max-w-measure px-4 py-4">
+        <section
+          aria-label={S.firstVisit.heading}
+          className="border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
+        >
+          <p ref={outcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+            {savedOutcome}
+          </p>
+          <div className="mt-3">
+            <Button
+              type="button"
+              variant="quiet"
+              onClick={() => {
+                focusNext('heading');
+                setSavedOutcome(null);
+                setDismissed(true);
+              }}
+            >
+              {S.people.done}
+            </Button>
+          </div>
+        </section>
+      </Sheet>
     );
   }
 
   return (
-    <section
-      aria-labelledby={`${inputId}-title`}
-      className="mb-8 max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
-    >
-      <h2 id={`${inputId}-title`} className="text-heading text-ink-900">
-        {S.firstVisit.heading}
-      </h2>
-      <p className="mt-1 text-body text-ink-700">{S.firstVisit.intro}</p>
-      <form onSubmit={(event) => void submit(event)} className="mt-4 space-y-3">
-        <Field label={S.firstVisit.nameLabel} htmlFor={inputId} error={error ?? undefined}>
-          <input
-            type="text"
-            value={name}
-            maxLength={MAX_PERSON_NAME_CHARS}
-            autoComplete="name"
-            onChange={(event) => {
-              setName(event.target.value);
-              if (error) setError(null);
-            }}
-          />
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" disabled={name.trim() === '' || busy}>
-            {busy ? S.firstVisit.saving : S.firstVisit.save}
-          </Button>
-          <Button
-            type="button"
-            variant="quiet"
-            disabled={busy}
-            onClick={() => {
-              focusNext('heading');
-              setDismissed(true);
-            }}
-          >
-            {S.firstVisit.skip}
-          </Button>
-        </div>
-      </form>
-    </section>
+    <Sheet className="mb-8 max-w-measure px-4 py-4">
+      <section
+        aria-labelledby={`${inputId}-title`}
+        className="border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
+      >
+        <p id={`${inputId}-title`} className="text-heading font-bold text-ink-900">
+          {S.firstVisit.heading}
+        </p>
+        <p className="mt-1 text-body text-ink-700">{S.firstVisit.intro}</p>
+        <form onSubmit={(event) => void submit(event)} className="mt-4 space-y-3">
+          <Field label={S.firstVisit.nameLabel} htmlFor={inputId} error={error ?? undefined}>
+            <input
+              type="text"
+              value={name}
+              maxLength={MAX_PERSON_NAME_CHARS}
+              autoComplete="name"
+              onChange={(event) => {
+                setName(event.target.value);
+                if (error) setError(null);
+              }}
+            />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="primary" disabled={name.trim() === '' || busy}>
+              {busy ? S.firstVisit.saving : S.firstVisit.save}
+            </Button>
+            <Button
+              type="button"
+              variant="quiet"
+              disabled={busy}
+              onClick={() => {
+                focusNext('heading');
+                setDismissed(true);
+              }}
+            >
+              {S.firstVisit.skip}
+            </Button>
+          </div>
+        </form>
+      </section>
+    </Sheet>
   );
 }

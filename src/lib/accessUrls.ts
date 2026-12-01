@@ -6,6 +6,7 @@ export const ACCESS_ASSERTION_HEADER = 'Cf-Access-Jwt-Assertion';
 export const ACCESS_TEAM_DOMAIN_ENV = 'CF_ACCESS_TEAM_DOMAIN';
 export const ACCESS_AUD_ENV = 'CF_ACCESS_AUD';
 export const ACCESS_OPERATOR_AUD_ENV = 'CF_ACCESS_OPERATOR_AUD';
+export const DEV_ACCESS_TEAM_DOMAIN = 'dev-local.cloudflareaccess.com';
 
 /**
  * Exact Cloudflare Zero Trust team hostname: `<team>.cloudflareaccess.com`,

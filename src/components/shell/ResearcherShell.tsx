@@ -6,7 +6,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, NightToggle, Page, ResearcherScope, useFocusNext } from '@/components/ui';
+import { Button, Field, NightToggle, Page, ResearcherScope, Sheet, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -183,7 +183,7 @@ function AccountMenu({
   };
 
   return (
-    <div id="researcher-account-menu" role="region" aria-label={PeopleStrings.account.menuLabel} className="border-t border-ink-300 bg-paper-1 py-4">
+    <Sheet id="researcher-account-menu" role="region" aria-label={PeopleStrings.account.menuLabel} className="border-t border-ink-300 py-4">
       <Page className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <p className="text-meta text-ink-700">{PeopleStrings.account.signedInAs(person.email)}</p>
@@ -239,6 +239,6 @@ function AccountMenu({
           </p>
         ) : null}
       </Page>
-    </div>
+    </Sheet>
   );
 }

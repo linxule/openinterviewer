@@ -28,10 +28,11 @@ import {
   verifyResearcherAccessAssertion,
   type AccessResearcherAuthResult,
 } from './accessAuth';
+import { DEV_ACCESS_TEAM_DOMAIN } from './accessUrls';
 import { isLocalHostname } from './appBaseUrl';
 import { currentWorkerInvocation } from './runtime/workerInvocation';
 
-export const DEV_ACCESS_TEAM_DOMAIN = 'dev-local.cloudflareaccess.com';
+export { DEV_ACCESS_TEAM_DOMAIN };
 export const DEV_ACCESS_AUD = 'devlocal00000000000000000000000000000000000000000000000000000001';
 export const DEV_ACCESS_OPERATOR_AUD = 'devlocal00000000000000000000000000000000000000000000000000000002';
 export const DEV_PERSONA_HEADER = 'x-oi-dev-persona';

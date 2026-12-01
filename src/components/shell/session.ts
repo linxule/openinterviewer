@@ -27,8 +27,7 @@ export function AccessSessionProvider({
  */
 export function useAccessLogoutUrl(): string | null {
   const provided = useContext(AccessLogoutContext);
-  if (provided !== undefined) return provided;
-  return accessLogoutUrl(process.env.NEXT_PUBLIC_CF_ACCESS_TEAM_DOMAIN);
+  return provided ?? null;
 }
 
 /** Where a signed-out person signs in, coming back to the page they were on. */

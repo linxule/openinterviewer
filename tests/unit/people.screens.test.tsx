@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import ResearcherLayout from '@/app/(researcher)/layout';
 import {
   ANA,
   DANA,
@@ -22,6 +23,8 @@ import ResearcherShell from '@/components/shell/ResearcherShell';
 import { StudyProvider } from '@/components/shell/Study';
 import { PortsProvider } from '@/components/shell/ports';
 import { AccessSessionProvider } from '@/components/shell/session';
+import { ACCESS_TEAM_DOMAIN_ENV } from '@/lib/accessUrls';
+import { clearInvocation, installInvocation } from '../fixtures/workerRuntime';
 import { navigation } from './shell/navigation';
 
 vi.mock('next/navigation', async () => (await import('./shell/navigation')).navigationMock());
@@ -60,6 +63,11 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+afterEach(() => {
+  clearInvocation();
+  vi.unstubAllEnvs();
+});
+
 describe('Projects & People screens (Slice 17)', () => {
   it('never reveals a project name or owner to a non-member, and links sign-out to Cloudflare Access logout', async () => {
     const { unmount } = renderPeople('project', 'stranger');
@@ -89,10 +97,14 @@ describe('Projects & People screens (Slice 17)', () => {
     expect(screen.getAllByRole('link', { name: 'Sign out' })[0]).toHaveAttribute('href', LOGOUT_URL);
   });
 
-  it('prompts signed-in first-visit members for a display name and updates the shell top bar via useFocusNext', async () => {
+  it('prompts signed-in first-visit members for a display name on a sheet surface without placing h2 before h1', async () => {
     renderPeople('first-visit', 'editor');
     expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'Choose how your name appears' })).toBeInTheDocument();
+    const promptRegion = screen.getByRole('region', { name: 'Choose how your name appears' });
+    expect(promptRegion.closest('[data-surface="sheet"]')).not.toBeNull();
+    // h1 (PageHeading) remains the very first heading inside main.
+    const mainHeadings = within(screen.getByRole('main')).getAllByRole('heading');
+    expect(mainHeadings[0].tagName).toBe('H1');
 
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: '  Dana Al-Mansoor ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
@@ -175,8 +187,8 @@ describe('Projects & People screens (Slice 17)', () => {
     expect(await screen.findByText('Deleted Teachers and AI, autumn.')).toHaveFocus();
   });
 
-  it('lets an installation owner assign a new owner to a project they are not in without reading its research', async () => {
-    renderPeople('recovery', 'owner');
+  it('lets an installation owner assign a new owner (including self-assignment) without dropping focus', async () => {
+    const { unmount } = renderPeople('recovery', 'owner');
     expect(await screen.findByRole('heading', { level: 1, name: 'Night-shift nursing' })).toBeInTheDocument();
     expect(screen.getByText(/Owner: Chen Wei/)).toBeInTheDocument();
     expect(screen.getByText(/You are not a member of this project/)).toBeInTheDocument();
@@ -193,6 +205,68 @@ describe('Projects & People screens (Slice 17)', () => {
 
     const assigned = await screen.findByText('successor@uni.example is now the owner of this project.');
     expect(assigned).toHaveFocus();
+    unmount();
+
+    // Self-assignment flips role to 'owner', hides the recovery section, and keeps focus on the outcome.
+    renderPeople('recovery', 'owner');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Night-shift nursing' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('New owner’s email address'), {
+      target: { value: ANA.email },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Assign new owner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assign owner' }));
+
+    const selfAssigned = await screen.findByText('Ana Silva is now the owner of this project.');
+    expect(selfAssigned).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'Assign a project owner' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'People' })).toBeInTheDocument();
+  });
+
+  it('wires ResearcherLayout to runtime CF_ACCESS_TEAM_DOMAIN and renders Account menu on a sheet surface', async () => {
+    const { projectId, shellPorts, peoplePort } = createPeopleMemoryFixture('project', 'owner');
+    installInvocation(
+      { [ACCESS_TEAM_DOMAIN_ENV]: 'uni-runtime.cloudflareaccess.com' },
+      { kind: 'address', address: '203.0.113.10' },
+    );
+
+    const { unmount } = render(
+      <PortsProvider value={shellPorts}>
+        <PeoplePortProvider value={peoplePort}>
+          <ResearcherLayout>
+            <ProjectPage projectId={projectId} port={peoplePort} origin={DEV_ORIGIN} />
+          </ResearcherLayout>
+        </PeoplePortProvider>
+      </PortsProvider>,
+    );
+
+    const banner = screen.getByRole('banner');
+    const accountTrigger = await within(banner).findByRole('button', { name: 'Ana Silva' });
+    expect(within(banner).getByRole('link', { name: 'Sign out' })).toHaveAttribute(
+      'href',
+      'https://uni-runtime.cloudflareaccess.com/cdn-cgi/access/logout',
+    );
+
+    fireEvent.click(accountTrigger);
+    const accountRegion = screen.getByRole('region', { name: 'Account' });
+    expect(accountRegion).toHaveAttribute('data-surface', 'sheet');
+    expect(within(accountRegion).getByRole('link', { name: 'Sign out' })).toHaveAttribute(
+      'href',
+      'https://uni-runtime.cloudflareaccess.com/cdn-cgi/access/logout',
+    );
+    unmount();
+
+    // Legacy 5.x fixture without CF_ACCESS_TEAM_DOMAIN falls back to the 5.x sign-out button.
+    vi.stubEnv('NODE_ENV', 'production');
+    installInvocation({}, { kind: 'address', address: '203.0.113.10' });
+    render(
+      <PortsProvider value={shellPorts}>
+        <ResearcherLayout>
+          <div>5.x fixture</div>
+        </ResearcherLayout>
+      </PortsProvider>,
+    );
+    expect(await within(screen.getByRole('banner')).findByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 
   it('renders Account menu with Installation link only for installation owners (role by absence)', async () => {

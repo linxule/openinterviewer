@@ -1,6 +1,6 @@
 'use client'
 
-import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import type { Ground } from '@/lib/protocol/ground'
 
@@ -133,6 +133,20 @@ export function ParticipantPage({ ground, children, className }: ParticipantPage
       <div data-surface="sheet" className="mx-auto w-full max-w-[40rem] flex-1 bg-paper-0 px-5 py-8 text-ink-700 sm:px-10 sm:py-12">
         {children}
       </div>
+    </div>
+  )
+}
+
+export type SheetProps = ComponentPropsWithoutRef<'div'>
+
+/**
+ * A reading and writing surface inside a researcher page, keeping the white
+ * sheet (or Night sheet) when the page holds a coloured study in Paper mode.
+ */
+export function Sheet({ children, className, ...props }: SheetProps) {
+  return (
+    <div {...props} data-surface="sheet" className={cn('bg-paper-0 text-ink-700', className)}>
+      {children}
     </div>
   )
 }

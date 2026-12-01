@@ -21,7 +21,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import {
   ACCESS_OPERATOR_AUD_ENV,
-  ACCESS_TEAM_DOMAIN_ENV,
+  usesAccessAuthority,
   verifyServiceAccessAssertion,
   type AccessVerifyOptions,
 } from './accessAuth';
@@ -208,15 +208,6 @@ export async function verifyOperatorAccessAssertion(
   return null;
 }
 
-function usesAccessOperatorAuth(env: WorkerEnv | undefined): boolean {
-  if (!env) return false;
-  if (env[ACCESS_TEAM_DOMAIN_ENV] !== undefined || env[ACCESS_OPERATOR_AUD_ENV] !== undefined) {
-    return true;
-  }
-  const sessionSecret = env.SESSION_SECRET;
-  return typeof sessionSecret !== 'string' || sessionSecret.trim() === '';
-}
-
 /**
  * Null when the request carries operator authority, otherwise the refusal
  * response to return unchanged.
@@ -227,7 +218,7 @@ export async function operatorAuthorityRefusal(
   options?: AccessVerifyOptions,
 ): Promise<NextResponse | null> {
   const env = currentWorkerInvocation()?.env;
-  if (usesAccessOperatorAuth(env)) {
+  if (usesAccessAuthority(env)) {
     return verifyOperatorAccessAssertion(request, label, options);
   }
 

@@ -149,19 +149,24 @@ describe('verifyOperatorAccessAssertion (6.0 service token + OPERATOR_TOKEN)', (
   it('never falls back to researcher session cookies when Access vars are bound or SESSION_SECRET is absent', async () => {
     cookieJar.set(SESSION_COOKIE_NAME, await createSessionToken());
 
-    // Partial/empty CF_ACCESS_TEAM_DOMAIN in env -> Access path runs and fails closed (503), ignoring valid cookie.
-    installInvocation(
-      {
-        OPERATOR_TOKEN: TOKEN,
-        SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-        [ACCESS_TEAM_DOMAIN_ENV]: '',
-      },
-      { kind: 'address', address: '203.0.113.9' },
-    );
-    const partial = await operatorAuthorityRefusal(makeRequest({ authorization: `Bearer ${TOKEN}` }), LABEL, {
-      keySetFor: () => jwks.keySet,
-    });
-    expect(partial?.status).toBe(503);
+    // Partial CF_ACCESS_TEAM_DOMAIN or researcher-only CF_ACCESS_AUD alongside SESSION_SECRET -> fails closed (503).
+    for (const partialEnv of [
+      { [ACCESS_TEAM_DOMAIN_ENV]: '' },
+      { [ACCESS_AUD_ENV]: APP_AUD },
+    ]) {
+      installInvocation(
+        {
+          OPERATOR_TOKEN: TOKEN,
+          SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
+          ...partialEnv,
+        },
+        { kind: 'address', address: '203.0.113.9' },
+      );
+      const partial = await operatorAuthorityRefusal(makeRequest({ authorization: `Bearer ${TOKEN}` }), LABEL, {
+        keySetFor: () => jwks.keySet,
+      });
+      expect(partial?.status).toBe(503);
+    }
 
     // No SESSION_SECRET in Worker env -> Access path runs and fails closed (503).
     installInvocation({ OPERATOR_TOKEN: TOKEN }, { kind: 'address', address: '203.0.113.9' });

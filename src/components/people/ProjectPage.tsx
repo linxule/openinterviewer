@@ -572,13 +572,16 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
     }
 
     setRecoveryEmail('');
-    focusNext('recovery-outcome');
-    setRecoveryOutcome(S.recovery.assigned(personLabel(reply.person)));
+    const outcomeWords = S.recovery.assigned(personLabel(reply.person));
     if (reply.person.id === person.id || reply.person.email === person.email) {
       reloadMe();
       await load(person);
+      focusNext('recovery-outcome');
+      setRecoveryOutcome(outcomeWords);
       return;
     }
+    focusNext('recovery-outcome');
+    setRecoveryOutcome(outcomeWords);
     const nextMembers: MemberEntry[] =
       members.length === 0
         ? []
@@ -1002,13 +1005,18 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
                 {S.recovery.consequence}
               </ConfirmInPlace>
             ) : null}
-            {recoveryOutcome ? (
-              <p ref={recoveryOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900 motion-safe:animate-settle">
-                {recoveryOutcome}
-              </p>
-            ) : null}
           </div>
         </Section>
+      ) : null}
+
+      {recoveryOutcome ? (
+        <p
+          ref={recoveryOutcomeRef}
+          tabIndex={-1}
+          className="max-w-measure text-body font-semibold text-ink-900 motion-safe:animate-settle"
+        >
+          {recoveryOutcome}
+        </p>
       ) : null}
 
       {isOwner ? (

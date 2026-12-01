@@ -241,6 +241,27 @@ export async function verifyServiceAccessAssertion(
   return { status: 'unauthenticated', reason: 'invalid' };
 }
 
+/**
+ * True whenever Cloudflare Access authority governs this runtime: when any
+ * `CF_ACCESS_*` variable is present (even if blank or partial, so partial
+ * configuration fails closed with 503 rather than falling back to 5.x cookies)
+ * or when the legacy 5.x `SESSION_SECRET` is absent.
+ */
+export function usesAccessAuthority(
+  env?: WorkerEnv | NodeJS.ProcessEnv | Readonly<Record<string, unknown>>,
+): boolean {
+  const source = resolveEnv(env as WorkerEnv | NodeJS.ProcessEnv | undefined);
+  if (
+    source[ACCESS_TEAM_DOMAIN_ENV] !== undefined
+    || source[ACCESS_AUD_ENV] !== undefined
+    || source[ACCESS_OPERATOR_AUD_ENV] !== undefined
+  ) {
+    return true;
+  }
+  const sessionSecret = source.SESSION_SECRET;
+  return typeof sessionSecret !== 'string' || sessionSecret.trim() === '';
+}
+
 /** Standard `no-store` JSON HTTP refusal for a failed researcher Access check. */
 export function accessAuthFailureResponse(
   result: Exclude<AccessResearcherAuthResult, { status: 'authenticated' }>,
