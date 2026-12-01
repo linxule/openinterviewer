@@ -60,12 +60,13 @@ const message = `openinterviewer ${manifest.source.commit.slice(0, 12)}`;
 
 const worker = state.workers[install.name] ?? { secrets: {}, deployments: [] };
 worker.draft = false;
+worker.workers_dev = install.workers_dev;
 worker.vars = install.vars;
 worker.accountId = install.account_id;
 worker.queues = install.queues;
 worker.deployments.push({ at: new Date().toISOString(), vars: install.vars, message });
 state.workers[install.name] = worker;
-state.deploys.push({ name: install.name, account_id: install.account_id, vars: install.vars, queues: install.queues, argv, message });
+state.deploys.push({ name: install.name, workers_dev: install.workers_dev, account_id: install.account_id, vars: install.vars, queues: install.queues, argv, message });
 
 const truncate = (value) => (value.length < 40 ? value : `${value.slice(0, 37)}...`);
 const lines = [

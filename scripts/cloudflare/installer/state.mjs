@@ -20,6 +20,7 @@ import {
   SUPPORTED_RECEIPT_FORMATS,
   gatewayIdFor,
   installationKey,
+  isWorkersDevOrigin,
 } from './model.mjs';
 import { configDrift } from '../deploy.mjs';
 
@@ -292,6 +293,8 @@ export function newReceipt({ install, environment, accountId, names, workspaceId
 
 function pendingProblem(receipt, pending) {
   switch (pending?.kind) {
+    case 'access':
+      return !Array.isArray(pending.invitations?.emails) || !Array.isArray(pending.invitations?.domains);
     case 'provider':
       return pending.from !== receipt.provider || pending.to === pending.from || !Object.hasOwn(PROVIDER_KEYS, pending.to ?? '');
     case 'add-provider-key':
@@ -308,6 +311,8 @@ function pendingProblem(receipt, pending) {
 
 function pendingRefusal(pending) {
   switch (pending.kind) {
+    case 'access':
+      return new InstallerError('a Cloudflare Access change has not finished; rerun update --change-access --yes', { exitCode: REFUSED });
     case 'provider':
       return new InstallerError(`the provider change from ${pending.from} to ${pending.to} started at ${pending.startedAt} has not finished`, {
         exitCode: REFUSED,
@@ -366,8 +371,14 @@ export function markPhase(receipt, phase) {
   receipt.phases[phase] ??= new Date().toISOString();
 }
 
+/** Older custom-domain receipts cleared bootstrap without closing the alternate hostname. */
+export function needsCustomCutover(receipt) {
+  return receipt?.phases['workspace-init'] && receipt.origin && !isWorkersDevOrigin(receipt.origin)
+    && receipt.deployments.at(-1)?.workersDev !== false;
+}
+
 export function firstIncompletePhase(receipt) {
-  return PHASES.find((phase) => !receipt.phases[phase]) ?? null;
+  return PHASES.find((phase) => !receipt.phases[phase] || (phase === 'bootstrap-clear' && needsCustomCutover(receipt))) ?? null;
 }
 
 /** All receipts in the state directory (for cross-installation origin checks). */
@@ -470,6 +481,9 @@ export function buildInstallationConfig(template, receipt, { bootstrap, provider
   delete config.$schema;
   config.name = receipt.names.worker;
   config.account_id = receipt.accountId;
+  // The initial bootstrap addresses this Worker directly. The cutover deploy makes
+  // Wrangler POST { enabled: false } to the script subdomain with its own login.
+  if (!bootstrap && receipt.origin && !isWorkersDevOrigin(receipt.origin)) config.workers_dev = false;
   config.vars = {
     ...template.vars,
     AI_PROVIDER: provider,

@@ -618,7 +618,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     ['a 5.x direct config', null, (config) => { Object.assign(config.vars, { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }); }, 1, 'config-mismatch', /vars\.CF_AI_GATEWAY_ACCOUNT_ID is empty[\s\S]*vars\.CF_AI_GATEWAY_ID is empty/],
     ['a 5.4.6 gateway config that still sets AI_TRANSPORT', null, (config) => { config.vars.AI_TRANSPORT = 'cloudflare-gateway'; }, 0, 'ready', null],
     ['a not-ready deployment', (state) => { state.http.forceNotReady = true; }, null, 1, 'not-ready', null],
-    ['an origin no Worker answers', null, (config) => { config.vars.APP_BASE_URL = 'https://elsewhere.example.org'; }, 1, 'not-ready', null],
+    ['an origin no Worker answers', null, (config) => { config.workers_dev = false; config.vars.APP_BASE_URL = 'https://elsewhere.example.org'; }, 1, 'not-ready', null],
     ['a held (drained) workspace', (state) => { for (const object of Object.values(state.objects)) object.maintenance = 'draining'; }, null, 3, 'held-maintenance', null],
   ]) {
     test(`verify --config reports ${label}`, async (t) => {

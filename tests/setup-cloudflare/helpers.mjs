@@ -1,17 +1,17 @@
 // Test sandbox for scripts/cloudflare/setup.mjs: a temporary directory with
 // a simulated Cloudflare account (fake wrangler/deploy/git sharing one JSON
-// state file), a fixture release artifact and a local fake origin server that
+// state file), a fixture release artifact and a socket-free fetch fixture that
 // also answers the Cloudflare API's AI Gateway routes and the gateway
-// endpoint. No credentials, no network beyond 127.0.0.1.
+// endpoint. No credentials or network.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROOT, parseJsonc, sha256File, sha256Tree } from '../../scripts/cloudflare/lib.mjs';
+import { accessApi } from './fixtures/access-api.mjs';
 import { digest, initialState, readState, writeState } from './fixtures/fake-state.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -75,6 +75,9 @@ function simulate(state, origin, pathname) {
   ));
   if (!entry) return { status: 404, body: { error: 'no worker routed for this host' } };
   const [name, worker] = entry;
+  if (host.endsWith('.workers.dev') && worker.workers_dev === false) return { status: 404, body: { error: 'closed' } };
+  if (pathname === '/' || pathname === '/p') return { status: 200, body: '<html></html>', headers: { 'content-type': 'text/html' } };
+  if (pathname === '/studies') return { status: 302, body: null, headers: { location: 'https://' + worker.vars.CF_ACCESS_TEAM_DOMAIN + '/cdn-cgi/access/login/fixture' } };
   const vars = worker.vars ?? {};
   const errors = [];
   if (!vars.APP_BASE_URL) errors.push('missing_app_base_url');
@@ -159,6 +162,7 @@ const apiError = (status, code) => ({ status, body: { success: false, errors: [{
  */
 function simulateApi(state, request, body) {
   const url = new URL(request.url, API_ORIGIN);
+  if (url.pathname.includes('/access/')) return accessApi(state, request, url, body, ACCESS_TEAM_DOMAIN);
   const match = /^\/client\/v4\/accounts\/([^/]+)\/ai-gateway\/gateways(?:\/([^/]+)(\/logs)?)?$/.exec(url.pathname);
   const presented = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '';
   const tokenOk = state.gatewayApi.adminTokenDigest !== null && digest(presented) === state.gatewayApi.adminTokenDigest;
@@ -230,42 +234,41 @@ function simulateGateway(state, request) {
   return gatewayError(400, 2021, 'Provider credentials required');
 }
 
-async function startOrigin(stateFile) {
-  const server = http.createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = Buffer.concat(chunks).toString('utf8');
-    const state = readState(stateFile);
-    const origin = request.headers['x-fake-origin'];
-    if (origin === API_ORIGIN || origin === GATEWAY_ORIGIN) {
-      const result = origin === API_ORIGIN ? simulateApi(state, request, body) : simulateGateway(state, request);
-      writeState(state, stateFile);
-      if (result.status === 0) {
-        request.socket.destroy();
-        return;
-      }
-      response.writeHead(result.status, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(result.body));
-      return;
+/** The CLI's fetch boundary. The fake tools and fetch share the same account on disk. */
+export function fixtureFetch(stateFile, input, init = {}) {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  const state = readState(stateFile);
+  const req = { method: request.method, url: url.pathname + url.search, headers: Object.fromEntries(request.headers) };
+  let result;
+  if (url.origin === API_ORIGIN) {
+    result = simulateApi(state, req, init.body);
+    if (state.loseAccessPolicyReply && req.method === 'POST' && url.pathname.endsWith('/policies')) {
+      delete state.loseAccessPolicyReply;
+      result = { status: 0 };
     }
-    // `deploys`: how many deploys had happened when the probe arrived.
-    state.http.requests.push({ origin, path: request.url, deploys: state.deploys.length });
-    // `down`: nothing answers; `unroutedHosts`: a custom domain not yet attached.
-    if (state.http.down || (state.http.unroutedHosts ?? []).includes(new URL(origin).hostname)) {
-      writeState(state, stateFile);
-      request.socket.destroy();
-      return;
-    }
-    const result = simulate(state, origin, new URL(request.url, 'http://fake').pathname);
-    writeState(state, stateFile);
-    response.writeHead(result.status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(result.body));
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return {
-    url: `http://127.0.0.1:${server.address().port}`,
-    close: () => new Promise((resolve) => server.close(resolve)),
-  };
+  } else if (url.origin === GATEWAY_ORIGIN) {
+    result = simulateGateway(state, req);
+  } else if (url.pathname === '/api/operator/bootstrap') {
+    const worker = Object.values(state.workers).find((w) => w.vars.APP_BASE_URL === url.origin);
+    const token = state.serviceTokens?.find((t) => t.client_id === req.headers['cf-access-client-id']);
+    const authorized = Boolean(worker && token && token.digest === digest(req.headers['cf-access-client-secret'] ?? '')
+      && worker.secrets.OPERATOR_TOKEN === digest((req.headers.authorization ?? '').replace(/^Bearer /, '')));
+    const { email } = JSON.parse(init.body);
+    (state.ownerCalls ??= []).push({ email, authorized });
+    result = state.bootstrapReply ?? (authorized && req.method === 'POST' && req.headers['content-type'] === 'application/json'
+      ? { status: 200, body: { status: 'created', person: { email } } }
+      : { status: 403, body: { code: 'OPERATOR_UNAUTHORIZED' } });
+  } else {
+    state.http.requests.push({ origin: url.origin, path: req.url, deploys: state.deploys.length });
+    result = state.http.down || state.http.unroutedHosts?.includes(url.hostname)
+      ? { status: 0 }
+      : state.http.responses?.[url.href] ?? simulate(state, url.origin, url.pathname);
+  }
+  writeState(state, stateFile);
+  if (!result.status) throw new TypeError('fixture connection lost');
+  const options = { status: result.status, headers: result.headers };
+  return typeof result.body === 'string' ? new Response(result.body, options) : Response.json(result.body, options);
 }
 
 function wrapper(file, target, stateFile, capture) {
@@ -298,11 +301,7 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
   wrapper(path.join(bin, 'deploy.mjs'), path.join(FIXTURES, 'fake-deploy.mjs'), stateFile, capture);
   wrapper(path.join(bin, 'git.mjs'), path.join(FIXTURES, 'fake-git.mjs'), stateFile, capture);
   buildArtifact(artifactDir, readState(stateFile).git.commit);
-  const origin = await startOrigin(stateFile);
-  t.after(async () => {
-    await origin.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const sandbox = {
     dir,
@@ -362,7 +361,7 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
         PATH: process.env.PATH,
         HOME: dir,
         TMPDIR: process.env.TMPDIR ?? os.tmpdir(),
-        FAKE_HTTP_BASE: origin.url,
+        FAKE_FETCH_STATE: stateFile,
         CF_AI_GATEWAY_ADMIN_TOKEN: ADMIN_TOKEN,
         ...extraEnv,
       };

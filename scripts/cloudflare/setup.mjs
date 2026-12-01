@@ -3,15 +3,12 @@
 // installations on Cloudflare.
 //
 //   npm run setup:cloudflare -- <plan|apply|resume|verify|update|config> --install <name> --env <production|staging> [options]
-//   npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--json]
+//   npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
 //
-// Secrets are generated here or read from stdin JSON / a hidden prompt, and
-// reach Cloudflare only through `wrangler secret bulk` on stdin. They are
-// never written to the receipt, the installation config, logs or argv. Every
-// installation sends provider requests through its own Cloudflare AI Gateway;
-// the gateway management token (CF_AI_GATEWAY_ADMIN_TOKEN) is read from this
-// process's environment only and never leaves it except as the Authorization
-// of its own Cloudflare API calls.
+// Worker secrets reach Wrangler through stdin. The Access and AI Gateway
+// admin tokens stay in the installer environment and authorize their own
+// Cloudflare API requests. Optional owner bootstrap sends the operator
+// credentials only to the installation's origin, without following redirects.
 // Reference: docs/operations/installer.md
 
 import path from 'node:path';
@@ -28,12 +25,12 @@ import { updateCommand } from './installer/update.mjs';
 import { verifyConfiguredOrigin, verifyInstallation } from './installer/verify.mjs';
 
 const USAGE = `Usage: npm run setup:cloudflare -- <command> --install <name> --env <production|staging> [options]
-       npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--json]
+       npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
 
 Commands
   plan      read-only: resources, vars, secret names, billing, jurisdiction, artifact readiness
   apply     fresh installation with its own Cloudflare AI Gateway (needs --provider, --jurisdiction,
-            --access-team-domain, --access-aud, --access-operator-aud, --yes,
+            manual or provisioned Access settings, --yes,
             CF_AI_GATEWAY_ADMIN_TOKEN in the environment); on an existing receipt behaves as resume
   resume    continue an interrupted apply from its first incomplete phase (--yes)
   verify    read-only readiness check of the deployed installation (--json for machine output);
@@ -54,6 +51,15 @@ Options
   --access-team-domain <host>   Cloudflare Access team hostname (<team>.cloudflareaccess.com)
   --access-aud <aud>            Cloudflare Access application AUD tag for researcher sign-in
   --access-operator-aud <aud>   distinct Cloudflare Access application AUD tag for operator service tokens
+  --access-emails <csv>         provision Access: invited researcher emails (and/or --access-domains)
+  --access-domains <csv>        invite all emails at these exact domains; no wildcards
+                                requires a custom --origin and CF_ACCESS_ADMIN_TOKEN in the environment
+  --service-token-file <path>   private JSON file for operator service credentials (new for provisioning,
+                                existing for manual owner bootstrap); update --change-access rotates
+                                into a new path and never overwrites a delivered file
+  --owner-email <email>         apply/resume: bootstrap the first owner after readiness (not for recovery)
+  --verify-access-edge          verify: also probe the landing, participant and researcher routes
+                                (automatic on a custom origin with Access)
   --jurisdiction <eu|fedramp|none>  Durable Object storage jurisdiction (explicit on first apply; recommended eu)
   --origin <https://host>       final origin; otherwise the workers.dev URL is discovered from the first deploy
   --account-id <id>             Cloudflare account (must be accessible to wrangler)
@@ -96,6 +102,11 @@ const OPTIONS = {
   'provider-keys': { type: 'string' },
   'access-team-domain': { type: 'string' },
   'access-aud': { type: 'string' },
+  'access-emails': { type: 'string' },
+  'access-domains': { type: 'string' },
+  'service-token-file': { type: 'string' },
+  'owner-email': { type: 'string' },
+  'verify-access-edge': { type: 'boolean' },
   'access-operator-aud': { type: 'string' },
   'add-provider-key': { type: 'string' },
   'rotate-provider-key': { type: 'string' },
@@ -129,7 +140,7 @@ async function verifyCommand(ctx) {
   const waitSeconds = ctx.options['wait-seconds'] === undefined ? 0 : ctx.waitSeconds;
   // Gateway settings and stored logs are read only with the management token.
   const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
-  const result = await verifyInstallation({ template: ctx.template, receipt, configPath: ctx.paths.config, waitSeconds, gatewayApi });
+  const result = await verifyInstallation({ template: ctx.template, receipt, configPath: ctx.paths.config, waitSeconds, gatewayApi, verifyAccessEdge: ctx.options['verify-access-edge'] });
   printVerification(ctx.out, result);
   ctx.out.result(result);
   if (result.status === 'ready') return 0;
@@ -137,7 +148,7 @@ async function verifyCommand(ctx) {
 }
 
 // Options verify --config accepts; everything else needs a receipt.
-const CONFIG_VERIFY_OPTIONS = new Set(['config', 'json', 'wait-seconds']);
+const CONFIG_VERIFY_OPTIONS = new Set(['config', 'json', 'wait-seconds', 'verify-access-edge']);
 
 async function verifyConfigCommand(values) {
   const extra = Object.keys(values).filter((name) => values[name] !== undefined && !CONFIG_VERIFY_OPTIONS.has(name));
@@ -151,6 +162,7 @@ async function verifyConfigCommand(values) {
   const result = await verifyConfiguredOrigin({
     template: readJsonc(path.join(ROOT, 'wrangler.jsonc')),
     configPath: path.resolve(values.config),
+    verifyAccessEdge: values['verify-access-edge'],
     waitSeconds: values['wait-seconds'] === undefined ? 0 : parseWaitSeconds(values['wait-seconds']),
   });
   printVerification(out, result);
@@ -183,6 +195,16 @@ async function main(argv) {
   const [command, ...extra] = positionals;
   if (!Object.hasOwn(COMMANDS, command) || extra.length > 0) {
     throw new InstallerError(`unknown command "${positionals.join(' ')}"\n\n${USAGE}`, { exitCode: REFUSED });
+  }
+  const allowed = {
+    'owner-email': ['apply', 'resume'],
+    'service-token-file': ['plan', 'apply', 'resume', 'update'],
+    'access-emails': ['plan', 'apply', 'resume', 'update'],
+    'access-domains': ['plan', 'apply', 'resume', 'update'],
+    'verify-access-edge': ['verify'],
+  };
+  for (const [option, commands] of Object.entries(allowed)) {
+    if (values[option] !== undefined && !commands.includes(command)) throw new InstallerError(`--${option} is not an option for ${command}`, { exitCode: REFUSED });
   }
   if (values.config !== undefined) {
     if (command !== 'verify') throw new InstallerError('--config is only valid with verify', { exitCode: REFUSED });

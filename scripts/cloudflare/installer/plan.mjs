@@ -2,6 +2,7 @@
 // secret names, billing and jurisdiction notes and artifact readiness.
 // Writes nothing locally or remotely.
 
+import { ACCESS_ADMIN_ENV, accessInvitations, inspectAccess, serviceTokenDestination } from './access.mjs';
 import { artifactStatus } from './artifact.mjs';
 import { assertOwnWorkersDevOrigin, checkToolEnvironment, gatewayApiFor, resolveAccount, wranglerFor } from './context.mjs';
 import {
@@ -92,7 +93,9 @@ export async function planCommand(ctx) {
     notes.push(`provider: installed ${receipt.provider}; switching to ${options.provider} needs update --change-provider`);
   }
   const pendingChange = receipt?.pendingChange;
-  if (pendingChange?.kind === 'provider') {
+  if (pendingChange?.kind === 'access') {
+    notes.push('Cloudflare Access: finish the pending change with update --change-access --yes');
+  } else if (pendingChange?.kind === 'provider') {
     const { from, to } = pendingChange;
     notes.push(`provider: a change from ${from} to ${to} has not finished; finish it with update --provider ${to} --change-provider`);
   } else if (pendingChange?.kind === 'add-provider-key') {
@@ -102,7 +105,7 @@ export async function planCommand(ctx) {
   } else if (pendingChange?.kind === 'rotate-ai-gateway-token') {
     notes.push('AI Gateway Run token: a rotation has not finished; finish it with update --rotate-ai-gateway-token');
   }
-  if (receipt && !receipt.access) {
+  if (receipt && !receipt.access && !receipt.accessResources) {
     notes.push('Cloudflare Access: this receipt predates 6.0 Access sign-in; pass --access-team-domain, --access-aud and --access-operator-aud on update');
   }
   if (receipt && options.jurisdiction && options.jurisdiction !== receipt.jurisdiction) {
@@ -159,6 +162,27 @@ export async function planCommand(ctx) {
     resources.push(unchecked(`${GATEWAY_ADMIN_TOKEN_ENV} not set`));
   }
 
+  const invitations = accessInvitations(options, receipt);
+  let discovery = null;
+  if (invitations) {
+    if (options['service-token-file'] !== undefined) {
+      const destination = serviceTokenDestination(ctx, receipt);
+      notes.push(destination ? `Operator service credentials: new private file ${destination.file} (0600).` : 'Operator service credentials already delivered.');
+    }
+    if (process.env[ACCESS_ADMIN_ENV] || options['access-emails'] !== undefined || options['access-domains'] !== undefined || requestedTeamDomain) {
+      discovery = await inspectAccess(ctx, account.id, origin, receipt);
+      resources.push(...discovery.resources);
+    } else {
+      notes.push(`Access apps not checked: ${ACCESS_ADMIN_ENV} is not set.`);
+    }
+    if (discovery) {
+      const byRole = (role) => discovery.resources.find((r) => r.role === role).destinations;
+      notes.push('Access Bypass: ' + byRole('public').map((d) => d.uri).join(', ')
+        + '; exact public paths: ' + byRole('researcher')[0].overrides.map((r) => r.path_pattern).join(', '));
+    }
+    notes.push(`Access Allow: ${[...invitations.emails, ...invitations.domains].join(', ')}. Participants bypass sign-in and use no seats; the operator uses its own service token.`);
+  }
+
   const collisions = resources.filter((resource) => resource.action === 'COLLISION').map((resource) => resource.name);
   const drift = resources.filter((resource) => resource.action.startsWith('MISSING')).map((resource) => resource.name);
   const originOwner = origin
@@ -183,9 +207,9 @@ export async function planCommand(ctx) {
     AI_PROVIDER: provider ?? '<--provider>',
     CF_AI_GATEWAY_ACCOUNT_ID: account.id,
     CF_AI_GATEWAY_ID: names.worker,
-    CF_ACCESS_TEAM_DOMAIN: receipt?.access?.teamDomain ?? requestedTeamDomain ?? '<--access-team-domain>',
-    CF_ACCESS_AUD: receipt?.access?.aud ?? requestedAud ?? '<--access-aud>',
-    CF_ACCESS_OPERATOR_AUD: receipt?.access?.operatorAud ?? requestedOperatorAud ?? '<--access-operator-aud>',
+    CF_ACCESS_TEAM_DOMAIN: discovery?.teamDomain ?? receipt?.access?.teamDomain ?? requestedTeamDomain ?? '<--access-team-domain>',
+    CF_ACCESS_AUD: receipt?.access?.aud ?? requestedAud ?? (invitations ? '<from researcher app>' : '<--access-aud>'),
+    CF_ACCESS_OPERATOR_AUD: receipt?.access?.operatorAud ?? requestedOperatorAud ?? (invitations ? '<from operator app>' : '<--access-operator-aud>'),
     APP_BASE_URL: origin ?? '<workers.dev URL discovered after the first deploy>',
     WORKSPACE_ID: receipt?.workspaceId ?? '<generated once at apply>',
     WORKSPACE_JURISDICTION: jurisdiction ? JURISDICTIONS[jurisdiction] : '<--jurisdiction>',
@@ -246,7 +270,7 @@ export async function planCommand(ctx) {
   if (collisions.length > 0) {
     out.line('');
     out.line(`COLLISION: ${collisions.join(', ')} exist without evidence that this installation created them.`);
-    out.line('The installer never adopts unrelated resources: restore the matching receipt.json or choose another --install name.');
+    out.line('The installer never adopts unrelated resources: restore the matching receipt.json, choose an unused Access host for a host collision, or another --install name for a name collision.');
   } else if (drift.length > 0) {
     out.line('');
     out.line(`DRIFT: ${drift.join(', ')} recorded in the receipt but missing in the account. Investigate before update/resume.`);
@@ -255,8 +279,13 @@ export async function planCommand(ctx) {
     out.line('Next: npm run setup:cloudflare -- apply '
       + `--install ${ctx.install} --env ${ctx.environment} --provider ${provider ?? '<provider>'} `
       + `${providerKeys && providerKeys.length > 1 ? `--provider-keys ${providerKeys.join(',')} ` : ''}`
-      + `--access-team-domain ${requestedTeamDomain ?? '<team>.cloudflareaccess.com'} `
-      + `--access-aud ${requestedAud ?? '<researcher-aud>'} --access-operator-aud ${requestedOperatorAud ?? '<operator-aud>'} `
+      + (origin ? `--origin ${origin} ` : '')
+      + (invitations
+        ? (invitations.emails.length ? `--access-emails ${invitations.emails.join(',')} ` : '')
+          + (invitations.domains.length ? `--access-domains ${invitations.domains.join(',')} ` : '')
+          + '--service-token-file <new path outside the repo> '
+        : `--access-team-domain ${requestedTeamDomain ?? '<team>.cloudflareaccess.com'} `
+          + `--access-aud ${requestedAud ?? '<researcher-aud>'} --access-operator-aud ${requestedOperatorAud ?? '<operator-aud>'} `)
       + `--jurisdiction ${jurisdiction ?? RECOMMENDED_JURISDICTION} --operator-token-file <path outside the repo> --secrets-stdin --yes`);
   } else if (status === 'in-progress' && !missingGateway) {
     out.line('');

@@ -20,6 +20,7 @@
 // observed, so rerunning the same update finishes it. --forget-provider-key
 // writes no remote state: its one receipt write is the whole effect.
 
+import { accessInvitations, assertAccessOwnership, inspectAccess, provisionAccess, serviceTokenDestination } from './access.mjs';
 import { artifactStatus } from './artifact.mjs';
 import { checkToolEnvironment, deployInstallation, ensureConfigFile, gatewayApiFor, resolveAccount, saveReceipt, wranglerFor } from './context.mjs';
 import {
@@ -93,6 +94,8 @@ function selectOperation(options, receipt) {
 function finishes(operation, options) {
   return (pending) => {
     switch (pending.kind) {
+      case 'access':
+        return operation.kind === 'change-access';
       case 'provider':
         return operation.kind === 'provider' && options.provider === pending.to;
       case 'add-provider-key':
@@ -425,9 +428,8 @@ async function forgetOperation(ctx, receipt, bound, operation, { gatewayApi = nu
   });
 }
 
-export async function updateCommand(ctx) {
+function prepareUpdate(ctx, receipt) {
   const { options } = ctx;
-  const receipt = readReceipt(ctx.paths.receipt);
   if (!receipt) {
     throw refuse(`no receipt for ${ctx.install} (${ctx.environment}) at ${ctx.paths.receipt}`, [
       'update needs an explicit existing-install identity: restore this installation\'s receipt.json (and wrangler.jsonc),',
@@ -447,7 +449,13 @@ export async function updateCommand(ctx) {
     || options['access-aud'] !== undefined
     || options['access-operator-aud'] !== undefined;
 
+  const managedAccess = Boolean(receipt.accessResources || options['access-emails'] !== undefined || options['access-domains'] !== undefined);
+  const changingInvitations = managedAccess && operation.kind === 'change-access';
   const requested = [];
+  if ((options['access-emails'] !== undefined || options['access-domains'] !== undefined || options['service-token-file'] !== undefined
+    || (managedAccess && anyAccessOption)) && !changingInvitations) {
+    requested.push('Provisioned Access changes need update --change-access with --access-emails and/or --access-domains.');
+  }
   if (options.jurisdiction && options.jurisdiction !== receipt.jurisdiction) {
     requested.push(`jurisdiction: installed ${receipt.jurisdiction}, requested ${options.jurisdiction}. Changing it selects a new Durable Object location — a data migration, not an update.`);
   }
@@ -464,7 +472,7 @@ export async function updateCommand(ctx) {
     else requested.push(`provider: installed ${receipt.provider}, requested ${options.provider}. Pass --change-provider to switch AI_PROVIDER (no other secret changes).`);
   }
   let nextAccess = receipt.access ?? null;
-  if (anyAccessOption || operation.kind === 'change-access') {
+  if (!changingInvitations && (anyAccessOption || operation.kind === 'change-access')) {
     if (operation.kind !== 'deploy' && operation.kind !== 'provider' && operation.kind !== 'change-access') {
       requested.push('Cloudflare Access settings change vars, so they need a deploy: run them with update (or --change-access), not with an operation that does not deploy.');
     } else if (!options['access-team-domain'] && !receipt.access?.teamDomain) {
@@ -511,13 +519,20 @@ export async function updateCommand(ctx) {
   }
   if (requested.length > 0) throw refuse(`update refused:\n  - ${requested.join('\n  - ')}`);
 
-  // The management token stays in this process (never forwarded or written).
-  // It is used, when present, to check the gateway.
-  const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
+  return { operation, pending, provider, nextAccess, changingInvitations };
+}
 
-  checkToolEnvironment(ctx);
+export async function updateCommand(ctx) {
+  const { options } = ctx;
   const release = acquireLock(ctx.paths.lock);
   try {
+    const receipt = readReceipt(ctx.paths.receipt);
+    const { operation, pending, provider, nextAccess, changingInvitations } = prepareUpdate(ctx, receipt);
+    // The management token stays in this process (never forwarded or written).
+    // It is used, when present, to check the gateway.
+    const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
+
+    checkToolEnvironment(ctx);
     const wrangler = wranglerFor(ctx);
     const account = resolveAccount(await wrangler.whoami(), {
       requested: options['account-id'],
@@ -548,6 +563,20 @@ export async function updateCommand(ctx) {
       ]);
     }
 
+    if (changingInvitations) {
+      const explicitInvitations = options['access-emails'] !== undefined || options['access-domains'] !== undefined;
+      const invitations = pending && !explicitInvitations ? pending.invitations : accessInvitations(options, receipt);
+      if (pending && JSON.stringify(invitations) !== JSON.stringify(pending.invitations)) {
+        throw refuse('finish the pending --change-access invitation list before starting another change');
+      }
+      const inspection = await inspectAccess(ctx, account.id, receipt.origin, receipt);
+      assertAccessOwnership(inspection);
+      const destination = serviceTokenDestination(ctx, receipt);
+      receipt.pendingChange ??= { kind: 'access', invitations, startedAt: now() };
+      receipt.accessResources ??= { apps: {}, invitations, serviceToken: {} };
+      await provisionAccess(ctx, inspection, receipt, invitations, destination, () => saveReceipt(ctx, receipt));
+    }
+
     // The key is read and validated before anything is recorded or uploaded.
     const newKey = provider !== receipt.provider ? PROVIDER_KEYS[provider] : null;
     let supplied = null;
@@ -560,7 +589,7 @@ export async function updateCommand(ctx) {
       receipt.pendingChange = { kind: 'provider', from: receipt.provider, to: provider, startedAt: now() };
       saveReceipt(ctx, receipt);
     }
-    if (nextAccess && JSON.stringify(nextAccess) !== JSON.stringify(receipt.access ?? null)) {
+    if (!changingInvitations && nextAccess && JSON.stringify(nextAccess) !== JSON.stringify(receipt.access ?? null)) {
       ctx.out.step(`Cloudflare Access: ${nextAccess.teamDomain} (researcher and operator AUDs recorded)`);
       receipt.access = nextAccess;
       saveReceipt(ctx, receipt);
@@ -584,6 +613,11 @@ export async function updateCommand(ctx) {
       if (!receipt.providerKeys.includes(provider)) {
         receipt.providerKeys = Object.keys(PROVIDER_KEYS).filter((entry) => receipt.providerKeys.includes(entry) || entry === provider);
       }
+      delete receipt.pendingChange;
+      saveReceipt(ctx, receipt);
+    }
+
+    if (changingInvitations) {
       delete receipt.pendingChange;
       saveReceipt(ctx, receipt);
     }

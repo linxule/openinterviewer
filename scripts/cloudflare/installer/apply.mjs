@@ -3,6 +3,10 @@
 // replay: resume continues from the first incomplete phase using the receipt
 // plus observed remote state. Nothing is ever deleted.
 
+import {
+  ACCESS_ADMIN_ENV, accessInvitations, assertAccessOwnership, bootstrapOwner, inspectAccess, ownerEmail,
+  provisionAccess, serviceTokenDestination,
+} from './access.mjs';
 import { artifactStatus } from './artifact.mjs';
 import {
   assertOriginUnique,
@@ -37,12 +41,12 @@ import {
   generateEpoch,
   generateWorkspaceId,
   readProtectedInput,
-  resolveOperatorTokenFile,
+  resolveTokenFile,
   suppliedSecretNames,
-  writeOperatorTokenFile,
+  writeTokenFile,
 } from './secrets.mjs';
 import { dropAttempt, queueOwnership, recordAttempt, workerOwnership } from './ownership.mjs';
-import { acquireLock, assertNoPendingChange, firstIncompletePhase, markPhase, newReceipt, readReceipt } from './state.mjs';
+import { acquireLock, assertNoPendingChange, firstIncompletePhase, markPhase, needsCustomCutover, newReceipt, readReceipt } from './state.mjs';
 import { ensureGateway, runGatewayProbe } from './gateway.mjs';
 import { ownWorkerUrl, pollDeployment, verifyInstallation } from './verify.mjs';
 import { printVerification, summarizeVerification } from './report.mjs';
@@ -63,7 +67,7 @@ function requestedProviderKeys(options, receipt) {
   return validateProviderKeys(parseProviderList(options['provider-keys'], '--provider-keys'), options.provider);
 }
 
-function checkArguments(ctx, receipt) {
+function checkArguments(ctx, receipt, invitations) {
   const { options } = ctx;
   for (const name of UPDATE_ONLY_OPTIONS) {
     if (options[name] !== undefined) throw refuse(`--${name} is an update option; apply and resume never change provider keys, the provider or Access settings`);
@@ -86,14 +90,14 @@ function checkArguments(ctx, receipt) {
         'The jurisdiction fixes where the Durable Object stores data and cannot be changed by update.',
       ]);
     }
-    if (!options['access-team-domain'] || !options['access-aud'] || !options['access-operator-aud']) {
+    if (!invitations && (!options['access-team-domain'] || !options['access-aud'] || !options['access-operator-aud'])) {
       throw refuse(
-        'a fresh installation needs --access-team-domain <team.cloudflareaccess.com>, --access-aud <aud> and --access-operator-aud <aud>',
+        'a fresh installation needs --access-team-domain <team.cloudflareaccess.com>, --access-aud <aud> and --access-operator-aud <aud>, or provision Access with --origin and --access-emails/--access-domains',
       );
     }
     return {
       origin,
-      access: validateAccessSettings({
+      access: invitations ? null : validateAccessSettings({
         teamDomain: options['access-team-domain'],
         aud: options['access-aud'],
         operatorAud: options['access-operator-aud'],
@@ -102,7 +106,12 @@ function checkArguments(ctx, receipt) {
   }
   assertNoPendingChange(receipt);
   let access = receipt.access ?? null;
-  if (anyAccessOption) {
+  if (invitations) {
+    if (!receipt.accessResources || JSON.stringify(invitations) !== JSON.stringify(receipt.accessResources.invitations)) {
+      throw refuse('change Access invitations on an installed system with update --change-access');
+    }
+    if (options['access-aud'] !== undefined || options['access-operator-aud'] !== undefined) throw refuse('provisioned Access discovers both AUDs');
+  } else if (anyAccessOption) {
     const requestedAccess = validateAccessSettings({
       teamDomain: options['access-team-domain'] ?? receipt.access?.teamDomain,
       aud: options['access-aud'] ?? receipt.access?.aud,
@@ -143,7 +152,7 @@ function checkArguments(ctx, receipt) {
   if (options['import-target'] && receipt.bootstrap !== 'recovery') {
     throw refuse('--import-target can only be chosen when the installation is first applied');
   }
-  if (origin && origin !== receipt.origin && receipt.phases.origin) {
+  if (origin && origin !== receipt.origin && (receipt.phases.origin || receipt.accessResources)) {
     throw refuse(`the origin is fixed at ${receipt.origin}; changing it is a separate operation, not a resume`);
   }
   return { origin, access };
@@ -152,7 +161,7 @@ function checkArguments(ctx, receipt) {
 async function collectSecretInput(ctx, receipt, providerKeys) {
   const { options } = ctx;
   const tokenFile = options['operator-token-file']
-    ? resolveOperatorTokenFile(options['operator-token-file'], {
+    ? resolveTokenFile(options['operator-token-file'], {
       root: ctx.root,
       stateDir: ctx.stateDir,
       // Only a file this installation actually wrote may be rewritten.
@@ -178,29 +187,44 @@ async function collectSecretInput(ctx, receipt, providerKeys) {
 
 export async function applyCommand(ctx) {
   const { options, out } = ctx;
-  let receipt = readReceipt(ctx.paths.receipt);
-  const fresh = !receipt;
-  const { origin: explicitOrigin, access } = checkArguments(ctx, receipt);
   if (!options.yes) throw refuse('--yes is required to confirm the reviewed plan (run plan first)');
-
-  if (receipt && !firstIncompletePhase(receipt)) {
-    out.line(`Installation ${ctx.install} (${ctx.environment}) is complete; nothing to do.`);
-    out.line(`Run verify to re-check ${receipt.origin}, or update to deploy a new release.`);
-    out.result({ command: ctx.command, status: 'complete', changed: false, receipt: ctx.paths.receipt });
-    return 0;
-  }
-
   const release = acquireLock(ctx.paths.lock);
   try {
-    return await runPhases(ctx, { receipt, fresh, explicitOrigin, access });
+    const receipt = readReceipt(ctx.paths.receipt);
+    const invitations = accessInvitations(options, receipt);
+    const { origin: explicitOrigin, access } = checkArguments(ctx, receipt, invitations);
+    const email = options['owner-email'] !== undefined ? ownerEmail(options['owner-email']) : receipt?.ownerBootstrap?.email;
+    if (email && (options['import-target'] || receipt?.bootstrap === 'recovery')) throw refuse('--owner-email is for non-recovery installs only');
+    if (receipt?.ownerBootstrap && email !== receipt.ownerBootstrap.email) throw refuse('this installation already records a different --owner-email');
+    const needsOwner = email && !receipt?.ownerBootstrap?.status;
+    const complete = receipt && !firstIncompletePhase(receipt);
+    const file = invitations ? serviceTokenDestination(ctx, receipt) : null;
+    if (!invitations && options['service-token-file'] && !email) throw refuse('--service-token-file needs provisioned Access or --owner-email');
+    if (complete && !needsOwner) {
+      if (invitations && (process.env[ACCESS_ADMIN_ENV] || options['access-emails'] || options['access-domains'] || options['access-team-domain'])) {
+        assertAccessOwnership(await inspectAccess(ctx, receipt.accountId, receipt.origin, receipt));
+      }
+      out.line(`Installation ${ctx.install} (${ctx.environment}) is complete; nothing to do.`);
+      out.line(`Run verify to re-check ${receipt.origin}, or update to deploy a new release.`);
+      out.result({ command: ctx.command, status: 'complete', changed: false, receipt: ctx.paths.receipt });
+      return 0;
+    }
+    if (needsCustomCutover(receipt)) {
+      delete receipt.phases['bootstrap-clear'];
+      delete receipt.phases.verify;
+    }
+    if (receipt && needsOwner) delete receipt.phases.verify;
+    return await runPhases(ctx, { receipt, explicitOrigin, access, invitations, file, email });
   } finally {
     release();
   }
 }
 
-async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, access }) {
+async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access, invitations, file, email }) {
   const { options, out, registry } = ctx;
   let receipt = initialReceipt;
+  const fresh = !receipt;
+  let generatedOperatorToken = null;
   const wrangler = wranglerFor(ctx);
   const pending = (phase) => !receipt?.phases[phase];
 
@@ -221,6 +245,12 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
   // The management token is needed while the gateway phase is pending, and
   // is used for the final gateway checks when present.
   const gatewayApi = gatewayApiFor(ctx, account.id, { requiredFor: pending('ai-gateway') ? 'the installation\'s Cloudflare AI Gateway' : null });
+
+  let inspection;
+  if (invitations && (!receipt?.access || process.env[ACCESS_ADMIN_ENV] || options['access-team-domain'])) {
+    inspection = await inspectAccess(ctx, account.id, explicitOrigin ?? receipt?.origin, receipt);
+    assertAccessOwnership(inspection);
+  }
 
   let artifact = null;
   if (['deploy-initial', 'origin', 'workspace-init', 'bootstrap-clear'].some(pending)) {
@@ -278,6 +308,8 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
       bootstrap: options['import-target'] ? 'recovery' : 'open',
       access,
     });
+    if (invitations) receipt.accessResources = { apps: {}, invitations, serviceToken: { pendingFile: file.file } };
+    if (email) receipt.ownerBootstrap = { email };
     receipt.secrets.epochGeneratedAt = now();
     markPhase(receipt, 'preflight');
     markPhase(receipt, 'identity');
@@ -285,6 +317,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
     saveReceipt(ctx, receipt);
   } else {
     markPhase(receipt, 'preflight');
+    if (email) receipt.ownerBootstrap ??= { email };
     if (!receipt.access && access) receipt.access = access;
     if (explicitOrigin && explicitOrigin !== receipt.origin) {
       receipt.origin = explicitOrigin;
@@ -292,6 +325,11 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
     }
     saveReceipt(ctx, receipt);
     out.step(`Resuming at phase ${firstIncompletePhase(receipt)}`);
+  }
+
+  if (invitations && !receipt.access) {
+    out.step(`Provisioning Cloudflare Access for ${inspection.host}`);
+    await provisionAccess(ctx, inspection, receipt, invitations, file, () => saveReceipt(ctx, receipt));
   }
 
   // ---------- resources ----------
@@ -442,13 +480,14 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
       }
       const values = composeSecretSet({ supplied: secretInput.supplied, providerKeys, epoch });
       for (const value of Object.values(values)) registry.add(value);
+      generatedOperatorToken = values.OPERATOR_TOKEN;
       receipt.secrets.attemptedAt = now();
       receipt.operatorToken = secretInput.tokenFile
         ? { destination: 'file', file: secretInput.tokenFile.file, writtenAt: null }
         : { destination: 'terminal', file: null, writtenAt: null };
       saveReceipt(ctx, receipt);
       if (secretInput.tokenFile) {
-        writeOperatorTokenFile(secretInput.tokenFile, values.OPERATOR_TOKEN);
+        writeTokenFile(secretInput.tokenFile, values.OPERATOR_TOKEN);
         receipt.operatorToken.writtenAt = now();
         saveReceipt(ctx, receipt);
       }
@@ -496,12 +535,19 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
     saveReceipt(ctx, receipt);
   }
 
+  const initialized = (result) => result.status === 'ready' || (receipt.bootstrap === 'recovery' && result.status === 'held-maintenance');
   // ---------- workspace-init ----------
   // Probed through the Worker's own workers.dev URL, never the origin: a
   // custom origin may still be routed elsewhere (or nowhere), and another
   // Worker answering it must not let this Worker's bootstrap be cleared
   // before its own workspace object initialized.
   if (pending('workspace-init')) {
+    const last = receipt.deployments.at(-1);
+    if (!last || last.bootstrap !== receipt.bootstrap || last.appBaseUrl !== receipt.origin) {
+      // Only after a deliberate re-bootstrap (docs/operations/installer.md): the running
+      // version no longer carries the bootstrap state.
+      await deployInstallation(ctx, receipt, { purpose: 'workspace-init', artifact });
+    }
     const workerUrl = ownWorkerUrl(receipt);
     if (!workerUrl) {
       throw new InstallerError(`no workers.dev URL of ${names.worker} is recorded, so its workspace cannot be initialized through the Worker itself`, {
@@ -511,24 +557,17 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
         ],
       });
     }
-    const last = receipt.deployments.at(-1);
-    if (!last || last.bootstrap !== receipt.bootstrap || last.appBaseUrl !== receipt.origin) {
-      // Only after a deliberate re-bootstrap (docs/operations/installer.md): the running
-      // version no longer carries the bootstrap state.
-      await deployInstallation(ctx, receipt, { purpose: 'workspace-init', artifact });
-    }
-    const held = receipt.bootstrap === 'recovery';
     out.step(`Waiting for the workspace to initialize under WORKSPACE_BOOTSTRAP=${receipt.bootstrap} at ${workerUrl} (up to ${ctx.waitSeconds}s)`);
     const result = await pollDeployment(workerUrl, {
       waitSeconds: ctx.waitSeconds,
-      accept: (evaluation) => evaluation.status === 'ready' || (held && evaluation.status === 'held-maintenance'),
+      accept: initialized,
     });
     if (result.terminal) {
       throw new InstallerError(`the workspace refused initialization: ${result.terminal}`, {
         hints: ['Identity, jurisdiction or epoch configuration does not match the object; do not retry blindly. See docs/operations/installer.md.'],
       });
     }
-    if (!(result.status === 'ready' || (held && result.status === 'held-maintenance'))) {
+    if (!initialized(result)) {
       throw new InstallerError(`the workspace did not report initialized at ${workerUrl} within ${ctx.waitSeconds}s (${result.status})`, {
         hints: [
           ...(result.errors.length ? [`readiness errors: ${result.errors.join(', ')}`] : []),
@@ -546,7 +585,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
   // ---------- bootstrap-clear ----------
   if (pending('bootstrap-clear')) {
     const last = receipt.deployments.at(-1);
-    if (!last || last.bootstrap !== '' || last.appBaseUrl !== receipt.origin) {
+    if (!last || last.bootstrap !== '' || last.appBaseUrl !== receipt.origin || needsCustomCutover(receipt)) {
       await deployInstallation(ctx, receipt, { purpose: 'bootstrap-clear', artifact });
     }
     markPhase(receipt, 'bootstrap-clear');
@@ -575,6 +614,12 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
       ],
     });
   }
+  if (receipt.ownerBootstrap && !receipt.ownerBootstrap.status) {
+    receipt.ownerBootstrap.status = await bootstrapOwner(ctx, receipt, generatedOperatorToken);
+    out.step(receipt.ownerBootstrap.status === 'created'
+      ? `Created the first installation owner: ${receipt.ownerBootstrap.email}`
+      : 'An installation owner already exists; ownership was not changed.');
+  }
   markPhase(receipt, 'verify');
   saveReceipt(ctx, receipt);
 
@@ -598,6 +643,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, 
     version: receipt.deployments.at(-1)?.commit ?? null,
     receipt: ctx.paths.receipt,
     limitations: verification.limitations,
+    ...(receipt.ownerBootstrap && { ownerBootstrap: receipt.ownerBootstrap }),
   });
   return 0;
 }

@@ -255,6 +255,14 @@ export function isWorkersDevOrigin(origin) {
   return new URL(origin).hostname.endsWith('.workers.dev');
 }
 
+/** Only a configured custom origin needs the alternate hostname closed. */
+export function customWorkersDevProblem(config) {
+  const origin = URL.parse(config.vars?.APP_BASE_URL);
+  return config.workers_dev === true && origin?.protocol === 'https:' && !isWorkersDevOrigin(origin)
+    ? 'Set workers_dev to false for a custom APP_BASE_URL so the alternate hostname cannot bypass Access.'
+    : null;
+}
+
 /** `<worker>.<account subdomain>[.fed].workers.dev` for this exact Worker. */
 export function isOwnWorkersDevHost(hostname, worker) {
   const escaped = worker.replace(/[-]/g, '\\-');

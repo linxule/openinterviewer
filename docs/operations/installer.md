@@ -20,15 +20,15 @@ An installation is one Cloudflare Worker with these parts:
 
 ```bash
 npm run setup:cloudflare -- <command> --install <name> --env <production|staging> [options]
-npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--json]
+npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
 ```
 
 | Command | What it does |
 | --- | --- |
 | `plan` | Shows what `apply` would create, reuse or collide with: resources, vars, secret names, billing and jurisdiction notes, and whether the release artifact is ready. Changes nothing. |
 | `apply` | Creates a new installation. On an existing receipt it behaves as `resume`. |
-| `resume` | Continues an interrupted `apply` from its first unfinished phase. Does nothing on a finished installation. |
-| `update` | Deploys the current checked release to an existing installation, or runs one key or token operation without deploying, or changes the default provider and deploys. |
+| `resume` | Continues an interrupted `apply` from its first unfinished phase. Does not repeat completed work; it can also bootstrap an owner requested later. |
+| `update` | Deploys the current checked release to an existing installation, or runs one key or token operation without deploying, or changes the default provider or Access configuration and deploys. |
 | `config` | Rewrites the installation config from the receipt and prints its path. Makes no remote call. |
 | `verify` | Checks that the deployed installation is ready. Changes nothing. With `--config`, checks a config file without a receipt. |
 
@@ -42,12 +42,16 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `--env <production\|staging>` | all except `verify --config` | Staging always gets its own Worker, queues, secrets, workspace store, gateway and web address. |
 | `--provider <gemini\|claude\|openai\|openrouter>` | `plan`, `apply`, `update` | The default AI provider (`AI_PROVIDER`). Its key is always required. With `update`, it needs `--change-provider`. |
 | `--provider-keys <p[,p…]\|all>` | `apply` | The provider keys to bind, comma-separated or `all`. Defaults to the `--provider` key and must include it. On `resume` it must match the receipt. |
-| `--analysis-language <code>` | `apply`, `update` | The language analysis is written in: `en` (the default), `zh`, `fr`, `ja`, `ko` or `es`. With `update`, only on a plain deploy or with `--change-provider`. Analyses written before a change keep their language. |
 | `--jurisdiction <eu\|fedramp\|none>` | `plan`, `apply` | Where Cloudflare stores the workspace store. It does not cover AI Gateway processing ([AI Gateway policy](#ai-gateway-policy)). Required on the first `apply`. `update` refuses any change. |
 | `--origin <https://host>` | `plan`, `apply`, `resume` | The installation's custom domain, protected by Cloudflare Access (`workers.dev` is disabled so Access cannot be bypassed). HTTPS only, with no credentials, path, query, fragment, IP address or local host. |
-| `--access-team-domain <host>` | `plan`, `apply`, `update` | Cloudflare Access team hostname (`<team>.cloudflareaccess.com`), written to `CF_ACCESS_TEAM_DOMAIN`. |
+| `--access-team-domain <host>` | `plan`, `apply`, `update` | The manual team hostname, or an optional cross-check against the discovered organization in provisioned mode. |
 | `--access-aud <aud>` | `plan`, `apply`, `update` | Cloudflare Access application AUD tag for researcher sign-in, written to `CF_ACCESS_AUD`. |
 | `--access-operator-aud <aud>` | `plan`, `apply`, `update` | Distinct Cloudflare Access application AUD tag for operator service tokens, written to `CF_ACCESS_OPERATOR_AUD`. |
+| `--access-emails <csv>`, `--access-domains <csv>` | `plan`, `apply`, `resume`, `update --change-access` | Provision Access on the custom origin. Give one or both lists; no wildcards. On update the lists supplied replace the whole invitation list. |
+| `--service-token-file <path>` | `plan`, `apply`, `resume`, `update --change-access` | New private JSON destination for the service token. A provisioned plan can check the path without creating it. On a managed update a new path requests rotation; the last delivered path does not. In manual mode this can be an existing private JSON file for owner bootstrap. |
+| `--owner-email <email>` | `apply`, `resume` | Name the first owner after verification. Not for recovery/import targets. Does not add an invitation. |
+| `--change-access` | `update` | Reconcile provisioned apps, invitations and service credentials, or change manual team/AUD settings, then deploy. |
+| `--verify-access-edge` | `verify` (including `--config`) | Probe anonymous landing, participant and researcher routes. Automatic for a custom origin with Access configured. |
 | `--account-id <id>` | `plan`, `apply`, `resume`, `update` | The Cloudflare account. Required when your credentials reach several accounts. Must match the receipt and `CLOUDFLARE_ACCOUNT_ID` if set. |
 | `--import-target` | `apply` | Starts the new workspace store in `recovery`, ready to import a backup ([restore a backup](runbook.md#restore-a-backup-into-a-new-installation)). |
 | `--secrets-stdin` | `apply`, `resume`, `update` | Read credentials as one JSON object from standard input instead of asking ([credentials](#credentials)). |
@@ -60,7 +64,7 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `--rotate-ai-gateway-token` | `update` | Replace the AI Gateway Run token after testing the new one. One secret upload, no deploy. |
 | `--yes` | `apply`, `resume`, `update` | Confirms the plan you reviewed. Required. |
 | `--wait-seconds <n>` | `apply`, `resume`, `update`, `verify` | How long to wait for the installation to become ready. The default is 180, and 0 for `verify`. |
-| `--config <file>` | `verify` | An installation config to check without a receipt. Only `--json` and `--wait-seconds` may go with it. |
+| `--config <file>` | `verify` | An installation config to check without a receipt. It also accepts `--json`, `--wait-seconds` and `--verify-access-edge`. |
 | `--json` | all | Print one JSON result on standard output. Progress goes to standard error. |
 | `--state-dir <dir>` | all | Where the installer records live. The default is `cloudflare/installations` in the checkout, which git ignores. |
 | `--artifact-dir <dir>` | all | Where the release artifact is. The default is `dist/cloudflare/artifact`. |
@@ -105,9 +109,33 @@ The installer runs `node_modules/.bin/wrangler`, signed in with `node_modules/.b
 
 Every `wrangler` the installer starts gets a minimal environment plus `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The installer ignores these variables and says so: `XDG_CONFIG_HOME`, the proxy variables and `NODE_EXTRA_CA_CERTS`. It refuses a non-public `CLOUDFLARE_COMPLIANCE_REGION`.
 
+### Provisioned Access
+
+Set `CF_ACCESS_ADMIN_TOKEN` in the installer's environment and pass a custom `--origin` plus `--access-emails` and/or `--access-domains`. Use a token scoped to this account with Access: Organizations Read, Access: Apps and Policies Write, and Access: Service Tokens Write. The installer reads the organization's `auth_domain` and lists Access apps before creating anything. An existing app on the host or any path (including a matching wildcard host or secondary destination) is a collision unless its ID belongs to this receipt. An equivalent app name or policy is not ownership. The installer never sends this token to the Worker or its child processes, prints it or saves it.
+
+The installer configures three self-hosted applications. More-specific [application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) override the host application:
+
+| Application | Destination | Who can reach it |
+| --- | --- | --- |
+| Researcher | The custom host, including `/studies`, `/projects`, `/installation`, `/mcp` and the researcher APIs | Allow only the listed emails or email domains. A domain admits everyone with an address at that domain. Do not use Everyone or an unrestricted one-time-PIN rule for researcher sign-in. |
+| Public | `/p`, `/demo` and `/self-host` including descendants; `/_next/static/*`, `/api/health/*` | Bypass → Everyone. Participants never sign in or take a Zero Trust seat. |
+| Operator | `/api/operator/*` | Service Auth → the installation's specific service token. The Worker independently checks the operator audience and bearer token. |
+
+The researcher host destination also has exact public overrides for `/`, `/favicon.ico` and `/api/config/readiness`. An ordinary Bypass application at the bare host or `host/` is **not** an exact landing-page exception. The [Access API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/create/) uses `destinations` (successor to `self_hosted_domains`); a public override without a wildcard does not include descendants. This keeps the rest of the host protected by default. Access invitations do not give people roles in the research workspace.
+
+### Manual Access
+
+If you manage Zero Trust yourself, configure the same three path/policy sets above, create the operator service token, and copy the team hostname and the **distinct** researcher and operator AUD tags. Pass `--access-team-domain`, `--access-aud` and `--access-operator-aud` instead of invitation flags. No Access admin token is required, and the installer does not create, adopt or modify your Access resources. The existing manual workers.dev-origin flow is unchanged; to use the protected custom host, supply `--origin`.
+
+### First owner
+
+`apply --owner-email <email>` calls `POST /api/operator/bootstrap` at the final origin after verification, with only `{"email":"…"}` in the body. It uses the installation's bearer token and, when supplied, both Access service headers. Provisioned mode reads the private service JSON; in manual mode provide the same JSON via `--service-token-file` or set both `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` in the installer's environment. An explicit service file or the recorded file, if still present, takes precedence over the environment. The generated operator token is used in memory or read from its private file on resume. If it was revealed instead, supply the saved token in a private `--operator-token-file` or the `OPERATOR_TOKEN` environment variable.
+
+A created owner (HTTP 200) or an existing owner (409 `ALREADY_BOOTSTRAPPED`) finishes this step. No existing owner is replaced. Other responses leave it pending for `resume`. Without the option, use the [operator CLI](runbook.md#operator-cli) separately. Do not bootstrap an import target; its owners come from the restored records.
+
 ### Credentials
 
-The installer never takes a secret as a command-line argument. It reads secrets in one of 2 ways:
+The installer never takes a secret as a command-line argument. It reads provider keys and the AI Gateway Run token in one of two ways:
 
 - without `--secrets-stdin`, it asks for each one at a hidden prompt
 - with `--secrets-stdin`, it reads one JSON object from standard input
@@ -142,7 +170,7 @@ A refused value is never printed.
 
 `apply` generates the operator token that the [operator CLI](runbook.md#operator-cli) needs. Give it a destination:
 
-- `--operator-token-file <path>` writes it once, mode 0600. The path must be outside the checkout and the installer records, in an existing directory that other users cannot write to, or one with the sticky bit. The file is created new, never through a symbolic link.
+- `--operator-token-file <path>` writes it once, mode 0600. The path must be outside the checkout and the installer records, in an existing directory that other users cannot write to, or one with the sticky bit. The file is created new, never through a symbolic link. The provisioned `--service-token-file` follows the same location and permissions rules, must be a different file, and contains only `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` as JSON.
 - `--reveal-operator-token` prints it once to an interactive terminal.
 
 ## plan
@@ -159,19 +187,21 @@ npm run setup:cloudflare -- plan --install acme --env production --provider gemi
 - whether the release artifact is ready
 - notes about an unfinished change and the command that finishes it
 
-It reads the gateway only when `CF_AI_GATEWAY_ADMIN_TOKEN` is set.
+It reads the gateway only when `CF_AI_GATEWAY_ADMIN_TOKEN` is set. For provisioned Access it also shows the three applications, their destinations, the operator service token and the researcher invitation list.
 
-A collision means a resource with the installation's name exists without a receipt that shows it is this installation's. `plan` exits 2. Do not adopt the resource: choose another name, or delete the resource deliberately if you know it is unused.
+An Access collision requires a different host or the matching receipt, not a different installation name. Other collisions mean a resource with the installation's name exists without a receipt that shows it is this installation's. `plan` exits 2. Do not adopt the resource: choose another name, or delete the resource deliberately if you know it is unused.
 
 ## apply
 
 ```bash
 npm run setup:cloudflare -- apply --install acme --env production \
   --provider gemini --jurisdiction eu \
-  --operator-token-file /path/outside/the/checkout/acme-operator-token --yes
+  --origin https://interviews.example.org --access-emails owner@example.org \
+  --service-token-file ~/acme-service.json --owner-email owner@example.org \
+  --operator-token-file ~/acme-operator-token --yes
 ```
 
-`apply` needs `--provider`, `--jurisdiction`, `--yes`, an operator token destination, `CF_AI_GATEWAY_ADMIN_TOKEN` in the environment and the [credentials](#credentials). The [install guide](../install.md) walks through it.
+`apply` needs `--provider`, `--jurisdiction`, `--yes`, manual or provisioned Access settings, an operator token destination, `CF_AI_GATEWAY_ADMIN_TOKEN` in the environment and the [credentials](#credentials). The [install guide](../install.md) walks through it.
 
 ### What apply does, phase by phase
 
@@ -180,7 +210,7 @@ Each phase is recorded in the receipt only after its effect is observed, and eve
 | Phase | What it does |
 | --- | --- |
 | 1. `preflight` | Checks the environment, `wrangler whoami`, the account, provider, jurisdiction and web address, the release artifact, collisions on a new installation, and the credentials and operator token destination. Writes nothing remote. |
-| 2. `identity` | Derives the names and generates `WORKSPACE_ID` (`ws_` and 32 hex characters) and the recovery epoch (`ep_` and 32 hex characters). Writes the receipt before any remote write. |
+| 2. `identity` | Derives the names and generates `WORKSPACE_ID` (`ws_` and 32 hex characters) and the recovery epoch (`ep_` and 32 hex characters). Writes the receipt before any remote write. In provisioned mode it then creates the Access service token, apps and policies, recording their IDs. |
 | 3. `resources` | Creates each absent queue with `wrangler queues create`, recording the attempt first and the queue id after. Refuses an existing queue it cannot show it created. |
 | 4. `ai-gateway` | Creates the gateway, or adopts it only on evidence ([what resume reuses](#resume)). Checks it against the [AI Gateway policy](#ai-gateway-policy) and records a digest of its settings. Tests it twice without a provider call: with no token it must answer 401 `AiGatewayError` 2009, and with the Run token 400 `AiGatewayError`. Any other answer, including any 2xx, stops the installer. |
 | 5. `config` | Writes the installation config, with `CF_AI_GATEWAY_ACCOUNT_ID` set to the account and `CF_AI_GATEWAY_ID` to the gateway. |
@@ -188,8 +218,8 @@ Each phase is recorded in the receipt only after its effect is observed, and eve
 | 7. `secrets` | Generates `PARTICIPANT_TOKEN_SECRET`, `RATE_LIMIT_SALT` and `OPERATOR_TOKEN`, writes the operator token destination, and uploads them with every provider key, the Run token and the epoch in one `wrangler secret bulk` call on standard input. |
 | 8. `origin` | Sets `APP_BASE_URL` and deploys again if it changed. Without `--origin`, uses the `https://<worker>.<subdomain>.workers.dev` address of the first deploy. |
 | 9. `workspace-init` | Waits at the Worker's own `workers.dev` address, never the custom domain, until the new workspace store has started in its bootstrap state. Stops at once on `workspace_identity_mismatch`, `workspace_recovery_epoch_mismatch` or `workspace_schema_unsupported`. |
-| 10. `bootstrap-clear` | Sets `WORKSPACE_BOOTSTRAP` to empty and deploys again, so no later deploy can start an empty workspace store. |
-| 11. `verify` | Runs the [verify](#verify) checks. A custom domain must answer by then. With the management token, it also checks the gateway settings and that the gateway stored no logs. |
+| 10. `bootstrap-clear` | Waits for the custom domain to answer if supplied, then clears `WORKSPACE_BOOTSTRAP`. For a custom origin the same deploy sets `workers_dev: false`; Wrangler disables the script subdomain through its Workers API using the existing Wrangler login. Preview URLs remain disabled. |
+| 11. `verify` | Runs the [verify](#verify) checks. A custom domain must answer by then. With the gateway management token, also checks gateway settings and stored logs. If requested, bootstraps the owner after verification. |
 
 Names are derived on the first `apply` and read from the receipt afterwards:
 
@@ -200,7 +230,7 @@ Names are derived on the first `apply` and read from the receipt afterwards:
 
 Without `--origin`, the first deploy goes out with an empty `APP_BASE_URL`. Until the `origin` phase sets it, the Worker reports not ready and refuses participant and researcher writes. If a deploy refuses the empty address, the installer stops with nothing uploaded and asks for `--origin`.
 
-A custom domain is attached in the Cloudflare dashboard after the first deploy. The installer never changes DNS or routes. The `verify` phase waits for the domain to answer: run `resume` once it is routed.
+A custom domain is attached in the Cloudflare dashboard after the first deploy. The installer does not create the custom domain or change DNS. Cutover waits for the domain to answer: run `resume` once it is routed.
 
 On success, `apply` prints `Installation <install> (<env>) is ready.`, then the web address, the Worker, queue and gateway names, the deployed commit, the receipt path and what `verify` does not check.
 
@@ -229,13 +259,13 @@ The installer never deletes anything and adopts an existing resource only on evi
 - a queue, Worker or gateway it cannot show it created. Someone else creating a resource with the same name within those minutes looks the same as a lost reply. If a refused resource is yours, delete it deliberately and run `resume`
 - a partly bound set of secrets. Inspect it with `wrangler secret list` and decide what to do
 - a Run token the gateway rejects, before any upload
-- a jurisdiction, provider key list or analysis language different from the receipt's
+- a jurisdiction, provider key list or Access invitation list different from the receipt's
 
 Other rules:
 
 - If the secrets upload landed but its reply was lost, `resume` keeps the bound secrets. An operator token that was to be printed was then never shown: replace it with `wrangler secret put OPERATOR_TOKEN --name <worker>`.
 - The operator token file is rewritten only if this installation wrote it and it is still the same private file. A file that appeared at the path later is never written: choose another path.
-- `--origin` may be given or corrected until the `origin` phase is done.
+- In manual mode, `--origin` may be given or corrected until the `origin` phase is done. A provisioned host is fixed once its Access resources are recorded.
 - If the installation config was lost, `resume` and `update` write it again from the receipt.
 - Only one installer run per installation at a time. The lock is `<state-dir>/.<install>-<env>.lock`. Delete it only if no installer process is running.
 
@@ -243,7 +273,7 @@ Other rules:
 
 The installer never starts a finished installation's workspace store again on its own. Do it only when all of these are true:
 
-- `verify` reports `workspace_uninitialized` at the Worker's own `workers.dev` address
+- `verify` reports `workspace_uninitialized` at the custom origin (or at the Worker's own address on a workers.dev install)
 - the receipt's workspace ID, jurisdiction and names match the installation config
 - no data is expected in the workspace store, for example because it was deleted
 
@@ -267,6 +297,7 @@ The receipt is the installation's identity. Its fields:
 - `provider`, the default provider, and `providerKeys`, every provider whose key is bound
 - `aiGateway`: `id`, `accountId`, `attempts`, `createdAt`, `observedAt`, `settingsDigest`, `settingsCheckedAt`, `probedAt`, and `superseded` for a gateway that was deleted by hand and replaced
 - `bootstrap`, `origin`, `originSource` and `workersDevUrl`
+- `access`: team domain and the two AUDs. In provisioned mode, `accessResources` records invitations, app/policy and service token IDs, and the private credential file path, not its contents. Optional `ownerBootstrap` records the requested email and outcome.
 - `resources`: for each resource, its kind, create attempts, queue id and when it was created and observed
 - `secrets` and `operatorToken`: when the upload was attempted and where the token file was written (the path only)
 - `providerHistory`: each default provider change
@@ -288,9 +319,9 @@ A receipt written before 6.0 may also carry `epochFingerprint`. Nothing reads it
 
 ### wrangler.jsonc
 
-The installation config: the current template with the installation's own values for `name`, `account_id`, the vars and the queue names. Do not edit it.
+The installation config: the current template with the installation's own values for `name`, `account_id`, the vars, the queue names and `workers_dev`. Do not edit it.
 
-On `update`, a changed name, account, queue or value of a var the installer sets is refused as drift. The exception is `ANALYSIS_LANGUAGE`, which `update` itself changes. A var the template does not define is removed when `update` rewrites the file. `config` rewrites it without deploying.
+On `update`, a changed installation name, account or queue is refused as drift. Access settings change through `--change-access`, not by editing the config. A var the template does not define is removed when `update` rewrites the file. `config` rewrites it without deploying.
 
 ## update
 
@@ -323,9 +354,21 @@ Any difference stops `update` with exit 2 and `error: drift detected; nothing wa
 - `--import-target`
 - a provider change without `--change-provider`
 - a key operation that does not fit the receipt, for example adding a key already recorded
-- `--analysis-language` with an operation that does not deploy
 
-`update` never creates or deletes a resource, and never changes the generated secrets or the epoch.
+Outside explicitly requested Access provisioning, `update` never creates resources. It never deletes resources or changes the generated Worker secrets or epoch.
+
+### Change Access
+
+For manual Access, use `update --change-access` with the changed team or AUD flags; the other values come from the receipt. For provisioned Access, set `CF_ACCESS_ADMIN_TOKEN` and use, for example:
+
+```bash
+npm run setup:cloudflare -- update --install acme --env production --yes \
+  --change-access --access-emails owner@example.org,colleague@example.org
+```
+
+This replaces the complete invitation list, including any previous domain invitations. Supply both flags to keep both kinds. Omit both to keep the recorded list. Plain updates do not need the Access admin token.
+
+To rotate the operator service secret, add `--service-token-file <new-private-file>` to this command. Cloudflare keeps the client ID and expires the previous secret immediately. Repeating the command with the last delivered path does not rotate twice or overwrite a file. After an interruption, rerun the same update. A pending delivery records a digest only until the installer recognizes the file it wrote; a copy of the old credentials is not accepted. If an Access app or token create reply was lost before its ID was recorded, inspect the resource in Zero Trust: a matching name alone is not adopted.
 
 ### What update prints
 
@@ -492,10 +535,10 @@ Use it to make `CLOUDFLARE_INSTALL_CONFIG` for [deploying from GitHub Actions](#
 ## Verify
 
 ```bash
-npm run setup:cloudflare -- verify --install acme --env production [--json] [--wait-seconds <n>]
+npm run setup:cloudflare -- verify --install acme --env production [--json] [--wait-seconds <n>] [--verify-access-edge]
 ```
 
-`verify` reads `/api/health/ready` and `/api/config/readiness` at the Worker's own `workers.dev` address. When the web address is a custom domain, it reads them there too, and both must agree. It also compares the local installation config with the receipt. It never signs in, writes, starts work or calls a provider, and never prints secrets.
+`verify` reads `/api/health/ready` and `/api/config/readiness` at the custom origin when `workers_dev: false`. If its former workers.dev address is known, the readiness path there must be gone (404, 410 or no DNS record); a timeout is not proof of closure. On a workers.dev installation it still checks the Worker's own address. On a custom Access origin, or with `--verify-access-edge`, it additionally checks that anonymous requests to `/` and `/p` get HTML and `/studies` redirects to the configured team's HTTPS origin or returns 401/403. It also compares the local installation config with the receipt. It never signs in, writes, starts work or calls a provider, and never prints secrets.
 
 It prints one line for each check, then a result:
 
@@ -525,12 +568,12 @@ Without the management token, `verify` says it did not read the gateway.
 | `CONFIG MISMATCH` | 1 | The local installation config does not match the receipt. |
 | `AI GATEWAY MISMATCH (settings break the policy, or logs are stored)` | 1 | A gateway check failed. |
 
-Without a recorded `workers.dev` address of this Worker, `verify` reports not ready.
+For older custom-domain receipts created with workers.dev still enabled, run `resume --yes` with the installation identity to deploy the cutover once. A closed workers.dev address is not required in the receipt. Without a recorded address on an installation that still enables workers.dev, `verify` reports not ready.
 
 ### verify --config
 
 ```bash
-npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--json]
+npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
 ```
 
 This form checks a deploy made outside the installer, such as from GitHub Actions. It reads no receipt and writes nothing.
@@ -540,7 +583,7 @@ It checks that:
 - the required vars are set and `WORKSPACE_BOOTSTRAP` is empty
 - the gateway account ID is 32 lowercase hex characters and the gateway ID is not `default`
 - `WORKSPACE_ID` is `ws_` and 32 hex characters, the jurisdiction is `eu`, `fedramp` or empty, and `APP_BASE_URL` is HTTPS
-- `APP_BASE_URL` passes the same readiness checks as `verify`
+- the config does not leave `workers_dev: true` on a custom origin; `APP_BASE_URL` passes the same readiness and anonymous Access checks as `verify`
 
 It also reports any difference from the current template. A leftover `AI_TRANSPORT` var is ignored.
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import {
   ACCESS_AUD_PATTERN,
+  customWorkersDevProblem,
   ACCESS_TEAM_DOMAIN_PATTERN,
   RECOVERY_EPOCH_PATTERN,
   SECRET_PLACEHOLDERS,
@@ -380,6 +381,8 @@ function validateWranglerConfig(checks, wrangler) {
     return;
   }
   const { config } = wrangler;
+  const subdomain = customWorkersDevProblem(config);
+  if (subdomain) checks.push(check('error', 'wrangler.workers_dev.custom_origin', subdomain));
 
   validateWorkspaceStoreBinding(checks, config);
   validateAnalysisQueue(checks, config);

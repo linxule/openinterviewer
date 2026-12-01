@@ -2,10 +2,8 @@
 // readiness endpoints plus the local installation config. It never
 // authenticates, writes, dispatches work or calls a provider.
 //
-// The Worker is probed through its own workers.dev URL, which the deploy
-// output ties to this Worker's name (model.isOwnWorkersDevHost). A custom
-// origin is probed separately: nothing in these endpoints proves which
-// Worker serves it.
+// A closed workers.dev hostname is a negative check, never the canonical
+// readiness target. Public endpoints alone cannot prove which Worker owns a route.
 
 import { setTimeout as sleep } from 'node:timers/promises';
 import { accessVarProblems, bootstrapProblems, gatewayVarProblems, missingInstallationVars } from '../deploy.mjs';
@@ -15,7 +13,9 @@ import {
   JURISDICTIONS,
   PROVIDER_KEYS,
   REFUSED,
+  customWorkersDevProblem,
   isOwnWorkersDevHost,
+  isWorkersDevOrigin,
   validateOrigin,
   WORKSPACE_ID_PATTERN,
 } from './model.mjs';
@@ -44,7 +44,7 @@ export const CONFIG_LIMITATIONS = [
   'Only APP_BASE_URL is probed: without a receipt the Worker\'s own workers.dev URL is unknown, so another Worker answering that origin would look the same.',
 ];
 
-export const CUSTOM_ORIGIN_LIMITATION = 'Routing of the custom origin to this Worker is not proven: the Worker is checked through its own workers.dev URL and the origin separately, and another Worker answering the origin would look the same.';
+export const CUSTOM_ORIGIN_LIMITATION = 'Routing of the custom origin to this Worker is not proven: another Worker answering the public readiness endpoints would look the same.';
 
 /** The installation's Cloudflare AI Gateway: what verify cannot establish. */
 export const GATEWAY_LIMITATION = 'AI Gateway pass-through per provider is not exercised: no request reaches a provider through the gateway, and the bound Run token is not probed (its value is not readable).';
@@ -55,7 +55,7 @@ export const GATEWAY_CONFIG_UNCHECKED_LIMITATION = `AI Gateway settings and stor
 export function limitationsFor(receipt, { gatewayChecked }) {
   return [
     ...LIMITATIONS,
-    ...(receipt.workersDevUrl && receipt.origin && receipt.origin !== receipt.workersDevUrl ? [CUSTOM_ORIGIN_LIMITATION] : []),
+    ...(receipt.origin && !isWorkersDevOrigin(receipt.origin) ? [CUSTOM_ORIGIN_LIMITATION] : []),
     GATEWAY_LIMITATION,
     ...(gatewayChecked ? [] : [GATEWAY_UNCHECKED_LIMITATION]),
   ];
@@ -160,8 +160,7 @@ export async function pollDeployment(origin, { waitSeconds, accept }) {
 }
 
 /** Local check: the installation config still carries the receipt's identity. */
-export function checkInstallationConfig({ template, receipt, configPath }) {
-  const actual = readInstallationConfig(configPath);
+function checkInstallationConfig({ template, receipt, configPath, actual }) {
   if (!actual) return { ok: false, diffs: [`installation config ${configPath} is missing`], templateDrift: [] };
   const bootstrap = receipt.phases?.['workspace-init'] ? '' : receipt.bootstrap;
   const expected = buildInstallationConfig(template, receipt, { bootstrap });
@@ -179,6 +178,7 @@ export function checkInstallationConfig({ template, receipt, configPath }) {
   ];
   const pick = (identity) => ({ ...identity, vars: Object.fromEntries(owned.map((name) => [name, identity.vars[name]])) });
   const diffs = identityDiff(pick(installationIdentity(expected)), pick(installationIdentity(actual)));
+  if (actual.workers_dev !== expected.workers_dev) diffs.push(`workers_dev: expected ${expected.workers_dev}, found ${actual.workers_dev}`);
   if (!receipt.access) {
     diffs.push('receipt has no Cloudflare Access settings recorded (upgrade with update --access-team-domain ... --access-aud ... --access-operator-aud ...)');
   }
@@ -196,48 +196,88 @@ export function ownWorkerUrl(receipt) {
   }
 }
 
-/**
- * Probe the Worker (workers.dev) and, when it differs, the origin. Status:
- * config-mismatch, then a missing Worker URL (not-ready), then gateway-mismatch
- * (the installation's gateway breaks the policy or stores logs, checked only
- * with `gatewayApi`), then the shared status of both probes; probes that
- * disagree are not-ready.
- */
-export async function verifyInstallation({ template, receipt, configPath, waitSeconds = 0, acceptHeld = false, gatewayApi = null }) {
-  const config = checkInstallationConfig({ template, receipt, configPath });
+/** No credentials, redirects or response bodies leave these probes. */
+async function accessEdgeChecks(origin, teamDomain) {
+  const checks = [];
+  for (const [label, pathname] of Object.entries({ landing: '/', participant: '/p', researcher: '/studies' })) {
+    let reply;
+    try {
+      reply = await fetch(new URL(pathname, origin), {
+        redirect: 'manual', headers: { accept: 'text/html' }, signal: AbortSignal.timeout(10_000),
+      });
+      await reply.body?.cancel();
+    } catch { /* reported as unreachable */ }
+    const status = reply?.status ?? 0;
+    let ok;
+    if (pathname === '/studies') {
+      const location = reply?.headers.get('location');
+      const redirect = location && URL.parse(location, origin);
+      ok = [401, 403].includes(status) || ([301, 302, 303, 307, 308].includes(status) && redirect?.origin === `https://${teamDomain}`);
+    } else {
+      ok = status === 200 && /^text\/html\b/i.test(reply.headers.get('content-type') ?? '');
+    }
+    checks.push({ id: `access.${label}`, ok: Boolean(ok), detail: `${pathname}: ${status ? 'HTTP ' + status : 'unreachable'}` });
+  }
+  return checks;
+}
+
+async function closedHostnameCheck(url) {
+  let ok = false, detail;
+  try {
+    const response = await fetch(new URL('/api/health/ready', url), { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+    await response.body?.cancel();
+    ok = [404, 410].includes(response.status);
+    detail = `HTTP ${response.status}`;
+  } catch (error) {
+    ok = error.cause?.code === 'ENOTFOUND';
+    detail = ok ? 'no DNS record' : 'could not confirm closure';
+  }
+  return { id: 'worker.workersDevClosed', ok, detail };
+}
+
+/** Wait for an edge configuration change to propagate within the remaining verification budget. */
+async function edgeChecks({ origin, teamDomain, probeAccess, closedUrl, deadline }) {
+  let delay = 500;
+  for (;;) {
+    const checks = probeAccess ? await accessEdgeChecks(origin, teamDomain) : [];
+    if (closedUrl) checks.push(await closedHostnameCheck(closedUrl));
+    const remaining = deadline - Date.now();
+    if (checks.every((c) => c.ok) || remaining <= 0) return checks;
+    await sleep(Math.min(remaining, delay));
+    delay = Math.min(10_000, delay * 2);
+  }
+}
+
+export async function verifyInstallation({ template, receipt, configPath, waitSeconds = 0, acceptHeld = false, gatewayApi = null, verifyAccessEdge = false }) {
+  const actual = readInstallationConfig(configPath);
+  const config = checkInstallationConfig({ template, receipt, configPath, actual });
   const accept = (evaluation) => evaluation.status === 'ready' || (acceptHeld && evaluation.status === 'held-maintenance');
   const workerUrl = ownWorkerUrl(receipt);
+  const closed = actual?.workers_dev === false;
   const deadline = Date.now() + waitSeconds * 1000;
-  const remaining = () => Math.max(0, (deadline - Date.now()) / 1000);
-  const checks = [];
-  const targets = [];
+  const checks = [], targets = [], readinessErrors = [];
   let terminal = null;
-  const readinessErrors = [];
 
-  if (!workerUrl) {
+  const endpoints = [];
+  if (!closed && workerUrl) endpoints.push({ role: 'worker', url: workerUrl });
+  if (receipt.origin && (closed || receipt.origin !== workerUrl)) endpoints.push({ role: 'origin', url: receipt.origin });
+  if (!closed && !workerUrl) {
     checks.push({ id: 'worker.url', ok: false, detail: `no workers.dev URL of ${receipt.names.worker} is recorded; the origin cannot be tied to this Worker` });
-  } else {
-    const worker = await pollDeployment(workerUrl, { waitSeconds: remaining(), accept });
-    targets.push({ role: 'worker', url: workerUrl, status: worker.status });
-    checks.push(...worker.checks);
-    readinessErrors.push(...worker.errors);
-    terminal = worker.terminal;
   }
-  if (receipt.origin && receipt.origin !== workerUrl) {
-    const origin = await pollDeployment(receipt.origin, { waitSeconds: remaining(), accept });
-    targets.push({ role: 'origin', url: receipt.origin, status: origin.status });
-    checks.push(...origin.checks.map((check) => ({ ...check, id: `origin.${check.id}` })));
-    for (const code of origin.errors) if (!readinessErrors.includes(code)) readinessErrors.push(code);
-    terminal ??= origin.terminal;
-    if (workerUrl) {
-      const [worker] = targets;
-      checks.push({
-        id: 'origin.agreesWithWorker',
-        ok: origin.status === worker.status,
-        detail: `origin ${origin.status}, workers.dev ${worker.status}`,
-      });
-    }
+  for (const { role, url } of endpoints) {
+    const result = await pollDeployment(url, { waitSeconds: Math.max(0, (deadline - Date.now()) / 1000), accept });
+    targets.push({ role, url, status: result.status });
+    checks.push(...result.checks.map((c) => role === 'origin' && !closed ? { ...c, id: 'origin.' + c.id } : c));
+    for (const code of result.errors) if (!readinessErrors.includes(code)) readinessErrors.push(code);
+    terminal ??= result.terminal;
   }
+  if (targets.length === 2) {
+    const [worker, origin] = targets;
+    checks.push({ id: 'origin.agreesWithWorker', ok: worker.status === origin.status, detail: `origin ${origin.status}, workers.dev ${worker.status}` });
+  }
+  const probeAccess = verifyAccessEdge || (receipt.origin && !isWorkersDevOrigin(receipt.origin) && receipt.access);
+  const edge = await edgeChecks({ origin: receipt.origin, teamDomain: receipt.access?.teamDomain, probeAccess, closedUrl: closed && workerUrl, deadline });
+  checks.push(...edge);
 
   const gatewayChecked = Boolean(gatewayApi);
   const gateway = gatewayChecked ? await gatewayChecks({ receipt, api: gatewayApi }) : [];
@@ -245,7 +285,7 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
 
   let status;
   if (!config.ok) status = 'config-mismatch';
-  else if (!workerUrl) status = 'not-ready';
+  else if ((!closed && !workerUrl) || !targets.length || edge.some((c) => !c.ok)) status = 'not-ready';
   else if (gateway.some((check) => !check.ok)) status = 'gateway-mismatch';
   else status = targets.every((target) => target.status === targets[0].status) ? targets[0].status : 'not-ready';
   return {
@@ -256,7 +296,7 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
     workersDevUrl: workerUrl,
     worker: receipt.names.worker,
     status,
-    ok: config.ok && Boolean(workerUrl) && accept({ status }),
+    ok: config.ok && accept({ status }),
     targets,
     checks,
     readinessErrors,
@@ -293,6 +333,8 @@ export function checkDeployedConfig({ template, config }) {
       diffs.push(`vars.APP_BASE_URL: ${error.message.replace(/^invalid --origin: /, '')}`);
     }
   }
+  const subdomain = customWorkersDevProblem(config);
+  if (subdomain) diffs.push(subdomain);
   return { ok: diffs.length === 0, diffs, templateDrift: configDrift(template, config), origin };
 }
 
@@ -302,7 +344,7 @@ export function checkDeployedConfig({ template, config }) {
  * without a receipt. A held workspace settles the wait (as for update) and is
  * reported as held-maintenance. Nothing is authenticated or written.
  */
-export async function verifyConfiguredOrigin({ template, configPath, waitSeconds = 0 }) {
+export async function verifyConfiguredOrigin({ template, configPath, waitSeconds = 0, verifyAccessEdge = false }) {
   let config;
   try {
     config = readInstallationConfig(configPath);
@@ -319,14 +361,21 @@ export async function verifyConfiguredOrigin({ template, configPath, waitSeconds
   let readinessErrors = [];
   let terminal = null;
   let probed = null;
+  let edge = [];
+  const deadline = Date.now() + waitSeconds * 1000;
   if (local.origin) {
     probed = await pollDeployment(local.origin, { waitSeconds, accept });
     targets.push({ role: 'origin', url: local.origin, status: probed.status });
     checks.push(...probed.checks);
     readinessErrors = probed.errors;
     terminal = probed.terminal;
+    edge = await edgeChecks({
+      origin: local.origin, teamDomain: config.vars.CF_ACCESS_TEAM_DOMAIN,
+      probeAccess: verifyAccessEdge || (!isWorkersDevOrigin(local.origin) && config.vars.CF_ACCESS_TEAM_DOMAIN), deadline,
+    });
+    checks.push(...edge);
   }
-  const status = local.ok ? probed.status : 'config-mismatch';
+  const status = !local.ok ? 'config-mismatch' : edge.some((c) => !c.ok) ? 'not-ready' : probed.status;
   return {
     command: 'verify',
     source: 'config',

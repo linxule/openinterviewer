@@ -12,9 +12,10 @@ import {
   ftruncateSync,
   lstatSync,
   openSync,
+  readFileSync,
   realpathSync,
   statSync,
-  writeSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import {
@@ -155,7 +156,7 @@ export function composeSecretSet({ supplied, providerKeys, epoch }) {
   return values;
 }
 
-function realpathOfExistingAncestor(target) {
+export function realpathOfExistingAncestor(target) {
   let current = path.resolve(target);
   const rest = [];
   while (!existsSync(current)) {
@@ -169,7 +170,7 @@ function realpathOfExistingAncestor(target) {
 
 function isInside(child, parent) {
   const relative = path.relative(parent, child);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
 }
 
 /**
@@ -179,21 +180,21 @@ function isInside(child, parent) {
  * not already exist unless this installation wrote it in an interrupted
  * attempt (`previousFile`). Returns { file, overwrite }.
  */
-export function resolveOperatorTokenFile(raw, { root, stateDir, previousFile }) {
+export function resolveTokenFile(raw, { root, stateDir, previousFile }, option = '--operator-token-file') {
   const target = path.resolve(raw);
   const parent = path.dirname(target);
-  if (!existsSync(parent)) throw refuse(`--operator-token-file directory ${parent} does not exist`);
+  if (!existsSync(parent)) throw refuse(`${option} directory ${parent} does not exist`);
   const real = path.join(realpathSync(parent), path.basename(target));
-  if (isInside(real, realpathSync(root))) throw refuse('--operator-token-file must be outside the repository');
-  if (isInside(real, realpathOfExistingAncestor(stateDir))) throw refuse('--operator-token-file must be outside the installer state directory');
+  if (isInside(real, realpathSync(root))) throw refuse(`${option} must be outside the repository`);
+  if (isInside(real, realpathOfExistingAncestor(stateDir))) throw refuse(`${option} must be outside the installer state directory`);
   const parentMode = statSync(parent).mode;
   if ((parentMode & 0o022) !== 0 && (parentMode & 0o1000) === 0) {
-    throw refuse(`--operator-token-file directory ${parent} is writable by other users without the sticky bit; choose a private directory`);
+    throw refuse(`${option} directory ${parent} is writable by other users without the sticky bit; choose a private directory`);
   }
   if (existsSync(target) || isSymlink(target)) {
     const stats = lstatSync(target);
-    if (!stats.isFile() || stats.isSymbolicLink()) throw refuse('--operator-token-file exists and is not a regular file');
-    if (previousFile !== target) throw refuse(`--operator-token-file ${target} already exists; choose a new path`);
+    if (!stats.isFile() || stats.isSymbolicLink()) throw refuse(`${option} exists and is not a regular file`);
+    if (previousFile !== target) throw refuse(`${option} ${target} already exists; choose a new path`);
     return { file: target, overwrite: true };
   }
   return { file: target, overwrite: false };
@@ -216,31 +217,52 @@ const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
  * interrupted attempt) must still be the same private regular file.
  * Either way the path was checked minutes earlier, so it is re-checked here.
  */
-export function writeOperatorTokenFile({ file, overwrite }, token) {
+export function writeTokenFile({ file, overwrite }, token, option = '--operator-token-file') {
   let fd;
   try {
     if (overwrite) {
       const before = lstatSync(file);
-      if (!before.isFile() || before.isSymbolicLink()) throw refuse(`--operator-token-file ${file} is no longer a regular file; refusing to write the token`);
+      if (!before.isFile() || before.isSymbolicLink()) throw refuse(`${option} ${file} is no longer a regular file; refusing to write the token`);
       fd = openSync(file, O_WRONLY | O_NOFOLLOW);
       const opened = fstatSync(fd);
       const ownerOk = typeof process.getuid !== 'function' || opened.uid === process.getuid();
       if (opened.ino !== before.ino || opened.dev !== before.dev || !opened.isFile() || opened.nlink !== 1 || !ownerOk) {
-        throw refuse(`--operator-token-file ${file} changed since it was checked; refusing to write the token`);
+        throw refuse(`${option} ${file} changed since it was checked; refusing to write the token`);
       }
       ftruncateSync(fd, 0);
     } else {
       fd = openSync(file, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0o600);
     }
     fchmodSync(fd, 0o600);
-    writeSync(fd, `${token}\n`);
+    writeFileSync(fd, `${token}\n`);
     fsyncSync(fd);
   } catch (error) {
     if (error instanceof InstallerError) throw error;
     if (error.code === 'EEXIST' || error.code === 'ELOOP') {
-      throw refuse(`--operator-token-file ${file} appeared or became a link after it was checked; refusing to write the token`);
+      throw refuse(`${option} ${file} appeared or became a link after it was checked; refusing to write the token`);
     }
     throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Read a previously delivered credential without following a link or reading a device. */
+export function readTokenFile(raw, ctx, option) {
+  const target = path.resolve(raw);
+  resolveTokenFile(raw, { root: ctx.root, stateDir: ctx.stateDir, previousFile: target }, option);
+  let fd;
+  try {
+    fd = openSync(target, fsConstants.O_RDONLY | O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > 16384
+      || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+      throw refuse(`${option} must be a private, regular file owned by you (mode 0600)`);
+    }
+    return readFileSync(fd, 'utf8').trim();
+  } catch (error) {
+    if (error instanceof InstallerError) throw error;
+    throw refuse(`cannot read ${option}; supply the private credential file from your records`);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

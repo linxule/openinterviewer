@@ -163,11 +163,11 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     ]);
     const receipt = sandbox.receipt();
     assert.equal(receipt.workersDevUrl, ORIGIN);
-    // workspace-init polls the Worker itself; verify probes the Worker and the origin.
+    // workspace-init polls the Worker itself; cutover closes it and verify uses the custom origin.
     assert.equal(state.http.requests[0].origin, ORIGIN, 'the first readiness request is workspace-init at the Worker');
     assert.deepEqual([...new Set(state.http.requests.map((request) => request.origin))].sort(), ['https://interviews.example.org', ORIGIN]);
     assert.match(run.stdout, /Routing of the custom origin to this Worker is not proven/);
-    assert.deepEqual(receipt.lastVerification.targets, [{ role: 'worker', status: 'ready' }, { role: 'origin', status: 'ready' }]);
+    assert.deepEqual(receipt.lastVerification.targets, [{ role: 'origin', status: 'ready' }]);
   });
 
   test('an explicit workers.dev origin that the deploy does not confirm is refused until corrected', async (t) => {
@@ -585,7 +585,7 @@ describe('setup:cloudflare origin binding and tool environment', { concurrency: 
     assert.match(staging.stdout, /Routing of the custom origin to this Worker is not proven/);
   });
 
-  test('an unrouted custom origin does not block workspace initialization; verify waits for routing', async (t) => {
+  test('an unrouted custom origin does not block workspace initialization; cutover waits for routing', async (t) => {
     const origin = 'https://interviews.example.org';
     const sandbox = await createSandbox(t, { state: { http: { forceNotReady: false, requests: [], unroutedHosts: ['interviews.example.org'] } } });
     const first = await sandbox.run('apply', applyArgs(sandbox, { extra: ['--origin', origin] }), { input: stdinSecrets() });
@@ -593,14 +593,14 @@ describe('setup:cloudflare origin binding and tool environment', { concurrency: 
     assert.match(first.stderr, /A custom origin must be routed to oi-acme/);
     const receipt = sandbox.receipt();
     assert.ok(receipt.phases['workspace-init']);
-    assert.ok(receipt.phases['bootstrap-clear']);
+    assert.equal(receipt.phases['bootstrap-clear'], undefined);
     assert.equal(receipt.phases.verify, undefined);
     assert.equal(Object.keys(sandbox.state().objects).length, 1);
     const deploys = sandbox.state().deploys.length;
     sandbox.update((state) => { state.http.unroutedHosts = []; });
     const resumed = await sandbox.run('resume', ['--install', 'acme', '--env', 'production', '--yes']);
     assert.equal(resumed.code, 0, resumed.output);
-    assert.equal(sandbox.state().deploys.length, deploys, 'routing needed no further deploy');
+    assert.equal(sandbox.state().deploys.length, deploys + 1, 'cutover cleared bootstrap and closed workers.dev after routing');
   });
 
   // Staging 2026-09-24: right after the secret upload the workspace object
@@ -630,23 +630,16 @@ describe('setup:cloudflare origin binding and tool environment', { concurrency: 
     assert.equal(workerProbes.length, 1, 'no second probe after a terminal code');
   });
 
-  test('verify reports not-ready when the origin and the Worker disagree', async (t) => {
+  test('verify reports not-ready if a closed workers.dev address serves the app again', async (t) => {
     const origin = 'https://interviews.example.org';
     const sandbox = await createSandbox(t);
     assert.equal((await sandbox.run('apply', applyArgs(sandbox, { extra: ['--origin', origin] }), { input: stdinSecrets() })).code, 0);
-    // The Worker's own workspace is gone while something else still answers the origin.
-    sandbox.update((state) => {
-      state.objects = {};
-      state.workers.impostor = { ...structuredClone(state.workers['oi-acme']), vars: { ...state.workers['oi-acme'].vars, WORKSPACE_BOOTSTRAP: 'open' } };
-      const { 'oi-acme': own, ...rest } = state.workers;
-      state.workers = { impostor: rest.impostor, 'oi-acme': own };
-    });
+    sandbox.update((state) => { state.workers['oi-acme'].workers_dev = true; });
     const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
     assert.equal(run.code, 1, run.output);
     const result = JSON.parse(run.stdout);
-    assert.deepEqual(result.targets.map(({ role, status }) => [role, status]), [['worker', 'not-ready'], ['origin', 'ready']]);
-    assert.equal(result.checks.find((check) => check.id === 'origin.agreesWithWorker').ok, false);
-    assert.deepEqual(result.readinessErrors, ['workspace_uninitialized']);
+    assert.deepEqual(result.targets, [{ role: 'origin', url: origin, status: 'ready' }]);
+    assert.equal(result.checks.find((check) => check.id === 'worker.workersDevClosed').ok, false);
   });
 
   test('a completed installation whose workspace is gone can be re-bootstrapped deliberately', async (t) => {

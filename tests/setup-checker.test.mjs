@@ -87,6 +87,19 @@ function errorCodes(report) {
   return report.checks.filter((item) => item.status === 'error').map((item) => item.code);
 }
 
+test('a configured custom origin closes workers.dev; a workers.dev origin and the blank template do not', () => {
+  const config = validWranglerConfig();
+  config.workers_dev = true;
+  for (const origin of ['', validEnv().APP_BASE_URL]) {
+    config.vars.APP_BASE_URL = origin;
+    assert.deepEqual(errorCodes(setupReport({ config })), []);
+  }
+  config.vars.APP_BASE_URL = 'https://interviews.example.org';
+  assert.deepEqual(errorCodes(setupReport({ config })), ['wrangler.workers_dev.custom_origin']);
+  config.workers_dev = false;
+  assert.deepEqual(errorCodes(setupReport({ config })), []);
+});
+
 test('a complete setup passes', () => {
   const report = setupReport();
   assert.equal(report.ok, true, JSON.stringify(report.checks));

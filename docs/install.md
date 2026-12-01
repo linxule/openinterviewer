@@ -1,6 +1,6 @@
 # Install OpenInterviewer
 
-This guide takes you from a Cloudflare account to a signed-in installation of OpenInterviewer. You run the installer from a terminal on your own computer. It creates everything in your Cloudflare account and tells you the web address where you sign in.
+This guide takes you from a Cloudflare account to a signed-in installation of OpenInterviewer. You run the installer from a terminal on your own computer. It creates the Worker and research workspace in your Cloudflare account. You attach the custom domain where researchers sign in and participants join.
 
 You do not need to be a developer. You do need to copy commands into a terminal and keep a few secrets safe.
 
@@ -27,6 +27,7 @@ The Run token must be at least 32 characters with no spaces. It can send through
 ## What it costs
 
 - Cloudflare charges for the Workers Paid plan. Storage, requests and background analysis count against that plan.
+- Participants bypass Access and use none of the [50 free Zero Trust seats](https://www.cloudflare.com/sase/products/access/). Access seats are for people who sign in, not for participant links.
 - Your AI provider charges for each interview turn and each analysis, to the API key you supply.
 - If a study uses voice transcribed by the installation, Cloudflare Workers AI charges for each audio minute after a free daily allowance.
 
@@ -86,13 +87,24 @@ You will use 3 choices in every command that follows:
 
 The storage choice covers the database that holds your studies and interviews. It does not control where Cloudflare runs requests or where your AI provider processes interview text. Cloudflare AI Gateway may process your installation's AI requests anywhere, including outside the European Union, whichever option you choose. The consent page does not say this. To tell participants, write it in your [consent text](research-guide.md#write-your-consent-text).
 
-### 6. Preview what the installer will create
+### 6. Choose who can sign in and preview the installation
 
-This example uses the name `acme`, the provider `gemini` and EU storage. Replace them with your own choices.
+For automatic setup, use a custom domain and list the researchers who should be able to sign in. The public pages and participant interviews do not require a seat. A domain invitation admits **every** email address at that domain; use individual addresses if you want to limit seats.
+
+Create an API token for the installation's account with Access: Organizations Read, Access: Apps and Policies Write, and Access: Service Tokens Write. Give it to the installer in this terminal, not as a command-line argument:
 
 ```bash
-npm run setup:cloudflare -- plan --install acme --env production --provider gemini --jurisdiction eu
+read -rs CF_ACCESS_ADMIN_TOKEN && export CF_ACCESS_ADMIN_TOKEN
 ```
+
+Paste the token and press Enter. The installer uses it to discover your Zero Trust team and manage the installation's Access apps; it does not store it or give it to the Worker. Replace the host and email in this example with yours:
+
+```bash
+npm run setup:cloudflare -- plan --install acme --env production --provider gemini --jurisdiction eu \
+  --origin https://interviews.example.org --access-emails you@example.org
+```
+
+If you already manage Access in the dashboard, skip the Access admin token and use your existing team hostname and two application AUDs instead. The [manual Access instructions](operations/installer.md#manual-access) give the paths and policies to configure.
 
 This changes nothing. It shows:
 
@@ -116,21 +128,21 @@ Paste the management token and press Enter. Nothing appears while you paste. The
 
 ### 8. Install
 
-Choose where the installer should save your operator token. The operator token lets you run maintenance commands later, such as backups. The installer writes it once to a new file. The file must be outside the `openinterviewer` folder, and must not exist yet. The [installer reference](operations/installer.md#where-the-operator-token-goes) lists the other rules. This example puts it in your home folder:
+Choose two new files outside the checkout: one for the maintenance bearer token and one for the operator's Access service credentials. The installer writes both privately (mode 0600). Include the future owner in your invitations; naming the owner does not grant them Access sign-in.
 
 ```bash
 npm run setup:cloudflare -- apply --install acme --env production \
-  --origin https://interviews.example.org \
-  --access-team-domain acme.cloudflareaccess.com \
-  --access-aud <researcher-app-aud> \
-  --access-operator-aud <operator-app-aud> \
-  --provider gemini --jurisdiction eu \
+  --origin https://interviews.example.org --access-emails you@example.org \
+  --provider gemini --jurisdiction eu --owner-email you@example.org \
+  --service-token-file ~/openinterviewer-acme-service.json \
   --operator-token-file ~/openinterviewer-acme-operator-token --yes
 ```
 
+Alternatively, manual Access uses `--access-team-domain <team>.cloudflareaccess.com --access-aud <researcher-aud> --access-operator-aud <operator-aud>` in place of the invitation flags. For automatic owner bootstrap in manual mode, supply the existing operator service credentials as described in the [installer reference](operations/installer.md#first-owner).
+
 The installer asks for your provider key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`), your AI Gateway Run token (`CF_AI_GATEWAY_TOKEN`), and any installation credentials not passed on standard input. Nothing appears while you type or paste.
 
-The installer then creates your installation step by step and prints a line for each step. One line says:
+The installer then creates your installation step by step. When it waits for the custom domain, [attach the domain to your Worker](#use-your-own-web-address) in Cloudflare. One line says:
 
 ```text
 OPERATOR_TOKEN written once to /Users/you/openinterviewer-acme-operator-token (mode 0600). Move it into your password manager.
@@ -147,23 +159,19 @@ followed by lines for the Worker, AI Gateway, version and receipt. The URL is yo
 
 If you keep your secrets in a password manager that can print them, you can pass them on standard input instead of typing them. Add `--secrets-stdin` and send a JSON object with the names above. The [installer reference](operations/installer.md#credentials) describes it.
 
-### 9. Bootstrap the first installation owner and sign in
+### 9. Sign in as the first installation owner
 
-1. Using a Cloudflare Access service token (`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`) for the operator Access application and the `OPERATOR_TOKEN` written in step 8, bootstrap the first installation owner:
+If you passed `--owner-email`, the installer has already called the bootstrap endpoint. If an owner already existed it reports that and leaves ownership unchanged. If you omitted the option, run `npm run operator:cloudflare -- bootstrap-owner --email you@example.org --origin https://interviews.example.org` and supply the service credentials and bearer token at its protected prompts.
 
-   ```bash
-   npm run operator:cloudflare -- bootstrap-owner --email you@example.org --origin https://interviews.example.org
-   ```
-
-2. Open `https://interviews.example.org/studies` in a browser.
-3. Sign in through Cloudflare Access with `you@example.org` (using a one-time code or an identity provider configured in Cloudflare Zero Trust).
-4. Set your display name on first visit, then select **Create project** to create your first project and invite teammates as **Owner**, **Can edit** or **Can read**.
+1. Open `https://interviews.example.org/studies`.
+2. Sign in with the owner's invited email using your Zero Trust identity provider or one-time code.
+3. Set your display name and select **Create project** to create your first project.
 
 ## Keep your records safe
 
 The installer keeps its records of your installation in the folder `cloudflare/installations` inside `openinterviewer`. Keep that folder, and back it up. You need it to update, check or repair the installation. It holds no passwords or keys.
 
-Move the operator token from its file to somewhere safe, such as a password manager, then delete the file.
+After bootstrap, move the bearer token and both values from the service JSON into your password manager. Removing the local credential files does not remove the service token or require another rotation.
 
 ## Check your installation later
 
@@ -177,7 +185,7 @@ The [operator runbook](operations/runbook.md#check-that-an-installation-is-worki
 
 ## Use your own web address
 
-To use your own domain instead of the `workers.dev` address, add `--origin` followed by the full address, such as `--origin https://interviews.example.org`, to the `apply` command in step 8. Before the installation can pass its final check, you must route that domain to the installation's Worker in the Cloudflare dashboard: open the Worker, then **Settings**, then **Domains & Routes**. The installer stops and tells you this if the domain is not routed yet.
+Attach the host you passed with `--origin` to this installation's Worker in Cloudflare: open the Worker, then **Settings → Domains & Routes → Add → Custom Domain**. The first deploy temporarily enables the Worker's own `workers.dev` address to initialize its workspace. Once the custom host answers, the installer clears bootstrap and disables that alternate address. If setup timed out waiting for routing, attach the domain and rerun the same command. Subsequent deploys keep `workers_dev: false`.
 
 ## If the install stops part way
 

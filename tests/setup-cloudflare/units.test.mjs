@@ -24,9 +24,9 @@ import {
   generateEpoch,
   generateSecret,
   generateWorkspaceId,
-  resolveOperatorTokenFile,
+  resolveTokenFile,
   validateSuppliedSecret,
-  writeOperatorTokenFile,
+  writeTokenFile,
 } from '../../scripts/cloudflare/installer/secrets.mjs';
 import { CLOCK_SKEW_MS, queueOwnership, workerOwnership } from '../../scripts/cloudflare/installer/ownership.mjs';
 import { buildInstallationConfig, configDrift, newReceipt, receiptProblem } from '../../scripts/cloudflare/installer/state.mjs';
@@ -228,27 +228,27 @@ test('the operator token file must live outside the repository and state directo
   const dir = mkdtempSync(path.join(os.tmpdir(), 'oi-token-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const stateDir = path.join(dir, 'state');
-  assert.throws(() => resolveOperatorTokenFile(path.join(ROOT, 'token.txt'), { root: ROOT, stateDir }), /outside the repository/);
-  assert.throws(() => resolveOperatorTokenFile(path.join(ROOT, 'cloudflare', 'token.txt'), { root: ROOT, stateDir }), /outside the repository/);
-  assert.throws(() => resolveOperatorTokenFile(path.join(dir, 'missing', 'token.txt'), { root: ROOT, stateDir }), /does not exist/);
-  assert.throws(() => resolveOperatorTokenFile(path.join(dir, 'token.txt'), { root: ROOT, stateDir: dir }), /state directory/);
+  assert.throws(() => resolveTokenFile(path.join(ROOT, 'token.txt'), { root: ROOT, stateDir }), /outside the repository/);
+  assert.throws(() => resolveTokenFile(path.join(ROOT, 'cloudflare', 'token.txt'), { root: ROOT, stateDir }), /outside the repository/);
+  assert.throws(() => resolveTokenFile(path.join(dir, 'missing', 'token.txt'), { root: ROOT, stateDir }), /does not exist/);
+  assert.throws(() => resolveTokenFile(path.join(dir, 'token.txt'), { root: ROOT, stateDir: dir }), /state directory/);
   const existing = path.join(dir, 'existing.txt');
   writeFileSync(existing, 'x');
-  assert.throws(() => resolveOperatorTokenFile(existing, { root: ROOT, stateDir }), /already exists/);
-  assert.deepEqual(resolveOperatorTokenFile(existing, { root: ROOT, stateDir, previousFile: existing }), { file: existing, overwrite: true });
-  assert.deepEqual(resolveOperatorTokenFile(path.join(dir, 'new.txt'), { root: ROOT, stateDir }), { file: path.join(dir, 'new.txt'), overwrite: false });
+  assert.throws(() => resolveTokenFile(existing, { root: ROOT, stateDir }), /already exists/);
+  assert.deepEqual(resolveTokenFile(existing, { root: ROOT, stateDir, previousFile: existing }), { file: existing, overwrite: true });
+  assert.deepEqual(resolveTokenFile(path.join(dir, 'new.txt'), { root: ROOT, stateDir }), { file: path.join(dir, 'new.txt'), overwrite: false });
   const link = path.join(dir, 'link.txt');
   symlinkSync(existing, link);
-  assert.throws(() => resolveOperatorTokenFile(link, { root: ROOT, stateDir, previousFile: link }), /not a regular file/);
+  assert.throws(() => resolveTokenFile(link, { root: ROOT, stateDir, previousFile: link }), /not a regular file/);
   const dangling = path.join(dir, 'dangling.txt');
   symlinkSync(path.join(dir, 'nowhere.txt'), dangling);
-  assert.throws(() => resolveOperatorTokenFile(dangling, { root: ROOT, stateDir }), /not a regular file/);
+  assert.throws(() => resolveTokenFile(dangling, { root: ROOT, stateDir }), /not a regular file/);
   const shared = path.join(dir, 'shared');
   mkdirSync(shared);
   chmodSync(shared, 0o777);
-  assert.throws(() => resolveOperatorTokenFile(path.join(shared, 'token.txt'), { root: ROOT, stateDir }), /writable by other users without the sticky bit/);
+  assert.throws(() => resolveTokenFile(path.join(shared, 'token.txt'), { root: ROOT, stateDir }), /writable by other users without the sticky bit/);
   chmodSync(shared, 0o1777);
-  assert.equal(resolveOperatorTokenFile(path.join(shared, 'token.txt'), { root: ROOT, stateDir }).overwrite, false);
+  assert.equal(resolveTokenFile(path.join(shared, 'token.txt'), { root: ROOT, stateDir }).overwrite, false);
 });
 
 test('the operator token write never follows a link planted after the path was checked', (t) => {
@@ -259,33 +259,33 @@ test('the operator token write never follows a link planted after the path was c
 
   // Checked as new, then replaced by a symlink before the write.
   const fresh = path.join(dir, 'fresh.txt');
-  const checked = resolveOperatorTokenFile(fresh, { root: ROOT, stateDir: path.join(dir, 'state') });
+  const checked = resolveTokenFile(fresh, { root: ROOT, stateDir: path.join(dir, 'state') });
   symlinkSync(victim, fresh);
-  assert.throws(() => writeOperatorTokenFile(checked, 'token-value'), /appeared or became a link/);
+  assert.throws(() => writeTokenFile(checked, 'token-value'), /appeared or became a link/);
   assert.equal(readFileSync(victim, 'utf8'), 'original\n');
 
   // Checked as new, then created by someone else before the write.
   const raced = path.join(dir, 'raced.txt');
-  const racedCheck = resolveOperatorTokenFile(raced, { root: ROOT, stateDir: path.join(dir, 'state') });
+  const racedCheck = resolveTokenFile(raced, { root: ROOT, stateDir: path.join(dir, 'state') });
   writeFileSync(raced, 'planted\n');
-  assert.throws(() => writeOperatorTokenFile(racedCheck, 'token-value'), /appeared or became a link/);
+  assert.throws(() => writeTokenFile(racedCheck, 'token-value'), /appeared or became a link/);
   assert.equal(readFileSync(raced, 'utf8'), 'planted\n');
 
   // An overwrite target swapped for a symlink.
   const previous = path.join(dir, 'previous.txt');
   writeFileSync(previous, 'old-token\n', { mode: 0o600 });
-  const overwrite = resolveOperatorTokenFile(previous, { root: ROOT, stateDir: path.join(dir, 'state'), previousFile: previous });
+  const overwrite = resolveTokenFile(previous, { root: ROOT, stateDir: path.join(dir, 'state'), previousFile: previous });
   rmSync(previous);
   symlinkSync(victim, previous);
-  assert.throws(() => writeOperatorTokenFile(overwrite, 'token-value'), /no longer a regular file/);
+  assert.throws(() => writeTokenFile(overwrite, 'token-value'), /no longer a regular file/);
   assert.equal(readFileSync(victim, 'utf8'), 'original\n');
 
   // The normal paths still work, with mode 0600.
   const ok = path.join(dir, 'ok.txt');
-  writeOperatorTokenFile(resolveOperatorTokenFile(ok, { root: ROOT, stateDir: path.join(dir, 'state') }), 'token-one');
+  writeTokenFile(resolveTokenFile(ok, { root: ROOT, stateDir: path.join(dir, 'state') }), 'token-one');
   assert.equal(readFileSync(ok, 'utf8'), 'token-one\n');
   assert.equal(statSync(ok).mode & 0o777, 0o600);
-  writeOperatorTokenFile(resolveOperatorTokenFile(ok, { root: ROOT, stateDir: path.join(dir, 'state'), previousFile: ok }), 'token-two');
+  writeTokenFile(resolveTokenFile(ok, { root: ROOT, stateDir: path.join(dir, 'state'), previousFile: ok }), 'token-two');
   assert.equal(readFileSync(ok, 'utf8'), 'token-two\n');
 });
 

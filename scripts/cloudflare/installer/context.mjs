@@ -19,11 +19,13 @@ import {
   buildInstallationConfig,
   installPaths,
   listReceipts,
+  needsCustomCutover,
   writeInstallationConfig,
   writeReceipt,
 } from './state.mjs';
 import { FORWARDED_ENV, Wrangler, runDeploy, unforwardedEnvironment } from './tools.mjs';
 import { GatewayApi, adminTokenRequired, readAdminToken } from './gateway.mjs';
+import { pollDeployment } from './verify.mjs';
 
 export class Reporter {
   constructor({ json }) {
@@ -215,6 +217,15 @@ export async function deployInstallation(ctx, receipt, { purpose, artifact, prov
       hints: ['Only the initial, origin and workspace-init deploys may bootstrap a workspace. Check the receipt phases (docs/operations/installer.md, re-bootstrapping a workspace).'],
     });
   }
+  if (needsCustomCutover(receipt)) {
+    const heldOk = purpose === 'update' || receipt.bootstrap === 'recovery';
+    const accept = ({ status }) => status === 'ready' || (heldOk && status === 'held-maintenance');
+    ctx.out.step(`Waiting for ${receipt.origin} before closing workers.dev; attach the custom host to ${receipt.names.worker} under Domains & Routes`);
+    const origin = await pollDeployment(receipt.origin, { waitSeconds: ctx.waitSeconds, accept });
+    if (!accept(origin)) {
+      throw new InstallerError(`A custom origin must be routed to ${receipt.names.worker} before workers.dev is disabled; check ${receipt.origin} and rerun ${ctx.command}`);
+    }
+  }
   const config = writeConfig(ctx, receipt, { provider });
   const bootstrap = config.vars.WORKSPACE_BOOTSTRAP !== '';
   ctx.out.step(`Deploying ${config.name} (${purpose}; APP_BASE_URL ${config.vars.APP_BASE_URL || 'not set yet'}, WORKSPACE_BOOTSTRAP '${config.vars.WORKSPACE_BOOTSTRAP}')`);
@@ -255,6 +266,7 @@ export async function deployInstallation(ctx, receipt, { purpose, artifact, prov
     commit: artifact.commit,
     workerSha256: artifact.workerSha256,
     appBaseUrl: config.vars.APP_BASE_URL,
+    workersDev: config.workers_dev,
     bootstrap: config.vars.WORKSPACE_BOOTSTRAP,
     provider,
     providerKeys: [...receipt.providerKeys],
