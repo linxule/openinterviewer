@@ -1,3 +1,5 @@
+'use client'
+
 import { useCallback, useLayoutEffect, useRef } from 'react'
 
 /** What can take focus: an element, or a place's own way of focusing. */
