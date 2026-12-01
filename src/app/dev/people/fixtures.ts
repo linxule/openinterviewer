@@ -1,5 +1,6 @@
 // Synthetic in-memory People & Projects installation for `/dev/people` and unit tests.
 
+import { UNSERVED_INSTALLATION_PORT } from '@/components/installation/port';
 import { PeoplePortProvider, type PeoplePort } from '@/components/people';
 import type { MeReply } from '@/components/shell/port';
 import type { ResearcherPorts } from '@/components/shell/ports';
@@ -393,6 +394,8 @@ export function createPeopleMemoryFixture(
       listStudies: peoplePort.listStudies,
       createProject: peoplePort.createProject,
     },
+    people: peoplePort,
+    installation: UNSERVED_INSTALLATION_PORT,
     overview: {
       countInProgress: unserved,
       listInterviews: unserved,

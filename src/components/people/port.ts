@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from 'react';
 import type { SignedOut } from '@/components/shell/port';
-import { usePorts, type ResearcherPorts } from '@/components/shell/ports';
+import { usePorts } from '@/components/shell/ports';
 import type { MethodInput, MethodReply } from '@/lib/storage/methods';
 
 type WithoutServerFields<T> = T extends unknown ? Omit<T, 'actor' | 'now'> : never;
@@ -55,7 +55,7 @@ const PeoplePortContext = createContext<PeoplePort | null>(null);
 export const PeoplePortProvider = PeoplePortContext.Provider;
 
 export function usePeoplePort(): PeoplePort {
-  const fromShell = (usePorts() as ResearcherPorts & { people?: PeoplePort }).people;
   const fromLocal = useContext(PeoplePortContext);
-  return fromShell ?? fromLocal ?? UNSERVED_PEOPLE_PORT;
+  const fromShell = usePorts().people;
+  return fromLocal ?? fromShell;
 }

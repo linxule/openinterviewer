@@ -15,6 +15,8 @@ import type { InterviewsPort } from '@/components/interviews/port';
 import { memoryPort, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
 import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { MeReply } from '@/components/shell/port';
+import { UNSERVED_INSTALLATION_PORT } from '@/components/installation/port';
+import { UNSERVED_PEOPLE_PORT } from '@/components/people/port';
 import type { ResearcherPorts } from '@/components/shell/ports';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
@@ -349,6 +351,8 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
         return { status: 'created', project: view(project) };
       },
     },
+    people: UNSERVED_PEOPLE_PORT,
+    installation: UNSERVED_INSTALLATION_PORT,
     overview: {
       countInProgress: async (input) => readable(input.studyId)?.overview.countInProgress(input) ?? notFound,
       listInterviews: async (input) => readable(input.studyId)?.overview.listInterviews(input) ?? notFound,

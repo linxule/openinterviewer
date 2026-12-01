@@ -77,6 +77,8 @@ function replyHttpStatus(status: string): number {
     case 'conflict':
     case 'key-reused':
     case 'already-member':
+    case 'already-seeded':
+    case 'has-participant-data':
     case 'is-owner':
     case 'not-member':
     case 'last-owner':
@@ -121,7 +123,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   try {
-    const env = currentWorkerInvocation()?.env ?? {};
+    const env = currentWorkerInvocation()?.env ?? (process.env as WorkerEnv);
     const auth = await resolveResearcherActor(request, env);
     if (auth.status === 'unauthenticated') return noStoreJson({ status: 'signed-out' }, 401);
     if (auth.status === 'service-token') return noStoreJson({ status: 'forbidden' }, 403);

@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from 'react';
 import type { SignedOut } from '@/components/shell/port';
-import { usePorts, type ResearcherPorts } from '@/components/shell/ports';
+import { usePorts } from '@/components/shell/ports';
 import type { DeploymentConfigError } from '@/lib/deploymentConfig';
 import type { MethodInput, MethodReply } from '@/lib/storage/methods';
 
@@ -54,10 +54,12 @@ export type InstallationPort = {
   readonly readReadiness: () => Promise<InstallationReadinessReply | SignedOut>;
 };
 
-export async function fetchInstallationReadiness(): Promise<InstallationReadinessReply | SignedOut> {
+export async function fetchInstallationReadiness(
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): Promise<InstallationReadinessReply | SignedOut> {
   let response: Response;
   try {
-    response = await fetch('/api/installation/readiness', {
+    response = await fetchImpl('/api/installation/readiness', {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
@@ -98,7 +100,7 @@ export async function fetchInstallationReadiness(): Promise<InstallationReadines
 const unavailable = async () => ({ status: 'unavailable' as const });
 
 export const UNSERVED_INSTALLATION_PORT: InstallationPort = {
-  readReadiness: fetchInstallationReadiness,
+  readReadiness: () => fetchInstallationReadiness(),
   listInstallationOwners: unavailable,
   setInstallationOwner: unavailable,
   readSampleStatus: unavailable,
@@ -115,7 +117,7 @@ const InstallationPortContext = createContext<InstallationPort | null>(null);
 export const InstallationPortProvider = InstallationPortContext.Provider;
 
 export function useInstallationPort(): InstallationPort {
-  const fromShell = (usePorts() as ResearcherPorts & { installation?: InstallationPort }).installation;
   const fromLocal = useContext(InstallationPortContext);
-  return fromShell ?? fromLocal ?? UNSERVED_INSTALLATION_PORT;
+  const fromShell = usePorts().installation;
+  return fromLocal ?? fromShell;
 }

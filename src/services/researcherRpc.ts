@@ -5,7 +5,9 @@
 // table. A network or unparseable failure on a write answers `ambiguous`
 // because the commit may have happened; on a read it answers `unavailable`.
 
+import { fetchInstallationReadiness, type InstallationPort } from '@/components/installation/port';
 import type { InterviewsPort } from '@/components/interviews/port';
+import type { PeoplePort } from '@/components/people/port';
 import { requestPracticeTurn, type RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { MeReply, ShellPort, SignedOut } from '@/components/shell/port';
@@ -172,6 +174,7 @@ const INTERVIEW_METHODS = [
 
 export function createResearcherPorts(options: ResearcherRpcOptions = {}): ResearcherPorts {
   const rpc = createResearcherRpc(options);
+  const doFetch = options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
 
   const shell: ShellPort = {
     whoAmI: () => rpc.call('whoAmI'),
@@ -183,6 +186,40 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
     listProjects: () => rpc.call('listProjects'),
     listStudies: (input) => rpc.call('listStudies', input),
     createProject: (input) => rpc.call('createProject', input),
+  };
+
+  const people: PeoplePort = {
+    setName: (input) => rpc.call('setName', input),
+    listProjects: () => rpc.call('listProjects'),
+    createProject: (input) => rpc.call('createProject', input),
+    renameProject: (input) => rpc.call('renameProject', input),
+    deleteProject: (input) => rpc.call('deleteProject', input),
+    listStudies: (input) => rpc.call('listStudies', input),
+    moveStudy: (input) => rpc.call('moveStudy', input),
+    listMembers: (input) => rpc.call('listMembers', input),
+    addMember: (input) => rpc.call('addMember', input),
+    setRole: (input) => rpc.call('setRole', input),
+    removeMember: (input) => rpc.call('removeMember', input),
+    transferOwnership: (input) => rpc.call('transferOwnership', input),
+    leaveProject: (input) => rpc.call('leaveProject', input),
+    assignOwner: (input) => rpc.call('assignOwner', input),
+  };
+
+  const installation: InstallationPort = {
+    async readReadiness() {
+      const reply = await fetchInstallationReadiness(doFetch);
+      if (reply.status === 'signed-out') options.onSignedOut?.();
+      return reply;
+    },
+    listInstallationOwners: () => rpc.call('listInstallationOwners'),
+    setInstallationOwner: (input) => rpc.call('setInstallationOwner', input),
+    readSampleStatus: () => rpc.call('readSampleStatus'),
+    seedSampleStudy: () => rpc.call('seedSampleStudy'),
+    clearSampleStudy: () => rpc.call('clearSampleStudy'),
+    listProjects: () => rpc.call('listProjects'),
+    listStudies: (input) => rpc.call('listStudies', input),
+    readStudy: (input) => rpc.call('readStudy', input),
+    saveRevision: (input) => rpc.call('saveRevision', input),
   };
 
   const overview: OverviewPort = {
@@ -199,6 +236,8 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
   return {
     shell,
     studies,
+    people,
+    installation,
     overview,
     protocol,
     interviews,

@@ -8,6 +8,9 @@
 import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as rpcPOST } from '@/app/api/rpc/route';
+import { GET as readinessGET } from '@/app/api/installation/readiness/route';
+import { ACCESS_ASSERTION_HEADER, ACCESS_AUD_ENV, ACCESS_TEAM_DOMAIN_ENV } from '@/lib/accessAuth';
+import { createDevAccessJwks } from '@/lib/accessDevJwks';
 import { readOverview } from '@/components/study/port';
 import { listAllInterviews } from '@/components/interviews/port';
 import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
@@ -390,5 +393,86 @@ describe('POST /api/rpc and researcherRpc', () => {
     workspace.calls.length = 0;
     expect(await listAllInterviews(ports.interviews, 'study-1')).toEqual({ status: 'interviews', interviews: items });
     expect(workspace.inputs('listInterviews').map((input) => input.cursor)).toEqual([undefined, '2', '4']);
+  });
+
+  it('verifies real RS256 Cf-Access-Jwt-Assertion tokens on /api/rpc and serves people and installation ports', async () => {
+    const team = 'join-team.cloudflareaccess.com';
+    const aud = '9'.repeat(64);
+    const jwks = await createDevAccessJwks({ teamDomain: team, audience: aud });
+    const ownerToken = await jwks.mintEmailAssertion('Ada@Example.Test');
+    const serviceToken = await jwks.mintServiceAssertion('cli.access', { aud });
+
+    const env = {
+      ...cloudflareEnv({ [ACCESS_TEAM_DOMAIN_ENV]: team, [ACCESS_AUD_ENV]: aud }),
+      WORKSPACE_STORE: workspace.namespace,
+      ANALYSIS_QUEUE: analysisQueue,
+    };
+    workspace.reset({ readiness: () => ({ status: 'ready', maintenance: 'open' }) });
+    stubEnv({ ...CLOUDFLARE_ENV, [ACCESS_TEAM_DOMAIN_ENV]: team, [ACCESS_AUD_ENV]: aud, NODE_ENV: 'production' });
+    installInvocation(env, { kind: 'address', address: '203.0.113.77' });
+
+    const origFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === `https://${team}/cdn-cgi/access/certs`) {
+        return Response.json(jwks.jwks, { status: 200 });
+      }
+      return origFetch(input, init);
+    });
+
+    const unauth = await rpcPOST(rpcRequest({ method: 'whoAmI' }));
+    expect(unauth.status).toBe(401);
+
+    const svc = await rpcPOST(rpcRequest({ method: 'whoAmI' }, { [ACCESS_ASSERTION_HEADER]: serviceToken }));
+    expect(svc.status).toBe(403);
+
+    scriptMethod(workspace, 'whoAmI', (input) => ({
+      status: 'person',
+      person: personFor(input.actor as typeof ADA, { installationOwner: true }),
+      memberships: [],
+    }));
+    scriptMethod(workspace, 'listInstallationOwners', () => ({
+      status: 'owners',
+      owners: [personFor(ADA, { installationOwner: true })],
+    }));
+    scriptMethod(workspace, 'readSampleStatus', () => ({ status: 'sample', loaded: false }));
+    scriptMethod(workspace, 'seedSampleStudy', () => ({ status: 'seeded', projectId: 'sample', studyId: 'sample-study' }));
+    scriptMethod(workspace, 'setName', () => ({ status: 'saved' }));
+
+    let activeToken: string | null = ownerToken;
+    let signedOutCount = 0;
+    const authedFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), ORIGIN);
+      const headers = new Headers(init?.headers);
+      if (activeToken) headers.set(ACCESS_ASSERTION_HEADER, activeToken);
+      const req = new Request(url.toString(), { ...init, headers });
+      return url.pathname === '/api/installation/readiness' ? readinessGET(req) : rpcPOST(req);
+    };
+
+    const ports = createResearcherPorts({
+      fetchImpl: authedFetch,
+      onSignedOut: () => { signedOutCount += 1; },
+    });
+
+    expect(await ports.people.setName({ name: 'Ada Lovelace' })).toEqual({ status: 'saved' });
+    expect(workspace.inputs('setName')[0]).toMatchObject({ actor: ADA, name: 'Ada Lovelace' });
+
+    expect(await ports.installation.listInstallationOwners()).toEqual({
+      status: 'owners',
+      owners: [personFor(ADA, { installationOwner: true })],
+    });
+    expect(await ports.installation.readSampleStatus()).toEqual({ status: 'sample', loaded: false });
+    expect(await ports.installation.seedSampleStudy()).toEqual({
+      status: 'seeded',
+      projectId: 'sample',
+      studyId: 'sample-study',
+    });
+    expect(await ports.installation.readReadiness()).toMatchObject({ status: 'readiness', ready: true });
+
+    activeToken = null;
+    expect(await ports.people.listProjects()).toEqual({ status: 'signed-out' });
+    expect(await ports.installation.readReadiness()).toEqual({ status: 'signed-out' });
+    expect(signedOutCount).toBe(2);
+    vi.restoreAllMocks();
   });
 });

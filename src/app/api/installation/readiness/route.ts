@@ -3,46 +3,38 @@
 
 export const dynamic = 'force-dynamic';
 
-import {
-  accessAuthFailureResponse,
-  verifyResearcherAccessAssertion,
-  type AccessResearcherAuthResult,
-} from '@/lib/accessAuth';
+import { accessAuthFailureResponse } from '@/lib/accessAuth';
 import {
   getPublicConfig,
   workspaceReadinessError,
   type DeploymentConfigError,
 } from '@/lib/deploymentConfig';
 import { noStoreJson } from '@/lib/noStoreJson';
-import type { PersonActor } from '@/lib/accessAuth';
 import { RELEASE } from '@/lib/release';
-import { currentWorkerInvocation } from '@/lib/runtime/workerInvocation';
+import { resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
+import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import { resolveWorkspaceStore } from '@/lib/storage/resolve';
 import { voiceTranscriptionAvailable } from '@/lib/transcription/workersAi';
 
 const WORKSPACE_TIMEOUT_MS = 2_000;
 
-async function resolveActor(request: Request): Promise<
+async function resolveActor(
+  request: Request,
+  env: WorkerEnv,
+): Promise<
   | { ok: true; actor: PersonActor }
   | { ok: false; response: Response }
 > {
-  const invocation = currentWorkerInvocation();
-  if (process.env.NODE_ENV === 'development' && invocation === null) {
-    const { verifyLoopbackDevResearcherAssertion } = await import('@/lib/accessDevJwks');
-    const devResult = await verifyLoopbackDevResearcherAssertion(request);
-    if (devResult?.status === 'authenticated') {
-      return { ok: true, actor: devResult.actor };
-    }
+  const outcome = await resolveResearcherActor(request, env);
+  if (outcome.status === 'person') return { ok: true, actor: outcome.actor };
+  if (outcome.status === 'service-token') {
+    return { ok: false, response: accessAuthFailureResponse({ status: 'service-token' }) };
   }
-  const verified: AccessResearcherAuthResult = await verifyResearcherAccessAssertion(
-    request,
-    invocation?.env,
-  );
-  if (verified.status !== 'authenticated') {
-    return { ok: false, response: accessAuthFailureResponse(verified) };
+  if (outcome.status === 'sign-in-not-configured') {
+    return { ok: false, response: accessAuthFailureResponse({ status: 'sign-in-not-configured' }) };
   }
-  return { ok: true, actor: verified.actor };
+  return { ok: false, response: accessAuthFailureResponse({ status: 'unauthenticated', reason: 'invalid' }) };
 }
 
 function presentKey(env: Readonly<Record<string, unknown>>, name: string): boolean {
@@ -66,13 +58,12 @@ async function checkWorkspaceError(): Promise<DeploymentConfigError | null> {
 }
 
 export async function GET(request: Request) {
-  const auth = await resolveActor(request);
-  if (!auth.ok) return auth.response;
-
   const invocation = currentWorkerInvocation();
-  const env: Readonly<Record<string, unknown>> = invocation
+  const env: WorkerEnv = invocation
     ? invocation.env
-    : (process.env as Readonly<Record<string, unknown>>);
+    : (process.env as WorkerEnv);
+  const auth = await resolveActor(request, env);
+  if (!auth.ok) return auth.response;
 
   const namespace = env.WORKSPACE_STORE;
   const workspaceId = typeof env.WORKSPACE_ID === 'string' ? env.WORKSPACE_ID : '';

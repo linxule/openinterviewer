@@ -5,7 +5,9 @@
 // supply an installation held in memory through `<PortsProvider>`.
 
 import { createContext, useContext } from 'react';
+import type { InstallationPort } from '@/components/installation/port';
 import type { InterviewsPort } from '@/components/interviews/port';
+import type { PeoplePort } from '@/components/people/port';
 import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { StudiesPort } from '@/components/studies/port';
@@ -18,6 +20,8 @@ export { createResearcherPorts };
 export interface ResearcherPorts {
   shell: ShellPort;
   studies: StudiesPort;
+  people: PeoplePort;
+  installation: InstallationPort;
   overview: OverviewPort;
   protocol: ProtocolPort;
   /** The Interviews place, its passages, and memos wherever they are shown. */
