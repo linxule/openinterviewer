@@ -5,27 +5,12 @@
 // inside the transaction that authorized it (access.ts); a throw rolls the
 // whole step back.
 
+import { METHODS } from '../../src/lib/storage/methods';
+import { normalizeEmail } from '../../src/lib/people/email';
 import { MAX_PERSON_NAME_CHARS, type Person, type ProjectRole } from '../../src/lib/people/types';
 import { bumpMutationSeq, gate, type WorkspaceContext } from './context';
 import { grantee, personByEmail, roleIn, type ObjectReply, type OpenStep, type ResearcherStep } from './access';
 import { personOf, type PersonRow } from './names';
-
-/** The `people` table's bound on an address. */
-const MAX_EMAIL_CHARS = 320;
-
-/** One `@` with something before it and a dotted domain after it; no space, control or invisible character anywhere. */
-const ADDRESS = /^[^\s@\p{C}]+@[^\s@.\p{C}]+(\.[^\s@.\p{C}]+)+$/u;
-
-/**
- * An address as it is stored and compared: trimmed and lowercased. Null when
- * it is not one, so nobody is ever stored under an address no sign-in can
- * assert.
- */
-function emailOf(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const email = value.trim().toLowerCase();
-  return email.length <= MAX_EMAIL_CHARS && ADDRESS.test(email) ? email : null;
-}
 
 /** A name as it is stored: trimmed, 1 to MAX_PERSON_NAME_CHARS, with no control character or unpaired surrogate. */
 function nameOf(value: unknown): string | null {
@@ -91,7 +76,7 @@ export const setName: ResearcherStep<'setName'> = (ws, { person }, input) => {
 };
 
 export const addMember: ResearcherStep<'addMember'> = (ws, _grant, input) => {
-  const email = emailOf(input.email);
+  const email = normalizeEmail(input.email);
   if (email === null || !isMemberRole(input.role)) return { status: 'invalid' };
   const person = personAt(ws, email, input.now);
   const added = ws.sql.exec(
@@ -136,7 +121,7 @@ export const leaveProject: ResearcherStep<'leaveProject'> = (ws, grant, { projec
 
 /** The successor need not be a member, and the installation owner who names them does not become one. */
 export const assignOwner: ResearcherStep<'assignOwner'> = (ws, _grant, input) => {
-  const email = emailOf(input.email);
+  const email = normalizeEmail(input.email);
   if (email === null) return { status: 'invalid' };
   const person = personAt(ws, email, input.now);
   setOwner(ws, input.projectId, person.id);
@@ -145,7 +130,7 @@ export const assignOwner: ResearcherStep<'assignOwner'> = (ws, _grant, input) =>
 };
 
 export const setInstallationOwner: ResearcherStep<'setInstallationOwner'> = (ws, _grant, input) => {
-  const email = emailOf(input.email);
+  const email = normalizeEmail(input.email);
   if (email === null || typeof input.value !== 'boolean') return { status: 'invalid' };
   if (input.value) {
     installationOwnerAt(ws, email, input.now);
@@ -187,10 +172,10 @@ export const listMembers: ResearcherStep<'listMembers'> = (ws, _grant, { project
  * other write, it never runs under another workspace or another recovery epoch.
  */
 export const bootstrapOwner: OpenStep<'bootstrapOwner'> = async (ws, input) => {
-  const email = emailOf(input.email);
+  const email = normalizeEmail(input.email);
   if (email === null) return { status: 'invalid' };
   return ws.storage.transactionSync((): ObjectReply<'bootstrapOwner'> => {
-    const checked = gate(ws, 'first-owner');
+    const checked = gate(ws, METHODS.bootstrapOwner.operationClass);
     if (!checked.ok) return { status: 'held', reason: checked.reason };
     if (installationOwners(ws) > 0) return { status: 'already-bootstrapped' };
     const person = installationOwnerAt(ws, email, input.now);

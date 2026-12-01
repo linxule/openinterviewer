@@ -7,9 +7,7 @@ import { HEX64, MAX_STUDY_REVISION } from '../../src/lib/wire/types';
 import type * as Methods from '../../src/lib/storage/methods';
 import type { StudyRevision } from '../../src/lib/protocol/types';
 import { projectRevision } from '../../src/lib/protocol/project';
-import { deletePassages } from './passages';
 import {
-  bumpMutationSeq,
   DELETION_FENCE_TTL_MS,
   gate,
   type OperationClass,
@@ -50,26 +48,6 @@ export function logCorruptRecord(operation: string): void {
 
 export function logStorageFailure(operation: string, error: unknown): void {
   logRequestFailure({ event: 'workspace.store', reason: 'unavailable', operation }, error);
-}
-
-// ---------- Study rows ----------
-
-export type StudyRow = {
-  id: string;
-  revision: number;
-  created_at: number;
-  updated_at: number;
-  sample_fixture: number;
-  project_id: string;
-  collecting: Methods.Collecting;
-  next_interview_number: number;
-};
-
-const STUDY_COLUMNS = 'id, revision, created_at, updated_at, sample_fixture, project_id, collecting, next_interview_number';
-
-export function readStudyRow(ws: WorkspaceContext, studyId: string): StudyRow | null {
-  const rows = ws.sql.exec<StudyRow>(`SELECT ${STUDY_COLUMNS} FROM studies WHERE id = ?`, studyId).toArray();
-  return rows[0] ?? null;
 }
 
 // ---------- Deletion fences ----------
@@ -173,19 +151,20 @@ export function readStoredRevision(ws: WorkspaceContext, studyId: string, revisi
   return row ? decodeRevision(row) : null;
 }
 
-type StudyWithCurrentRow = RevisionRow & {
+type StudyWithCurrentRow = (RevisionRow | { study_id: null }) & {
+  study_revision: number;
   project_id: string;
   collecting: Methods.Collecting;
   study_created_at: number;
   study_updated_at: number;
 };
 
-/** A study with its current version. */
-export function readStudyWithCurrent(ws: WorkspaceContext, studyId: string): { study: Methods.StudyView; current: StudyRevision } | null {
+/** A missing study is null; a study whose current revision is missing has no current version. */
+export function readStudyWithCurrent(ws: WorkspaceContext, studyId: string): { study: Methods.StudyView; current: StudyRevision | null } | null {
   const row = ws.sql
     .exec<StudyWithCurrentRow>(
-      `SELECT ${REVISION_COLUMNS}, s.project_id, s.collecting, s.created_at AS study_created_at, s.updated_at AS study_updated_at
-         FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
+      `SELECT ${REVISION_COLUMNS}, s.revision AS study_revision, s.project_id, s.collecting, s.created_at AS study_created_at, s.updated_at AS study_updated_at
+         FROM studies s LEFT JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
         WHERE s.id = ?`,
       studyId,
     )
@@ -193,14 +172,14 @@ export function readStudyWithCurrent(ws: WorkspaceContext, studyId: string): { s
   if (!row) return null;
   return {
     study: {
-      id: row.study_id,
+      id: studyId,
       projectId: row.project_id,
-      revision: row.revision,
+      revision: row.study_revision,
       collecting: row.collecting,
       createdAt: row.study_created_at,
       updatedAt: row.study_updated_at,
     },
-    current: decodeRevision(row),
+    current: row.study_id === null ? null : decodeRevision(row),
   };
 }
 
@@ -214,51 +193,4 @@ export function insertRevision(ws: WorkspaceContext, revision: StudyRevision): v
     revision.createdBy === 'upgrade' ? null : revision.createdBy.by,
     JSON.stringify(revision.protocol),
   );
-}
-
-/**
- * Removes a study and everything collected or made under it, and fences its
- * id and its interviews' ids so a late reply, a queued run or an import
- * cannot bring any of it back. Runs inside the caller's transaction.
- */
-export function removeStudy(ws: WorkspaceContext, studyId: string, now: number, sampleFixture = false): void {
-  const { sql } = ws;
-  const sampleFlag = sampleFixture ? 1 : 0;
-  const interviews = `SELECT id FROM interviews WHERE study_id = ?`;
-  const sessions = `SELECT id_digest FROM sessions WHERE study_id = ?`;
-  sql.exec(
-    `INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at, sample_fixture)
-     SELECT 'interview', id, ?, ?, ? FROM interviews WHERE study_id = ?
-     ON CONFLICT (kind, target_id) DO UPDATE SET
-       deleted_at = excluded.deleted_at, expires_at = excluded.expires_at,
-       sample_fixture = MIN(deletion_fences.sample_fixture, excluded.sample_fixture)`,
-    now, now + DELETION_FENCE_TTL_MS, sampleFlag, studyId,
-  );
-  for (const { id } of sql.exec<{ id: string }>(interviews, studyId).toArray()) deletePassages(sql, id);
-  // The decisions on a comparison's patterns go with the comparison.
-  sql.exec(
-    `DELETE FROM researcher_decisions WHERE json_extract(target_json, '$.crossCaseId') IN (SELECT id FROM cross_case_readings WHERE study_id = ?)`,
-    studyId,
-  );
-  sql.exec(`DELETE FROM memos WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM readings WHERE interview_id IN (${interviews})`, studyId);
-  sql.exec(`DELETE FROM cross_case_readings WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM run_sources WHERE run_id IN (SELECT id FROM analysis_runs WHERE study_id = ?)`, studyId);
-  sql.exec(`DELETE FROM analysis_runs WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM analysis_jobs WHERE interview_id IN (${interviews})`, studyId);
-  sql.exec(`DELETE FROM analysis WHERE interview_id IN (${interviews})`, studyId);
-  sql.exec(`DELETE FROM budget_members WHERE member IN (${interviews})`, studyId);
-  sql.exec(`UPDATE idempotency_receipts SET disposition = 'deleted', result_json = NULL
-    WHERE target_id = ? OR target_id IN (${interviews})`, studyId, studyId);
-  sql.exec(`DELETE FROM turn_attempts WHERE session_digest IN (${sessions})`, studyId);
-  sql.exec(`DELETE FROM turns WHERE session_digest IN (${sessions})`, studyId);
-  sql.exec(`DELETE FROM sessions WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM interviews WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM exploration_answers WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM aggregates WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM participant_links WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM study_revisions WHERE study_id = ?`, studyId);
-  sql.exec(`DELETE FROM studies WHERE id = ?`, studyId);
-  writeFence(ws, 'study', studyId, now, sampleFixture);
-  bumpMutationSeq(sql, now);
 }

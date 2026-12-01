@@ -12,7 +12,8 @@ import { targetKey, type CrossCaseReading, type Passage } from '../../src/lib/re
 import type { RunSource } from '../../src/lib/reading/crossCase';
 import type { WorkspaceContext } from './context';
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
-import { isDatasetManifest, isExplorationAnswer } from '../../src/lib/exploration/validation';
+import { isDatasetManifest } from '../../src/lib/exploration/validation';
+import { decodeAnswerRow, type ExplorationAnswerRow } from './exploration';
 import { isPlainObject, readStudyWithCurrent, STUDY_ID } from './studies';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import type { ResearcherStep } from './access';
@@ -510,7 +511,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
   }
 
   const found = readStudyWithCurrent(ws, input.studyId);
-  if (!found) return { status: 'not-found' };
+  if (!found?.current) return { status: 'not-found' };
 
   const { sql } = ws;
   const snapshot = computeStudyExportSnapshot(ws, input.studyId);
@@ -696,9 +697,8 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
 
   const explorations: ExplorationAnswer[] = [];
   if (!stopped) {
-    for (const row of sql.exec<{ id: string; study_id: string; record_json: string }>(
-      `SELECT id, study_id, record_json
-         FROM exploration_answers
+    for (const row of sql.exec<ExplorationAnswerRow>(
+      `SELECT * FROM exploration_answers
         WHERE study_id = ?
         ORDER BY created_at ASC, id ASC
         LIMIT -1 OFFSET ?`,
@@ -711,16 +711,14 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
         break;
       }
       explorationOffset += 1;
-      try {
-        const decoded: unknown = JSON.parse(row.record_json);
-        if (isExplorationAnswer(decoded) && decoded.id === row.id && decoded.studyId === row.study_id) {
-          explorations.push(decoded);
-          usedBytes += rowBytes;
-          madeProgress = true;
-        }
-      } catch {
+      const answer = decodeAnswerRow(row);
+      if (!answer) {
         logCorrupt();
+        continue;
       }
+      explorations.push(answer);
+      usedBytes += rowBytes;
+      madeProgress = true;
     }
   }
 
@@ -1076,7 +1074,7 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   if (input.partCursor !== undefined && (!input.paged || !isValidPartCursor(input.partCursor))) {
     return { status: 'invalid' };
   }
-  if (!readStudyWithCurrent(ws, input.studyId)) return { status: 'not-found' };
+  if (!readStudyWithCurrent(ws, input.studyId)?.current) return { status: 'not-found' };
 
   if (input.expectedSnapshot !== undefined) {
     const currentSnapshot = computeStudyExportSnapshot(ws, input.studyId);

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExplorationAnswer, ExplorationResponse } from '@/lib/exploration/types';
 import { isCompleteExplorationInput, isDatasetSelection, isExplorationAnswer, isExplorationProviderPayload,
   isExplorationReservation, isExplorationResponse, isFailExplorationInput, isProviderExecution,
-  parseDatasetSelection, parseExplorationAnswer } from '@/lib/exploration/validation';
+  parseDatasetSelection } from '@/lib/exploration/validation';
 import { serializedBytes } from '@/lib/byteSize';
 
 const digest = 'a'.repeat(64);
@@ -54,7 +54,7 @@ describe('portable closed exploration validators', () => {
     expect(isExplorationAnswer({ ...complete, result: unknownRef })).toBe(true);
     const foreignRef = { ...response, findings: [{ ...response.findings[0], supporting: [{ interviewId: 'other-record', quote: 'Claimed quote', turnIndex: 2 }] }] };
     expect(isExplorationAnswer({ ...complete, result: foreignRef })).toBe(false);
-    expect(parseExplorationAnswer({ ...complete, extra: 'unchecked' })).toBeNull();
+    expect(isExplorationAnswer({ ...complete, extra: 'unchecked' })).toBe(false);
   });
 
   it('validates exact provenance and closed completion/failure operation shapes', () => {

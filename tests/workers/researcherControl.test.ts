@@ -3,7 +3,7 @@
 // notebooks (reservation, CAS completion, quota, recovery activation, freeze).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
-import type { ExplorationAnswer, ExplorationReservation } from '../../src/lib/exploration/types';
+import { MAX_EXPLORATION_QUESTION_CHARS, type ExplorationAnswer, type ExplorationReservation } from '../../src/lib/exploration/types';
 import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from '../../cloudflare/workspace/schema';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
 import { danglingReferences } from '../../cloudflare/workspace/operator';
@@ -107,6 +107,29 @@ describe('researcher control and durable notebooks', () => {
     expect(await stub.readStudy({ actor: OWNER_ACTOR, studyId })).toMatchObject({ status: 'found', study: { revision: 1, collecting: 'open' } });
     expect(await stub.enterLink({ linkId: activeLinkId, now: T0 + 2, presentedSessions: [] })).toMatchObject({ status: 'offered', revision: 1 });
     expect(await stub.enterLink({ linkId: revokedLinkId, now: T0 + 2, presentedSessions: [] })).toEqual({ status: 'revoked' });
+  });
+
+  it('reads previously saved payloads without applying new entry limits, but refuses a mismatched row identity', async () => {
+    const { reservation, studyId, answer } = await notebook();
+    const stored = { ...answer, promptVersion: 1, question: 'Q'.repeat(MAX_EXPLORATION_QUESTION_CHARS + 1) };
+    const store = workspaceStub();
+    expect(await store.reserveExploration({ ...reservation, answer: stored })).toEqual({ status: 'unavailable' });
+    expect((await store.reserveExploration(reservation)).status).toBe('created');
+    await sql('UPDATE exploration_answers SET record_json = ? WHERE id = ?', JSON.stringify({ ...stored, unknownField: true }), answer.id);
+
+    const client = createDurableWorkspaceStore({
+      namespace: testEnv.WORKSPACE_STORE, workspaceId: testEnv.WORKSPACE_ID,
+      jurisdiction: '', rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
+    }).exploration;
+    const identity = { studyId, answerId: answer.id };
+    expect(await client.get(identity)).toEqual({ status: 'found', answer: stored });
+    expect(await client.lookup({ studyId, keyDigest: reservation.keyDigest, requestFingerprint: answer.requestFingerprint }))
+      .toEqual({ status: 'found', answer: stored });
+    expect(await client.list({ studyId, maximum: 1 })).toEqual({ status: 'ok', answers: [stored] });
+    expect(await store.readExportStudy({ actor: OWNER_ACTOR, studyId })).toMatchObject({ status: 'found', explorations: [stored] });
+
+    await sql('UPDATE exploration_answers SET record_json = ? WHERE id = ?', JSON.stringify({ ...stored, id: 'another' }), answer.id);
+    expect(await client.get(identity)).toEqual({ status: 'unavailable' });
   });
 
   it('reservation replay returns its original attempt after refresh/eviction and rejects fingerprint reuse', async () => {

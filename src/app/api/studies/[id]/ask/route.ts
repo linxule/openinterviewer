@@ -3,28 +3,21 @@ export const maxDuration = 180;
 
 import { noStoreJson } from '@/lib/noStoreJson';
 import { MAX_EXPLORATION_ARTIFACT_BYTES } from '@/lib/exploration/validation';
-import { chargePersonAiBudget, resolveAnalysisRoute } from '@/lib/reading/routeActor';
+import { chargePersonAiBudget, withResearcherRoute } from '@/lib/reading/routeActor';
 import { askWholeTranscripts, listTranscriptQuestions, saveTranscriptQuestion } from '@/lib/reading/studyActions';
-import { readBoundedJsonObject } from '@/lib/requestBody';
-import { createRequestId, logRequestFailure } from '@/lib/requestLog';
-import { mapReadinessHold, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
+import { RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/ask';
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const resolved = await resolveAnalysisRoute(request, ROUTE);
-    if (!resolved.ok) return resolved.response;
-
-    const { id: studyId } = await params;
+export const GET = withResearcherRoute({
+  route: ROUTE, method: 'GET',
+  failure: { error: 'Saved answers could not be read.', retryable: true },
+  async handle({ actor, studyId, methods, store }) {
     const outcome = await listTranscriptQuestions({
-      actor: resolved.actor,
+      actor,
       studyId,
-      methods: resolved.methods,
-      notebook: resolved.store.exploration,
+      methods,
+      notebook: store.exploration,
     });
     switch (outcome.status) {
       case 'answers':
@@ -36,51 +29,34 @@ export async function GET(
       case 'unavailable':
         return noStoreJson({ error: 'Saved answers could not be read.', retryable: true }, 503);
     }
-  } catch (error) {
-    logRequestFailure({
-      event: 'route.failure',
-      route: ROUTE,
-      method: 'GET',
-      status: 500,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-    return noStoreJson({ error: 'Saved answers could not be read.', retryable: true }, 500);
-  }
-}
+  },
+});
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
-    if (!resolved.ok) return resolved.response;
-
-    const { id: studyId } = await params;
-    const readiness = await resolved.store.readiness();
-    if (readiness.status === 'unavailable') {
-      return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
-    }
-    const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
-    if (held) return held;
-
-    const parsed = await readBoundedJsonObject(request, 16_384);
-    if (!parsed.ok) return noStoreJson({ error: 'Invalid question.' }, parsed.status);
-    const idempotencyKey = request.headers.get('Idempotency-Key') ?? '';
-    const { question, interviewIds, parentAnswerId } = parsed.value;
+export const POST = withResearcherRoute({
+  route: ROUTE, method: 'POST',
+  failure: { error: 'The question could not be confirmed.', retryable: true },
+  states: RESEARCHER_MUTATION_STATES,
+  readinessTiming: 'before-body',
+  maxBytes: 16_384,
+  invalidBody: 'Invalid question.',
+  parse({ question, interviewIds, parentAnswerId }) {
     if (typeof question !== 'string') return noStoreJson({ error: 'Enter a question.' }, 400);
-
-    const outcome = await askWholeTranscripts({
-      actor: resolved.actor,
-      studyId,
+    return {
       question,
       ...(Array.isArray(interviewIds) ? { interviewIds: interviewIds as string[] } : {}),
       ...(typeof parentAnswerId === 'string' ? { parentAnswerId } : {}),
-      idempotencyKey,
-      methods: resolved.methods,
-      notebook: resolved.store.exploration,
-      keys: resolved.keys,
-      chargeBudget: () => chargePersonAiBudget(resolved.store, 'exploration', resolved.actor),
+    };
+  },
+  async handle({ actor, studyId, methods, store, keys, request }, input) {
+    const outcome = await askWholeTranscripts({
+      actor,
+      studyId,
+      ...input,
+      idempotencyKey: request.headers.get('Idempotency-Key') ?? '',
+      methods,
+      notebook: store.exploration,
+      keys,
+      chargeBudget: () => chargePersonAiBudget(store, 'exploration', actor),
     });
 
     switch (outcome.status) {
@@ -111,43 +87,24 @@ export async function POST(
       case 'unavailable':
         return noStoreJson({ error: 'The question could not be confirmed.', retryable: true }, 503);
     }
-  } catch (error) {
-    logRequestFailure({
-      event: 'route.failure',
-      route: ROUTE,
-      method: 'POST',
-      status: 500,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-    return noStoreJson({ error: 'The question could not be confirmed.', retryable: true }, 500);
-  }
-}
+  },
+});
 
-export async function PUT(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
-    if (!resolved.ok) return resolved.response;
-
-    const { id: studyId } = await params;
-    const readiness = await resolved.store.readiness();
-    if (readiness.status === 'unavailable') {
-      return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
-    }
-    const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
-    if (held) return held;
-
-    const parsed = await readBoundedJsonObject(request, MAX_EXPLORATION_ARTIFACT_BYTES + 1024);
-    if (!parsed.ok) return noStoreJson({ error: 'Invalid unsaved answer.' }, parsed.status);
-
+export const PUT = withResearcherRoute({
+  route: ROUTE, method: 'PUT',
+  failure: { error: 'Saving this answer could not be confirmed.', retryable: true },
+  states: RESEARCHER_MUTATION_STATES,
+  readinessTiming: 'before-body',
+  maxBytes: MAX_EXPLORATION_ARTIFACT_BYTES + 1024,
+  invalidBody: 'Invalid unsaved answer.',
+  parse: ({ answer }) => ({ answer }),
+  async handle({ actor, studyId, methods, store }, { answer }) {
     const outcome = await saveTranscriptQuestion({
-      actor: resolved.actor,
+      actor,
       studyId,
-      answer: parsed.value.answer,
-      methods: resolved.methods,
-      notebook: resolved.store.exploration,
+      answer,
+      methods,
+      notebook: store.exploration,
     });
     switch (outcome.status) {
       case 'saved':
@@ -163,14 +120,5 @@ export async function PUT(
       case 'unavailable':
         return noStoreJson({ error: 'Saving this answer could not be confirmed. No provider request was made.', retryable: true }, 503);
     }
-  } catch (error) {
-    logRequestFailure({
-      event: 'route.failure',
-      route: ROUTE,
-      method: 'PUT',
-      status: 500,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-    return noStoreJson({ error: 'Saving this answer could not be confirmed.', retryable: true }, 500);
-  }
-}
+  },
+});

@@ -3,7 +3,9 @@
 // synthetic installation's project reach them through the object's methods.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runDurableObjectAlarm } from 'cloudflare:test';
+import { serializedBytes } from '../../src/lib/byteSize';
 import { defaultLinkLabel } from '../../src/lib/storage/types';
+import { PROTOCOL_LIMITS } from '../../src/lib/protocol/validate';
 import { studyGround } from '../../src/lib/protocol/ground';
 import { targetKey } from '../../src/lib/reading/types';
 import { alarmAt, count, DAY, HOUR, randomHex64, setMaintenance, sql, T0 } from './fixtures';
@@ -173,6 +175,37 @@ describe('a study\'s colour', () => {
 });
 
 describe('adding a code', () => {
+  it('does not append a revision past the code count or UTF-8 byte limit', async () => {
+    const codebook = Array.from({ length: PROTOCOL_LIMITS.codes }, (_, i) => ({
+      id: String(i), label: `Code ${i}`, addedBy: idOf(EDITOR),
+    }));
+    const fullBook = await saveStudy({ reading: { ...protocol().reading, codebook } });
+
+    const large = protocol({ instructions: Array.from({ length: 10 }, () => ({ title: '', text: '' })) });
+    // Each block stays within its own limit; together they leave less than one code's worth of bytes.
+    const charsPerBlock = Math.floor((PROTOCOL_LIMITS.bytes - serializedBytes(large)) / (3 * large.instructions.length));
+    for (const block of large.instructions) block.text = '字'.repeat(charsPerBlock);
+    const fullProtocol = await saveStudy(large);
+
+    for (const studyId of [fullBook, fullProtocol]) {
+      expect(await workspaceStub().addCode({ actor: EDITOR, studyId, label: 'One more', now: T0 })).toEqual({ status: 'invalid' });
+      expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(1);
+    }
+  });
+
+  it('validates the new code, not unrelated limits on a previously stored revision', async () => {
+    const studyId = await saveStudy();
+    const stored = protocol({ name: 's'.repeat(PROTOCOL_LIMITS.name + 1) });
+    await sql('INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, 2, ?, ?, ?)',
+      studyId, T0, idOf(EDITOR), JSON.stringify(stored));
+    await sql('UPDATE studies SET revision = 2 WHERE id = ?', studyId);
+    const add = (label: string) => workspaceStub().addCode({ actor: EDITOR, studyId, label, now: T0 });
+    expect(await add('x'.repeat(PROTOCOL_LIMITS.codeLabel + 1))).toEqual({ status: 'invalid' });
+    expect(await add('Coordination')).toMatchObject({ status: 'added', revision: 3 });
+    const read = await workspaceStub().readStudy({ actor: EDITOR, studyId });
+    expect(read).toMatchObject({ status: 'found', current: { protocol: { name: stored.name } } });
+  });
+
   it('keeps both codes when two people add one from the same version', async () => {
     const studyId = await saveStudy();
     const add = (actor: typeof EDITOR, label: string, definition?: string) =>

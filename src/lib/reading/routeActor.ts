@@ -6,7 +6,8 @@ import { noStoreJson } from '@/lib/noStoreJson';
 import { PROVIDER_KEY_NAMES } from '@/lib/providerRegistry';
 import type { AIProviderKeys } from '@/lib/providers';
 import { resolveProviderRoute } from '@/lib/providers/endpoint';
-import { logRequestEvent, logRequestFailure } from '@/lib/requestLog';
+import { readBoundedJsonObject } from '@/lib/requestBody';
+import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
 import { personAiCounters } from '@/lib/researcherAiBudget';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
@@ -18,9 +19,10 @@ import {
   resolveWorkspaceStore,
   WorkspaceStoreUnavailableError,
 } from '@/lib/storage/resolve';
-import type { ResearcherAiOperation, WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
+import { mapReadinessHold } from '@/lib/storeResponses';
+import type { MaintenanceState, ResearcherAiOperation, WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 
-export type ResolvedAnalysisRoute =
+type ResolvedAnalysisRoute =
   | {
       ok: true;
       actor: PersonActor;
@@ -47,10 +49,10 @@ function providerKeysFromEnv(env: WorkerEnv): AIProviderKeys {
   };
 }
 
-export async function resolveAnalysisRoute(
+async function resolveAnalysisRoute(
   request: Request,
   route: string,
-  options: { mutation?: boolean } = {},
+  method: 'GET' | 'POST' | 'PUT',
 ): Promise<ResolvedAnalysisRoute> {
   const env = currentWorkerInvocation()?.env ?? (process.env as WorkerEnv);
   const auth = await resolveResearcherActor(request, env);
@@ -65,7 +67,7 @@ export async function resolveAnalysisRoute(
     return { ok: false, response: noStoreJson({ status: 'unavailable', retryable: false }, 503) };
   }
 
-  if (options.mutation) {
+  if (method !== 'GET') {
     const notReady = deploymentNotReadyResponse(route);
     if (notReady) return { ok: false, response: notReady };
   }
@@ -83,13 +85,74 @@ export async function resolveAnalysisRoute(
   } catch (error) {
     if (error instanceof WorkspaceStoreUnavailableError) {
       logRequestFailure(
-        { event: 'workspace.store', route, method: options.mutation ? 'POST' : 'GET', status: 503, reason: error.reason },
+        { event: 'workspace.store', route, method, status: 503, reason: error.reason },
         error,
       );
       return { ok: false, response: noStoreJson({ status: 'unavailable', retryable: false }, 503) };
     }
     throw error;
   }
+}
+
+type RouteContext = Extract<ResolvedAnalysisRoute, { ok: true }> & { studyId: string; request: Request };
+type ResearcherRoute<T> = {
+  route: string;
+  failure: { error: string; retryable?: true };
+} & (
+  | { method: 'GET'; handle(ctx: RouteContext): Promise<NextResponse> }
+  | {
+      method: 'POST' | 'PUT';
+      states: readonly MaintenanceState[];
+      readinessTiming: 'before-body' | 'after-parse';
+      maxBytes: number;
+      invalidBody: string | ((status: 400 | 413) => string);
+      parse(body: Record<string, unknown>): T | NextResponse;
+      handle(ctx: RouteContext, input: T): Promise<NextResponse>;
+    }
+);
+
+async function readinessResponse(ctx: RouteContext, states: readonly MaintenanceState[], route: string) {
+  const readiness = await ctx.store.readiness();
+  return readiness.status === 'unavailable'
+    ? noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503)
+    : mapReadinessHold(readiness, states, route);
+}
+
+/** Auth precedes deployment readiness. A mutation declares whether store readiness precedes or follows validation. */
+export function withResearcherRoute<T>(options: ResearcherRoute<T>) {
+  const { route, method } = options;
+  return async (request: Request, context?: { params: Promise<{ id: string }> }): Promise<NextResponse> => {
+    try {
+      const resolved = await resolveAnalysisRoute(request, route, method);
+      if (!resolved.ok) return resolved.response;
+      const studyId = (await context?.params)?.id ?? new URL(request.url).pathname.split('/')[3] ?? '';
+      const ctx = { ...resolved, studyId, request };
+      if (options.method === 'GET') return await options.handle(ctx);
+
+      if (options.readinessTiming === 'before-body') {
+        const refused = await readinessResponse(ctx, options.states, route);
+        if (refused) return refused;
+      }
+      const body = await readBoundedJsonObject(request, options.maxBytes);
+      if (!body.ok) {
+        const error = typeof options.invalidBody === 'string' ? options.invalidBody : options.invalidBody(body.status);
+        return noStoreJson({ error }, body.status);
+      }
+      const input = options.parse(body.value);
+      if (input instanceof NextResponse) return input;
+      if (options.readinessTiming === 'after-parse') {
+        const refused = await readinessResponse(ctx, options.states, route);
+        if (refused) return refused;
+      }
+      return await options.handle(ctx, input);
+    } catch (error) {
+      logRequestFailure({
+        event: 'route.failure', route, method, status: 500,
+        requestId: createRequestId(request.headers.get('x-request-id')),
+      }, error);
+      return noStoreJson(options.failure, 500);
+    }
+  };
 }
 
 export type PersonBudgetOutcome =

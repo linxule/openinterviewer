@@ -4,9 +4,11 @@
 // rolls that transaction back.
 
 import { isGround, studyGround } from '../../src/lib/protocol/ground';
-import { validateProtocol } from '../../src/lib/protocol/validate';
+import { serializedBytes } from '../../src/lib/byteSize';
+import { codeProblems, PROTOCOL_LIMITS, validateProtocol } from '../../src/lib/protocol/validate';
 import type { Code, Protocol, StudyRevision } from '../../src/lib/protocol/types';
 import type * as Methods from '../../src/lib/storage/methods';
+import { removeStudy } from './cascade';
 import { grantee, type ResearcherStep } from './access';
 import { bumpMutationSeq, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
 import { endSession, lapsesAt, openSessions, OPEN_AT, openAtBindings } from './conversation';
@@ -18,7 +20,6 @@ import {
   isSafeTime,
   readStoredRevision,
   readStudyWithCurrent,
-  removeStudy,
   STUDY_ID,
 } from './studies';
 
@@ -83,7 +84,7 @@ export const listStudies: ResearcherStep<'listStudies'> = (ws, _grant, input) =>
 
 export const readStudy: ResearcherStep<'readStudy'> = (ws, _grant, input) => {
   const found = readStudyWithCurrent(ws, input.studyId);
-  return found ? { status: 'found', ...found, people: namedIn(ws, found.current) } : notFound;
+  return found?.current ? { status: 'found', study: found.study, current: found.current, people: namedIn(ws, found.current) } : notFound;
 };
 
 export const readRevision: ResearcherStep<'readRevision'> = (ws, _grant, input) => {
@@ -153,7 +154,7 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   const revision = expectedRevision + 1;
   const found = readStudyWithCurrent(ws, studyId);
   // An id already used in another project says nothing of the study there, a repeated save included.
-  if (found && projectId !== null && found.study.projectId !== projectId) return notFound;
+  if (found?.current && projectId !== null && found.study.projectId !== projectId) return notFound;
 
   const receipt = sql
     .exec<{ fingerprint: string; target_id: string | null; disposition: string; expires_at: number }>(
@@ -169,10 +170,10 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
     return written?.protocol_json === protocolJson ? { status: 'saved', revision } : { status: 'key-reused' };
   }
 
-  if (found && found.study.revision !== expectedRevision) {
+  if (found?.current && found.study.revision !== expectedRevision) {
     return { status: 'stale', current: found.current, people: namedIn(ws, found.current) };
   }
-  if (!found && (projectId === null || isFenced(ws, 'study', studyId, now))) return notFound;
+  if (!found?.current && (projectId === null || isFenced(ws, 'study', studyId, now))) return notFound;
   if (!isRevision(revision)) return invalid;
 
   if (projectId !== null) {
@@ -198,24 +199,28 @@ export const addCode: ResearcherStep<'addCode'> = (ws, grant, input) => {
   if (typeof input.label !== 'string' || !['string', 'undefined'].includes(typeof input.definition) || !isSafeTime(input.now)) return invalid;
   const author = grantee(grant).id;
   const found = readStudyWithCurrent(ws, input.studyId);
-  if (!found) return notFound;
+  if (!found?.current) return notFound;
   const label = input.label.trim();
   const { protocol } = found.current;
-  const existing = protocol.reading.codebook.find((code) => code.label === label);
+  const { codebook } = protocol.reading;
+  const existing = codebook.find((code) => code.label === label);
   if (existing) return { status: 'exists', code: existing, people: peopleByIds(ws, [existing.addedBy]) };
 
   const definition = input.definition?.trim();
   const code: Code = { id: crypto.randomUUID(), label, ...(definition ? { definition } : {}), addedBy: author };
-  const next = validateProtocol({ ...protocol, reading: { ...protocol.reading, codebook: [...protocol.reading.codebook, code] } });
+  if (!label || codebook.length >= PROTOCOL_LIMITS.codes || codeProblems(code, new Set(codebook.map(entry => entry.id))).length > 0) {
+    return invalid;
+  }
+  const next = { ...protocol, reading: { ...protocol.reading, codebook: [...codebook, code] } };
   const revision = found.study.revision + 1;
-  if (label === '' || !next.ok || !isRevision(revision)) return invalid;
-  advance(ws, { studyId: input.studyId, revision, createdAt: input.now, createdBy: { by: author }, protocol: next.protocol });
+  if (!isRevision(revision) || serializedBytes(next) > PROTOCOL_LIMITS.bytes) return invalid;
+  advance(ws, { studyId: input.studyId, revision, createdAt: input.now, createdBy: { by: author }, protocol: next });
   return { status: 'added', code, revision, people: peopleByIds(ws, [author]) };
 };
 
 export const deleteStudy: ResearcherStep<'deleteStudy'> = (ws, _grant, input) => {
   if (!isSafeTime(input.now)) return invalid;
-  if (!readStudyWithCurrent(ws, input.studyId)) return notFound;
+  if (!readStudyWithCurrent(ws, input.studyId)?.current) return notFound;
   removeStudy(ws, input.studyId, input.now);
   return { status: 'deleted' };
 };

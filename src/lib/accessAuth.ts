@@ -8,6 +8,7 @@
 // (lowercased); a service token (no `email`, carries `common_name`) is never a person.
 
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
+import { normalizeEmail } from './people/email';
 import { noStoreJson } from '@/lib/noStoreJson';
 import type { Actor } from '@/lib/people/types';
 import { SECRET_PLACEHOLDERS } from './deploymentConfig';
@@ -37,9 +38,6 @@ export {
 const AUD_TAG = /^[A-Za-z0-9]{1,128}$/;
 const COMPACT_JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const MAX_ASSERTION_CHARS = 16_384;
-const MAX_EMAIL_CHARS = 320;
-/** Same address invariant as `cloudflare/workspace/people.ts`: one `@`, dotted domain, no whitespace or control characters. */
-const EMAIL_ADDRESS = /^[^\s@\p{C}]+@[^\s@.\p{C}]+(\.[^\s@.\p{C}]+)+$/u;
 
 export type AccessSettings = {
   teamDomain: string;
@@ -158,9 +156,8 @@ export function classifyAccessClaims(claims: JWTPayload): AccessClaimActor {
 
   if (hasEmail) {
     // Cloudflare Access never puts both an email and a service-token common_name on one assertion.
-    if (hasCommonName || typeof rawEmail !== 'string') return { kind: 'invalid' };
-    const email = rawEmail.trim().toLowerCase();
-    if (email.length > MAX_EMAIL_CHARS || !EMAIL_ADDRESS.test(email)) return { kind: 'invalid' };
+    const email = normalizeEmail(rawEmail);
+    if (hasCommonName || email === null) return { kind: 'invalid' };
     return { kind: 'person', actor: { kind: 'person', email } };
   }
 

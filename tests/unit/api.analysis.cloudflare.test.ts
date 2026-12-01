@@ -20,7 +20,7 @@ import type {
 } from '@/lib/exploration/types';
 import type { ProjectRole } from '@/lib/people/types';
 import { RELEASE } from '@/lib/release';
-import type { ResearcherActorOutcome } from '@/lib/researcherActor';
+import { researcherRouteGuards } from './helpers/researcherRouteGuards';
 import { makeProtocol } from '../fixtures/protocol';
 import { gatewayProviderOf, syntheticBody } from '../fixtures/syntheticProvider';
 import {
@@ -44,7 +44,6 @@ const STUDY_ID = 'study-analysis-1';
 const PROJECT_ID = 'project-1';
 const workspace = scriptedWorkspace();
 
-let actorOutcome: ResearcherActorOutcome = { status: 'person', actor: ADA };
 let providerBodies: Array<Record<string, unknown>> = [];
 let nextProviderPayload: unknown = {};
 
@@ -59,7 +58,7 @@ function installEnv(overrides: Record<string, string | undefined> = {}) {
   installInvocation(
     withActorVerifier(
       { ...env, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue },
-      () => actorOutcome,
+      () => ({ status: 'person', actor: ADA }),
     ),
     { kind: 'address', address: '203.0.113.77' },
   );
@@ -150,7 +149,6 @@ function expectedBudgetCounters(operation: 'followup' | 'exploration', email: st
 }
 
 beforeEach(() => {
-  actorOutcome = { status: 'person', actor: ADA };
   providerBodies = [];
   nextProviderPayload = {};
   installEnv();
@@ -227,57 +225,17 @@ afterEach(() => {
 });
 
 describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () => {
-  it('refuses unauthenticated, service-token and unconfigured sign-in requests before readiness or storage', async () => {
-    // Missing GEMINI_API_KEY makes the installation AI-unready; auth still runs first and returns 401/403/503.
-    installEnv({ GEMINI_API_KEY: undefined });
-
-    actorOutcome = { status: 'unauthenticated' };
-    const unauthGet = await askGET(new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`), params());
-    expect(unauthGet.status).toBe(401);
-    expect(await unauthGet.json()).toEqual({ status: 'signed-out', error: 'Unauthorized' });
-
-    const unauthAsk = await askPOST(
-      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_0123456789abcdef' },
-        body: JSON.stringify({ question: 'What happened?' }),
-      }),
-      params(),
-    );
-    expect(unauthAsk.status).toBe(401);
-    expect(await unauthAsk.json()).toEqual({ status: 'signed-out', error: 'Unauthorized' });
-
-    const unauthFollowup = await followupPOST(
-      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/followup`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ crossCaseId: 'cc-1', patternId: 'pat-1' }),
-      }),
-      params(),
-    );
-    expect(unauthFollowup.status).toBe(401);
-    expect(await unauthFollowup.json()).toEqual({ status: 'signed-out', error: 'Unauthorized' });
-
-    actorOutcome = { status: 'service-token' };
-    const serviceRes = await followupPOST(
-      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/followup`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ crossCaseId: 'cc-1', patternId: 'pat-1' }),
-      }),
-      params(),
-    );
-    expect(serviceRes.status).toBe(403);
-    expect(await serviceRes.json()).toEqual({ status: 'forbidden', error: 'Forbidden' });
-
-    actorOutcome = { status: 'sign-in-not-configured' };
-    const unconfiguredRes = await askGET(new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`), params());
-    expect(unconfiguredRes.status).toBe(503);
-    expect(await unconfiguredRes.json()).toEqual({ status: 'unavailable', retryable: false });
-
-    expect(workspace.calls).toEqual([]);
-    expect(providerBodies).toHaveLength(0);
-  });
+  for (const [method, endpoint, route, body, policy] of [
+    ['GET', 'ask', askGET, undefined, 'read'],
+    ['POST', 'ask', askPOST, { question: 'What happened?' }, 'open-only'],
+    ['PUT', 'ask', askPUT, { answer: {} }, 'open-only'],
+    ['POST', 'followup', followupPOST, { crossCaseId: 'cc-1', patternId: 'pat-1' }, 'also-draining'],
+  ] as const) {
+    researcherRouteGuards(`${method} /${endpoint}`, () => route(new Request(`${ORIGIN}/api/studies/${STUDY_ID}/${endpoint}`, {
+      method, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_0123456789abcdef' },
+      body: JSON.stringify(body),
+    }), params()), workspace, policy);
+  }
 
   it('serves GET /ask (paging >25 answers) to Can read even when AI keys are missing, and refuses POST /ask & /followup with 403 before budget or provider', async () => {
     const allAnswers = Array.from({ length: 30 }, (_, idx) => makeStoredAnswer(idx + 1));

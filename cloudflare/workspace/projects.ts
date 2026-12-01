@@ -2,6 +2,7 @@
 
 import { MAX_PROJECTS } from '../../src/lib/projects/types';
 import { normalizeProjectName } from '../../src/lib/projects/validation';
+import { removeEmptyProject } from './cascade';
 import { bumpMutationSeq } from './context';
 import { grantee, type ResearcherStep } from './access';
 import { personOf, type PersonRow } from './names';
@@ -62,14 +63,8 @@ export const renameProject: ResearcherStep<'renameProject'> = (ws, grant, input)
 };
 
 /** Only an empty project: its studies are deleted or moved first. The people stay. */
-export const deleteProject: ResearcherStep<'deleteProject'> = (ws, _grant, input) => {
-  const studies = ws.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM studies WHERE project_id = ?', input.projectId).one().n;
-  if (studies > 0) return { status: 'not-empty', studies };
-  ws.sql.exec('DELETE FROM project_members WHERE project_id = ?', input.projectId);
-  ws.sql.exec('DELETE FROM projects WHERE id = ?', input.projectId);
-  bumpMutationSeq(ws.sql, input.now);
-  return { status: 'deleted' };
-};
+export const deleteProject: ResearcherStep<'deleteProject'> = (ws, _grant, input) =>
+  removeEmptyProject(ws, input.projectId, input.now);
 
 /** Which project a study is in is not part of the study: its version and times stay as they were. */
 export const moveStudy: ResearcherStep<'moveStudy'> = (ws, _grant, input) => {

@@ -22,6 +22,7 @@ import {
   isExplorationResponse,
   isProviderExecution,
 } from '@/lib/exploration/validation';
+import { hasProjectRole } from '@/lib/people/actions';
 import type { Actor, ProjectRole } from '@/lib/people/types';
 import { explorationPromptBytes } from '@/lib/prompts/exploration';
 import { buildFollowupFromPatternPrompt, followupProtocol } from '@/lib/prompts/reading';
@@ -85,7 +86,7 @@ export async function generateFollowupFromComparison(input: {
 
   const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
   if (role === 'unavailable') return { status: 'unavailable' };
-  if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
+  if (!hasProjectRole(role, 'write')) return { status: 'forbidden' };
 
   if (typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(input.idempotencyKey)) {
     return { status: 'invalid' };
@@ -360,7 +361,7 @@ export async function askWholeTranscripts(input: {
 
   const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
   if (role === 'unavailable') return { status: 'unavailable' };
-  if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
+  if (!hasProjectRole(role, 'write')) return { status: 'forbidden' };
 
   const question = input.question.trim();
   const sortedIds = input.interviewIds ? [...new Set(input.interviewIds)].sort() : undefined;
@@ -564,7 +565,7 @@ export async function saveTranscriptQuestion(input: {
 
   const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
   if (role === 'unavailable') return { status: 'unavailable' };
-  if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
+  if (!hasProjectRole(role, 'write')) return { status: 'forbidden' };
 
   const saved = await input.notebook
     .complete({

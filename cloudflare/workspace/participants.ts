@@ -2,6 +2,7 @@
 // caller: no raw participant code is ever stored here. Expiry is absolute and
 // checked at access, independent of cleanup.
 
+import { METHODS } from '../../src/lib/storage/methods';
 import type * as Port from '../../src/lib/storage/types';
 import type { LinkListItem } from '../../src/lib/storage/methods';
 import { defaultLinkLabel, MAX_LINK_LABEL_CHARS } from '../../src/lib/storage/types';
@@ -110,7 +111,7 @@ export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rp
   if (typed === null) return invalid;
   const label = typed || defaultLinkLabel(now);
   if (label.length > MAX_LINK_LABEL_CHARS) return invalid;
-  if (!readStudyWithCurrent(ws, studyId)) return notFound;
+  if (!readStudyWithCurrent(ws, studyId)?.current) return notFound;
   const active = ws.sql
     .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM participant_links WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, now)
     .one().n;
@@ -206,7 +207,7 @@ export const enterLink: OpenStep<'enterLink', Rpc.EnterLinkRpcInput> = async (ws
     }
     const { linkId, now } = input;
     return ws.storage.transactionSync((): ObjectReply<'enterLink'> => {
-      const held = holdFor(ws, 'participant-entry');
+      const held = holdFor(ws, METHODS.enterLink.operationClass);
       if (held) return held;
       if (!isHex64(linkId)) return notFound;
       const presented = input.presentedSessions.slice(0, MAX_PRESENTED_SESSIONS);
@@ -226,7 +227,7 @@ export const enterLink: OpenStep<'enterLink', Rpc.EnterLinkRpcInput> = async (ws
       if (state.status !== 'found') return state;
       const { link } = state;
       const found = readStudyWithCurrent(ws, link.studyId);
-      if (!found) return notFound;
+      if (!found?.current) return notFound;
       const paused = found.study.collecting === 'paused';
       if (!open && paused) return { status: 'paused' };
       const expired = link.expiresAt !== null && link.expiresAt <= now;

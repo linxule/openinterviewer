@@ -9,6 +9,7 @@ import type { Ground } from '@/lib/protocol/ground';
 import type { StoredAggregateSynthesis, StoredInterview, VoiceInputMode } from '@/types';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
+import type { Action } from '../people/actions';
 import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
 import type { Code, ModelChoice, Protocol, StudyRevision } from '@/lib/protocol/types';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
@@ -29,7 +30,7 @@ import type {
 import type { TranscriptTurn } from '@/lib/reading/locate';
 import type { CrossCaseDraft, RunSource } from '@/lib/reading/crossCase';
 import type { InterviewPassages, ReadingDraft } from '@/lib/reading/passages';
-import type { ParticipantLink, ParticipantRateLimitCounter, WorkspaceHoldReason } from './types';
+import type { OperationClass, ParticipantLink, ParticipantRateLimitCounter, WorkspaceHoldReason } from './types';
 
 // ---------- Replies every method shares ----------
 
@@ -801,140 +802,110 @@ export type MethodTypes = {
 export type MethodName = keyof MethodTypes;
 export type MethodInput<M extends MethodName> = MethodTypes[M]['input'];
 
-/**
- * Whether a method may write. A write whose reply is lost answers `ambiguous`
- * (it may have happened); a read whose reply is lost answers `unavailable`.
- */
-export const METHOD_WRITES = {
-  whoAmI: false,
-  setName: true,
-  addMember: true,
-  setRole: true,
-  removeMember: true,
-  transferOwnership: true,
-  leaveProject: true,
-  assignOwner: true,
-  setInstallationOwner: true,
-  listInstallationOwners: false,
-  readSampleStatus: false,
-  seedSampleStudy: true,
-  clearSampleStudy: true,
-  bootstrapOwner: true,
-  listProjects: false,
-  createProject: true,
-  renameProject: true,
-  deleteProject: true,
-  moveStudy: true,
-  listMembers: false,
-  listStudies: false,
-  readStudy: false,
-  readRevision: false,
-  listRevisions: false,
-  saveRevision: true,
-  deleteStudy: true,
-  setCollecting: true,
-  countInProgress: false,
-  endInProgress: true,
-  createLink: true,
-  listLinks: false,
-  revokeLink: true,
-  listInterviews: false,
-  readInterview: false,
-  searchInterviews: false,
-  deleteInterview: true,
-  listReadings: false,
-  listCrossCaseReadings: false,
-  requestReading: true,
-  requestCrossCase: true,
-  claimRun: true,
-  startRun: true,
-  settleRun: true,
-  addCode: true,
-  addPassage: true,
-  setDecision: true,
-  listMemos: false,
-  addMemo: true,
-  editMemo: true,
-  deleteMemo: true,
-  readExportStudy: false,
-  readExportInterviews: false,
-  enterLink: false,
-  startSession: true,
-  beginTurn: true,
-  finishSession: true,
-  leaveSession: true,
-  sessionState: false,
-  admitTranscription: true,
-} as const satisfies { readonly [M in MethodName]: boolean };
+type ExpectedServerFields<M extends MethodName> =
+  'budget' extends keyof MethodInput<M> ? 'budget' : 'now' extends keyof MethodInput<M> ? 'now' : 'actor';
+
+type MethodDefinition<M extends MethodName> = { writes: boolean; operationClass: OperationClass } & (
+  MethodInput<M> extends { actor: Actor }
+    ? { audience: 'researcher'; action: Action; rpcExposed: boolean; inject: ExpectedServerFields<M> }
+      & (ExpectedServerFields<M> extends 'budget' ? { budgetOp: 'analysis' | 'aggregate' } : { budgetOp?: never })
+    : { audience: 'participant' | 'consumer' | 'operator' }
+);
+
+const read = { audience: 'researcher', writes: false, operationClass: 'read', rpcExposed: true } as const;
+const write = { audience: 'researcher', writes: true, operationClass: 'researcher-mutation', rpcExposed: true } as const;
+const paid = { ...write, operationClass: 'researcher-ai', action: 'analyze', inject: 'budget' } as const;
+const consumer = { audience: 'consumer', writes: true, operationClass: 'job-settlement' } as const;
+
+/** Authority, maintenance gate, lost-reply policy and server-owned fields for every method on the port. */
+export const METHODS = {
+  whoAmI: { ...read, action: 'self', inject: 'actor' },
+  setName: { ...write, action: 'self', inject: 'now' },
+  addMember: { ...write, action: 'manage-project', inject: 'now' },
+  setRole: { ...write, action: 'manage-project', inject: 'actor' },
+  removeMember: { ...write, action: 'manage-project', inject: 'actor' },
+  transferOwnership: { ...write, action: 'manage-project', inject: 'actor' },
+  leaveProject: { ...write, action: 'leave', inject: 'actor' },
+  assignOwner: { ...write, action: 'assign-owner', inject: 'now' },
+  setInstallationOwner: { ...write, action: 'installation', inject: 'now' },
+  listInstallationOwners: { ...read, action: 'installation', inject: 'actor' },
+  readSampleStatus: { ...read, action: 'installation', inject: 'actor' },
+  seedSampleStudy: { ...write, action: 'installation', inject: 'now' },
+  clearSampleStudy: { ...write, action: 'installation', inject: 'now' },
+  bootstrapOwner: { audience: 'operator', writes: true, operationClass: 'first-owner' },
+  listProjects: { ...read, action: 'self', inject: 'actor' },
+  createProject: { ...write, action: 'create-project', inject: 'now' },
+  renameProject: { ...write, action: 'manage-project', inject: 'now' },
+  deleteProject: { ...write, action: 'manage-project', inject: 'now' },
+  moveStudy: { ...write, action: 'move-study', inject: 'now' },
+  listMembers: { ...read, action: 'see', inject: 'actor' },
+  listStudies: { ...read, action: 'see', inject: 'now' },
+  readStudy: { ...read, action: 'see', inject: 'actor' },
+  readRevision: { ...read, action: 'see', inject: 'actor' },
+  listRevisions: { ...read, action: 'see', inject: 'now' },
+  saveRevision: { ...write, action: 'collect', inject: 'now' },
+  deleteStudy: { ...write, action: 'delete-study', inject: 'now' },
+  setCollecting: { ...write, action: 'collect', inject: 'now' },
+  countInProgress: { ...read, action: 'see', inject: 'now' },
+  endInProgress: { ...write, action: 'collect', inject: 'now' },
+  createLink: { ...write, action: 'collect', inject: 'now' },
+  listLinks: { ...read, action: 'see', inject: 'now' },
+  revokeLink: { ...write, action: 'collect', inject: 'now' },
+  listInterviews: { ...read, action: 'see', inject: 'actor' },
+  readInterview: { ...read, action: 'see', inject: 'actor' },
+  searchInterviews: { ...read, action: 'see', inject: 'actor' },
+  deleteInterview: { ...write, action: 'delete-interview', inject: 'now' },
+  listReadings: { ...read, action: 'see', inject: 'actor' },
+  listCrossCaseReadings: { ...read, action: 'see', inject: 'actor' },
+  requestReading: { ...paid, budgetOp: 'analysis' },
+  requestCrossCase: { ...paid, budgetOp: 'aggregate' },
+  claimRun: consumer,
+  startRun: consumer,
+  settleRun: consumer,
+  addCode: { ...write, action: 'annotate', inject: 'now' },
+  addPassage: { ...write, action: 'annotate', inject: 'now' },
+  setDecision: { ...write, action: 'annotate', inject: 'now' },
+  listMemos: { ...read, action: 'see', inject: 'actor' },
+  addMemo: { ...write, action: 'annotate', inject: 'now' },
+  editMemo: { ...write, action: 'edit-own-memo', inject: 'now' },
+  deleteMemo: { ...write, action: 'edit-own-memo', inject: 'now' },
+  readExportStudy: { ...read, action: 'download', inject: 'actor', rpcExposed: false },
+  readExportInterviews: { ...read, action: 'download', inject: 'actor', rpcExposed: false },
+  enterLink: { audience: 'participant', writes: false, operationClass: 'participant-entry' },
+  startSession: { audience: 'participant', writes: true, operationClass: 'participant-entry' },
+  beginTurn: { audience: 'participant', writes: true, operationClass: 'participant-session' },
+  finishSession: { audience: 'participant', writes: true, operationClass: 'participant-session' },
+  leaveSession: { audience: 'participant', writes: true, operationClass: 'participant-session' },
+  sessionState: { audience: 'participant', writes: false, operationClass: 'read' },
+  admitTranscription: { audience: 'participant', writes: true, operationClass: 'participant-session' },
+} as const satisfies { [M in MethodName]: MethodDefinition<M> };
+
+type Registry = typeof METHODS;
+type MethodsMatching<Shape> = { [M in MethodName]: Registry[M] extends Shape ? M : never }[MethodName];
+export type ResearcherMethod = MethodsMatching<{ audience: 'researcher' }>;
+export type ResearcherRpcMethod = MethodsMatching<{ rpcExposed: true }>;
+
+export function researcherOperation(method: ResearcherMethod): Registry[ResearcherMethod]['operationClass'] {
+  return METHODS[method].operationClass;
+}
+
+const entries = Object.entries(METHODS);
+
+/** A lost write is ambiguous; a lost read is unavailable. */
+export const METHOD_WRITES = Object.fromEntries(entries.map(([name, m]) => [name, m.writes])) as {
+  readonly [M in MethodName]: Registry[M]['writes'];
+};
+export const METHOD_ACTIONS = Object.fromEntries(entries.flatMap(([name, m]) =>
+  m.audience === 'researcher' ? [[name, m.action]] : [])) as {
+  readonly [M in ResearcherMethod]: Registry[M]['action'];
+};
+export const RESEARCHER_RPC_METHODS = Object.fromEntries(entries.flatMap(([name, m]) =>
+  m.audience === 'researcher' && m.rpcExposed ? [[name, m.inject]] : [])) as {
+  readonly [M in ResearcherRpcMethod]: Registry[M]['inject'];
+};
 
 export type Ambiguous = { status: 'ambiguous' };
-export type MethodReply<M extends MethodName> = MethodTypes[M]['reply'] | ((typeof METHOD_WRITES)[M] extends true ? Ambiguous : never);
+export type MethodReply<M extends MethodName> = MethodTypes[M]['reply'] | (Registry[M]['writes'] extends true ? Ambiguous : never);
 
 /** The 6.0 storage port: one call per method. */
 export type WorkspaceMethods = { readonly [M in MethodName]: (input: MethodInput<M>) => Promise<MethodReply<M>> };
-
-export type ResearcherServerFields = 'actor' | 'now' | 'budget';
-type ExpectedServerFields<M extends MethodName> =
-  MethodInput<M> extends { actor: Actor }
-    ? 'budget' extends keyof MethodInput<M>
-      ? 'budget'
-      : 'now' extends keyof MethodInput<M>
-        ? 'now'
-        : 'actor'
-    : never;
-
-/**
- * The 6.0 researcher methods `/api/rpc` forwards, with the server-owned fields
- * injected at the route boundary (`actor` always; `now` and `budget` where the
- * method's input declares them).
- */
-export const RESEARCHER_RPC_METHODS = {
-  whoAmI: 'actor',
-  setName: 'now',
-  addMember: 'now',
-  setRole: 'actor',
-  removeMember: 'actor',
-  transferOwnership: 'actor',
-  leaveProject: 'actor',
-  assignOwner: 'now',
-  setInstallationOwner: 'now',
-  listInstallationOwners: 'actor',
-  readSampleStatus: 'actor',
-  seedSampleStudy: 'now',
-  clearSampleStudy: 'now',
-  listProjects: 'actor',
-  createProject: 'now',
-  renameProject: 'now',
-  deleteProject: 'now',
-  moveStudy: 'now',
-  listMembers: 'actor',
-  listStudies: 'now',
-  readStudy: 'actor',
-  readRevision: 'actor',
-  listRevisions: 'now',
-  saveRevision: 'now',
-  deleteStudy: 'now',
-  setCollecting: 'now',
-  countInProgress: 'now',
-  endInProgress: 'now',
-  createLink: 'now',
-  listLinks: 'now',
-  revokeLink: 'now',
-  listInterviews: 'actor',
-  readInterview: 'actor',
-  searchInterviews: 'actor',
-  deleteInterview: 'now',
-  listReadings: 'actor',
-  listCrossCaseReadings: 'actor',
-  requestReading: 'budget',
-  requestCrossCase: 'budget',
-  addCode: 'now',
-  addPassage: 'now',
-  setDecision: 'now',
-  listMemos: 'actor',
-  addMemo: 'now',
-  editMemo: 'now',
-  deleteMemo: 'now',
-} as const satisfies { readonly [M in MethodName]?: ExpectedServerFields<M> };
-
-export type ResearcherRpcMethod = keyof typeof RESEARCHER_RPC_METHODS;

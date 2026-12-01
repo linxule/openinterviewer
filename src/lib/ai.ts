@@ -15,7 +15,7 @@ import { INTERVIEW_DEADLINE_MS } from './providers/shared';
 export interface StructuredRequest {
   system: string;
   input: string;
-  /** Provider-neutral; the adapter shapes it for its provider (see each adapter's schema function). */
+  /** Provider-neutral; the adapter shapes it for its provider (toWireSchema). */
   schema: ProviderJsonSchema;
   schemaName: string;
   effort: ReasoningEffort;
@@ -101,36 +101,4 @@ export {
   followupStudyResponseSchema,
 } from './providerSchemas';
 
-// Extract the JSON payload from optional provider prose or outer code fences.
-// Delimiters and markdown inside JSON strings are research content, not syntax
-// to strip. Leave incomplete or mismatched JSON for the caller to reject.
-export const cleanJSON = (text: string): string => {
-  if (!text) return '{}';
-  const cleaned = text.trim();
-  const start = cleaned.search(/[\[{]/);
-  if (start === -1) return cleaned;
-
-  const closingDelimiters: string[] = [];
-  let inString = false;
-  let escaped = false;
-
-  for (let i = start; i < cleaned.length; i++) {
-    const character = cleaned[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (character === '\\') escaped = true;
-      else if (character === '"') inString = false;
-      continue;
-    }
-
-    if (character === '"') inString = true;
-    else if (character === '{') closingDelimiters.push('}');
-    else if (character === '[') closingDelimiters.push(']');
-    else if (character === '}' || character === ']') {
-      if (closingDelimiters.pop() !== character) return cleaned;
-      if (closingDelimiters.length === 0) return cleaned.slice(start, i + 1);
-    }
-  }
-
-  return cleaned;
-};
+export { cleanJSON } from './providers/shared';

@@ -7,7 +7,7 @@ import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '../../src
 import { grantee, type ResearcherStep } from './access';
 import { bumpMutationSeq } from './context';
 import { peopleByIds } from './names';
-import { deletePassages, inCodebook, isTarget, passageIdsOf, studyOf } from './passages';
+import { inCodebook, isTarget, passageIdsOf, studyOf } from './passages';
 
 export type MemoRow = { id: string; study_id: string; target_json: string; author_id: string; at: number; edited_at: number | null; text: string };
 const COLUMNS = 'id, study_id, target_json, author_id, at, edited_at, text';
@@ -118,12 +118,3 @@ export const deleteMemo: ResearcherStep<'deleteMemo'> = (ws, grant, input) => {
   bumpMutationSeq(ws.sql, input.now);
   return { status: 'deleted' };
 };
-
-/**
- * Everything people and models marked on one interview: its passages, the
- * decisions on them, and the memos on it and on them. `deleteInterview` calls
- * this in the transaction that removes the interview.
- */
-export function deleteInterviewMarks(ws: { sql: SqlStorage }, studyId: string, interviewId: string): void {
-  for (const target of withPassageTargets(interviewId, deletePassages(ws.sql, interviewId))) ws.sql.exec('DELETE FROM memos WHERE study_id = ? AND target_key = ?', studyId, targetKey(target));
-}

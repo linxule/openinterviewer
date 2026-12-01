@@ -19,7 +19,7 @@ import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import {
-  METHOD_WRITES,
+  METHODS,
   RESEARCHER_RPC_METHODS,
   type Budget,
   type MethodInput,
@@ -46,9 +46,10 @@ function appOriginFrom(env: WorkerEnv): string {
   return getAppBaseUrl({ APP_BASE_URL: configured });
 }
 
-async function budgetFor(method: 'requestReading' | 'requestCrossCase', actor: PersonActor): Promise<Budget> {
-  const operation = method === 'requestReading' ? 'analysis' : 'aggregate';
-  return { counters: await personAiCounters(actor.email, operation) };
+type PaidMethod = Extract<(typeof METHODS)[ResearcherRpcMethod], { inject: 'budget' }>;
+
+async function budgetFor(method: PaidMethod, actor: PersonActor): Promise<Budget> {
+  return { counters: await personAiCounters(actor.email, method.budgetOp) };
 }
 
 function replyHttpStatus(status: string): number {
@@ -132,7 +133,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!isResearcherRpcMethod(method)) return noStoreJson({ status: 'invalid' }, 400);
     if (rawInput !== undefined && !isPlainObject(rawInput)) return noStoreJson({ status: 'invalid' }, 400);
 
-    if (METHOD_WRITES[method]) {
+    if (METHODS[method].writes) {
       const notReady = deploymentNotReadyResponse(ROUTE);
       if (notReady) return notReady;
     }
@@ -173,10 +174,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       return replyResponse(reply);
     }
 
-    const injected = RESEARCHER_RPC_METHODS[method];
-    const rpcInput = injected === 'budget'
-      ? { ...clientFields, actor, now, budget: await budgetFor(method as 'requestReading' | 'requestCrossCase', actor) }
-      : injected === 'now'
+    const metadata = METHODS[method];
+    const rpcInput = metadata.inject === 'budget'
+      ? { ...clientFields, actor, now, budget: await budgetFor(metadata, actor) }
+      : metadata.inject === 'now'
         ? { ...clientFields, actor, now }
         : { ...clientFields, actor };
 

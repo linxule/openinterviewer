@@ -1,12 +1,12 @@
 import { buildSampleStudyFixture, SAMPLE_STUDY_NAME } from '../../src/lib/demoData';
 import { targetKey } from '../../src/lib/reading/types';
 import type { ResearcherStep } from './access';
+import { removeEmptyProject, removeStudy } from './cascade';
 import { bumpMutationSeq, readMeta } from './context';
 import {
   insertRevision,
   isFenced,
   isSafeTime,
-  removeStudy,
 } from './studies';
 
 export const SAMPLE_PROJECT_ID = '01960000-0000-4000-8000-000000000001';
@@ -361,7 +361,7 @@ export const clearSampleStudy: ResearcherStep<'clearSampleStudy'> = (ws, _grant,
   const { now } = input;
 
   const sampleStudies = ws.sql
-    .exec<{ id: string; project_id: string | null }>(`SELECT id, project_id FROM studies WHERE sample_fixture = 1`)
+    .exec<{ id: string }>(`SELECT id FROM studies WHERE sample_fixture = 1`)
     .toArray();
 
   for (const { id: studyId } of sampleStudies) {
@@ -386,19 +386,6 @@ export const clearSampleStudy: ResearcherStep<'clearSampleStudy'> = (ws, _grant,
     removeStudy(ws, studyId, now, true);
   }
 
-  const sampleProjectExists = ws.sql
-    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM projects WHERE id = ?`, SAMPLE_PROJECT_ID)
-    .one().n;
-  if (sampleProjectExists > 0) {
-    const remaining = ws.sql
-      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM studies WHERE project_id = ?`, SAMPLE_PROJECT_ID)
-      .one().n;
-    if (remaining === 0) {
-      ws.sql.exec(`DELETE FROM project_members WHERE project_id = ?`, SAMPLE_PROJECT_ID);
-      ws.sql.exec(`DELETE FROM projects WHERE id = ?`, SAMPLE_PROJECT_ID);
-      bumpMutationSeq(ws.sql, now);
-    }
-  }
-
+  removeEmptyProject(ws, SAMPLE_PROJECT_ID, now);
   return { status: 'cleared' };
 };

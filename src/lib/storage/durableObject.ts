@@ -23,7 +23,7 @@ import type {
 import { RESEARCHER_AI_KEY_PREFIX } from './types';
 import { logRequestEvent } from '../requestLog';
 import type * as E from '../exploration/types';
-import { isExplorationAnswer } from '../exploration/validation';
+import { hasExplorationIdentity } from '../exploration/validation';
 import { hmacSha256Hex, sha256Hex } from '../digest';
 import type * as Methods from './methods';
 import { METHOD_WRITES, type MethodInput, type MethodName, type MethodReply, type MethodTypes, type WorkspaceMethods } from './methods';
@@ -164,14 +164,13 @@ function rpcCaller(config: DurableWorkspaceConfig): RpcCall {
 export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): WorkspaceStorePort {
   const call = rpcCaller(config);
   const unavailable = { status: 'unavailable' } as const;
-  const explorationOutcome = (statuses: string[], withAnswer: string[] = [], identity?: { studyId: string; answerId?: string; requestFingerprint?: string }) => (value: unknown): boolean => {
-    if (!value || typeof value !== 'object') return false;
-    const result = value as Record<string, unknown>;
-    return typeof result.status === 'string' && statuses.includes(result.status)
-      && (!withAnswer.includes(result.status) || (isExplorationAnswer(result.answer)
-        && (!identity || (result.answer.studyId === identity.studyId
-          && (identity.answerId === undefined || result.answer.id === identity.answerId)
-          && (identity.requestFingerprint === undefined || result.answer.requestFingerprint === identity.requestFingerprint)))));
+  const explorationOutcome = (statuses: string[], withAnswer: string[], identity: { studyId: string; answerId?: string; requestFingerprint?: string }) => (value: unknown): boolean => {
+    if (!isOutcome(value) || !statuses.includes(value.status)) return false;
+    if (!withAnswer.includes(value.status)) return true;
+    const answer = (value as Record<string, unknown>).answer;
+    return hasExplorationIdentity(answer) && answer.studyId === identity.studyId
+      && (identity.answerId === undefined || answer.id === identity.answerId)
+      && (identity.requestFingerprint === undefined || answer.requestFingerprint === identity.requestFingerprint);
   };
 
   return {
@@ -207,7 +206,7 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
             && (input.pageSize === undefined || result.answers.length <= input.pageSize)
             && (result.nextCursor === undefined || result.nextCursor === null
               || (typeof result.nextCursor === 'string' && /^([0-9]{1,16}):([A-Za-z0-9_-]{1,120})$/.test(result.nextCursor)))
-            && result.answers.every(answer => isExplorationAnswer(answer) && answer.studyId === input.studyId));
+            && result.answers.every(answer => hasExplorationIdentity(answer) && answer.studyId === input.studyId));
       }),
       complete: (input) => call<E.ExplorationWriteOutcome>('completeExploration', input, unavailable,
         explorationOutcome(['saved', 'study-not-found', 'not-found', 'conflict', 'held', 'unavailable'], ['saved'], input)),

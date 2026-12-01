@@ -19,7 +19,7 @@ import {
   conversionMigration,
   type ConversionInputs,
 } from './conversion';
-import { gate, HELD_ALARM_RETRY_MS, readMeta, type OperationClass, type WorkspaceContext, type WorkspaceEnv } from './context';
+import { gate, HELD_ALARM_RETRY_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
 import * as projectSteps from './projects';
 import * as participants from './participants';
 import * as budget from './budget';
@@ -32,8 +32,8 @@ import * as exploration from './exploration';
 import type * as E from '../../src/lib/exploration/types';
 import type * as Rpc from './rpcTypes';
 import type * as M from '../../src/lib/storage/methods';
-import { METHOD_WRITES } from '../../src/lib/storage/methods';
-import { authorize, METHOD_ACTIONS, type AccessTarget, type Grant, type Granted, type ObjectReply, type ResearcherMethod } from './access';
+import { METHOD_ACTIONS, researcherOperation, type ResearcherMethod } from '../../src/lib/storage/methods';
+import { authorize, type AccessTarget, type Grant, type Granted, type ObjectReply } from './access';
 import * as people from './people';
 import * as revisions from './revisions';
 import * as conversation from './conversation';
@@ -105,14 +105,6 @@ function namedTarget<I>(target: (input: I) => AccessTarget, input: I): AccessTar
   }
   const ids = Object.values(named);
   return ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_TARGET_ID_CHARS) ? named : null;
-}
-
-/** A paid request may still be asked while the workspace drains; every other write needs it open. */
-const PAID_REQUESTS: ReadonlySet<ResearcherMethod> = new Set(['requestReading', 'requestCrossCase']);
-
-function researcherOperation(method: ResearcherMethod): OperationClass {
-  if (PAID_REQUESTS.has(method)) return 'researcher-ai';
-  return METHOD_WRITES[method] ? 'researcher-mutation' : 'read';
 }
 
 export class WorkspaceStore extends DurableObject<WorkspaceEnv> {

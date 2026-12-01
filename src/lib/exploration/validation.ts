@@ -2,6 +2,7 @@
 // provider/runtime imports: a malformed artifact never authorizes a write.
 import type { EvidenceRef } from '@/types';
 import {
+  EXPLORATION_STATUSES,
   MAX_EXPLORATION_QUESTION_CHARS,
   MAX_EXPLORATION_SELECTED_INTERVIEWS,
   type CompleteExplorationInput,
@@ -170,18 +171,33 @@ export function isExplorationProviderPayload(value: unknown): value is Explorati
   return response(value, isExplorationQuoteClaim);
 }
 
+type AnswerIdentity = Pick<ExplorationAnswer, 'studyId' | 'id' | 'requestFingerprint' | 'createdAt' | 'updatedAt' | 'status'>;
+
+/** Identity and state of an already stored answer. Its payload was checked at entry. */
+export function hasExplorationIdentity(value: unknown): value is AnswerIdentity & RecordValue {
+  return record(value) && isExplorationId(value.id) && isExplorationId(value.studyId)
+    && isExplorationDigest(value.requestFingerprint) && integer(value.createdAt) && integer(value.updatedAt, value.createdAt)
+    && (EXPLORATION_STATUSES as readonly unknown[]).includes(value.status);
+}
+
 /** A stored answer may still carry `promptVersion`, which nothing reads. */
-export function isExplorationAnswer(value: unknown): value is ExplorationAnswer {
-  if (!record(value) || !closed(value, [
-    'id', 'studyId', 'question', 'parentAnswerId', 'scope', 'createdAt', 'updatedAt',
-    'status', 'requestFingerprint', 'result', 'execution', 'failureKind', 'promptVersion',
-  ]) || !isExplorationId(value.id) || !isExplorationId(value.studyId)
+const answerFields = {
+  id: true, studyId: true, question: true, parentAnswerId: true, scope: true,
+  createdAt: true, updatedAt: true, status: true, requestFingerprint: true,
+  result: true, execution: true, failureKind: true, promptVersion: true,
+} satisfies Record<keyof ExplorationAnswer | 'promptVersion', true>;
+
+/** Project the envelope, retaining the validated payload and the wire shape of historical records. */
+export function projectStoredAnswer(answer: AnswerIdentity): ExplorationAnswer {
+  return Object.fromEntries(Object.entries(answer).filter(([key]) => Object.hasOwn(answerFields, key))) as unknown as ExplorationAnswer;
+}
+
+export function isExplorationAnswer(value: unknown): value is ExplorationAnswer & RecordValue {
+  if (!hasExplorationIdentity(value) || !Object.keys(value).every(key => Object.hasOwn(answerFields, key))
     || !isExplorationQuestion(value.question)
     || (value.parentAnswerId !== undefined && (!isExplorationId(value.parentAnswerId) || value.parentAnswerId === value.id))
     || !isDatasetManifest(value.scope) || value.scope.studyId !== value.studyId
-    || value.scope.selectedCount < 1 || value.scope.selectedCount > MAX_EXPLORATION_SELECTED_INTERVIEWS
-    || !integer(value.createdAt) || !integer(value.updatedAt, value.createdAt)
-    || !isExplorationDigest(value.requestFingerprint)) return false;
+    || value.scope.selectedCount < 1 || value.scope.selectedCount > MAX_EXPLORATION_SELECTED_INTERVIEWS) return false;
   if (value.status === 'complete') {
     if (!isExplorationResponse(value.result) || !isProviderExecution(value.execution) || value.failureKind !== undefined) return false;
     const sourceIds = new Set(value.scope.sources.map(source => source.interviewId));
@@ -189,15 +205,11 @@ export function isExplorationAnswer(value: unknown): value is ExplorationAnswer 
       .some(ref => ref.interviewId !== undefined && !sourceIds.has(ref.interviewId)))) return false;
   } else if (value.status === 'running') {
     if (value.result !== undefined || value.execution !== undefined || value.failureKind !== undefined) return false;
-  } else if (value.status === 'failed' || value.status === 'recovery-required') {
+  } else {
     if (value.result !== undefined || value.execution !== undefined || typeof value.failureKind !== 'string'
       || !FAILURE_KIND.test(value.failureKind)) return false;
-  } else return false;
+  }
   return serializedBytes(value) <= MAX_EXPLORATION_ARTIFACT_BYTES;
-}
-
-export function parseExplorationAnswer(value: unknown): ExplorationAnswer | null {
-  return isExplorationAnswer(value) ? structuredClone(value) : null;
 }
 
 export function isExplorationReservation(value: unknown): value is ExplorationReservation {

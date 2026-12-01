@@ -76,7 +76,8 @@ export interface ExplorationProviderInput {
   previousQuestions?: string[];
 }
 
-export type ExplorationStatus = 'running' | 'complete' | 'failed' | 'recovery-required';
+export const EXPLORATION_STATUSES = ['running', 'complete', 'failed', 'recovery-required'] as const;
+export type ExplorationStatus = (typeof EXPLORATION_STATUSES)[number];
 
 export interface ExplorationAnswer {
   id: string;

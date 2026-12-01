@@ -14,6 +14,7 @@ import {
   type AccessVerifyOptions,
 } from './accessAuth';
 import { isLocalHostname } from './appBaseUrl';
+import { normalizeEmail } from './people/email';
 import type { Actor } from './people/types';
 import { currentWorkerInvocation, type WorkerEnv } from './runtime/workerInvocation';
 
@@ -33,14 +34,10 @@ export type ResearcherActorVerifier = (
 /** Non-global symbol so only in-process test harnesses can attach a scripted verifier to `env`. */
 export const RESEARCHER_ACTOR_VERIFIER = Symbol('openinterviewer.researcher-actor-verifier');
 
-const MAX_EMAIL_CHARS = 320;
-const ADDRESS = /^[^\s@\p{C}]+@[^\s@.\p{C}]+(\.[^\s@.\p{C}]+)+$/u;
-
 /** Normalized person actor for a valid email address, or null. */
 export function personActor(value: unknown): PersonActor | null {
-  if (typeof value !== 'string') return null;
-  const email = value.trim().toLowerCase();
-  return email.length <= MAX_EMAIL_CHARS && ADDRESS.test(email) ? { kind: 'person', email } : null;
+  const email = normalizeEmail(value);
+  return email === null ? null : { kind: 'person', email };
 }
 
 function hostIsLoopback(hostHeader: string | null): boolean {
@@ -73,7 +70,7 @@ function normalizeOutcome(outcome: ResearcherActorOutcome): ResearcherActorOutco
 }
 
 function fromAccessResult(result: AccessResearcherAuthResult): ResearcherActorOutcome {
-  if (result.status === 'authenticated') return normalizeOutcome({ status: 'person', actor: result.actor });
+  if (result.status === 'authenticated') return { status: 'person', actor: result.actor };
   if (result.status === 'service-token') return { status: 'service-token' };
   if (result.status === 'sign-in-not-configured') return { status: 'sign-in-not-configured' };
   return { status: 'unauthenticated' };

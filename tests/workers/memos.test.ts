@@ -1,12 +1,11 @@
 // Memos, and what deleting an interview removes, against the real
 // WorkspaceStore SQLite and its real authorization.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { deleteInterviewMarks } from '../../cloudflare/workspace/memos';
 import { MAX_MEMO_CHARS, type Memo, type MemoTarget } from '../../src/lib/reading/types';
 import type { Actor } from '../../src/lib/people/types';
 import { T0, mutationSeq, sql } from './fixtures';
 import { workspaceStub } from './helpers';
-import { CODE, OTHER_STUDY, STUDY, inObject, seedComparison, seedInterview, seedWorkspace } from './marksFixtures';
+import { CODE, OTHER_STUDY, STUDY, seedComparison, seedInterview, seedWorkspace } from './marksFixtures';
 import { EDITOR, OUTSIDER, OWNER, READER, asPerson, idOf } from './peopleFixtures';
 
 type PersonActor = Extract<Actor, { kind: 'person' }>;
@@ -175,7 +174,7 @@ describe('deleting an interview', () => {
     }
     await memo(EDITOR, { kind: 'study' }, 'On the study.');
 
-    await inObject((ws) => deleteInterviewMarks(ws, STUDY, 'session-a'));
+    expect(await workspaceStub().deleteInterview({ actor: EDITOR, interviewId: 'session-a', now: T0 })).toEqual({ status: 'deleted' });
 
     const kept = [marks['session-b'].person, marks['session-b'].model].sort();
     expect(await sql('SELECT id FROM passages ORDER BY id')).toEqual(kept.map((id) => ({ id })));

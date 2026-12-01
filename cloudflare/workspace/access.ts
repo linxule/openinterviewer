@@ -3,102 +3,14 @@
 // reads and writes, so a removal is in force from the next request. The Worker
 // never decides access.
 
-import { PROJECT_ROLES, type Actor, type Person, type ProjectRole } from '../../src/lib/people/types';
-import type { Ambiguous, MethodName, MethodTypes } from '../../src/lib/storage/methods';
+import { hasProjectRole, REQUIRED_ROLE, type Action } from '../../src/lib/people/actions';
+import type { Actor, Person, ProjectRole } from '../../src/lib/people/types';
+import type { Ambiguous, MethodName, MethodTypes, ResearcherMethod } from '../../src/lib/storage/methods';
 import type { WorkspaceContext } from './context';
 import { personOf, type PersonRow } from './names';
 
-/** What a method does, in the terms of the authorization table. */
-export const ACTIONS = [
-  'see',               // the project, its studies, versions, links, interviews, readings, memos
-  'download',          // export
-  'collect',           // create a study, save a version, pause or open, end interviews in progress, links
-  'delete-interview',
-  'analyze',           // paid analysis: a reading, re-analysis, a comparison
-  'annotate',          // passages, codes, corrections, memos
-  'edit-own-memo',     // write, and only the memo's author: the memo module checks authorship
-  'delete-study',
-  'move-study',        // owner here, and write in the destination
-  'manage-project',    // rename, members, transfer, delete when empty
-  'leave',
-  'assign-owner',      // installation owner, when a project's owner has gone
-  'create-project',    // installation owner
-  'installation',      // installation owners, the sample study, the Installation page
-  'self',              // any signed-in person, about themselves
-] as const;
-export type Action = (typeof ACTIONS)[number];
-
-/** The least project role an action needs; the installation-wide actions need an installation owner instead. */
-export const REQUIRED_ROLE: { readonly [A in Action]: ProjectRole | 'installation-owner' | 'signed-in' } = {
-  see: 'read',
-  download: 'read',
-  collect: 'write',
-  'delete-interview': 'write',
-  analyze: 'write',
-  annotate: 'write',
-  'edit-own-memo': 'write',
-  'delete-study': 'owner',
-  'move-study': 'owner',
-  'manage-project': 'owner',
-  leave: 'read',
-  'assign-owner': 'installation-owner',
-  'create-project': 'installation-owner',
-  installation: 'installation-owner',
-  self: 'signed-in',
-};
-
-/** The researcher methods and the action each one is. */
-export const METHOD_ACTIONS = {
-  whoAmI: 'self',
-  setName: 'self',
-  addMember: 'manage-project',
-  setRole: 'manage-project',
-  removeMember: 'manage-project',
-  transferOwnership: 'manage-project',
-  leaveProject: 'leave',
-  assignOwner: 'assign-owner',
-  setInstallationOwner: 'installation',
-  listInstallationOwners: 'installation',
-  readSampleStatus: 'installation',
-  seedSampleStudy: 'installation',
-  clearSampleStudy: 'installation',
-  listProjects: 'self',
-  createProject: 'create-project',
-  renameProject: 'manage-project',
-  deleteProject: 'manage-project',
-  moveStudy: 'move-study',
-  listMembers: 'see',
-  listStudies: 'see',
-  readStudy: 'see',
-  readRevision: 'see',
-  listRevisions: 'see',
-  saveRevision: 'collect',
-  deleteStudy: 'delete-study',
-  setCollecting: 'collect',
-  countInProgress: 'see',
-  endInProgress: 'collect',
-  createLink: 'collect',
-  listLinks: 'see',
-  revokeLink: 'collect',
-  listInterviews: 'see',
-  readInterview: 'see',
-  searchInterviews: 'see',
-  deleteInterview: 'delete-interview',
-  listReadings: 'see',
-  listCrossCaseReadings: 'see',
-  requestReading: 'analyze',
-  requestCrossCase: 'analyze',
-  addCode: 'annotate',
-  addPassage: 'annotate',
-  setDecision: 'annotate',
-  listMemos: 'see',
-  addMemo: 'annotate',
-  editMemo: 'edit-own-memo',
-  deleteMemo: 'edit-own-memo',
-  readExportStudy: 'download',
-  readExportInterviews: 'download',
-} as const satisfies { readonly [M in MethodName]?: Action };
-export type ResearcherMethod = keyof typeof METHOD_ACTIONS;
+export { ACTIONS, type Action } from '../../src/lib/people/actions';
+export { METHOD_ACTIONS } from '../../src/lib/storage/methods';
 
 /** The operator CLI acts on the installation only, and is nobody in a project. */
 const OPERATOR_ACTIONS: readonly Action[] = ['installation'];
@@ -174,8 +86,7 @@ function projectOf(ws: WorkspaceContext, target: AccessTarget): string | null {
 function holds(ws: WorkspaceContext, person: Person, projectId: string | null, required: ProjectRole): Grant {
   const role = projectId === null ? null : roleIn(ws, projectId, person.id);
   if (role === null) return { status: 'not-found' };
-  // Each role includes the ones before it.
-  if (PROJECT_ROLES.indexOf(role) < PROJECT_ROLES.indexOf(required)) return { status: 'forbidden' };
+  if (!hasProjectRole(role, required)) return { status: 'forbidden' };
   return { status: 'granted', person, role };
 }
 

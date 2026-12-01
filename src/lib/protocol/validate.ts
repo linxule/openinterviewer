@@ -64,6 +64,33 @@ export type ProtocolValidation = { ok: true; protocol: Protocol } | { ok: false;
 
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
+function checkText(problems: ProtocolProblem[], value: unknown, path: ProtocolPath, max: number) {
+  if (typeof value !== 'string') problems.push({ kind: 'invalid', path });
+  else if (value.length > max) problems.push({ kind: 'too-long', path, max });
+}
+
+function checkId(problems: ProtocolProblem[], value: unknown, path: ProtocolPath, max: number, seen: Set<string>) {
+  checkText(problems, value, path, max);
+  if (typeof value !== 'string') return;
+  if (!ID_PATTERN.test(value)) {
+    problems.push({ kind: 'invalid', path });
+    return;
+  }
+  if (seen.has(value)) problems.push({ kind: 'duplicate-id', path });
+  seen.add(value);
+}
+
+/** Check one code, including its identity within the codebook it is entering. */
+export function codeProblems(value: unknown, seen: Set<string>, path: ProtocolPath = []): ProtocolProblem[] {
+  if (!isRecord(value)) return [{ kind: 'invalid', path }];
+  const problems: ProtocolProblem[] = [];
+  checkId(problems, value.id, [...path, 'id'], PROTOCOL_LIMITS.codeId, seen);
+  checkText(problems, value.label, [...path, 'label'], PROTOCOL_LIMITS.codeLabel);
+  if (value.definition !== undefined) checkText(problems, value.definition, [...path, 'definition'], PROTOCOL_LIMITS.codeDefinition);
+  checkText(problems, value.addedBy, [...path, 'addedBy'], PROTOCOL_LIMITS.personId);
+  return problems;
+}
+
 /**
  * What a save refuses: a value that is not a protocol, a size past its bound,
  * no language, an id used twice, and participant text missing in a language
@@ -76,10 +103,7 @@ export function validateProtocol(value: unknown): ProtocolValidation {
   const problems: ProtocolProblem[] = [];
   const invalid = (path: ProtocolPath) => { problems.push({ kind: 'invalid', path }); };
 
-  const text = (v: unknown, path: ProtocolPath, max: number) => {
-    if (typeof v !== 'string') invalid(path);
-    else if (v.length > max) problems.push({ kind: 'too-long', path, max });
-  };
+  const text = checkText.bind(null, problems);
   const list = (v: unknown, path: ProtocolPath, max: number, item: (entry: unknown, path: ProtocolPath) => void) => {
     if (!Array.isArray(v)) return invalid(path);
     if (v.length > max) problems.push({ kind: 'too-many', path, max });
@@ -91,13 +115,6 @@ export function validateProtocol(value: unknown): ProtocolValidation {
   };
   const oneOf = (v: unknown, path: ProtocolPath, allowed: readonly string[]) => {
     if (typeof v !== 'string' || !allowed.includes(v)) invalid(path);
-  };
-  const id = (v: unknown, path: ProtocolPath, max: number, seen: Set<string>) => {
-    text(v, path, max);
-    if (typeof v !== 'string') return;
-    if (!ID_PATTERN.test(v)) return invalid(path);
-    if (seen.has(v)) problems.push({ kind: 'duplicate-id', path });
-    seen.add(v);
   };
 
   if (!isRecord(value)) return { ok: false, problems: [{ kind: 'invalid', path: [] }] };
@@ -137,7 +154,7 @@ export function validateProtocol(value: unknown): ProtocolValidation {
 
   const guideIds = new Set<string>();
   list(p.guide, ['guide'], PROTOCOL_LIMITS.guideItems, (item, path) => record(item, path, (g) => {
-    id(g.id, [...path, 'id'], PROTOCOL_LIMITS.guideId, guideIds);
+    checkId(problems, g.id, [...path, 'id'], PROTOCOL_LIMITS.guideId, guideIds);
     if (g.kind === 'profile') {
       record(g.field, [...path, 'field'], (f) => {
         text(f.label, [...path, 'field', 'label'], PROTOCOL_LIMITS.profileLabel);
@@ -178,12 +195,9 @@ export function validateProtocol(value: unknown): ProtocolValidation {
   record(p.reading, ['reading'], (reading) => {
     text(reading.focus, ['reading', 'focus'], PROTOCOL_LIMITS.focus);
     oneOf(reading.language, ['reading', 'language'], INTERVIEW_LANGUAGES);
-    list(reading.codebook, ['reading', 'codebook'], PROTOCOL_LIMITS.codes, (code, path) => record(code, path, (c) => {
-      id(c.id, [...path, 'id'], PROTOCOL_LIMITS.codeId, codeIds);
-      text(c.label, [...path, 'label'], PROTOCOL_LIMITS.codeLabel);
-      if (c.definition !== undefined) text(c.definition, [...path, 'definition'], PROTOCOL_LIMITS.codeDefinition);
-      text(c.addedBy, [...path, 'addedBy'], PROTOCOL_LIMITS.personId);
-    }));
+    list(reading.codebook, ['reading', 'codebook'], PROTOCOL_LIMITS.codes, (code, path) => {
+      problems.push(...codeProblems(code, codeIds, path));
+    });
   });
   if (p.parentStudyId !== undefined) {
     text(p.parentStudyId, ['parentStudyId'], PROTOCOL_LIMITS.studyId);

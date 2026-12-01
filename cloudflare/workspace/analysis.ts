@@ -4,6 +4,7 @@
 // parent existence and claim nonce. No provider call and no credential ever
 // reaches this module.
 
+import { METHODS } from '../../src/lib/storage/methods';
 import type { InterviewAnalysisFailureKind } from '../../src/types';
 import type * as Protocol from '../../src/lib/storage/analysisProtocol';
 import {
@@ -40,6 +41,7 @@ import {
   gate,
   readMeta,
   RECEIPT_TTL_MS,
+  type OperationClass,
   type WorkspaceContext,
   type WorkspaceMeta,
 } from './context';
@@ -500,7 +502,7 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   if (!transcript) return { status: 'not-found' };
   if (transcript.kind === 'unreadable') return { status: 'invalid' };
   const found = readStudyWithCurrent(ws, interview.study_id);
-  if (!found) return { status: 'not-found' };
+  if (!found?.current) return { status: 'not-found' };
 
   const keyDigest = `${interview.id}:${input.idempotencyKey}`;
   const fingerprint = String(input.expectedGeneration);
@@ -596,7 +598,7 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
   }
   const { sql } = ws;
   const found = readStudyWithCurrent(ws, input.studyId);
-  if (!found || isFenced(sql, input.studyId, '')) return { status: 'not-found' };
+  if (!found?.current || isFenced(sql, input.studyId, '')) return { status: 'not-found' };
 
   const wantedIds = [...new Set(input.interviewIds)];
   const keyDigest = `${input.studyId}:${input.idempotencyKey}`;
@@ -980,8 +982,9 @@ function validRunFence(input: unknown): input is Methods.RunFence {
 function gateRun(
   ws: WorkspaceContext,
   recoveryEpoch: string,
+  operation: OperationClass,
 ): { ok: true; meta: WorkspaceMeta } | { ok: false; reply: Methods.Held | { status: 'stale' } } {
-  const gated = gate(ws, 'job-settlement');
+  const gated = gate(ws, operation);
   if (!gated.ok) {
     return {
       ok: false,
@@ -1068,7 +1071,7 @@ function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<Re
 
 export const claimRun: OpenStep<'claimRun'> = async (ws, input) => {
   if (!validRunFence(input)) return { status: 'invalid' };
-  const gated = gateRun(ws, input.recoveryEpoch);
+  const gated = gateRun(ws, input.recoveryEpoch, METHODS.claimRun.operationClass);
   if (!gated.ok) return gated.reply;
   recordConsumerContact(ws);
   const now = objectNow();
@@ -1140,7 +1143,7 @@ export const startRun: OpenStep<'startRun'> = async (ws, input) => {
   if (!validRunFence(input) || !Number.isSafeInteger(input.requiredRemainingMs) || input.requiredRemainingMs <= 0) {
     return { status: 'invalid' };
   }
-  const gated = gateRun(ws, input.recoveryEpoch);
+  const gated = gateRun(ws, input.recoveryEpoch, METHODS.startRun.operationClass);
   if (!gated.ok) return gated.reply;
   recordConsumerContact(ws);
   const now = objectNow();
@@ -1233,7 +1236,7 @@ function isValidRunOutcome(outcome: unknown): outcome is Methods.RunOutcome {
 
 export const settleRun: OpenStep<'settleRun'> = async (ws, input) => {
   if (!validRunFence(input) || !isValidRunOutcome(input.outcome)) return { status: 'invalid' };
-  const gated = gateRun(ws, input.recoveryEpoch);
+  const gated = gateRun(ws, input.recoveryEpoch, METHODS.settleRun.operationClass);
   if (!gated.ok) return gated.reply;
   recordConsumerContact(ws);
   const now = objectNow();

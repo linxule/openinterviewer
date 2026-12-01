@@ -12,17 +12,16 @@ import { NextResponse } from 'next/server';
 import { interviewerTurn } from '@/lib/ai';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/canonicalStudy';
 import { isInterviewLanguage } from '@/lib/i18n/languages';
+import { hasProjectRole } from '@/lib/people/actions';
 import { noStoreJson } from '@/lib/noStoreJson';
 import { MODEL_INPUT_CHARS, renderTurns, type PromptTurn } from '@/lib/prompts/interview';
 import { validateProtocol } from '@/lib/protocol/validate';
 import { providerErrorResponse } from '@/lib/providerErrorResponse';
 import { providerFor } from '@/lib/providers';
 import { validatePracticeTurns } from '@/lib/providerValidation';
-import { chargePersonAiBudget, resolveAnalysisRoute } from '@/lib/reading/routeActor';
-import { readBoundedJsonObject } from '@/lib/requestBody';
-import { createRequestId, logRequestFailure } from '@/lib/requestLog';
+import { chargePersonAiBudget, withResearcherRoute } from '@/lib/reading/routeActor';
 import { researcherAiLimitedResponse, researcherAiUnavailableResponse } from '@/lib/researcherAiBudget';
-import { mapReadinessHold, PAID_CALL_STATES } from '@/lib/storeResponses';
+import { PAID_CALL_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/try';
 /** A draft protocol in every language plus a conversation at the model input limit. */
@@ -33,20 +32,14 @@ function refused(error: string, status = 400): NextResponse {
   return noStoreJson({ error }, status);
 }
 
-export async function POST(
-  request: Request,
-  context?: { params?: Promise<{ id: string }> },
-) {
-  try {
-    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
-    if (!resolved.ok) return resolved.response;
-
-    const parsed = await readBoundedJsonObject(request, MAX_TRY_BODY_BYTES);
-    if (!parsed.ok) {
-      return refused(parsed.status === 413 ? 'This draft is too large to try.' : 'This request is malformed.', parsed.status);
-    }
-    const body = parsed.value;
-
+export const POST = withResearcherRoute({
+  route: ROUTE, method: 'POST',
+  failure: { error: 'Failed to try the draft' },
+  states: PAID_CALL_STATES,
+  readinessTiming: 'after-parse',
+  maxBytes: MAX_TRY_BODY_BYTES,
+  invalidBody: (status) => status === 413 ? 'This draft is too large to try.' : 'This request is malformed.',
+  parse(body) {
     const draft = validateProtocol(body.protocol);
     if (!draft.ok) return noStoreJson({ error: 'This draft cannot be tried yet.', problems: draft.problems }, 400);
     const protocol = draft.protocol;
@@ -67,17 +60,9 @@ export async function POST(
     if (renderTurns(turns).length > MODEL_INPUT_CHARS) {
       return refused('This practice interview has reached its length limit. Start it again to keep trying.', 413);
     }
-
-    const studyId = (await context?.params)?.id ?? new URL(request.url).pathname.split('/')[3] ?? '';
-    const { actor, store, methods, keys } = resolved;
-
-    const readiness = await store.readiness();
-    if (readiness.status === 'unavailable') {
-      return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
-    }
-    const held = mapReadinessHold(readiness, PAID_CALL_STATES, ROUTE);
-    if (held) return held;
-
+    return { protocol, language, turns, minutes };
+  },
+  async handle({ actor, studyId, store, methods, keys }, { protocol, language, turns, minutes }) {
     const [studyReply, projectsReply] = await Promise.all([
       methods.readStudy({ actor, studyId }),
       methods.listProjects({ actor }),
@@ -96,10 +81,10 @@ export async function POST(
     }
     if (studyReply.status === 'found') {
       const project = projectsReply.projects.find((entry) => entry.id === studyReply.study.projectId);
-      if (project?.role !== 'write' && project?.role !== 'owner') {
+      if (!hasProjectRole(project?.role, 'write')) {
         return noStoreJson({ error: 'You cannot edit this study.' }, 403);
       }
-    } else if (!projectsReply.projects.some((entry) => entry.role === 'write' || entry.role === 'owner')) {
+    } else if (!projectsReply.projects.some((entry) => hasProjectRole(entry.role, 'write'))) {
       return noStoreJson({ error: 'You cannot start a study in this workspace.' }, 403);
     }
 
@@ -124,14 +109,5 @@ export async function POST(
     } catch (providerError) {
       return providerErrorResponse(providerError);
     }
-  } catch (error) {
-    logRequestFailure({
-      event: 'route.failure',
-      route: ROUTE,
-      method: 'POST',
-      status: 500,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-    return noStoreJson({ error: 'Failed to try the draft' }, 500);
-  }
-}
+  },
+});

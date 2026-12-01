@@ -206,15 +206,3 @@ export const setDecision: ResearcherStep<'setDecision'> = (ws, grant, input) => 
 export function passageIdsOf(sql: SqlStorage, interviewId: string): string[] {
   return sql.exec<{ id: string }>('SELECT id FROM passages WHERE interview_id = ?', interviewId).toArray().map((row) => row.id);
 }
-
-/**
- * Deletes every passage of an interview with the decisions on them, and
- * returns their ids. `deleteInterviewMarks` in memos.ts is its only caller:
- * the memos on those passages go in the same step.
- */
-export function deletePassages(sql: SqlStorage, interviewId: string): string[] {
-  const ids = passageIdsOf(sql, interviewId);
-  for (const passageId of ids) sql.exec('DELETE FROM researcher_decisions WHERE target_key = ?', targetKey({ kind: 'passage', passageId }));
-  sql.exec('DELETE FROM passages WHERE interview_id = ?', interviewId);
-  return ids;
-}

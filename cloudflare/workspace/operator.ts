@@ -58,7 +58,7 @@ import {
 } from './context';
 import { CorruptRecordError, parseRecord } from './projection';
 import { isExplorationAnswer } from '../../src/lib/exploration/validation';
-import { decodeAnswerRow } from './exploration';
+import { decodeAnswerRow, type ExplorationAnswerRow } from './exploration';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { projectProtocol } from '../../src/lib/protocol/project';
 import { storedModelOf } from '../../src/lib/protocol/upgrade';
@@ -243,10 +243,10 @@ function classifyExplorations(sql: SqlStorage, now: number, failureKind: string)
   if (count === 0) return 0;
   // Classification must not turn a malformed notebook row into an apparently
   // valid uncertainty marker. Consume and validate rows before the first write.
-  for (const row of sql.exec<{ id: string; study_id: string; record_json: string; request_fingerprint: string; created_at: number; updated_at: number; status: string }>(
+  for (const row of sql.exec<ExplorationAnswerRow>(
     `SELECT * FROM exploration_answers WHERE status = 'running'`,
   )) {
-    if (!decodeAnswerRow(row)) throw new CorruptRecordError('record');
+    if (!decodeAnswerRow(row, isExplorationAnswer)) throw new CorruptRecordError('record');
   }
   sql.exec(`UPDATE exploration_answers SET status = 'recovery-required', updated_at = MAX(updated_at, ?),
     record_json = json_set(record_json, '$.status', 'recovery-required', '$.failureKind', ?, '$.updatedAt', MAX(updated_at, ?))
@@ -647,10 +647,7 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
       return !!aggregate && aggregate.studyId === row.study_id;
     }
     if (family.name === 'exploration_answers') {
-      return isExplorationAnswer(JSON.parse(row.record_json as string))
-        && decodeAnswerRow({ id: row.id as string, study_id: row.study_id as string,
-          record_json: row.record_json as string, request_fingerprint: row.request_fingerprint as string,
-          created_at: row.created_at as number, updated_at: row.updated_at as number, status: row.status as string }) !== null;
+      return decodeAnswerRow(row as ExplorationAnswerRow, isExplorationAnswer) !== null;
     }
     return true;
   } catch (error) {

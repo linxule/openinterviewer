@@ -6,6 +6,7 @@
 // time, so a late sweep never extends a session; the sweep and every write
 // record it. Every ending goes through `endSession`.
 
+import { METHODS } from '../../src/lib/storage/methods';
 import { interviewerTurn, type InterviewerReply, type Served } from '../../src/lib/ai';
 import {
   COMPLETE_ENDINGS,
@@ -28,8 +29,8 @@ import type { AIProviderType } from '../../src/types';
 import { classifyProviderException, providerKeyFromEnv } from '../analysis/execute';
 import type { ObjectReply, OpenStep, ResearcherStep } from './access';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
-import { deleteInterviewMarks } from './memos';
-import { armAlarmNoLaterThan, bumpMutationSeq, DELETION_FENCE_TTL_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
+import { removeInterview, removeTurns } from './cascade';
+import { armAlarmNoLaterThan, bumpMutationSeq, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
 import { resolveLink } from './participants';
 import {
   holdFor,
@@ -185,8 +186,7 @@ export function endSession(ws: WorkspaceContext, session: SessionRow, how: Sessi
   sql.exec(`UPDATE sessions SET ended_at = ?, ended_how = ? WHERE id_digest = ?`, at, how, digest);
   const kept = keeps(ws, digest, how, readStoredRevision(ws, session.study_id, session.revision)?.protocol.unfinished);
   if (!kept) {
-    sql.exec(`DELETE FROM turn_attempts WHERE session_digest = ?`, digest);
-    sql.exec(`DELETE FROM turns WHERE session_digest = ?`, digest);
+    removeTurns(sql, 'session', digest);
     if (how === 'withdrawn') writeFence(ws, 'interview', interviewIdOf(digest), at, false);
     return { kept };
   }
@@ -344,7 +344,7 @@ function isFull(turns: readonly Turn[]): boolean {
  * no call. A session has one claim at a time.
  */
 function claimTurn(ws: WorkspaceContext, input: Methods.BeginTurnInput): { reply: BeginTurnReply } | { claim: Claim } {
-  const held = holdFor(ws, 'participant-session');
+  const held = holdFor(ws, METHODS.beginTurn.operationClass);
   if (held) return { reply: held };
   const { sql } = ws;
   const { sessionDigest, request, now } = input;
@@ -471,7 +471,7 @@ async function askInterviewer(env: WorkspaceEnv, claim: Claim, now: number): Pro
  * record says.
  */
 function settleTurn(ws: WorkspaceContext, claim: Claim, outcome: CallOutcome, at: number): BeginTurnReply {
-  const held = holdFor(ws, 'participant-session');
+  const held = holdFor(ws, METHODS.beginTurn.operationClass);
   if (held) return held;
   const { sql } = ws;
   const digest = claim.session.id_digest;
@@ -560,7 +560,7 @@ export const startSession: OpenStep<'startSession'> = async (ws, input) => {
     }
     const { sessionDigest, linkId, studyId, revision, language, now } = input;
     return await ws.storage.transaction(async (): Promise<ObjectReply<'startSession'>> => {
-      const held = holdFor(ws, 'participant-entry');
+      const held = holdFor(ws, METHODS.startSession.operationClass);
       if (held) return held;
       const existing = readSession(ws, sessionDigest);
       if (existing) {
@@ -574,7 +574,7 @@ export const startSession: OpenStep<'startSession'> = async (ws, input) => {
       if (link.status !== 'found') return { status: 'link-inactive' };
       if (link.link.studyId !== studyId) return invalid;
       const found = readStudyWithCurrent(ws, studyId);
-      if (!found) return { status: 'link-inactive' };
+      if (!found?.current) return { status: 'link-inactive' };
       if (found.study.collecting === 'paused') return { status: 'paused' };
       // Consent binds the version the page offered, whatever was saved since.
       const offered = revision === found.study.revision ? found.current : readStoredRevision(ws, studyId, revision);
@@ -611,7 +611,7 @@ async function endByParticipant(
   try {
     if (!isHex64(input?.sessionDigest) || !isSafeTime(input.now)) return invalid;
     return await ws.storage.transaction(async () => {
-      const held = holdFor(ws, 'participant-session');
+      const held = holdFor(ws, METHODS[how === 'finished' ? 'finishSession' : 'leaveSession'].operationClass);
       if (held) return held;
       const session = readSession(ws, input.sessionDigest);
       if (!session) return notFound;
@@ -652,7 +652,7 @@ export const sessionState: OpenStep<'sessionState'> = async (ws, input) => {
   try {
     if (!isHex64(input?.sessionDigest) || !isSafeTime(input.now)) return invalid;
     return ws.storage.transactionSync((): ObjectReply<'sessionState'> => {
-      const held = holdFor(ws, 'read');
+      const held = holdFor(ws, METHODS.sessionState.operationClass);
       if (held) return held;
       const session = readSession(ws, input.sessionDigest);
       if (!session) return notFound;
@@ -698,7 +698,7 @@ export const admitTranscription: OpenStep<'admitTranscription'> = async (ws, inp
   try {
     if (!isHex64(input?.sessionDigest) || !isValidCounterList(input.budget?.counters) || !isSafeTime(input.now)) return invalid;
     return ws.storage.transactionSync((): ObjectReply<'admitTranscription'> => {
-      const held = holdFor(ws, 'participant-session');
+      const held = holdFor(ws, METHODS.admitTranscription.operationClass);
       if (held) return held;
       const session = readSession(ws, input.sessionDigest);
       if (!session) return notFound;
@@ -794,72 +794,5 @@ export const readInterview: ResearcherStep<'readInterview'> = (ws, _grant, input
  * finds no run to record into), and what comparisons read of it. Its id is
  * fenced, and its number is not given again.
  */
-export const deleteInterview: ResearcherStep<'deleteInterview'> = (ws, _grant, input) => {
-  if (!isSafeTime(input.now)) return invalid;
-  const { sql } = ws;
-  const { interviewId, now } = input;
-  const row = sql
-    .exec<{ study_id: string; session_digest: string | null; sample_fixture: number }>(
-      `SELECT study_id, session_digest, sample_fixture FROM interviews WHERE id = ?`,
-      interviewId,
-    )
-    .toArray()[0];
-  if (!row) return notFound;
-  deleteInterviewMarks(ws, row.study_id, interviewId);
-  sql.exec(`DELETE FROM readings WHERE interview_id = ?`, interviewId);
-  // Cancel any pending, claimed or running comparison whose corpus included this interview so
-  // startRun cannot send its words and late settleRun cannot attach a comparison over it.
-  sql.exec(
-    `UPDATE analysis_runs
-        SET state = 'cancelled', failure_kind = NULL, terminal_at = ?,
-            terminal_receipt_json = json_object('claimNonce', NULL, 'state', 'cancelled', 'at', ?),
-            next_due_at = NULL, dispatch_state = 'none', claim_nonce = NULL, claim_expires_at = NULL, updated_at = ?
-      WHERE kind = 'crossCase' AND state IN ('pending', 'claimed', 'started')
-        AND EXISTS (SELECT 1 FROM run_sources s WHERE s.run_id = analysis_runs.id AND s.interview_id = ?)`,
-    now, now, now, interviewId,
-  );
-  // Record each already-settled comparison whose source interview is being removed before its run_sources rows leave.
-  sql.exec(
-    `UPDATE analysis_runs
-        SET model_json = json_set(model_json, '$.deletedInterviews', COALESCE(json_extract(model_json, '$.deletedInterviews'), 0) + 1)
-      WHERE kind = 'crossCase' AND state != 'cancelled'
-        AND EXISTS (SELECT 1 FROM run_sources s WHERE s.run_id = analysis_runs.id AND s.interview_id = ?)`,
-    interviewId,
-  );
-  sql.exec(
-    `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
-     SELECT 'run-cancelled', id, 'deleted', ?, 'deleted', NULL, ?, ? FROM analysis_runs WHERE interview_id = ?
-     ON CONFLICT (operation_family, key_digest) DO UPDATE SET
-       disposition = 'deleted', result_json = NULL, expires_at = excluded.expires_at`,
-    interviewId, now, now + DELETION_FENCE_TTL_MS, interviewId,
-  );
-  sql.exec(`DELETE FROM run_sources WHERE interview_id = ?`, interviewId);
-  sql.exec(`DELETE FROM analysis_runs WHERE interview_id = ?`, interviewId);
-  sql.exec(
-    `WITH RECURSIVE doomed(id) AS (
-       SELECT a.id FROM exploration_answers a, json_each(a.record_json, '$.scope.sources') s
-        WHERE a.study_id = ? AND json_extract(s.value, '$.interviewId') = ?
-       UNION
-       SELECT c.id FROM exploration_answers c JOIN doomed d ON json_extract(c.record_json, '$.parentAnswerId') = d.id
-        WHERE c.study_id = ?
-     )
-     DELETE FROM exploration_answers WHERE id IN (SELECT id FROM doomed)`,
-    row.study_id, interviewId, row.study_id,
-  );
-  // A 5.x interview's synthesis and what was queued or charged for it.
-  sql.exec(`DELETE FROM analysis_jobs WHERE interview_id = ?`, interviewId);
-  sql.exec(`DELETE FROM analysis WHERE interview_id = ?`, interviewId);
-  sql.exec(`DELETE FROM budget_members WHERE member = ?`, interviewId);
-  sql.exec(`UPDATE idempotency_receipts SET disposition = 'deleted', result_json = NULL WHERE target_id = ?`, interviewId);
-  if (row.session_digest !== null) {
-    sql.exec(`DELETE FROM turn_attempts WHERE session_digest = ?`, row.session_digest);
-    sql.exec(`DELETE FROM turns WHERE session_digest = ?`, row.session_digest);
-    if (row.sample_fixture === 1) {
-      sql.exec(`DELETE FROM sessions WHERE id_digest = ? AND study_id = ?`, row.session_digest, row.study_id);
-    }
-  }
-  sql.exec(`DELETE FROM interviews WHERE id = ?`, interviewId);
-  writeFence(ws, 'interview', interviewId, now, row.sample_fixture === 1);
-  bumpMutationSeq(sql, now);
-  return { status: 'deleted' };
-};
+export const deleteInterview: ResearcherStep<'deleteInterview'> = (ws, _grant, input) =>
+  isSafeTime(input.now) ? removeInterview(ws, input.interviewId, input.now) : invalid;

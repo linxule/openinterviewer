@@ -20,6 +20,7 @@ import {
   stubEnv,
   withActorVerifier,
 } from '../fixtures/workerRuntime';
+import { researcherRouteGuards } from './helpers/researcherRouteGuards';
 import { makeProtocol } from '../fixtures/protocol';
 import { gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtures/syntheticProvider';
 
@@ -80,6 +81,10 @@ async function tryIt(body: Record<string, unknown>) {
 }
 
 describe('Try it', () => {
+  researcherRouteGuards('POST /try', () => tryIt({
+    protocol: makeProtocol(), language: 'en', minutesSinceStart: 0, turns: [],
+  }), workspace, 'also-draining');
+
   it('runs one practice turn from the unsaved draft and stores nothing', async () => {
     const draft = makeProtocol({ instructions: [{ title: '', text: 'A sentence written a moment ago and never saved.' }] });
 

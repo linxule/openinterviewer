@@ -1,51 +1,40 @@
 export const dynamic = 'force-dynamic';
 
 import { noStoreJson } from '@/lib/noStoreJson';
-import { chargePersonAiBudget, resolveAnalysisRoute } from '@/lib/reading/routeActor';
+import { chargePersonAiBudget, withResearcherRoute } from '@/lib/reading/routeActor';
 import { generateFollowupFromComparison } from '@/lib/reading/studyActions';
-import { readBoundedJsonObject } from '@/lib/requestBody';
-import { createRequestId, logRequestFailure } from '@/lib/requestLog';
-import { mapReadinessHold, PAID_CALL_STATES } from '@/lib/storeResponses';
+import { PAID_CALL_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/followup';
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
-    if (!resolved.ok) return resolved.response;
-
-    const { id: studyId } = await params;
-    const parsed = await readBoundedJsonObject(request, 16_384);
-    if (!parsed.ok) return noStoreJson({ error: 'Invalid follow-up request.' }, parsed.status);
-    const { crossCaseId, patternId } = parsed.value;
+export const POST = withResearcherRoute({
+  route: ROUTE, method: 'POST',
+  failure: { error: 'Could not draft the follow-up study.' },
+  states: PAID_CALL_STATES,
+  readinessTiming: 'after-parse',
+  maxBytes: 16_384,
+  invalidBody: 'Invalid follow-up request.',
+  parse({ crossCaseId, patternId }) {
     if (
       typeof crossCaseId !== 'string' || crossCaseId.length === 0 || crossCaseId.length > 200
       || typeof patternId !== 'string' || patternId.length === 0 || patternId.length > 200
     ) {
       return noStoreJson({ error: 'Choose a comparison finding to start from.' }, 400);
     }
-
-    const readiness = await resolved.store.readiness();
-    if (readiness.status === 'unavailable') {
-      return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
-    }
-    const held = mapReadinessHold(readiness, PAID_CALL_STATES, ROUTE);
-    if (held) return held;
-
+    return { crossCaseId, patternId };
+  },
+  async handle({ actor, studyId, methods, store, keys, request }, { crossCaseId, patternId }) {
     const idempotencyKey = request.headers.get('Idempotency-Key') ?? '';
     const outcome = await generateFollowupFromComparison({
-      actor: resolved.actor,
+      actor,
       studyId,
       crossCaseId,
       patternId,
       idempotencyKey,
-      methods: resolved.methods,
-      drafts: resolved.store.followupDraft,
-      keys: resolved.keys,
-      chargeBudget: () => chargePersonAiBudget(resolved.store, 'followup', resolved.actor),
+      methods,
+      drafts: store.followupDraft,
+      keys,
+      chargeBudget: () => chargePersonAiBudget(store, 'followup', actor),
     });
 
     switch (outcome.status) {
@@ -79,14 +68,5 @@ export async function POST(
       case 'unavailable':
         return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
     }
-  } catch (error) {
-    logRequestFailure({
-      event: 'route.failure',
-      route: ROUTE,
-      method: 'POST',
-      status: 500,
-      requestId: createRequestId(request.headers.get('x-request-id')),
-    }, error);
-    return noStoreJson({ error: 'Could not draft the follow-up study.' }, 500);
-  }
-}
+  },
+});
