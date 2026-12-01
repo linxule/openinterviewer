@@ -208,21 +208,27 @@
     --sheet-ink-700: 43 43 43; /* #2B2B2B body */
     --sheet-ink-500: 89 89 89; /* #595959 facts, the interviewer's voice */
     --sheet-ink-400: 117 117 117; /* #757575 edges that are not ink-900 (3:1) */
-    --sheet-grey: 238 238 238; /* #EEEEEE a flat grey field: somewhere to write, a row under the pointer */
+    --sheet-grey: 244 244 244; /* #F4F4F4 a light flat field: somewhere to write, a row under the pointer */
     --sheet-error: 200 0 30; /* #C8001E what failed, what deletes: words and a line, never a field */
     --inverse-error: 255 122 92; /* #FF7A5C the same, on the ink surface */
+    --notice-bg: 17 17 17; /* #111111 inverted ink surface on Paper */
+    --notice-ink: 255 255 255; /* #FFFFFF crisp paper words on Notice */
+    --notice-hover: 43 43 43; /* #2B2B2B hover surface inside Notice */
   }
 
   [data-theme='night'] {
     color-scheme: dark;
-    --sheet: 13 13 13; /* #0D0D0D */
+    --sheet: 14 14 14; /* #0E0E0E obsidian reading sheet */
     --sheet-ink-900: 245 245 245; /* #F5F5F5 */
     --sheet-ink-700: 212 212 212; /* #D4D4D4 */
-    --sheet-ink-500: 163 163 163; /* #A3A3A3 */
-    --sheet-ink-400: 125 125 125; /* #7D7D7D */
-    --sheet-grey: 38 38 38; /* #262626 */
+    --sheet-ink-500: 166 166 166; /* #A6A6A6 */
+    --sheet-ink-400: 132 132 132; /* #848484 */
+    --sheet-grey: 27 27 27; /* #1B1B1B recessed field on the dark sheet */
     --sheet-error: 255 122 92; /* #FF7A5C */
-    --inverse-error: 200 0 30; /* #C8001E */
+    --inverse-error: 255 122 92; /* #FF7A5C error bar on dark Notice */
+    --notice-bg: 30 30 30; /* #1E1E1E elevated dark Notice — authoritative, never a white glare */
+    --notice-ink: 245 245 245; /* #F5F5F5 */
+    --notice-hover: 44 44 44; /* #2C2C2C */
   }
 
   /*
@@ -281,72 +287,84 @@
     --field: 245 83 47; /* #F5532F */
     --on-field: 17 17 17;
     --mark: 253 91 55; /* #FD5B37 */
+    --night-field: 57 24 16; /* #391810 */
   }
   [data-ground='forest'],
   [data-ground-host]:has([data-study][data-ground='forest']):not(:has([data-ground-host])) {
     --field: 11 107 69; /* #0B6B45 */
     --on-field: 255 255 255;
     --mark: 79 161 120; /* #4FA178 */
+    --night-field: 10 39 25; /* #0A2719 */
   }
   [data-ground='marigold'],
   [data-ground-host]:has([data-study][data-ground='marigold']):not(:has([data-ground-host])) {
     --field: 255 198 26; /* #FFC61A */
     --on-field: 17 17 17;
     --mark: 182 140 0; /* #B68C00 */
+    --night-field: 45 32 0; /* #2D2000 */
   }
   [data-ground='cobalt'],
   [data-ground-host]:has([data-study][data-ground='cobalt']):not(:has([data-ground-host])) {
     --field: 31 69 224; /* #1F45E0 */
     --on-field: 255 255 255;
     --mark: 96 141 255; /* #608DFF */
+    --night-field: 21 33 60; /* #15213C */
   }
   [data-ground='pink'],
   [data-ground-host]:has([data-study][data-ground='pink']):not(:has([data-ground-host])) {
     --field: 255 133 184; /* #FF85B8 */
     --on-field: 17 17 17;
     --mark: 224 106 157; /* #E06A9D */
+    --night-field: 55 23 36; /* #371724 */
   }
   [data-ground='teal'],
   [data-ground-host]:has([data-study][data-ground='teal']):not(:has([data-ground-host])) {
     --field: 0 110 108; /* #006E6C */
     --on-field: 255 255 255;
     --mark: 72 159 156; /* #489F9C */
+    --night-field: 7 38 37; /* #072625 */
   }
   [data-ground='orange'],
   [data-ground-host]:has([data-study][data-ground='orange']):not(:has([data-ground-host])) {
     --field: 255 122 26; /* #FF7A1A */
     --on-field: 17 17 17;
     --mark: 236 108 0; /* #EC6C00 */
+    --night-field: 55 26 8; /* #371A08 */
   }
   [data-ground='violet'],
   [data-ground-host]:has([data-study][data-ground='violet']):not(:has([data-ground-host])) {
     --field: 106 48 217; /* #6A30D9 */
     --on-field: 255 255 255;
     --mark: 153 125 255; /* #997DFF */
+    --night-field: 35 29 59; /* #231D3B */
   }
   [data-ground='mint'],
   [data-ground-host]:has([data-study][data-ground='mint']):not(:has([data-ground-host])) {
     --field: 61 214 140; /* #3DD68C */
     --on-field: 17 17 17;
     --mark: 0 167 102; /* #00A766 */
+    --night-field: 2 40 21; /* #022815 */
   }
   [data-ground='plum'],
   [data-ground-host]:has([data-study][data-ground='plum']):not(:has([data-ground-host])) {
     --field: 100 26 82; /* #641A52 */
     --on-field: 255 255 255;
     --mark: 200 119 175; /* #C877AF */
+    --night-field: 51 25 44; /* #33192C */
   }
   [data-ground='sky'],
   [data-ground-host]:has([data-study][data-ground='sky']):not(:has([data-ground-host])) {
     --field: 76 195 245; /* #4CC3F5 */
     --on-field: 17 17 17;
     --mark: 16 157 205; /* #109DCD */
+    --night-field: 0 37 52; /* #002534 */
   }
   [data-ground='lime'],
   [data-ground-host]:has([data-study][data-ground='lime']):not(:has([data-ground-host])) {
     --field: 191 224 48; /* #BFE030 */
     --on-field: 17 17 17;
     --mark: 131 156 0; /* #839C00 */
+    --night-field: 30 37 2; /* #1E2502 */
   }
 
   /* The field: the study's colour as the ground. In Paper the page that holds a study is one. */
@@ -369,15 +387,17 @@
   }
 
   /*
-    The field in the dark. A ground of full colour would undo Night, so the
-    ground is the night sheet and the colour moves into what is drawn on it:
-    the study's name, the place you are in and the bar under the frame, in the
-    study's marking ink, which reads on the night sheet at 6.2:1 whatever the
-    study's colour is. (A PaperFrame inside Night stays Paper.)
+    The field in Night: deep nocturnal study cloth (`--night-field`, L=0.0155)
+    wraps the obsidian reading sheet (`#0E0E0E`), so the folio figure-ground
+    architecture survives in the dark without glare while the study's name and
+    active place sit in the marking ink (>5:1 on every study cloth).
+    (A PaperFrame inside Night returns to Paper.)
   */
+  [data-theme='night'][data-ground-host]:has([data-study]):not(:has([data-ground-host])),
+  [data-theme='night'] [data-ground-host]:has([data-study]):not(:has([data-ground-host])):not([data-theme='paper'], [data-theme='paper'] *),
   [data-theme='night'] [data-surface='field']:not([data-theme='paper'], [data-theme='paper'] *) {
-    --paper-0: var(--sheet);
-    --paper-1: var(--sheet);
+    --paper-0: var(--night-field, var(--sheet));
+    --paper-1: var(--night-field, var(--sheet));
     --paper-2: var(--sheet-grey);
     --ink-900: var(--sheet-ink-900);
     --ink-700: var(--sheet-ink-700);
@@ -392,22 +412,22 @@
     --on-study: var(--sheet);
   }
 
-  /* Ink: the tool raising its voice. The screen's one notice, and what a participant is told about the interview. */
+  /* Ink: the tool raising its voice. Inverted dark ink in Paper; elevated bordered dark panel in Night (never a white glare). */
   [data-surface='ink'] {
-    --paper-0: var(--sheet-ink-900);
-    --paper-1: var(--sheet-ink-900);
-    --paper-2: var(--sheet-ink-700);
-    --ink-900: var(--sheet);
-    --ink-700: var(--sheet);
-    --ink-500: var(--sheet);
-    --ink-400: var(--sheet);
-    --action: var(--sheet);
+    --paper-0: var(--notice-bg);
+    --paper-1: var(--notice-bg);
+    --paper-2: var(--notice-hover);
+    --ink-900: var(--notice-ink);
+    --ink-700: var(--notice-ink);
+    --ink-500: var(--notice-ink);
+    --ink-400: var(--notice-ink);
+    --action: var(--notice-ink);
     --error: var(--inverse-error);
-    --evidence: var(--sheet);
-    --evidence-ink: var(--sheet-ink-900);
-    --study: var(--sheet);
-    --study-name: var(--sheet);
-    --on-study: var(--sheet-ink-900);
+    --evidence: var(--notice-ink);
+    --evidence-ink: var(--notice-bg);
+    --study: var(--notice-ink);
+    --study-name: var(--notice-ink);
+    --on-study: var(--notice-bg);
   }
 
   *,
@@ -428,9 +448,23 @@
     cursor: pointer;
   }
 
-  :is(input, textarea, select, button, summary, [role='button'], a, [tabindex]):focus-visible {
+  /*
+    Interactive controls get the high-visibility 3px focus ring. Programmatic
+    non-interactive landmarks (h1[tabindex="-1"], outcome paragraphs) receive
+    DOM focus for screen readers and tab order without boxing page titles.
+  */
+  :is(input, textarea, select, button, summary, [role='button'], a, [tabindex]:not([tabindex='-1'])):focus-visible {
     outline: 3px solid rgb(var(--action));
     outline-offset: 2px;
+  }
+
+  :is(h1, h2, p, div, span)[tabindex='-1']:focus {
+    outline: none;
+  }
+
+  /* In Night, Notice is an elevated dark panel rather than a white glare; give neutral notices a crisp left ink bar too. */
+  [data-theme='night'] [data-surface='ink']:not([data-theme='paper'], [data-theme='paper'] *):not([data-tone='error']) {
+    border-left: 6px solid rgb(var(--notice-ink));
   }
 
   /*
@@ -525,20 +559,43 @@ html:has([data-action-bar]) {
 }
 
 /*
-  The outline of the same band, dashed: two rails the length of the passage
-  and a cap at each end. The box is not cloned, so a passage that runs over
-  several lines is one open shape, capped where it starts and where it ends.
+  The open mark on "Open" in the wordmark: four pure-CSS percentage-locked
+  dashed rails (6 horizontal dashes + 5 gaps; 3 vertical dashes + 2 gaps) that
+  meet in exact 90-degree corner brackets with matched horizontal/vertical dash
+  lengths at every scale, without SVG nodes or browser border-dashed snapping.
+*/
+@utility open-frame {
+  --wm-stroke: 0.09em;
+  --wm-h: repeating-linear-gradient(90deg, currentColor 0 9.9%, transparent 9.9% 18.02%);
+  --wm-v: repeating-linear-gradient(180deg, currentColor 0 21.56%, transparent 21.56% 39.22%);
+  background-image: var(--wm-h), var(--wm-h), var(--wm-v), var(--wm-v);
+  background-repeat: no-repeat;
+  background-size: 100% var(--wm-stroke), 100% var(--wm-stroke), var(--wm-stroke) 100%, var(--wm-stroke) 100%;
+  background-position: 0 0, 0 100%, 0 0, 100% 0;
+
+  @media (forced-colors: active) {
+    background-image: none;
+    border: 1.5px dashed CanvasText;
+  }
+}
+
+/*
+  A model suggestion is open and unboxed: a crisp 2px dashed rail under the
+  exact suggested words, cloned per line fragment so multi-line passages never
+  bleed onto non-marked words or stack double-dash tracks between lines.
+  Keeping a suggestion fills the exact same box with the study's marker and
+  moves zero pixels.
 */
 @utility mark-open {
-  --rail: repeating-linear-gradient(90deg, rgb(var(--ink-900)) 0 5px, transparent 5px 8px);
-  --cap: repeating-linear-gradient(0deg, rgb(var(--ink-900)) 0 5px, transparent 5px 8px);
   margin-inline: -0.12em;
   padding: 0 0.12em 0.1em;
   background-color: transparent;
-  background-image: var(--rail), var(--rail), var(--cap), var(--cap);
+  background-image: repeating-linear-gradient(90deg, rgb(var(--ink-900)) 0 5px, transparent 5px 9px);
   background-repeat: no-repeat;
-  background-size: 100% 1.5px, 100% 1.5px, 1.5px 100%, 1.5px 100%;
-  background-position: 0 0, 0 100%, 0 100%, 100% 100%;
+  background-size: 100% 2px;
+  background-position: 0 100%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   color: inherit;
 
   @media (forced-colors: active) {
@@ -547,10 +604,9 @@ html:has([data-action-bar]) {
   }
 }
 
-/* A person's name where they marked or wrote while reading: the marker, on a name. */
+/* A person's name where they marked or wrote while reading: aligned flush with the column margin. */
 @utility mark-name {
-  margin-inline: -0.25em;
-  padding: 0.12em 0.25em;
+  padding: 0.12em 0.35em;
   background: rgb(var(--evidence));
   color: rgb(var(--evidence-ink));
 

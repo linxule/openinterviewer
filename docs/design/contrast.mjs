@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GROUNDS } from '../../src/lib/protocol/ground.ts';
-import { GROUND_COLOURS, MARK_LUMINANCE, markOf, parseHex, typeOn } from '../../src/components/ui/grounds.ts';
+import { GROUND_COLOURS, MARK_LUMINANCE, NIGHT_FIELD_LUMINANCE, markOf, nightFieldOf, parseHex, typeOn } from '../../src/components/ui/grounds.ts';
 
 const css = readFileSync(fileURLToPath(new URL('../../src/app/globals.css', import.meta.url)), 'utf8');
 
@@ -61,12 +61,13 @@ const SHEET = [
   ['`ink-400` on the sheet', 'The edge of a control that is “not now”; a removed suggestion’s rule', 3, (t) => ratio(t['sheet-ink-400'], t.sheet)],
   ['`ink-900` on the grey field', 'What a person types; a row under the pointer', 4.5, (t) => ratio(t['sheet-ink-900'], t['sheet-grey'])],
   ['`ink-500` on the grey field', 'A placeholder', 4.5, (t) => ratio(t['sheet-ink-500'], t['sheet-grey'])],
-  ['the sheet on `ink-900`', 'The primary button, the chosen segment, the notice', 4.5, (t) => ratio(t.sheet, t['sheet-ink-900'])],
+  ['the sheet on `ink-900`', 'The primary button, the chosen segment, the notice (Paper)', 4.5, (t) => ratio(t.sheet, t['sheet-ink-900'])],
   ['the sheet on `ink-700`', 'A button under the pointer inside the notice', 4.5, (t) => ratio(t.sheet, t['sheet-ink-700'])],
+  ['`ink-900` on `notice-bg`', 'Notice body text (inverted in Paper, elevated obsidian in Night)', 4.5, (t) => ratio(t['notice-ink'], t['notice-bg'])],
   ['`error` on the sheet', 'What failed, in words; the button that deletes', 4.5, (t) => ratio(t['sheet-error'], t.sheet)],
   ['`error` on the grey field', 'A field’s line when what was typed cannot be kept', 3, (t) => ratio(t['sheet-error'], t['sheet-grey'])],
   ['the sheet on `error`', 'The button that deletes, under the pointer', 4.5, (t) => ratio(t.sheet, t['sheet-error'])],
-  ['`error` on the notice', 'The bar of a notice that says what failed', 3, (t) => ratio(t['inverse-error'], t['sheet-ink-900'])],
+  ['`error` on the notice', 'The bar of a notice that says what failed', 3, (t) => ratio(t['inverse-error'], t['notice-bg'])],
   ['the marker with no study, on the sheet', 'A mark on a screen outside a study (seen without colour)', 3, (t) => ratio(t['no-study-mark'], t.sheet)],
   ['words on the marker with no study', 'Marked words outside a study', 4.5, (t) => ratio(t['mark-ink'], t['no-study-mark'])],
 ];
@@ -81,8 +82,8 @@ for (const [pairing, use, threshold, measure] of SHEET) {
 // place you are in.
 const { Paper, Night } = themes;
 const studyRows = [
-  '| Study | Field | Type on it (4.5) | Marking ink | Luminance | Band on white (3) | Words on the band (4.5) | Band on Night (3) | Night sheet on the ink (4.5) |',
-  '|---|---|---|---|---|---|---|---|---|',
+  '| Study | Field | Type on it (4.5) | Marking ink | Night cloth | Mark on Night cloth (4.5) | Ink on Night cloth (4.5) | Band on white (3) | Words on the band (4.5) | Band on Night (3) |',
+  '|---|---|---|---|---|---|---|---|---|---|',
 ];
 const order = [...GROUNDS];
 if (order.join() !== Object.keys(GROUND_COLOURS).join()) problems.push(`ui/grounds.ts lists ${Object.keys(GROUND_COLOURS).join(', ')}; lib/protocol/ground.ts hands out ${order.join(', ')}`);
@@ -98,11 +99,13 @@ for (const [name, g] of Object.entries(grounds)) {
   if (!near(g['on-field'], type)) problems.push(`${name}: the type on it should be ${hex(type)}, globals.css has ${hex(g['on-field'])}`);
   const rule = parseHex(markOf(source));
   if (!near(g.mark, rule)) problems.push(`${name}: its marking ink by the rule is ${hex(rule)}, globals.css has ${hex(g.mark)}`);
+  const nightRule = parseHex(nightFieldOf(source));
+  if (!g['night-field'] || !near(g['night-field'], nightRule)) problems.push(`${name}: its nocturnal cloth by the rule is ${hex(nightRule)}, globals.css has ${g['night-field'] ? hex(g['night-field']) : 'none'}`);
   studyRows.push(
-    `| \`${name}\` | \`${hex(g.field)}\` | ${cell(ratio(g['on-field'], g.field), 4.5)} | \`${hex(g.mark)}\` | ${luminance(g.mark).toFixed(3)} | ${cell(ratio(g.mark, Paper.sheet), 3)} | ${cell(ratio(g.mark, Paper['mark-ink']), 4.5)} | ${cell(ratio(g.mark, Night.sheet), 3)} | ${cell(ratio(Night.sheet, g.mark), 4.5)} |`
+    `| \`${name}\` | \`${hex(g.field)}\` | ${cell(ratio(g['on-field'], g.field), 4.5)} | \`${hex(g.mark)}\` | \`${hex(g['night-field'])}\` | ${cell(ratio(g.mark, g['night-field']), 4.5)} | ${cell(ratio(Night['sheet-ink-900'], g['night-field']), 4.5)} | ${cell(ratio(g.mark, Paper.sheet), 3)} | ${cell(ratio(g.mark, Paper['mark-ink']), 4.5)} | ${cell(ratio(g.mark, Night.sheet), 3)} |`
   );
 }
 
-console.log(`${sheetRows.join('\n')}\n\n${studyRows.join('\n')}\n\nEvery marking ink is its study's hue at luminance ${MARK_LUMINANCE}.`);
+console.log(`${sheetRows.join('\n')}\n\n${studyRows.join('\n')}\n\nEvery marking ink is its study's hue at luminance ${MARK_LUMINANCE}; every nocturnal cloth is at luminance ${NIGHT_FIELD_LUMINANCE}.`);
 for (const problem of problems) console.error(`DRIFT ${problem}`);
 process.exit(failed || problems.length ? 1 : 0);

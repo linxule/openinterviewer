@@ -47,6 +47,8 @@ type Rgb = readonly [number, number, number]
 
 /** The luminance every marking ink has: 3.1:1 against a white sheet, and ink words on it at 6:1. */
 export const MARK_LUMINANCE = 0.285
+/** The luminance every study's nocturnal cloth has in Night: 5.1:1 under its marking ink and 14.6:1 under white ink. */
+export const NIGHT_FIELD_LUMINANCE = 0.0155
 /** Type on a ground must reach this against it (WCAG AA, body text). */
 export const TYPE_CONTRAST = 4.5
 /** Ink and paper, as type on a ground: the sheet's own two values. */
@@ -143,6 +145,25 @@ function atLuminance(rgb: Rgb, target: number): Rgb {
  */
 export function markOf(hex: string): string {
   return toHex(atLuminance(parseHex(hex), MARK_LUMINANCE))
+}
+
+/**
+ * A study colour's nocturnal cloth in Night: the same hue at low luminance
+ * (`NIGHT_FIELD_LUMINANCE`) and restrained chroma so the study's folio frame
+ * stays present in the dark without glare, while holding its marking ink at
+ * >5:1 and light ink at >14:1.
+ */
+export function nightFieldOf(hex: string): string {
+  const [, chroma, hue] = toOklch(parseHex(hex))
+  const c = Math.min(chroma * 0.42, 0.055)
+  let low = 0
+  let high = 1
+  for (let step = 0; step < 32; step += 1) {
+    const middle = (low + high) / 2
+    if (luminance(atLightness(middle, c, hue)) < NIGHT_FIELD_LUMINANCE) low = middle
+    else high = middle
+  }
+  return toHex(atLightness(high, c, hue))
 }
 
 /** Ink or paper, whichever reads better as type on this colour. */

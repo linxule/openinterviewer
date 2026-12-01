@@ -125,7 +125,7 @@ export function StudyFrame({
           </div>
         )}
         <nav aria-label="Study" className={cover ? 'mt-6 sm:mt-8' : 'mt-3'}>
-          <ul className="-mx-2 flex flex-wrap gap-x-1 gap-y-1">
+          <ul className="flex flex-wrap gap-x-6 gap-y-1">
             {places.map((item) => {
               const current = item.id === place
               return (
@@ -134,8 +134,10 @@ export function StudyFrame({
                     href={`/studies/${studyId}${item.segment}`}
                     aria-current={current ? 'page' : undefined}
                     className={cn(
-                      'flex min-h-11 items-center px-2 text-place md:min-h-10',
-                      current ? 'bg-study-name font-bold text-paper-0' : 'font-medium hover:underline hover:decoration-2 hover:underline-offset-4'
+                      'flex min-h-11 items-center border-b-[3px] pb-1 text-place transition-colors md:min-h-10',
+                      current
+                        ? 'border-study-name font-bold text-study-name'
+                        : 'border-transparent font-medium text-ink-900 hover:border-current'
                     )}
                   >
                     {item.label}
@@ -146,7 +148,7 @@ export function StudyFrame({
           </ul>
         </nav>
       </header>
-      <div data-surface="field" data-study-bar="" aria-hidden="true" className={cn('sticky top-0 z-20 h-2 bg-study', !away && 'bleed-study')}>
+      <div data-surface="field" data-study-bar="" aria-hidden="true" className={cn('sticky top-0 z-20 h-1 bg-study', !away && 'bleed-study')}>
         {away ? (
           <p className="bleed-study absolute inset-x-0 top-0 flex min-h-9 items-center gap-x-3 overflow-hidden bg-study font-sans text-meta text-on-study">
             <Verbatim as="span" className="truncate font-extrabold">

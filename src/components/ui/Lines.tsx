@@ -154,7 +154,7 @@ export interface StudyRowProps {
  */
 export function StudyRow({ href, name, ground, facts = [] }: StudyRowProps) {
   return (
-    <Ground as="li" ground={ground}>
+    <Ground as="li" ground={ground} className="border-l-[6px] border-study">
       <Link
         href={href}
         className="group flex flex-col gap-3 px-5 pb-5 pt-9 font-sans outline-offset-[-3px] sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:px-7 sm:pb-6 sm:pt-12"

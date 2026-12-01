@@ -51,7 +51,7 @@ export function Citation({ label, question, children, open, onOpenChange, classN
         aria-expanded={isOpen}
         aria-controls={regionId}
         onClick={() => setOpen(!isOpen)}
-        className="bg-paper-2 px-1 align-super font-mono text-[11px] font-medium text-ink-900 underline decoration-[1.5px] underline-offset-2 aria-expanded:bg-ink-900 aria-expanded:text-paper-0 aria-expanded:no-underline"
+        className="whitespace-nowrap px-0.5 align-super font-mono text-[11px] font-medium text-ink-900 underline decoration-[1.5px] underline-offset-2 hover:bg-paper-2 aria-expanded:bg-ink-900 aria-expanded:px-1 aria-expanded:text-paper-0 aria-expanded:no-underline"
       >
         {label}
       </button>

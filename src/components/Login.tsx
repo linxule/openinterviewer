@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Button, Field, Label, Notice, Rule } from '@/components/ui';
+import { Button, Field, Notice, Wordmark } from '@/components/ui';
 
 const Login: React.FC = () => {
   const router = useRouter();
@@ -45,25 +45,26 @@ const Login: React.FC = () => {
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-paper-0 px-4 py-12">
-      <div className="w-full max-w-sm">
-        <div>
-          <Label>Researcher access</Label>
-          <h1 className="font-sans text-[24px] font-semibold leading-[32px] text-ink-900">Researcher Login</h1>
-          <p className="mt-1 font-sans text-[13px] text-ink-500">
-            Enter your admin password to access the dashboard
-          </p>
+      <div className="w-full max-w-sm space-y-8">
+        <div className="space-y-4">
+          <Wordmark size="entry" />
+          <div>
+            <h1 className="font-sans text-heading text-ink-900">Researcher Login</h1>
+            <p className="mt-1 font-sans text-meta text-ink-500">
+              Enter your admin password to access the dashboard
+            </p>
+          </div>
         </div>
-        <Rule className="my-6" />
 
         {error && (
-          <Notice tone="error" eyebrow="Sign-in failed" className="mb-4">
+          <Notice tone="error" eyebrow="Sign-in failed">
             <p className="mt-1 font-sans text-[13px] text-ink-700">
               {error}
             </p>
           </Notice>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-5">
           <Field label="Password" htmlFor="password">
             <input
               type="password"
@@ -80,11 +81,10 @@ const Login: React.FC = () => {
           </Button>
         </form>
 
-        <Rule className="mt-6" />
         <button
           type="button"
           onClick={() => router.push('/')}
-          className="mt-6 block min-h-11 font-sans text-[13px] text-ink-500 hover:text-ink-900"
+          className="block min-h-11 font-sans text-meta font-semibold text-action"
         >
           Back home
         </button>

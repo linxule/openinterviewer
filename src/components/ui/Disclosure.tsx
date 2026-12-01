@@ -17,7 +17,7 @@ export function Disclosure({ title, children, className, ...props }: DisclosureP
   return (
     <div
       role="note"
-      className={cn('border-[3px] border-dashed border-disclosure bg-paper-0 px-4 py-3 font-sans text-body font-semibold text-ink-900', className)}
+      className={cn('border-l-4 border-dashed border-disclosure bg-paper-2 px-4 py-3 font-sans text-body font-medium text-ink-900', className)}
       {...props}
     >
       {title ? <strong className="font-bold">{title} </strong> : null}

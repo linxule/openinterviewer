@@ -37,7 +37,7 @@ export function Section({ id, title, intro, actions, aside, fold, children, clas
   const body = `${id}-body`
   const shown = !fold || fold.open
   return (
-    <section id={id} aria-labelledby={`${id}-heading`} className={cn('scroll-mt-6 pt-6', className)}>
+    <section id={id} aria-labelledby={`${id}-heading`} className={cn('scroll-mt-6 pt-10 first:pt-0', className)}>
       <div className={aside && shown ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-12' : undefined}>
         <div className="min-w-0 space-y-4">
           <div>
@@ -63,9 +63,9 @@ export function Section({ id, title, intro, actions, aside, fold, children, clas
               ) : null}
             </div>
             {fold && !fold.open ? (
-              <p className="mt-2 max-w-measure font-sans text-body text-ink-700">{fold.summary}</p>
+              <p className="mt-1.5 max-w-measure font-sans text-body text-ink-700">{fold.summary}</p>
             ) : intro ? (
-              <p className="mt-2 max-w-measure font-sans text-body text-ink-500">{intro}</p>
+              <p className="mt-1.5 max-w-measure font-sans text-body text-ink-500">{intro}</p>
             ) : null}
           </div>
           {shown ? (

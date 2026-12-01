@@ -18,7 +18,7 @@ import {
   nextGround,
   studyGround,
 } from '@/components/ui';
-import { GROUND_COLOURS, MARK_LUMINANCE, contrast, groundFrom, luminance, markOf, parseHex } from '@/components/ui/grounds';
+import { GROUND_COLOURS, MARK_LUMINANCE, NIGHT_FIELD_LUMINANCE, contrast, groundFrom, luminance, markOf, nightFieldOf, parseHex } from '@/components/ui/grounds';
 
 function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
   return (
@@ -127,12 +127,17 @@ describe('the rule a study’s colour goes through', () => {
   const WHITE = parseHex('#FFFFFF');
   const NIGHT = parseHex('#0D0D0D');
 
-  it('gives each listed colour a marking ink of its own hue that reads as a band on either sheet and under ink words', () => {
+  it('gives each listed colour a marking ink and nocturnal cloth of its own hue that pass AA on either sheet', () => {
+    const LIGHT_INK = parseHex('#F5F5F5');
     for (const hex of Object.values(GROUND_COLOURS)) {
       const mark = parseHex(markOf(hex));
+      const cloth = parseHex(nightFieldOf(hex));
       expect(Math.abs(luminance(mark) - MARK_LUMINANCE)).toBeLessThan(0.005);
+      expect(Math.abs(luminance(cloth) - NIGHT_FIELD_LUMINANCE)).toBeLessThan(0.003);
       expect(contrast(mark, WHITE)).toBeGreaterThanOrEqual(3);
       expect(contrast(mark, NIGHT)).toBeGreaterThanOrEqual(3);
+      expect(contrast(mark, cloth)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(LIGHT_INK, cloth)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(mark, INK)).toBeGreaterThanOrEqual(4.5);
     }
   });

@@ -17,10 +17,10 @@ export const TEXT_ACTION = '-mx-1 px-1 text-meta font-semibold text-action hover
 
 const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary: 'border-2 border-action bg-action px-5 text-body font-bold text-paper-1 hover:bg-paper-1 hover:text-action',
-  quiet: 'border-2 border-ink-900 px-5 text-body font-semibold text-ink-900 hover:bg-ink-900 hover:text-paper-1',
+  quiet: 'border border-ink-900 px-4 text-body font-semibold text-ink-900 hover:bg-ink-900 hover:text-paper-1',
   // The padding widens the target; the negative margin keeps the words on the column's edge.
   text: TEXT_ACTION,
-  destructive: 'border-2 border-error px-5 text-body font-bold text-error hover:underline hover:decoration-2 hover:underline-offset-4',
+  destructive: 'border-[1.5px] border-error px-4 text-body font-bold text-error hover:underline hover:decoration-2 hover:underline-offset-4',
 }
 
 /**
@@ -45,10 +45,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={cn(
         'inline-flex min-h-11 items-center justify-center gap-2 font-sans transition-colors md:min-h-10',
         variantClassName[variant],
-        'disabled:cursor-not-allowed disabled:bg-transparent disabled:font-medium disabled:text-ink-500 disabled:hover:bg-transparent disabled:hover:text-ink-500',
+        'disabled:cursor-not-allowed disabled:font-medium disabled:text-ink-500 disabled:hover:text-ink-500',
         variant === 'text'
-          ? 'disabled:underline disabled:decoration-dashed disabled:decoration-1'
-          : 'disabled:border-dashed disabled:border-ink-400 disabled:no-underline',
+          ? 'disabled:bg-transparent disabled:no-underline disabled:hover:bg-transparent'
+          : 'disabled:border disabled:border-ink-400/50 disabled:bg-paper-2 disabled:no-underline disabled:hover:bg-paper-2',
         className
       )}
       {...props}

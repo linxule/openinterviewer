@@ -78,8 +78,10 @@ export function NightToggle({ className }: { className?: string }) {
       aria-pressed={theme === 'night'}
       onClick={toggle}
       className={cn(
-        'min-h-11 px-2 font-sans text-meta font-semibold md:min-h-8',
-        theme === 'night' ? 'bg-ink-900 text-paper-0' : 'text-ink-900 underline decoration-1 underline-offset-4 hover:decoration-2',
+        'inline-flex min-h-11 items-center px-1 font-sans text-meta text-ink-900 transition-colors md:min-h-8',
+        theme === 'night'
+          ? 'font-bold underline decoration-2 underline-offset-4'
+          : 'font-semibold underline decoration-1 underline-offset-4 hover:decoration-2',
         className
       )}
     >

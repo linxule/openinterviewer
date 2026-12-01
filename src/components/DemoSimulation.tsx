@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
-import { Button, Citation, Coordinate, Disclosure, Label, Page, Rule, Turn, Verbatim } from '@/components/ui';
+import { Button, Citation, Coordinate, Disclosure, Label, Page, Rule, Turn, Verbatim, Wordmark } from '@/components/ui';
 
 type DemoPath = 'project' | 'recommendation' | 'curiosity';
 type DemoView = 'intro' | 'interview' | 'insight';
@@ -270,26 +270,31 @@ const DemoSimulation: React.FC = () => {
 
   return (
     <div className="min-h-dvh bg-paper-0 text-ink-700">
-      <aside aria-label="Demo disclosure">
-        <Disclosure title="Scripted demo">
-          <span className="block">
-            Maya is fictional. Every response, follow-up, and insight is pre-written. No demo response leaves this page or survives a refresh.
-          </span>
-          <nav aria-label="Demo links" className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            <Link href="/login" className="underline underline-offset-4">Configured workspace</Link>
-            <Link href="/self-host" className="underline underline-offset-4">Self-host setup</Link>
+      <header className="font-sans">
+        <Page className="flex min-h-14 flex-wrap items-center justify-between gap-4 py-1">
+          <Link href="/" aria-label="OpenInterviewer" className="flex min-h-11 items-center md:min-h-10">
+            <Wordmark />
+          </Link>
+          <nav aria-label="Demo links" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-meta">
+            <Link href="/login" className="font-semibold text-action">Configured workspace</Link>
+            <Link href="/self-host" className="font-semibold text-action">Self-host setup</Link>
           </nav>
-        </Disclosure>
-      </aside>
+        </Page>
+      </header>
 
       <main>
-        <Page className="py-10 md:py-14">
+        <Page className="space-y-10 py-6 md:py-10">
+          <aside aria-label="Demo disclosure">
+            <Disclosure title="Scripted demo">
+              Maya is fictional. Every response, follow-up, and insight is pre-written. No demo response leaves this page or survives a refresh.
+            </Disclosure>
+          </aside>
           {view === 'intro' && (
-            <div className="space-y-10">
-              <div className="md:grid md:grid-cols-[1.15fr_0.85fr] md:items-start md:gap-10">
+            <div className="space-y-12">
+              <div className="md:grid md:grid-cols-[1.15fr_0.85fr] md:items-start md:gap-12">
                 <div className="space-y-5">
                   <div><Label>Participant view → researcher view</Label></div>
-                  <Verbatim as="h1" className="text-[32px] font-normal leading-[38px] text-ink-900 md:text-[40px] md:leading-[44px]">
+                  <Verbatim as="h1" className="text-[32px] font-extrabold leading-[1.08] tracking-[-0.02em] text-ink-900 md:text-[42px] md:leading-[1.06]">
                     See an interview become an insight.
                   </Verbatim>
                   <p className="max-w-measure font-sans text-[17px] leading-[28px] text-ink-700">
@@ -307,14 +312,14 @@ const DemoSimulation: React.FC = () => {
 
                 <section
                   aria-labelledby="demo-study-heading"
-                  className="mt-8 border border-ink-300 bg-paper-1 p-5 md:mt-0 md:p-6"
+                  className="mt-8 border-l-[6px] border-ink-900 py-1 pl-5 md:mt-0"
                 >
                   <Label>Synthetic study</Label>
-                  <h2 id="demo-study-heading" className="mt-2 font-sans text-[18px] font-semibold text-ink-900">
+                  <h2 id="demo-study-heading" className="mt-2 font-sans text-heading text-ink-900">
                     {STUDY_NAME}
                   </h2>
                   <Label className="mt-5 block">Research question</Label>
-                  <p className="mt-2 font-sans text-[15px] leading-[24px] text-ink-700">{RESEARCH_QUESTION}</p>
+                  <p className="mt-2 font-sans text-body text-ink-700">{RESEARCH_QUESTION}</p>
                 </section>
               </div>
 

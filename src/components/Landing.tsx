@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Citation, Coordinate, Disclosure, Label, Page, Verbatim } from '@/components/ui';
+import { Citation, Coordinate, Disclosure, Label, Page, Verbatim, Wordmark } from '@/components/ui';
 
 // Excerpt from the scripted demo's "project" branch (see DemoSimulation.tsx).
 // Kept in sync by hand.
@@ -22,14 +22,17 @@ const Landing: React.FC = () => {
       <Page className="py-12 md:py-20">
         <div className="space-y-16">
           <section aria-labelledby="landing-heading" className="space-y-8">
-            <div><Label>OpenInterviewer · Open source</Label></div>
+            <div className="flex flex-wrap items-baseline justify-between gap-4">
+              <Wordmark size="hero" />
+              <span className="font-sans text-meta text-ink-500">Open source · MIT</span>
+            </div>
 
-            <div>
+            <div className="pt-2">
               <Label>From the scripted demo</Label>
-              <Verbatim as="p" className="mt-2 max-w-measure text-[19px] leading-[31px] text-ink-900">
+              <Verbatim as="p" className="mt-2 max-w-[38rem] text-[19px] leading-[31px] text-ink-900">
                 {SPECIMEN.interpretation}{' '}
                 <Citation label="t.4" open={specimenOpen} onOpenChange={setSpecimenOpen}>
-                  <span className="block text-[24px] leading-[36px] text-ink-900 md:text-[28px] md:leading-[40px]">
+                  <span className="block text-[22px] leading-[34px] text-ink-900 md:text-[26px] md:leading-[38px]">
                     “{SPECIMEN.quote}”
                   </span>
                   <Coordinate className="mt-3 block">{SPECIMEN.coordinate}</Coordinate>
@@ -38,7 +41,7 @@ const Landing: React.FC = () => {
             </div>
 
             <div id="landing-heading">
-              <Verbatim as="h1" className="max-w-[24ch] text-[40px] font-normal leading-[44px] text-ink-900 md:text-[56px] md:leading-[58px]">
+              <Verbatim as="h1" className="max-w-[20ch] text-[40px] font-extrabold leading-[1.04] tracking-[-0.022em] text-ink-900 md:text-[60px] md:leading-[1.02]">
                 Follow the answer, not just the script.
               </Verbatim>
             </div>
@@ -50,13 +53,13 @@ const Landing: React.FC = () => {
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Link
                 href="/demo"
-                className="inline-flex min-h-11 items-center justify-center rounded-sm bg-action px-4 py-2 font-sans text-[15px] font-medium text-paper-1 hover:bg-action/90"
+                className="inline-flex min-h-11 items-center justify-center border-2 border-action bg-action px-5 font-sans text-body font-bold text-paper-1 transition-colors hover:bg-paper-1 hover:text-action"
               >
                 Try the scripted demo · 2 min
               </Link>
               <Link
                 href="/self-host"
-                className="inline-flex min-h-11 items-center justify-center rounded-sm border border-ink-300 bg-transparent px-4 py-2 font-sans text-[15px] font-medium text-ink-900 hover:bg-paper-2"
+                className="inline-flex min-h-11 items-center justify-center border border-ink-900 bg-transparent px-4 font-sans text-body font-semibold text-ink-900 transition-colors hover:bg-ink-900 hover:text-paper-1"
               >
                 Self-host your own
               </Link>

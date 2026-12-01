@@ -16,10 +16,10 @@ export interface FieldProps {
   className?: string
 }
 
-// A control is a blank on a printed form: a flat grey field on an ink line to
+// A control is a blank on a printed form: a light flat field on an ink line to
 // write on. The line is its edge; there is no box.
 const controlClassName =
-  'rounded-none border-0 border-b-2 border-ink-900 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500'
+  'rounded-none border-0 border-b border-ink-900 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500 focus:border-b-2'
 
 // A select is as wide as its options; text controls take the width they are given.
 const widthClassName = (type: unknown) => (type === 'select' ? 'w-auto min-w-40 max-w-full' : 'w-full')

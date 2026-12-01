@@ -26,7 +26,7 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
       <legend className={hideLegend ? 'sr-only' : 'mb-1.5'}>
         <Label>{legend}</Label>
       </legend>
-      <div className="flex flex-wrap gap-1">
+      <div className="inline-flex flex-wrap gap-x-6 gap-y-1 border-b border-ink-400/40">
         {options.map((option) => {
           const checked = option.value === value
           return (
@@ -34,11 +34,11 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
               key={option.value}
               lang={option.lang}
               className={cn(
-                'flex min-h-11 cursor-pointer items-center border-b-2 border-ink-900 px-4 font-sans text-body font-semibold md:min-h-10',
+                '-mb-px flex min-h-11 cursor-pointer items-center border-b-[3px] px-0.5 font-sans text-body transition-colors md:min-h-10',
                 'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
                 checked
-                  ? 'border-b-[5px] bg-ink-900 text-paper-0 underline decoration-2 underline-offset-4'
-                  : 'bg-paper-2 text-ink-900 hover:bg-ink-900/10'
+                  ? 'border-ink-900 font-bold text-ink-900'
+                  : 'border-transparent font-medium text-ink-500 hover:border-ink-400 hover:text-ink-900'
               )}
             >
               <input
@@ -65,7 +65,7 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
  */
 export function Gap({ children, lang }: { children: ReactNode; lang?: string }) {
   return (
-    <p lang={lang} className="border-[1.5px] border-dashed border-ink-900 px-3 py-2 font-sans text-meta font-medium text-ink-700">
+    <p lang={lang} className="border-l-2 border-dashed border-ink-500 py-0.5 pl-3 font-sans text-meta font-medium text-ink-500">
       {children}
     </p>
   )

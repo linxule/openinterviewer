@@ -6,7 +6,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, NightToggle, Page, ResearcherScope, Sheet, useFocusNext } from '@/components/ui';
+import { Button, Field, NightToggle, Page, ResearcherScope, Sheet, Wordmark, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -67,11 +67,18 @@ function TopBar() {
   );
 
   return (
-    <header className="border-b border-ink-300 font-sans">
-      <Page className="flex flex-wrap items-center justify-between gap-x-6">
+    <header className="font-sans">
+      <Page className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 py-2">
         <nav aria-label={S.places} className="flex items-center gap-x-6">
-          {place('/studies', S.product, 'text-body font-semibold text-ink-900')}
-          {person?.installationOwner ? place('/installation', S.installation, 'text-meta text-ink-500 hover:text-ink-900') : null}
+          <Link
+            href="/studies"
+            aria-label={S.product}
+            aria-current={pathname === '/studies' ? 'page' : undefined}
+            className="flex min-h-11 items-center md:min-h-10"
+          >
+            <Wordmark />
+          </Link>
+          {person?.installationOwner ? place('/installation', S.installation, 'text-meta font-semibold text-ink-500 hover:text-ink-900') : null}
         </nav>
         <div className="ml-auto flex min-w-0 items-center gap-x-4 text-meta text-ink-500">
           {failed ? (
