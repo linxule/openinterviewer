@@ -105,7 +105,6 @@ const listedBreaks = {
   'src/components/StudySetup.tsx': ['dialogs', 'success'],
   'src/components/StudyList.tsx': ['dialogs'],
   'src/components/Export.tsx': ['success'],
-  'src/components/DemoSimulation.tsx': ['evidence', 'focus'],
   'src/components/InterviewDetail.tsx': ['evidence', 'focus'],
   'src/components/InterviewChat.tsx': ['serif'],
   // The specimen stands several pages in one, so it marks where each would begin.

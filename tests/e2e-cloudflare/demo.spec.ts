@@ -33,11 +33,11 @@ test('public demo runs keyless: no /api request from the browser or at the Worke
   await expect(page.getByTestId('demo-progress')).toContainText('Interview complete');
   await page.getByTestId('demo-view-insight').click();
 
-  await expect(page.getByRole('heading', { name: /illustrative synthesis/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /illustrative reading/i })).toBeVisible();
   await expect(page.getByTestId('demo-insight-disclosure')).toContainText('No model analyzed Maya');
   await expect(page.getByText(/lost context creates re-entry work/i)).toBeVisible();
-  await page.getByRole('button', { name: /trace this insight in the transcript/i }).click();
-  await expect(page.getByTestId('demo-evidence-turn')).toHaveClass(/ring-2/);
+  await page.getByRole('button', { name: /trace in transcript/i }).click();
+  await expect(page.getByTestId('demo-evidence-turn').locator('.trace-draw')).toBeVisible();
 
   await page.reload();
   await expect(page.getByTestId('demo-start')).toBeVisible();
