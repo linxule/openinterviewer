@@ -2,6 +2,7 @@ export { FilesPlace, type FilesPlaceProps } from './FilesPlace';
 export {
   downloadExportFromApi,
   exportUrlFor,
+  UNSERVED_FILES_PORT,
   type DownloadHandler,
   type DownloadOutcome,
   type DownloadTarget,

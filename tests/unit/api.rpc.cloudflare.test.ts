@@ -465,6 +465,8 @@ describe('POST /api/rpc and researcherRpc', () => {
       people: [personFor(ADA, { installationOwner: true })],
     }));
     workspace.handlers.listExplorations = () => ({ status: 'ok', answers: [], nextCursor: null });
+    scriptMethod(workspace, 'listRevisions', () => ({ status: 'revisions', revisions: [], people: [] }));
+    scriptMethod(workspace, 'deleteStudy', () => ({ status: 'deleted' }));
 
     let activeToken: string | null = ownerToken;
     let signedOutCount = 0;
@@ -504,6 +506,12 @@ describe('POST /api/rpc and researcherRpc', () => {
       people: [],
     });
     expect(await ports.analysis.listQuestions({ studyId: 'study-1' })).toEqual({ status: 'answers', answers: [] });
+    expect(await ports.files.listRevisions({ studyId: 'study-1' })).toEqual({
+      status: 'revisions',
+      revisions: [],
+      people: [],
+    });
+    expect(await ports.files.deleteStudy({ studyId: 'study-1' })).toEqual({ status: 'deleted' });
 
     activeToken = null;
     expect(await ports.people.listProjects()).toEqual({ status: 'signed-out' });

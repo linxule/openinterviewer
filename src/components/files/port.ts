@@ -18,6 +18,14 @@ export type FilesPort = {
   readonly [M in FilesMethod]: (input: Ask<M>) => Promise<MethodReply<M>>;
 };
 
+const unavailable = async () => ({ status: 'unavailable' as const });
+
+export const UNSERVED_FILES_PORT: FilesPort = {
+  listRevisions: unavailable,
+  readRevision: unavailable,
+  deleteStudy: unavailable,
+};
+
 export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;
 
 export type DownloadTarget =

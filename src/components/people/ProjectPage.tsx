@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { exportUrlFor } from '@/components/files/port';
 import { useMe } from '@/components/shell/me';
 import { Blocked, Loading, blockingMe } from '@/components/shell/notices';
 import { S as ShellStrings } from '@/components/shell/strings';
@@ -704,7 +705,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
         actions={
           isMember ? (
             <a
-              href={`/api/projects/${encodeURIComponent(project.id)}/export`}
+              href={exportUrlFor({ scope: 'project', projectId: project.id, format: 'zip' })}
               className={DOWNLOAD_LINK_CLASS}
             >
               {S.downloadProject}

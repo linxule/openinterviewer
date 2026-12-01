@@ -425,6 +425,18 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
       deleteMemo: interviews.deleteMemo,
       listQuestions: async (input) => (readable(input.studyId) ? { status: 'answers', answers: [] } : notFound),
     },
+    files: {
+      listRevisions: async (input) => readable(input.studyId)?.protocol.listRevisions(input) ?? notFound,
+      readRevision: async (input) => readable(input.studyId)?.protocol.readRevision(input) ?? notFound,
+      deleteStudy: async (input) => {
+        const saved = readable(input.studyId);
+        if (!saved) return notFound;
+        if (saved.role !== 'owner') return { status: 'forbidden' };
+        const index = studies.findIndex((candidate) => candidate.id === input.studyId);
+        if (index >= 0) studies.splice(index, 1);
+        return { status: 'deleted' };
+      },
+    },
     requestTurn: scriptedTurn,
   };
 }

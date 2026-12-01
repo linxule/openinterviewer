@@ -1,5 +1,6 @@
 // Synthetic in-memory Installation fixtures for `/dev/installation` and unit tests.
 
+import { UNSERVED_FILES_PORT } from '@/components/files/port';
 import type { InstallationPort } from '@/components/installation';
 import { UNSERVED_PEOPLE_PORT } from '@/components/people/port';
 import { UNSERVED_ANALYSIS_PORT } from '@/components/studyAnalysis/port';
@@ -332,6 +333,7 @@ export function createInstallationMemoryFixture(
       deleteMemo: unserved,
     },
     analysis: UNSERVED_ANALYSIS_PORT,
+    files: UNSERVED_FILES_PORT,
     requestTurn: requestPracticeTurn,
   };
 

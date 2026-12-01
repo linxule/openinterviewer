@@ -132,7 +132,7 @@ describe('Projects & People screens (Slice 17)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Download project' })).toHaveAttribute(
       'href',
-      '/api/projects/teachers-and-ai/export',
+      '/api/export/projects/teachers-and-ai',
     );
 
     // 1. Invite by email + role ("Can read") -> exact plain copy and focus.

@@ -5,6 +5,7 @@
 // supply an installation held in memory through `<PortsProvider>`.
 
 import { createContext, useContext } from 'react';
+import type { FilesPort } from '@/components/files/port';
 import type { InstallationPort } from '@/components/installation/port';
 import type { InterviewsPort } from '@/components/interviews/port';
 import type { PeoplePort } from '@/components/people/port';
@@ -29,6 +30,8 @@ export interface ResearcherPorts {
   interviews: InterviewsPort;
   /** The Analysis place: codebook, passages across interviews, comparisons and whole-transcript questions. */
   analysis: AnalysisPlacePort;
+  /** The Files place: open-format study and project downloads, consent pages, and study deletion. */
+  files: FilesPort;
   /** "Try it" in the Protocol place: one turn from the study's interviewer. */
   requestTurn: RequestPracticeTurn;
 }

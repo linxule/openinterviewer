@@ -5,6 +5,7 @@
 // table. A network or unparseable failure on a write answers `ambiguous`
 // because the commit may have happened; on a read it answers `unavailable`.
 
+import type { FilesPort } from '@/components/files/port';
 import { fetchInstallationReadiness, type InstallationPort } from '@/components/installation/port';
 import type { InterviewsPort } from '@/components/interviews/port';
 import type { PeoplePort } from '@/components/people/port';
@@ -157,6 +158,8 @@ const OVERVIEW_METHODS = [
 
 const PROTOCOL_METHODS = ['saveRevision', 'readStudy', 'listRevisions', 'readRevision'] as const;
 
+const FILES_METHODS = ['listRevisions', 'readRevision', 'deleteStudy'] as const;
+
 const INTERVIEW_METHODS = [
   'listInterviews',
   'searchInterviews',
@@ -252,6 +255,7 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
     ...rpc.port(ANALYSIS_METHODS),
     ...createFollowupAndAskPort({ fetchImpl: doFetch, onSignedOut: options.onSignedOut }),
   };
+  const files: FilesPort = rpc.port(FILES_METHODS);
 
   return {
     shell,
@@ -262,6 +266,7 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
     protocol,
     interviews,
     analysis,
+    files,
     requestTurn: options.requestTurn ?? requestPracticeTurn,
   };
 }

@@ -1,23 +1,16 @@
 'use client';
 
-import { FilesPlace, type FilesPort } from '@/components/files';
+import { FilesPlace } from '@/components/files';
 import { StudyPlace } from '@/components/shell/Study';
-import { usePorts, type ResearcherPorts } from '@/components/shell/ports';
-
-const unservedDelete = async () => ({ status: 'unavailable' as const });
+import { usePorts } from '@/components/shell/ports';
 
 export default function FilesPage() {
-  const ports = usePorts() as ResearcherPorts & { files?: FilesPort };
-  const filesPort: FilesPort = ports.files ?? {
-    listRevisions: ports.protocol.listRevisions,
-    readRevision: ports.protocol.readRevision,
-    deleteStudy: unservedDelete,
-  };
+  const { files } = usePorts();
 
   return (
     <StudyPlace place="files">
       {({ frame, found, project }) => (
-        <FilesPlace frame={frame} found={found} project={project} port={filesPort} />
+        <FilesPlace frame={frame} found={found} project={project} port={files} />
       )}
     </StudyPlace>
   );
