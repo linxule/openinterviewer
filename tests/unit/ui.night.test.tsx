@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NightToggle, PaperFrame, ResearcherScope } from '@/components/ui';
 
 afterEach(() => localStorage.clear());
@@ -39,5 +39,22 @@ describe('Night', () => {
     localStorage.setItem('oi-theme', 'night');
     scoped();
     expect(screen.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('uses the controlled theme instead of stored Night and does not send a storage event', () => {
+    localStorage.setItem('oi-theme', 'night');
+    const onToggle = vi.fn();
+    const dispatch = vi.spyOn(window, 'dispatchEvent');
+    const { container } = render(
+      <ResearcherScope theme="paper"><NightToggle theme="paper" onToggle={onToggle} /></ResearcherScope>,
+    );
+    const toggle = screen.getByRole('button', { name: 'Night' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(container.querySelector('[data-researcher-scope]')).toHaveAttribute('data-theme', 'paper');
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledOnce();
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(localStorage.getItem('oi-theme')).toBe('night');
   });
 });

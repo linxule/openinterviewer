@@ -1,14 +1,15 @@
 'use client'
 
-import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode, type Ref } from 'react'
 import { cn } from '@/lib/cn'
 import type { Ground } from '@/lib/protocol/ground'
 
 const KEY = 'oi-theme'
 const CHANGED = 'oi-theme-changed'
 const SCOPE = '[data-researcher-scope]'
+type Theme = 'paper' | 'night'
 
-function stored(): 'night' | 'paper' {
+function stored(): Theme {
   try {
     return localStorage.getItem(KEY) === 'night' ? 'night' : 'paper'
   } catch {
@@ -37,23 +38,31 @@ export function GroundHost({ as: Tag = 'div', ...props }: ComponentPropsWithoutR
  * the remembered choice before the first paint. It is a ground host: in Paper
  * a page that holds a study stands on that study's colour, edge to edge.
  */
-export function ResearcherScope({ children, className }: { children: ReactNode; className?: string }) {
+export function ResearcherScope({ children, className, theme }: { children: ReactNode; className?: string; theme?: Theme }) {
   return (
-    <GroundHost data-researcher-scope="" suppressHydrationWarning className={cn('min-h-dvh bg-paper-0 text-ink-700', className)}>
-      <script
-        type={typeof window === 'undefined' ? 'text/javascript' : 'text/plain'}
-        suppressHydrationWarning
-        dangerouslySetInnerHTML={{
-          __html: `(function(s){try{if(s&&localStorage.getItem(${JSON.stringify(KEY)})==="night")s.setAttribute("data-theme","night")}catch(e){}})(document.currentScript&&document.currentScript.parentElement)`,
-        }}
-      />
+    <GroundHost data-researcher-scope="" data-theme={theme} suppressHydrationWarning className={cn('min-h-dvh bg-paper-0 text-ink-700', className)}>
+      {theme === undefined ? (
+        <script
+          type={typeof window === 'undefined' ? 'text/javascript' : 'text/plain'}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{
+            __html: `(function(s){try{if(s&&localStorage.getItem(${JSON.stringify(KEY)})==="night")s.setAttribute("data-theme","night")}catch(e){}})(document.currentScript&&document.currentScript.parentElement)`,
+          }}
+        />
+      ) : null}
       {children}
     </GroundHost>
   )
 }
 
-/** Paper or Night for this browser. A pressed button, inside a ResearcherScope. */
-export function NightToggle({ className }: { className?: string }) {
+/** Paper or Night: controlled by the caller when a theme is supplied, otherwise remembered in this browser. */
+export function NightToggle({ className, theme, onToggle }: { className?: string; theme?: Theme; onToggle?: () => void }) {
+  return theme === undefined
+    ? <StoredNightToggle className={className} />
+    : <NightButton className={className} theme={theme} onToggle={onToggle} />
+}
+
+function StoredNightToggle({ className }: { className?: string }) {
   const ref = useRef<HTMLButtonElement>(null)
   const theme = useSyncExternalStore(subscribe, stored, () => 'paper' as const)
 
@@ -76,12 +85,21 @@ export function NightToggle({ className }: { className?: string }) {
     window.dispatchEvent(new Event(CHANGED))
   }
 
+  return <NightButton buttonRef={ref} theme={theme} onToggle={toggle} className={className} />
+}
+
+function NightButton({ buttonRef, theme, onToggle, className }: {
+  buttonRef?: Ref<HTMLButtonElement>
+  theme: Theme
+  onToggle?: () => void
+  className?: string
+}) {
   return (
     <button
-      ref={ref}
+      ref={buttonRef}
       type="button"
       aria-pressed={theme === 'night'}
-      onClick={toggle}
+      onClick={onToggle}
       className={cn(
         'inline-flex min-h-11 items-center px-1 font-sans text-meta text-ink-900 transition-colors md:min-h-8',
         theme === 'night'

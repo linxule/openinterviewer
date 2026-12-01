@@ -4,7 +4,7 @@ import DemoSimulation from '@/components/DemoSimulation';
 export const metadata: Metadata = {
   title: 'Scripted demo · OpenInterviewer',
   description:
-    'Walk through a fictional three-turn qualitative interview in your browser, then inspect human passage marks, model suggestions, and citation traces with no network requests.',
+    'Take a scripted interview as a participant, then open the same study to edit its protocol, trace readings, compare interviews, and preview files. No sign-in or API key needed.',
 };
 
 export default function DemoPage() {
