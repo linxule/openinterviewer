@@ -180,9 +180,8 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
         {
           id: PROJECT_ID,
           name: 'Teachers and AI',
+          owner: adaPerson,
           role: 'read',
-          studies: 1,
-          members: 3,
           createdAt: 1_790_000_000_000,
           updatedAt: 1_790_000_000_000,
         },
@@ -196,7 +195,7 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
           id: STUDY_ID,
           projectId: PROJECT_ID,
           name: rev1.protocol.name,
-          ground: 'paper',
+          ground: 'mint',
           revision: 1,
           collecting: 'open',
           interviews: 1,
@@ -227,6 +226,15 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
     );
     expect(unconfigured.status).toBe(503);
     expect(await unconfigured.json()).toEqual({ error: 'Sign-in is not configured.' });
+    expect(workspace.calls).toHaveLength(0);
+
+    // Non-Cloudflare-Access team domain -> 503 (prevents arbitrary remote JWKS host)
+    installReadyEnv({ CF_ACCESS_TEAM_DOMAIN: 'evil.example.com' });
+    const badHost = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}?format=zip`),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(badHost.status).toBe(503);
     expect(workspace.calls).toHaveLength(0);
 
     // Configured Access, missing header -> 401

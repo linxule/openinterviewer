@@ -184,8 +184,13 @@ function FilesPlaceBody({
     if (existing) return existing;
     const reply = await port.readRevision({ studyId, revision: versionNumber });
     if (reply.status !== 'found') {
-      focusNext('consent-error');
-      setConsentError(S.load[reply.status]);
+      const nextMessage = S.load[reply.status];
+      if (consentError === nextMessage && consentErrorRef.current) {
+        consentErrorRef.current.focus({ preventScroll: true });
+      } else {
+        focusNext('consent-error');
+        setConsentError(nextMessage);
+      }
       return null;
     }
     setConsentError(null);

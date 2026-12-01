@@ -18,11 +18,12 @@ import {
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import type { Code, Protocol } from '../../src/lib/protocol/types';
 import type { Reading } from '../../src/lib/reading/types';
+import { createDurableWorkspaceMethods } from '../../src/lib/storage/durableObject';
 import type { StoredAggregateSynthesis, StoredInterview } from '../../src/types';
 import { makeProtocol } from '../fixtures/protocol';
 import { restoreRefuses, sweep } from './conversationFixtures';
 import { sql, T0 } from './fixtures';
-import { workspaceStub } from './helpers';
+import { testEnv, workspaceStub } from './helpers';
 import { CODE, inObject, OTHER_STUDY, seedComparison, seedInterview, seedRecord, seedWorkspace, STUDY } from './marksFixtures';
 import { EDITOR, NIGHT, NOBODY, OPERATOR, OUTSIDER, OWNER, READER, ROOT, idOf } from './peopleFixtures';
 
@@ -75,27 +76,36 @@ async function readPartialUntilError(stream: ReadableStream<Uint8Array>): Promis
   }
 }
 
-/** Wraps `workspaceStub()` as an `ExportV6Port`, with optional hooks for deterministic mid-export fault/mutation injection. */
+function methodsClient() {
+  return createDurableWorkspaceMethods({
+    namespace: testEnv.WORKSPACE_STORE,
+    workspaceId: testEnv.WORKSPACE_ID,
+    jurisdiction: '',
+    rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
+  });
+}
+
+/** Wraps the real `createDurableWorkspaceMethods` client as an `ExportV6Port`, with optional hooks for deterministic mid-export mutation injection. */
 function exportPort(hooks: {
   onBeforePage?: (pageIndex: number, cursor: number | null) => Promise<void>;
   onBeforeVerify?: () => Promise<void>;
 } = {}): ExportV6Port {
-  const stub = workspaceStub();
+  const client = methodsClient();
   let pageIndex = 0;
   return {
     readExportStudy: async (input) => {
       if (input.expectedSnapshot !== undefined) {
         await hooks.onBeforeVerify?.();
       }
-      return stub.readExportStudy(input);
+      return client.readExportStudy(input);
     },
     readExportInterviews: async (input) => {
       pageIndex += 1;
       await hooks.onBeforePage?.(pageIndex, input.cursor);
-      return stub.readExportInterviews(input);
+      return client.readExportInterviews(input);
     },
-    listProjects: (input) => stub.listProjects(input),
-    listStudies: (input) => stub.listStudies(input),
+    listProjects: (input) => client.listProjects(input),
+    listStudies: (input) => client.listStudies(input),
   };
 }
 
@@ -215,18 +225,7 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
         { id: 'm2', role: 'system', content: 'internal marker', timestamp: T0 - 399 },
         { id: 'm3', role: 'user', content: 'We left two low-priority alerts for morning.', timestamp: T0 - 398 },
       ],
-      synthesis: {
-        summary: 'Routine alerts were deferred until the morning shift.',
-        themes: [],
-        keyInsight: 'Morning crew picks up routine alerts.',
-        contradictions: [],
-        followUpQuestions: [],
-        aiProvider: 'gemini',
-        requestedAiModel: 'gemini-3-flash',
-        aiModel: 'gemini-3-flash-2026-08',
-        generatedAt: T0 - 300,
-        studyRevision: 1,
-      },
+      synthesis: null,
       behaviorData: { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
       createdAt: T0 - 400,
       completedAt: T0 - 350,
@@ -238,11 +237,12 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
        VALUES ('iv-v5', 'complete', 1, 1, ?, 1, ?, ?, ?)`,
       T0 - 300,
       JSON.stringify({
-        summary: 'Routine alerts were deferred until the morning shift.',
+        statedPreferences: [],
+        revealedPreferences: [],
         themes: [],
-        keyInsight: 'Morning crew picks up routine alerts.',
         contradictions: [],
-        followUpQuestions: [],
+        keyInsights: ['Morning crew picks up routine alerts.'],
+        bottomLine: 'Routine alerts were deferred until the morning shift.',
       }),
       JSON.stringify({
         aiProvider: 'gemini',
@@ -459,7 +459,8 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     );
 
     // Export as Can read collaborator (READER)!
-    const exportStudy = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    const client = methodsClient();
+    const exportStudy = await client.readExportStudy({ actor: READER, studyId: STUDY });
     expect(exportStudy.status).toBe('found');
     if (exportStudy.status !== 'found') throw new Error('expected found');
     expect(exportStudy.interviewCount).toBe(2);
@@ -651,9 +652,9 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
       });
     });
 
-    const stub = workspaceStub();
+    const client = methodsClient();
     const port = exportPort();
-    const study1 = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    const study1 = await client.readExportStudy({ actor: READER, studyId: STUDY });
     expect(study1.status).toBe('found');
     if (study1.status !== 'found') throw new Error('expected found');
     expect(study1.interviewCount).toBe(525);
@@ -675,15 +676,15 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     expect(jsonlNumbers[524]).toBe(525);
 
     // Project export across both studies (537 interviews > old 500 project wall): both ZIP and Markdown complete with final markers!
-    const projectsReply = await stub.listProjects({ actor: READER });
+    const projectsReply = await client.listProjects({ actor: READER });
     if (projectsReply.status !== 'projects') throw new Error('expected projects');
     const nightProject = projectsReply.projects.find((p) => p.id === NIGHT)!;
-    const studiesReply = await stub.listStudies({ actor: READER, projectId: NIGHT, now: T0 + 2000 });
+    const studiesReply = await client.listStudies({ actor: READER, projectId: NIGHT, now: T0 + 2000 });
     if (studiesReply.status !== 'studies') throw new Error('expected studies');
 
     const orderedFound = [];
     for (const s of studiesReply.studies) {
-      const f = await stub.readExportStudy({ actor: READER, studyId: s.id });
+      const f = await client.readExportStudy({ actor: READER, studyId: s.id });
       if (f.status !== 'found') throw new Error('expected found');
       orderedFound.push(f);
     }
@@ -721,9 +722,10 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
       await seedInterview(`iv-${n}`, [{ p: `Answer ${n}` }], { number: n });
     }
     const stub = workspaceStub();
+    const client = methodsClient();
 
     // 1. Mutating ANOTHER study mid-export does NOT invalidate STUDY's snapshot.
-    const baseline = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    const baseline = await client.readExportStudy({ actor: READER, studyId: STUDY });
     if (baseline.status !== 'found') throw new Error('expected found');
     const unaffectedMd = new TextDecoder().decode(
       await readBytes(
@@ -745,7 +747,7 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     expect(hasTranscriptsV2CompleteMarker(unaffectedMd)).toBe(true);
 
     // 2. Mutating STUDY between page 1 and page 2 aborts the ZIP stream without writing manifest.json or central directory!
-    const snapMidPage = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    const snapMidPage = await client.readExportStudy({ actor: READER, studyId: STUDY });
     if (snapMidPage.status !== 'found') throw new Error('expected found');
 
     const abortedZip = await readPartialUntilError(
@@ -773,7 +775,7 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     await expect(JSZip.loadAsync(abortedZip.bytes)).rejects.toThrow();
 
     // 3. Mutating STUDY after all pages were read, right before final verification, aborts before writing the completion marker!
-    const snapBeforeFinish = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    const snapBeforeFinish = await client.readExportStudy({ actor: READER, studyId: STUDY });
     if (snapBeforeFinish.status !== 'found') throw new Error('expected found');
 
     const abortedMd = await readPartialUntilError(

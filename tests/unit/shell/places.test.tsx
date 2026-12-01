@@ -85,6 +85,7 @@ describe('a study’s places', () => {
     expect(screen.getAllByText(/^Saved as version 6\./).length).toBeGreaterThan(0);
   });
 
+<<<<<<< HEAD
   it('previews a picked colour on Protocol immediately, keeps the saved colour on other places until saved, and updates every place after Save', async () => {
     const ports = fixturePorts('one', 'owner');
     const { rerender } = renderStudyPage('study-classroom', <ProtocolPage key="protocol" />, ports);
@@ -113,9 +114,14 @@ describe('a study’s places', () => {
   });
 
   it('says a place is not built yet inside the study’s frame', async () => {
+||||||| parent of 8e6178a (fix(export,files): isolate dev actor outside Worker invocations and add files screenshot script)
+  it('says a place is not built yet inside the study’s frame', async () => {
+=======
+  it('shows the Files place inside the study’s frame', async () => {
+>>>>>>> 8e6178a (fix(export,files): isolate dev actor outside Worker invocations and add files screenshot script)
     renderStudyPage('study-classroom', <FilesPage />, fixturePorts('one', 'owner'));
     await heading('Files');
-    expect(screen.getByText('This place is not built yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download study archive' })).toBeInTheDocument();
     expect(screen.getByText('Taking participants')).toBeInTheDocument();
   });
 
