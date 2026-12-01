@@ -4,14 +4,13 @@ import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/can
 import { noStoreJson } from '@/lib/noStoreJson';
 import type { Actor } from '@/lib/people/types';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
-import { currentWorkerInvocation } from '@/lib/runtime/workerInvocation';
+import { resolveResearcherActor } from '@/lib/researcherActor';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import type { WorkspaceMethods } from '@/lib/storage/methods';
 import { durableWorkspaceSettings, WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
 import type { WorkspaceHoldReason } from '@/lib/storage/types';
 import { exportChangedResponse, exportUnavailableResponse } from '../studyTranscriptsSource';
 import { ZipLimitError } from '../zipStream';
-import { resolveExportActor } from './actor';
 
 export interface AuthorizedExportContext {
   actor: Extract<Actor, { kind: 'person' }>;
@@ -24,13 +23,12 @@ export async function withExportActor(
   handler: (ctx: AuthorizedExportContext) => Promise<Response>,
 ): Promise<Response> {
   try {
-    const env = currentWorkerInvocation()?.env;
-    const auth = await resolveExportActor(request, env);
-    if (!auth.ok) {
-      if (auth.reason === 'sign-in-not-configured') {
+    const auth = await resolveResearcherActor(request);
+    if (auth.status !== 'person') {
+      if (auth.status === 'sign-in-not-configured') {
         return noStoreJson({ error: 'Sign-in is not configured.' }, 503);
       }
-      if (auth.reason === 'service-token') {
+      if (auth.status === 'service-token') {
         return noStoreJson({ error: 'Forbidden' }, 403);
       }
       return noStoreJson({ error: 'Unauthorized' }, 401);

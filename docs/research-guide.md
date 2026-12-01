@@ -71,9 +71,9 @@ Under **Interview guide** and **Interviewer instructions** in **Protocol**:
 
 In **Settings** inside **Protocol**:
 
-- **Models** can be chosen for `conversation`, `reading`, `crossCase` and `followUp` across Google Gemini, Anthropic Claude, OpenAI and OpenRouter (including custom `provider/model` IDs on OpenRouter). Every request goes through your installation's Cloudflare AI Gateway. A saved study keeps its chosen model IDs even if later releases update the suggested list.
+- **Models** can be chosen for `interview`, `reading`, `crossCase` and `explore` (follow-up study drafts use `crossCase`) across Google Gemini, Anthropic Claude, OpenAI and OpenRouter (including custom `provider/model` IDs on OpenRouter). Every request goes through your installation's Cloudflare AI Gateway. A saved study keeps its chosen model IDs even if later releases update the suggested list.
 - **Interviewer reasoning** sets **Low (default)** or **Medium** for conversation turns. Readings and comparisons always run at medium.
-- **Unfinished interviews** sets whether sessions that end without concluding (`timed-out`, `ended-by-researcher`, `link-revoked`, `abandoned`) are set to `keep` (marked **Unfinished**) or `discard`. A participant who selects **Finish** is always treated as complete and kept; a participant who selects **Leave and delete** always deletes their turns immediately.
+- **Unfinished interviews** sets whether sessions that end without concluding (`lapsed`, `ended-by-researcher`, `link-revoked`) are set to `keep` (marked **Unfinished**) or `discard`. A participant who selects **Finish** is always treated as complete and kept; a participant who selects **Leave and delete** always deletes their turns immediately.
 - **Study colour** previews the study's accent ground live in the frame before you save.
 
 ## Try your draft before saving
@@ -138,15 +138,15 @@ Open the study's **Files** place (`/studies/<id>/files`), or select **Download p
 | **Transcripts (.md)** | **Files** (`?format=transcripts`) | Combined plain-fact Markdown transcripts with turn numbers and metadata |
 | **Interviews (.csv)** | **Files** (`?format=interviews-csv`) | One row per interview: number, reference, version, ending, language, consent facts, turn/passage/reading counts |
 | **Turns (.csv)** | **Files** (`?format=turns-csv`) | One row per turn across all interviews, with 1-based position, speaker, text and turn execution provenance |
-| **Readings (.csv)** | **Files** (`?format=readings-csv`) | One row per model reading or 5.x synthesis, with requested/served model and summary |
-| **Passages (.csv)** | **Files** (`?format=passages-csv`) | One row per human or model passage, with span offsets, effective code, exclusion state and author/decision attribution |
-| **Codes (.csv)** | **Files** (`?format=codes-csv`) | Current codebook with definitions and creator names |
+| **Readings (.csv)** | **Files** (`?format=readings-csv`) | One row per 6.0 model reading, with requested/served model, release and summary |
+| **Passages (.csv)** | **Files** (`?format=passages-csv`) | One row per human or model passage, with span offsets, `effective_status`, `effective_code_id` / `effective_code_label`, and author/decision attribution |
+| **Codes (.csv)** | **Files** (`?format=codes-csv`) | Current codebook and model-proposed codes with definitions, creator names and active counts |
 | **Memos (.csv)** | **Files** (`?format=memos-csv`) | Every study, interview, passage, code and finding memo with target and author name |
-| **Study record (.json)** & **Interviews (.jsonl)** | **Files** (`?format=json`, `?format=jsonl`) | Structured study protocol/versions/comparisons/memos JSON, and one self-contained JSON record per interview line |
+| **Study record (.json)** & **Interviews (.jsonl)** | **Files** (`?format=json`, `?format=jsonl`) | Structured study versions/comparisons/memos JSON, and one self-contained JSON record per interview line |
 | **Consent pages (.md)** | **Files** (`?format=consent&version=<v>&language=<lang>`) | Exact rendered participant consent page for each protocol version and language (**View** on paper in **Files** or **Download**) |
 | **Download project (.zip / .md)** | **Files** or Project page (`/api/export/projects/<id>?format=zip\|transcripts`) | Every study in the project streamed into one archive with `project-manifest.json` or one combined Markdown document |
 
-Each study archive `.zip` contains `README.md` (plain-fact data dictionary), `study.json`, `consent/version-<v>-<lang>.md` for every version with rendered consent pages, `instructions/version-<v>.md` for every version's interviewer instructions, `transcripts.md`, `interviews.jsonl`, `interviews.csv`, `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv` (plus `legacy-5x/` when 5.x syntheses, aggregates or explorations exist), and `manifest.json` written last with SHA-256 digests and row counts.
+Each study archive `.zip` contains `README.md` (plain-fact data dictionary), `study.json` (versions, protocols, comparisons, memos, plus `legacyV5Aggregate` and `explorations` when upgraded 5.x study artifacts exist), `consent/version-<v>-<lang>.md` for every version's rendered consent pages, `instructions/version-<v>.md` for every version's interviewer instructions, `transcripts.md`, `interviews.jsonl` (including `legacyV5` on pre-6.0 interviews), `interviews.csv` (including `v5_*` columns), `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv`, and `manifest.json` written last with SHA-256 digests and row counts.
 
 Export v2 has **no 500-interview or 1,000-interview cap**: interviews stream in pages from a snapshot digest, and if the study changes while an export is streaming, the stream aborts before writing `manifest.json` or the completion footer so a partial or mixed download never looks complete. CSV cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` against spreadsheet formula execution; `interviews.jsonl` and `study.json` carry the raw strings.
 
@@ -166,15 +166,15 @@ In **Files**, only the project **Owner** sees **Delete study**. Selecting **Dele
 
 Where each methods fact lives in the Export v2 study archive:
 
-| Fact | `interviews.csv` / `turns.csv` / `readings.csv` | `interviews.jsonl` / `study.json` |
+| Fact | `interviews.csv` / `turns.csv` / `readings.csv` / `passages.csv` | `interviews.jsonl` / `study.json` |
 | --- | --- | --- |
-| Protocol version and rendered consent page | `interviews.csv`: `protocol_version`, `language` | `consent/version-<v>-<lang>.md` and `study.json`: `revisions` |
-| Interviewer instructions in force | `interviews.csv`: `protocol_version` | `instructions/version-<v>.md` and `study.json`: `revisions[].protocol.instructions` |
-| Turn-by-turn conversation model provenance (6.0) | `turns.csv`: `provider`, `requested_model`, `served_model`, `routed_provider`, `reasoning` | `interviews.jsonl`: `turns[].execution` |
-| Conversation model recorded on 5.x interviews | `interviews.csv`: `legacy_conducted_by_provider`, `legacy_conducted_by_model`, `legacy_provider_commitment`, `legacy_consent_transport` | `interviews.jsonl`: `legacyV5` |
-| Reading model provenance | `readings.csv`: `provider`, `requested_model`, `served_model`, `routed_provider` | `interviews.jsonl`: `readings[].execution` |
-| Human and model passages & researcher decisions | `passages.csv`: `source`, `effective_code`, `excluded`, `added_by_name`, `decision_by_name` | `interviews.jsonl`: `passages`, `decisions` |
-| Cross-interview comparisons & source pins | — | `study.json`: `comparisons` (`sourceInterviewIds`, `sourcePassages`, `deletedInterviewCount`, `execution`) |
+| Protocol version and rendered consent page | `interviews.csv`: `version`, `language` | `consent/version-<v>-<lang>.md` and `study.json`: `versions` |
+| Interviewer instructions in force | `interviews.csv`: `version` | `instructions/version-<v>.md` and `study.json`: `versions[].protocol.instructions` |
+| Conversation model & turn provenance (6.0) | `interviews.csv`: `requested_provider`, `requested_model`, `conversation_reasoning`, `served_models`; `turns.csv`: `served_model`, `routed_provider`, `release` | `interviews.jsonl`: `models`, `turns[].execution` |
+| Provenance & synthesis recorded on 5.x interviews | `interviews.csv`: `requested_provider`, `requested_model`, `v5_consent_hash`, `v5_provider_commitment`, `v5_consent_transport`, `v5_analysis_status`, `v5_analysis_provider`, `v5_analysis_model` | `interviews.jsonl`: `legacyV5` |
+| Reading model provenance (6.0) | `readings.csv`: `requested_provider`, `requested_model`, `served_model`, `routed_provider`, `release` | `interviews.jsonl`: `readings[].requestedModel`, `readings[].execution` |
+| Human and model passages & researcher decisions | `passages.csv`: `source`, `effective_status`, `effective_code_id`, `effective_code_label`, `added_by_name`, `decision_by_name` | `interviews.jsonl`: `passages`, `decisions` |
+| Cross-interview comparisons & source pins | — | `study.json`: `comparisons` (`sources`, `requestedModel`, `execution`, `completedAt`) |
 
 ## Offer the interview in other languages
 

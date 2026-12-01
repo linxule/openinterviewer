@@ -889,6 +889,9 @@ export function buildStudyMetadataObject(ctx: StudyExportContext, exportedAt: Da
       id: view.reading.id,
       runId: view.reading.runId,
       specVersion: view.specRevision,
+      requestedModel: view.model ?? null,
+      execution: view.execution ?? null,
+      completedAt: isoUtc(view.completedAt),
       sources: view.sources,
       patterns: view.reading.patterns.map((pattern) => {
         const dec = patternDecisions.get(targetKey({ kind: 'pattern', crossCaseId: view.reading.id, patternId: pattern.id }));

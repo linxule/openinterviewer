@@ -179,9 +179,17 @@ function FilesPlaceBody({
     }
   };
 
-  const ensureRevisionLoaded = async (versionNumber: number): Promise<StudyRevision | null> => {
+  const ensureRevisionLoaded = async (
+    versionNumber: number,
+    options: { focusFirstLanguage?: boolean } = {},
+  ): Promise<StudyRevision | null> => {
     const existing = loadedRevisions[versionNumber];
-    if (existing) return existing;
+    if (existing) {
+      if (options.focusFirstLanguage && existing.protocol.languages.length > 0) {
+        viewButtonsRef.current.get(`view-${versionNumber}-${existing.protocol.languages[0]}`)?.focus({ preventScroll: true });
+      }
+      return existing;
+    }
     const reply = await port.readRevision({ studyId, revision: versionNumber });
     if (reply.status !== 'found') {
       const nextMessage = S.load[reply.status];
@@ -194,6 +202,9 @@ function FilesPlaceBody({
       return null;
     }
     setConsentError(null);
+    if (options.focusFirstLanguage && reply.revision.protocol.languages.length > 0) {
+      focusNext(`view-${versionNumber}-${reply.revision.protocol.languages[0]}`);
+    }
     setLoadedRevisions((prev) => ({ ...prev, [versionNumber]: reply.revision }));
     if (reply.people.length > 0) {
       setExtraPeople((prev) => [...prev, ...reply.people]);
@@ -386,6 +397,20 @@ function FilesPlaceBody({
                   <p className="max-w-measure text-meta text-ink-500">{S.studyFiles.analysisTablesDetail}</p>
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 shrink-0">
+                  <Button
+                    type="button"
+                    variant="text"
+                    disabled={downloading}
+                    onClick={() =>
+                      void runDownload('study-readings-csv', S.studyFiles.readingsCsvAction, {
+                        scope: 'study',
+                        studyId,
+                        format: 'readings-csv',
+                      })
+                    }
+                  >
+                    {S.studyFiles.readingsCsvAction}
+                  </Button>
                   <Button
                     type="button"
                     variant="text"
@@ -591,7 +616,7 @@ function FilesPlaceBody({
                           type="button"
                           variant="text"
                           aria-label={`${S.consent.loadLanguages}, version ${summary.revision}`}
-                          onClick={() => void ensureRevisionLoaded(summary.revision)}
+                          onClick={() => void ensureRevisionLoaded(summary.revision, { focusFirstLanguage: true })}
                         >
                           {S.consent.loadLanguages}
                         </Button>

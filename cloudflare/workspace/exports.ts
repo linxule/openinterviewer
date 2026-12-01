@@ -881,9 +881,17 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
     .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = ? AND number IS NOT NULL`, input.studyId)
     .one().n;
 
-  const crossCase: Methods.CrossCaseView[] = sql
-    .exec<{ id: string; run_id: string; reading_json: string; spec_revision: number | null }>(
-      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision
+  const crossCase: Methods.ExportCrossCaseView[] = sql
+    .exec<{
+      id: string;
+      run_id: string;
+      reading_json: string;
+      spec_revision: number | null;
+      model_json: string | null;
+      terminal_at: number | null;
+      terminal_receipt_json: string | null;
+    }>(
+      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision, ar.model_json, ar.terminal_at, ar.terminal_receipt_json
          FROM cross_case_readings c
          LEFT JOIN analysis_runs ar ON ar.id = c.run_id
         WHERE c.study_id = ?
@@ -891,11 +899,17 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
       input.studyId,
     )
     .toArray()
-    .map((row) => ({
-      reading: JSON.parse(row.reading_json) as CrossCaseReading,
-      sources: readRunSources(sql, row.run_id),
-      specRevision: row.spec_revision ?? found.study.revision,
-    }));
+    .map((row) => {
+      const model = parseModelChoice(row.model_json);
+      return {
+        reading: JSON.parse(row.reading_json) as CrossCaseReading,
+        sources: readRunSources(sql, row.run_id),
+        specRevision: row.spec_revision ?? found.study.revision,
+        ...(model ? { model } : {}),
+        execution: parseRunExecution(row.terminal_receipt_json),
+        completedAt: row.terminal_at,
+      };
+    });
 
   const decisions = sql
     .exec<DecisionRow>(

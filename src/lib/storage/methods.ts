@@ -488,6 +488,13 @@ export type ExportReading = Reading & {
   completedAt?: number | null;
 };
 
+/** A cross-case comparison with the run metadata recorded when it settled. */
+export type ExportCrossCaseView = CrossCaseView & {
+  model?: ModelChoice;
+  execution?: Execution | null;
+  completedAt?: number | null;
+};
+
 /** One kept interview with everything the export writes about it. */
 export type ExportItem = {
   interview: InterviewListItem;
@@ -519,7 +526,7 @@ export type ReadExportStudyReply = ResearcherReply<
       interviewCount: number;
       study: StudyView;
       revisions: StudyRevision[];
-      crossCase: CrossCaseView[];
+      crossCase: ExportCrossCaseView[];
       /** Decisions on cross-case patterns (`target.kind === 'pattern'`). */
       decisions: ResearcherDecision[];
       /** Study, code, and pattern memos (`target.kind` in `'study' | 'code' | 'pattern'`). */

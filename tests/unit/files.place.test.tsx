@@ -62,6 +62,7 @@ describe('the 6.0 Files place', () => {
     expect(screen.getByRole('button', { name: S.studyFiles.transcriptsAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.interviewsCsvAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.turnsCsvAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.readingsCsvAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.passagesCsvAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.codesCsvAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.memosCsvAction })).toBeInTheDocument();
@@ -75,10 +76,17 @@ describe('the 6.0 Files place', () => {
     expect(screen.queryByRole('button', { name: S.deleteStudy.trigger })).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
 
-    // Can read downloads the project archive and receives focus on the outcome notice in the commit that draws it
+    // Can read downloads Readings (.csv) and the project archive, receiving focus on the outcome notice
+    fireEvent.click(screen.getByRole('button', { name: S.studyFiles.readingsCsvAction }));
+    const readingsOutcome = await screen.findByText('Downloaded classroom-ai-spring-readings.csv.');
+    expect(document.activeElement).toBe(readingsOutcome);
+
     fireEvent.click(screen.getByRole('button', { name: S.projectFiles.downloadZip }));
     const outcome = await screen.findByText('Downloaded teachers-and-ai-export.zip.');
-    expect(calls).toEqual([{ scope: 'project', projectId: 'project-teachers', format: 'zip' }]);
+    expect(calls).toEqual([
+      { scope: 'study', studyId: 'study-classroom', format: 'readings-csv' },
+      { scope: 'project', projectId: 'project-teachers', format: 'zip' },
+    ]);
     expect(document.activeElement).toBe(outcome);
   });
 
@@ -143,6 +151,43 @@ describe('the 6.0 Files place', () => {
       expect(screen.queryByRole('region', { name: 'What a participant reads · version 3' })).toBeNull();
     });
     expect(document.activeElement).toBe(viewLatestFr);
+  });
+
+  it('moves focus onto the first language button when "Load languages" unmounts on older versions (>10 versions)', async () => {
+    const base = buildFilesFixture('day10', 'reader', NOW);
+    const currentRev = base.found.current;
+    const twelveRevisions = Array.from({ length: 12 }, (_, idx) => {
+      const revNum = 12 - idx;
+      return {
+        revision: revNum,
+        createdAt: NOW - idx * 86_400_000,
+        createdBy: { by: base.found.people[0].id },
+        interviews: 2,
+        inProgress: 0,
+      };
+    });
+
+    openFilesPlace('reader', {
+      port: {
+        listRevisions: async () => ({
+          status: 'revisions',
+          revisions: twelveRevisions,
+          people: base.found.people,
+        }),
+        readRevision: async ({ revision }) => ({
+          status: 'found',
+          revision: { ...currentRev, revision },
+          people: base.found.people,
+        }),
+      },
+    });
+
+    const loadOldest = await screen.findByRole('button', { name: 'Load languages, version 1' });
+    loadOldest.focus();
+    fireEvent.click(loadOldest);
+
+    const viewV1En = await screen.findByRole('button', { name: 'View English, version 1' });
+    expect(document.activeElement).toBe(viewV1En);
   });
 
   it('reports mid-export snapshot changes cleanly and moves focus to the failure message without claiming success', async () => {

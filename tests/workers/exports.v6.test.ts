@@ -574,10 +574,13 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     const memosCsv = await zip.file('memos.csv')!.async('string');
     expect(memosCsv).toContain("'=Note: compare night vs morning crews.");
 
-    // study.json holds cross-case comparison sources, pattern decision, people directory, and upgraded 5.x records.
+    // study.json holds cross-case comparison provenance/sources, pattern decision, people directory, and upgraded 5.x records.
     const studyJson = JSON.parse(await zip.file('study.json')!.async('string'));
     expect(studyJson.comparisons[0]).toMatchObject({
       id: 'comp-1',
+      requestedModel: { provider: 'gemini', model: 'gemini-4-hydrogen' },
+      execution: { release: '6.0.0', model: 'gemini-4-hydrogen-001', routedProvider: null },
+      completedAt: new Date(T0 + 75).toISOString(),
       sources: [
         { interviewId: 'iv-v6', passageIds: ['p-model-loc'] },
         { interviewId: 'iv-v5', passageIds: [] },
