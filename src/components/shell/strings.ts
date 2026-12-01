@@ -9,7 +9,6 @@ export const S = {
   studies: 'Studies',
   installation: 'Installation',
   signOut: 'Sign out',
-  signOutFailed: 'Sign-out didn’t go through. You are still signed in.',
   signIn: 'Sign in',
   useAnotherAccount: 'Use another account',
   tryAgain: 'Try again',

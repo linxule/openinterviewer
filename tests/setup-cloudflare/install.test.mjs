@@ -9,7 +9,21 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { ROOT, readJsonc } from '../../scripts/cloudflare/lib.mjs';
 import { realConfigDrift } from './fixtures/deploy-config-drift.mjs';
-import { ALL_SECRET_NAMES, PASSWORD, applyArgs, assertNoSecretLeak, buildArtifact, createSandbox, mutations, resumeArgs, stdinSecrets } from './helpers.mjs';
+import {
+  ACCESS_AUD,
+  ACCESS_OPERATOR_AUD,
+  ACCESS_TEAM_DOMAIN,
+  ALL_SECRET_NAMES,
+  PROVIDER_KEY,
+  RUN_TOKEN,
+  applyArgs,
+  assertNoSecretLeak,
+  buildArtifact,
+  createSandbox,
+  mutations,
+  resumeArgs,
+  stdinSecrets,
+} from './helpers.mjs';
 
 const template = readJsonc(path.join(ROOT, 'wrangler.jsonc'));
 const digest = (value) => createHash('sha256').update(value).digest('hex');
@@ -30,7 +44,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
       ['oi-acme', 'create'],
     ]);
     assert.deepEqual(plan.resources.map((resource) => resource.kind), ['worker', 'queue', 'dead-letter-queue', 'ai-gateway']);
-    assert.deepEqual(plan.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
+    assert.deepEqual(plan.secrets.request, ['GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
     assert.equal('AI_TRANSPORT' in plan.vars, false);
     assert.equal(plan.artifact.ready, true);
     assert.equal(plan.jurisdiction.value, null);
@@ -84,11 +98,12 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     const [uploaded] = sandbox.capturedSecrets();
     assert.equal(Object.hasOwn(receipt, 'epochFingerprint'), false);
     assert.match(uploaded.ANALYSIS_RECOVERY_EPOCH, /^ep_[a-f0-9]{32}$/);
-    for (const name of ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN']) {
+    for (const name of ['PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN']) {
       assert.match(uploaded[name], /^[A-Za-z0-9_-]{43}$/);
     }
-    assert.equal(new Set(Object.values(uploaded)).size, 8);
-    assert.equal(uploaded.ADMIN_PASSWORD, PASSWORD);
+    assert.equal(new Set(Object.values(uploaded)).size, 6);
+    assert.equal(uploaded.GEMINI_API_KEY, PROVIDER_KEY);
+    assert.equal(uploaded.CF_AI_GATEWAY_TOKEN, RUN_TOKEN);
 
     assert.equal(statSync(sandbox.tokenFile).mode & 0o777, 0o600);
     assert.equal(readFileSync(sandbox.tokenFile, 'utf8').trim(), uploaded.OPERATOR_TOKEN);
@@ -98,20 +113,23 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.equal(config.vars.WORKSPACE_BOOTSTRAP, '');
     assert.equal(config.vars.APP_BASE_URL, ORIGIN);
     assert.equal(config.vars.WORKSPACE_ID, receipt.workspaceId);
+    assert.equal(config.vars.CF_ACCESS_TEAM_DOMAIN, ACCESS_TEAM_DOMAIN);
+    assert.equal(config.vars.CF_ACCESS_AUD, ACCESS_AUD);
+    assert.equal(config.vars.CF_ACCESS_OPERATOR_AUD, ACCESS_OPERATOR_AUD);
     assert.deepEqual(state.workers['oi-acme'].vars, config.vars);
 
     assertNoSecretLeak(sandbox, [run]);
   });
 
-  test('apply --analysis-language records it and deploys it from the first deploy; resume refuses a different one', async (t) => {
+  test('apply records Cloudflare Access settings and deploys them from the first deploy; resume refuses different ones', async (t) => {
     const sandbox = await createSandbox(t);
-    const run = await sandbox.run('apply', applyArgs(sandbox, { extra: ['--analysis-language', 'ko'] }), { input: stdinSecrets() });
+    const run = await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets() });
     assert.equal(run.code, 0, run.output);
-    assert.equal(sandbox.receipt().analysisLanguage, 'ko');
-    assert.deepEqual([...new Set(sandbox.state().deploys.map((deploy) => deploy.vars.ANALYSIS_LANGUAGE))], ['ko']);
-    const resume = await sandbox.run('resume', ['--install', 'acme', '--env', 'production', '--yes', '--analysis-language', 'ja']);
+    assert.deepEqual(sandbox.receipt().access, { teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD, operatorAud: ACCESS_OPERATOR_AUD });
+    assert.deepEqual([...new Set(sandbox.state().deploys.map((deploy) => deploy.vars.CF_ACCESS_TEAM_DOMAIN))], [ACCESS_TEAM_DOMAIN]);
+    const resume = await sandbox.run('resume', ['--install', 'acme', '--env', 'production', '--yes', '--access-team-domain', 'other-team.cloudflareaccess.com']);
     assert.equal(resume.code, 2, resume.output);
-    assert.match(resume.stderr, /--analysis-language ja differs from the installation's analysis language ko/);
+    assert.match(resume.stderr, /Cloudflare Access settings differ from the receipt/);
   });
 
   test('a deploy script that refuses an empty APP_BASE_URL stops discovery cleanly and resume --origin completes', async (t) => {
@@ -304,10 +322,11 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     ['an untracked source file in the checkout', (sandbox) => sandbox.update((state) => { state.git.untracked = ['src/app/api/debug/route.ts']; }), /checkout has uncommitted or untracked files/],
     ['an artifact built from another commit', (sandbox) => sandbox.update((state) => { state.git.commit = '2'.repeat(40); }), /different commit/],
     ['a failed release check', (sandbox) => buildArtifact(sandbox.artifactDir, sandbox.state().git.commit, { status: 'failed' }), /release-check receipt is not passing/],
-    ['a short password', null, /at least 16/, { ADMIN_PASSWORD: 'too-short' }],
-    ['a password Cloudflare sign-in would reject (body over 1 KiB)', null, /ADMIN_PASSWORD is too long/, { ADMIN_PASSWORD: 'p'.repeat(1010) }],
-    ['a template password', null, /placeholder/, { ADMIN_PASSWORD: 'changeme-changeme-changeme' }],
-    ['a reused credential', null, /reuses the value of ADMIN_PASSWORD/, { GEMINI_API_KEY: PASSWORD }],
+    ['a missing --access-team-domain', (_sandbox, args) => { args.splice(args.indexOf('--access-team-domain'), 2); }, /--access-team-domain/],
+    ['a malformed --access-team-domain', (_sandbox, args) => { args[args.indexOf(ACCESS_TEAM_DOMAIN)] = 'acme.example.org'; }, /--access-team-domain must be <team>\.cloudflareaccess\.com/],
+    ['identical researcher and operator Access AUDs', (_sandbox, args) => { args[args.indexOf(ACCESS_OPERATOR_AUD)] = ACCESS_AUD; }, /must be distinct/],
+    ['a placeholder provider key', null, /placeholder/, { GEMINI_API_KEY: 'your-gemini-api-key' }],
+    ['a reused credential', null, /reuses the value of GEMINI_API_KEY/, { CF_AI_GATEWAY_TOKEN: 'shared-credential-0123456789abcdefgh', GEMINI_API_KEY: 'shared-credential-0123456789abcdefgh' }],
     ['an unexpected credential name', null, /unexpected names: OPENAI_API_KEY/, { OPENAI_API_KEY: 'sk-fixture-0123456789abcdef' }],
     ['an operator token path inside the repository', (sandbox, args) => { args[args.indexOf(sandbox.tokenFile)] = path.join(ROOT, 'operator-token.txt'); }, /outside the repository/],
     ['a missing operator token destination', (sandbox, args) => { args.splice(args.indexOf('--operator-token-file'), 2); }, /choose where the generated OPERATOR_TOKEN goes/],
@@ -334,6 +353,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.equal(production.code, 0, production.output);
     const sameOrigin = await sandbox.run('apply', [
       '--install', 'acme', '--env', 'staging', '--provider', 'gemini', '--jurisdiction', 'eu',
+      '--access-team-domain', ACCESS_TEAM_DOMAIN, '--access-aud', ACCESS_AUD, '--access-operator-aud', ACCESS_OPERATOR_AUD,
       '--origin', 'https://interviews.example.org', '--operator-token-file', path.join(sandbox.dir, 'staging-token.txt'), '--secrets-stdin', '--yes',
     ], { input: stdinSecrets() });
     assert.equal(sameOrigin.code, 2);
@@ -341,8 +361,9 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
 
     const staging = await sandbox.run('apply', [
       '--install', 'acme', '--env', 'staging', '--provider', 'gemini', '--jurisdiction', 'eu',
+      '--access-team-domain', ACCESS_TEAM_DOMAIN, '--access-aud', ACCESS_AUD, '--access-operator-aud', ACCESS_OPERATOR_AUD,
       '--operator-token-file', path.join(sandbox.dir, 'staging-token.txt'), '--secrets-stdin', '--yes',
-    ], { input: stdinSecrets({ ADMIN_PASSWORD: 'a-different-staging-password' }) });
+    ], { input: stdinSecrets() });
     assert.equal(staging.code, 0, staging.output);
     const prodReceipt = sandbox.receipt('acme', 'production');
     const stagingReceipt = sandbox.receipt('acme', 'staging');
@@ -353,7 +374,7 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.deepEqual(state.queueCreates, ['oi-acme-analysis', 'oi-acme-analysis-dlq', 'oi-acme-staging-analysis', 'oi-acme-staging-analysis-dlq']);
     assert.deepEqual(state.secretBulkCalls.map((call) => call.worker), ['oi-acme', 'oi-acme-staging']);
     const [prodSecrets, stagingSecrets] = sandbox.capturedSecrets();
-    for (const name of ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN', 'ANALYSIS_RECOVERY_EPOCH']) {
+    for (const name of ['PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN', 'ANALYSIS_RECOVERY_EPOCH']) {
       assert.notEqual(prodSecrets[name], stagingSecrets[name]);
     }
     assert.equal(Object.keys(state.objects).length, 2);
@@ -508,7 +529,7 @@ describe('setup:cloudflare resume never adopts unrelated resources', { concurren
     ['a complete secret set this installation never uploaded', (worker) => {
       for (const name of ALL_SECRET_NAMES) worker.secrets[name] = digest(`foreign-${name}`);
     }, /secrets are already bound to oi-acme but this installation never set them/],
-    ['a partial secret set', (worker) => { worker.secrets.SESSION_SECRET = digest('foreign'); }, /only some installation secrets are bound to oi-acme \(SESSION_SECRET\); refusing to overwrite them/],
+    ['a partial secret set', (worker) => { worker.secrets.PARTICIPANT_TOKEN_SECRET = digest('foreign'); }, /only some installation secrets are bound to oi-acme \(PARTICIPANT_TOKEN_SECRET\); refusing to overwrite them/],
   ]) {
     test(`resume refuses ${label}`, async (t) => {
       // Interrupted in the secrets phase before its upload was attempted.
@@ -550,11 +571,12 @@ describe('setup:cloudflare origin binding and tool environment', { concurrency: 
     const bin = path.join(sandbox.dir, 'bin');
     const staging = await sandbox.run('apply', [
       '--install', 'acme', '--env', 'staging', '--provider', 'gemini', '--jurisdiction', 'eu', '--origin', origin,
+      '--access-team-domain', ACCESS_TEAM_DOMAIN, '--access-aud', ACCESS_AUD, '--access-operator-aud', ACCESS_OPERATOR_AUD,
       '--operator-token-file', path.join(sandbox.dir, 'staging-token'), '--secrets-stdin', '--yes',
       '--state-dir', path.join(sandbox.dir, 'other-state'), '--wrangler', path.join(bin, 'wrangler.mjs'),
       '--deploy-script', path.join(bin, 'deploy.mjs'), '--git', path.join(bin, 'git.mjs'),
       '--artifact-dir', sandbox.artifactDir, '--wait-seconds', '1',
-    ], { input: stdinSecrets({ ADMIN_PASSWORD: 'another-staging-password-1' }), extraArgs: false });
+    ], { input: stdinSecrets(), extraArgs: false });
     assert.equal(staging.code, 0, staging.output);
     const state = sandbox.state();
     const initialized = Object.keys(state.objects).map((key) => key.split('|')[0]).sort();

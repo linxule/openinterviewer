@@ -17,7 +17,7 @@ describe('participant link path', () => {
 
   it('is served by the static /p route without the code in its query', async () => {
     const rewrites = await nextConfig.rewrites!();
-    expect(rewrites).toEqual([{ source: '/p/:code', destination: '/p?code=' }]);
+    expect(rewrites).toEqual([{ source: '/p/:code([A-Za-z0-9_-]{43})', destination: '/p?code=' }]);
     const headers = await nextConfig.headers!();
     expect(headers).toContainEqual({
       source: '/p/:code*',

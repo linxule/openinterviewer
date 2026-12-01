@@ -28,7 +28,7 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `plan` | Shows what `apply` would create, reuse or collide with: resources, vars, secret names, billing and jurisdiction notes, and whether the release artifact is ready. Changes nothing. |
 | `apply` | Creates a new installation. On an existing receipt it behaves as `resume`. |
 | `resume` | Continues an interrupted `apply` from its first unfinished phase. Does nothing on a finished installation. |
-| `update` | Deploys the current checked release to an existing installation, or runs one key, token or password operation without deploying, or changes the default provider and deploys. |
+| `update` | Deploys the current checked release to an existing installation, or runs one key or token operation without deploying, or changes the default provider and deploys. |
 | `config` | Rewrites the installation config from the receipt and prints its path. Makes no remote call. |
 | `verify` | Checks that the deployed installation is ready. Changes nothing. With `--config`, checks a config file without a receipt. |
 
@@ -44,7 +44,10 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `--provider-keys <p[,p…]\|all>` | `apply` | The provider keys to bind, comma-separated or `all`. Defaults to the `--provider` key and must include it. On `resume` it must match the receipt. |
 | `--analysis-language <code>` | `apply`, `update` | The language analysis is written in: `en` (the default), `zh`, `fr`, `ja`, `ko` or `es`. With `update`, only on a plain deploy or with `--change-provider`. Analyses written before a change keep their language. |
 | `--jurisdiction <eu\|fedramp\|none>` | `plan`, `apply` | Where Cloudflare stores the workspace store. It does not cover AI Gateway processing ([AI Gateway policy](#ai-gateway-policy)). Required on the first `apply`. `update` refuses any change. |
-| `--origin <https://host>` | `plan`, `apply`, `resume` | The installation's final web address. Without it, the installer uses the `workers.dev` address of the first deploy. HTTPS only, with no credentials, path, query, fragment, IP address or local host. |
+| `--origin <https://host>` | `plan`, `apply`, `resume` | The installation's custom domain, protected by Cloudflare Access (`workers.dev` is disabled so Access cannot be bypassed). HTTPS only, with no credentials, path, query, fragment, IP address or local host. |
+| `--access-team-domain <host>` | `plan`, `apply`, `update` | Cloudflare Access team hostname (`<team>.cloudflareaccess.com`), written to `CF_ACCESS_TEAM_DOMAIN`. |
+| `--access-aud <aud>` | `plan`, `apply`, `update` | Cloudflare Access application AUD tag for researcher sign-in, written to `CF_ACCESS_AUD`. |
+| `--access-operator-aud <aud>` | `plan`, `apply`, `update` | Distinct Cloudflare Access application AUD tag for operator service tokens, written to `CF_ACCESS_OPERATOR_AUD`. |
 | `--account-id <id>` | `plan`, `apply`, `resume`, `update` | The Cloudflare account. Required when your credentials reach several accounts. Must match the receipt and `CLOUDFLARE_ACCOUNT_ID` if set. |
 | `--import-target` | `apply` | Starts the new workspace store in `recovery`, ready to import a backup ([restore a backup](runbook.md#restore-a-backup-into-a-new-installation)). |
 | `--secrets-stdin` | `apply`, `resume`, `update` | Read credentials as one JSON object from standard input instead of asking ([credentials](#credentials)). |
@@ -55,7 +58,6 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `--rotate-provider-key <p>` | `update` | Replace one recorded provider key. One secret upload, no deploy. |
 | `--forget-provider-key <p[,p…]>` | `update` | Remove providers whose keys you deleted by hand from the receipt. No upload, no deploy. |
 | `--rotate-ai-gateway-token` | `update` | Replace the AI Gateway Run token after testing the new one. One secret upload, no deploy. |
-| `--rotate-admin-password` | `update` | Replace the administrator password. One secret upload, no deploy. |
 | `--yes` | `apply`, `resume`, `update` | Confirms the plan you reviewed. Required. |
 | `--wait-seconds <n>` | `apply`, `resume`, `update`, `verify` | How long to wait for the installation to become ready. The default is 180, and 0 for `verify`. |
 | `--config <file>` | `verify` | An installation config to check without a receipt. Only `--json` and `--wait-seconds` may go with it. |
@@ -107,14 +109,13 @@ Every `wrangler` the installer starts gets a minimal environment plus `CLOUDFLAR
 
 The installer never takes a secret as a command-line argument. It reads secrets in one of 2 ways:
 
-- without `--secrets-stdin`, it asks for each one at a hidden prompt, and asks for the administrator password twice
+- without `--secrets-stdin`, it asks for each one at a hidden prompt
 - with `--secrets-stdin`, it reads one JSON object from standard input
 
-The JSON object for `apply` holds exactly these names:
+The JSON object for `apply` holds the provider key(s) and the AI Gateway Run token:
 
 ```json
 {
-  "ADMIN_PASSWORD": "…",
   "GEMINI_API_KEY": "…",
   "CF_AI_GATEWAY_TOKEN": "…"
 }
@@ -131,8 +132,6 @@ export CF_AI_GATEWAY_ADMIN_TOKEN
 
 The installer refuses a credential, before any remote write, when:
 
-- the administrator password is shorter than 16 characters
-- the password's sign-in body, `{"password": "…"}` in UTF-8, is over 1,024 bytes, which allows at most 1,009 plain ASCII characters
 - a value is blank, has surrounding whitespace or control characters, or looks like a template placeholder
 - the Run token is shorter than 32 characters or contains whitespace
 - 2 credentials have the same value
@@ -186,7 +185,7 @@ Each phase is recorded in the receipt only after its effect is observed, and eve
 | 4. `ai-gateway` | Creates the gateway, or adopts it only on evidence ([what resume reuses](#resume)). Checks it against the [AI Gateway policy](#ai-gateway-policy) and records a digest of its settings. Tests it twice without a provider call: with no token it must answer 401 `AiGatewayError` 2009, and with the Run token 400 `AiGatewayError`. Any other answer, including any 2xx, stops the installer. |
 | 5. `config` | Writes the installation config, with `CF_AI_GATEWAY_ACCOUNT_ID` set to the account and `CF_AI_GATEWAY_ID` to the gateway. |
 | 6. `deploy-initial` | Deploys with `WORKSPACE_BOOTSTRAP=open` (`recovery` for `--import-target`) and records the `workers.dev` address from the deploy output. Refuses an existing Worker it cannot show it deployed. |
-| 7. `secrets` | Generates `SESSION_SECRET`, `PARTICIPANT_TOKEN_SECRET`, `RATE_LIMIT_SALT` and `OPERATOR_TOKEN`, writes the operator token destination, and uploads them with the administrator password, every provider key, the Run token and the epoch in one `wrangler secret bulk` call on standard input. |
+| 7. `secrets` | Generates `PARTICIPANT_TOKEN_SECRET`, `RATE_LIMIT_SALT` and `OPERATOR_TOKEN`, writes the operator token destination, and uploads them with every provider key, the Run token and the epoch in one `wrangler secret bulk` call on standard input. |
 | 8. `origin` | Sets `APP_BASE_URL` and deploys again if it changed. Without `--origin`, uses the `https://<worker>.<subdomain>.workers.dev` address of the first deploy. |
 | 9. `workspace-init` | Waits at the Worker's own `workers.dev` address, never the custom domain, until the new workspace store has started in its bootstrap state. Stops at once on `workspace_identity_mismatch`, `workspace_recovery_epoch_mismatch` or `workspace_schema_unsupported`. |
 | 10. `bootstrap-clear` | Sets `WORKSPACE_BOOTSTRAP` to empty and deploys again, so no later deploy can start an empty workspace store. |
@@ -404,25 +403,9 @@ npm run setup:cloudflare -- update --install acme --env production --rotate-ai-g
 
 Before it records or uploads anything, it tests the new token against the gateway and expects 400 `AiGatewayError`, with no provider key sent. A token the gateway does not accept is refused with nothing uploaded. It needs no management token.
 
-### Administrator password
+### Rules for key and token operations
 
-```bash
-# Standard input: {"ADMIN_PASSWORD": "…"}
-npm run setup:cloudflare -- update --install acme --env production --rotate-admin-password --secrets-stdin --yes
-
-# Or type it at the hidden prompt, which asks twice
-npm run setup:cloudflare -- update --install acme --env production --rotate-admin-password --yes
-```
-
-The new password follows the [credential rules](#credentials). With `--secrets-stdin`, the JSON must hold `ADMIN_PASSWORD` and nothing else. The installer cannot read the generated secrets, so it cannot check that the password differs from them. The Worker can: a reused value makes the check after the upload fail with `secrets_not_independent` and exit 1. Run the operation again with a different password.
-
-The Worker reads the password on each sign-in, so the new one works as soon as the new version serves.
-
-Researchers who signed in before the change stay signed in until their session expires, up to 7 days after sign-in. The installer prints this after the change. To end every session, see [if a password, key or token leaks](runbook.md#if-a-password-key-or-token-leaks).
-
-### Rules for key, token and password operations
-
-These rules apply to `--add-provider-key`, `--rotate-provider-key`, `--rotate-ai-gateway-token` and `--rotate-admin-password`:
+These rules apply to `--add-provider-key`, `--rotate-provider-key` and `--rotate-ai-gateway-token`:
 
 - They run the drift checks, need no release artifact and never deploy.
 - Cloudflare applies a secret by deploying a new version built from the Worker's latest version. So the newest deployment must be a checked release: one with the deploy script's `openinterviewer <commit>` message, or the one recorded after the previous key operation.
@@ -599,7 +582,7 @@ In the GitHub repository settings, add:
 
 Run `config` again and replace `CLOUDFLARE_INSTALL_CONFIG` with the new file:
 
-- after `update --change-provider`. Otherwise the job deploys the old default provider again. Key, token and password operations change no var
+- after `update --change-provider`. Otherwise the job deploys the old default provider again. Key and token operations change no var
 - after any release that changes `wrangler.jsonc` outside the installation's own fields (`name`, var values, `routes`, `workers_dev`, `account_id` and queue names), for example the compatibility date, Durable Object migrations, bindings, var names or queue settings. The job's config check refuses the stored copy with `installation config drifts from wrangler.jsonc in: …`. Run `config` from a checkout of the new release
 
 `config` never writes a bootstrap value. The job refuses a config with one.

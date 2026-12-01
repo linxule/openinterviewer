@@ -1,39 +1,34 @@
 // Each adapter in workerd, through the test installation's gateway, built by
 // the Workers bundler (so @google/genai resolves to its web build), under the
-// queued deadline.
-// A request-counting fetch fixture proves exactly one outbound synthesis
-// request per fault, and the job settles as the FAULTS table below says.
-// Error statuses carry `retry-after-ms: 1`, so an enabled SDK retry would
-// reach the fixture well inside the 300 ms deadline and fail the count
-// deterministically.
+// queued deadline. A request-counting fetch fixture proves exactly one outbound
+// reading request per fault, and the run settles as the FAULTS table says.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIProviderType } from '../../src/types';
 import { providerEndpoint } from '../../src/lib/providers/endpoint';
 import { workspaceStub } from './helpers';
 import {
-  analysisRow,
   captureQueue,
   deliver,
   GATEWAY_ENV,
   installProviderFixture,
   jobRow,
+  OWNER_ACTOR,
   PROVIDER_MODELS,
+  readingRow,
   resetWorkspace,
   seedJob,
-  studyConfig,
-  SYNTHESIS,
+  studyProtocol,
   type ProviderBehavior,
 } from './jobFixtures';
 
 const PROVIDERS: AIProviderType[] = ['openai', 'claude', 'gemini', 'openrouter'];
 /** Short queued deadline so a hanging provider times out quickly in tests. */
 const TEST_DEADLINE_MS = 300;
-const HISTORY = [{ id: 'm1', role: 'user' as const, content: 'Hello', timestamp: 1 }];
-const BEHAVIOR = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
+const TRANSCRIPT = [{ seq: 1, at: 1, role: 'participant' as const, text: 'Hello' }];
 
 type Expected =
   | { job: 'complete' }
-  | { job: 'failed'; failureKind: 'provider' | 'invalid-output' | 'too-large' }
+  | { job: 'failed'; failureKind: 'provider' | 'invalid-response' | 'too-large' }
   | { job: 'recovery-required' };
 
 const FAULTS: Array<{ name: string; behavior: ProviderBehavior; expected: Expected }> = [
@@ -47,12 +42,27 @@ const FAULTS: Array<{ name: string; behavior: ProviderBehavior; expected: Expect
   { name: 'network TypeError', behavior: { kind: 'network' }, expected: { job: 'recovery-required' } },
   {
     name: 'invalid output',
-    behavior: { kind: 'success', synthesis: { ...SYNTHESIS, bottomLine: '' } },
-    expected: { job: 'failed', failureKind: 'invalid-output' },
+    behavior: {
+      kind: 'success',
+      synthesis: { summary: 'ok', passages: [{ turn: 0, quote: 'x', codeId: null, proposedCode: null, reason: 'r' }] },
+    },
+    expected: { job: 'failed', failureKind: 'invalid-response' },
   },
   {
     name: 'oversized output',
-    behavior: { kind: 'success', synthesis: { ...SYNTHESIS, keyInsights: Array.from({ length: 14 }, () => 'y'.repeat(19_999)) } },
+    behavior: {
+      kind: 'success',
+      synthesis: {
+        summary: 'oversized',
+        passages: Array.from({ length: 120 }, () => ({
+          turn: 2,
+          quote: 'y'.repeat(18_000),
+          codeId: null,
+          proposedCode: 'Code',
+          reason: 'Reason.',
+        })),
+      },
+    },
     expected: { job: 'failed', failureKind: 'too-large' },
   },
 ];
@@ -66,7 +76,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(PROVIDERS)('queued synthesis through the %s adapter', (provider) => {
+describe.each(PROVIDERS)('queued reading through the %s adapter', (provider) => {
   it.each(FAULTS)('$name makes exactly one outbound request and settles per the classification table', async ({ behavior, expected }) => {
     const job = await seedJob({ provider });
     const fixture = installProviderFixture(behavior);
@@ -79,48 +89,52 @@ describe.each(PROVIDERS)('queued synthesis through the %s adapter', (provider) =
     expect(fixture.requests).toHaveLength(1);
     expect(fixture.requests[0].provider).toBe(provider);
 
-    const row = await jobRow(job.jobId);
-    const analysis = await analysisRow(job.interviewId);
-    expect(analysis?.attempts).toBe(1);
+    const row = await jobRow(job.runId);
     if (expected.job === 'complete') {
       expect(row.state).toBe('complete');
-      expect(analysis).toMatchObject({ status: 'complete', study_revision: 1 });
-      expect(JSON.parse(analysis?.provenance_json ?? 'null')).toMatchObject({
-        aiProvider: provider,
-        aiModel: PROVIDER_MODELS[provider].served,
-        requestedAiModel: PROVIDER_MODELS[provider].requested,
-        ...(provider === 'openrouter' ? { routedProvider: 'OpenAI' } : {}),
+      expect(await readingRow(job.interviewId)).toMatchObject({ run_id: job.runId, summary: 'Written onboarding reduces friction.' });
+      const receipt = JSON.parse(row.terminal_receipt_json ?? 'null') as { execution?: Record<string, unknown> } | null;
+      expect(receipt?.execution).toMatchObject({
+        model: PROVIDER_MODELS[provider].served,
+        routedProvider: provider === 'openrouter' ? 'OpenAI' : null,
       });
     } else if (expected.job === 'failed') {
       expect(row).toMatchObject({ state: 'failed', failure_kind: expected.failureKind });
-      expect(analysis).toMatchObject({ status: 'failed', failure_kind: expected.failureKind, recovery_required: 0 });
     } else {
       expect(row).toMatchObject({ state: 'recovery-required', failure_kind: 'timeout' });
-      expect(await workspaceStub().readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId }))
-        .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true } });
+      expect(await workspaceStub().listReadings({ actor: OWNER_ACTOR, interviewId: job.interviewId })).toMatchObject({
+        status: 'readings',
+        readings: [{ runId: job.runId, state: 'recovery-required' }],
+      });
     }
   });
 });
 
-describe('provenance is mandatory', () => {
-  it('records invalid-output when OpenRouter omits the upstream provider, with one request', async () => {
+describe('served execution metadata on reading runs', () => {
+  it('keeps a valid reading and records null routedProvider when OpenRouter omits the upstream provider', async () => {
     const job = await seedJob({ provider: 'openrouter' });
     const fixture = installProviderFixture({ kind: 'success', routedProvider: null });
     await deliver([job.message]);
     expect(fixture.requests).toHaveLength(1);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'invalid-output' });
+    const row = await jobRow(job.runId);
+    expect(row).toMatchObject({ state: 'complete', failure_kind: null });
+    const receipt = JSON.parse(row.terminal_receipt_json ?? 'null') as { execution?: Record<string, unknown> } | null;
+    expect(receipt?.execution).toMatchObject({ model: PROVIDER_MODELS.openrouter.served, routedProvider: null });
   });
 
-  it('records invalid-output when a response omits its served model', async () => {
+  it('keeps a valid reading and records null model when a response omits its served model', async () => {
     const job = await seedJob({ provider: 'openai' });
     const fixture = installProviderFixture({ kind: 'success', servedModel: '' });
     await deliver([job.message]);
     expect(fixture.requests).toHaveLength(1);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'invalid-output' });
+    const row = await jobRow(job.runId);
+    expect(row).toMatchObject({ state: 'complete', failure_kind: null });
+    const receipt = JSON.parse(row.terminal_receipt_json ?? 'null') as { execution?: Record<string, unknown> } | null;
+    expect(receipt?.execution).toMatchObject({ model: null, routedProvider: null });
   });
 });
 
-describe('an adapter and its SDK load only when a queued job executes', () => {
+describe('an adapter and its SDK load only when a queued run executes', () => {
   const ADAPTER_MODULES = ['claude', 'openai', 'gemini', 'openrouter'].map((name) => `../../src/lib/providers/${name}`);
 
   afterEach(() => {
@@ -133,24 +147,24 @@ describe('an adapter and its SDK load only when a queued job executes', () => {
         throw new Error(`synthetic: ${path} evaluated`);
       });
     }
-    // A distinct module id evaluates a fresh copy, so the mocks above reach
-    // every import it makes: a static adapter import would reject here.
     const fresh = '../../cloudflare/analysis/execute?r2';
     const execute = await import(/* @vite-ignore */ fresh) as typeof import('../../cloudflare/analysis/execute');
     const fixture = installProviderFixture({ kind: 'success' });
-    const provider = execute.createQueuedSynthesisProvider(
-      'openrouter',
-      PROVIDER_MODELS.openrouter.requested,
-      'synthetic-openrouter',
-      providerEndpoint('openrouter', {
-        accountId: GATEWAY_ENV.CF_AI_GATEWAY_ACCOUNT_ID, gatewayId: GATEWAY_ENV.CF_AI_GATEWAY_ID, token: GATEWAY_ENV.CF_AI_GATEWAY_TOKEN,
-      }),
-    );
-    const failure = await provider
-      .synthesizeInterview(HISTORY, studyConfig('study-r2', 'openrouter'), BEHAVIOR, null, TEST_DEADLINE_MS)
-      .then(() => null, (error: unknown) => error);
+    const failure = await execute
+      .loadQueuedRunProvider(
+        'openrouter',
+        PROVIDER_MODELS.openrouter.requested,
+        'synthetic-openrouter',
+        providerEndpoint('openrouter', {
+          accountId: GATEWAY_ENV.CF_AI_GATEWAY_ACCOUNT_ID, gatewayId: GATEWAY_ENV.CF_AI_GATEWAY_ID, token: GATEWAY_ENV.CF_AI_GATEWAY_TOKEN,
+        }),
+      )
+      .then(
+        (provider) => execute.executeQueuedRun(provider, { kind: 'reading', protocol: studyProtocol('openrouter'), interviewId: 'i-1', number: 1, generation: 1, transcript: TRANSCRIPT }, TEST_DEADLINE_MS),
+        (error: unknown) => error,
+      );
     expect(failure).toBeInstanceOf(execute.AdapterLoadError);
-    expect(execute.classifyProviderException(failure))
+    expect(execute.classifyRunException(failure))
       .toEqual({ outcome: { kind: 'failed', failureKind: 'provider' }, reason: 'provider-failure' });
     expect(fixture.requests).toEqual([]);
     expect(fixture.unexpected).toEqual([]);

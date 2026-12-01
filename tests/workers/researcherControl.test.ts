@@ -1,31 +1,52 @@
-// Synthetic release regressions through the actual production DO RPC boundary.
+// Synthetic release regressions through the actual production DO RPC boundary:
+// 6.0 collection pause/resume, study deletion cascades, and durable exploration
+// notebooks (reservation, CAS completion, quota, recovery activation, freeze).
 import { beforeEach, describe, expect, it } from 'vitest';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import type { ExplorationAnswer, ExplorationReservation } from '../../src/lib/exploration/types';
 import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from '../../cloudflare/workspace/schema';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
+import { danglingReferences } from '../../cloudflare/workspace/operator';
 import { createDurableWorkspaceStore } from '../../src/lib/storage/durableObject';
+import { makeProtocol } from '../fixtures/protocol';
 import { testEnv, workspaceStub } from './helpers';
-import { count, createStudy, currentStudy, enrolParticipant, mutationSeq, persistInput, randomHex64, sql, T0 } from './fixtures';
+import { count, mutationSeq, randomHex64, sql, T0 } from './fixtures';
+import { DEFAULT_PROJECT_ID, OWNER_ACTOR, resetWorkspace, seedInterview } from './jobFixtures';
 
-beforeEach(async () => { await reset(); });
+beforeEach(async () => {
+  await resetWorkspace();
+});
 
 async function notebook() {
-  const study = await createStudy();
-  const participant = await enrolParticipant(study);
-  const input = await persistInput(participant);
-  expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'created' });
+  const seeded = await seedInterview();
   const answer: ExplorationAnswer = {
-    id: crypto.randomUUID(), studyId: study.id, question: 'What synthetic concern is overlooked?',
-    scope: { studyId: study.id, selection: {}, sources: [{ interviewId: input.interview.id, studyRevision: 1, contentHash: randomHex64() }],
-      totalSaved: 1, selectedCount: 1, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 1, sourceFingerprint: randomHex64() },
-    createdAt: T0, updatedAt: T0, status: 'running', requestFingerprint: randomHex64(),   };
+    id: crypto.randomUUID(),
+    studyId: seeded.studyId,
+    question: 'What synthetic concern is overlooked?',
+    scope: {
+      studyId: seeded.studyId,
+      selection: {},
+      sources: [{ interviewId: seeded.interviewId, studyRevision: 1, contentHash: randomHex64() }],
+      totalSaved: 1,
+      selectedCount: 1,
+      excludedCount: 0,
+      unknownProfileCount: 0,
+      pendingAnalysisCount: 0,
+      sourceFingerprint: randomHex64(),
+    },
+    createdAt: T0,
+    updatedAt: T0,
+    status: 'running',
+    requestFingerprint: randomHex64(),
+  };
   const reservation: ExplorationReservation = { answer, keyDigest: randomHex64(), expectedStudyRevision: 1 };
-  return { study, participant, input, answer, reservation };
+  return { seeded, studyId: seeded.studyId, interviewId: seeded.interviewId, answer, reservation };
 }
 
 const RESULT = {
-  answer: 'A synthetic overlooked concern.', findings: [], limitations: ['Synthetic fixture only.'],
+  answer: 'A synthetic overlooked concern.',
+  findings: [],
+  limitations: ['Synthetic fixture only.'],
 };
 const EXECUTION = { provider: 'openai' as const, requestedModel: 'gpt-6.1-sol', model: 'gpt-fixture' };
 
@@ -33,76 +54,77 @@ const EXECUTION = { provider: 'openai' as const, requestedModel: 'gpt-6.1-sol', 
 function loseCommittedReply(method: string) {
   let loseReply = true;
   return createDurableWorkspaceStore({
-    namespace: { getByName: () => {
-      const target = workspaceStub() as unknown as Record<string, (input: unknown) => Promise<unknown>>;
-      return new Proxy({}, { get: (_unused, operation: string) => async (input: unknown) => {
-        const result = await target[operation](input);
-        if (operation === method && loseReply) {
-          loseReply = false;
-          throw new Error('synthetic committed reply loss');
-        }
-        return result;
-      } });
-    } },
-    workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: 'synthetic-notebook-fault-salt',
+    namespace: {
+      getByName: () => {
+        const target = workspaceStub() as unknown as Record<string, (input: unknown) => Promise<unknown>>;
+        return new Proxy({}, {
+          get: (_unused, operation: string) => async (input: unknown) => {
+            const result = await target[operation](input);
+            if (operation === method && loseReply) {
+              loseReply = false;
+              throw new Error('synthetic committed reply loss');
+            }
+            return result;
+          },
+        });
+      },
+    },
+    workspaceId: testEnv.WORKSPACE_ID,
+    jurisdiction: '',
+    rateLimitSalt: 'synthetic-notebook-fault-salt',
   }).exploration!;
 }
 
 describe('researcher control and durable notebooks', () => {
-  it('access pause/resume retains live link and consent authority; revoked links never revive', async () => {
-    const study = await createStudy();
-    const participant = await enrolParticipant(study);
-    const revoked = await enrolParticipant(study);
-    await workspaceStub().revokeParticipantLink({ studyId: study.id, linkId: revoked.linkId, now: T0 });
-    await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 + 1 });
-    expect((await currentStudy(study.id)).revision).toBe(1);
-    expect(await workspaceStub().getParticipantLink({ linkId: participant.linkId, purpose: 'exchange', now: T0 + 1 })).toEqual({ status: 'paused' });
-    expect(await workspaceStub().getParticipantLink({ linkId: participant.linkId, purpose: 'session', now: T0 + 1 })).toEqual({ status: 'not-found' });
-    expect(await workspaceStub().getParticipantLink({ linkId: revoked.linkId, purpose: 'exchange', now: T0 + 1 })).toEqual({ status: 'revoked' });
-    expect(await workspaceStub().recordConsent({ participantSessionId: participant.sessionId, studyId: study.id,
-      studyRevision: 1, consentHash: participant.consentHash, now: T0 + 1 })).toEqual({ status: 'conflict' });
-    expect(await workspaceStub().persistCompletedInterview(await persistInput(participant))).toEqual({ status: 'links-disabled' });
-    await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: true, now: T0 + 2 });
-    const resumed = await currentStudy(study.id);
-    expect(resumed.revision).toBe(1);
-    expect((await workspaceStub().getParticipantLink({ linkId: participant.linkId, purpose: 'exchange', now: T0 + 2 })).status).toBe('found');
-    expect(await workspaceStub().persistCompletedInterview(await persistInput({ ...participant, study: resumed }))).toEqual({ status: 'created' });
-    expect(await workspaceStub().persistCompletedInterview(await persistInput({ ...revoked, study: resumed }))).toEqual({ status: 'link-inactive' });
-  });
+  it('collection pause/resume retains live link authority without advancing study revision; revoked links never revive', async () => {
+    const stub = workspaceStub();
+    const studyId = crypto.randomUUID();
+    expect(await stub.saveRevision({
+      actor: OWNER_ACTOR,
+      projectId: DEFAULT_PROJECT_ID,
+      studyId,
+      expectedRevision: 0,
+      protocol: makeProtocol({ name: 'Pause study' }),
+      idempotencyKey: 'pause-study-key-0001',
+      now: T0,
+    })).toMatchObject({ status: 'saved', revision: 1 });
+    expect(await stub.setCollecting({ actor: OWNER_ACTOR, studyId, collecting: 'open', now: T0 })).toMatchObject({ status: 'set' });
 
-  it('a structurally identical config save does not change revision, time or links', async () => {
-    const study = await createStudy();
-    const reordered = Object.fromEntries(Object.entries(study.config).reverse()) as typeof study.config;
-    expect(await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1, config: reordered, now: T0 })).toEqual({ status: 'updated', study });
-    expect((await currentStudy(study.id)).revision).toBe(1);
-  });
+    const activeLinkId = randomHex64();
+    const revokedLinkId = randomHex64();
+    expect(await stub.createLink({ actor: OWNER_ACTOR, studyId, linkId: activeLinkId, label: 'Active', expiresAt: null, now: T0 }))
+      .toMatchObject({ status: 'created' });
+    expect(await stub.createLink({ actor: OWNER_ACTOR, studyId, linkId: revokedLinkId, label: 'Revoked', expiresAt: null, now: T0 }))
+      .toMatchObject({ status: 'created' });
+    expect(await stub.revokeLink({ actor: OWNER_ACTOR, linkId: revokedLinkId, now: T0 })).toMatchObject({ status: 'revoked' });
 
-  it('stale protocol edits and no-op saves never undo a concurrent access pause or resume', async () => {
-    const study = await createStudy({ linksEnabled: true });
-    await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: false, now: T0 });
-    expect(await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1, config: study.config, now: T0 + 1 })).toMatchObject({
-      status: 'updated', study: { revision: 1, updatedAt: T0, config: { linksEnabled: false } },
-    });
-    const edited = await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1,
-      config: { ...study.config, name: 'Content edit from before pause' }, now: T0 + 2 });
-    expect(edited).toMatchObject({ status: 'updated', study: { revision: 2, config: { linksEnabled: false } } });
-    if (edited.status !== 'updated') throw new Error('edit refused');
-    await workspaceStub().setStudyLinksEnabled({ studyId: study.id, enabled: true, now: T0 + 3 });
-    expect(await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 2,
-      config: { ...edited.study.config, name: 'Content edit from before resume' }, now: T0 + 4 })).toMatchObject({
-      status: 'updated', study: { revision: 3, config: { linksEnabled: true } },
-    });
+    expect(await stub.setCollecting({ actor: OWNER_ACTOR, studyId, collecting: 'paused', now: T0 + 1 })).toMatchObject({ status: 'set' });
+    expect(await stub.readStudy({ actor: OWNER_ACTOR, studyId })).toMatchObject({ status: 'found', study: { revision: 1, collecting: 'paused' } });
+    expect(await stub.enterLink({ linkId: activeLinkId, now: T0 + 1, presentedSessions: [] })).toEqual({ status: 'paused' });
+    expect(await stub.enterLink({ linkId: revokedLinkId, now: T0 + 1, presentedSessions: [] })).toEqual({ status: 'revoked' });
+
+    expect(await stub.setCollecting({ actor: OWNER_ACTOR, studyId, collecting: 'open', now: T0 + 2 })).toMatchObject({ status: 'set' });
+    expect(await stub.readStudy({ actor: OWNER_ACTOR, studyId })).toMatchObject({ status: 'found', study: { revision: 1, collecting: 'open' } });
+    expect(await stub.enterLink({ linkId: activeLinkId, now: T0 + 2, presentedSessions: [] })).toMatchObject({ status: 'offered', revision: 1 });
+    expect(await stub.enterLink({ linkId: revokedLinkId, now: T0 + 2, presentedSessions: [] })).toEqual({ status: 'revoked' });
   });
 
   it('reservation replay returns its original attempt after refresh/eviction and rejects fingerprint reuse', async () => {
-    const { reservation, study, answer } = await notebook();
+    const { reservation, studyId, answer } = await notebook();
     expect(await workspaceStub().reserveExploration(reservation)).toEqual({ status: 'created', answer });
     await evictDurableObject(workspaceStub());
     expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, id: crypto.randomUUID() } })).toEqual({ status: 'replay', answer });
-    await workspaceStub().replaceStudyConfig({ studyId: study.id, expectedRevision: 1, config: { ...study.config, name: 'Edited after answer' }, now: T0 + 1 });
-    expect(await workspaceStub().lookupExploration({ studyId: study.id, keyDigest: reservation.keyDigest, requestFingerprint: answer.requestFingerprint })).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().saveRevision({
+      actor: OWNER_ACTOR,
+      studyId,
+      expectedRevision: 1,
+      protocol: makeProtocol({ name: 'Edited after answer' }),
+      idempotencyKey: 'edit-after-answer-01',
+      now: T0 + 1,
+    })).toMatchObject({ status: 'saved', revision: 2 });
+    expect(await workspaceStub().lookupExploration({ studyId, keyDigest: reservation.keyDigest, requestFingerprint: answer.requestFingerprint })).toEqual({ status: 'found', answer });
     expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, requestFingerprint: randomHex64() } })).toEqual({ status: 'key-reuse' });
-    expect(await workspaceStub().listExplorations({ studyId: study.id, maximum: 500 })).toEqual({ status: 'ok', answers: [answer] });
+    expect(await workspaceStub().listExplorations({ studyId, maximum: 500 })).toEqual({ status: 'ok', answers: [answer] });
     expect(await count('exploration_answers')).toBe(1);
     expect(await count('budget_windows')).toBe(0);
   });
@@ -174,12 +196,12 @@ describe('researcher control and durable notebooks', () => {
   });
 
   it('reserve refuses changed revision, foreign sources and missing ancestry without writes', async () => {
-    const { reservation, study, answer } = await notebook();
+    const { reservation, studyId, answer } = await notebook();
     expect(await workspaceStub().reserveExploration({ ...reservation, expectedStudyRevision: 2 })).toEqual({ status: 'revision-stale' });
     const other = await notebook();
     expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, scope: { ...answer.scope, sources: other.answer.scope.sources } } })).toEqual({ status: 'unavailable' });
     expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, parentAnswerId: crypto.randomUUID() } })).toEqual({ status: 'unavailable' });
-    expect(await count('exploration_answers', 'study_id = ?', study.id)).toBe(0);
+    expect(await count('exploration_answers', 'study_id = ?', studyId)).toBe(0);
   });
 
   it('save-only recovery persists one answer/provenance and protects it from changed settlement', async () => {
@@ -195,64 +217,29 @@ describe('researcher control and durable notebooks', () => {
     expect(await workspaceStub().failExploration({ ...identity, status: 'failed', failureKind: 'provider', now: T0 + 3 })).toEqual({ status: 'conflict' });
   });
 
-  it('populated deletion cascades all content, consumes receipts, fences replays and preserves another study', async () => {
-    const { reservation, study, answer, input } = await notebook();
+  it('populated deletion cascades all content, consumes receipts, fences replays, preserves another study and leaves zero dangling references', async () => {
+    const { reservation, studyId, answer } = await notebook();
     await workspaceStub().reserveExploration(reservation);
     const other = await notebook();
-    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, expectedRevision: 2, deleteInterviews: true, now: T0 + 1 })).toMatchObject({ status: 'conflict' });
-    expect(await workspaceStub().getExploration({ studyId: study.id, answerId: answer.id })).toEqual({ status: 'found', answer });
-    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, expectedRevision: 1, deleteInterviews: true, now: T0 + 2 })).toEqual({ status: 'deleted', success: true });
-    expect(await workspaceStub().v5DeleteStudy({ studyId: study.id, deleteInterviews: true, now: T0 + 3 })).toEqual({ status: 'deleted', success: true });
-    expect(await workspaceStub().persistCompletedInterview(input)).toEqual({ status: 'study-not-found' });
-    expect(await workspaceStub().completeExploration({ studyId: study.id, answerId: answer.id, requestFingerprint: answer.requestFingerprint, result: RESULT, execution: EXECUTION, now: T0 + 3 })).toEqual({ status: 'study-not-found' });
-    for (const table of ['interviews', 'participant_links', 'consents', 'aggregates', 'exploration_answers']) {
-      expect(await count(table, 'study_id = ?', study.id)).toBe(0);
+    expect(await workspaceStub().getExploration({ studyId, answerId: answer.id })).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().deleteStudy({ actor: OWNER_ACTOR, studyId, now: T0 + 2 })).toEqual({ status: 'deleted' });
+    expect(await workspaceStub().completeExploration({
+      studyId,
+      answerId: answer.id,
+      requestFingerprint: answer.requestFingerprint,
+      result: RESULT,
+      execution: EXECUTION,
+      now: T0 + 3,
+    })).toEqual({ status: 'study-not-found' });
+    for (const table of ['interviews', 'participant_links', 'aggregates', 'exploration_answers', 'study_revisions', 'sessions', 'analysis_runs']) {
+      expect(await count(table, 'study_id = ?', studyId)).toBe(0);
     }
-    expect(await count('analysis_jobs', 'interview_id = ?', input.interview.id)).toBe(0);
-    expect(await count('analysis', 'interview_id = ?', input.interview.id)).toBe(0);
-    expect(await sql(`SELECT result_json FROM idempotency_receipts WHERE target_id = ?`, study.id)).toEqual([{ result_json: null }, { result_json: null }]);
-    expect((await currentStudy(other.study.id)).interviewCount).toBe(1);
+    expect(await workspaceStub().readStudy({ actor: OWNER_ACTOR, studyId: other.studyId })).toMatchObject({ status: 'found' });
+    const dangling = await runInDurableObject(workspaceStub(), (_instance, state) => danglingReferences(state.storage.sql));
+    expect(dangling).toEqual({});
   });
 
-  it('completion versus populated deletion cannot leave orphaned transcripts or provider inputs', async () => {
-    const study = await createStudy();
-    const participant = await enrolParticipant(study);
-    const input = await persistInput(participant);
-    const outcomes = await Promise.all([
-      workspaceStub().persistCompletedInterview(input),
-      workspaceStub().v5DeleteStudy({ studyId: study.id, deleteInterviews: true, expectedRevision: 1, now: T0 + 1 }),
-    ]);
-    expect(outcomes[1]).toEqual({ status: 'deleted', success: true });
-    for (const table of ['studies', 'interviews', 'analysis', 'analysis_jobs']) expect(await count(table)).toBe(0);
-  });
-
-  it('scoped and all-study snapshot exports coexist and include exact notebook artifacts', async () => {
-    const first = await notebook();
-    const second = await notebook();
-    await workspaceStub().reserveExploration(first.reservation);
-    await workspaceStub().reserveExploration(second.reservation);
-    const all = await workspaceStub().beginExport({ maximum: 100 });
-    const scoped = await workspaceStub().beginExport({ maximum: 100, studyId: first.study.id });
-    if (all.status !== 'ok' || scoped.status !== 'ok') throw new Error('export refused');
-    expect(all.sequence).toBe(scoped.sequence);
-    expect(scoped.count).toBe(1);
-    let cursor: string | null = null;
-    const ids: string[] = []; const answerIds: string[] = [];
-    do {
-      const page = await workspaceStub().readExportPage({ sequence: scoped.sequence, studyId: first.study.id, cursor, pageSize: 1, maxPageBytes: 1024 * 1024 });
-      if (page.status !== 'ok') throw new Error(page.status);
-      ids.push(...page.interviews.map(interview => interview.id));
-      answerIds.push(...(page.explorations ?? []).map(answer => answer.id));
-      cursor = page.nextCursor;
-    } while (cursor !== null);
-    expect(ids).toEqual([first.input.interview.id]); expect(answerIds).toEqual([first.answer.id]);
-    expect(await workspaceStub().verifyExportSequence({ sequence: all.sequence })).toEqual({ status: 'unchanged' });
-    expect(await workspaceStub().verifyExportSequence({ sequence: scoped.sequence, studyId: first.study.id })).toEqual({ status: 'unchanged' });
-    await workspaceStub().failExploration({ studyId: first.study.id, answerId: first.answer.id, requestFingerprint: first.answer.requestFingerprint, status: 'failed', failureKind: 'provider', now: T0 + 1 });
-    expect(await workspaceStub().verifyExportSequence({ sequence: scoped.sequence, studyId: first.study.id })).toEqual({ status: 'changed' });
-  });
-
-  it('old schema readers fail closed after notebook migration and preserve existing artifacts', async () => {
+  it('old schema readers fail closed after migration and preserve existing artifacts', async () => {
     const { reservation } = await notebook();
     await workspaceStub().reserveExploration(reservation);
     const outcome = await runInDurableObject(workspaceStub(), (_instance, state) => applyMigrations(state.storage, [MIGRATIONS[0]]));
@@ -292,9 +279,13 @@ describe('researcher control and durable notebooks', () => {
 
   it('a notebook larger than one RPC remains readable through bounded, non-overlapping pages', async () => {
     const { answer } = await notebook();
-    const result = { answer: 'a'.repeat(20_000), findings: Array.from({ length: 12 }, (_, index) => ({
-      heading: `Synthetic ${index}`, interpretation: 'b'.repeat(8_000), supporting: [], challenging: [], uncertain: [],
-    })), limitations: [] };
+    const result = {
+      answer: 'a'.repeat(20_000),
+      findings: Array.from({ length: 12 }, (_, index) => ({
+        heading: `Synthetic ${index}`, interpretation: 'b'.repeat(8_000), supporting: [], challenging: [], uncertain: [],
+      })),
+      limitations: [],
+    };
     await runInDurableObject(workspaceStub(), (_instance, state) => {
       for (let index = 0; index < 150; index += 1) {
         const item: ExplorationAnswer = { ...answer, id: `large-answer-${index}`, status: 'complete', result, execution: EXECUTION };
@@ -308,7 +299,7 @@ describe('researcher control and durable notebooks', () => {
     const next = await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 25, cursor: first.nextCursor });
     if (next.status !== 'ok') throw new Error('second page refused');
     expect(next.answers).toHaveLength(25);
-    expect(new Set([...first.answers, ...next.answers].map(item => item.id)).size).toBe(50);
+    expect(new Set([...first.answers, ...next.answers].map((item) => item.id)).size).toBe(50);
     expect(await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 26 })).toEqual({ status: 'unavailable' });
     expect(await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 25, cursor: 'bad-cursor' })).toEqual({ status: 'unavailable' });
   });

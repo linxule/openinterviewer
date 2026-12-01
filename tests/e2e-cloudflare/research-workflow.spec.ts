@@ -1,305 +1,154 @@
-// Cloudflare production-artifact research journey. Real handlers, real
-// WorkspaceStore SQLite, real alarm dispatch and a real local Queue consumer;
-// only provider HTTP is synthetic.
+// Cloudflare production-artifact 6.0 research journey across Overview,
+// Protocol, /p/<code> -> /p/interview, Interviews, Analysis, and Files.
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
-import { AGGREGATE, ANSWER, GREETING, INSIGHT } from './fixtureData.mjs';
-import { deletePopulatedStudy, exploreAndReplay, expectStudyRevision } from './release-journey';
+import { ANSWER, COMPARISON, INSIGHT } from './fixtureData.mjs';
+import { askWholeTranscripts, deletePopulatedStudy } from './release-journey';
 import {
-  PROVIDER_FAILURE_COPY,
-  RECOVERY_COPY,
-  RUNNING_COPY,
+  closeParticipant,
   control,
   count,
   createStudy,
   fixtureState,
   generateLink,
-  isAnalyzePost,
-  openInterviewAnalysis,
   participantCompletes,
-  readAnalysisStatus,
-  saveAndClose,
+  rpcCall,
 } from './journey';
 
-/** 375px layout: no horizontal page scroll. Restores the desktop viewport. */
-async function expectNoHorizontalScrollAt375(page: Page, screenshotPath?: string): Promise<void> {
+async function expectNoHorizontalScrollAt375(page: Page): Promise<void> {
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  if (screenshotPath) await page.screenshot({ path: screenshotPath, fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
 }
 
-/**
- * Researcher "Export All": the browser client downloads only an
- * archive it verified as complete. Playwright's own request context would not
- * carry the Secure session cookie to http://127.0.0.1, so the real UI path is
- * both the faithful and the working route.
- */
-async function exportAll(page: Page): Promise<JSZip> {
-  await page.goto('/dashboard');
-  const button = page.getByRole('button', { name: 'Export All', exact: true });
+async function downloadStudyZip(page: Page, studyId: string): Promise<JSZip> {
+  await page.goto(`/studies/${studyId}/files`);
+  const button = page.getByRole('button', { name: 'Download study archive', exact: true });
   await expect(button).toBeEnabled();
-  const exported = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/interviews/export');
   const downloaded = page.waitForEvent('download');
   await button.click();
-  const response = await exported;
-  expect(response.status()).toBe(200);
-  expect(response.headers()['cache-control']).toContain('no-store');
   const download = await downloaded;
   expect(await download.failure()).toBeNull();
-  await expect(page.getByText('The export did not complete. Try the export again.')).toHaveCount(0);
-  return JSZip.loadAsync(await readFile(await download.path()));
+  return JSZip.loadAsync(await readFile((await download.path())!));
 }
 
 test.beforeEach(async ({ request }) => {
   await control(request, 'reset');
 });
 
-test('participant saves before analysis runs; background analysis completes after the tab closes; researcher recovers a failure once, exports and aggregates', async ({ page, browser, request }, testInfo) => {
-  const { studyUrl, studyId } = await createStudy(page);
-  const linkPath = await generateLink(page);
+test('participant finishes before reading runs; background reading completes after tab close; researcher retries a failed reading, runs comparison & transcript ask, exports and deletes', async ({ page, browser, request }) => {
+  const { studyUrl, studyId } = await createStudy(page, `Workflow study ${Date.now()}`, { codeLabel: 'Context note' });
+  const linkPath = await generateLink(page, studyId);
 
-  // the save response never waits on synthesis. Hold every synthesis
-  // request, complete and save, and close the tab while the analysis is held.
-  await control(request, 'hold-synthesis');
+  // Hold reading so completion of the participant's conversation never waits on queued reading.
+  await control(request, 'hold-reading');
   const first = await participantCompletes(browser, linkPath);
-  await saveAndClose(first);
-  // The alarm dispatches and the Queue consumer calls the provider in the
-  // background, with no participant or researcher request in flight. The
-  // request is still held here, so the save cannot have waited for it.
-  await expect.poll(() => count(request, 'synthesis'), { timeout: 60_000 }).toBe(1);
-  expect((await fixtureState(request)).heldSynthesis).toBe(1);
-  await control(request, 'release-synthesis');
+  await closeParticipant(first);
+  await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(1);
+  expect((await fixtureState(request)).heldReading).toBe(1);
+  await control(request, 'release-reading');
 
-  // Participant two: the provider rejects synthesis (a known failure).
-  await control(request, 'fail-next-synthesis');
+  // Participant 2: reading fails with a known provider rejection.
+  await control(request, 'fail-next-reading');
   const second = await participantCompletes(browser, linkPath);
-  await saveAndClose(second);
-  await expect.poll(() => count(request, 'synthesis'), { timeout: 60_000 }).toBe(2);
-  expect((await fixtureState(request)).pendingSynthesisFailures).toBe(0);
+  await closeParticipant(second);
+  await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(2);
+  expect((await fixtureState(request)).pendingReadingFailures).toBe(0);
 
+  // Overview shows 2 complete interviews; Interviews lists both and searches participant words.
   await page.goto(studyUrl);
-  await expect(page.getByText(/^2 interviews/)).toBeVisible();
-  await page.getByRole('tab', { name: 'Interviews', exact: true }).click();
-  await expect(page.getByRole('button', { name: /View interview \d/ })).toHaveCount(2);
+  await expect(page.getByText('2 interviews, all complete.', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Interviews', exact: true }).click();
+  await expect(page.getByRole('link', { name: /Interview 1/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Interview 2/ })).toBeVisible();
   await expectNoHorizontalScrollAt375(page);
 
-  // Participant 1 (held, then released after the tab closed) is analyzed.
-  await openInterviewAnalysis(page, studyUrl, 1);
-  await expect(page.getByText(INSIGHT, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/^Conducted by/)).toContainText('Synthesized by');
+  // Interview 1 has its completed reading and suggested passage.
+  await page.goto(`/studies/${studyId}/interviews/1`);
+  await expect(page.getByText(INSIGHT, { exact: true })).toBeVisible();
+  await expect(page.getByText('Remembering context').first()).toBeVisible();
 
-  // Participant 2 shows the recorded known failure with safe copy only.
-  const failedUrl = await openInterviewAnalysis(page, studyUrl, 2);
-  await expect(page.getByText('Analysis failed', { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(PROVIDER_FAILURE_COPY, { exact: true })).toBeVisible();
+  // Interview 2 shows the failed reading without leaking raw provider error text; retry succeeds once.
+  await page.goto(`/studies/${studyId}/interviews/2`);
+  await expect(page.getByText('The last reading failed. Nothing was added.', { exact: true })).toBeVisible();
   await expect(page.getByText('Synthetic rejection')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Get a new reading', exact: true }).click();
+  await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(3);
+  await expect.poll(async () => {
+    const checkForIt = page.getByRole('button', { name: 'Check for it', exact: true });
+    if (await checkForIt.isVisible()) await checkForIt.click();
+    return await page.getByText(INSIGHT, { exact: true }).isVisible();
+  }, { timeout: 30_000 }).toBe(true);
 
-  // Two researcher tabs press "Run analysis" on the same
-  // failed interview while the provider is held, so both requests meet the
-  // active generation. One generation runs; exactly one more provider request.
-  const before = await count(request, 'synthesis');
-  await control(request, 'hold-synthesis');
-  const secondTab = await page.context().newPage();
-  const tabs = [page, secondTab];
-  await secondTab.goto(failedUrl);
-  await secondTab.getByRole('tab', { name: 'Analysis', exact: true }).click();
-  for (const tab of tabs) await expect(tab.getByRole('button', { name: 'Run analysis', exact: true })).toBeEnabled();
-  const posts = tabs.map((tab) => tab.waitForResponse((response) => isAnalyzePost(response.url(), response.request().method())));
-  await Promise.all(tabs.map((tab) => tab.getByRole('button', { name: 'Run analysis', exact: true }).click()));
-  const accepted = await Promise.all(posts.map(async (post) => {
-    const response = await post;
-    return { status: response.status(), body: await response.json() as { status: string; generation: number } };
-  }));
-  for (const { status, body } of accepted) {
-    expect(status).toBe(202);
-    expect(body.status).toBe('pending');
-  }
-  expect(accepted[0].body.generation).toBe(2);
-  expect(accepted[1].body.generation).toBe(accepted[0].body.generation);
-  await expect.poll(() => count(request, 'synthesis'), { timeout: 60_000 }).toBe(before + 1);
-  for (const tab of tabs) {
-    await expect(tab.getByText(RUNNING_COPY, { exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(tab.getByRole('button', { name: /^Run analysis/ })).toHaveCount(0);
-  }
-  await control(request, 'release-synthesis');
-  for (const tab of tabs) {
-    await expect(tab.getByText(INSIGHT, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
-  }
-  await secondTab.close();
-  expect(await count(request, 'synthesis')).toBe(before + 1);
-  await expect(page.getByText(/^Conducted by/)).toContainText('Synthesized by');
-  await expectNoHorizontalScrollAt375(page, testInfo.outputPath('cloudflare-analysis-complete-mobile.png'));
+  // Analysis place: run cross-case comparison over marked/suggested passages, then ask whole transcripts.
+  await page.goto(`/studies/${studyId}/analysis`);
+  await page.getByRole('button', { name: 'Run comparison', exact: true }).click();
+  await expect.poll(() => count(request, 'comparison'), { timeout: 60_000 }).toBe(1);
+  await expect.poll(async () => {
+    const checkStatus = page.getByRole('button', { name: 'Check status', exact: true });
+    if (await checkStatus.isVisible()) await checkStatus.click();
+    return await page.getByText(COMPARISON.patterns[0].centralIdea, { exact: true }).isVisible();
+  }, { timeout: 30_000 }).toBe(true);
 
-  // Aggregate synthesis over both analyzed interviews, persisted.
-  await page.goto(studyUrl);
-  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
-  await page.getByRole('button', { name: 'Analyze selected interviews', exact: true }).click();
-  await expect(page.getByText(AGGREGATE.bottomLine, { exact: true })).toBeVisible();
-  await expect(page.getByText(/· saved /)).toBeVisible();
-  await page.reload();
-  await expect(page.getByText(AGGREGATE.bottomLine, { exact: true })).toBeVisible();
-  await expect(page.getByText(/· saved /)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Re-analyze selected interviews', exact: true })).toBeVisible();
-
-  const savedAnswer = await exploreAndReplay(page, studyId);
-  expect(savedAnswer.scope.selectedCount).toBe(2);
-  expect(savedAnswer.scope.pendingAnalysisCount).toBe(0);
+  await askWholeTranscripts(page, studyId);
   expect(await count(request, 'exploration')).toBe(1);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: testInfo.outputPath('cloudflare-study-exploration-desktop.png'), fullPage: true });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expectNoHorizontalScrollAt375(page, testInfo.outputPath('cloudflare-study-exploration-mobile.png'));
+  await expectNoHorizontalScrollAt375(page);
 
-  // the streamed researcher export is a complete archive.
-  // Entries are filtered to this study so a retry in the same server stays exact.
-  const zip = await exportAll(page);
-  const records: Array<{ id: string; studyId: string; synthesis: { bottomLine: string } | null; analysis?: { status: string }; transcript: Array<{ content: string }> }> = [];
-  for (const name of Object.keys(zip.files).filter((entry) => /^\d{3}_.*\.json$/.test(entry))) {
-    const record = JSON.parse(await zip.file(name)!.async('string'));
-    if (record.studyId === studyId) records.push(record);
-  }
-  expect(records).toHaveLength(2);
-  for (const record of records) {
-    expect(record.analysis?.status).toBe('complete');
-    expect(record.synthesis?.bottomLine).toBe(INSIGHT);
-    expect(record.transcript.some((message) => message.content === ANSWER)).toBe(true);
-  }
-  const aggregate = JSON.parse(await zip.file(`aggregates/${studyId}.json`)!.async('string'));
-  expect(aggregate).toMatchObject({ studyId, interviewCount: 2, bottomLine: AGGREGATE.bottomLine });
-  expect(JSON.parse(await zip.file(`explorations/${studyId}/${savedAnswer.id}.json`)!.async('string'))).toEqual(savedAnswer);
-  const summary = (await zip.file('summary.csv')!.async('string')).split('\n').filter(Boolean);
-  expect(summary[0]).toBe('Interview ID,Study,Date,Duration (min),Messages,Themes,Key Insight,Analysis');
-  for (const record of records) {
-    // Every text cell is quoted (src/lib/csv.ts).
-    const rows = summary.filter((line) => line.startsWith(`"${record.id}",`));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].endsWith(`,"${INSIGHT}","complete"`)).toBe(true);
-  }
+  // Files place: study ZIP archive + combined transcripts Markdown + study deletion.
+  const zip = await downloadStudyZip(page, studyId);
+  const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as { complete: boolean; counts: Record<string, number> };
+  expect(manifest.complete).toBe(true);
+  expect(manifest.counts).toMatchObject({ interviews: 2, readings: 2, comparisons: 1 });
+  expect(await zip.file('transcripts.md')!.async('string')).toContain(ANSWER);
+  expect(await zip.file('readings.csv')!.async('string')).toContain(INSIGHT);
 
-  // Provider accounting and egress: no Redis, no unexpected destination.
+  const mdDownloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download transcripts (.md)', exact: true }).click();
+  const transcripts = await readFile((await (await mdDownloaded).path())!, 'utf8');
+  expect(transcripts).toContain(ANSWER);
+  expect(transcripts.trimEnd()).toMatch(/<!-- openinterviewer-export-v2 complete: [A-Za-z0-9-]+; 2 interviews -->$/);
+
   const state = await fixtureState(request);
   expect(state.refused).toEqual([]);
-  expect(state.calls.filter((call) => call.operation === 'greeting')).toHaveLength(2);
-  expect(state.calls.filter((call) => call.operation === 'interview')).toHaveLength(2);
-  expect(state.calls.filter((call) => call.operation === 'synthesis')).toHaveLength(3);
-  expect(state.calls.filter((call) => call.operation === 'aggregate')).toHaveLength(1);
+  expect(state.calls.filter((call) => call.operation === 'opening')).toHaveLength(2);
+  expect(state.calls.filter((call) => call.operation === 'answer')).toHaveLength(2);
+  expect(state.calls.filter((call) => call.operation === 'reading')).toHaveLength(3);
+  expect(state.calls.filter((call) => call.operation === 'comparison')).toHaveLength(1);
   expect(state.calls.filter((call) => call.operation === 'exploration')).toHaveLength(1);
-  await page.goto(studyUrl);
-  // The streamed one-file transcripts download ends with its closing marker.
-  await page.getByRole('tab', { name: 'Study settings', exact: true }).click();
-  const transcriptsDownloaded = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export transcripts (.md)', exact: true }).click();
-  const transcripts = await readFile((await (await transcriptsDownloaded).path())!, 'utf8');
-  expect(transcripts.match(/^## Interview \d+$/gm)).toHaveLength(2);
-  expect(transcripts).toContain(`> ${ANSWER}`);
-  expect(transcripts.trimEnd().endsWith('<!-- openinterviewer-export complete: 2 interviews -->')).toBe(true);
-  await deletePopulatedStudy(page, studyId, records.map(record => record.id), {
-    desktop: testInfo.outputPath('cloudflare-study-danger-zone-desktop.png'), mobile: testInfo.outputPath('cloudflare-study-danger-zone-mobile.png'),
-  });
+
+  await deletePopulatedStudy(page, studyId);
   const deletedContext = await browser.newContext();
   const deletedLink = await deletedContext.newPage();
   await deletedLink.goto(linkPath);
-  await expect(deletedLink.getByRole('heading', { name: 'Unable to Load Interview', exact: true })).toBeVisible();
+  await expect(deletedLink.getByRole('heading', { name: /This link does not work/ })).toBeVisible();
   await deletedContext.close();
 });
 
-test('pausing preserves revision and resumes the same link; exploration reads a failed-analysis transcript without retrying its synthesis', async ({ page, browser, request }) => {
+test('pausing collection on Overview preserves study revision and resumes the same link; Ask reads transcripts even when reading failed', async ({ page, browser, request }) => {
   const { studyUrl, studyId } = await createStudy(page);
-  const linkPath = await generateLink(page);
-  const access = page.getByRole('switch', { name: 'Participant access', exact: true });
-  await access.click();
-  await expect(access).toHaveAttribute('aria-checked', 'false');
-  await expectStudyRevision(page, studyId, 1);
+  const linkPath = await generateLink(page, studyId);
+
+  await page.goto(studyUrl);
+  await page.getByRole('button', { name: 'Pause new interviews', exact: true }).click();
+  await expect(page.getByText('New interviews are paused.', { exact: true }).first()).toBeVisible();
+  expect((await rpcCall<{ study: { revision: number } }>(page, 'readStudy', { studyId })).study.revision).toBe(1);
+
   const pausedContext = await browser.newContext();
   const pausedLink = await pausedContext.newPage();
   await pausedLink.goto(linkPath);
-  await expect(pausedLink.getByRole('heading', { name: 'Unable to Load Interview', exact: true })).toBeVisible();
+  await expect(pausedLink.getByRole('heading', { name: 'This study is not taking new participants at the moment.', exact: true })).toBeVisible();
   await pausedContext.close();
-  await access.click();
-  await expect(access).toHaveAttribute('aria-checked', 'true');
-  await expectStudyRevision(page, studyId, 1);
-  await control(request, 'fail-next-synthesis');
-  await saveAndClose(await participantCompletes(browser, linkPath));
-  await expect.poll(() => count(request, 'synthesis'), { timeout: 60_000 }).toBe(1);
-  await openInterviewAnalysis(page, studyUrl, 1);
-  await expect(page.getByText('Analysis failed', { exact: true })).toBeVisible({ timeout: 60_000 });
-  await page.goto(studyUrl);
-  const answer = await exploreAndReplay(page, studyId);
-  expect(answer.scope).toMatchObject({ selectedCount: 1, totalSaved: 1, pendingAnalysisCount: 1 });
-  expect(await count(request, 'synthesis')).toBe(1);
+
+  await page.getByRole('button', { name: 'Take participants again', exact: true }).click();
+  expect((await rpcCall<{ study: { revision: number } }>(page, 'readStudy', { studyId })).study.revision).toBe(1);
+
+  await control(request, 'fail-next-reading');
+  await closeParticipant(await participantCompletes(browser, linkPath));
+  await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(1);
+
+  await askWholeTranscripts(page, studyId);
+  expect(await count(request, 'reading')).toBe(1);
   expect(await count(request, 'exploration')).toBe(1);
   expect((await fixtureState(request)).refused).toEqual([]);
-});
-
-test('a synthesis 5xx after start needs recovery; one explicit retry makes exactly one more provider request', async ({ page, browser, request }, testInfo) => {
-  // HTTP 5xx after the request reached the provider is
-  // an uncertain paid outcome, recorded as recovery-required, never retried
-  // automatically (SDK retries are zero under the queued policy).
-  const { studyUrl } = await createStudy(page);
-  const linkPath = await generateLink(page);
-  await control(request, 'server-error-next-synthesis');
-  const participant = await participantCompletes(browser, linkPath);
-  await saveAndClose(participant);
-  await expect.poll(() => count(request, 'synthesis'), { timeout: 60_000 }).toBe(1);
-  const afterFailure = await fixtureState(request);
-  expect(afterFailure.pendingSynthesisFailures).toBe(0);
-  expect(afterFailure.calls.filter((call) => call.operation === 'synthesis').map((call) => call.status)).toEqual([500]);
-
-  // The needs-recovery state with the paid-retry disclosure.
-  await openInterviewAnalysis(page, studyUrl, 1);
-  await expect(page.getByText('Analysis needs recovery', { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(RECOVERY_COPY, { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run analysis again', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Run analysis', exact: true })).toHaveCount(0);
-  await expect(page.getByText('Synthetic server error')).toHaveCount(0);
-  await expectNoHorizontalScrollAt375(page, testInfo.outputPath('cloudflare-analysis-recovery-mobile.png'));
-
-  // the closed projection says failed/timeout/recoveryRequired and
-  // passes no provider message through.
-  const projected = await readAnalysisStatus(page);
-  expect(projected.status).toBe(200);
-  expect(projected.cacheControl).toContain('no-store');
-  expect(JSON.parse(projected.body)).toEqual({ status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true });
-
-  // The state survives a reload and nothing retried in the background.
-  await page.reload();
-  await page.getByRole('tab', { name: 'Analysis', exact: true }).click();
-  await expect(page.getByText(RECOVERY_COPY, { exact: true })).toBeVisible();
-  expect(await count(request, 'synthesis')).toBe(1);
-
-  // One intentional retry: one new generation, exactly one more provider request.
-  const post = page.waitForResponse((response) => isAnalyzePost(response.url(), response.request().method()));
-  await page.getByRole('button', { name: 'Run analysis again', exact: true }).click();
-  const accepted = await post;
-  expect(accepted.status()).toBe(202);
-  expect(await accepted.json()).toMatchObject({ status: 'pending', generation: 2 });
-  await expect(page.getByText(INSIGHT, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/^Conducted by/)).toContainText('Synthesized by');
-  await expect(page.getByText(RECOVERY_COPY, { exact: true })).toHaveCount(0);
-
-  const state = await fixtureState(request);
-  expect(state.refused).toEqual([]);
-  expect(state.calls.filter((call) => call.operation === 'synthesis').map((call) => call.status)).toEqual([500, 200]);
-  expect(state.calls.filter((call) => call.operation === 'greeting')).toHaveLength(1);
-  expect(state.calls.filter((call) => call.operation === 'interview')).toHaveLength(1);
-});
-
-test('researcher preview never creates research records or jobs', async ({ page, request }) => {
-  const { studyUrl, studyId } = await createStudy(page);
-  await page.goto(`/setup?prefill=edit&studyId=${studyId}`);
-  await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await page.getByRole('button', { name: 'I consent — begin the interview' }).click();
-  await expect(page.getByText(GREETING, { exact: true })).toBeVisible();
-  await page.getByLabel('Your response').fill(ANSWER);
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /conversation complete/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Continue preview', exact: true }).click();
-  await expect(page.getByText(INSIGHT, { exact: true }).first()).toBeVisible();
-  await page.goto(studyUrl);
-  await expect(page.getByText('0 interviews', { exact: true })).toBeVisible();
-  const state = await fixtureState(request);
-  expect(state.refused).toEqual([]);
-  expect(state.calls.filter((call) => call.operation === 'synthesis')).toHaveLength(1);
 });

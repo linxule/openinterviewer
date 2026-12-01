@@ -110,7 +110,7 @@ const Landing: React.FC = () => {
             aria-label="Ways to run OpenInterviewer"
             className="divide-y divide-ink-300 border-t border-ink-300 md:grid md:grid-cols-2 md:gap-10 md:divide-y-0"
           >
-            <Link href="/login" className="group block py-6">
+            <Link href="/studies" className="group block py-6">
               <h2 className="font-sans text-[15px] font-semibold text-ink-900 group-hover:text-action">
                 Configured researcher workspace
               </h2>
@@ -118,7 +118,7 @@ const Landing: React.FC = () => {
                 Sign in to your workspace. It uses the provider keys and storage its operator configured.
               </p>
               <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
-                Researcher sign in
+                Open researcher workspace
               </span>
             </Link>
 

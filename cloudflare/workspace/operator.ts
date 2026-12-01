@@ -45,7 +45,7 @@ import {
 import { MAX_ATTACHED_SYNTHESIS_BYTES } from '../../src/lib/storage/analysisProtocol';
 import { MAX_STORED_AGGREGATE_BYTES } from './reads';
 import { MAX_ROW_BYTES } from './studies';
-import { CURRENT_SCHEMA_VERSION, LINK_REVOCATION_SCHEMA, REVOKE_REPLACED_LINKS } from './schema';
+import { CURRENT_SCHEMA_VERSION, LINK_REVOCATION_SCHEMA } from './schema';
 import { logRequestEvent } from '../../src/lib/requestLog';
 import type * as Rpc from './rpcTypes';
 import {
@@ -61,10 +61,12 @@ import { isExplorationAnswer } from '../../src/lib/exploration/validation';
 import { decodeAnswerRow } from './exploration';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { projectProtocol } from '../../src/lib/protocol/project';
+import { storedModelOf } from '../../src/lib/protocol/upgrade';
 import { targetKey, type DecisionTarget, type MemoTarget } from '../../src/lib/reading/types';
 import { readJob, readRun, settleJob, settleRunTerminal, type JobRow, type RunRow } from './analysis';
-import { CONVERSION_VERSION } from './conversion';
+import { CONVERSION_VERSION, UNFILED_PROJECT_NAME, conversionInputsFromEnv } from './conversion';
 import { runningCalls } from './conversation';
+import type { StudyConfig } from '../../src/types';
 
 /** Bounded, write-free readiness: schema, identity, epoch and maintenance state. */
 export async function readiness(ws: WorkspaceContext): Promise<Port.StoreReadiness> {
@@ -527,7 +529,7 @@ export async function exportBackupPage(ws: WorkspaceContext, input: Rpc.BackupPa
       }
       if (!sameWatermark(presented, watermark)) return { status: 'watermark-changed' };
     }
-    const family = backupFamily(input.family);
+    const family = BACKUP_FAMILIES.find((candidate) => candidate.name === input.family) ?? null;
     if (!family || !Number.isSafeInteger(input.pageSize) || input.pageSize < 1 || input.pageSize > BACKUP_MAX_CHUNK_ROWS) {
       return { status: 'unavailable' };
     }
@@ -632,12 +634,12 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
     if (family.name === 'study_projects') return isStudyId(row.study_id) && isProjectId(row.project_id);
     // A study saved by 6.0 has no configuration and a 6.0 interview no record: their words are revisions and turns.
     if (family.name === 'studies') {
-      if (row.config_json === null) return true;
+      if (row.config_json === null || row.config_json === undefined) return true;
       const config = JSON.parse(row.config_json as string) as { id?: unknown } | null;
       return !!config && typeof config === 'object' && config.id === row.id;
     }
     if (family.name === 'interviews') {
-      if (row.record_json === null) return true;
+      if (row.record_json === null || row.record_json === undefined) return true;
       return parseRecord(row.record_json as string, row.id as string).studyId === row.study_id;
     }
     if (family.name === 'aggregates') {
@@ -657,17 +659,60 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
   }
 }
 
-function keyExists(sql: SqlStorage, family: BackupFamily, row: Record<string, string | number | null>): boolean {
+const LEGACY_STAGE_FAMILIES: ReadonlySet<string> = new Set(['studies', 'study_projects', 'consents']);
+
+function importTargetTable(familyName: string, formatVersion: number): string {
+  return formatVersion < 6 && LEGACY_STAGE_FAMILIES.has(familyName) ? `_import_${familyName}` : familyName;
+}
+
+function ensureLegacyStagingTables(sql: SqlStorage): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS _import_studies (
+    id TEXT PRIMARY KEY,
+    config_json TEXT,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    interview_count INTEGER NOT NULL DEFAULT 0 CHECK (interview_count >= 0),
+    is_locked INTEGER NOT NULL DEFAULT 0 CHECK (is_locked IN (0, 1)),
+    sample_fixture INTEGER NOT NULL DEFAULT 0 CHECK (sample_fixture IN (0, 1)),
+    project_id TEXT,
+    collecting TEXT NOT NULL DEFAULT 'open' CHECK (collecting IN ('open', 'paused')),
+    next_interview_number INTEGER NOT NULL DEFAULT 1 CHECK (next_interview_number >= 1)
+  )`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS _import_study_projects (study_id TEXT PRIMARY KEY, project_id TEXT NOT NULL)`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS _import_consents (
+    session_digest TEXT PRIMARY KEY,
+    study_id TEXT NOT NULL,
+    record_json TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`);
+}
+
+function dropLegacyStagingTables(sql: SqlStorage): void {
+  sql.exec('DROP TABLE IF EXISTS _import_studies');
+  sql.exec('DROP TABLE IF EXISTS _import_study_projects');
+  sql.exec('DROP TABLE IF EXISTS _import_consents');
+}
+
+function tableExists(sql: SqlStorage, name: string): boolean {
+  return sql.exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`, name).toArray().length > 0;
+}
+
+function keyExists(
+  sql: SqlStorage,
+  family: BackupFamily,
+  row: Record<string, string | number | null>,
+  formatVersion: number,
+): boolean {
+  const table = importTargetTable(family.name, formatVersion);
+  if (!tableExists(sql, table)) return false;
   const clause = family.key.map((column) => `${column} = ?`).join(' AND ');
   return sql
-    .exec(`SELECT 1 AS present FROM ${family.name} WHERE ${clause} LIMIT 1`, ...family.key.map((column) => row[column]))
+    .exec(`SELECT 1 AS present FROM ${table} WHERE ${clause} LIMIT 1`, ...family.key.map((column) => row[column]))
     .toArray().length > 0;
 }
 
 const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
-  { name: 'study_projects.study_id', query: `SELECT COUNT(*) AS n FROM study_projects c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
-  { name: 'study_projects.project_id', query: `SELECT COUNT(*) AS n FROM study_projects c WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id)` },
-  { name: 'study_projects.fenced', query: `SELECT COUNT(*) AS n FROM study_projects c WHERE EXISTS (SELECT 1 FROM deletion_fences f WHERE f.kind = 'study' AND f.target_id = c.study_id)` },
   { name: 'interviews.study_id', query: `SELECT COUNT(*) AS n FROM interviews c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
   { name: 'analysis.interview_id', query: `SELECT COUNT(*) AS n FROM analysis c WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id)` },
   { name: 'analysis_jobs.interview_id', query: `SELECT COUNT(*) AS n FROM analysis_jobs c WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id)` },
@@ -690,10 +735,8 @@ const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
   { name: 'passages.reading_id', query: `SELECT COUNT(*) AS n FROM passages c WHERE c.reading_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM readings p WHERE p.id = c.reading_id)` },
   { name: 'memos.study_id', query: `SELECT COUNT(*) AS n FROM memos c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
   // What makes a 6.0 record readable: each name it holds points at the record it means.
-  { name: 'studies.project_id', query: `SELECT COUNT(*) AS n FROM studies c WHERE (c.config_json IS NULL OR c.project_id IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id)` },
-  { name: 'studies.revision', query: `SELECT COUNT(*) AS n FROM studies c WHERE c.config_json IS NULL
-      AND NOT EXISTS (SELECT 1 FROM study_revisions r WHERE r.study_id = c.id AND r.revision = c.revision)` },
+  { name: 'studies.project_id', query: `SELECT COUNT(*) AS n FROM studies c WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id)` },
+  { name: 'studies.revision', query: `SELECT COUNT(*) AS n FROM studies c WHERE NOT EXISTS (SELECT 1 FROM study_revisions r WHERE r.study_id = c.id AND r.revision = c.revision)` },
   { name: 'studies.next_interview_number', query: `SELECT COUNT(*) AS n FROM studies c
       WHERE c.next_interview_number <= (SELECT MAX(i.number) FROM interviews i WHERE i.study_id = c.id)` },
   { name: 'study_revisions.created_by', query: `SELECT COUNT(*) AS n FROM study_revisions c WHERE c.created_by IS NOT NULL
@@ -724,6 +767,102 @@ const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
   { name: 'exploration_answers.parent', query: `SELECT COUNT(*) AS n FROM exploration_answers a WHERE json_extract(a.record_json, '$.parentAnswerId') IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM exploration_answers p WHERE p.id = json_extract(a.record_json, '$.parentAnswerId') AND p.study_id = a.study_id)` },
 ];
+
+const LEGACY_STUDY_PROJECT_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
+  { name: 'study_projects.study_id', query: `SELECT COUNT(*) AS n FROM _import_study_projects c WHERE NOT EXISTS (SELECT 1 FROM _import_studies p WHERE p.id = c.study_id)` },
+  { name: 'study_projects.project_id', query: `SELECT COUNT(*) AS n FROM _import_study_projects c WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id)` },
+  { name: 'study_projects.fenced', query: `SELECT COUNT(*) AS n FROM _import_study_projects c WHERE EXISTS (SELECT 1 FROM deletion_fences f WHERE f.kind = 'study' AND f.target_id = c.study_id)` },
+];
+
+/** Converts staged format 1..5 rows into Schema 6 inside the finalize transaction. */
+function convertLegacyImport(ws: WorkspaceContext, schemaVersion: number, now: number): { error: Record<string, number> } | { revokedLinks: number } {
+  const { sql } = ws;
+  ensureLegacyStagingTables(sql);
+  const studyProjectErrors: Record<string, number> = {};
+  for (const check of LEGACY_STUDY_PROJECT_CHECKS) {
+    const count = sql.exec<{ n: number }>(check.query).one().n;
+    if (count > 0) studyProjectErrors[check.name] = count;
+  }
+  if (Object.keys(studyProjectErrors).length > 0) return { error: studyProjectErrors };
+
+  const revokedLinks = schemaVersion < LINK_REVOCATION_SCHEMA
+    ? sql.exec(
+        `UPDATE participant_links
+            SET revoked_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+          WHERE revoked_at IS NULL
+            AND study_revision < (SELECT revision FROM _import_studies WHERE _import_studies.id = participant_links.study_id)`,
+      ).rowsWritten
+    : 0;
+
+  sql.exec(
+    `UPDATE _import_studies SET project_id = (
+       SELECT sp.project_id FROM _import_study_projects sp JOIN projects p ON p.id = sp.project_id WHERE sp.study_id = _import_studies.id
+     ) WHERE project_id IS NULL`,
+  );
+  if (sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM _import_studies WHERE project_id IS NULL`).one().n > 0) {
+    const projectId = crypto.randomUUID();
+    sql.exec(`INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`, projectId, UNFILED_PROJECT_NAME, now, now);
+    sql.exec(`UPDATE _import_studies SET project_id = ? WHERE project_id IS NULL`, projectId);
+  }
+
+  const inputs = conversionInputsFromEnv(ws.env);
+  type LegacyStudy = {
+    id: string;
+    config_json: string | null;
+    revision: number;
+    created_at: number;
+    updated_at: number;
+    sample_fixture: number;
+    project_id: string;
+    collecting: string;
+    next_interview_number: number;
+  };
+  for (const row of sql.exec<LegacyStudy>(`SELECT * FROM _import_studies ORDER BY id`).toArray()) {
+    if (row.config_json !== null) {
+      const config = JSON.parse(row.config_json) as StudyConfig;
+      const protocol = inputs.upgradeProtocol(config, {
+        defaultModel: inputs.defaultModel,
+        transport: inputs.transport,
+        readingLanguage: inputs.readingLanguage,
+      });
+      const revision = row.revision + 1;
+      const collecting = config.linksEnabled === false || storedModelOf(config) === null ? 'paused' : 'open';
+      sql.exec(
+        `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, ?, ?, NULL, ?)`,
+        row.id, revision, now, JSON.stringify(protocol),
+      );
+      sql.exec(
+        `INSERT INTO studies (id, revision, created_at, updated_at, sample_fixture, project_id, collecting, next_interview_number)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id, revision, row.created_at, row.updated_at, row.sample_fixture, row.project_id, collecting, row.next_interview_number,
+      );
+    } else {
+      sql.exec(
+        `INSERT INTO studies (id, revision, created_at, updated_at, sample_fixture, project_id, collecting, next_interview_number)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id, row.revision, row.created_at, row.updated_at, row.sample_fixture, row.project_id, row.collecting, row.next_interview_number,
+      );
+    }
+  }
+
+  for (const { id } of sql.exec<{ id: string }>(`SELECT id FROM studies ORDER BY id`).toArray()) {
+    sql.exec(
+      `UPDATE interviews SET number = numbered.n
+         FROM (SELECT i.id, ROW_NUMBER() OVER (ORDER BY i.created_at, i.id) - 1
+                      + (SELECT next_interview_number FROM studies WHERE id = ?) AS n
+                 FROM interviews i WHERE i.study_id = ? AND i.number IS NULL) AS numbered
+        WHERE interviews.id = numbered.id`,
+      id, id,
+    );
+    sql.exec(
+      `UPDATE studies SET next_interview_number = MAX(next_interview_number,
+         1 + COALESCE((SELECT MAX(number) FROM interviews WHERE study_id = ?), 0)) WHERE id = ?`,
+      id, id,
+    );
+  }
+  dropLegacyStagingTables(sql);
+  return { revokedLinks };
+}
 
 /** Records whose stored JSON a reader cannot use: a version whose protocol does not project, a key that is not its target's. */
 function unreadableRecords(sql: SqlStorage): Record<string, number> {
@@ -763,22 +902,29 @@ export function danglingReferences(sql: SqlStorage): Record<string, number> {
 
 function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifestDigest: string, now: number): Rpc.BackupImportOutcome {
   const accepted = acceptedChunks(ws.sql);
-  for (const family of BACKUP_FAMILIES) {
-    const described = manifest.families.find((candidate) => candidate.name === family.name)
-      ?? { count: 0, chunks: [] }; // Validated v1/v2 manifests omit only their unreleased families.
-    const chunks = (accepted.get(family.name) ?? []).slice().sort((a, b) => a.index - b.index);
+  const expectedFamilies = backupFamiliesForVersion(manifest.formatVersion) ?? BACKUP_FAMILY_NAMES;
+  for (const familyName of expectedFamilies) {
+    const described = manifest.families.find((candidate) => candidate.name === familyName)
+      ?? { count: 0, chunks: [] };
+    const chunks = (accepted.get(familyName) ?? []).slice().sort((a, b) => a.index - b.index);
     if (chunks.length !== described.chunks.length || chunks.some((chunk, position) => chunk.index !== position)) {
-      return reject('chunk-missing', { [`${family.name}.chunks`]: chunks.length, [`${family.name}.expected`]: described.chunks.length });
+      return reject('chunk-missing', { [`${familyName}.chunks`]: chunks.length, [`${familyName}.expected`]: described.chunks.length });
     }
     const imported = chunks.reduce((sum, chunk) => sum + chunk.rows, 0);
     const expected = described.count;
-    if (imported !== expected) return reject('count-mismatch', { [`${family.name}.expected`]: expected, [`${family.name}.imported`]: imported });
-    const stored = family.name === 'workspace_meta' ? imported : countRows(ws.sql, family.name);
-    if (stored !== expected) return reject('count-mismatch', { [`${family.name}.expected`]: expected, [`${family.name}.stored`]: stored });
+    if (imported !== expected) return reject('count-mismatch', { [`${familyName}.expected`]: expected, [`${familyName}.imported`]: imported });
+    const table = importTargetTable(familyName, manifest.formatVersion);
+    const stored = familyName === 'workspace_meta' ? imported : tableExists(ws.sql, table) ? countRows(ws.sql, table) : 0;
+    if (stored !== expected) return reject('count-mismatch', { [`${familyName}.expected`]: expected, [`${familyName}.stored`]: stored });
+  }
+  let revokedLinks = 0;
+  if (manifest.formatVersion < 6) {
+    const converted = convertLegacyImport(ws, manifest.schemaVersion, now);
+    if ('error' in converted) return reject('reference-invalid', converted.error);
+    revokedLinks = converted.revokedLinks;
   }
   const dangling = danglingReferences(ws.sql);
   if (Object.keys(dangling).length > 0) return reject('reference-invalid', dangling);
-  const revokedLinks = manifest.schemaVersion < LINK_REVOCATION_SCHEMA ? ws.sql.exec(REVOKE_REPLACED_LINKS).rowsWritten : 0;
   const counts = Object.fromEntries(manifest.families.map((family) => [family.name, family.count]));
   audit(ws.sql, now, 'import.finalize', { manifestDigest, counts, revokedLinks });
   logOperator('backup.import');
@@ -883,12 +1029,15 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
         const keys = new Set<string>();
         for (const row of rows) {
           const key = JSON.stringify(family.key.map((column) => row[column]));
-          if (keys.has(key) || keyExists(ws.sql, family, row)) return reject('duplicate-identity', { rows: rows.length });
+          if (keys.has(key) || keyExists(ws.sql, family, row, manifest.formatVersion)) {
+            return reject('duplicate-identity', { rows: rows.length });
+          }
           keys.add(key);
         }
       }
 
       if (progress.status === 'none') {
+        if (manifest.formatVersion < 6) ensureLegacyStagingTables(ws.sql);
         audit(ws.sql, input.now, 'import.begin', {
           manifestDigest,
           formatVersion: manifest.formatVersion,
@@ -909,12 +1058,16 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
           input.now,
         );
       } else {
+        if (manifest.formatVersion < 6 && LEGACY_STAGE_FAMILIES.has(family.name)) {
+          ensureLegacyStagingTables(ws.sql);
+        }
         // A column newer than the backup takes its default, or the value 5.x rows were given by migration 5.
         const filled: Array<Record<string, string | number | null>> = family.name === 'participant_links' && manifest.formatVersion < 5
           ? rows.map((row) => ({ ...row, label: defaultLinkLabel(row.created_at as number) }))
           : rows;
         const columns = Object.keys(filled[0] ?? {});
-        const statement = `INSERT INTO ${family.name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
+        const targetTable = importTargetTable(family.name, manifest.formatVersion);
+        const statement = `INSERT INTO ${targetTable} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
         for (const row of filled) ws.sql.exec(statement, ...columns.map((column) => row[column]));
         // Imported rows change what a backup or researcher export taken in
         // recovery would read: the watermark must move with them.

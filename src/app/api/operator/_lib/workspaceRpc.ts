@@ -14,7 +14,8 @@ export type OperatorRpcMethod =
   | 'exportBackupPage'
   | 'importBackupChunk'
   | 'activateRecoveryEpoch'
-  | 'restoreToBookmark';
+  | 'restoreToBookmark'
+  | 'bootstrapOwner';
 
 export type OperatorReply = { status: string } & Record<string, unknown>;
 

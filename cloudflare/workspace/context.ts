@@ -5,10 +5,6 @@
 // transactions, the outbox and its single alarm; provider execution happens
 // in the Queue consumer.
 
-import type {
-  AnalysisJobState,
-  FrozenAnalysisInput,
-} from '../../src/lib/storage/analysisProtocol';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/analysisProtocol';
 import {
   OPERATION_STATES,
@@ -77,7 +73,7 @@ export type GateResult =
 /**
  * Identity, recovery epoch and maintenance checks performed at every RPC
  * entry. Reads are allowed under an epoch mismatch so an operator can inspect
- * a restored workspace; every write and job operation is refused.
+ * a restored workspace; every write and run operation is refused.
  */
 export function gate(ws: WorkspaceContext, operation: OperationClass): GateResult {
   const meta = readMeta(ws.sql);
@@ -121,68 +117,12 @@ export async function armAlarmNoLaterThan(storage: DurableObjectStorage, dueAt: 
   }
 }
 
-/** Earliest pending job or run wake-up, or null when no nonterminal work needs one. */
+/** Earliest pending run wake-up, or null when no nonterminal work needs one. */
 export function earliestJobDue(sql: SqlStorage): number | null {
   const row = sql
-    .exec<{ due: number | null }>(
-      `SELECT MIN(due) AS due FROM (
-         SELECT MIN(next_due_at) AS due FROM analysis_jobs WHERE next_due_at IS NOT NULL
-         UNION ALL
-         SELECT MIN(next_due_at) AS due FROM analysis_runs WHERE next_due_at IS NOT NULL
-       )`,
-    )
+    .exec<{ due: number | null }>(`SELECT MIN(next_due_at) AS due FROM analysis_runs WHERE next_due_at IS NOT NULL`)
     .one();
   return typeof row.due === 'number' ? row.due : null;
-}
-
-export type AllocateGenerationInput = {
-  interviewId: string;
-  generation: number;
-  jobId: string;
-  recoveryEpoch: string;
-  frozen: FrozenAnalysisInput;
-  now: number;
-};
-
-/**
- * Insert a pending generation and point the interview's analysis projection
- * at it. Callers run this inside `storage.transaction(async)` after checking
- * that no active generation exists, then arm the alarm for the returned due
- * time before the transaction commits.
- */
-export function allocateGeneration(ws: WorkspaceContext, input: AllocateGenerationInput): number {
-  const dueAt = input.now;
-  ws.sql.exec(
-    `INSERT INTO analysis_jobs (
-       job_id, interview_id, generation, recovery_epoch, state, input_json,
-       requested_provider, requested_model, allocated_at, updated_at,
-       dispatch_state, dispatch_attempts, next_due_at
-     ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 'unsent', 0, ?)`,
-    input.jobId,
-    input.interviewId,
-    input.generation,
-    input.recoveryEpoch,
-    JSON.stringify(input.frozen),
-    input.frozen.requestedProvider,
-    input.frozen.requestedModel,
-    input.now,
-    input.now,
-    dueAt,
-  );
-  ws.sql.exec(
-    `UPDATE analysis
-        SET status = 'pending', current_generation = ?, failure_kind = NULL,
-            recovery_required = 0, updated_at = ?
-      WHERE interview_id = ?`,
-    input.generation,
-    input.now,
-    input.interviewId,
-  );
-  return dueAt;
-}
-
-export function jobStateIsActive(state: AnalysisJobState): boolean {
-  return state === 'pending' || state === 'claimed' || state === 'started';
 }
 
 /**

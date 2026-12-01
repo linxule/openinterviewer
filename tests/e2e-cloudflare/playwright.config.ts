@@ -29,7 +29,7 @@ export default defineConfig({
   webServer: {
     command: `node tests/e2e-cloudflare/server.mjs ${PORT}`,
     cwd: ROOT,
-    url: `${BASE_URL}/login`,
+    url: `${BASE_URL}/api/health/ready`,
     reuseExistingServer: false,
     timeout: 180_000,
     stdout: 'pipe',

@@ -25,7 +25,7 @@ import {
   isWorkersDevOrigin,
   parseProviderList,
   requiredSecretNames,
-  validateAnalysisLanguage,
+  validateAccessSettings,
   validateJurisdiction,
   validateOrigin,
   validateProvider,
@@ -50,7 +50,7 @@ import { printVerification, summarizeVerification } from './report.mjs';
 const refuse = (message, hints = []) => new InstallerError(message, { exitCode: REFUSED, hints });
 const now = () => new Date().toISOString();
 
-const UPDATE_ONLY_OPTIONS = ['change-provider', 'add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'rotate-admin-password', 'forget-provider-key'];
+const UPDATE_ONLY_OPTIONS = ['change-provider', 'change-access', 'add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'forget-provider-key'];
 
 /**
  * The provider keys to bind: the receipt's on resume, otherwise
@@ -66,12 +66,15 @@ function requestedProviderKeys(options, receipt) {
 function checkArguments(ctx, receipt) {
   const { options } = ctx;
   for (const name of UPDATE_ONLY_OPTIONS) {
-    if (options[name] !== undefined) throw refuse(`--${name} is an update option; apply and resume never change provider keys, the provider or the administrator password`);
+    if (options[name] !== undefined) throw refuse(`--${name} is an update option; apply and resume never change provider keys, the provider or Access settings`);
   }
   if (options.provider !== undefined) validateProvider(options.provider);
-  if (options['analysis-language'] !== undefined) validateAnalysisLanguage(options['analysis-language']);
   if (options.jurisdiction !== undefined) validateJurisdiction(options.jurisdiction);
   const origin = options.origin !== undefined ? validateOrigin(options.origin) : null;
+  const anyAccessOption =
+    options['access-team-domain'] !== undefined
+    || options['access-aud'] !== undefined
+    || options['access-operator-aud'] !== undefined;
   if (!receipt) {
     if (ctx.command === 'resume') {
       throw refuse(`no receipt at ${ctx.paths.receipt}: there is nothing to resume`, ['Start a fresh installation with apply.']);
@@ -83,9 +86,44 @@ function checkArguments(ctx, receipt) {
         'The jurisdiction fixes where the Durable Object stores data and cannot be changed by update.',
       ]);
     }
-    return origin;
+    if (!options['access-team-domain'] || !options['access-aud'] || !options['access-operator-aud']) {
+      throw refuse(
+        'a fresh installation needs --access-team-domain <team.cloudflareaccess.com>, --access-aud <aud> and --access-operator-aud <aud>',
+      );
+    }
+    return {
+      origin,
+      access: validateAccessSettings({
+        teamDomain: options['access-team-domain'],
+        aud: options['access-aud'],
+        operatorAud: options['access-operator-aud'],
+      }),
+    };
   }
   assertNoPendingChange(receipt);
+  let access = receipt.access ?? null;
+  if (anyAccessOption) {
+    const requestedAccess = validateAccessSettings({
+      teamDomain: options['access-team-domain'] ?? receipt.access?.teamDomain,
+      aud: options['access-aud'] ?? receipt.access?.aud,
+      operatorAud: options['access-operator-aud'] ?? receipt.access?.operatorAud,
+    });
+    if (
+      receipt.access
+      && (requestedAccess.teamDomain !== receipt.access.teamDomain
+        || requestedAccess.aud !== receipt.access.aud
+        || requestedAccess.operatorAud !== receipt.access.operatorAud)
+    ) {
+      throw refuse('the Cloudflare Access settings differ from the receipt', [
+        'Change Cloudflare Access settings on a completed installation with update --change-access.',
+      ]);
+    }
+    access = requestedAccess;
+  } else if (!access) {
+    throw refuse(
+      'this receipt has no Cloudflare Access settings recorded; pass --access-team-domain, --access-aud and --access-operator-aud',
+    );
+  }
   if (options['provider-keys'] !== undefined) {
     const given = parseProviderList(options['provider-keys'], '--provider-keys');
     if (given.join(',') !== receipt.providerKeys.join(',')) {
@@ -93,12 +131,6 @@ function checkArguments(ctx, receipt) {
         'Add a key to a completed installation with update --add-provider-key <provider>.',
       ]);
     }
-  }
-  if (options['analysis-language'] !== undefined
-    && validateAnalysisLanguage(options['analysis-language']) !== (receipt.analysisLanguage ?? null)) {
-    throw refuse(`--analysis-language ${options['analysis-language']} differs from the installation's analysis language ${receipt.analysisLanguage ?? 'en'}`, [
-      'Change the analysis language of a completed installation with update --analysis-language <code>.',
-    ]);
   }
   if (options.provider && options.provider !== receipt.provider) {
     throw refuse(`--provider ${options.provider} differs from the installed provider ${receipt.provider}`, [
@@ -114,7 +146,7 @@ function checkArguments(ctx, receipt) {
   if (origin && origin !== receipt.origin && receipt.phases.origin) {
     throw refuse(`the origin is fixed at ${receipt.origin}; changing it is a separate operation, not a resume`);
   }
-  return origin;
+  return { origin, access };
 }
 
 async function collectSecretInput(ctx, receipt, providerKeys) {
@@ -148,7 +180,7 @@ export async function applyCommand(ctx) {
   const { options, out } = ctx;
   let receipt = readReceipt(ctx.paths.receipt);
   const fresh = !receipt;
-  const explicitOrigin = checkArguments(ctx, receipt);
+  const { origin: explicitOrigin, access } = checkArguments(ctx, receipt);
   if (!options.yes) throw refuse('--yes is required to confirm the reviewed plan (run plan first)');
 
   if (receipt && !firstIncompletePhase(receipt)) {
@@ -160,13 +192,13 @@ export async function applyCommand(ctx) {
 
   const release = acquireLock(ctx.paths.lock);
   try {
-    return await runPhases(ctx, { receipt, fresh, explicitOrigin });
+    return await runPhases(ctx, { receipt, fresh, explicitOrigin, access });
   } finally {
     release();
   }
 }
 
-async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }) {
+async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin, access }) {
   const { options, out, registry } = ctx;
   let receipt = initialReceipt;
   const wrangler = wranglerFor(ctx);
@@ -244,7 +276,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
       providerKeys,
       origin: explicitOrigin ?? '',
       bootstrap: options['import-target'] ? 'recovery' : 'open',
-      analysisLanguage: options['analysis-language'] !== undefined ? validateAnalysisLanguage(options['analysis-language']) : null,
+      access,
     });
     receipt.secrets.epochGeneratedAt = now();
     markPhase(receipt, 'preflight');
@@ -253,6 +285,7 @@ async function runPhases(ctx, { receipt: initialReceipt, fresh, explicitOrigin }
     saveReceipt(ctx, receipt);
   } else {
     markPhase(receipt, 'preflight');
+    if (!receipt.access && access) receipt.access = access;
     if (explicitOrigin && explicitOrigin !== receipt.origin) {
       receipt.origin = explicitOrigin;
       receipt.originSource = 'explicit';

@@ -1,34 +1,33 @@
-// Production-artifact API journeys.
+// Production-artifact API journeys (6.0).
 // Each journey runs the prebuilt Worker from dist/cloudflare/artifact through
-// wrangler's createTestHarness: real OpenNext handlers, the real WorkspaceStore
-// on local SQLite, its real alarm and the local Queue consumer. The test acts
-// only as the browser clients in src/services do; background analysis runs
-// with no client action. Outbound Worker requests reach this Node process,
-// where synthetic fixtures answer in each provider's wire format and every
-// other destination is refused and recorded (harness.ts). Every provider runs
-// through the installation's Cloudflare AI Gateway, whose synthetic ids come
-// from the artifact config and whose synthetic Run token from the harness.
+// wrangler's createTestHarness: real OpenNext handlers, real Cloudflare Access
+// RS256 verification against the JWKS fixture, the real WorkspaceStore on local
+// SQLite, its real alarm and the local Queue consumer. Outbound Worker requests
+// reach this Node process, where synthetic fixtures answer in each provider's
+// wire format and every other destination is refused and recorded (harness.ts).
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  ARTIFACT_WORKER_DIR,
-  cookieFrom,
-  startArtifact,
-  SYNTHETIC_SECRETS,
-  type ArtifactHarness,
-} from './harness';
-import {
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
 } from '../../src/types';
+import { syntheticProtocol } from '../cloudflare-restart/synthetic.mjs';
+import {
+  ARTIFACT_WORKER_DIR,
+  cookieStartingWith,
+  OWNER_EMAIL,
+  startArtifact,
+  SYNTHETIC_SECRETS,
+  type ArtifactHarness,
+} from './harness';
 
 type Provider = 'openai' | 'claude' | 'gemini' | 'openrouter';
-type Operation = 'greeting' | 'interview' | 'synthesis' | 'unclassified';
+type Operation = 'opening' | 'answer' | 'reading' | 'unclassified';
 type ProviderCall = {
   operation: Operation;
   method: string;
@@ -53,8 +52,6 @@ type ProviderSpec = {
   routedProvider?: string;
 };
 
-// Endpoints the locked SDKs call (src/lib/providers/*): OpenAI Responses,
-// Anthropic Messages, Gemini Interactions, OpenRouter chat completions.
 const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
   openai: {
     gatewayPath: '/openai/responses',
@@ -91,13 +88,11 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
   },
 };
 
-// The synthetic gateway settings of cloudflare/test/wrangler.artifact.jsonc and harness.ts.
 const GATEWAY_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const GATEWAY_ID = 'oi-artifact-test';
 const GATEWAY_TOKEN = SYNTHETIC_SECRETS.CF_AI_GATEWAY_TOKEN;
 const GATEWAY_HOST = 'gateway.ai.cloudflare.com';
 
-/** Written out here, not imported, so the test does not share the Worker's constant. */
 const EXPECTED_CF_AIG_HEADERS = {
   'cf-aig-authorization': `Bearer ${GATEWAY_TOKEN}`,
   'cf-aig-collect-log': 'false',
@@ -117,22 +112,44 @@ const GREETING = 'Tell me how you return to a saved research document.';
 const ANSWER = 'I keep a short project note so I remember why I saved the document.';
 const CLOSING = 'Thank you. That completes our conversation.';
 const INSIGHT = 'Project notes preserve the reason for saving.';
-const SYNTHESIS = {
-  statedPreferences: ['A short project note'],
-  revealedPreferences: ['Context before rereading'],
-  themes: [{ theme: 'Remembering context', frequency: 1, evidenceRefs: [{ quote: ANSWER, turnIndex: 1 }] }],
-  contradictions: [],
-  keyInsights: [INSIGHT],
-  bottomLine: INSIGHT,
+
+const OPENING_REPLY = {
+  next: 'continue',
+  text: GREETING,
+  asks: null,
+  covered: [],
+  revisit: [],
+  profile: [],
 };
-const INTERVIEW_TURN = {
-  message: CLOSING,
-  questionAddressed: 0,
-  phaseTransition: 'wrap-up',
-  profileUpdates: [],
-  shouldConclude: true,
+
+const CLOSING_REPLY = {
+  next: 'end',
+  text: CLOSING,
+  asks: null,
+  covered: [],
+  revisit: [],
+  profile: [],
 };
-const BEHAVIOR = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
+
+const CONTINUE_REPLY = {
+  next: 'continue',
+  text: 'Tell me more.',
+  asks: null,
+  covered: [],
+  revisit: [],
+  profile: [],
+};
+
+const READING_REPLY = {
+  summary: INSIGHT,
+  passages: [{
+    turn: 2,
+    quote: ANSWER,
+    codeId: null,
+    proposedCode: 'Remembering context',
+    reason: 'Describes why the note is kept.',
+  }],
+};
 
 // ---------- Provider fixtures (wire format per adapter) ----------
 
@@ -145,7 +162,6 @@ function at(value: unknown, ...keys: string[]): unknown {
   return current;
 }
 
-/** The structured-output schema each adapter sends, where it sends it. */
 function schemaProperties(provider: Provider, body: unknown): Record<string, unknown> | null {
   const schema = provider === 'openai' ? at(body, 'text', 'format', 'schema')
     : provider === 'claude' ? at(body, 'output_config', 'format', 'schema')
@@ -158,12 +174,11 @@ function schemaProperties(provider: Provider, body: unknown): Record<string, unk
 function classify(provider: Provider, body: unknown, raw: string): Operation {
   if (!body || typeof body !== 'object') return 'unclassified';
   const properties = schemaProperties(provider, body);
-  if (properties === null) {
-    // A greeting is plain text: no structured-output schema anywhere in the request.
-    return /"(?:statedPreferences|shouldConclude|commonThemes)"/.test(raw) ? 'unclassified' : 'greeting';
+  if (!properties) return 'unclassified';
+  if ('summary' in properties && 'passages' in properties) return 'reading';
+  if ('next' in properties && 'text' in properties) {
+    return raw.includes('Nothing yet. What you write opens the interview.') ? 'opening' : 'answer';
   }
-  if ('statedPreferences' in properties) return 'synthesis';
-  if ('shouldConclude' in properties) return 'interview';
   return 'unclassified';
 }
 
@@ -206,11 +221,12 @@ function responseBody(provider: Provider, text: string): unknown {
   }
 }
 
-/**
- * Answers greeting, interview turn and synthesis in the provider's shape at
- * its gateway path; records every call.
- */
-function installProviderFixture(app: ArtifactHarness, provider: Provider): ProviderCall[] {
+function installProviderFixture(
+  app: ArtifactHarness,
+  provider: Provider,
+  options: { concludeOnAnswer?: boolean } = {},
+): ProviderCall[] {
+  const concludeOnAnswer = options.concludeOnAnswer ?? true;
   const spec = PROVIDERS[provider];
   const route = providerRoute(provider);
   const calls: ProviderCall[] = [];
@@ -234,8 +250,12 @@ function installProviderFixture(app: ArtifactHarness, provider: Provider): Provi
     if (request.method !== 'POST' || url.pathname !== route.path || operation === 'unclassified') {
       return Response.json({ error: { message: 'unexpected synthetic request', type: 'invalid_request_error' } }, { status: 400 });
     }
-    const text = operation === 'greeting' ? GREETING : JSON.stringify(operation === 'interview' ? INTERVIEW_TURN : SYNTHESIS);
-    return Response.json(responseBody(provider, text));
+    const payload = operation === 'opening'
+      ? OPENING_REPLY
+      : operation === 'answer'
+        ? (concludeOnAnswer ? CLOSING_REPLY : CONTINUE_REPLY)
+        : READING_REPLY;
+    return Response.json(responseBody(provider, JSON.stringify(payload)));
   });
   return calls;
 }
@@ -264,123 +284,111 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   return await response.json() as Record<string, unknown>;
 }
 
-async function signIn(app: ArtifactHarness): Promise<string> {
-  const response = await sendJson(app, '/api/auth', 'POST', { password: SYNTHETIC_SECRETS.ADMIN_PASSWORD });
+async function bootstrapOwner(app: ArtifactHarness, email = OWNER_EMAIL): Promise<void> {
+  const response = await sendJson(app, '/api/operator/bootstrap', 'POST', { email }, app.access.operatorHeaders());
   expect(response.status).toBe(200);
-  await response.arrayBuffer();
-  const cookie = cookieFrom(response, 'research-auth');
-  expect(cookie).toBeTruthy();
-  return cookie!;
+  expect(await readJson(response)).toMatchObject({ status: 'created', person: { email, installationOwner: true } });
 }
 
-function studyConfig(provider: Provider, model: string): Record<string, unknown> {
-  return {
-    name: `Synthetic ${provider} artifact study`,
-    description: 'Synthetic fixture study for the production-artifact journeys.',
-    researchQuestion: 'How do people resume research after a break?',
-    coreQuestions: ['How do you return to a saved document?'],
-    topicAreas: ['resuming work'],
-    profileSchema: [],
-    aiBehavior: 'standard',
-    aiProvider: provider,
-    aiModel: model,
-    consentText: 'This synthetic study records your answers for research purposes.',
-  };
+async function rpc(app: ArtifactHarness, method: string, input: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const response = await sendJson(app, '/api/rpc', 'POST', { method, input }, app.access.researcherHeaders());
+  expect(response.status, `rpc ${method}`).toBe(200);
+  return readJson(response);
 }
 
-/** StorageService.saveStudy (create): Idempotency-Key plus config without server-owned fields. */
-async function createStudy(app: ArtifactHarness, researcher: string, provider: Provider, model: string): Promise<string> {
-  const response = await sendJson(app, '/api/studies', 'POST', { config: studyConfig(provider, model) }, {
-    Cookie: researcher,
-    'Idempotency-Key': randomUUID(),
+async function createProjectAndStudy(app: ArtifactHarness, provider: Provider, model: string): Promise<{ projectId: string; studyId: string }> {
+  const projectReply = await rpc(app, 'createProject', {
+    name: `Synthetic ${provider} project`,
+    idempotencyKey: `proj-${provider}-${randomUUID()}`,
   });
-  expect(response.status).toBe(200);
-  const body = await readJson(response) as { study: { id: string; config: { aiProvider: string; aiModel: string } } };
-  expect(body.study.config).toMatchObject({ aiProvider: provider, aiModel: model });
-  return body.study.id;
+  expect(projectReply.status).toBe('created');
+  const projectId = (projectReply.project as { id: string }).id;
+  const studyId = randomUUID();
+  const saved = await rpc(app, 'saveRevision', {
+    projectId,
+    studyId,
+    expectedRevision: 0,
+    protocol: syntheticProtocol(provider, model, `Synthetic ${provider} artifact study`),
+    idempotencyKey: `rev-${provider}-${randomUUID()}`,
+  });
+  expect(saved).toMatchObject({ status: 'saved', revision: 1 });
+  return { projectId, studyId };
 }
 
-async function mintLink(app: ArtifactHarness, researcher: string, studyId: string): Promise<string> {
-  const response = await sendJson(app, '/api/generate-link', 'POST', { studyConfig: { id: studyId } }, { Cookie: researcher });
-  expect(response.status).toBe(200);
-  const body = await readJson(response) as { token: string; url: string };
-  expect(body.url).toBe(`https://workflow.example.test/p/${body.token}`);
-  return body.token;
+async function mintLink(app: ArtifactHarness, studyId: string): Promise<string> {
+  const reply = await rpc(app, 'createLink', { studyId, label: 'Artifact link', expiresAt: null });
+  expect(reply.status).toBe('created');
+  const url = reply.url as string;
+  expect(url).toMatch(/^https:\/\/workflow\.example\.test\/p\/[A-Za-z0-9_-]{43}$/);
+  return url.split('/').pop()!;
 }
 
 type ParticipantSession = { cookie: string; handle: string };
 
-async function exchange(app: ArtifactHarness, code: string): Promise<ParticipantSession> {
-  const response = await send(app, `/api/generate-link?token=${encodeURIComponent(code)}`);
-  expect(response.status).toBe(200);
-  expect(response.headers.get('cache-control')).toBe('no-store');
-  const cookies = response.headers.getSetCookie();
-  expect(cookies).toHaveLength(1);
-  expect(cookies[0]).toMatch(/HttpOnly/i);
-  const body = await readJson(response) as { valid: boolean; data: { sessionHandle: string } };
-  expect(body.valid).toBe(true);
-  expect(body.data).not.toHaveProperty('aiTransport');
-  return { cookie: cookies[0].split(';')[0], handle: body.data.sessionHandle };
+async function enterAndConsent(app: ArtifactHarness, code: string): Promise<ParticipantSession> {
+  const entered = await sendJson(app, '/p/api/enter', 'POST', { code });
+  expect(entered.status).toBe(200);
+  expect(entered.headers.get('cache-control')).toBe('no-store');
+  const enterBody = await readJson(entered) as { status: string; offer: string };
+  expect(enterBody.status).toBe('offered');
+
+  const consented = await sendJson(app, '/p/api/consent', 'POST', { offer: enterBody.offer, language: 'en' });
+  expect(consented.status).toBe(200);
+  expect(consented.headers.get('cache-control')).toBe('no-store');
+  expect(consented.headers.getSetCookie().join(';')).toMatch(/HttpOnly/i);
+  const body = await readJson(consented) as { status: string; handle: string };
+  expect(body.status).toBe('started');
+  const sessionCookie = cookieStartingWith(consented, 'participant-session-');
+  expect(sessionCookie).toBeTruthy();
+  expect(sessionCookie!.suffix).toBe(body.handle);
+  return { cookie: sessionCookie!.cookie, handle: body.handle };
 }
 
-/** buildParticipantOrPreviewHeaders: the session selector accompanies the HttpOnly cookie. */
-function participantPost(app: ArtifactHarness, session: ParticipantSession, pathname: string, body: unknown): Promise<Response> {
-  return sendJson(app, pathname, 'POST', body, { Cookie: session.cookie, [PARTICIPANT_SESSION_HEADER]: session.handle });
-}
-
-async function consent(app: ArtifactHarness, session: ParticipantSession, studyId: string): Promise<void> {
-  const response = await participantPost(app, session, '/api/consent', { studyId });
-  expect(response.status).toBe(200);
-  expect(await readJson(response)).toMatchObject({ success: true, preview: false });
-}
-
-type Message = { id: string; role: 'ai' | 'user'; content: string; timestamp: number };
-
-async function save(app: ArtifactHarness, session: ParticipantSession, studyId: string, transcript: Message[]): Promise<string> {
-  const response = await participantPost(app, session, '/api/interviews/save', {
-    id: 'browser-id',
-    studyId,
-    transcript,
-    participantProfile: null,
-    behaviorData: BEHAVIOR,
-    createdAt: transcript[0].timestamp,
-    completedAt: Date.now(),
-    status: 'completed',
+function participantPost(app: ArtifactHarness, session: ParticipantSession, pathname: string, body?: unknown): Promise<Response> {
+  return send(app, pathname, {
+    method: 'POST',
+    headers: {
+      Cookie: session.cookie,
+      [PARTICIPANT_SESSION_HEADER]: session.handle,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  expect(response.status).toBe(200);
-  const interviewId = `session-${session.handle}`;
-  expect(await readJson(response)).toEqual({ success: true, id: interviewId, created: true });
-  return interviewId;
 }
 
-function analyzePath(studyId: string, interviewId: string): string {
-  return `/api/interviews/${encodeURIComponent(interviewId)}/analyze?studyId=${encodeURIComponent(studyId)}`;
-}
+type ReadingItem = {
+  id: string;
+  interviewId: string;
+  runId: string;
+  summary: string | null;
+  generation: number;
+  specRevision: number;
+  state: string;
+  execution: { release: string; model: string | null; routedProvider: string | null } | null;
+};
 
-type AnalysisBody = { status: string; generation: number; phase?: string; failureKind?: string; recoveryRequired?: boolean };
-
-/**
- * getInterviewAnalysisStatus: a read-only GET (no body, no key). Polls until
- * the durable projection leaves pending; never POSTs, so only the alarm and
- * the Queue consumer can make progress.
- */
-async function awaitAnalysis(app: ArtifactHarness, researcher: string, studyId: string, interviewId: string): Promise<AnalysisBody> {
+async function awaitReading(app: ArtifactHarness, interviewId: string): Promise<{ reading: ReadingItem; passages: Array<Record<string, unknown>> }> {
   const deadline = Date.now() + 60_000;
   for (;;) {
-    const response = await send(app, analyzePath(studyId, interviewId), { headers: { Cookie: researcher }, cache: 'no-store' });
-    expect(response.status).toBe(200);
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    const body = await readJson(response) as AnalysisBody;
-    if (body.status !== 'pending') return body;
-    expect(body.generation).toBe(1);
-    expect(['queued', 'running']).toContain(body.phase);
-    if (Date.now() > deadline) throw new Error('analysis still pending after 60 s');
+    const body = await rpc(app, 'listReadings', { interviewId }) as {
+      status: string;
+      readings: ReadingItem[];
+      passages: Array<Record<string, unknown>>;
+    };
+    expect(body.status).toBe('readings');
+    const latest = body.readings.at(-1);
+    if (latest && latest.state !== 'pending' && latest.state !== 'claimed' && latest.state !== 'started') {
+      return { reading: latest, passages: body.passages };
+    }
+    if (Date.now() > deadline) throw new Error('reading still pending after 60 s');
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }
 
-async function exportZip(app: ArtifactHarness, researcher: string): Promise<{ zip: JSZip; bytes: number }> {
-  const response = await send(app, '/api/interviews/export', { headers: { Cookie: researcher } });
+async function exportStudyZip(app: ArtifactHarness, studyId: string): Promise<{ zip: JSZip; bytes: number }> {
+  const response = await send(app, `/api/export/studies/${encodeURIComponent(studyId)}`, {
+    headers: app.access.researcherHeaders(),
+  });
   expect(response.status).toBe(200);
   expect(response.headers.get('content-type')).toBe('application/zip');
   expect(response.headers.get('cache-control')).toContain('no-store');
@@ -388,22 +396,17 @@ async function exportZip(app: ArtifactHarness, researcher: string): Promise<{ zi
   return { zip: await JSZip.loadAsync(buffer), bytes: buffer.byteLength };
 }
 
-function interviewEntries(zip: JSZip): string[] {
-  return Object.keys(zip.files).filter((name) => /^\d{3}_\d{4}-\d{2}-\d{2}_[A-Za-z0-9_-]{1,8}\.json$/.test(name));
-}
-
 function logText(app: ArtifactHarness): string {
   return app.harness.getLogs().map((log) => log.message).join('\n');
 }
 
-// ---------- 1. One full journey per provider ----------
+// ---------- 1. One full 6.0 journey per provider ----------
 
 describe.each(Object.keys(PROVIDERS) as Provider[])('%s journey through the production artifact', (provider) => {
   const spec = PROVIDERS[provider];
   const route = providerRoute(provider);
   let app: ArtifactHarness;
   let calls: ProviderCall[];
-  let researcher: string;
   let studyId: string;
   let interviewId: string;
   let outboundStart: number;
@@ -415,6 +418,7 @@ describe.each(Object.keys(PROVIDERS) as Provider[])('%s journey through the prod
       secrets: { [spec.keyName]: spec.key },
     });
     calls = installProviderFixture(app, provider);
+    await bootstrapOwner(app);
     outboundStart = app.outbound.length;
   });
 
@@ -423,96 +427,101 @@ describe.each(Object.keys(PROVIDERS) as Provider[])('%s journey through the prod
     await app?.close();
   });
 
-  it(`${provider}: a participant saves and analysis completes in the background with exactly one synthesis request`, async () => {
+  it(`${provider}: a participant converses through /p/api and queued reading completes in the background with one reading request`, async () => {
     expect(spec.studyModel).not.toBe(spec.defaultModel);
     const readiness = await readJson(await send(app, '/api/config/readiness'));
     expect(readiness).toEqual({ ready: true, errors: [] });
 
-    researcher = await signIn(app);
-    // the Worker holds only this provider's key.
-    const status = await send(app, '/api/config/status', { headers: { Cookie: researcher } });
-    expect(status.status).toBe(200);
-    expect(await readJson(status)).toMatchObject({
-      hasOpenAiKey: provider === 'openai',
-      hasAnthropicKey: provider === 'claude',
-      hasGeminiKey: provider === 'gemini',
-      hasOpenRouterKey: provider === 'openrouter',
+    const instReadiness = await send(app, '/api/installation/readiness', { headers: app.access.researcherHeaders() });
+    expect(instReadiness.status).toBe(200);
+    expect(await readJson(instReadiness)).toMatchObject({
+      status: 'readiness',
+      ready: true,
+      providers: {
+        openai: provider === 'openai',
+        anthropic: provider === 'claude',
+        gemini: provider === 'gemini',
+        openrouter: provider === 'openrouter',
+      },
     });
 
-    studyId = await createStudy(app, researcher, provider, spec.studyModel);
-    const code = await mintLink(app, researcher, studyId);
-    const session = await exchange(app, code);
-    await consent(app, session, studyId);
+    ({ studyId } = await createProjectAndStudy(app, provider, spec.studyModel));
+    const code = await mintLink(app, studyId);
+    const session = await enterAndConsent(app, code);
 
-    const greeting = await participantPost(app, session, '/api/greeting', {});
-    expect(greeting.status).toBe(200);
-    expect(await readJson(greeting)).toEqual({ greeting: GREETING });
+    const opening = await participantPost(app, session, '/p/api/turn', { kind: 'opening' });
+    expect(opening.status).toBe(200);
+    expect(await readJson(opening)).toMatchObject({
+      status: 'recorded',
+      turns: [{ seq: 1, role: 'interviewer', text: GREETING }],
+    });
 
-    const t0 = Date.now() - 60_000;
-    const history: Message[] = [
-      { id: 'm1', role: 'ai', content: GREETING, timestamp: t0 },
-      { id: 'm2', role: 'user', content: ANSWER, timestamp: t0 + 20_000 },
-    ];
-    const turn = await participantPost(app, session, '/api/interview', {
-      history,
-      participantProfile: null,
-      questionProgress: { questionsAsked: [], total: 1, currentPhase: 'core-questions', isComplete: false },
+    const turn = await participantPost(app, session, '/p/api/turn', {
+      kind: 'answer',
+      messageId: 'msg-00000001',
+      text: ANSWER,
     });
     expect(turn.status).toBe(200);
-    expect(await readJson(turn)).toMatchObject({ message: CLOSING, shouldConclude: true });
+    expect(await readJson(turn)).toMatchObject({
+      status: 'recorded',
+      ended: { how: 'concluded' },
+      turns: [
+        { seq: 2, role: 'participant', text: ANSWER },
+        { seq: 3, role: 'interviewer', text: CLOSING },
+      ],
+    });
 
-    expect(countOf(calls, 'synthesis')).toBe(0);
-    interviewId = await save(app, session, studyId, [
-      ...history,
-      { id: 'm3', role: 'ai', content: CLOSING, timestamp: t0 + 40_000 },
-    ]);
+    const listReply = await rpc(app, 'listInterviews', { studyId }) as {
+      status: string;
+      interviews: Array<{ id: string; number: number; ended: { how: string } | null }>;
+    };
+    expect(listReply.status).toBe('interviews');
+    expect(listReply.interviews).toHaveLength(1);
+    expect(listReply.interviews[0]).toMatchObject({ number: 1, ended: { how: 'concluded' } });
+    interviewId = listReply.interviews[0].id;
 
-    expect(await awaitAnalysis(app, researcher, studyId, interviewId)).toEqual({ status: 'complete', generation: 1 });
+    const { reading, passages } = await awaitReading(app, interviewId);
+    expect(reading).toMatchObject({
+      interviewId,
+      generation: 1,
+      specRevision: 1,
+      state: 'complete',
+      summary: INSIGHT,
+      execution: {
+        model: spec.servedModel,
+        routedProvider: spec.routedProvider ?? null,
+      },
+    });
+    expect(passages).toHaveLength(1);
+    expect(passages[0]).toMatchObject({ span: { turn: 2 }, text: ANSWER, code: { proposed: 'Remembering context' } });
 
-    // Exactly one call per operation, each at this provider's gateway path
-    // with the study's explicit model, the Worker's key for this provider and
-    // exactly the six cf-aig-* headers.
-    expect(calls.map((call) => call.operation).sort()).toEqual(['greeting', 'interview', 'synthesis']);
+    expect(calls.map((call) => call.operation).sort()).toEqual(['answer', 'opening', 'reading']);
     for (const call of calls) {
       expect(call).toMatchObject({ method: 'POST', path: route.path, model: spec.studyModel, keyPresented: true });
       expect(call.cfAig).toEqual(EXPECTED_CF_AIG_HEADERS);
     }
-    const synthesisCall = calls.find((call) => call.operation === 'synthesis')!;
-    expect(synthesisCall.body).toContain(ANSWER);
-
-    // an intentional v2 retry of a completed interview reports
-    // already-complete and starts no paid call; polling started none either.
-    const retry = await sendJson(app, analyzePath(studyId, interviewId), 'POST', { expectedGeneration: 1 }, {
-      Cookie: researcher,
-      'Idempotency-Key': randomUUID(),
-    });
-    expect(retry.status).toBe(200);
-    expect(retry.headers.get('cache-control')).toBe('no-store');
-    expect(await readJson(retry)).toEqual({ status: 'already-complete', generation: 1 });
-    expect(countOf(calls, 'synthesis')).toBe(1);
+    const readingCall = calls.find((call) => call.operation === 'reading')!;
+    expect(readingCall.body).toContain(ANSWER);
+    expect(countOf(calls, 'reading')).toBe(1);
   });
 
-  it(`the stored ${provider} interview names the provider, the served model and the gateway; no key, token or participant answer reaches the logs`, async () => {
-    const response = await send(app, `/api/interviews/${encodeURIComponent(interviewId)}?studyId=${encodeURIComponent(studyId)}`, {
-      headers: { Cookie: researcher },
-    });
-    expect(response.status).toBe(200);
-    const { interview } = await readJson(response) as { interview: Record<string, unknown> };
-    expect(interview).toMatchObject({
-      id: interviewId,
-      studyId,
-      aiProvider: provider,
-      aiModel: spec.servedModel,
-      requestedAiModel: spec.studyModel,
-      conductedByProvider: provider,
-      conductedByModel: spec.studyModel,
-      synthesis: SYNTHESIS,
-      analysis: { status: 'complete', generation: 1 },
-    });
-    if (spec.routedProvider) expect(interview.routedProvider).toBe(spec.routedProvider);
-    else expect(interview).not.toHaveProperty('routedProvider');
-    expect(interview.aiTransport).toBe('cloudflare-gateway');
-    expect(interview.analysis).not.toHaveProperty('recoveryRequired', true);
+  it(`the stored ${provider} interview records served turn execution; no key, token or participant answer reaches the logs`, async () => {
+    const found = await rpc(app, 'readInterview', { studyId, number: 1 }) as {
+      status: string;
+      interview: { id: string; ended: { how: string } | null };
+      transcript: { kind: string; turns: Array<{ seq: number; role: string; execution?: Record<string, unknown> }> };
+    };
+    expect(found.status).toBe('found');
+    expect(found.interview).toMatchObject({ id: interviewId, ended: { how: 'concluded' } });
+    expect(found.transcript.kind).toBe('turns');
+    const interviewerTurns = found.transcript.turns.filter((t) => t.role === 'interviewer');
+    expect(interviewerTurns).toHaveLength(2);
+    for (const t of interviewerTurns) {
+      expect(t.execution).toMatchObject({
+        model: spec.servedModel,
+        routedProvider: spec.routedProvider ?? null,
+      });
+    }
 
     const logs = logText(app);
     expect(logs).toContain('"event":"analysis.job"');
@@ -521,23 +530,23 @@ describe.each(Object.keys(PROVIDERS) as Provider[])('%s journey through the prod
     expect(logs).not.toContain(ANSWER);
   });
 
-  it(`the researcher export of the ${provider} workspace is a complete archive`, async () => {
-    const { zip } = await exportZip(app, researcher);
-    const entries = interviewEntries(zip);
-    expect(entries).toHaveLength(1);
-    const exported = JSON.parse(await zip.file(entries[0])!.async('string')) as Record<string, unknown>;
-    expect(exported).toMatchObject({ id: interviewId, aiProvider: provider, aiModel: spec.servedModel, synthesis: SYNTHESIS });
-    expect(zip.file(entries[0].replace(/\.json$/, '.md'))).not.toBeNull();
-    const summary = (await zip.file('summary.csv')!.async('string')).split('\n').filter(Boolean);
-    expect(summary).toHaveLength(2);
-    expect(summary[1]).toContain(`"${interviewId}"`);
-    expect(summary[1]).toContain(`"${INSIGHT}"`);
-    expect(summary[1].endsWith(',"complete"')).toBe(true);
+  it(`the researcher study archive export of the ${provider} study is complete`, async () => {
+    const { zip } = await exportStudyZip(app, studyId);
+    for (const name of ['README.md', 'study.json', 'transcripts.md', 'interviews.jsonl', 'interviews.csv', 'turns.csv', 'readings.csv', 'passages.csv', 'manifest.json']) {
+      expect(zip.file(name), name).toBeTruthy();
+    }
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as { complete: boolean; counts: Record<string, number> };
+    expect(manifest.complete).toBe(true);
+    expect(manifest.counts).toMatchObject({ interviews: 1, turns: 3, readings: 1, passages: 1 });
+    const exportedLine = JSON.parse((await zip.file('interviews.jsonl')!.async('string')).trim()) as { interview: { id: string } };
+    expect(exportedLine.interview.id).toBe(interviewId);
+    expect(await zip.file('transcripts.md')!.async('string')).toContain(ANSWER);
+    expect(await zip.file('readings.csv')!.async('string')).toContain(INSIGHT);
   });
 
-  it(`the ${provider} journey made no outbound request beyond its route`, () => {
+  it(`the ${provider} journey made no outbound request beyond its gateway route and Access JWKS`, () => {
     expect(app.refused).toEqual([]);
-    const journeyOutbound = app.outbound.slice(outboundStart);
+    const journeyOutbound = app.outbound.slice(outboundStart).filter((call) => call.url !== app.access.certsUrl);
     expect(journeyOutbound.map((call) => `${call.method} ${call.url}`)).toEqual(
       calls.map(() => `POST https://${route.host}${route.path}`),
     );
@@ -566,7 +575,6 @@ describe('fresh workspace object without WORKSPACE_BOOTSTRAP', () => {
       ready: false,
       checks: { configuration: true, workspaceStore: false, analysisQueue: true },
     });
-    // The health body carries booleans only; the public readiness view names the reason.
     const readiness = await readJson(await send(app, '/api/config/readiness'));
     expect(readiness).toMatchObject({ ready: false });
     expect(readiness.errors).toEqual(['workspace_uninitialized']);
@@ -574,24 +582,18 @@ describe('fresh workspace object without WORKSPACE_BOOTSTRAP', () => {
 
   it('reports not ready with workspace_uninitialized and refuses a researcher write without initializing the object', async () => {
     await expectUninitialized();
-    // Sign-in is deliberately available on a held workspace (operators need it).
-    const researcher = await signIn(app);
-    const create = await sendJson(app, '/api/studies', 'POST', { config: studyConfig('openai', 'gpt-6.1-sol') }, {
-      Cookie: researcher,
-      'Idempotency-Key': randomUUID(),
-    });
+    const create = await sendJson(app, '/api/rpc', 'POST', {
+      method: 'createProject',
+      input: { name: 'Should fail', idempotencyKey: 'proj-held-0000001' },
+    }, app.access.researcherHeaders());
     expect(create.status).toBe(503);
-    expect(await readJson(create)).toMatchObject({ retryable: false, reason: 'workspace-unavailable' });
-    // The refused write did not bootstrap an empty writable workspace.
+    expect(await readJson(create)).toMatchObject({ status: 'held', retryable: false });
     await expectUninitialized();
-    const list = await send(app, '/api/studies', { headers: { Cookie: researcher } });
-    expect(list.status).toBe(503);
-    await list.arrayBuffer();
     expect(app.refused).toEqual([]);
   });
 });
 
-// ---------- 4. The deployed bundle carries the backpressure wrapper ----------
+// ---------- 3. The deployed bundle carries the backpressure wrapper ----------
 
 describe('deployed bundle (export memory)', () => {
   it('the artifact Worker uses the cloudflare-node-backpressure OpenNext wrapper', () => {
@@ -600,30 +602,18 @@ describe('deployed bundle (export memory)', () => {
   });
 });
 
-// ---------- 3 and 5. Operator status and an abandoned export ----------
-
-const OPERATOR_TOKEN = 'synthetic-operator-token-00000000000000000001';
-
-/** Incompressible synthetic text, so the archive is far larger than one read. */
-function bulkyTranscript(t0: number): Message[] {
-  return Array.from({ length: 88 }, (_, index) => ({
-    id: `m${index + 1}`,
-    role: index % 2 === 0 ? 'ai' as const : 'user' as const,
-    content: randomBytes(3_750).toString('base64url'),
-    timestamp: t0 + index * 1_000,
-  }));
-}
+// ---------- 4. Operator service-token authority and an abandoned study export ----------
 
 describe('operator status and an abandoned export on one workspace', () => {
   const spec = PROVIDERS.openai;
   let app: ArtifactHarness;
   let calls: ProviderCall[];
-  let researcher: string;
   const participantSamples: string[] = [];
 
   beforeAll(async () => {
-    app = await startArtifact({ secrets: { OPERATOR_TOKEN } });
-    calls = installProviderFixture(app, 'openai');
+    app = await startArtifact();
+    calls = installProviderFixture(app, 'openai', { concludeOnAnswer: false });
+    await bootstrapOwner(app);
   });
 
   afterAll(async () => {
@@ -632,23 +622,36 @@ describe('operator status and an abandoned export on one workspace', () => {
   });
 
   it('a client that reads a little of an export and cancels leaves the Worker serving: a full export and readiness succeed', async () => {
-    researcher = await signIn(app);
-    const studyId = await createStudy(app, researcher, 'openai', spec.studyModel);
-    const code = await mintLink(app, researcher, studyId);
-    const interviewIds: string[] = [];
-    for (let participant = 0; participant < 3; participant += 1) {
-      const session = await exchange(app, code);
-      await consent(app, session, studyId);
-      const transcript = bulkyTranscript(Date.now() - 600_000);
-      participantSamples.push(transcript[1].content.slice(0, 64));
-      interviewIds.push(await save(app, session, studyId, transcript));
-    }
-    for (const interviewId of interviewIds) {
-      expect(await awaitAnalysis(app, researcher, studyId, interviewId)).toEqual({ status: 'complete', generation: 1 });
-    }
-    expect(countOf(calls, 'synthesis')).toBe(3);
+    const { studyId } = await createProjectAndStudy(app, 'openai', spec.studyModel);
+    const code = await mintLink(app, studyId);
 
-    const abandoned = await send(app, '/api/interviews/export', { headers: { Cookie: researcher } });
+    for (let participant = 0; participant < 4; participant += 1) {
+      const session = await enterAndConsent(app, code);
+      expect((await participantPost(app, session, '/p/api/turn', { kind: 'opening' })).status).toBe(200);
+      for (let step = 0; step < 20; step += 1) {
+        const answer = randomBytes(14_000).toString('base64url');
+        if (step === 0) participantSamples.push(answer.slice(0, 64));
+        const res = await participantPost(app, session, '/p/api/turn', {
+          kind: 'answer',
+          messageId: `msg-${participant}-${step}-${randomUUID().slice(0, 8)}`,
+          text: answer,
+        });
+        expect(res.status).toBe(200);
+      }
+      const finished = await participantPost(app, session, '/p/api/finish');
+      expect(finished.status).toBe(200);
+      expect(await readJson(finished)).toEqual({ status: 'finished' });
+    }
+
+    const listed = await rpc(app, 'listInterviews', { studyId }) as { interviews: Array<{ id: string }> };
+    expect(listed.interviews).toHaveLength(4);
+    for (const interview of listed.interviews) {
+      expect((await awaitReading(app, interview.id)).reading.state).toBe('complete');
+    }
+    expect(countOf(calls, 'reading')).toBe(4);
+
+    const exportPath = `/api/export/studies/${encodeURIComponent(studyId)}`;
+    const abandoned = await send(app, exportPath, { headers: app.access.researcherHeaders() });
     expect(abandoned.status).toBe(200);
     const reader = abandoned.body!.getReader();
     let partialBytes = 0;
@@ -660,44 +663,62 @@ describe('operator status and an abandoned export on one workspace', () => {
     await reader.cancel();
     expect(partialBytes).toBeGreaterThan(0);
 
-    const { zip, bytes } = await exportZip(app, researcher);
-    expect(interviewEntries(zip)).toHaveLength(3);
-    expect(Object.keys(zip.files).filter((name) => name.endsWith('.md') && !name.startsWith('analysis/'))).toHaveLength(3);
-    for (const name of ['analysis/README.md', 'analysis/interviews.jsonl', 'analysis/interviews.csv', 'analysis/profile_fields.csv']) expect(zip.file(name), name).toBeTruthy();
-    expect(Object.keys(zip.files).filter((name) => /^analysis\/turns\/\d{3}\.csv$/.test(name))).toHaveLength(3);
-    expect((await zip.file('analysis/interviews.jsonl')!.async('string')).trim().split('\n')).toHaveLength(3);
-    const summary = (await zip.file('summary.csv')!.async('string')).split('\n').filter(Boolean);
-    expect(summary).toHaveLength(4);
-    for (const interviewId of interviewIds) expect(summary.some((row) => row.includes(`"${interviewId}"`))).toBe(true);
-    // The abandoned read stopped well inside the archive, not after it.
+    const { zip, bytes } = await exportStudyZip(app, studyId);
+    expect((await zip.file('interviews.jsonl')!.async('string')).trim().split('\n')).toHaveLength(4);
     expect(bytes).toBeGreaterThan(1024 * 1024);
     expect(partialBytes).toBeLessThan(bytes / 4);
 
     const health = await send(app, '/api/health/ready');
     expect(health.status).toBe(200);
     expect(await readJson(health)).toMatchObject({ ready: true, checks: { configuration: true, workspaceStore: true, analysisQueue: true } });
-    expect(countOf(calls, 'synthesis')).toBe(3);
+    expect(countOf(calls, 'reading')).toBe(4);
     expect(app.refused).toEqual([]);
   });
 
-  it('operator status needs the bearer token and a fresh session, and returns a closed body without secrets or research content', async () => {
+  it('operator status requires both the bearer token and an Access service-token assertion, refusing person assertions', async () => {
     const statusPath = '/api/operator/status';
-    const withoutToken = await send(app, statusPath, { headers: { Cookie: researcher } });
+    const withoutToken = await send(app, statusPath, {
+      headers: { 'Cf-Access-Jwt-Assertion': app.access.mintServiceAssertion() },
+    });
     expect(withoutToken.status).toBe(401);
     expect(withoutToken.headers.get('cache-control')).toBe('no-store');
     expect(withoutToken.headers.get('www-authenticate')).toBe('Bearer');
     expect(await readJson(withoutToken)).toMatchObject({ code: 'OPERATOR_UNAUTHORIZED' });
 
-    const wrongToken = await send(app, statusPath, { headers: { Cookie: researcher, Authorization: `Bearer ${OPERATOR_TOKEN}x` } });
+    const wrongToken = await send(app, statusPath, {
+      headers: app.access.operatorHeaders(`${SYNTHETIC_SECRETS.OPERATOR_TOKEN}x`),
+    });
     expect(wrongToken.status).toBe(401);
     await wrongToken.arrayBuffer();
 
-    const withoutSession = await send(app, statusPath, { headers: { Authorization: `Bearer ${OPERATOR_TOKEN}` } });
-    expect(withoutSession.status).toBe(401);
-    expect(await readJson(withoutSession)).toMatchObject({ code: 'SIGN_IN_REQUIRED' });
+    const withoutAssertion = await send(app, statusPath, {
+      headers: { Authorization: `Bearer ${SYNTHETIC_SECRETS.OPERATOR_TOKEN}` },
+    });
+    expect(withoutAssertion.status).toBe(401);
+    expect(await readJson(withoutAssertion)).toMatchObject({ code: 'SIGN_IN_REQUIRED' });
 
-    const fresh = await signIn(app);
-    const accepted = await send(app, statusPath, { headers: { Cookie: fresh, Authorization: `Bearer ${OPERATOR_TOKEN}` } });
+    // A researcher person assertion is never operator authority: wrong audience
+    // fails JWT verification (401), and a person assertion signed for the
+    // operator audience is refused as a person token (403).
+    const wrongAudAssertion = await send(app, statusPath, {
+      headers: {
+        Authorization: `Bearer ${SYNTHETIC_SECRETS.OPERATOR_TOKEN}`,
+        ...app.access.researcherHeaders(),
+      },
+    });
+    expect(wrongAudAssertion.status).toBe(401);
+    await wrongAudAssertion.arrayBuffer();
+
+    const personAssertion = await send(app, statusPath, {
+      headers: {
+        Authorization: `Bearer ${SYNTHETIC_SECRETS.OPERATOR_TOKEN}`,
+        'Cf-Access-Jwt-Assertion': app.access.mintPersonAssertion(OWNER_EMAIL, { aud: app.access.operatorAudience }),
+      },
+    });
+    expect(personAssertion.status).toBe(403);
+    expect(await readJson(personAssertion)).toMatchObject({ code: 'SERVICE_TOKEN_REQUIRED' });
+
+    const accepted = await send(app, statusPath, { headers: app.access.operatorHeaders() });
     expect(accepted.status).toBe(200);
     expect(accepted.headers.get('cache-control')).toBe('no-store');
     const text = await accepted.text();
@@ -706,17 +727,13 @@ describe('operator status and an abandoned export on one workspace', () => {
     expect(body).toMatchObject({
       status: 'ok',
       workspaceId: 'ws_0000000000000000000000000000a001',
+      schemaVersion: 6,
       maintenance: { state: 'open' },
       epoch: { configuredMatches: true },
       jobs: { pending: 0, claimed: 0, started: 0, recoveryRequired: 0, oldestActiveAgeMs: null },
     });
-    expect(Object.keys(body.maintenance as object).sort()).toEqual(['state', 'version']);
-    expect(Object.keys(body.epoch as object).sort()).toEqual(['activated', 'configuredMatches']);
-    expect(Object.keys(body.alarm as object)).toEqual(['scheduledAt']);
-    expect(Object.values(body.counts as object).every((value) => Number.isSafeInteger(value))).toBe(true);
 
-    const secrets = [...Object.values(SYNTHETIC_SECRETS), OPERATOR_TOKEN, fresh.split('=')[1], researcher.split('=')[1]];
-    for (const secret of secrets) expect(text).not.toContain(secret);
+    for (const secret of Object.values(SYNTHETIC_SECRETS)) expect(text).not.toContain(secret);
     for (const sample of participantSamples) expect(text).not.toContain(sample);
     expect(app.refused).toEqual([]);
   });

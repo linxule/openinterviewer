@@ -1,30 +1,25 @@
-// Live-provider provenance smoke: one paid synthesizeInterview call through
-// the real adapter, to confirm the served response carries a non-blank
-// `model` (execution() in providers/shared.ts throws otherwise).
+// Live-provider provenance smoke: paid structured reading, interviewerTurn,
+// and exploreStudy calls through the real adapter, to confirm the served
+// response carries a non-blank `model` and accepts each provider dialect.
 //
 // Scope, deliberately narrow:
 // - Skipped entirely unless SMOKE_PROVIDER names one provider.
 // - The adapter is built on the provider's own API (tests/unit/directEndpoint.ts),
 //   not a gateway; nothing is read from or written to any store.
 // - Synthetic study and transcript only. Output: provider, requested model,
-//   served model, routed provider, and a failure class. Never the synthesis
-//   body, never a raw response, never a key.
+//   served model, routed provider, and a failure class. Never the output body,
+//   never a raw response, never a key.
 // - Every test refuses to start unless exactly one provider credential is set.
 // - Every call is one HTTP attempt: the adapters disable SDK retries.
-//   SMOKE_EXPLORATION=1 adds the exploration call. SMOKE_TURN=low|medium adds
-//   a greeting (always low) and one conversation turn at that effort
-//   (synthesis always runs at medium).
-// - On failure the original error is never rethrown: see smokeFailure.ts.
-//
-// Usage (one provider, one credential):
-//   SMOKE_PROVIDER=openai OPENAI_API_KEY=<injected-in-environment> \
-//     npx vitest run --config tests/smoke/vitest.config.mts
-// Optional: SMOKE_MODEL to override the provider's default model.
 
 import { describe, expect, it } from 'vitest';
-import type { AIProvider } from '@/lib/ai';
+import { interviewerTurn, type AIProvider } from '@/lib/ai';
 import { ClaudeProvider, GeminiProvider, OpenAIProvider, OpenRouterProvider, isProviderType } from '@/lib/providers';
+import { buildReadingPrompt } from '@/lib/prompts/reading';
+import { readingFromReply } from '@/lib/reading/passages';
+import { readingResponseSchema } from '@/lib/reading/schemas';
 import { directEndpoint } from '../unit/directEndpoint';
+import { makeProtocol } from '../fixtures/protocol';
 import { classifySmokeFailure, sanitizedSmokeError } from './smokeFailure';
 import {
   DEFAULT_CLAUDE_MODEL,
@@ -73,7 +68,6 @@ function syntheticStudy(aiProvider: StudyConfig['aiProvider'], aiModel: string):
     aiBehavior: 'standard',
     aiProvider,
     aiModel,
-    ...(process.env.SMOKE_TURN === 'medium' ? { enableReasoning: true } : {}),
     consentText: 'Synthetic consent.',
     createdAt: 1_700_000_000_000,
   };
@@ -105,72 +99,86 @@ function requireOneCredential(name: keyof typeof KEY_ENV): void {
 }
 
 /** The study's adapter on the provider's own API, with the one injected credential; a gateway configuration in the shell is never read. */
-function directAdapter(study: StudyConfig): AIProvider {
-  const name = study.aiProvider as AIProviderType;
+function directAdapter(name: AIProviderType, model: string): AIProvider {
   const key = process.env[KEY_ENV[name]] ?? '';
-  const model = study.aiModel as string;
   const endpoint = directEndpoint(name);
   switch (name) {
     case 'gemini': return new GeminiProvider(model, key, endpoint);
     case 'claude': return new ClaudeProvider(model, key, endpoint);
     case 'openai': return new OpenAIProvider(model, key, endpoint);
     case 'openrouter': return new OpenRouterProvider(model, key, endpoint);
-    default: throw new Error(`unknown provider ${name}`);
   }
 }
 
 describe.skipIf(!provider)('live provider provenance smoke', () => {
-  it(`${provider ?? '(none)'}: synthesizeInterview returns a served model`, async () => {
+  it(`${provider ?? '(none)'}: structured interview reading returns a served model`, async () => {
     if (!provider) return;
     requireOneCredential(provider);
 
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
-    const study = syntheticStudy(provider, model);
-    const adapter = directAdapter(study);
+    const protocol = makeProtocol({ models: { interview: { provider, model }, reading: { provider, model }, crossCase: { provider, model }, explore: { provider, model } } });
+    const turns = TRANSCRIPT.map((turn, i) => ({
+      seq: i + 1,
+      role: turn.role === 'ai' ? 'interviewer' as const : 'participant' as const,
+      text: turn.content,
+    }));
+    const prompt = buildReadingPrompt(protocol, turns);
+    const adapter = directAdapter(provider, model);
 
     try {
-      const result = await adapter.synthesizeInterview(TRANSCRIPT, study, BEHAVIOR, null, 120_000);
+      const result = await adapter.structured({
+        ...prompt,
+        schema: readingResponseSchema(protocol.reading.codebook),
+        schemaName: 'interview_reading',
+        effort: 'medium',
+        maxOutputTokens: 8_192,
+        deadlineMs: 120_000,
+        operation: 'reading',
+      }, (v) => readingFromReply(v, turns, protocol.reading.codebook));
       const { execution } = result;
       console.log(JSON.stringify({
         smoke: 'provider-provenance',
-        provider: execution.provider,
-        requestedModel: execution.requestedModel,
+        provider,
+        requestedModel: model,
         servedModel: execution.model,
         ...(execution.routedProvider ? { routedProvider: execution.routedProvider } : {}),
-        themes: result.value.themes.length,
+        passages: result.value.passages.length,
       }));
-      expect(execution.provider).toBe(provider);
-      expect(execution.requestedModel).toBe(model);
-      expect(execution.model.trim().length).toBeGreaterThan(0);
+      expect((execution.model ?? '').trim().length).toBeGreaterThan(0);
     } catch (error) {
-      // Report the class and kind only, then throw a fresh error carrying
-      // nothing else. A missing served model surfaces as
-      // ProviderFailure/invalid-response — the finding this smoke exists to
-      // detect; do not retry, bring the class back.
       const failure = classifySmokeFailure(error);
       console.log(JSON.stringify({ smoke: 'provider-provenance', provider, requestedModel: model, failure }));
       throw sanitizedSmokeError(failure);
     }
   });
 
-  it.skipIf(!['low', 'medium'].includes(process.env.SMOKE_TURN ?? ''))(`${provider ?? '(none)'}: a greeting at low and a conversation turn at the study's reasoning effort are accepted`, async () => {
+  it.skipIf(!['low', 'medium'].includes(process.env.SMOKE_TURN ?? ''))(`${provider ?? '(none)'}: an opening and a conversation turn at the study's reasoning effort are accepted`, async () => {
     if (!provider) return;
     requireOneCredential(provider);
     const model = process.env.SMOKE_MODEL?.trim() || DEFAULT_MODEL[provider];
-    const study = syntheticStudy(provider, model);
-    const adapter = directAdapter(study);
+    const effort = process.env.SMOKE_TURN === 'medium' ? 'medium' : 'low';
+    const protocol = makeProtocol({
+      conversationReasoning: effort,
+      models: { interview: { provider, model }, reading: { provider, model }, crossCase: { provider, model }, explore: { provider, model } },
+    });
+    const adapter = directAdapter(provider, model);
     try {
-      const greeting = await adapter.getInterviewGreeting(study);
-      const turn = await adapter.generateInterviewResponse(
-        TRANSCRIPT.slice(0, 2), study, null,
-        { questionsAsked: [0], total: study.coreQuestions.length, currentPhase: 'core-questions', isComplete: false },
-      );
+      const opening = await interviewerTurn(adapter, { protocol, language: 'en', turns: [], minutesSinceConsent: 0 });
+      const turn = await interviewerTurn(adapter, {
+        protocol,
+        language: 'en',
+        turns: [
+          { seq: 1, role: 'interviewer', text: opening.value.text, covered: opening.value.covered, revisit: [], profile: [] },
+          { seq: 2, role: 'participant', text: 'A non-stick frying pan whose coating started flaking.' },
+        ],
+        minutesSinceConsent: 1,
+      });
       console.log(JSON.stringify({
-        smoke: 'conversation-turn', provider, requestedModel: model, greetingEffort: 'low', turnEffort: process.env.SMOKE_TURN,
-        greeted: greeting.trim().length > 0, replied: turn.message.trim().length > 0,
+        smoke: 'conversation-turn', provider, requestedModel: model, turnEffort: effort,
+        greeted: opening.value.text.trim().length > 0, replied: turn.value.text.trim().length > 0,
       }));
-      expect(greeting.trim().length).toBeGreaterThan(0);
-      expect(turn.message.trim().length).toBeGreaterThan(0);
+      expect(opening.value.text.trim().length).toBeGreaterThan(0);
+      expect(turn.value.text.trim().length).toBeGreaterThan(0);
     } catch (error) {
       const failure = classifySmokeFailure(error);
       console.log(JSON.stringify({ smoke: 'conversation-turn', provider, requestedModel: model, failure }));
@@ -191,7 +199,7 @@ describe.skipIf(!provider)('live provider provenance smoke', () => {
       status: 'completed', studyRevision: 1, collectionConfig: study,
     };
     try {
-      const result = await directAdapter(study).exploreStudy({
+      const result = await directAdapter(provider, model).exploreStudy({
         question: 'What replacement triggers does this participant describe? Cite the interview and explain the limits of this one-person dataset.',
         studyConfig: study, interviews: [interview],
       }, 120_000);

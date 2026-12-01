@@ -3,7 +3,6 @@ import type { Metadata, Viewport } from 'next'
 import '@/fonts/fonts.css'
 import '@/fonts/latin'
 import './globals.css'
-import PreviewBanner from '@/components/PreviewBanner'
 
 export const metadata: Metadata = {
   title: 'OpenInterviewer',
@@ -28,7 +27,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-dvh bg-paper-0 font-sans text-ink-700 antialiased">
-        <PreviewBanner>{children}</PreviewBanner>
+        {children}
       </body>
     </html>
   )

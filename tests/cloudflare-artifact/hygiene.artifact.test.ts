@@ -220,8 +220,7 @@ export async function unstable_startWorker(options) {
         expectScrubbed(result.output, 'cloudflare e2e server', calls, 'createTestHarness');
         const [worker] = (calls[1].options as { workers: Array<{ secrets: Record<string, string> }> }).workers;
         expect(Object.keys(worker.secrets).sort()).toEqual([
-          'ADMIN_PASSWORD', 'CF_AI_GATEWAY_TOKEN', 'OPENAI_API_KEY', 'OPERATOR_TOKEN', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT',
-          'SESSION_SECRET',
+          'CF_AI_GATEWAY_TOKEN', 'OPENAI_API_KEY', 'OPERATOR_TOKEN', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT',
         ]);
       } finally {
         rmSync(box.dir, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-// Process control and browser-equivalent API clients for the restart lane.
+// Process control and browser-equivalent 6.0 API clients for the restart lane.
 // The test process owns every runner it spawns (each in its own process
 // group), the state directory they persist to, and nothing else.
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
@@ -7,14 +7,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import { expect } from 'vitest';
-import { FAILED_PREFIX, HELD_PREFIX, READY_PREFIX, SECRETS, STUDY_MODEL } from './synthetic.mjs';
+import { FAILED_PREFIX, HELD_PREFIX, OWNER_EMAIL, READY_PREFIX, SECRETS, STUDY_MODEL, syntheticProtocol } from './synthetic.mjs';
 
 const ROOT = path.resolve(__dirname, '../..');
 const RUNNER = path.join(ROOT, 'tests/cloudflare-restart/runner.mjs');
 
 // ---------- State directory ----------
 
-/** A fresh runner-owned directory: persistence, wrangler scratch, HOME and TMPDIR all live here. */
 export function makeStateDir(label: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), `oi-restart-${label}-`));
   mkdirSync(path.join(dir, 'home'));
@@ -35,10 +34,8 @@ export type Runner = {
   controlUrl: string;
   child: ChildProcess;
   exited: Promise<void>;
-  /** Every process this runner started, found by walking the tree after it was ready. */
   tree: number[];
   output: string[];
-  /** Resolves on the runner's next notice for `what`: 'synthesis', 'save-reply', 'save-reply-forwarded' or 'probe-transaction'. */
   held(what: string, timeoutMs: number): Promise<{ what: string; status?: number }>;
 };
 
@@ -52,11 +49,6 @@ function descendants(pid: number): number[] {
   return children.flatMap((child) => [child, ...descendants(child)]);
 }
 
-/**
- * Allowlisted environment: no inherited credentials, no dotenv loading,
- * no telemetry, and HOME/TMPDIR inside the state directory so every file the
- * runtime writes is removed with it.
- */
 function runnerEnv(stateDir: string): Record<string, string> {
   return {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -74,13 +66,12 @@ function runnerEnv(stateDir: string): Record<string, string> {
 export async function startRunner(
   stateDir: string,
   runtime: string,
-  options: { holdSynthesis?: boolean; worker?: 'artifact' | 'txprobe' } = {},
+  options: { holdReading?: boolean; worker?: 'artifact' | 'txprobe' } = {},
 ): Promise<Runner> {
   const args = [RUNNER, '--state', stateDir, '--runtime', runtime, '--worker', options.worker ?? 'artifact'];
-  if (options.holdSynthesis) args.push('--hold-synthesis');
+  if (options.holdReading) args.push('--hold-reading');
   const child = spawn(process.execPath, args, {
     cwd: ROOT,
-    // Deliberately no NODE_ENV or anything else inherited.
     env: runnerEnv(stateDir) as NodeJS.ProcessEnv,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -144,14 +135,7 @@ function alive(pid: number): boolean {
   }
 }
 
-/**
- * SIGKILL the runner's whole process group (it was spawned detached, so the
- * group is exactly this runner, wrangler's esbuild service and both workerd
- * processes), then every PID recorded in its tree, then wait until none
- * exists. Nothing runs a shutdown handler.
- */
 export async function killRunner(runner: Runner): Promise<number[]> {
-  // The group signal goes first so the cut is not delayed by a process walk.
   try {
     process.kill(-runner.pid, 'SIGKILL');
   } catch {
@@ -199,8 +183,8 @@ export function readEvents(stateDir: string): RunnerEvent[] {
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as RunnerEvent);
 }
 
-export function synthesisRequests(stateDir: string, runtime?: string): RunnerEvent[] {
-  return readEvents(stateDir).filter((event) => event.kind === 'outbound' && event.operation === 'synthesis'
+export function readingRequests(stateDir: string, runtime?: string): RunnerEvent[] {
+  return readEvents(stateDir).filter((event) => event.kind === 'outbound' && event.operation === 'reading'
     && (runtime === undefined || event.runtime === runtime));
 }
 
@@ -225,12 +209,12 @@ export async function control(runner: Runner, pathname: string, method = 'POST')
   return await response.json() as Record<string, unknown>;
 }
 
-// ---------- Browser-equivalent API clients (as in journeys.artifact.test.ts) ----------
+// ---------- Browser-equivalent 6.0 API clients ----------
 
 const PARTICIPANT_SESSION_HEADER = 'X-OpenInterviewer-Participant-Session';
 export const GREETING_TEXT = 'Tell me how you return to a saved research document.';
 export const ANSWER = 'I keep a short project note so I remember why I saved the document.';
-export const CLOSING = 'Thank you. That completes our conversation.';
+export const FOLLOWUP_TEXT = 'Is there anything else you want to add about how you use those notes?';
 
 export function send(base: string, pathname: string, init: RequestInit = {}): Promise<Response> {
   return fetch(new URL(pathname, base), { redirect: 'manual', ...init });
@@ -244,138 +228,151 @@ export async function readJson(response: Response): Promise<Record<string, unkno
   return await response.json() as Record<string, unknown>;
 }
 
-function cookieFrom(response: Response, name: string): string | null {
+function cookieStartingWith(response: Response, prefix: string): string | null {
   for (const value of response.headers.getSetCookie()) {
     const [pair] = value.split(';');
     const [key, ...rest] = pair.split('=');
-    if (key.trim() === name) return `${key.trim()}=${rest.join('=')}`;
+    const trimmed = key.trim();
+    if (trimmed.startsWith(prefix)) return `${trimmed}=${rest.join('=')}`;
   }
   return null;
 }
 
-export async function signIn(base: string): Promise<string> {
-  const response = await sendJson(base, '/api/auth', 'POST', { password: SECRETS.ADMIN_PASSWORD });
-  expect(response.status).toBe(200);
-  await response.arrayBuffer();
-  const cookie = cookieFrom(response, 'research-auth');
-  expect(cookie).toBeTruthy();
-  return cookie!;
+export async function tokens(runner: Runner): Promise<{ researcherAssertion: string; operatorAssertion: string }> {
+  return (await control(runner, '/tokens', 'GET')) as { researcherAssertion: string; operatorAssertion: string };
 }
 
-export async function createStudy(base: string, researcher: string): Promise<string> {
-  const response = await sendJson(base, '/api/studies', 'POST', {
-    config: {
-      name: 'Synthetic restart-lane study',
-      description: 'Synthetic fixture study for the restart lane.',
-      researchQuestion: 'How do people resume research after a break?',
-      coreQuestions: ['How do you return to a saved document?'],
-      topicAreas: ['resuming work'],
-      profileSchema: [],
-      aiBehavior: 'standard',
-      aiProvider: 'openai',
-      aiModel: STUDY_MODEL,
-      consentText: 'This synthetic study records your answers for research purposes.',
-    },
-  }, { Cookie: researcher, 'Idempotency-Key': randomUUID() });
-  expect(response.status).toBe(200);
-  const body = await readJson(response) as { study: { id: string } };
-  return body.study.id;
-}
-
-export async function mintLink(base: string, researcher: string, studyId: string): Promise<string> {
-  const response = await sendJson(base, '/api/generate-link', 'POST', { studyConfig: { id: studyId } }, { Cookie: researcher });
-  expect(response.status).toBe(200);
-  return (await readJson(response) as { token: string }).token;
+export async function rpc(runner: Runner, method: string, input: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const { researcherAssertion } = await tokens(runner);
+  const response = await sendJson(runner.workerUrl, '/api/rpc', 'POST', { method, input }, {
+    'Cf-Access-Jwt-Assertion': researcherAssertion,
+  });
+  expect(response.status, `rpc ${method}`).toBe(200);
+  return readJson(response);
 }
 
 export type ParticipantSession = { cookie: string; handle: string };
 
-export async function exchange(base: string, code: string): Promise<ParticipantSession> {
-  const response = await send(base, `/api/generate-link?token=${encodeURIComponent(code)}`);
-  expect(response.status).toBe(200);
-  const cookies = response.headers.getSetCookie();
-  expect(cookies).toHaveLength(1);
-  const body = await readJson(response) as { valid: boolean; data: { sessionHandle: string } };
-  expect(body.valid).toBe(true);
-  return { cookie: cookies[0].split(';')[0], handle: body.data.sessionHandle };
-}
-
-export function participantPost(base: string, session: ParticipantSession, pathname: string, body: unknown): Promise<Response> {
-  return sendJson(base, pathname, 'POST', body, { Cookie: session.cookie, [PARTICIPANT_SESSION_HEADER]: session.handle });
-}
-
-type Message = { id: string; role: 'ai' | 'user'; content: string; timestamp: number };
-export type SaveBody = Record<string, unknown>;
-
 /**
- * Sign in, create a study, exchange a link, consent, greet and take one
- * interview turn; returns the exact save body the browser would send.
+ * Bootstrap the installation owner, create a project and 6.0 study, mint a
+ * participant link, accept consent, and run opening + one answer turn; returns
+ * the open session ready to finish (`POST /p/api/finish`).
  */
-export async function participantReadyToSave(base: string): Promise<{ researcher: string; studyId: string; session: ParticipantSession; body: SaveBody; interviewId: string }> {
-  const researcher = await signIn(base);
-  const studyId = await createStudy(base, researcher);
-  const session = await exchange(base, await mintLink(base, researcher, studyId));
-  const consent = await participantPost(base, session, '/api/consent', { studyId });
-  expect(consent.status).toBe(200);
-  expect(await readJson(consent)).toMatchObject({ success: true, preview: false });
-  const greeting = await participantPost(base, session, '/api/greeting', {});
-  expect(greeting.status).toBe(200);
-  expect(await readJson(greeting)).toEqual({ greeting: GREETING_TEXT });
-  const t0 = Date.now() - 60_000;
-  const history: Message[] = [
-    { id: 'm1', role: 'ai', content: GREETING_TEXT, timestamp: t0 },
-    { id: 'm2', role: 'user', content: ANSWER, timestamp: t0 + 20_000 },
-  ];
-  const turn = await participantPost(base, session, '/api/interview', {
-    history,
-    participantProfile: null,
-    questionProgress: { questionsAsked: [], total: 1, currentPhase: 'core-questions', isComplete: false },
+export async function participantReadyToFinish(runner: Runner): Promise<{ studyId: string; session: ParticipantSession }> {
+  const { operatorAssertion } = await tokens(runner);
+  const boot = await sendJson(runner.workerUrl, '/api/operator/bootstrap', 'POST', { email: OWNER_EMAIL }, {
+    Authorization: `Bearer ${SECRETS.OPERATOR_TOKEN}`,
+    'Cf-Access-Jwt-Assertion': operatorAssertion,
   });
-  expect(turn.status).toBe(200);
-  expect(await readJson(turn)).toMatchObject({ message: CLOSING, shouldConclude: true });
-  const transcript = [...history, { id: 'm3', role: 'ai' as const, content: CLOSING, timestamp: t0 + 40_000 }];
-  const body: SaveBody = {
-    id: 'browser-id',
+  expect(boot.status).toBe(200);
+  await boot.arrayBuffer();
+
+  const projectReply = await rpc(runner, 'createProject', {
+    name: 'Synthetic restart-lane project',
+    idempotencyKey: `proj-${randomUUID()}`,
+  });
+  expect(projectReply.status).toBe('created');
+  const projectId = (projectReply.project as { id: string }).id;
+
+  const studyId = randomUUID();
+  const protocol = syntheticProtocol('openai', STUDY_MODEL, 'Synthetic restart-lane study');
+  const saved = await rpc(runner, 'saveRevision', {
+    projectId,
     studyId,
-    transcript,
-    participantProfile: null,
-    behaviorData: { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-    createdAt: t0,
-    completedAt: Date.now(),
-    status: 'completed',
-  };
-  return { researcher, studyId, session, body, interviewId: `session-${session.handle}` };
-}
-
-export function save(base: string, session: ParticipantSession, body: SaveBody): Promise<Response> {
-  return participantPost(base, session, '/api/interviews/save', body);
-}
-
-export function analyzePath(studyId: string, interviewId: string): string {
-  return `/api/interviews/${encodeURIComponent(interviewId)}/analyze?studyId=${encodeURIComponent(studyId)}`;
-}
-
-export type AnalysisBody = { status: string; generation: number; phase?: string; failureKind?: string; recoveryRequired?: boolean };
-
-export async function analysisStatus(base: string, researcher: string, studyId: string, interviewId: string): Promise<AnalysisBody> {
-  const response = await send(base, analyzePath(studyId, interviewId), { headers: { Cookie: researcher } });
-  expect(response.status).toBe(200);
-  expect(response.headers.get('cache-control')).toBe('no-store');
-  return await readJson(response) as AnalysisBody;
-}
-
-export async function getInterview(base: string, researcher: string, studyId: string, interviewId: string): Promise<Record<string, unknown>> {
-  const response = await send(base, `/api/interviews/${encodeURIComponent(interviewId)}?studyId=${encodeURIComponent(studyId)}`, {
-    headers: { Cookie: researcher },
+    expectedRevision: 0,
+    protocol,
+    idempotencyKey: `rev-${randomUUID()}`,
   });
-  expect(response.status).toBe(200);
-  return (await readJson(response) as { interview: Record<string, unknown> }).interview;
+  expect(saved).toMatchObject({ status: 'saved', revision: 1 });
+
+  const linkReply = await rpc(runner, 'createLink', { studyId, label: 'Restart link', expiresAt: null });
+  expect(linkReply.status).toBe('created');
+  const code = (linkReply.url as string).split('/').pop()!;
+
+  const entered = await sendJson(runner.workerUrl, '/p/api/enter', 'POST', { code });
+  expect(entered.status).toBe(200);
+  const enterBody = await readJson(entered) as { status: string; offer: string };
+  expect(enterBody.status).toBe('offered');
+
+  const consented = await sendJson(runner.workerUrl, '/p/api/consent', 'POST', { offer: enterBody.offer, language: 'en' });
+  expect(consented.status).toBe(200);
+  const consentBody = await readJson(consented) as { status: string; handle: string };
+  expect(consentBody.status).toBe('started');
+  const cookie = cookieStartingWith(consented, 'participant-session-');
+  expect(cookie).toBeTruthy();
+  const session: ParticipantSession = { cookie: cookie!, handle: consentBody.handle };
+
+  const opening = await sendJson(runner.workerUrl, '/p/api/turn', 'POST', { kind: 'opening' }, {
+    Cookie: session.cookie,
+    [PARTICIPANT_SESSION_HEADER]: session.handle,
+  });
+  expect(opening.status).toBe(200);
+  expect(await readJson(opening)).toMatchObject({
+    status: 'recorded',
+    turns: [{ seq: 1, role: 'interviewer', text: GREETING_TEXT }],
+  });
+
+  const answer = await sendJson(runner.workerUrl, '/p/api/turn', 'POST', {
+    kind: 'answer',
+    messageId: 'msg-00000001',
+    text: ANSWER,
+  }, {
+    Cookie: session.cookie,
+    [PARTICIPANT_SESSION_HEADER]: session.handle,
+  });
+  expect(answer.status).toBe(200);
+  expect(await readJson(answer)).toMatchObject({
+    status: 'recorded',
+    turns: [
+      { seq: 2, role: 'participant', text: ANSWER },
+      { seq: 3, role: 'interviewer', text: FOLLOWUP_TEXT },
+    ],
+  });
+
+  return { studyId, session };
 }
 
-export async function listInterviews(base: string, researcher: string, studyId: string): Promise<Array<Record<string, unknown>>> {
-  const response = await send(base, `/api/interviews?studyId=${encodeURIComponent(studyId)}`, { headers: { Cookie: researcher } });
-  expect(response.status).toBe(200);
-  return (await readJson(response) as { interviews: Array<Record<string, unknown>> }).interviews;
+export function finish(base: string, session: ParticipantSession): Promise<Response> {
+  return send(base, '/p/api/finish', {
+    method: 'POST',
+    headers: { Cookie: session.cookie, [PARTICIPANT_SESSION_HEADER]: session.handle },
+  });
+}
+
+export type ReadingItem = {
+  id: string;
+  interviewId: string;
+  runId: string;
+  summary: string | null;
+  generation: number;
+  specRevision: number;
+  state: string;
+  execution: { release: string; model: string | null; routedProvider: string | null } | null;
+};
+
+export async function listReadings(runner: Runner, interviewId: string): Promise<{ readings: ReadingItem[]; passages: Array<Record<string, unknown>> }> {
+  const reply = await rpc(runner, 'listReadings', { interviewId }) as {
+    status: string;
+    readings: ReadingItem[];
+    passages: Array<Record<string, unknown>>;
+  };
+  expect(reply.status).toBe('readings');
+  return { readings: reply.readings, passages: reply.passages };
+}
+
+export async function readInterview(runner: Runner, studyId: string, number: number): Promise<Record<string, unknown>> {
+  const reply = await rpc(runner, 'readInterview', { studyId, number });
+  expect(reply.status).toBe('found');
+  return reply;
+}
+
+export async function listInterviews(runner: Runner, studyId: string): Promise<Array<{ id: string; number: number; ending: string }>> {
+  const reply = await rpc(runner, 'listInterviews', { studyId }) as {
+    status: string;
+    interviews: Array<{ id: string; number: number; ending: string }>;
+  };
+  expect(reply.status).toBe('interviews');
+  return reply.interviews;
 }
 
 export type OperatorStatus = {
@@ -385,10 +382,13 @@ export type OperatorStatus = {
   maintenance: { state: string };
 };
 
-/** Operator status needs the bearer token and a researcher session from the last 15 minutes. */
-export async function operatorStatus(base: string, researcher: string): Promise<OperatorStatus> {
-  const response = await send(base, '/api/operator/status', {
-    headers: { Cookie: researcher, Authorization: `Bearer ${SECRETS.OPERATOR_TOKEN}` },
+export async function operatorStatus(runner: Runner): Promise<OperatorStatus> {
+  const { operatorAssertion } = await tokens(runner);
+  const response = await send(runner.workerUrl, '/api/operator/status', {
+    headers: {
+      Authorization: `Bearer ${SECRETS.OPERATOR_TOKEN}`,
+      'Cf-Access-Jwt-Assertion': operatorAssertion,
+    },
   });
   expect(response.status).toBe(200);
   return await readJson(response) as unknown as OperatorStatus;

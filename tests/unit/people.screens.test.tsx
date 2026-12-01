@@ -12,7 +12,7 @@ import {
   type PeopleFixture,
 } from '@/app/dev/people/fixtures';
 import { fixturePorts as shellFixturePorts } from '@/app/dev/shell/fixtures';
-import OverviewPage from '@/app/(researcher)/studies/[id]/page.v6';
+import OverviewPage from '@/app/(researcher)/studies/[id]/page';
 import ProtocolPage from '@/app/(researcher)/studies/[id]/protocol/page';
 import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
 import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
@@ -255,18 +255,19 @@ describe('Projects & People screens (Slice 17)', () => {
     );
     unmount();
 
-    // Legacy 5.x fixture without CF_ACCESS_TEAM_DOMAIN falls back to the 5.x sign-out button.
+    // Without CF_ACCESS_TEAM_DOMAIN, no sign-out link or fallback button is rendered.
     vi.stubEnv('NODE_ENV', 'production');
     installInvocation({}, { kind: 'address', address: '203.0.113.10' });
     render(
       <PortsProvider value={shellPorts}>
         <ResearcherLayout>
-          <div>5.x fixture</div>
+          <div>unconfigured logout fixture</div>
         </ResearcherLayout>
       </PortsProvider>,
     );
-    expect(await within(screen.getByRole('banner')).findByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    expect(await within(screen.getByRole('banner')).findByRole('button', { name: 'Ana Silva' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Sign out' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 
   it('renders Account menu with Installation link only for installation owners (role by absence)', async () => {

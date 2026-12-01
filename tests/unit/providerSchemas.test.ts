@@ -2,13 +2,11 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  aggregateSynthesisResponseSchema,
   explorationResponseSchema,
   followupStudyResponseSchema,
-  interviewResponseSchema,
   interviewerReplySchema,
-  synthesisResponseSchema,
 } from '@/lib/providerSchemas';
+import { crossCaseResponseSchema, readingResponseSchema } from '@/lib/reading/schemas';
 
 function expectStrictObjects(schema: unknown): void {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return;
@@ -25,9 +23,9 @@ describe('provider-neutral structured output schemas', () => {
   it('closes every object and requires every declared field', () => {
     for (const schema of [
       interviewerReplySchema,
-      interviewResponseSchema,
-      synthesisResponseSchema,
-      aggregateSynthesisResponseSchema,
+      readingResponseSchema([]),
+      readingResponseSchema([{ id: 'workload', label: 'Workload', definition: 'Time and tasks', addedBy: 'person-ada' }]),
+      crossCaseResponseSchema,
       explorationResponseSchema,
       followupStudyResponseSchema,
     ]) {
@@ -35,19 +33,8 @@ describe('provider-neutral structured output schemas', () => {
     }
   });
 
-  it('represents optional interview values as explicit nullable fields', () => {
-    expect(interviewResponseSchema.properties.questionAddressed.type).toEqual(['integer', 'null']);
-    expect(interviewResponseSchema.properties.phaseTransition.type).toEqual(['string', 'null']);
-    expect(
-      interviewResponseSchema.properties.profileUpdates.items.properties.value.type,
-    ).toEqual(['string', 'null']);
-  });
-
-  it('requires contradictions and complete aggregate arrays', () => {
-    expect(synthesisResponseSchema.required).toContain('contradictions');
-    expect(aggregateSynthesisResponseSchema.required).toEqual(expect.arrayContaining([
-      'divergentViews',
-      'researchImplications',
-    ]));
+  it('represents optional interviewer values as explicit nullable fields', () => {
+    expect(interviewerReplySchema.properties.asks.type).toEqual(['string', 'null']);
+    expect(interviewerReplySchema.properties.profile.items.properties.value.type).toEqual(['string', 'null']);
   });
 });

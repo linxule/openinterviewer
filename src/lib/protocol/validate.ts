@@ -1,13 +1,15 @@
 import { VOICE_INPUT_MODES } from '@/types';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
-import { isProviderType } from '@/lib/providers/synthesisModel';
-import { isWellFormedModelId } from '@/lib/providerRegistry';
+import { isProviderType, isWellFormedModelId } from '@/lib/providerRegistry';
 import { serializedBytes } from '@/lib/byteSize';
-import { isRecord } from '@/lib/studyConfigFields';
 import { isGround } from './ground';
 import { projectProtocol } from './project';
 import { GUIDE_PROMPT_KINDS, JOBS, UNFINISHED_RETENTION, type LocalizedText, type Protocol } from './types';
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /** Characters per text and items per list, and the stored protocol's UTF-8 size. */
 export const PROTOCOL_LIMITS = {

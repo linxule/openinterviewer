@@ -56,7 +56,7 @@ describe('logRequestEvent allowlist', () => {
   it('drops banned keys, nested values, and non-allowlisted events/reasons', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const leaked = {
-      event: 'kv.unavailable',
+      event: 'workspace.store',
       errorType: 'Error',
       reason: 'unavailable',
       message: 'api key sk-abc transcript hello cookie=abc token=xyz',
@@ -78,7 +78,7 @@ describe('logRequestEvent allowlist', () => {
 
     const payload = parseLogged(spy);
     expect(Object.keys(payload).sort()).toEqual(['errorType', 'event', 'reason', 'ts'].sort());
-    expect(payload.event).toBe('kv.unavailable');
+    expect(payload.event).toBe('workspace.store');
     expect(payload.errorType).toBe('Error');
     expect(payload.reason).toBe('unavailable');
     expect(typeof payload.ts).toBe('number');
@@ -89,40 +89,44 @@ describe('logRequestEvent allowlist', () => {
     expect(serialized).not.toContain('AIzaSyLeak');
   });
 
-  it('passes synthesis.evidence with numeric ref counts and drops stowaway fields', () => {
+  it('passes numeric status and durationMs fields and drops stowaway fields', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     logRequestEvent({
-      event: 'synthesis.evidence',
+      event: 'route.failure',
       requestId: '550e8400-e29b-41d4-a716-446655440000',
-      route: '/api/synthesis',
+      route: '/api/studies/[id]/ask',
+      status: 500,
+      durationMs: 42,
+      // Never allowlisted: anything that could carry participant speech or removed 5.x fields.
       refsOffered: 3,
       refsLocated: 1,
-      // Never allowlisted: anything that could carry participant speech.
       quote: 'the participant said something',
       turnText: 'transcript content',
     } as unknown as Parameters<typeof logRequestEvent>[0]);
 
     const payload = parseLogged(spy);
-    expect(payload.event).toBe('synthesis.evidence');
-    expect(payload.refsOffered).toBe(3);
-    expect(payload.refsLocated).toBe(1);
+    expect(payload.event).toBe('route.failure');
+    expect(payload.status).toBe(500);
+    expect(payload.durationMs).toBe(42);
+    expect(payload).not.toHaveProperty('refsOffered');
+    expect(payload).not.toHaveProperty('refsLocated');
     expect(payload).not.toHaveProperty('quote');
     expect(payload).not.toHaveProperty('turnText');
     expect(JSON.stringify(spy.mock.calls)).not.toContain('participant said');
   });
 
-  it('rejects non-numeric values in refsOffered/refsLocated (counts only, ever)', () => {
+  it('rejects non-numeric values in numeric fields (status, durationMs, ts)', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     logRequestEvent({
-      event: 'synthesis.evidence',
-      refsOffered: 'a quote that leaked into a count field',
-      refsLocated: NaN,
+      event: 'route.failure',
+      status: 'a quote that leaked into a numeric field',
+      durationMs: NaN,
     } as unknown as Parameters<typeof logRequestEvent>[0]);
 
     const payload = parseLogged(spy);
-    expect(payload.event).toBe('synthesis.evidence');
-    expect(payload).not.toHaveProperty('refsOffered');
-    expect(payload).not.toHaveProperty('refsLocated');
+    expect(payload.event).toBe('route.failure');
+    expect(payload).not.toHaveProperty('status');
+    expect(payload).not.toHaveProperty('durationMs');
     expect(JSON.stringify(spy.mock.calls)).not.toContain('leaked');
   });
 
@@ -206,13 +210,13 @@ describe('logRequestFailure', () => {
     const err = new Error('api key sk-abc transcript hello cookie=abc token=xyz');
     (err as Error & { body?: string }).body = 'prompt transcript cookie=abc';
 
-    expect(logRequestFailure({ event: 'kv.unavailable' }, err)).toBe(true);
-    expect(logRequestFailure({ event: 'kv.unavailable' }, err)).toBe(false);
-    expect(logRequestFailure({ event: 'route.failure', route: '/api/interview' }, err)).toBe(false);
+    expect(logRequestFailure({ event: 'workspace.store' }, err)).toBe(true);
+    expect(logRequestFailure({ event: 'workspace.store' }, err)).toBe(false);
+    expect(logRequestFailure({ event: 'route.failure', route: '/api/rpc' }, err)).toBe(false);
 
     const payload = parseLogged(spy);
     expect(payload).toMatchObject({
-      event: 'kv.unavailable',
+      event: 'workspace.store',
       errorType: 'Error',
     });
     const serialized = JSON.stringify(spy.mock.calls);

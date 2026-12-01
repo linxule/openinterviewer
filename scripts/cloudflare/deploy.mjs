@@ -41,7 +41,13 @@ import {
   sha256Tree,
   isMain,
 } from './lib.mjs';
-import { ACCOUNT_ID_PATTERN, GATEWAY_ID_PATTERN } from './installer/model.mjs';
+import {
+  ACCESS_AUD_PATTERN,
+  ACCESS_TEAM_DOMAIN_PATTERN,
+  ACCOUNT_ID_PATTERN,
+  GATEWAY_ID_PATTERN,
+  SECRET_PLACEHOLDERS,
+} from './installer/model.mjs';
 
 // Fields an installation may set; everything else must equal the template.
 const INSTALLATION_OWNED = new Set(['name', 'vars', 'routes', 'workers_dev', 'account_id', 'queues']);
@@ -103,7 +109,13 @@ export function configDrift(template, install) {
 export function missingInstallationVars(vars = {}) {
   const bootstrapping = BOOTSTRAP_VALUES.includes(vars.WORKSPACE_BOOTSTRAP);
   const required = bootstrapping ? ['WORKSPACE_ID', 'AI_PROVIDER'] : ['APP_BASE_URL', 'WORKSPACE_ID', 'AI_PROVIDER'];
-  required.push('CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID');
+  required.push(
+    'CF_AI_GATEWAY_ACCOUNT_ID',
+    'CF_AI_GATEWAY_ID',
+    'CF_ACCESS_TEAM_DOMAIN',
+    'CF_ACCESS_AUD',
+    'CF_ACCESS_OPERATOR_AUD',
+  );
   return required.filter((name) => !vars[name]);
 }
 
@@ -148,12 +160,32 @@ export function bootstrapProblems(vars = {}, { bootstrap = false } = {}) {
   return [];
 }
 
-/** ANALYSIS_LANGUAGE is empty (English) or one of the interview language codes (src/lib/i18n/analysisLanguage.ts). */
-export function analysisLanguageProblems(vars = {}) {
-  const value = typeof vars.ANALYSIS_LANGUAGE === 'string' ? vars.ANALYSIS_LANGUAGE.trim() : (vars.ANALYSIS_LANGUAGE ?? '');
-  return value === '' || ['en', 'zh', 'fr', 'ja', 'ko', 'es'].includes(value)
-    ? []
-    : [`installation var ANALYSIS_LANGUAGE is ${JSON.stringify(value)}; it must be empty (English) or one of en, zh, fr, ja, ko, es`];
+/**
+ * Cloudflare Access vars the Worker would refuse: a non-string value, a
+ * malformed or placeholder team domain or audience tag, or identical researcher
+ * and operator audiences. Empty values are reported by missingInstallationVars.
+ */
+export function accessVarProblems(vars = {}) {
+  const problems = [];
+  for (const name of ['CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'CF_ACCESS_OPERATOR_AUD']) {
+    if (vars[name] !== undefined && typeof vars[name] !== 'string') problems.push(`installation var ${name} must be a string`);
+  }
+  const team = varText(vars.CF_ACCESS_TEAM_DOMAIN).trim();
+  const aud = varText(vars.CF_ACCESS_AUD).trim();
+  const operatorAud = varText(vars.CF_ACCESS_OPERATOR_AUD).trim();
+  if (team !== '' && (SECRET_PLACEHOLDERS.test(team) || !ACCESS_TEAM_DOMAIN_PATTERN.test(team.toLowerCase()))) {
+    problems.push('installation var CF_ACCESS_TEAM_DOMAIN must be <team>.cloudflareaccess.com');
+  }
+  if (aud !== '' && (SECRET_PLACEHOLDERS.test(aud) || !ACCESS_AUD_PATTERN.test(aud))) {
+    problems.push('installation var CF_ACCESS_AUD is not a valid Cloudflare Access application AUD tag');
+  }
+  if (operatorAud !== '' && (SECRET_PLACEHOLDERS.test(operatorAud) || !ACCESS_AUD_PATTERN.test(operatorAud))) {
+    problems.push('installation var CF_ACCESS_OPERATOR_AUD is not a valid Cloudflare Access application AUD tag');
+  }
+  if (aud !== '' && operatorAud !== '' && aud === operatorAud) {
+    problems.push('installation vars CF_ACCESS_AUD and CF_ACCESS_OPERATOR_AUD must be distinct');
+  }
+  return problems;
 }
 
 /** Every precondition on the installation config itself (no artifact, no git). */
@@ -163,8 +195,8 @@ export function installationConfigProblems(template, install, { bootstrap = fals
   if (drift.length > 0) problems.push(`installation config drifts from wrangler.jsonc in: ${drift.join(', ')}`);
   for (const name of missingInstallationVars(install.vars)) problems.push(`installation var ${name} is empty`);
   problems.push(...gatewayVarProblems(install.vars));
+  problems.push(...accessVarProblems(install.vars));
   problems.push(...bootstrapProblems(install.vars, { bootstrap }));
-  problems.push(...analysisLanguageProblems(install.vars));
   return problems;
 }
 

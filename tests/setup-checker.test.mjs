@@ -32,8 +32,9 @@ const REPO_WRANGLER = new URL('../wrangler.jsonc', import.meta.url).pathname;
 function validEnv() {
   return {
     APP_BASE_URL: 'https://openinterviewer.example.workers.dev',
-    ADMIN_PASSWORD: secret('a'),
-    SESSION_SECRET: secret('b'),
+    CF_ACCESS_TEAM_DOMAIN: 'study.cloudflareaccess.com',
+    CF_ACCESS_AUD: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    CF_ACCESS_OPERATOR_AUD: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
     PARTICIPANT_TOKEN_SECRET: secret('c'),
     RATE_LIMIT_SALT: secret('d'),
     OPERATOR_TOKEN: secret('o'),
@@ -94,15 +95,15 @@ test('a complete setup passes', () => {
 
 test('reports contain env names and never include secret values', () => {
   const leakedValue = `LEAK-${secret('x')}`;
-  const report = setupReport({ env: { ...validEnv(), SESSION_SECRET: leakedValue, RATE_LIMIT_SALT: leakedValue } });
+  const report = setupReport({ env: { ...validEnv(), PARTICIPANT_TOKEN_SECRET: leakedValue, RATE_LIMIT_SALT: leakedValue } });
   assert.equal(report.ok, false);
   assert.equal(JSON.stringify(report).includes(leakedValue), false);
 });
 
 test('signing and rate-limit secrets must be independent', () => {
   const env = validEnv();
-  env.PARTICIPANT_TOKEN_SECRET = env.SESSION_SECRET;
-  assert.deepEqual(errorCodes(setupReport({ env })), ['env.secrets.duplicate.SESSION_SECRET.PARTICIPANT_TOKEN_SECRET']);
+  env.RATE_LIMIT_SALT = env.PARTICIPANT_TOKEN_SECRET;
+  assert.deepEqual(errorCodes(setupReport({ env })), ['env.secrets.duplicate.PARTICIPANT_TOKEN_SECRET.RATE_LIMIT_SALT']);
 });
 
 test('Node.js older than 24.19.0 is unsupported', () => {
@@ -256,33 +257,36 @@ test('the selected provider key is required', () => {
 
 test('placeholder and reused credentials are rejected', () => {
   const placeholder = setupReport({
-    env: { ...validEnv(), SESSION_SECRET: 'change-me-change-me-change-me-change-me', GEMINI_API_KEY: 'your-gemini-key' },
+    env: { ...validEnv(), PARTICIPANT_TOKEN_SECRET: 'change-me-change-me-change-me-change-me', GEMINI_API_KEY: 'your-gemini-key' },
   });
-  assert.deepEqual(errorCodes(placeholder).sort(), ['env.GEMINI_API_KEY.placeholder', 'env.SESSION_SECRET.placeholder']);
+  assert.deepEqual(errorCodes(placeholder).sort(), ['env.GEMINI_API_KEY.placeholder', 'env.PARTICIPANT_TOKEN_SECRET.placeholder']);
 
   const env = validEnv();
-  env.ADMIN_PASSWORD = env.SESSION_SECRET;
+  env.RATE_LIMIT_SALT = env.PARTICIPANT_TOKEN_SECRET;
   const reused = setupReport({ env });
-  assert.deepEqual(errorCodes(reused), ['env.secrets.duplicate.ADMIN_PASSWORD.SESSION_SECRET']);
+  assert.deepEqual(errorCodes(reused), ['env.secrets.duplicate.PARTICIPANT_TOKEN_SECRET.RATE_LIMIT_SALT']);
 
-  const weak = setupReport({ env: { ...validEnv(), ADMIN_PASSWORD: 'short-password' } });
-  assert.deepEqual(errorCodes(weak), ['env.ADMIN_PASSWORD.short']);
+  const weak = setupReport({ env: { ...validEnv(), PARTICIPANT_TOKEN_SECRET: 'short-secret' } });
+  assert.deepEqual(errorCodes(weak), ['env.PARTICIPANT_TOKEN_SECRET.short']);
 });
 
-test('an ADMIN_PASSWORD whose sign-in body exceeds 1 KiB is refused, like readiness', () => {
-  for (const [shape, longest, onePast] of [
-    ['ASCII', 'a'.repeat(1_009), 'a'.repeat(1_010)],
-    ['three-byte', '€'.repeat(336), '€'.repeat(337)],
-    ['JSON-escaped', '"'.repeat(504), '"'.repeat(505)],
-  ]) {
-    const accepted = setupReport({ env: { ...validEnv(), ADMIN_PASSWORD: longest } });
-    assert.equal(accepted.ok, true, `${shape}: ${JSON.stringify(errorCodes(accepted))}`);
-    const refused = setupReport({ env: { ...validEnv(), ADMIN_PASSWORD: onePast } });
-    assert.deepEqual(errorCodes(refused), ['env.ADMIN_PASSWORD.too_long'], shape);
-    assert.equal(codes(refused).includes('env.ADMIN_PASSWORD.present'), false, shape);
-    const { message } = refused.checks.find((item) => item.code === 'env.ADMIN_PASSWORD.too_long');
-    assert.match(message, /1024 bytes \(at most 1009 ASCII characters/);
-    assert.equal(message.includes(onePast), false, 'the message never contains the value');
+test('Cloudflare Access team domain and distinct researcher/operator audiences are validated', () => {
+  const cases = [
+    [{ CF_ACCESS_TEAM_DOMAIN: undefined }, 'env.CF_ACCESS_TEAM_DOMAIN.missing'],
+    [{ CF_ACCESS_TEAM_DOMAIN: 'your-team.cloudflareaccess.com' }, 'env.CF_ACCESS_TEAM_DOMAIN.placeholder'],
+    [{ CF_ACCESS_TEAM_DOMAIN: 'https://study.cloudflareaccess.com' }, 'env.CF_ACCESS_TEAM_DOMAIN.invalid'],
+    [{ CF_ACCESS_AUD: undefined }, 'env.CF_ACCESS_AUD.missing'],
+    [{ CF_ACCESS_AUD: 'replace-me-aud' }, 'env.CF_ACCESS_AUD.placeholder'],
+    [{ CF_ACCESS_AUD: 'bad-aud!' }, 'env.CF_ACCESS_AUD.invalid'],
+    [{ CF_ACCESS_OPERATOR_AUD: undefined }, 'env.CF_ACCESS_OPERATOR_AUD.missing'],
+    [{ CF_ACCESS_OPERATOR_AUD: 'bad aud' }, 'env.CF_ACCESS_OPERATOR_AUD.invalid'],
+    [{ CF_ACCESS_OPERATOR_AUD: validEnv().CF_ACCESS_AUD }, 'env.CF_ACCESS_OPERATOR_AUD.duplicate'],
+    [{ OPERATOR_TOKEN: validEnv().CF_ACCESS_OPERATOR_AUD }, 'env.OPERATOR_TOKEN.matches_aud'],
+  ];
+  for (const [override, code] of cases) {
+    const env = { ...validEnv(), ...override };
+    for (const [name, value] of Object.entries(override)) if (value === undefined) delete env[name];
+    assert.deepEqual(errorCodes(setupReport({ env })), [code], code);
   }
 });
 
@@ -303,7 +307,7 @@ test('OPERATOR_TOKEN is optional but, when set, must be a strong independent cre
   const short = setupReport({ env: { ...validEnv(), OPERATOR_TOKEN: 'o'.repeat(31) } });
   assert.deepEqual(errorCodes(short), ['env.OPERATOR_TOKEN.short']);
 
-  for (const name of ['ADMIN_PASSWORD', 'SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT']) {
+  for (const name of ['PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT']) {
     const reused = validEnv();
     reused.OPERATOR_TOKEN = reused[name];
     assert.deepEqual(errorCodes(setupReport({ env: reused })), [`env.secrets.duplicate.${name}.OPERATOR_TOKEN`], name);
@@ -423,14 +427,14 @@ test('Wrangler configuration must declare the SQLite store and analysis queue co
 
 test('Wrangler vars never carry secrets', () => {
   const config = validWranglerConfig();
-  config.vars.SESSION_SECRET = 'LEAKED-plaintext-session-secret-value-0000';
+  config.vars.PARTICIPANT_TOKEN_SECRET = 'LEAKED-plaintext-participant-secret-0000';
   config.vars.OPENAI_API_KEY = 'LEAKED-plaintext-provider-key';
   config.vars.OPERATOR_TOKEN = 'LEAKED-plaintext-operator-token-value-00000';
   const report = setupReport({ config });
   assert.deepEqual(errorCodes(report).sort(), [
     'wrangler.vars.OPENAI_API_KEY.secret',
     'wrangler.vars.OPERATOR_TOKEN.secret',
-    'wrangler.vars.SESSION_SECRET.secret',
+    'wrangler.vars.PARTICIPANT_TOKEN_SECRET.secret',
   ]);
   assert.equal(JSON.stringify(report).includes('LEAKED'), false);
 });
@@ -615,15 +619,5 @@ test('the CLI reads .dev.vars and the default wrangler.jsonc and never prints va
     }
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('ANALYSIS_LANGUAGE is optional; a supported code passes and anything else is an error', () => {
-  const withLanguage = (value) => setupReport({ env: { ...validEnv(), ANALYSIS_LANGUAGE: value } });
-  assert.equal(withLanguage('').ok, true);
-  assert.equal(withLanguage('').checks.some((item) => item.code.startsWith('env.ANALYSIS_LANGUAGE')), false);
-  assert.equal(withLanguage('zh').checks.some((item) => item.code === 'env.ANALYSIS_LANGUAGE.valid' && item.status === 'pass'), true);
-  for (const value of ['Chinese', 'de']) {
-    assert.deepEqual(errorCodes(withLanguage(value)), ['env.ANALYSIS_LANGUAGE.invalid'], value);
   }
 });

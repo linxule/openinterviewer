@@ -4,14 +4,10 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import {
   getParticipantRateLimitCounters,
-  getSavePersistRatePlan,
   isSubrequestAdmission,
   ParticipantAdmissionError,
   participantAdmissionRefusal,
-  participantStoreAdmissionResponse,
-  savePersistRatePlanOrResponse,
 } from '@/lib/rateLimit';
-import type { AdmissionInput, AdmissionOutcome } from '@/lib/storage/types';
 import type { AdmissionIdentity } from '@/lib/runtime/workerInvocation';
 import { clearInvocation, installInvocation } from '../fixtures/workerRuntime';
 
@@ -22,7 +18,7 @@ function bucket(salt: string, address: string): string {
   return createHmac('sha256', salt).update(address).digest('hex').slice(0, 24);
 }
 
-function clientKey(operation: 'greeting' | 'interview' = 'interview'): string {
+function clientKey(operation: 'greeting' | 'interview' | 'transcribe' | 'save' = 'interview'): string {
   const counters = getParticipantRateLimitCounters('study-a', operation, AUTHORITY);
   const key = counters?.find(counter => counter.key.includes(':client:'))?.key;
   if (!key) throw new Error('client counter missing');
@@ -40,14 +36,6 @@ function loggedEvents(spy: ConsoleSpy): Array<Record<string, unknown>> {
     .map(call => call[0])
     .filter((line): line is string => typeof line === 'string')
     .map(line => JSON.parse(line) as Record<string, unknown>);
-}
-
-function admissionStore(outcome: AdmissionOutcome | Error = { status: 'admitted' }) {
-  const admitMock = vi.fn<(input: AdmissionInput) => Promise<AdmissionOutcome>>(async () => {
-    if (outcome instanceof Error) throw outcome;
-    return outcome;
-  });
-  return { store: { admitParticipantRequest: admitMock }, admitMock };
 }
 
 let errorSpy: ConsoleSpy;
@@ -69,6 +57,7 @@ describe('admission identity', () => {
     enterWorker({ kind: 'address', address: '203.0.113.9' });
     expect(clientKey()).toBe(bucket(SALT, '203.0.113.9'));
     expect(clientKey('greeting')).toBe(bucket(SALT, '203.0.113.9'));
+    expect(clientKey('save')).toBe(bucket(SALT, '203.0.113.9'));
     expect(loggedEvents(errorSpy)).toEqual([]);
   });
 
@@ -83,7 +72,6 @@ describe('admission identity', () => {
     expect(counters[1].key).not.toContain('203.0.113.9');
     expect(counters[2].key).toBe('rate-limit:interview:link:86400:link-a');
     expect(counters[3].key).toBe('rate-limit:interview:study:86400:study-a');
-    // One researcher per installation: the widest scope is the study's.
     expect(counters[4].key).toBe('rate-limit:interview:researcher:86400:study-a');
   });
 
@@ -92,8 +80,7 @@ describe('admission identity', () => {
 
     expect(clientKey('interview')).toBe(bucket(SALT, 'unknown'));
     expect(clientKey('greeting')).toBe(bucket(SALT, 'unknown'));
-    const plan = getSavePersistRatePlan('study-a', AUTHORITY);
-    expect(plan).toHaveLength(4);
+    expect(getParticipantRateLimitCounters('study-a', 'save', AUTHORITY)).toHaveLength(4);
 
     const events = loggedEvents(errorSpy);
     expect(events).toHaveLength(1);
@@ -122,7 +109,8 @@ describe('admission identity', () => {
 
     expect(() => getParticipantRateLimitCounters('study-a', 'interview', AUTHORITY))
       .toThrow(ParticipantAdmissionError);
-    expect(() => getSavePersistRatePlan('study-a', AUTHORITY)).toThrow(ParticipantAdmissionError);
+    expect(() => getParticipantRateLimitCounters('study-a', 'save', AUTHORITY))
+      .toThrow(ParticipantAdmissionError);
   });
 
   it('a salt shorter than the workspace minimum is refused like a missing one', () => {
@@ -136,19 +124,10 @@ describe('admission identity', () => {
     expect(clientKey()).toBe(bucket(SALT, '2001:0db8:0000:0000:0000:0000:0000:0001'));
   });
 
-  it('the save plan keys every row with the salt and the invocation address', () => {
+  it('incomplete authority returns null instead of dropping a required scope', () => {
     enterWorker({ kind: 'address', address: '203.0.113.9' });
-    const nowMs = 1_700_000_123_000;
-    const plan = getSavePersistRatePlan('study-a', AUTHORITY, nowMs);
-    const clientSubject = `study-a:${bucket(SALT, '203.0.113.9')}`;
-    const clientPlanId = createHmac('sha256', SALT).update(`save:client:3600:${clientSubject}`).digest('hex');
-    expect(plan?.[1]).toEqual({
-      key: `interview-rate:${clientPlanId}:${Math.floor(nowMs / 1000 / 3600) * 3600}`,
-      maximum: 20,
-      windowSeconds: 3_600,
-      windowStart: Math.floor(nowMs / 1000 / 3600) * 3600,
-    });
-    expect(plan?.every(row => row.key.startsWith('interview-rate:'))).toBe(true);
+    expect(getParticipantRateLimitCounters('study-a', 'interview', { sessionId: 'session-a' })).toBeNull();
+    expect(getParticipantRateLimitCounters('study-a', 'save', { linkId: 'link-a' })).toBeNull();
   });
 
   it('a Workers subrequest is refused with 403 before any budget or provider use', async () => {
@@ -164,7 +143,6 @@ describe('admission identity', () => {
 
     expect(() => getParticipantRateLimitCounters('study-a', 'interview', AUTHORITY))
       .toThrow(ParticipantAdmissionError);
-    expect(() => getSavePersistRatePlan('study-a', AUTHORITY)).toThrow(ParticipantAdmissionError);
     expect(loggedEvents(errorSpy)).toEqual([
       expect.objectContaining({ event: 'admission.identity', reason: 'subrequest-rejected', operation: 'interview' }),
     ]);
@@ -174,123 +152,5 @@ describe('admission identity', () => {
     enterWorker({ kind: 'address', address: '203.0.113.9' });
     expect(isSubrequestAdmission()).toBe(false);
     expect(participantAdmissionRefusal('greeting')).toBeNull();
-  });
-});
-
-describe('participant admission through the workspace store', () => {
-  it('a Workers subrequest is refused with 403 before the store is consulted', async () => {
-    enterWorker({ kind: 'subrequest' });
-    const { store, admitMock } = admissionStore();
-    const response = await participantStoreAdmissionResponse('study-a', 'interview', store, AUTHORITY);
-    expect(response?.status).toBe(403);
-    expect(await response?.json()).toEqual({
-      error: 'Participant requests must come directly from a browser.',
-      retryable: false,
-    });
-    expect(admitMock).not.toHaveBeenCalled();
-    expect(loggedEvents(errorSpy)).toEqual([
-      expect.objectContaining({ event: 'admission.identity', reason: 'subrequest-rejected', operation: 'interview' }),
-    ]);
-  });
-
-  it('a missing salt fails closed with 503 before the store is consulted', async () => {
-    enterWorker({ kind: 'address', address: '203.0.113.9' }, {});
-    const { store, admitMock } = admissionStore();
-    const response = await participantStoreAdmissionResponse('study-a', 'greeting', store, AUTHORITY);
-    expect(response?.status).toBe(503);
-    expect(await response?.json()).toEqual({
-      error: 'Unable to verify request limits. Please try again later.',
-      retryable: true,
-    });
-    expect(admitMock).not.toHaveBeenCalled();
-    expect(loggedEvents(errorSpy)).toEqual([
-      expect.objectContaining({ event: 'route.failure', reason: 'not-configured', operation: 'greeting', status: 503 }),
-    ]);
-  });
-
-  it('passes the counters to the store and maps every outcome to one HTTP answer', async () => {
-    enterWorker({ kind: 'address', address: '203.0.113.9' });
-    const { store, admitMock } = admissionStore();
-    expect(await participantStoreAdmissionResponse('study-a', 'interview', store, AUTHORITY, 1_234)).toBeNull();
-    expect(admitMock).toHaveBeenCalledWith({
-      operation: 'interview',
-      counters: getParticipantRateLimitCounters('study-a', 'interview', AUTHORITY),
-      now: 1_234,
-    });
-
-    const limited = await participantStoreAdmissionResponse(
-      'study-a', 'interview',
-      admissionStore({ status: 'limited', rejectedIndex: 1, retryAfterSeconds: 9 }).store, AUTHORITY,
-    );
-    expect(limited?.status).toBe(429);
-    expect(limited?.headers.get('Retry-After')).toBe('9');
-    expect(await limited?.json()).toEqual({
-      error: 'Too many AI requests. Please wait before trying again.',
-      retryable: true,
-    });
-    for (const outcome of [{ status: 'held', reason: 'maintenance' }, { status: 'unavailable' }] as const) {
-      const refused = await participantStoreAdmissionResponse(
-        'study-a', 'interview', admissionStore(outcome).store, AUTHORITY,
-      );
-      expect(refused?.status).toBe(503);
-    }
-  });
-
-  it('incomplete authority is 401 and a throwing store fails closed with 503', async () => {
-    enterWorker({ kind: 'address', address: '203.0.113.9' });
-    const { store, admitMock } = admissionStore();
-    const incomplete = await participantStoreAdmissionResponse('study-a', 'interview', store, { sessionId: 'session-a' });
-    expect(incomplete?.status).toBe(401);
-    expect(admitMock).not.toHaveBeenCalled();
-
-    const failing = await participantStoreAdmissionResponse(
-      'study-a', 'greeting', admissionStore(new Error('binding lost')).store, AUTHORITY,
-    );
-    expect(failing?.status).toBe(503);
-    expect(loggedEvents(errorSpy)).toEqual([
-      expect.objectContaining({ event: 'workspace.store', operation: 'greeting', errorType: 'Error' }),
-    ]);
-    expect(JSON.stringify(loggedEvents(errorSpy))).not.toContain('binding lost');
-  });
-});
-
-describe('save rate plan decision', () => {
-  it('a Workers subrequest save is refused with 403 instead of throwing', async () => {
-    enterWorker({ kind: 'subrequest' });
-    const decision = savePersistRatePlanOrResponse('study-a', AUTHORITY);
-    expect(decision.status).toBe('refused');
-    if (decision.status !== 'refused') return;
-    expect(decision.response.status).toBe(403);
-    expect(await decision.response.json()).toEqual({
-      error: 'Participant requests must come directly from a browser.',
-      retryable: false,
-    });
-    expect(loggedEvents(errorSpy)).toEqual([
-      expect.objectContaining({ event: 'admission.identity', reason: 'subrequest-rejected', operation: 'save' }),
-    ]);
-  });
-
-  it('a missing salt refuses the save with 503', async () => {
-    enterWorker({ kind: 'address', address: '203.0.113.9' }, {});
-    const decision = savePersistRatePlanOrResponse('study-a', AUTHORITY);
-    expect(decision.status).toBe('refused');
-    if (decision.status !== 'refused') return;
-    expect(decision.response.status).toBe(503);
-    expect(await decision.response.json()).toEqual({
-      error: 'Unable to verify request limits. Please try again later.',
-      retryable: true,
-    });
-  });
-
-  it('incomplete authority is 401; a usable identity returns the same rows as getSavePersistRatePlan', async () => {
-    enterWorker({ kind: 'address', address: '203.0.113.9' });
-    const incomplete = savePersistRatePlanOrResponse('study-a', { sessionId: 'session-a' });
-    expect(incomplete.status === 'refused' && incomplete.response.status).toBe(401);
-
-    const nowMs = 1_700_000_123_000;
-    expect(savePersistRatePlanOrResponse('study-a', AUTHORITY, nowMs)).toEqual({
-      status: 'planned',
-      rows: getSavePersistRatePlan('study-a', AUTHORITY, nowMs),
-    });
   });
 });

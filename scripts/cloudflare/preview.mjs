@@ -28,7 +28,7 @@ if (manifest.source?.commit !== git.commit || manifest.source?.dirty || git.dirt
 
 console.log(`• Previewing artifact ${manifest.artifact.workerSha256.slice(0, 12)} in local workerd on http://127.0.0.1:${port}`);
 console.log('  Synthetic provider responses only; no credentials; storage is discarded on exit.');
-console.log('  Researcher password (synthetic fixture): e2e-cloudflare-admin-password');
+console.log('  Researcher Access identity (synthetic RS256 fixture): ana.silva@uni.example');
 
 const child = spawn(process.execPath, [path.join(ROOT, 'tests', 'e2e-cloudflare', 'server.mjs'), String(port)], {
   cwd: ROOT,

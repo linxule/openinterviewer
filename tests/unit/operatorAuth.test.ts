@@ -1,61 +1,72 @@
 // @vitest-environment node
 //
-// Operator authority matrix: Cloudflare target only, the
-// OPERATOR_TOKEN secret from the Worker invocation env compared in constant
-// time, and a real standalone researcher session issued within 15 minutes.
-// Real session signing/verification; only cookies and the invocation are
-// supplied by the test.
+// Operator authority matrix: OPERATOR_TOKEN from the Worker invocation env
+// compared in constant time over SHA-256 digests, paired with a verified RS256
+// Cloudflare Access service token for CF_ACCESS_OPERATOR_AUD.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('node:crypto', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:crypto')>();
   return { ...actual, timingSafeEqual: vi.fn(actual.timingSafeEqual) };
 });
 
-vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
-
 import { timingSafeEqual } from 'node:crypto';
-import { createParticipantSessionToken, createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import {
-  OPERATOR_SESSION_MAX_AGE_SECONDS,
+  ACCESS_ASSERTION_HEADER,
+  ACCESS_AUD_ENV,
+  ACCESS_OPERATOR_AUD_ENV,
+  ACCESS_TEAM_DOMAIN_ENV,
+} from '@/lib/accessAuth';
+import { createDevAccessJwks, type DevAccessJwks } from '@/lib/accessDevJwks';
+import {
   operatorAuthorityRefusal,
   operatorTokensMatch,
   type OperatorRequestLabel,
 } from '@/lib/operatorAuth';
 import {
   clearInvocation,
-  cookieJar,
   installInvocation as installWorkerInvocation,
   stubEnv,
 } from '../fixtures/workerRuntime';
 
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
-const PROCESS_ENV: Record<string, string> = {
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
-  PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
-};
+const TEAM = 'ops-matrix.cloudflareaccess.com';
+const APP_AUD = '1'.repeat(64);
+const OPERATOR_AUD = '2'.repeat(64);
 const LABEL: OperatorRequestLabel = { route: '/api/operator/status', method: 'GET', operation: 'status' };
 
+let jwks: DevAccessJwks;
+let serviceAssertion: string;
 let logLines: string[] = [];
 
-function installInvocation(env: Record<string, unknown>): void {
-  installWorkerInvocation({ ...PROCESS_ENV, ...env }, { kind: 'address', address: '203.0.113.7' });
-}
-
-function request(authorization?: string): Request {
-  return new Request('https://openinterviewer.example.workers.dev/api/operator/status', {
-    headers: authorization === undefined ? {} : { authorization },
+beforeAll(async () => {
+  jwks = await createDevAccessJwks({
+    teamDomain: TEAM,
+    audience: APP_AUD,
+    operatorAudience: OPERATOR_AUD,
+    kid: 'ops-matrix-1',
   });
+  serviceAssertion = await jwks.mintServiceAssertion('installer.access');
+});
+
+function installInvocation(env: Record<string, unknown>): void {
+  installWorkerInvocation(
+    {
+      [ACCESS_TEAM_DOMAIN_ENV]: TEAM,
+      [ACCESS_AUD_ENV]: APP_AUD,
+      [ACCESS_OPERATOR_AUD_ENV]: OPERATOR_AUD,
+      ...env,
+    },
+    { kind: 'address', address: '203.0.113.7' },
+  );
 }
 
-async function signIn(ageSeconds = 0): Promise<void> {
-  if (ageSeconds > 0) {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.now() - ageSeconds * 1000);
-  }
-  cookieJar.set(SESSION_COOKIE_NAME, await createSessionToken());
-  vi.useRealTimers();
+function request(authorization?: string, assertion: string | null = serviceAssertion): Request {
+  const headers: Record<string, string> = {};
+  if (authorization !== undefined) headers.authorization = authorization;
+  if (assertion !== null) headers[ACCESS_ASSERTION_HEADER] = assertion;
+  return new Request('https://openinterviewer.example.workers.dev/api/operator/status', { headers });
 }
 
 function operatorEvents(): Array<Record<string, unknown>> {
@@ -65,9 +76,8 @@ function operatorEvents(): Array<Record<string, unknown>> {
 }
 
 beforeEach(() => {
-  stubEnv({ ...PROCESS_ENV, OPERATOR_TOKEN: undefined, NODE_ENV: undefined });
+  stubEnv({ OPERATOR_TOKEN: undefined, NODE_ENV: undefined });
   installInvocation({ OPERATOR_TOKEN: TOKEN });
-  cookieJar.clear();
   logLines = [];
   vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
     logLines.push(String(line));
@@ -75,24 +85,23 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   clearInvocation();
   vi.unstubAllEnvs();
-  // No refusal or acceptance ever logs the token, a cookie or a password.
   const joined = logLines.join('\n');
   expect(joined).not.toContain(TOKEN);
-  expect(joined).not.toContain('synthetic-session-secret');
+  expect(joined).not.toContain(serviceAssertion);
 });
 
-async function refusal(authorization?: string) {
-  const response = await operatorAuthorityRefusal(request(authorization), LABEL);
+async function refusal(authorization?: string, assertion: string | null = serviceAssertion) {
+  const response = await operatorAuthorityRefusal(request(authorization, assertion), LABEL, {
+    keySetFor: () => jwks.keySet,
+  });
   if (!response) return null;
   return { status: response.status, body: await response.json(), headers: response.headers };
 }
 
 describe('operator authority', () => {
-  it('accepts the configured bearer token with a researcher session from the last 15 minutes', async () => {
-    await signIn(60);
+  it('accepts the configured bearer token with a valid Access service token', async () => {
     expect(await refusal(`Bearer ${TOKEN}`)).toBeNull();
   });
 
@@ -103,7 +112,6 @@ describe('operator authority', () => {
     ['padded with whitespace', ` ${TOKEN}`],
   ])('never opens when OPERATOR_TOKEN is %s (503 not configured)', async (_label, configured) => {
     installInvocation(configured === undefined ? {} : { OPERATOR_TOKEN: configured });
-    await signIn();
     const result = await refusal(`Bearer ${configured ?? TOKEN}`);
     expect(result?.status).toBe(503);
     expect(result?.body).toMatchObject({ code: 'OPERATOR_NOT_CONFIGURED', retryable: false });
@@ -112,7 +120,6 @@ describe('operator authority', () => {
   it('reads OPERATOR_TOKEN from the Worker invocation env, never from process.env', async () => {
     installInvocation({});
     process.env.OPERATOR_TOKEN = TOKEN;
-    await signIn();
     expect((await refusal(`Bearer ${TOKEN}`))?.status).toBe(503);
   });
 
@@ -124,7 +131,6 @@ describe('operator authority', () => {
     ['a Basic credential', `Basic ${Buffer.from(`operator:${TOKEN}`).toString('base64')}`],
     ['the token with trailing text', `Bearer ${TOKEN} extra`],
   ])('refuses an Authorization header that is %s (401)', async (_label, authorization) => {
-    await signIn();
     const result = await refusal(authorization);
     expect(result?.status).toBe(401);
     expect(result?.body).toEqual({ error: 'Operator authorization required.', code: 'OPERATOR_UNAUTHORIZED' });
@@ -143,40 +149,23 @@ describe('operator authority', () => {
     }
 
     compare.mockClear();
-    await signIn();
     await refusal('Bearer short');
     await refusal(undefined);
     expect(compare).toHaveBeenCalledTimes(2);
   });
 
-  it('refuses a correct token without a valid researcher session (401)', async () => {
-    const none = await refusal(`Bearer ${TOKEN}`);
+  it('refuses a correct bearer token without a valid Access service token (401)', async () => {
+    const none = await refusal(`Bearer ${TOKEN}`, null);
     expect(none?.status).toBe(401);
     expect(none?.body.code).toBe('SIGN_IN_REQUIRED');
 
-    cookieJar.set(SESSION_COOKIE_NAME, 'forged.session.token');
-    expect((await refusal(`Bearer ${TOKEN}`))?.status).toBe(401);
-
-    // A participant session never grants researcher authority.
-    cookieJar.set(SESSION_COOKIE_NAME, await createParticipantSessionToken({
-      linkId: 'a'.repeat(64),
-      studyId: 'study-a',
-      studyRevision: 1,
-      sessionId: crypto.randomUUID(),
-    }));
-    expect((await refusal(`Bearer ${TOKEN}`))?.status).toBe(401);
+    const forged = await refusal(`Bearer ${TOKEN}`, 'forged.service.token');
+    expect(forged?.status).toBe(401);
+    expect(forged?.body.code).toBe('SIGN_IN_REQUIRED');
   });
 
-  it('refuses a correct token with a session older than 15 minutes (403)', async () => {
-    await signIn(OPERATOR_SESSION_MAX_AGE_SECONDS + 60);
-    const result = await refusal(`Bearer ${TOKEN}`);
-    expect(result?.status).toBe(403);
-    expect(result?.body.code).toBe('RECENT_SIGN_IN_REQUIRED');
-  });
-
-  it('logs each decision as one allowlisted operator.action event without content', async () => {
+  it('logs each refusal decision as one allowlisted operator.action event without content', async () => {
     await refusal(undefined);
-    await signIn();
     await refusal(`Bearer ${TOKEN}`);
     const events = operatorEvents();
     expect(events).toHaveLength(1);

@@ -10,7 +10,7 @@ import { Button, Field, NightToggle, Page, ResearcherScope, Sheet, Wordmark, use
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
-import { useSignOut } from './notices';
+import { useAccessLogoutUrl } from './session';
 import { S } from './strings';
 
 /**
@@ -45,7 +45,7 @@ export default function ResearcherShell({ children }: { children: ReactNode }) {
 function TopBar() {
   const pathname = usePathname();
   const { me, reload, signedOut } = useMe();
-  const { signOut, failed, logoutUrl } = useSignOut();
+  const logoutUrl = useAccessLogoutUrl();
   const [accountOpen, setAccountOpen] = useState(false);
 
   const accountButtonRef = useRef<HTMLButtonElement>(null);
@@ -81,9 +81,7 @@ function TopBar() {
           {person?.installationOwner ? place('/installation', S.installation, 'text-meta font-semibold text-ink-500 hover:text-ink-900') : null}
         </nav>
         <div className="ml-auto flex min-w-0 items-center gap-x-4 text-meta text-ink-500">
-          {failed ? (
-            <span role="status" className="text-error">{S.signOutFailed}</span>
-          ) : person ? (
+          {person ? (
             <Button
               ref={accountButtonRef}
               type="button"
@@ -102,17 +100,13 @@ function TopBar() {
           ) : unknownEmail ? (
             <span className="min-w-0 truncate">{unknownEmail}</span>
           ) : null}
-          {me.status === 'signed-out' ? null : logoutUrl ? (
+          {me.status === 'signed-out' || !logoutUrl ? null : (
             <a
               href={logoutUrl}
               className="inline-flex min-h-11 shrink-0 items-center px-1 font-sans text-meta font-semibold text-action underline-offset-4 hover:underline md:min-h-8"
             >
               {S.signOut}
             </a>
-          ) : (
-            <Button type="button" variant="text" className="shrink-0 md:min-h-8" onClick={() => void signOut('/studies')}>
-              {S.signOut}
-            </Button>
           )}
           <NightToggle className="shrink-0" />
         </div>
@@ -122,7 +116,6 @@ function TopBar() {
           person={person}
           inputRef={accountInputRef}
           logoutUrl={logoutUrl}
-          onSignOut={() => void signOut('/studies')}
           onSaved={reload}
           onSignedOut={signedOut}
           onClose={() => {
@@ -139,7 +132,6 @@ function AccountMenu({
   person,
   inputRef,
   logoutUrl,
-  onSignOut,
   onSaved,
   onSignedOut,
   onClose,
@@ -147,7 +139,6 @@ function AccountMenu({
   person: Person;
   inputRef: React.RefObject<HTMLInputElement | null>;
   logoutUrl: string | null;
-  onSignOut: () => void;
   onSaved: () => void;
   onSignedOut: () => void;
   onClose: () => void;
@@ -211,11 +202,7 @@ function AccountMenu({
               >
                 {S.signOut}
               </a>
-            ) : (
-              <Button type="button" variant="text" onClick={onSignOut}>
-                {S.signOut}
-              </Button>
-            )}
+            ) : null}
             <Button type="button" variant="text" onClick={onClose}>
               {PeopleStrings.account.close}
             </Button>

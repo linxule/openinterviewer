@@ -88,8 +88,8 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     const [bulk, ...others] = bulkCalls(sandbox);
     assert.equal(others.length, 0);
     assert.deepEqual(bulk.names, [
-      'ADMIN_PASSWORD', 'ANALYSIS_RECOVERY_EPOCH', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN', 'GEMINI_API_KEY', 'OPENAI_API_KEY',
-      'OPENROUTER_API_KEY', 'OPERATOR_TOKEN', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'SESSION_SECRET',
+      'ANALYSIS_RECOVERY_EPOCH', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN', 'GEMINI_API_KEY', 'OPENAI_API_KEY',
+      'OPENROUTER_API_KEY', 'OPERATOR_TOKEN', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT',
     ]);
     const secrets = sandbox.state().workers['oi-acme'].secrets;
     for (const [name, value] of Object.entries(KEYS)) assert.equal(secrets[name], digest(value));
@@ -377,7 +377,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
   test('plan lists every provider key an apply will request, and the recorded ones afterwards', async (t) => {
     const sandbox = await createSandbox(t);
     const fresh = JSON.parse((await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--provider', 'claude', '--provider-keys', 'claude,gemini', '--json'])).stdout);
-    assert.deepEqual(fresh.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
+    assert.deepEqual(fresh.secrets.request, ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
     assert.deepEqual(fresh.providerKeys, ['gemini', 'claude']);
     assert.equal(fresh.vars.AI_PROVIDER, 'claude');
     const bad = await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--provider', 'claude', '--provider-keys', 'gemini']);

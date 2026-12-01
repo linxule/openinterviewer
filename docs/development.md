@@ -33,7 +33,7 @@ npm run build:cloudflare
 npm run preview:cloudflare          # http://127.0.0.1:8787; add -- --port <port> to change it
 ```
 
-The preview runs the built Worker in local workerd, through the same harness as the browser lane, with synthetic gateway settings. Provider calls to the gateway get synthetic responses, every other outbound request is refused, and storage is discarded on exit. It prints the synthetic researcher password.
+The preview runs the built Worker in local workerd, through the same harness as the browser lane, with synthetic gateway and Cloudflare Access JWKS settings. Provider calls to the gateway get synthetic responses, every other outbound request is refused, and storage is discarded on exit. It prints the synthetic researcher Access identity (`ana.silva@uni.example`).
 
 A Worker without its gateway settings is not ready and sends no provider request. Its configuration needs `CF_AI_GATEWAY_ACCOUNT_ID` and `CF_AI_GATEWAY_ID` as vars and the gateway's Run token as the `CF_AI_GATEWAY_TOKEN` secret, besides the provider keys; `npm run setup:check -- --env-file .dev.vars` reports what is missing. The installer sets all three on every installation.
 
@@ -81,7 +81,7 @@ Release notes are in [`docs/releases/`](releases/). The [operator runbook](opera
 
 - `plan` writing nothing, a fresh `apply`, and `resume` after an interruption at every phase, without duplicates or rotated secrets
 - every refusal before a remote write: collisions, drift, jurisdiction, provider, origin and account changes, invalid credentials
-- key, Run token and password operations (`provider-keys`, `admin-password`, `forget-provider-key` tests)
+- key and Run token operations (`provider-keys`, `forget-provider-key` tests)
 - the gateway: creation, adoption of a lost reply, the settings policy, both probes, and that the installer never sends `PUT`, `PATCH` or `DELETE` (`ai-gateway.test.mjs`)
 - `config`, `verify --config`, `deploy.mjs` preconditions (`deploy.test.mjs`) and the CI workflow, read statically (`ci-workflow.test.mjs`)
 - that the installer's gateway headers and route rules equal the Worker's (`tests/unit/installerGatewayContract.test.ts`)

@@ -1,6 +1,6 @@
 // Interview languages: the languages a study offers its participants. Pure and
 // dependency-free, so the participant pages, the API routes, the prompts and
-// the Durable Object completion check share one definition.
+// the Durable Object conversion share one definition.
 
 import type { StudyConfig } from '@/types';
 
@@ -52,45 +52,18 @@ export function studyLanguages(config: Pick<StudyConfig, 'interviewLanguages'>):
   return languages && languages.length > 0 ? [...languages] : [DEFAULT_INTERVIEW_LANGUAGE];
 }
 
-/** True when the study names its languages (and so tells the interviewer which one to use). */
-export function hasLanguageSetting(config: Pick<StudyConfig, 'interviewLanguages'>): boolean {
-  return Array.isArray(config.interviewLanguages) && config.interviewLanguages.length > 0;
-}
-
-/**
- * The language a request may use: the requested one when the study offers it,
- * otherwise the study's first language (a client from before this setting
- * sends none). Callers never trust the result alone: consent verification
- * hashes that language's consent text, so a switch is refused.
- */
-export function resolveStudyLanguage(config: Pick<StudyConfig, 'interviewLanguages'>, requested: unknown): InterviewLanguage | null {
-  const languages = studyLanguages(config);
-  if (requested === undefined || requested === null) return languages[0];
-  return isInterviewLanguage(requested) && languages.includes(requested) ? requested : null;
-}
-
-/** The consent text shown and hashed for one language. */
+/** The consent text shown and hashed for one language in a 5.x study. */
 export function consentTextFor(config: LanguageConfig, language: InterviewLanguage): string {
   const languages = studyLanguages(config);
   if (language === languages[0]) return config.consentText || '';
   return config.consentTextTranslations?.[language] ?? '';
 }
 
-/** The researcher's thank-you text for one language; undefined means the generated default. */
+/** The researcher's thank-you text for one language in a 5.x study; undefined means the generated default. */
 export function thankYouTextFor(config: LanguageConfig, language: InterviewLanguage): string | undefined {
   const languages = studyLanguages(config);
   if (language === languages[0]) return config.thankYouText;
   return config.thankYouTextTranslations?.[language];
-}
-
-/**
- * The configuration as one participant experiences it: only their language.
- * The interview prompts read the conducting language from the first entry,
- * so a provider never needs a separate language argument.
- */
-export function configForParticipantLanguage(config: StudyConfig, language: InterviewLanguage): StudyConfig {
-  if (!hasLanguageSetting(config)) return config;
-  return { ...config, interviewLanguages: [language] };
 }
 
 /** The best study language for a browser's preferred languages, else the study default. */

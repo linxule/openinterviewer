@@ -1,121 +1,9 @@
-// Canonical study resolution for participant-facing routes.
-// Authority (provider, model, prompts, study identity) always comes from the
-// saved study record loaded server-side through the request's workspace
-// store, never from request bodies. The participant token's studyId is
-// authoritative; a body may name a study id only for a researcher preview.
-//
-// Also the shared HTTP translation for a held workspace, used by the
-// participant and preview routes.
+// Shared HTTP translation for a held workspace, used by researcher and
+// participant routes: a no-store 503 carrying only the public reason.
 
 import { NextResponse } from 'next/server';
-import type { StoredStudy } from '@/types';
 import { logRequestEvent, type RequestLogReason } from './requestLog';
-import { participantStoreAdmissionResponse } from './rateLimit';
-import { isProviderType, resolveSynthesisModel } from './providers/synthesisModel';
-import { buildFrozenInput, type FrozenAnalysisInput } from './storage/analysisProtocol';
-import type { WorkspaceHoldReason, WorkspaceStorePort } from './storage/types';
-import type { ParticipantContextResult } from './researcherContext';
-
-const STUDY_ID_PATTERN = /^[a-zA-Z0-9-]+$/;
-
-export type CanonicalStudyResult =
-  | { ok: true; study: StoredStudy }
-  | { ok: false; response: NextResponse };
-
-function malformedStudyResponse(): NextResponse {
-  return NextResponse.json(
-    { error: 'Study configuration is unavailable.' },
-    { status: 503 }
-  );
-}
-
-export async function loadCanonicalStudy(opts: {
-  store: Pick<WorkspaceStorePort, 'getStudy'>;
-  tokenStudyId?: string;
-  legacyBodyStudyId?: string;
-  isAdmin?: boolean;
-}): Promise<CanonicalStudyResult> {
-  // Token wins. The body id is accepted only for admin previews.
-  const studyId = opts.tokenStudyId || (opts.isAdmin ? opts.legacyBodyStudyId : undefined);
-
-  if (!studyId) {
-    return { ok: false, response: NextResponse.json({ error: 'Missing study context' }, { status: 400 }) };
-  }
-  if (!STUDY_ID_PATTERN.test(studyId)) {
-    return { ok: false, response: NextResponse.json({ error: 'Invalid study ID' }, { status: 400 }) };
-  }
-
-  let loaded: Awaited<ReturnType<WorkspaceStorePort['getStudy']>>;
-  try {
-    loaded = await opts.store.getStudy(studyId);
-  } catch {
-    loaded = { status: 'unavailable' };
-  }
-  if (loaded.status === 'unavailable') {
-    logRequestEvent({ event: 'workspace.store', route: 'canonical-study', status: 503, reason: 'unavailable' });
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { error: 'Study storage is temporarily unavailable. Please try again.', retryable: true },
-        { status: 503 }
-      ),
-    };
-  }
-  if (loaded.status !== 'found') {
-    return { ok: false, response: NextResponse.json({ error: 'Study not found or no longer active' }, { status: 404 }) };
-  }
-
-  // The object looks the study up by this id and decodes only a row whose
-  // config names it with a valid revision; the record it saved is trusted.
-  return { ok: true, study: loaded.study };
-}
-
-/**
- * The study a participant or preview request runs under. A participant's is
- * the study its session was checked against, read once: a second read could
- * return a revision newer than the one the session is pinned to. A preview
- * loads the saved study by id.
- */
-export async function requestStudy(
-  store: Pick<WorkspaceStorePort, 'getStudy'>,
-  resolved: Pick<ParticipantContextResult, 'isAdmin' | 'studyId' | 'study'>,
-  previewStudyId: string | undefined,
-): Promise<CanonicalStudyResult> {
-  if (resolved.isAdmin) {
-    return loadCanonicalStudy({ store, tokenStudyId: resolved.studyId, legacyBodyStudyId: previewStudyId, isAdmin: true });
-  }
-  if (!resolved.study) {
-    return { ok: false, response: NextResponse.json({ error: 'Participant session authority is incomplete.' }, { status: 401 }) };
-  }
-  return { ok: true, study: resolved.study };
-}
-
-/**
- * Initial-generation analysis inputs frozen at save time. The model
- * is resolved here, before persistence, and is always the study's explicit
- * choice: an implicit environment or provider default is never persisted.
- */
-export function frozenAnalysisInput(
-  study: StoredStudy,
-): { ok: true; input: FrozenAnalysisInput } | { ok: false; response: NextResponse } {
-  const provider = study.config.aiProvider;
-  let model: string;
-  try {
-    model = resolveSynthesisModel(study.config);
-  } catch {
-    model = '';
-  }
-  if (!isProviderType(provider) || !model) {
-    logRequestEvent({ event: 'route.failure', route: 'canonical-study', errorType: 'MalformedStudy' });
-    return { ok: false, response: malformedStudyResponse() };
-  }
-  return {
-    ok: true,
-    input: buildFrozenInput({ studyConfig: study.config, studyRevision: study.revision, requestedProvider: provider, requestedModel: model }),
-  };
-}
-
-// ---------- Held workspace ----------
+import type { WorkspaceHoldReason } from './storage/types';
 
 /**
  * Public reason codes for a held workspace. `maintenance` is an operator
@@ -144,22 +32,13 @@ export type WorkspaceHeldCopy = {
   error: string;
   /** Shown for `workspace-unavailable` holds, which need operator action. */
   unavailableError?: string;
-  /**
-   * Overrides the policy below for a route that documents why (save keeps
-   * the transcript in the browser; analysis retries repeat the same key).
-   */
+  /** Overrides the policy below for a route that documents why. */
   retryable?: boolean;
 };
 
 /**
- * The one HTTP translation of a workspace hold, used by every
- * researcher and participant route: a no-store 503 carrying only the public
- * reason. Policy: `maintenance` is retryable (the operator state ends on its
- * own schedule); every other hold, including an unrecognized reason, is
- * `workspace-unavailable` and not retryable (only an operator can clear it),
- * unless the route passes a documented `retryable` override. Route-specific
- * copy and extra body fields arrive as parameters; the internal hold reason
- * goes to the allowlisted log only.
+ * The one HTTP translation of a workspace hold, used by every researcher and
+ * participant route: a no-store 503 carrying only the public reason.
  */
 export function workspaceHeldResponse(input: WorkspaceHeldCopy & {
   route: string;
@@ -195,94 +74,4 @@ export const RESEARCHER_WORKSPACE_HELD_COPY: WorkspaceHeldCopy = {
 export const PARTICIPANT_INTERVIEW_HELD_COPY: WorkspaceHeldCopy = {
   error: 'This interview is paused for maintenance. Please try again later.',
   unavailableError: 'This interview is unavailable right now. Please contact the researcher.',
-};
-
-// Link exchange: a draining, frozen or recovering workspace starts no new
-// collection; other holds need operator action.
-export const PARTICIPANT_EXCHANGE_HELD_COPY: WorkspaceHeldCopy = {
-  error: 'New interviews cannot start right now. Please try again later.',
-  unavailableError: 'Unable to verify participant link.',
-};
-
-export const PARTICIPANT_CONSENT_HELD_COPY: WorkspaceHeldCopy = {
-  error: 'Consent cannot be recorded right now. Please try again later.',
-  unavailableError: 'Consent cannot be recorded because this study is unavailable. Please contact the researcher.',
-};
-
-// The participant keeps the transcript and retries once the workspace reopens,
-// so every save hold is retryable.
-export const PARTICIPANT_SAVE_HELD_COPY: WorkspaceHeldCopy = {
-  error: 'Storage is temporarily unavailable. Interview not saved. Please try again.',
-  retryable: true,
-};
-
-/** Researcher-facing copy: maintenance clears; other holds need the operator. */
-export function researcherHeldCopy(action: string): WorkspaceHeldCopy {
-  return {
-    error: `${action} while this workspace is under maintenance.`,
-    unavailableError: `${action} because this workspace is unavailable. Its operator must restore it.`,
-  };
-}
-
-/**
- * The refusal for a participant or preview request whose context could not be
- * resolved. A 503 forwards the resolver's `retryable`; a workspace hold
- * reported by the resolver (`holdReason`) is mapped like every other held
- * outcome, with the route's copy and only the public reason.
- */
-export function participantContextRefusal(
-  result: { error?: string; statusCode?: number; retryable?: boolean; holdReason?: WorkspaceHoldReason; code?: string },
-  input: { route: string; error: string; held: WorkspaceHeldCopy },
-): NextResponse {
-  if (result.holdReason !== undefined) {
-    return workspaceHeldResponse({ route: input.route, reason: result.holdReason, ...input.held });
-  }
-  const status = result.statusCode ?? 401;
-  return NextResponse.json(
-    {
-      error: result.error || input.error,
-      ...(result.code ? { code: result.code } : {}),
-      ...(status === 503 && result.retryable !== undefined ? { retryable: result.retryable } : {}),
-    },
-    { status },
-  );
-}
-
-/**
- * Greeting/interview admission through the request's workspace store with
- * the limiter's responses (401 incomplete authority, 403 subrequest, 429
- * limited, 503 unusable limiter), except that a store hold (frozen,
- * recovery, epoch/identity/uninitialized) is a held workspace, not a limiter
- * failure.
- */
-export async function participantStoreAdmission(input: {
-  route: string;
-  studyId: string;
-  operation: 'greeting' | 'interview' | 'transcribe';
-  store: Pick<WorkspaceStorePort, 'admitParticipantRequest'>;
-  authority: Parameters<typeof participantStoreAdmissionResponse>[3];
-}): Promise<NextResponse | null> {
-  const observed: { hold?: WorkspaceHoldReason } = {};
-  const limited = await participantStoreAdmissionResponse(
-    input.studyId,
-    input.operation,
-    {
-      admitParticipantRequest: async (admission) => {
-        const outcome = await input.store.admitParticipantRequest(admission);
-        if (outcome.status === 'held') observed.hold = outcome.reason;
-        return outcome;
-      },
-    },
-    input.authority,
-  );
-  if (observed.hold !== undefined) {
-    return workspaceHeldResponse({ route: input.route, reason: observed.hold, ...PARTICIPANT_INTERVIEW_HELD_COPY });
-  }
-  return limited;
-}
-
-/** Researcher preview refused by the researcher AI budget's own hold (open or draining only). */
-export const RESEARCHER_PREVIEW_HELD_COPY: WorkspaceHeldCopy = {
-  error: 'Researcher preview is unavailable while this workspace is under maintenance.',
-  unavailableError: 'Researcher preview cannot run because this workspace is unavailable. Its operator must restore it.',
 };

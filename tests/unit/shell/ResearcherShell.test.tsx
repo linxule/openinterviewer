@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { fixturePorts } from '@/app/dev/shell/fixtures';
 import { navigation } from './navigation';
-import { renderPage } from './render';
+import { renderPage, SHELL_LOGOUT_URL } from './render';
 
 vi.mock('next/navigation', async () => (await import('./navigation')).navigationMock());
 
@@ -19,14 +19,15 @@ describe('the researcher shell', () => {
     expect(await within(bar).findByText('Ana Silva')).toBeInTheDocument();
     expect(within(bar).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['OpenInterviewer', '/studies'],
+      ['Sign out', SHELL_LOGOUT_URL],
     ]);
     expect(within(bar).getByRole('link', { name: 'OpenInterviewer' })).toHaveAttribute('aria-current', 'page');
-    expect(within(bar).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    expect(within(bar).getByRole('link', { name: 'Sign out' })).toHaveAttribute('href', SHELL_LOGOUT_URL);
     expect(screen.getAllByRole('navigation')).toHaveLength(1);
 
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#researcher-main');
     const main = screen.getByRole('main');
-    expect(main).toHaveAttribute('id', 'researcher-main');
+    expect(main).toHaveAttribute('id', '#researcher-main'.slice(1));
     expect(within(main).getByText('the page')).toBeInTheDocument();
 
     // Night reaches the researcher's page and nothing outside it.
@@ -45,22 +46,6 @@ describe('the researcher shell', () => {
     renderPage(null, fixturePorts('one', 'editor'));
     expect(await screen.findByText('Ana Silva')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Installation' })).not.toBeInTheDocument();
-  });
-
-  it('signs out and leaves for the sign-in page; a sign-out that did not go through says so and stays', async () => {
-    const fetched = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal('fetch', fetched);
-    renderPage(null, fixturePorts('three'));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    await vi.waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/login?redirect=%2Fstudies'));
-    expect(fetched).toHaveBeenCalledWith('/api/auth', { method: 'DELETE' });
-
-    navigation.push.mockReset();
-    fetched.mockRejectedValue(new TypeError('offline'));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByText('Sign-out didn’t go through. You are still signed in.')).toBeInTheDocument();
-    expect(navigation.push).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it('wires ResearcherShell and usePorts to /api/rpc when no PortsProvider wraps it, and moves to signed-out when a place call returns signed-out', async () => {

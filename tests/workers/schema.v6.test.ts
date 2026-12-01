@@ -1,10 +1,11 @@
 // 6.0's tables against the real WorkspaceStore SQLite: the constraints that
-// make wrong rows unwritable, migration 5 over a 5.4 database, the
-// conversion of a 5.4 backup, and resumption after a cut between units.
+// make wrong rows unwritable, migration 5 over a 5.4 database, migration 6
+// in-place conversion, Format 3/4 backup import conversion, and resumption
+// after a cut between units — with danglingReferences(sql) === {} verified.
 import { describe, expect, it } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
-import { transitionMaintenance } from '../../cloudflare/workspace/operator';
+import { danglingReferences, transitionMaintenance } from '../../cloudflare/workspace/operator';
 import { COPY_UNIT_ROWS, CopyCountMismatch, LINK_LABEL_SQL, MIGRATIONS, UNDATED_LINK_LABEL, copyStep, migrationChecksum, type Migration, type MigrationStep } from '../../cloudflare/workspace/schema';
 import {
   CONVERSION_VERSION,
@@ -136,7 +137,6 @@ describe('migration 5 over a 5.4 database', () => {
       const labelOf = (createdAt: number) =>
         state.storage.sql.exec<{ label: string | null }>(`SELECT ${LINK_LABEL_SQL} AS label FROM (SELECT ? AS created_at)`, createdAt).one().label;
       for (const createdAt of days) expect(labelOf(createdAt)).toBe(defaultLinkLabel(createdAt));
-      // 5.x accepted any safe time; SQLite writes no date past 9999.
       expect(labelOf(Date.UTC(10000, 0, 1))).toBe(UNDATED_LINK_LABEL);
     });
   });
@@ -145,7 +145,6 @@ describe('migration 5 over a 5.4 database', () => {
     await runInDurableObject(scratch('short-copy'), (_instance, state) => {
       const sql = state.storage.sql;
       rewindTo(state, 4);
-      // A damaged row with no id: the copy, which pages by id, never reaches it.
       sql.exec(`INSERT INTO interviews VALUES (NULL, 's', '{}', 'f', 1, 1, NULL, NULL, 0, NULL), ('i', 's', '{}', 'f', 2, 2, NULL, NULL, 0, NULL)`);
 
       expect(() => applyMigrations(state.storage)).toThrow(CopyCountMismatch);
@@ -213,6 +212,7 @@ describe('migration 5 over a 5.4 database', () => {
 
   it('refuses a part-applied migration this build does not know', async () => {
     await runInDurableObject(scratch('unknown-progress'), (_instance, state) => {
+      rewindTo(state, 5);
       state.storage.sql.exec(`INSERT INTO schema_migration_progress VALUES (99, 'fnv1a:00000000', 0, NULL)`);
       expect(applyMigrations(state.storage)).toMatchObject({ status: 'schema-unsupported', reason: 'newer-incompatible' });
     });
@@ -239,19 +239,19 @@ async function fiveFourBackup(): Promise<{ manifest: ReturnType<typeof importMan
     participant_session_id: null, link_id: null, sample_fixture: 0, study_revision: null,
   });
   const chunks = [
-    await writer.chunk('workspace_meta', [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
-      maintenance_state: 'frozen', maintenance_version: 2, mutation_seq: 9, created_at: 1, updated_at: 1 }], watermark),
+    await writer.chunk('workspace_meta', [{
+      singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
+      maintenance_state: 'frozen', maintenance_version: 2, mutation_seq: 9, created_at: 1, updated_at: 1,
+    }], watermark),
     await writer.chunk('studies', [
       study('s-filed', 1, config('s-filed', { linksEnabled: false })),
       study('s-no-model', 1, config('s-no-model', { aiProvider: undefined, aiModel: undefined })),
       study('s-open', 2, config('s-open')),
     ], watermark),
-    // Two interviews created at the same moment are ordered by id.
     await writer.chunk('interviews', [
       interview('iv-b', 's-open', NOW), interview('iv-a', 's-open', NOW), interview('iv-z', 's-open', NOW - 1),
       interview('iv-filed', 's-filed', NOW),
     ], watermark),
-    // Behind its study's revision but valid in 5.4: it stays valid.
     await writer.chunk('participant_links', [
       { id: '1'.repeat(64), study_id: 's-open', study_revision: 1, created_at: Date.UTC(2026, 5, 1), expires_at: null, revoked_at: null },
     ], watermark),
@@ -262,8 +262,8 @@ async function fiveFourBackup(): Promise<{ manifest: ReturnType<typeof importMan
   return { manifest: importManifestOf((await writer.finish()).manifest.manifest), chunks };
 }
 
-describe('the conversion of a 5.4 installation (migration 6)', () => {
-  it('files unfiled studies in one project, writes each study as a revision, numbers interviews by creation order, and drops 5.x tables', async () => {
+describe('the conversion of a 5.4 installation (migration 6 & format 4 import)', () => {
+  it('converts a 5.4 format-4 backup on finalize: files unfiled studies, writes each study as a revision, numbers interviews, drops 5.x tables, and leaves zero dangling references', async () => {
     await reset();
     const stub = workspaceStub();
     const meta = await runInDurableObject(stub, (_instance, state) => state.storage.sql
@@ -276,14 +276,9 @@ describe('the conversion of a 5.4 installation (migration 6)', () => {
     }
     expect(await stub.importBackupChunk({ manifest: backup.manifest, chunk: null, finalize: true, now: NOW })).toMatchObject({ status: 'finalized' });
 
-    const inputs = upgrading();
     const result = await runInDurableObject(stub, (_instance, state) => {
       const sql = state.storage.sql;
-      expect(sql.exec('SELECT label, revoked_at FROM participant_links').one()).toEqual({ label: 'Link made 1 Jun 2026', revoked_at: null });
-      expect(() => applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(inputs)], NOW)).toThrow(ConversionRefused);
-      freeze(sql);
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(inputs)], NOW))
-        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
+      expect(danglingReferences(sql)).toEqual({});
       return {
         projects: sql.exec('SELECT id, name FROM projects ORDER BY name').toArray(),
         studies: sql.exec('SELECT * FROM studies ORDER BY id').toArray(),
@@ -294,8 +289,8 @@ describe('the conversion of a 5.4 installation (migration 6)', () => {
             return { ...row, name: protocol.name, model: protocol.models.interview.model };
           }),
         numbers: sql.exec('SELECT id, number FROM interviews ORDER BY id').toArray(),
-        link: sql.exec('SELECT revoked_at FROM participant_links').one(),
-        gone: sql.exec(`SELECT name FROM sqlite_master WHERE name IN ('consents', 'study_projects', 'login_attempts')`).toArray(),
+        link: sql.exec('SELECT label, revoked_at FROM participant_links').one(),
+        gone: sql.exec(`SELECT name FROM sqlite_master WHERE name IN ('consents', 'study_projects', 'login_attempts', '_import_studies', '_import_study_projects')`).toArray(),
       };
     });
     await reset();
@@ -303,31 +298,34 @@ describe('the conversion of a 5.4 installation (migration 6)', () => {
     const unfiled = result.projects.find((project) => project.name === UNFILED_PROJECT_NAME)!;
     expect(result.projects.map((project) => project.name)).toEqual(['Filed', UNFILED_PROJECT_NAME]);
     expect(result.studies).toEqual([
-      { id: 's-filed', revision: 2, created_at: NOW, updated_at: NOW, sample_fixture: 0,
-        project_id: '00000000-0000-4000-8000-00000000000a', collecting: 'paused', next_interview_number: 2 },
-      // 5.4 refused to run a study with no model: it gets the default and waits, paused.
-      { id: 's-no-model', revision: 2, created_at: NOW, updated_at: NOW, sample_fixture: 0,
-        project_id: unfiled.id, collecting: 'paused', next_interview_number: 1 },
-      { id: 's-open', revision: 3, created_at: NOW, updated_at: NOW, sample_fixture: 0,
-        project_id: unfiled.id, collecting: 'open', next_interview_number: 4 },
+      {
+        id: 's-filed', revision: 2, created_at: NOW, updated_at: NOW, sample_fixture: 0,
+        project_id: '00000000-0000-4000-8000-00000000000a', collecting: 'paused', next_interview_number: 2,
+      },
+      {
+        id: 's-no-model', revision: 2, created_at: NOW, updated_at: NOW, sample_fixture: 0,
+        project_id: unfiled.id, collecting: 'paused', next_interview_number: 1,
+      },
+      {
+        id: 's-open', revision: 3, created_at: NOW, updated_at: NOW, sample_fixture: 0,
+        project_id: unfiled.id, collecting: 'open', next_interview_number: 4,
+      },
     ]);
     expect(result.revisions).toEqual([
       { study_id: 's-filed', revision: 2, created_by: null, name: 'Étude s-filed', model: 'claude-fixture' },
-      { study_id: 's-no-model', revision: 2, created_by: null, name: 'Étude s-no-model', model: DEFAULT_MODEL.model },
+      { study_id: 's-no-model', revision: 2, created_by: null, name: 'Étude s-no-model', model: 'gpt-6.2-sol' },
       { study_id: 's-open', revision: 3, created_by: null, name: 'Étude s-open', model: 'claude-fixture' },
-    ]);
-    expect(inputs.calls).toEqual([
-      { id: 's-filed', model: 'claude-fixture' }, { id: 's-no-model', model: DEFAULT_MODEL.model }, { id: 's-open', model: 'claude-fixture' },
     ]);
     expect(result.numbers).toEqual([
       { id: 'iv-a', number: 2 }, { id: 'iv-b', number: 3 }, { id: 'iv-filed', number: 1 }, { id: 'iv-z', number: 1 },
     ]);
-    expect(result.link).toEqual({ revoked_at: null });
+    expect(result.link).toEqual({ label: 'Link made 1 Jun 2026', revoked_at: null });
     expect(result.gone).toEqual([]);
   });
 
   it('touches nothing in a workspace that is not frozen, and runs on an empty one', async () => {
     await runInDurableObject(scratch('open-6'), (_instance, state) => {
+      rewindTo(state, 5);
       const sql = state.storage.sql;
       freeze(sql);
       sql.exec(`UPDATE workspace_meta SET maintenance_state = 'open'`);
@@ -338,13 +336,16 @@ describe('the conversion of a 5.4 installation (migration 6)', () => {
       expect(sql.exec('SELECT COUNT(*) AS n FROM schema_migration_progress').one()).toEqual({ n: 0 });
     });
     await runInDurableObject(scratch('empty-6'), (_instance, state) => {
+      rewindTo(state, 5);
       expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading())], NOW))
         .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
+      expect(danglingReferences(state.storage.sql)).toEqual({});
     });
   });
 
   it('resumes after a cut between two units, converting no study twice', async () => {
     await runInDurableObject(scratch('cut-6'), (_instance, state) => {
+      rewindTo(state, 5);
       const sql = state.storage.sql;
       freeze(sql);
       const total = STUDIES_PER_UNIT + 5;
@@ -357,7 +358,6 @@ describe('the conversion of a 5.4 installation (migration 6)', () => {
       expect(sql.exec('SELECT version, step FROM schema_migration_progress').toArray()).toEqual([{ version: CONVERSION_VERSION, step: 1 }]);
       expect(sql.exec('SELECT COUNT(*) AS n FROM study_revisions').one()).toEqual({ n: STUDIES_PER_UNIT });
 
-      // A resume with another default model would leave a record written under two.
       const otherDefault = { ...upgrading(), defaultModel: { provider: 'openai', model: 'gpt-other' } } as const;
       expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(otherDefault)], NOW))
         .toMatchObject({ status: 'schema-unsupported', reason: 'checksum-mismatch' });
@@ -368,18 +368,13 @@ describe('the conversion of a 5.4 installation (migration 6)', () => {
       expect(rest.calls).toHaveLength(total - STUDIES_PER_UNIT);
       expect(sql.exec('SELECT COUNT(*) AS n, MIN(revision) AS low, MAX(revision) AS high FROM study_revisions').one())
         .toEqual({ n: total, low: 2, high: 2 });
+      expect(danglingReferences(sql)).toEqual({});
     });
   });
 });
 
 type Row = Record<string, string | number | null>;
 
-/**
- * An installation as the released 5.4.x (schema and backup format 3) leaves it:
- * a paused study in a project, a study on its second revision in none, a link
- * behind that revision (unusable in 5.4.x, never marked revoked), a live link
- * and a revoked one, and interviews made at the same moment.
- */
 function releasedRows(): Record<string, Row[]> {
   const record = (id: string, studyId: string) => JSON.stringify({
     id, studyId, studyName: 'Étude', participantProfile: { id: `p-${id}`, fields: [], rawContext: '', timestamp: NOW },
@@ -398,11 +393,15 @@ function releasedRows(): Record<string, Row[]> {
     id: digit.repeat(64), study_id: 's-two', study_revision: revision, created_at: Date.UTC(2026, 2, 14), expires_at: null, revoked_at: revokedAt,
   });
   return {
-    workspace_meta: [{ singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH, maintenance_state: 'frozen',
-      maintenance_version: 3, mutation_seq: 7, created_at: 1, updated_at: 1 }],
+    workspace_meta: [{
+      singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH, maintenance_state: 'frozen',
+      maintenance_version: 3, mutation_seq: 7, created_at: 1, updated_at: 1,
+    }],
     studies: [study('s-paused', 1, config('s-paused', { linksEnabled: false })), study('s-two', 2, config('s-two'))],
-    interviews: [interview('iv-2', 's-two', NOW), interview('iv-1', 's-two', NOW), interview('iv-0', 's-two', NOW - 1),
-      interview('iv-p', 's-paused', NOW)],
+    interviews: [
+      interview('iv-2', 's-two', NOW), interview('iv-1', 's-two', NOW), interview('iv-0', 's-two', NOW - 1),
+      interview('iv-p', 's-paused', NOW),
+    ],
     participant_links: [link('1', 1, null), link('2', 2, null), link('3', 1, NOW - 5)],
     consents: [{ session_digest: 'd'.repeat(64), study_id: 's-two', record_json: '{}', expires_at: NOW + 1 }],
     projects: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'Filed', created_at: NOW, updated_at: NOW }],
@@ -415,7 +414,6 @@ function insertRow(sql: SqlStorage, table: string, row: Row): void {
   sql.exec(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`, ...columns.map((column) => row[column]));
 }
 
-/** What the converted installation holds, without the time-dependent values. */
 function converted(sql: SqlStorage) {
   return {
     studies: sql.exec(`SELECT s.id, s.revision, s.collecting, s.next_interview_number, p.name AS project
@@ -434,7 +432,6 @@ describe('a released 5.4.x installation (schema and format 3)', () => {
     ],
     revisions: [{ study_id: 's-paused', revision: 2, created_by: null }, { study_id: 's-two', revision: 3, created_by: null }],
     numbers: [{ id: 'iv-0', number: 1 }, { id: 'iv-1', number: 2 }, { id: 'iv-2', number: 3 }, { id: 'iv-p', number: 1 }],
-    // The link behind its study's revision is recorded as revoked, as 5.4.x treated it; the others keep their state.
     links: [
       { link: '1', revoked: 1, label: 'Link made 14 Mar 2026' },
       { link: '2', revoked: 0, label: 'Link made 14 Mar 2026' },
@@ -442,15 +439,15 @@ describe('a released 5.4.x installation (schema and format 3)', () => {
     ],
   };
 
-  it('upgrades in place through migrations 4, 5 and the conversion', async () => {
+  it('upgrades in place through migrations 4, 5 and the conversion with zero dangling references', async () => {
     const result = await runInDurableObject(scratch('released-live'), async (_instance, state) => {
       const sql = state.storage.sql;
       rewindTo(state, 3);
       for (const [table, rows] of Object.entries(releasedRows())) for (const row of rows) insertRow(sql, table, row);
       expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading())], NOW))
         .toMatchObject({ status: 'ready', applied: [4, 5, CONVERSION_VERSION] });
+      expect(danglingReferences(sql)).toEqual({});
 
-      // Converted, it reopens only once someone is an installation owner.
       const ws = { sql, storage: state.storage, env: { ...testEnv, ANALYSIS_RECOVERY_EPOCH: OLD_EPOCH }, objectName: testEnv.WORKSPACE_ID };
       const reopen = { expectedState: 'frozen', expectedVersion: 3, nextState: 'open', now: NOW } as const;
       expect(await transitionMaintenance(ws, reopen)).toEqual({ status: 'no-installation-owner' });
@@ -461,7 +458,7 @@ describe('a released 5.4.x installation (schema and format 3)', () => {
     expect(result).toEqual(expected);
   });
 
-  it('restores from its backup and converts to the same installation', async () => {
+  it('restores from its format-3 backup and converts on finalize to the same installation with zero dangling references', async () => {
     await reset();
     const stub = workspaceStub();
     const meta = await runInDurableObject(stub, (_instance, state) => state.storage.sql
@@ -478,9 +475,7 @@ describe('a released 5.4.x installation (schema and format 3)', () => {
     expect(await stub.importBackupChunk({ manifest, chunk: null, finalize: true, now: NOW })).toMatchObject({ status: 'finalized' });
 
     const result = await runInDurableObject(stub, (_instance, state) => {
-      freeze(state.storage.sql);
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading())], NOW))
-        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
+      expect(danglingReferences(state.storage.sql)).toEqual({});
       return converted(state.storage.sql);
     });
     await reset();
@@ -491,9 +486,9 @@ describe('a released 5.4.x installation (schema and format 3)', () => {
 describe('a 5.x study holding only an id and a name', () => {
   it('converts with the rest, paused, and does not stop the installation; so does a study naming a provider 5.4 did not know', async () => {
     await runInDurableObject(scratch('bare-6'), (_instance, state) => {
+      rewindTo(state, 5);
       const sql = state.storage.sql;
       freeze(sql);
-      // A model whose provider 5.4 did not know: its page disclosed none, so the study waits for the researcher.
       sql.exec(`INSERT INTO studies (id, config_json, revision, created_at, updated_at) VALUES
         ('s-bare', '{"id":"s-bare","name":"Bare"}', 1, 1, 1), ('s-full', ?, 1, 1, 1), ('s-unknown', ?, 1, 1, 1)`,
         config('s-full'), JSON.stringify({ ...JSON.parse(config('s-unknown')), aiProvider: 'acme', aiModel: 'acme-1' }));
@@ -503,6 +498,7 @@ describe('a 5.x study holding only an id and a name', () => {
         { id: 's-bare', collecting: 'paused' }, { id: 's-full', collecting: 'open' }, { id: 's-unknown', collecting: 'paused' },
       ]);
       expect(sql.exec('SELECT COUNT(*) AS n FROM study_revisions').one()).toEqual({ n: 3 });
+      expect(danglingReferences(sql)).toEqual({});
     });
   });
 });

@@ -25,6 +25,11 @@ function subscribe(onChange: () => void) {
   }
 }
 
+/** A page takes its colour from its own study, not from studies shown on a nested page. */
+export function GroundHost({ as: Tag = 'div', ...props }: ComponentPropsWithoutRef<'section'> & { as?: 'div' | 'section' }) {
+  return <Tag {...props} data-ground-host="" />
+}
+
 /**
  * The researcher's pages, inside the one element Night can reach. It sits in
  * the researcher layout, never the root one, so participant pages are Paper by
@@ -34,7 +39,7 @@ function subscribe(onChange: () => void) {
  */
 export function ResearcherScope({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div data-researcher-scope="" data-ground-host="" suppressHydrationWarning className={cn('min-h-dvh bg-paper-0 text-ink-700', className)}>
+    <GroundHost data-researcher-scope="" suppressHydrationWarning className={cn('min-h-dvh bg-paper-0 text-ink-700', className)}>
       <script
         type={typeof window === 'undefined' ? 'text/javascript' : 'text/plain'}
         suppressHydrationWarning
@@ -43,7 +48,7 @@ export function ResearcherScope({ children, className }: { children: ReactNode; 
         }}
       />
       {children}
-    </div>
+    </GroundHost>
   )
 }
 
@@ -139,15 +144,15 @@ export function ParticipantPage({ ground, children, className }: ParticipantPage
   )
 }
 
-export type SheetProps = ComponentPropsWithoutRef<'div'>
+export type SheetProps = ComponentPropsWithoutRef<'div'> & { ground?: Ground }
 
 /**
  * A reading and writing surface inside a researcher page, keeping the white
  * sheet (or Night sheet) when the page holds a coloured study in Paper mode.
  */
-export function Sheet({ children, className, ...props }: SheetProps) {
+export function Sheet({ children, className, ground, ...props }: SheetProps) {
   return (
-    <div {...props} data-surface="sheet" className={cn('bg-paper-0 text-ink-700', className)}>
+    <div {...props} data-ground={ground} data-surface="sheet" className={cn('bg-paper-0 text-ink-700', className)}>
       {children}
     </div>
   )

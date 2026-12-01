@@ -22,7 +22,7 @@ The [6.0.0 release notes](../releases/v6.0.0.md) list what changes for researche
 - the installer records folder of the installation. With 5.4.x defaults, it is `cloudflare/installations/<install>-<env>/` inside the checkout you installed from
 - a clean checkout of 5.4.6 and a clean checkout of 6.0.0, in 2 separate folders, each with `npm ci` done
 - Node 24.19 or later
-- the administrator password and the operator token
+- the 5.4.x administrator password (for 5.4.6 operator commands before the deploy), a Cloudflare Access service token (`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`, for 6.0.0 operator commands after the deploy), the installation's `OPERATOR_TOKEN`, and the first installation owner's email address
 - the AI Gateway management token, for `CF_AI_GATEWAY_ADMIN_TOKEN`, and, if the installation does not use its AI Gateway yet, the AI Gateway Run token. The [install guide](../install.md) says how to create both
 - a folder outside both checkouts for the backup
 
@@ -134,7 +134,7 @@ npm run build:cloudflare
 npm run check:cloudflare -- --skip-build
 ```
 
-Note `schema.current` in `dist/cloudflare/artifact/manifest.json`. It is 4. You compare it with `status` during the upgrade.
+Note `schema.current` in `dist/cloudflare/artifact/manifest.json`. It is 6. You compare it with `status` during the upgrade.
 
 ## Upgrade your staging installation
 
@@ -170,13 +170,17 @@ Run the operator commands from the checkout the step names. Both checkouts have 
    Use the 5.4.6 checkout. From the 6.0.0 checkout, the export writes nothing, exits 2 and prints:
 
    ```
-   error: backup export interrupted: the installation is at schema 3; this CLI checkout writes backup format 4; run the operator CLI from the release deployed there. Nothing was written. The workspace stays held; return it to service explicitly with a maintenance transition.
+   error: backup export interrupted: the installation is at schema 4; this CLI checkout writes backup format 6; run the operator CLI from the release deployed there. Nothing was written. The workspace stays held; return it to service explicitly with a maintenance transition.
    ```
 
-6. From the 6.0.0 checkout, update:
+6. From the 6.0.0 checkout, update with your Cloudflare Access application settings:
 
    ```bash
-   npm run setup:cloudflare -- update --install acme --env production --state-dir /path/to/oi-5.4.6/cloudflare/installations --yes
+   npm run setup:cloudflare -- update --install acme --env production \
+     --access-team-domain acme.cloudflareaccess.com \
+     --access-aud <researcher-app-aud> \
+     --access-operator-aud <operator-app-aud> \
+     --state-dir /path/to/oi-5.4.6/cloudflare/installations --yes
    ```
 
    It prints `Checking oi-acme for drift`, then deploys. Because the workspace store is frozen, it ends with exit 3 and:
@@ -186,8 +190,14 @@ Run the operator commands from the checkout the step names. Both checkouts have 
    Run verify after reopening it (docs/operations/runbook.md, maintenance states).
    ```
 
-7. From the 6.0.0 checkout, run `status` until `schemaVersion` equals the `schema.current` you noted. For a minute or two after the deploy, it may still report the old value.
-8. Reopen:
+7. From the 6.0.0 checkout (supplying `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` and `OPERATOR_TOKEN`), run `status` until `schemaVersion` equals `6` (the `schema.current` you noted). For a minute or two after the deploy, it may still report the old value.
+8. Bootstrap the first installation owner (which also assigns them as owner of every project converted from 5.4.x):
+
+   ```bash
+   npm run operator:cloudflare -- bootstrap-owner --email owner@example.org --origin https://<installation>
+   ```
+
+9. Reopen:
 
    ```bash
    npm run operator:cloudflare -- maintenance open --expected-state frozen --expected-version <version> --origin https://<installation>

@@ -1,29 +1,18 @@
-import { createHash } from 'crypto';
+// Person-scoped researcher AI budget policy and counter builders.
+// Each person's personal window is keyed by `sha256Hex("researcher-person\0" + email)`,
+// which the Durable Object client HMAC-salts with RATE_LIMIT_SALT before RPC;
+// `researcher` is the installation-wide daily window.
+
 import { NextResponse } from 'next/server';
-import { getCookieValue, SESSION_COOKIE_NAME, verifySessionToken } from './auth';
-import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse, type WorkspaceHeldCopy } from './canonicalStudy';
-import { logRequestEvent } from './requestLog';
+import { sha256Hex } from './digest';
 import {
   RESEARCHER_AI_KEY_PREFIX,
-  type AdmissionOutcome,
   type ResearcherAiCounter,
   type ResearcherAiOperation,
-  type WorkspaceStorePort,
 } from './storage/types';
 
 type Window = { maximum: number; windowSeconds: number };
 
-/**
- * The researcher AI budget. `session` is one signed-in researcher session;
- * `researcher` is the installation's workspace, which has one researcher
- * account. There is no `network` scope: every call already needs the
- * administrator session.
- *
- * Preview turns are sized at a participant's pace (60 an hour). A preview
- * greeting restarts whenever the researcher edits and re-previews, and
- * preview synthesis is repeatable, so both allow more than one participant
- * session would need.
- */
 export const RESEARCHER_AI_POLICY: Record<ResearcherAiOperation, { session: Window; researcher: Window }> = {
   greeting: {
     session: { maximum: 10, windowSeconds: 600 },
@@ -33,7 +22,6 @@ export const RESEARCHER_AI_POLICY: Record<ResearcherAiOperation, { session: Wind
     session: { maximum: 60, windowSeconds: 3_600 },
     researcher: { maximum: 1_000, windowSeconds: 86_400 },
   },
-  // Preview voice clips: a researcher testing the microphone.
   transcribe: {
     session: { maximum: 40, windowSeconds: 3_600 },
     researcher: { maximum: 300, windowSeconds: 86_400 },
@@ -64,24 +52,18 @@ const LIMITED_MESSAGE = 'Too many AI requests from this workspace. Please wait b
 const UNAVAILABLE_MESSAGE = 'Unable to verify AI request limits. Please try again later.';
 
 /**
- * The researcher budget counters for this request, in policy order, or null
- * when the request carries no verified researcher session. The session
- * subject is a digest of the verified session token (the token has no id
- * claim), so a raw token never reaches a key.
+ * Person-scoped and workspace-wide counters for `operation`, in policy order.
+ * Raw email addresses never appear in budget keys.
  */
-export async function researcherAiCounters(
-  request: Request,
+export async function personAiCounters(
+  email: string,
   operation: ResearcherAiOperation,
-): Promise<ResearcherAiCounter[] | null> {
-  const token = getCookieValue(request, SESSION_COOKIE_NAME);
-  if (!token || token.length > 8_192) return null;
-  const session = await verifySessionToken(token);
-  if (!session.valid) return null;
-  const sessionSubject = createHash('sha256').update(`researcher-session\u0000${token}`).digest('hex');
+): Promise<ResearcherAiCounter[]> {
+  const personSubject = await sha256Hex(`researcher-person\u0000${email}`);
   const policy = RESEARCHER_AI_POLICY[operation];
   return [
     {
-      key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:session:${policy.session.windowSeconds}:${sessionSubject}`,
+      key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:person:${policy.session.windowSeconds}:${personSubject}`,
       ...policy.session,
     },
     {
@@ -104,46 +86,4 @@ export function researcherAiUnavailableResponse(): NextResponse {
     { error: UNAVAILABLE_MESSAGE, retryable: true },
     { status: 503, headers: { 'Cache-Control': 'no-store' } },
   );
-}
-
-/** Logged and answered when a researcher route reaches the budget without a verified session. */
-export function researcherAiIdentityResponse(route: string, operation: ResearcherAiOperation): NextResponse {
-  logRequestEvent({ event: 'admission.identity', route, reason: 'identity-missing', operation: `researcher-ai-${operation}` });
-  return researcherAiUnavailableResponse();
-}
-
-function outcomeResponse(outcome: AdmissionOutcome, route: string, heldCopy: WorkspaceHeldCopy): NextResponse | null {
-  switch (outcome.status) {
-    case 'admitted':
-      return null;
-    case 'limited':
-      return researcherAiLimitedResponse(outcome.retryAfterSeconds);
-    case 'held':
-      return workspaceHeldResponse({ route, reason: outcome.reason, ...heldCopy });
-    default:
-      return researcherAiUnavailableResponse();
-  }
-}
-
-/**
- * Charge the researcher AI budget before a researcher-initiated provider
- * call: null to proceed, else 429 (Retry-After), a held workspace 503, or 503
- * fail-closed when the session or the budget store cannot be established.
- */
-export async function researcherAiBudgetResponse(
-  request: Request,
-  operation: ResearcherAiOperation,
-  store: Pick<WorkspaceStorePort, 'admitResearcherAiRequest'>,
-  route: string,
-  heldCopy: WorkspaceHeldCopy = RESEARCHER_WORKSPACE_HELD_COPY,
-): Promise<NextResponse | null> {
-  const counters = await researcherAiCounters(request, operation);
-  if (!counters) return researcherAiIdentityResponse(route, operation);
-  let outcome: AdmissionOutcome;
-  try {
-    outcome = await store.admitResearcherAiRequest({ operation, counters, now: Date.now() });
-  } catch {
-    outcome = { status: 'unavailable' };
-  }
-  return outcomeResponse(outcome, route, heldCopy);
 }

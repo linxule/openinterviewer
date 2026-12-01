@@ -12,9 +12,10 @@ import { checkDeployedConfig } from './verify.mjs';
 /** Options that request a change; config never changes an installation. */
 const CHANGE_OPTIONS = [
   'provider', 'jurisdiction', 'origin', 'account-id', 'import-target', 'secrets-stdin',
-  'operator-token-file', 'reveal-operator-token', 'change-provider', 'yes',
-  'provider-keys', 'add-provider-key', 'rotate-provider-key',
-  'rotate-ai-gateway-token', 'rotate-admin-password', 'forget-provider-key',
+  'operator-token-file', 'reveal-operator-token', 'change-provider', 'change-access', 'yes',
+  'provider-keys', 'access-team-domain', 'access-aud', 'access-operator-aud',
+  'add-provider-key', 'rotate-provider-key',
+  'rotate-ai-gateway-token', 'forget-provider-key',
 ];
 
 export async function configCommand(ctx) {

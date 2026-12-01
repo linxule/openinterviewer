@@ -1,13 +1,13 @@
-// The object's single alarm: outbox dispatch, lease
-// watchdog and bounded expiry cleanup. Every state change that needs a later
-// wake-up commits together with the alarm before any Queue I/O; the Queue send
-// itself happens outside transactions and is recorded conditionally.
+// The object's single alarm: outbox dispatch, lease watchdog and bounded
+// expiry cleanup. Every state change that needs a later wake-up commits
+// together with the alarm before any Queue I/O; the Queue send itself happens
+// outside transactions and is recorded conditionally.
 //
 // Maintenance is re-checked inside every write unit, not only at entry: an
 // awaited Queue send lets an operator freeze commit mid-alarm, and frozen or
 // recovery must suspend dispatch, watchdog and cleanup.
 
-import type { AnalysisMessageV1, AnalysisRunMessageV1 } from '../../src/lib/storage/analysisProtocol';
+import type { AnalysisRunMessageV1 } from '../../src/lib/storage/analysisProtocol';
 import {
   ANALYSIS_ALARM_BATCH,
   ANALYSIS_ALARM_FAILURE_RETRY_MS,
@@ -32,15 +32,10 @@ import {
 } from './context';
 import {
   lastConsumerContactAt,
-  liveParent,
   liveRunParent,
-  readAnalysisRow,
-  readJob,
   readRun,
   removeOrphanedRun,
-  settleJob,
   settleRunTerminal,
-  type JobRow,
   type RunRow,
 } from './analysis';
 import { CorruptRecordError } from './projection';
@@ -57,11 +52,7 @@ export const QUARANTINE_MAX_MS = 60 * 60 * 1000;
 /** Quarantine entries kept per object; the least recently failing is dropped first. */
 const QUARANTINE_CAPACITY = 256;
 
-type PendingSend =
-  | { kind: 'job'; jobId: string; attempt: number; message: AnalysisMessageV1 }
-  | { kind: 'run'; runId: string; attempt: number; message: AnalysisRunMessageV1 };
-
-type DueItem = { kind: 'job' | 'run'; id: string; key: string };
+type PendingSend = { runId: string; attempt: number; message: AnalysisRunMessageV1 };
 
 type Settlement =
   | { kind: 'settled' }
@@ -114,13 +105,13 @@ export function quarantineBackoffMs(strikes: number): number {
  */
 function quarantineRow(
   entries: Map<string, QuarantineEntry>,
-  jobId: string,
+  key: string,
   reason: 'corrupt-record' | 'unavailable',
   error?: unknown,
 ): void {
-  const strikes = (entries.get(jobId)?.strikes ?? 0) + 1;
-  entries.delete(jobId);
-  entries.set(jobId, { until: Date.now() + quarantineBackoffMs(strikes), strikes });
+  const strikes = (entries.get(key)?.strikes ?? 0) + 1;
+  entries.delete(key);
+  entries.set(key, { until: Date.now() + quarantineBackoffMs(strikes), strikes });
   while (entries.size > QUARANTINE_CAPACITY) {
     const oldest = entries.keys().next().value;
     if (oldest === undefined) break;
@@ -131,7 +122,7 @@ function quarantineRow(
 
 function activeQuarantine(entries: Map<string, QuarantineEntry>, now: number): Set<string> {
   const active = new Set<string>();
-  for (const [jobId, entry] of entries) if (entry.until > now) active.add(jobId);
+  for (const [key, entry] of entries) if (entry.until > now) active.add(key);
   return active;
 }
 
@@ -157,11 +148,11 @@ export async function runAlarm(ws: WorkspaceContext, alarmInfo: AlarmInvocationI
 
 async function runScheduler(ws: WorkspaceContext): Promise<void> {
   // Held workspaces stay inert: no dispatch and no cleanup. An identity
-  // mismatch (the deployment's WORKSPACE_ID no longer names this object) keeps
-  // an hourly wake-up, so correcting the binding resumes dispatch by itself
-  //. A restored workspace (epoch mismatch) and maintenance consume the
-  // alarm: activation or leaving maintenance re-arms it, and any other cleared
-  // hold is healed by the next job-capable RPC that finds due work without one.
+  // mismatch keeps an hourly wake-up, so correcting the binding resumes
+  // dispatch by itself. A restored workspace (epoch mismatch) and maintenance
+  // consume the alarm: activation or leaving maintenance re-arms it, and any
+  // other cleared hold is healed by the next run-capable RPC that finds due
+  // work without one.
   const gated = gate(ws, 'job-settlement');
   if (!gated.ok) {
     logJobEvent({ operation: 'alarm', reason: holdReason(gated.reason) });
@@ -174,27 +165,20 @@ async function runScheduler(ws: WorkspaceContext): Promise<void> {
   const scanAt = Date.now();
   const skipped = activeQuarantine(quarantine, scanAt);
   const due = ws.sql
-    .exec<{ kind: 'job' | 'run'; item_id: string }>(
-      `SELECT kind, item_id FROM (
-         SELECT 'job' AS kind, job_id AS item_id, next_due_at FROM analysis_jobs WHERE next_due_at IS NOT NULL AND next_due_at <= ?
-         UNION ALL
-         SELECT 'run' AS kind, id AS item_id, next_due_at FROM analysis_runs WHERE next_due_at IS NOT NULL AND next_due_at <= ?
-       ) ORDER BY next_due_at, kind, item_id LIMIT ?`,
-      scanAt,
+    .exec<{ id: string }>(
+      `SELECT id FROM analysis_runs
+        WHERE next_due_at IS NOT NULL AND next_due_at <= ?
+        ORDER BY next_due_at, id LIMIT ?`,
       scanAt,
       ANALYSIS_ALARM_BATCH + 1 + skipped.size,
     )
     .toArray()
-    .map((row): DueItem => ({
-      kind: row.kind,
-      id: row.item_id,
-      key: row.kind === 'job' ? row.item_id : `run:${row.item_id}`,
-    }))
+    .map((row) => ({ id: row.id, key: `run:${row.id}` }))
     .filter((item) => !skipped.has(item.key));
   for (const item of due.slice(0, ANALYSIS_ALARM_BATCH)) {
     let settlement: Settlement;
     try {
-      settlement = item.kind === 'job' ? await settleDueJob(ws, item.id) : await settleDueRun(ws, item.id);
+      settlement = await settleDueRun(ws, item.id);
     } catch (error) {
       quarantineRow(quarantine, item.key, error instanceof CorruptRecordError ? 'corrupt-record' : 'unavailable', error);
       continue;
@@ -224,116 +208,9 @@ async function runScheduler(ws: WorkspaceContext): Promise<void> {
   await rearm(ws, due.length > ANALYSIS_ALARM_BATCH, cleaned.remains, quarantine);
 }
 
-/** Decide one due row. Commits its new state and wake-up before any send. */
-async function settleDueJob(ws: WorkspaceContext, jobId: string): Promise<Settlement> {
-  const { sql, storage } = ws;
-  const now = Date.now();
-  return storage.transaction(async (): Promise<Settlement> => {
-    const gated = gate(ws, 'job-settlement');
-    if (!gated.ok) return { kind: 'held', reason: gated.reason };
-    const meta = gated.meta;
-    const job = readJob(sql, jobId);
-    if (!job || job.next_due_at === null || job.next_due_at > now) return { kind: 'settled' };
-    if (!isNonterminalJobState(job.state)) {
-      sql.exec(`UPDATE analysis_jobs SET next_due_at = NULL, updated_at = ? WHERE job_id = ?`, now, jobId);
-      return { kind: 'settled' };
-    }
-    // A nonterminal job whose parent was deleted can never be attached.
-    const parent = liveParent(sql, job.interview_id);
-    if (!parent) {
-      settleJob(sql, job, { state: 'cancelled' }, null, now);
-      return { kind: 'settled' };
-    }
-    // Allocation always makes the active job current: anything else is
-    // structural corruption, quarantined without a write.
-    const row = readAnalysisRow(sql, job.interview_id);
-    if (!row || row.current_generation !== job.generation) return { kind: 'corrupt' };
-    // Activation reconciles restored work; anything still carrying another
-    // epoch may have executed and is never dispatched again.
-    if (job.recovery_epoch !== meta.activatedEpoch) {
-      settleJob(sql, job, { state: 'recovery-required' }, null, now);
-      logJobEvent({ operation: 'watchdog', reason: 'epoch-mismatch' });
-      return { kind: 'settled' };
-    }
-    if ((job.state === 'claimed' || job.state === 'started') && job.claim_expires_at !== null && job.claim_expires_at > now) {
-      sql.exec(`UPDATE analysis_jobs SET next_due_at = ?, updated_at = ? WHERE job_id = ?`, job.claim_expires_at, now, jobId);
-      await armAlarmNoLaterThan(storage, job.claim_expires_at);
-      return { kind: 'settled' };
-    }
-    if (job.state === 'started') {
-      // The paid call may have run: never reopen it automatically.
-      settleJob(sql, job, { state: 'recovery-required' }, null, now);
-      logJobEvent({ operation: 'watchdog', reason: 'lease-expired' });
-      return { kind: 'settled' };
-    }
-    if (now - job.allocated_at >= ANALYSIS_MAX_PRESTART_AGE_MS) return exhaust(sql, job, now);
-    if (job.state === 'pending' && job.dispatch_state === 'sent' && consumerContactSince(ws, job.updated_at)) {
-      // a consumer has been working since this delivery was acknowledged
-      // (or last deferred), so it is queued behind a live backlog. Wait
-      // another watchdog interval without charging the budget or re-sending.
-      const dueAt = now + ANALYSIS_WATCHDOG_AFTER_SEND_MS;
-      sql.exec(`UPDATE analysis_jobs SET next_due_at = ?, updated_at = ? WHERE job_id = ?`, dueAt, now, jobId);
-      await armAlarmNoLaterThan(storage, dueAt);
-      return { kind: 'settled' };
-    }
-    if (job.dispatch_attempts >= ANALYSIS_MAX_DISPATCH_ATTEMPTS) return exhaust(sql, job, now);
-    const send = reserveDispatch(sql, job, meta, now);
-    await armAlarmNoLaterThan(storage, now + dispatchBackoffMs(send.attempt));
-    return { kind: 'send', send };
-  });
-}
-
 function consumerContactSince(ws: WorkspaceContext, since: number): boolean {
   const contactAt = lastConsumerContactAt(ws);
   return contactAt !== null && contactAt > since;
-}
-
-/** exhaustion: the pre-start budget or age cap is spent. */
-function exhaust(sql: SqlStorage, job: JobRow, now: number): Settlement {
-  settleJob(sql, job, { state: 'failed', failureKind: 'storage' }, null, now);
-  logJobEvent({ operation: 'dispatch', reason: 'dispatch-exhausted' });
-  return { kind: 'settled' };
-}
-
-/**
- * One dispatch budget unit: a send reservation for an unsent, unacknowledged
- * or unclaimed delivery, or the recovery of an expired unstarted claim.
- */
-function reserveDispatch(sql: SqlStorage, job: JobRow, meta: WorkspaceMeta, now: number): PendingSend {
-  const attempt = job.dispatch_attempts + 1;
-  sql.exec(
-    `UPDATE analysis_jobs
-        SET state = 'pending', claim_nonce = NULL, claimed_at = NULL, claim_expires_at = NULL,
-            dispatch_state = 'reserved', dispatch_attempts = ?, next_due_at = ?, updated_at = ?
-      WHERE job_id = ?`,
-    attempt,
-    now + dispatchBackoffMs(attempt),
-    now,
-    job.job_id,
-  );
-  if (job.state === 'claimed') {
-    sql.exec(
-      `UPDATE analysis SET status = 'pending', updated_at = ? WHERE interview_id = ? AND current_generation = ?`,
-      now,
-      job.interview_id,
-      job.generation,
-    );
-    bumpMutationSeq(sql, now);
-    logJobEvent({ operation: 'watchdog', reason: 'claim-lost' });
-  }
-  return {
-    kind: 'job',
-    jobId: job.job_id,
-    attempt,
-    message: {
-      v: 1,
-      workspaceId: meta.workspaceId,
-      interviewId: job.interview_id,
-      jobId: job.job_id,
-      generation: job.generation,
-      recoveryEpoch: job.recovery_epoch,
-    },
-  };
 }
 
 /** Decide one due 6.0 analysis run. Commits its new state and wake-up before any send. */
@@ -422,7 +299,6 @@ function reserveRunDispatch(sql: SqlStorage, run: RunRow, meta: WorkspaceMeta, n
     logJobEvent({ operation: 'watchdog', reason: 'claim-lost' });
   }
   return {
-    kind: 'run',
     runId: run.id,
     attempt,
     message: {
@@ -457,23 +333,14 @@ async function dispatch(ws: WorkspaceContext, send: PendingSend): Promise<'ok' |
     const dueAt = now + ANALYSIS_WATCHDOG_AFTER_SEND_MS;
     // Only the reservation that was sent may be acknowledged; a claim or a
     // newer reservation that raced this send keeps its own state.
-    const cursor = send.kind === 'job'
-      ? ws.sql.exec(
-          `UPDATE analysis_jobs SET dispatch_state = 'sent', next_due_at = ?, updated_at = ?
-            WHERE job_id = ? AND state = 'pending' AND dispatch_state = 'reserved' AND dispatch_attempts = ?`,
-          dueAt,
-          now,
-          send.jobId,
-          send.attempt,
-        )
-      : ws.sql.exec(
-          `UPDATE analysis_runs SET dispatch_state = 'sent', next_due_at = ?, updated_at = ?
-            WHERE id = ? AND state = 'pending' AND dispatch_state = 'reserved' AND dispatch_attempts = ?`,
-          dueAt,
-          now,
-          send.runId,
-          send.attempt,
-        );
+    const cursor = ws.sql.exec(
+      `UPDATE analysis_runs SET dispatch_state = 'sent', next_due_at = ?, updated_at = ?
+        WHERE id = ? AND state = 'pending' AND dispatch_state = 'reserved' AND dispatch_attempts = ?`,
+      dueAt,
+      now,
+      send.runId,
+      send.attempt,
+    );
     cursor.toArray();
     // A long backoff may have armed later than the watchdog check.
     if (cursor.rowsWritten > 0) await armAlarmNoLaterThan(ws.storage, dueAt);
@@ -496,21 +363,20 @@ function cleanupSteps(now: number): CleanupStep[] {
     bindings: [...bindings, CLEANUP_BATCH],
   });
   return [
-    bounded('consents', 'expires_at <= ?', now),
     // An ended session that left no interview, once its cookie has expired: nothing can ask about it again.
     bounded('sessions', `ended_at IS NOT NULL AND ends_by <= ? AND ${SESSION_LEFT_NO_INTERVIEW}`, now),
-    // An expired link stays while a session it started remains: a kept interview names it through that session.
+    // An expired link stays while a session or kept interview that came through it remains.
     bounded(
       'participant_links',
-      'expires_at IS NOT NULL AND expires_at <= ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.link_id = participant_links.id)',
+      `expires_at IS NOT NULL AND expires_at <= ?
+         AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.link_id = participant_links.id)
+         AND NOT EXISTS (SELECT 1 FROM interviews i WHERE i.link_id = participant_links.id)`,
       now - LINK_CLEANUP_GRACE_MS,
     ),
     bounded('idempotency_receipts', 'expires_at <= ?', now),
     bounded('budget_windows', 'expires_at <= ?', now),
     bounded('budget_members', 'expires_at <= ?', now),
     bounded('deletion_fences', 'expires_at <= ?', now),
-    // Terminal detail only; the current generation of every interview is kept
-    // for the interview's lifetime and nonterminal jobs never expire.
     bounded(
       'analysis_jobs',
       `terminal_at IS NOT NULL AND terminal_at <= ?
@@ -550,14 +416,18 @@ function nextCleanupAt(sql: SqlStorage, now: number): number | null {
     const row = sql.exec<{ at: number | null }>(query).toArray()[0];
     return row && typeof row.at === 'number' ? row.at : null;
   };
-  const links = earliest(`SELECT MIN(expires_at) AS at FROM participant_links WHERE expires_at IS NOT NULL`);
+  const links = earliest(
+    `SELECT MIN(expires_at) AS at FROM participant_links
+      WHERE expires_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.link_id = participant_links.id)
+        AND NOT EXISTS (SELECT 1 FROM interviews i WHERE i.link_id = participant_links.id)`,
+  );
   const jobs = earliest(
     `SELECT MIN(j.terminal_at) AS at FROM analysis_jobs j
       WHERE j.terminal_at IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM analysis a WHERE a.interview_id = j.interview_id AND a.current_generation = j.generation)`,
   );
   const next = minimum([
-    earliest(`SELECT MIN(expires_at) AS at FROM consents`),
     links === null ? null : links + LINK_CLEANUP_GRACE_MS,
     earliest(`SELECT MIN(expires_at) AS at FROM idempotency_receipts`),
     earliest(`SELECT MIN(expires_at) AS at FROM budget_windows`),
@@ -570,25 +440,21 @@ function nextCleanupAt(sql: SqlStorage, now: number): number | null {
 }
 
 /**
- * Earliest job wake-up: a quarantined row counts at its release, any other
+ * Earliest run wake-up: a quarantined row counts at its release, any other
  * row at its due time. Every quarantined row that could come first is within
  * the first `skipped + 1` rows, and entries for rows no longer due are ignored.
  */
 function nextJobWakeAt(sql: SqlStorage, quarantine: Map<string, QuarantineEntry>, now: number): number | null {
   const skipped = activeQuarantine(quarantine, now);
   const rows = sql
-    .exec<{ kind: 'job' | 'run'; item_id: string; next_due_at: number }>(
-      `SELECT kind, item_id, next_due_at FROM (
-         SELECT 'job' AS kind, job_id AS item_id, next_due_at FROM analysis_jobs WHERE next_due_at IS NOT NULL
-         UNION ALL
-         SELECT 'run' AS kind, id AS item_id, next_due_at FROM analysis_runs WHERE next_due_at IS NOT NULL
-       ) ORDER BY next_due_at, kind, item_id LIMIT ?`,
+    .exec<{ id: string; next_due_at: number }>(
+      `SELECT id, next_due_at FROM analysis_runs WHERE next_due_at IS NOT NULL ORDER BY next_due_at, id LIMIT ?`,
       skipped.size + 1,
     )
     .toArray();
   const candidates: number[] = [];
   for (const row of rows) {
-    const key = row.kind === 'job' ? row.item_id : `run:${row.item_id}`;
+    const key = `run:${row.id}`;
     const entry = skipped.has(key) ? quarantine.get(key) : undefined;
     if (!entry) {
       candidates.push(row.next_due_at);
@@ -599,7 +465,7 @@ function nextJobWakeAt(sql: SqlStorage, quarantine: Map<string, QuarantineEntry>
   return minimum(candidates);
 }
 
-/** Keep one wake-up at the earliest due job or cleanup; immediately when a batch was cut short. */
+/** Keep one wake-up at the earliest due run or cleanup; immediately when a batch was cut short. */
 async function rearm(
   ws: WorkspaceContext,
   jobsRemain: boolean,

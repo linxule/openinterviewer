@@ -6,50 +6,33 @@
 // group and starts a new runner on the same directory, so every durable claim
 // it makes is observed across a real process restart.
 //
-// createTestHarness cannot do this: its resolveWorkerInputs forces
-// `dev.persist: false`. This runner builds the same inputs by hand (prebuilt
-// bundle: `no_bundle`, `find_additional_modules`, `base_dir`, no build
-// command; synthetic secret bindings; an outbound service) and sets
-// `dev.persist` to <state>/persist.
-//
 // Outbound Worker requests reach `outboundService` in this process: only the
-// synthetic OpenAI Responses fixture answers; any other destination is refused
-// (HTTP 599) and recorded. Every outbound call is appended synchronously to
-// <state>/events.jsonl before it is answered, so a SIGKILL cannot lose the
-// record of a request the fixture already received.
-//
-// Clients reach the Worker through a small HTTP proxy in this process (the
-// same pattern as tests/e2e-cloudflare/server.mjs). It records each request's
-// method and path (never the query, which can carry a link code). On request
-// it marks one participant save cut: once the Worker has produced the save
-// reply (so the object has decided), the proxy freezes the runtime's child
-// processes with SIGSTOP and then either forwards the reply
-// (`freeze-after-save-reply`) or keeps it from the client
-// (`hold-save-reply`). The freeze pins the cut against scheduling jitter: the
-// test's SIGKILL lands on a runtime that did nothing after the reply, exactly
-// as if it had died at that instant.
-//
-// The control channel is a separate HTTP server in this process, never in the
-// Worker: GET /state, POST /hold-synthesis, POST /release-synthesis,
-// POST /hold-save-reply, POST /freeze-after-save-reply. Hold and freeze
-// notices are also printed on stdout.
-//
-// `--worker txprobe` runs the restart lane's transaction probe instead
-// (txProbe.worker.js, bundled from source, no secrets): its only outbound
-// request, to restart-probe.invalid, is held open so the test can kill the
-// runtime inside an uncommitted transaction.
+// synthetic OpenAI Responses fixture and the synthetic Cloudflare Access JWKS
+// endpoint answer; any other destination is refused (HTTP 599) and recorded.
+// Every outbound provider call is appended synchronously to <state>/events.jsonl
+// before it is answered, so a SIGKILL cannot lose the record of a request the
+// fixture already received.
 //
 // Usage: node tests/cloudflare-restart/runner.mjs --state <dir> --runtime <label>
-//          [--worker artifact|txprobe] [--hold-synthesis]
+//          [--worker artifact|txprobe] [--hold-reading]
 
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
-import { appendFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { scrubCredentials, scrubNotice } from '../../scripts/cloudflare/credential-env.mjs';
-import { GREETING, SYNTHESIS } from '../e2e-cloudflare/fixtureData.mjs';
-import { FAILED_PREFIX, HELD_PREFIX, OPENAI_GATEWAY_URL, READY_PREFIX, SECRETS, SERVED_MODEL } from './synthetic.mjs';
+import { CONTINUE_TURN, OPENING_TURN, READING } from '../e2e-cloudflare/fixtureData.mjs';
+import {
+  ACCESS_CERTS_URL,
+  FAILED_PREFIX,
+  HELD_PREFIX,
+  OPENAI_GATEWAY_URL,
+  READY_PREFIX,
+  SECRETS,
+  SERVED_MODEL,
+  createSyntheticAccessIssuer,
+} from './synthetic.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ARTIFACT_WORKER_DIR = path.join(ROOT, 'dist/cloudflare/artifact/worker');
@@ -77,10 +60,6 @@ if (workerKind === 'artifact' && !existsSync(path.join(ARTIFACT_WORKER_DIR, 'wor
   refuse('no artifact; run npm run build:cloudflare');
 }
 
-// no inherited provider/cloud credentials. The test spawns this
-// runner with an allowlisted environment; as a backstop for a direct run,
-// credential-like variables are removed (shared rule, credential-env.mjs)
-// before wrangler is loaded.
 const scrubbed = scrubCredentials(process.env);
 if (scrubbed.length > 0) process.stderr.write(`${scrubNotice('restart runner', scrubbed)}\n`);
 const { unstable_readConfig, unstable_startWorker } = await import('wrangler');
@@ -90,6 +69,11 @@ const workDir = path.join(stateDir, 'wrangler');
 mkdirSync(persistDir, { recursive: true });
 mkdirSync(workDir, { recursive: true });
 const eventsPath = path.join(stateDir, 'events.jsonl');
+const accessKeyPath = path.join(stateDir, 'access-key.json');
+
+const savedKeyPair = existsSync(accessKeyPath) ? JSON.parse(readFileSync(accessKeyPath, 'utf8')) : undefined;
+const accessIssuer = createSyntheticAccessIssuer(savedKeyPair ? { keyPair: savedKeyPair } : {});
+if (!savedKeyPair) writeFileSync(accessKeyPath, JSON.stringify(accessIssuer.exportKeyPair()));
 
 function record(kind, detail) {
   appendFileSync(eventsPath, `${JSON.stringify({ at: Date.now(), runtime, pid: process.pid, kind, ...detail })}\n`);
@@ -98,7 +82,7 @@ function record(kind, detail) {
 // ---------- Synthetic OpenAI Responses fixture ----------
 
 const fixture = {
-  holdSynthesis: process.argv.includes('--hold-synthesis'),
+  holdReading: process.argv.includes('--hold-reading'),
   heldReleases: [],
   /** null, 'hold' (never forward) or 'forward' (forward, then stay frozen). */
   saveCut: null,
@@ -106,53 +90,52 @@ const fixture = {
   refused: [],
 };
 
-// Same classification as tests/e2e-cloudflare/server.mjs: the structured
-// output schema names the operation.
-function operationOf(body) {
+function operationOf(body, raw) {
   const properties = body?.text?.format?.schema?.properties ?? {};
-  if ('statedPreferences' in properties) return 'synthesis';
-  if ('shouldConclude' in properties || 'message' in properties) return 'interview';
-  if ('commonThemes' in properties) return 'aggregate';
-  return 'greeting';
+  if ('summary' in properties && 'passages' in properties) return 'reading';
+  if ('next' in properties && 'text' in properties) {
+    return raw.includes('Nothing yet. What you write opens the interview.') ? 'opening' : 'answer';
+  }
+  return 'unclassified';
 }
 
-const INTERVIEW_TURN = {
-  message: 'Thank you. That completes our conversation.',
-  questionAddressed: 0,
-  phaseTransition: 'wrap-up',
-  profileUpdates: [],
-  shouldConclude: true,
-};
-
 async function openAiResponse(request) {
-  const body = await request.json();
-  const operation = operationOf(body);
+  const raw = await request.text();
+  const body = JSON.parse(raw);
+  const operation = operationOf(body, raw);
   const call = { operation, model: body.model, keyPresented: request.headers.get('authorization') === `Bearer ${SECRETS.OPENAI_API_KEY}` };
   fixture.calls.push(call);
-  // Durable before the Worker can observe any reply.
   record('outbound', call);
-  if (operation === 'synthesis' && fixture.holdSynthesis) {
+  if (operation === 'reading' && fixture.holdReading) {
     record('held', { operation });
-    process.stdout.write(`${HELD_PREFIX}${JSON.stringify({ what: 'synthesis' })}\n`);
+    process.stdout.write(`${HELD_PREFIX}${JSON.stringify({ what: 'reading' })}\n`);
     await new Promise((resolve) => fixture.heldReleases.push(resolve));
   }
-  const text = operation === 'greeting'
-    ? GREETING
-    : JSON.stringify(operation === 'synthesis' ? SYNTHESIS : INTERVIEW_TURN);
+  const payload = operation === 'opening' ? OPENING_TURN : operation === 'answer' ? CONTINUE_TURN : READING;
   return Response.json({
     id: 'resp_synthetic',
     object: 'response',
     created_at: 1,
     status: 'completed',
     model: SERVED_MODEL,
-    output: [{ type: 'message', id: 'msg_synthetic', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
+    output: [{
+      type: 'message',
+      id: 'msg_synthetic',
+      role: 'assistant',
+      status: 'completed',
+      content: [{ type: 'output_text', text: JSON.stringify(payload), annotations: [] }],
+    }],
     usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 },
   });
 }
 
 async function outboundService(request) {
   const url = new URL(request.url);
-  if (workerKind === 'artifact' && request.method === 'POST' && `${url.origin}${url.pathname}` === OPENAI_GATEWAY_URL) {
+  const endpoint = `${url.origin}${url.pathname}`;
+  if (workerKind === 'artifact' && request.method === 'GET' && endpoint === ACCESS_CERTS_URL) {
+    return Response.json(accessIssuer.jwks);
+  }
+  if (workerKind === 'artifact' && request.method === 'POST' && endpoint === OPENAI_GATEWAY_URL) {
     return openAiResponse(request);
   }
   if (workerKind === 'txprobe' && url.origin === 'https://restart-probe.invalid' && url.pathname === '/hold') {
@@ -160,18 +143,14 @@ async function outboundService(request) {
     process.stdout.write(`${HELD_PREFIX}${JSON.stringify({ what: 'probe-transaction' })}\n`);
     return new Promise(() => {});
   }
-  const refused = { method: request.method, url: `${url.origin}${url.pathname}` };
+  const refused = { method: request.method, url: endpoint };
   fixture.refused.push(refused);
   record('refused', refused);
   return new Response('refused by the restart-lane outbound guard', { status: 599 });
 }
 
-// ---------- Worker inputs (createTestHarness's prebuilt derivation, persisted) ----------
+// ---------- Worker inputs ----------
 
-// Wrangler derives its project root (the .wrangler/tmp scratch directory)
-// and the .dev.vars/.env lookup directory from `userConfigPath`. Pointing it
-// into the caller's state directory keeps both inside a directory the test
-// removes, and guarantees no repository dotenv file is read.
 const userConfigPath = path.join(workDir, 'wrangler.jsonc');
 let config;
 const bindings = {};
@@ -220,7 +199,6 @@ try {
 }
 const workerUrl = String(await worker.url);
 
-// wrangler's esbuild service and the two workerd processes it started.
 let runtimePids = [];
 try {
   runtimePids = execFileSync('pgrep', ['-P', String(process.pid)]).toString().trim().split('\n').filter(Boolean).map(Number);
@@ -261,14 +239,12 @@ const proxy = http.createServer(async (req, res) => {
       redirect: 'manual',
     });
     const body = Buffer.from(await upstream.arrayBuffer());
-    const cut = req.method === 'POST' && incoming.pathname === '/api/interviews/save' ? fixture.saveCut : null;
+    const cut = req.method === 'POST' && incoming.pathname === '/p/api/finish' ? fixture.saveCut : null;
     if (cut) {
-      // The Worker has answered, so the object has decided.
       fixture.saveCut = null;
       freezeRuntime(`save-reply-${cut}`);
     }
     if (cut === 'hold') {
-      // The client never reads this outcome; the test kills this process.
       record('reply-held', { path: incoming.pathname, status: upstream.status });
       process.stdout.write(`${HELD_PREFIX}${JSON.stringify({ what: 'save-reply', status: upstream.status })}\n`);
       await new Promise(() => {});
@@ -302,14 +278,20 @@ const control = http.createServer((req, res) => {
   };
   const { pathname } = new URL(req.url ?? '/', 'http://control');
   if (req.method === 'GET' && pathname === '/state') {
-    return send(200, { runtime, pid: process.pid, calls: fixture.calls, refused: fixture.refused, heldSynthesis: fixture.heldReleases.length });
+    return send(200, { runtime, pid: process.pid, calls: fixture.calls, refused: fixture.refused, heldReading: fixture.heldReleases.length });
   }
-  if (req.method === 'POST' && pathname === '/hold-synthesis') {
-    fixture.holdSynthesis = true;
+  if (req.method === 'GET' && pathname === '/tokens') {
+    return send(200, {
+      researcherAssertion: accessIssuer.mintPersonAssertion(),
+      operatorAssertion: accessIssuer.mintServiceAssertion(),
+    });
+  }
+  if (req.method === 'POST' && pathname === '/hold-reading') {
+    fixture.holdReading = true;
     return send(200, { ok: true });
   }
-  if (req.method === 'POST' && pathname === '/release-synthesis') {
-    fixture.holdSynthesis = false;
+  if (req.method === 'POST' && pathname === '/release-reading') {
+    fixture.holdReading = false;
     const released = fixture.heldReleases.splice(0);
     for (const release of released) release();
     return send(200, { released: released.length });
@@ -326,7 +308,6 @@ const controlUrl = `http://127.0.0.1:${control.address().port}`;
 record('ready', { workerUrl: clientUrl, controlUrl });
 process.stdout.write(`${READY_PREFIX}${JSON.stringify({ runtime, pid: process.pid, workerUrl: clientUrl, controlUrl })}\n`);
 
-// A graceful stop is only for manual use; the lane always SIGKILLs.
 const shutdown = async () => {
   proxy.close();
   control.close();

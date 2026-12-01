@@ -1,7 +1,6 @@
 import type { AIProviderType } from '@/types';
 import type { ProviderExecution } from './ai';
-import { isProviderType } from './providers/synthesisModel';
-import { validBoundedText } from './providerRegistry';
+import { isProviderType, validBoundedText } from './providerRegistry';
 
 /**
  * The shape of server-generated interview, aggregate and follow-up provenance:

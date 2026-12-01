@@ -119,7 +119,13 @@ Paste the management token and press Enter. Nothing appears while you paste. The
 Choose where the installer should save your operator token. The operator token lets you run maintenance commands later, such as backups. The installer writes it once to a new file. The file must be outside the `openinterviewer` folder, and must not exist yet. The [installer reference](operations/installer.md#where-the-operator-token-goes) lists the other rules. This example puts it in your home folder:
 
 ```bash
-npm run setup:cloudflare -- apply --install acme --env production --origin https://interviews.example.org --provider gemini --jurisdiction eu --operator-token-file ~/openinterviewer-acme-operator-token --yes
+npm run setup:cloudflare -- apply --install acme --env production \
+  --origin https://interviews.example.org \
+  --access-team-domain acme.cloudflareaccess.com \
+  --access-aud <researcher-app-aud> \
+  --access-operator-aud <operator-app-aud> \
+  --provider gemini --jurisdiction eu \
+  --operator-token-file ~/openinterviewer-acme-operator-token --yes
 ```
 
 The installer asks for your provider key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`), your AI Gateway Run token (`CF_AI_GATEWAY_TOKEN`), and any installation credentials not passed on standard input. Nothing appears while you type or paste.
@@ -141,11 +147,17 @@ followed by lines for the Worker, AI Gateway, version and receipt. The URL is yo
 
 If you keep your secrets in a password manager that can print them, you can pass them on standard input instead of typing them. Add `--secrets-stdin` and send a JSON object with the names above. The [installer reference](operations/installer.md#credentials) describes it.
 
-### 9. Sign in for the first time
+### 9. Bootstrap the first installation owner and sign in
 
-1. Open your installation's web address in a browser.
-2. Sign in through Cloudflare Access with the installation owner's email address (using a one-time code or an identity provider configured in Cloudflare Zero Trust).
-3. Set your display name on first visit, then select **Create project** to create your first project and invite teammates as **Owner**, **Can edit** or **Can read**.
+1. Using a Cloudflare Access service token (`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`) for the operator Access application and the `OPERATOR_TOKEN` written in step 8, bootstrap the first installation owner:
+
+   ```bash
+   npm run operator:cloudflare -- bootstrap-owner --email you@example.org --origin https://interviews.example.org
+   ```
+
+2. Open `https://interviews.example.org/studies` in a browser.
+3. Sign in through Cloudflare Access with `you@example.org` (using a one-time code or an identity provider configured in Cloudflare Zero Trust).
+4. Set your display name on first visit, then select **Create project** to create your first project and invite teammates as **Owner**, **Can edit** or **Can read**.
 
 ## Keep your records safe
 

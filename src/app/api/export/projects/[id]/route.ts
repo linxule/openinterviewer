@@ -10,13 +10,13 @@ import { isProjectId } from '@/lib/projects/validation';
 import {
   createProjectExportZipStream,
   createProjectTranscriptsV2Stream,
+  exportChangedResponse,
   exportContentDisposition,
   logStreamExportError,
   mapExportNonSuccessResponse,
   withExportActor,
   type FoundExportStudy,
 } from '@/lib/export/v6';
-import { exportChangedResponse } from '@/lib/export/studyTranscriptsSource';
 import { TRANSCRIPTS_MARKDOWN_CONTENT_TYPE } from '@/lib/export/transcriptsMarkdown';
 
 const ROUTE = '/api/export/projects/[id]';

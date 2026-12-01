@@ -12,8 +12,6 @@ import {
 import { CLOUDFLARE_ENV, clearInvocation, cloudflareEnv, installInvocation as installWorkerInvocation } from '../fixtures/workerRuntime';
 import { SDK_ENV_OVERRIDE_NAMES } from '@/lib/providers/endpoint';
 
-const ADMIN = CLOUDFLARE_ENV.ADMIN_PASSWORD;
-const SESSION = CLOUDFLARE_ENV.SESSION_SECRET;
 const PARTICIPANT = CLOUDFLARE_ENV.PARTICIPANT_TOKEN_SECRET;
 const SALT = CLOUDFLARE_ENV.RATE_LIMIT_SALT;
 const OPERATOR = CLOUDFLARE_ENV.OPERATOR_TOKEN;
@@ -73,42 +71,36 @@ describe('deployment configuration validation', () => {
     }
   });
 
-  it('requires the administrator password and independent secrets', () => {
-    expect(validateDeploymentConfig(installationEnv({ ADMIN_PASSWORD: undefined }), BINDINGS))
-      .toEqual(['missing_admin_password']);
-    expect(validateDeploymentConfig(installationEnv({ ADMIN_PASSWORD: 'short-password' }), BINDINGS))
-      .toEqual(['weak_admin_password']);
-    expect(validateDeploymentConfig(installationEnv({ SESSION_SECRET: undefined }), BINDINGS))
-      .toEqual(['missing_session_secret']);
+  it('requires Cloudflare Access team domain, distinct researcher/operator audiences, and independent secrets', () => {
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_TEAM_DOMAIN: undefined }), BINDINGS))
+      .toEqual(['missing_cf_access_team_domain']);
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_TEAM_DOMAIN: 'https://study.cloudflareaccess.com' }), BINDINGS))
+      .toEqual(['invalid_cf_access_team_domain']);
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_AUD: undefined }), BINDINGS))
+      .toEqual(['missing_cf_access_aud']);
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_AUD: 'bad aud!' }), BINDINGS))
+      .toEqual(['invalid_cf_access_aud']);
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_OPERATOR_AUD: undefined }), BINDINGS))
+      .toEqual(['missing_cf_access_operator_aud']);
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_OPERATOR_AUD: 'bad-aud!' }), BINDINGS))
+      .toEqual(['invalid_cf_access_operator_aud']);
+    expect(validateDeploymentConfig(installationEnv({ CF_ACCESS_OPERATOR_AUD: CLOUDFLARE_ENV.CF_ACCESS_AUD }), BINDINGS))
+      .toEqual(['cf_access_audiences_identical']);
+    expect(validateDeploymentConfig(installationEnv({ PARTICIPANT_TOKEN_SECRET: undefined }), BINDINGS))
+      .toEqual(['missing_participant_token_secret']);
     expect(validateDeploymentConfig(installationEnv({ PARTICIPANT_TOKEN_SECRET: 'x'.repeat(31) }), BINDINGS))
       .toEqual(['weak_participant_token_secret']);
     expect(validateDeploymentConfig(installationEnv({ RATE_LIMIT_SALT: '' }), BINDINGS))
       .toEqual(['missing_rate_limit_salt']);
+    expect(validateDeploymentConfig(installationEnv({ RATE_LIMIT_SALT: 'x'.repeat(31) }), BINDINGS))
+      .toEqual(['weak_rate_limit_salt']);
   });
 
   it.each([
-    ['1,009 ASCII characters (a 1,024-byte body)', 'a'.repeat(1_009), []],
-    ['1,010 ASCII characters (a 1,025-byte body)', 'a'.repeat(1_010), ['admin_password_too_long']],
-    ['342 three-byte characters', '€'.repeat(342), ['admin_password_too_long']],
-    ['505 characters JSON must escape', '"'.repeat(505), ['admin_password_too_long']],
-  ])('refuses an ADMIN_PASSWORD whose sign-in body cannot fit the 1 KiB bound: %s', (_label, password, errors) => {
-    expect(validateDeploymentConfig(installationEnv({ ADMIN_PASSWORD: password }), BINDINGS)).toEqual(errors);
-  });
-
-  it('reports an unusable password on the public readiness view like any other configuration error', () => {
-    const config = getPublicConfig(installationEnv({ ADMIN_PASSWORD: 'a'.repeat(1_010) }), BINDINGS);
-    expect(config).toMatchObject({ ready: false, errors: ['admin_password_too_long'] });
-  });
-
-  it.each([
-    ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET'],
-    ['SESSION_SECRET', 'RATE_LIMIT_SALT'],
     ['PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT'],
-    ['SESSION_SECRET', 'ADMIN_PASSWORD'],
-    ['OPERATOR_TOKEN', 'ADMIN_PASSWORD'],
-    ['OPERATOR_TOKEN', 'SESSION_SECRET'],
     ['OPERATOR_TOKEN', 'PARTICIPANT_TOKEN_SECRET'],
     ['OPERATOR_TOKEN', 'RATE_LIMIT_SALT'],
+    ['CF_ACCESS_OPERATOR_AUD', 'OPERATOR_TOKEN'],
   ])('rejects %s reused as %s', (source, reused) => {
     const env = installationEnv();
     env[reused] = env[source];
@@ -116,8 +108,9 @@ describe('deployment configuration validation', () => {
   });
 
   it.each([
-    ['ADMIN_PASSWORD', 'change-me-to-a-long-password'],
-    ['SESSION_SECRET', 'replace_me_with_32_random_bytes_value!!'],
+    ['CF_ACCESS_TEAM_DOMAIN', 'your-team.cloudflareaccess.com'],
+    ['CF_ACCESS_AUD', 'replace-me-access-aud'],
+    ['CF_ACCESS_OPERATOR_AUD', 'example-operator-aud'],
     ['PARTICIPANT_TOKEN_SECRET', 'your-participant-token-secret-goes-here'],
     ['RATE_LIMIT_SALT', 'example-rate-limit-salt-0123456789abcdef'],
     ['OPERATOR_TOKEN', 'replace-me-operator-token-0123456789abcdef'],
@@ -140,7 +133,7 @@ describe('deployment configuration validation', () => {
 
   it('reports one placeholder error for several placeholders', () => {
     expect(validateDeploymentConfig(installationEnv({
-      SESSION_SECRET: 'changeme-changeme-changeme-changeme',
+      PARTICIPANT_TOKEN_SECRET: 'changeme-changeme-changeme-changeme',
       RATE_LIMIT_SALT: 'change me please rate limit salt value',
     }), BINDINGS)).toEqual(['placeholder_secret']);
   });
@@ -219,8 +212,8 @@ describe('deployment configuration validation', () => {
     });
 
     it.each([
-      ['the session secret', SESSION],
-      ['the administrator password', ADMIN],
+      ['the participant secret', PARTICIPANT],
+      ['the rate limit salt', SALT],
       ['the operator token', OPERATOR],
       ['the default provider key', GEMINI],
     ])('requires a Run token independent of %s', (_label, value) => {
@@ -291,17 +284,17 @@ describe('deployment configuration validation', () => {
   });
 
   it('reports every configuration error together', () => {
-    const view = getPublicConfig(installationEnv({ SESSION_SECRET: 'short' }), { workspaceStore: false, analysisQueue: false });
+    const view = getPublicConfig(installationEnv({ PARTICIPANT_TOKEN_SECRET: 'short' }), { workspaceStore: false, analysisQueue: false });
     expect(view).toEqual({
       ready: false,
-      errors: ['weak_session_secret', 'missing_workspace_store_binding', 'missing_analysis_queue_binding'],
+      errors: ['weak_participant_token_secret', 'missing_workspace_store_binding', 'missing_analysis_queue_binding'],
     });
   });
 
   it('exposes safe identifiers only, never configured values', () => {
     const env = installationEnv({
-      SESSION_SECRET: 'LEAK-short',
-      ADMIN_PASSWORD: 'LEAK-admin',
+      PARTICIPANT_TOKEN_SECRET: 'LEAK-short',
+      CF_ACCESS_TEAM_DOMAIN: 'LEAK.example',
       APP_BASE_URL: 'http://LEAK.example',
       WORKSPACE_ID: 'LEAK-workspace',
       ANALYSIS_RECOVERY_EPOCH: 'LEAK-epoch',

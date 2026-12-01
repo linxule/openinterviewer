@@ -1,36 +1,27 @@
-// Shared steps for the Cloudflare production-artifact browser specs: the
+// Shared steps for the Cloudflare production-artifact 6.0 browser specs: the
 // synthetic fixture controls in server.mjs and the researcher/participant
-// journey through the real UI.
+// journeys through the real 6.0 UI.
 import { expect, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
 import { ANSWER, GREETING } from './fixtureData.mjs';
 
-export const ADMIN_PASSWORD = 'e2e-cloudflare-admin-password';
-// Researcher copy from src/components/analysis/InterviewAnalysisPanel.tsx.
-export const PROVIDER_FAILURE_COPY = 'The model provider did not return an analysis. This is not an analysis — run it again.';
-export const RECOVERY_COPY =
-  'This interview is saved, but we could not confirm the analysis result. Running it again may make another paid provider request.';
-export const RUNNING_COPY = 'This interview is saved. Analysis is in progress.';
+export const OWNER_EMAIL = 'ana.silva@uni.example';
+export const EDITOR_EMAIL = 'ben.okafor@uni.example';
 
-/** One researcher analysis request as the fixture proxy saw it (server.mjs). */
-export type AnalyzeExchange = {
-  method: 'GET' | 'POST';
-  interviewId: string;
-  idempotencyKey: string | null;
-  request: { expectedGeneration?: number } | null;
+export type RpcExchange = {
+  method: string;
+  input: Record<string, unknown> | null;
   status: number;
-  reply: { status?: string; generation?: number; phase?: string } | null;
+  reply: Record<string, unknown> | null;
   replyLost: boolean;
-  /** The start was answered by the proxy and never reached the Worker. */
-  dropped?: boolean;
 };
 
 export type FixtureState = {
   calls: Array<{ operation: string; model: string; status: number }>;
   refused: string[];
-  pendingSynthesisFailures: number;
-  heldSynthesis: number;
+  pendingReadingFailures: number;
+  heldReading: number;
   inbound: string[];
-  analyze: AnalyzeExchange[];
+  rpc: RpcExchange[];
 };
 
 export async function fixtureState(request: APIRequestContext): Promise<FixtureState> {
@@ -46,29 +37,87 @@ export async function control(request: APIRequestContext, action: string): Promi
   expect(response.ok()).toBe(true);
 }
 
-export async function signIn(page: Page): Promise<void> {
-  await page.goto('/login');
-  await page.getByLabel('Password').fill(ADMIN_PASSWORD);
-  await page.getByRole('button', { name: 'Login', exact: true }).click();
-  await expect(page).toHaveURL(/\/studies$/);
+export async function rpcCall<T = Record<string, unknown>>(page: Page, method: string, input: Record<string, unknown> = {}): Promise<T> {
+  return page.evaluate(async ({ m, i }) => {
+    const response = await fetch('/api/rpc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: m, input: i }),
+    });
+    return await response.json() as T;
+  }, { m: method, i: input });
 }
 
-export async function createStudy(page: Page, name = 'Cloudflare workflow study'): Promise<{ studyUrl: string; studyId: string }> {
-  await signIn(page);
-  await page.goto('/setup');
-  await page.getByLabel('Study Name *', { exact: true }).fill(name);
-  await page.getByLabel('Research Question *', { exact: true }).fill('How do people resume research?');
-  await page.getByPlaceholder('Question 1...', { exact: true }).fill('How do you return to a saved document?');
-  await page.getByRole('radio', { name: /OpenAI/ }).check();
-  await page.getByRole('button', { name: 'Save Study', exact: true }).click();
-  await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+$/);
-  const studyUrl = page.url();
-  return { studyUrl, studyId: new URL(studyUrl).pathname.split('/').pop()! };
+export async function ensureProject(page: Page, name = `Project ${Date.now()}`): Promise<{ projectId: string; projectName: string }> {
+  await page.goto('/studies');
+  await expect(page.getByRole('heading', { name: 'Studies', level: 1 })).toBeVisible();
+  const openCreate = page.getByRole('button', { name: 'Create project', exact: true });
+  // When no project exists yet, the form is already open with a submit button; when projects exist, the button opens the form first.
+  const nameInput = page.getByLabel('Project name', { exact: true });
+  if (!(await nameInput.isVisible())) {
+    await openCreate.click();
+  }
+  await nameInput.fill(name);
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  const projectLink = page.getByRole('link', { name, exact: true });
+  await expect(projectLink).toBeVisible();
+  const href = await projectLink.getAttribute('href');
+  expect(href).toMatch(/^\/projects\/[0-9a-f-]+$/);
+  return { projectId: href!.split('/').pop()!, projectName: name };
 }
 
-export async function generateLink(page: Page): Promise<string> {
-  await page.getByRole('tab', { name: 'Study settings' }).click();
-  await page.getByRole('button', { name: 'Generate New Link' }).click();
+export async function selectOpenAiModel(page: Page): Promise<void> {
+  const showSettings = page.getByRole('button', { name: 'Show Settings', exact: true });
+  if (await showSettings.isVisible()) {
+    await showSettings.click();
+  }
+  await page.getByRole('button', { name: 'Change, model for everything', exact: true }).click();
+  await page.getByRole('group', { name: 'OpenAI', exact: true }).getByRole('radio', { name: /GPT-6\.2 Sol/ }).check();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+}
+
+export async function createStudy(
+  page: Page,
+  name = `Cloudflare study ${Date.now()}`,
+  options: { projectId?: string; voice?: 'off' | 'device'; codeLabel?: string } = {},
+): Promise<{ studyUrl: string; studyId: string; projectId: string }> {
+  const projectId = options.projectId ?? (await ensureProject(page)).projectId;
+  await page.goto(`/studies/new?project=${encodeURIComponent(projectId)}`);
+  await expect(page.getByRole('heading', { name: 'New study', level: 1 })).toBeVisible();
+  await page.getByLabel('Study name', { exact: true }).fill(name);
+
+  await page.getByRole('button', { name: 'Show About this study', exact: true }).click();
+  await page.getByLabel('Research question', { exact: true }).fill('How do people resume research after a break?');
+
+  if (options.codeLabel) {
+    await page.getByRole('button', { name: 'Show Codebook', exact: true }).click();
+    await page.getByRole('button', { name: '+ Add a code', exact: true }).click();
+    await page.getByLabel('Code', { exact: true }).fill(options.codeLabel);
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+  }
+
+  await selectOpenAiModel(page);
+  if (options.voice === 'device') {
+    await page.getByRole('radio', { name: /Speech is turned into text on the participant’s computer/ }).check();
+    const offerButton = page.getByRole('button', { name: 'Add this sentence to the consent page', exact: true });
+    if (await offerButton.isVisible()) await offerButton.click();
+  }
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+\/protocol$/);
+  const studyId = new URL(page.url()).pathname.split('/')[2];
+  return { studyUrl: `/studies/${studyId}`, studyId, projectId };
+}
+
+export async function generateLink(page: Page, studyId?: string): Promise<string> {
+  if (studyId) {
+    await page.goto(`/studies/${studyId}`);
+  } else if (!/\/studies\/[0-9a-f-]+$/.test(new URL(page.url()).pathname)) {
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+$/);
+  }
+  await page.getByRole('button', { name: 'Make a link', exact: true }).click();
+  await page.getByRole('button', { name: 'Make link', exact: true }).click();
   const linkInput = page.locator('input[readonly]');
   await expect(linkInput).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}$/);
   const participantLink = await linkInput.inputValue();
@@ -80,59 +129,19 @@ export async function participantCompletes(browser: Browser, linkPath: string): 
   const context = await browser.newContext();
   const participant = await context.newPage();
   await participant.goto(linkPath);
-  await participant.getByRole('button', { name: 'I consent — begin the interview' }).click();
+  await participant.getByRole('button', { name: 'I consent — begin the interview', exact: true }).click();
   await expect(participant.getByText(GREETING, { exact: true })).toBeVisible();
-  await participant.getByLabel('Your response').fill(ANSWER);
+  await participant.getByLabel('Your response', { exact: true }).fill(ANSWER);
   await participant.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(participant.getByRole('heading', { name: /conversation complete/ })).toBeVisible();
+  await expect(participant.getByRole('heading', { name: 'Thank you', exact: true })).toBeVisible();
+  await expect(participant.getByText('Your interview is saved. You can close this page.', { exact: true })).toBeVisible();
   return participant;
 }
 
-export async function saveAndClose(participant: Page): Promise<void> {
-  await participant.getByRole('button', { name: 'Continue to save interview' }).click();
-  await expect(participant.getByRole('heading', { name: 'Thank you' })).toBeVisible();
-  await expect(participant.getByText('Your responses have been saved. It is now safe to close this tab.')).toBeVisible();
+export async function closeParticipant(participant: Page): Promise<void> {
   await participant.context().close();
 }
 
-/** Opens participant `number`'s interview from the study table on its Analysis tab; returns its URL. */
-export async function openInterviewAnalysis(page: Page, studyUrl: string, number: number): Promise<string> {
-  await page.goto(studyUrl);
-  await page.getByRole('tab', { name: 'Interviews', exact: true }).click();
-  await page.getByRole('button', { name: `View interview ${number}`, exact: true }).click();
-  await expect(page).toHaveURL(/\/dashboard\/interview\/[^/?]+\?studyId=/);
-  await page.getByRole('tab', { name: 'Analysis', exact: true }).click();
-  return page.url();
-}
-
-/** The interview id in an interview detail URL. */
-export function interviewIdOf(detailUrl: string): string {
-  return new URL(detailUrl).pathname.split('/').pop()!;
-}
-
-/** The researcher analysis status read for one interview, through the browser's own session cookie. */
-export async function readStatusOf(
-  page: Page,
-  studyId: string,
-  interviewId: string,
-): Promise<{ status: number; cacheControl: string | null; body: string }> {
-  return page.evaluate(async (url) => {
-    const response = await fetch(url, { cache: 'no-store' });
-    return { status: response.status, cacheControl: response.headers.get('cache-control'), body: await response.text() };
-  }, `/api/interviews/${encodeURIComponent(interviewId)}/analyze?studyId=${encodeURIComponent(studyId)}`);
-}
-
-/** The analysis status read for the interview whose detail page is open. */
-export async function readAnalysisStatus(page: Page): Promise<{ status: number; cacheControl: string | null; body: string }> {
-  const detail = new URL(page.url());
-  return readStatusOf(page, detail.searchParams.get('studyId')!, interviewIdOf(page.url()));
-}
-
-export function isAnalyzePost(url: string, method: string): boolean {
-  return method === 'POST' && /\/api\/interviews\/[^/]+\/analyze$/.test(new URL(url).pathname);
-}
-
-/** Moves keyboard focus with `key` alone until `target` holds it. */
 export async function pressUntilFocused(page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Tab'): Promise<void> {
   await expect(target).toBeVisible();
   for (let presses = 0; presses < 60; presses += 1) {
@@ -142,7 +151,6 @@ export async function pressUntilFocused(page: Page, target: Locator, key: 'Tab' 
   await expect(target).toBeFocused();
 }
 
-/** Keyboard focus is visible on `target`: the token focus ring from globals.css. */
 export async function expectFocusRing(target: Locator): Promise<void> {
   expect(await target.evaluate((element) => (
     element.matches(':focus-visible') && getComputedStyle(element).outlineStyle !== 'none'

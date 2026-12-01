@@ -3,29 +3,32 @@
 // booleans and stable error identifiers only — never secret or URL values.
 
 import { isLocalHostname, parseAppBaseUrl } from './appBaseUrl';
+import { accessTeamDomain } from './accessUrls';
 import { workerBinding } from './runtime/workerInvocation';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from './storage/analysisProtocol';
-import { loginBodyBytes, MAX_CLOUDFLARE_LOGIN_BODY_BYTES } from './loginBody';
 import { providerRouteErrors } from './providers/endpoint';
 import { PROVIDER_KEY_NAMES } from './providerRegistry';
 import type { StoreReadiness } from './storage/types';
 
 export const MIN_SECRET_LENGTH = 32;
+const ACCESS_AUD_PATTERN = /^[A-Za-z0-9]{1,128}$/;
 
 export type DeploymentConfigError =
   | 'missing_app_base_url'
   | 'invalid_app_base_url'
   | 'insecure_app_base_url'
-  | 'missing_session_secret'
-  | 'weak_session_secret'
+  | 'missing_cf_access_team_domain'
+  | 'invalid_cf_access_team_domain'
+  | 'missing_cf_access_aud'
+  | 'invalid_cf_access_aud'
+  | 'missing_cf_access_operator_aud'
+  | 'invalid_cf_access_operator_aud'
+  | 'cf_access_audiences_identical'
   | 'missing_participant_token_secret'
   | 'weak_participant_token_secret'
   | 'missing_rate_limit_salt'
   | 'weak_rate_limit_salt'
   | 'secrets_not_independent'
-  | 'missing_admin_password'
-  | 'weak_admin_password'
-  | 'admin_password_too_long'
   | 'missing_ai_provider_key'
   | 'invalid_ai_provider'
   | 'missing_workspace_store_binding'
@@ -144,18 +147,32 @@ export function validateDeploymentConfig(
 
   validateAppBaseUrl(env, errors);
 
-  const rawAdminPassword = present(env.ADMIN_PASSWORD);
-  const adminPassword = isPlaceholder(rawAdminPassword) ? '' : rawAdminPassword;
-  if (!rawAdminPassword) errors.push('missing_admin_password');
-  else if (adminPassword && adminPassword.length < 16) errors.push('weak_admin_password');
-  // Sign-in compares the binding exactly as stored and reads at most a 1 KiB
-  // body, so a longer password could never be sent.
-  else if (adminPassword && loginBodyBytes(env.ADMIN_PASSWORD ?? '') > MAX_CLOUDFLARE_LOGIN_BODY_BYTES) {
-    errors.push('admin_password_too_long');
+  const rawTeamDomain = present(env.CF_ACCESS_TEAM_DOMAIN);
+  if (!rawTeamDomain) errors.push('missing_cf_access_team_domain');
+  else if (!isPlaceholder(rawTeamDomain) && !accessTeamDomain(rawTeamDomain)) {
+    errors.push('invalid_cf_access_team_domain');
+  }
+
+  const rawAud = present(env.CF_ACCESS_AUD);
+  const validAud = rawAud && !isPlaceholder(rawAud) && ACCESS_AUD_PATTERN.test(rawAud) ? rawAud : null;
+  if (!rawAud) errors.push('missing_cf_access_aud');
+  else if (!SECRET_PLACEHOLDERS.test(rawAud) && !validAud) errors.push('invalid_cf_access_aud');
+
+  const rawOperatorAud = present(env.CF_ACCESS_OPERATOR_AUD);
+  const validOperatorAud =
+    rawOperatorAud && !isPlaceholder(rawOperatorAud) && ACCESS_AUD_PATTERN.test(rawOperatorAud)
+      ? rawOperatorAud
+      : null;
+  if (!rawOperatorAud) errors.push('missing_cf_access_operator_aud');
+  else if (!SECRET_PLACEHOLDERS.test(rawOperatorAud) && !validOperatorAud) {
+    errors.push('invalid_cf_access_operator_aud');
+  }
+  if (validAud && validOperatorAud && validAud === validOperatorAud) {
+    errors.push('cf_access_audiences_identical');
   }
 
   const pushChecked = (
-    name: 'SESSION_SECRET' | 'PARTICIPANT_TOKEN_SECRET' | 'RATE_LIMIT_SALT',
+    name: 'PARTICIPANT_TOKEN_SECRET' | 'RATE_LIMIT_SALT',
     missing: DeploymentConfigError,
     weak: DeploymentConfigError,
   ): string | null => {
@@ -163,7 +180,6 @@ export function validateDeploymentConfig(
     if (isPlaceholder(raw)) return null;
     return pushSecretErrors(errors, raw, missing, weak);
   };
-  const sessionSecret = pushChecked('SESSION_SECRET', 'missing_session_secret', 'weak_session_secret');
   const participantSecret = pushChecked(
     'PARTICIPANT_TOKEN_SECRET',
     'missing_participant_token_secret',
@@ -178,13 +194,20 @@ export function validateDeploymentConfig(
     if (rawOperatorToken.length < MIN_SECRET_LENGTH) errors.push('weak_operator_token');
     else operatorToken = rawOperatorToken;
   }
+  if (operatorToken && validOperatorAud && operatorToken === validOperatorAud) {
+    errors.push('secrets_not_independent');
+  }
   // The AI Gateway Run token is held to the placeholder rule and must
   // differ from every other secret and every provider key.
   const rawGatewayToken = present(env.CF_AI_GATEWAY_TOKEN);
   const gatewayToken = rawGatewayToken && !isPlaceholder(rawGatewayToken) ? rawGatewayToken : null;
-  const independent = [adminPassword || null, sessionSecret, participantSecret, rateLimitSalt, operatorToken, gatewayToken]
+  const independent = [participantSecret, rateLimitSalt, operatorToken, gatewayToken]
     .filter((value): value is string => !!value);
-  if (independent.length >= 2 && new Set(independent).size !== independent.length) {
+  if (
+    independent.length >= 2
+    && new Set(independent).size !== independent.length
+    && !errors.includes('secrets_not_independent')
+  ) {
     errors.push('secrets_not_independent');
   }
 

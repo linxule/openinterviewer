@@ -84,7 +84,7 @@ describe('AggregateReading citations', () => {
     expect(screen.getByText('P01 · turn 2')).toBeInTheDocument();
 
     const link = screen.getByRole('link', { name: "Read in P01's transcript" });
-    expect(link).toHaveAttribute('href', '/dashboard/interview/interview-a?studyId=study-aggregate&turn=2');
+    expect(link).toHaveAttribute('href', '/studies/study-aggregate/interviews/1#turn-2');
   });
 
   it('toggles the note open and closed', () => {

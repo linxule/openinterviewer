@@ -10,7 +10,6 @@ export const REQUEST_LOG_ALLOWLIST = [
   'requestId',
   'route',
   'method',
-  'mode',
   'status',
   'errorType',
   'provider',
@@ -18,16 +17,12 @@ export const REQUEST_LOG_ALLOWLIST = [
   'retryable',
   'reason',
   'durationMs',
-  'refsOffered',
-  'refsLocated',
   'origin',
 ] as const;
 
 export const REQUEST_LOG_EVENT_ALLOWLIST = [
   'provider.failure',
-  'kv.unavailable',
   'route.failure',
-  'synthesis.evidence',
   'analysis.job',
   'workspace.store',
   'admission.identity',
@@ -41,7 +36,6 @@ export const REQUEST_LOG_REASON_ALLOWLIST = [
   'not-found',
   'expired',
   'revoked',
-  'owner-conflict',
   'too-large',
   'invalid',
   'provider-failure',
@@ -127,10 +121,6 @@ function sanitizeField(field: string, value: unknown): string | number | boolean
   if (field === 'origin') {
     // Only the gateway tag: a provider failure answered by AI Gateway itself.
     return value === 'gateway' ? value : undefined;
-  }
-  if (field === 'refsOffered' || field === 'refsLocated') {
-    // Counts only, ever: a string here could carry participant speech.
-    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   }
   return value;
 }

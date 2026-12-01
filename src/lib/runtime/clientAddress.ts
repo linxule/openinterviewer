@@ -85,21 +85,3 @@ export function cloudflareAdmissionIdentity(headers: HeaderSource): AdmissionIde
   const address = normalizeClientAddress(raw);
   return address ? { kind: 'address', address } : { kind: 'unknown', reason: 'invalid' };
 }
-
-/**
- * The researcher sign-in budget's client subject. IPv4, including IPv4-mapped
- * IPv6, is the full address. IPv6 is its /64, the first four groups of the
- * full form: one host commonly holds a whole /64, so a per-address key would
- * give it a fresh window for every address it rotates through. The
- * `address64:` tag keeps /64 subjects apart from every IPv4 subject. Requests
- * without a usable address share one `unknown` subject and Workers
- * subrequests one `subrequest` subject.
- */
-export function signInBudgetSubject(identity: AdmissionIdentity | null): string {
-  if (identity?.kind === 'subrequest') return 'subrequest';
-  if (identity?.kind !== 'address') return 'unknown';
-  const address = normalizeClientAddress(identity.address);
-  if (address === null) return 'unknown';
-  if (!address.includes(':')) return `address:${address}`;
-  return `address64:${address.split(':').slice(0, 4).join(':')}`;
-}

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  MAX_LOGIN_BODY_BYTES,
-  loginBodyBytes,
+  ACCESS_AUD_PATTERN,
+  ACCESS_TEAM_DOMAIN_PATTERN,
   RECOVERY_EPOCH_PATTERN,
   SECRET_PLACEHOLDERS,
   WORKSPACE_ID_PATTERN,
@@ -63,21 +63,56 @@ export const CLOUDFLARE_SDK_OVERRIDE_NAMES = [
   'OPENROUTER_APP_CATEGORIES',
 ];
 
-const ANALYSIS_LANGUAGES = ['en', 'zh', 'fr', 'ja', 'ko', 'es'];
-
-/** ANALYSIS_LANGUAGE: optional; empty is English, otherwise one of the six interview language codes. */
-function validateAnalysisLanguage(checks, env) {
-  const value = typeof env.ANALYSIS_LANGUAGE === 'string' ? env.ANALYSIS_LANGUAGE.trim() : '';
-  if (value === '') return;
-  if (ANALYSIS_LANGUAGES.includes(value)) {
-    checks.push(check('pass', 'env.ANALYSIS_LANGUAGE.valid', `Analysis is written in ${value}.`));
-  } else {
-    checks.push(check('error', 'env.ANALYSIS_LANGUAGE.invalid', `ANALYSIS_LANGUAGE must be empty (English) or one of ${ANALYSIS_LANGUAGES.join(', ')}; analysis would stay in English.`));
-  }
-}
-
 function check(status, code, message) {
   return { status, code, message };
+}
+
+function validateAccess(checks, env) {
+  const rawTeam = typeof env.CF_ACCESS_TEAM_DOMAIN === 'string' ? env.CF_ACCESS_TEAM_DOMAIN.trim() : '';
+  if (!rawTeam) {
+    checks.push(check('error', 'env.CF_ACCESS_TEAM_DOMAIN.missing', 'CF_ACCESS_TEAM_DOMAIN is missing.'));
+  } else if (looksLikePlaceholder(rawTeam)) {
+    checks.push(check('error', 'env.CF_ACCESS_TEAM_DOMAIN.placeholder', 'CF_ACCESS_TEAM_DOMAIN still contains a placeholder.'));
+  } else if (!ACCESS_TEAM_DOMAIN_PATTERN.test(rawTeam.toLowerCase())) {
+    checks.push(check('error', 'env.CF_ACCESS_TEAM_DOMAIN.invalid', 'CF_ACCESS_TEAM_DOMAIN must be <team>.cloudflareaccess.com.'));
+  } else {
+    checks.push(check('pass', 'env.CF_ACCESS_TEAM_DOMAIN.valid', 'CF_ACCESS_TEAM_DOMAIN has a valid format.'));
+  }
+
+  const checkAud = (name, label) => {
+    const raw = typeof env[name] === 'string' ? env[name].trim() : '';
+    if (!raw) {
+      checks.push(check('error', `env.${name}.missing`, `${name} is missing.`));
+      return null;
+    }
+    if (looksLikePlaceholder(raw)) {
+      checks.push(check('error', `env.${name}.placeholder`, `${name} still contains a placeholder.`));
+      return null;
+    }
+    if (!ACCESS_AUD_PATTERN.test(raw)) {
+      checks.push(check('error', `env.${name}.invalid`, `${name} must be the ${label} Cloudflare Access application AUD tag.`));
+      return null;
+    }
+    checks.push(check('pass', `env.${name}.valid`, `${name} is configured.`));
+    return raw;
+  };
+
+  const aud = checkAud('CF_ACCESS_AUD', 'researcher');
+  const operatorAud = checkAud('CF_ACCESS_OPERATOR_AUD', 'operator');
+  if (aud && operatorAud && aud === operatorAud) {
+    checks.push(check(
+      'error',
+      'env.CF_ACCESS_OPERATOR_AUD.duplicate',
+      'CF_ACCESS_OPERATOR_AUD must differ from CF_ACCESS_AUD.',
+    ));
+  }
+  if (operatorAud && isPresent(env, 'OPERATOR_TOKEN') && env.OPERATOR_TOKEN.trim() === operatorAud) {
+    checks.push(check(
+      'error',
+      'env.OPERATOR_TOKEN.matches_aud',
+      'OPERATOR_TOKEN must differ from CF_ACCESS_OPERATOR_AUD.',
+    ));
+  }
 }
 
 export function parseDotenv(text) {
@@ -147,19 +182,6 @@ function addRequiredEnv(checks, env, name, options = {}) {
       'error',
       `env.${name}.short`,
       `${name} must be at least ${options.minLength} characters.`,
-    ));
-    return false;
-  }
-
-  // Sign-in reads at most a 1 KiB body and compares the password exactly as
-  // stored, so a longer one could never sign in (the readiness check reports
-  // it as admin_password_too_long).
-  if (options.maxLoginBodyBytes && loginBodyBytes(value) > options.maxLoginBodyBytes) {
-    checks.push(check(
-      'error',
-      `env.${name}.too_long`,
-      `${name} is too long: its sign-in request body would exceed ${options.maxLoginBodyBytes} bytes `
-        + `(at most ${options.maxLoginBodyBytes - loginBodyBytes('')} ASCII characters; fewer with multi-byte or JSON-escaped characters).`,
     ));
     return false;
   }
@@ -236,8 +258,6 @@ function validateIndependentSecrets(checks, env, names) {
 // and wrangler answers it yes by itself without a TTY or in CI, so it does not
 // stop an older epoch being reinstated.
 const SECRET_NAMES = [
-  'ADMIN_PASSWORD',
-  'SESSION_SECRET',
   'PARTICIPANT_TOKEN_SECRET',
   'RATE_LIMIT_SALT',
   'OPERATOR_TOKEN',
@@ -425,7 +445,7 @@ function validateAiGateway(checks, env) {
     if (looksLikePlaceholder(token)) {
       checks.push(check('error', 'env.CF_AI_GATEWAY_TOKEN.placeholder', 'CF_AI_GATEWAY_TOKEN still contains a placeholder.'));
     }
-    const others = ['ADMIN_PASSWORD', 'SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN',
+    const others = ['PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN',
       ...Object.values(AI_PROVIDERS).map((provider) => provider.key)];
     if (others.some((name) => env[name] === token)) {
       checks.push(check('error', 'env.CF_AI_GATEWAY_TOKEN.independent', 'CF_AI_GATEWAY_TOKEN must differ from every other secret and provider key.'));
@@ -478,13 +498,11 @@ export function validateSetup({
   const env = { ...stringVars(wrangler?.config), ...givenEnv };
   const deploymentEnv = { ...stringVars(wrangler?.config), ...(configEnv ?? givenEnv) };
 
-  addRequiredEnv(checks, env, 'SESSION_SECRET', { minLength: 32 });
   addRequiredEnv(checks, env, 'PARTICIPANT_TOKEN_SECRET', { minLength: 32 });
   addRequiredEnv(checks, env, 'RATE_LIMIT_SALT', { minLength: 32 });
-  addRequiredEnv(checks, env, 'ADMIN_PASSWORD', { minLength: 16, maxLoginBodyBytes: MAX_LOGIN_BODY_BYTES });
   addRequiredEnv(checks, env, 'APP_BASE_URL');
   validateAppBaseUrl(checks, env);
-  validateAnalysisLanguage(checks, env);
+  validateAccess(checks, env);
 
   validateAiGateway(checks, env);
 
@@ -575,8 +593,6 @@ export function validateSetup({
   }
 
   validateIndependentSecrets(checks, env, [
-    'ADMIN_PASSWORD',
-    'SESSION_SECRET',
     'PARTICIPANT_TOKEN_SECRET',
     'RATE_LIMIT_SALT',
     'OPERATOR_TOKEN',

@@ -7,7 +7,7 @@ import {
   isExplorationReservation, isFailExplorationInput, parseExplorationAnswer,
 } from '../../src/lib/exploration/validation';
 import { bumpMutationSeq, gate, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
-import { decodeStudyRow, isPlainObject, isSafeTime, logCorruptRecord, logStorageFailure, readStudyRow, readStudyWithCurrent } from './studies';
+import { isPlainObject, isSafeTime, logCorruptRecord, logStorageFailure, readStudyRow, readStudyWithCurrent } from './studies';
 
 type AnswerRow = {
   id: string; study_id: string; record_json: string; request_fingerprint: string;
@@ -30,14 +30,9 @@ function readAnswer(ws: WorkspaceContext, studyId: string, id: string): E.Explor
 }
 
 function parentRevision(ws: WorkspaceContext, studyId: string): { status: 'ready'; revision: number } | { status: 'missing' } | { status: 'corrupt' } {
-  const row = readStudyRow(ws, studyId);
-  if (!row) return { status: 'missing' };
-  if (row.config_json === null) {
-    const found = readStudyWithCurrent(ws, studyId);
-    return found ? { status: 'ready', revision: found.study.revision } : { status: 'corrupt' };
-  }
-  const decoded = decodeStudyRow(row);
-  return decoded ? { status: 'ready', revision: decoded.revision } : { status: 'corrupt' };
+  const current = readStudyWithCurrent(ws, studyId);
+  if (current) return { status: 'ready', revision: current.study.revision };
+  return readStudyRow(ws, studyId) ? { status: 'corrupt' } : { status: 'missing' };
 }
 
 function parentReady(ws: WorkspaceContext, studyId: string): 'ready' | 'missing' | 'corrupt' {
@@ -170,8 +165,6 @@ export async function list(ws: WorkspaceContext, input: { studyId: string; maxim
       // Refuse oversized RPC assemblies truthfully, never truncate the list.
       if (size.n > input.maximum || (!paged && (size.bytes ?? 0) > 12 * 1024 * 1024)) return { status: 'too-large' };
       const limit = paged ? input.pageSize! : input.maximum;
-      // Fetch at most 26 bounded artifacts. Never assemble the whole notebook
-      // simply to discover that the RPC response is too large.
       const rows = ws.sql.exec<AnswerRow>(`SELECT * FROM exploration_answers WHERE study_id = ?
         ${cursor ? 'AND (created_at < ? OR (created_at = ? AND id < ?))' : ''}
         ORDER BY created_at DESC, id DESC LIMIT ?`, input.studyId,

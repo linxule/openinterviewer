@@ -13,10 +13,11 @@
 // schema 4 on such a link is valid, so this conversion revokes none.
 
 import type { StudyConfig } from '../../src/types';
-import type { InterviewLanguage } from '../../src/lib/i18n/languages';
+import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
 import type { ModelChoice, Protocol } from '../../src/lib/protocol/types';
-import { storedModelOf, type V5Transport } from '../../src/lib/protocol/upgrade';
-import { statementsStep, type Migration, type MigrationSql, type MigrationStep } from './schema';
+import { storedModelOf, upgradeProtocol, type V5Transport } from '../../src/lib/protocol/upgrade';
+import { DEFAULT_MODEL_BY_PROVIDER, isProviderType } from '../../src/lib/providerRegistry';
+import { CONVERSION_SCHEMA_VERSION, statementsStep, type Migration, type MigrationSql, type MigrationStep } from './schema';
 
 /** A 5.x study configuration written as the protocol of stored words that 5.4 rendered (src/lib/protocol). */
 export type UpgradeProtocol = (
@@ -34,7 +35,18 @@ export type ConversionInputs = {
   readingLanguage: InterviewLanguage;
 };
 
-export const CONVERSION_VERSION = 6;
+export const CONVERSION_VERSION = CONVERSION_SCHEMA_VERSION;
+
+/** Resolves the installation's conversion inputs from its Worker environment. */
+export function conversionInputsFromEnv(env: Readonly<Record<string, unknown>>): ConversionInputs {
+  const provider = isProviderType(env.AI_PROVIDER) ? env.AI_PROVIDER : 'gemini';
+  return {
+    upgradeProtocol,
+    defaultModel: { provider, model: DEFAULT_MODEL_BY_PROVIDER[provider] },
+    transport: env.AI_TRANSPORT === 'direct' ? 'direct' : 'cloudflare-gateway',
+    readingLanguage: isInterviewLanguage(env.ANALYSIS_LANGUAGE) ? env.ANALYSIS_LANGUAGE : 'en',
+  };
+}
 /** The project that receives every study 5.x left in no project. */
 export const UNFILED_PROJECT_NAME = 'Studies from before 6.0';
 /** Studies converted or numbered per unit. */
@@ -176,7 +188,7 @@ const dropFiveX = statementsStep('drop what only 5.x read', [
   'DROP TABLE login_attempts',
 ]);
 
-/** The conversion as migration 6. Slice 7 appends it to MIGRATIONS with the real `upgradeProtocol`. */
+/** The one-time conversion as migration 6. */
 export function conversionMigration(inputs: ConversionInputs): Migration {
   return {
     version: CONVERSION_VERSION,

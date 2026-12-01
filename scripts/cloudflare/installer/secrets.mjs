@@ -23,13 +23,9 @@ import {
   GENERATED_SECRETS,
   InstallerError,
   MIN_GATEWAY_TOKEN_LENGTH,
-  MAX_LOGIN_BODY_BYTES,
-  MIN_PASSWORD_LENGTH,
-  PASSWORD_SECRET,
   PROVIDER_KEYS,
   REFUSED,
   SECRET_PLACEHOLDERS,
-  loginBodyBytes,
 } from './model.mjs';
 
 export const generateWorkspaceId = () => `ws_${randomBytes(16).toString('hex')}`;
@@ -52,15 +48,6 @@ export function validateSuppliedSecret(name, value) {
     throw refuse(`${GATEWAY_TOKEN_SECRET} must contain at least ${MIN_GATEWAY_TOKEN_LENGTH} characters`);
   }
   if (name === GATEWAY_TOKEN_SECRET && /\s/.test(value)) throw refuse(`${GATEWAY_TOKEN_SECRET} contains whitespace`);
-  if (name === PASSWORD_SECRET && value.length < MIN_PASSWORD_LENGTH) {
-    throw refuse(`${PASSWORD_SECRET} must contain at least ${MIN_PASSWORD_LENGTH} characters`);
-  }
-  if (name === PASSWORD_SECRET && loginBodyBytes(value) > MAX_LOGIN_BODY_BYTES) {
-    throw refuse(
-      `${PASSWORD_SECRET} is too long: its sign-in request body would be ${loginBodyBytes(value)} bytes and Cloudflare sign-in accepts at most `
-        + `${MAX_LOGIN_BODY_BYTES} (about 1,000 ASCII characters; fewer with multi-byte characters or characters JSON must escape)`,
-    );
-  }
   return value;
 }
 
@@ -144,27 +131,22 @@ export async function readProtectedInput(names, { fromStdin }) {
   }
   const values = {};
   for (const name of names) {
-    const value = validateSuppliedSecret(name, await promptHidden(name));
-    if (name === PASSWORD_SECRET) {
-      const again = await promptHidden(`${name} again`);
-      if (again !== value) throw refuse(`${name} entries do not match`);
-    }
-    values[name] = value;
+    values[name] = validateSuppliedSecret(name, await promptHidden(name));
   }
   return values;
 }
 
 /**
- * Operator-supplied credentials for a fresh install: the password, every
- * provider key to bind and the AI Gateway Run token.
+ * Operator-supplied credentials for a fresh install: every provider key to bind
+ * and the AI Gateway Run token.
  */
 export function suppliedSecretNames(providerKeys) {
-  return [PASSWORD_SECRET, ...providerKeys.map((provider) => PROVIDER_KEYS[provider]), GATEWAY_TOKEN_SECRET];
+  return [...providerKeys.map((provider) => PROVIDER_KEYS[provider]), GATEWAY_TOKEN_SECRET];
 }
 
 /** The complete initial secret set: generated values plus supplied ones. */
 export function composeSecretSet({ supplied, providerKeys, epoch }) {
-  const values = { [PASSWORD_SECRET]: supplied[PASSWORD_SECRET] };
+  const values = {};
   for (const provider of providerKeys) values[PROVIDER_KEYS[provider]] = supplied[PROVIDER_KEYS[provider]];
   values[GATEWAY_TOKEN_SECRET] = supplied[GATEWAY_TOKEN_SECRET];
   values[EPOCH_SECRET] = epoch;

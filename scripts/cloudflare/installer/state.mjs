@@ -6,7 +6,8 @@ import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdi
 import path from 'node:path';
 import { parseJsonc } from '../lib.mjs';
 import {
-  ANALYSIS_LANGUAGES,
+  ACCESS_AUD_PATTERN,
+  ACCESS_TEAM_DOMAIN_PATTERN,
   GATEWAY_ADMIN_TOKEN_ENV,
   GATEWAY_TOKEN_SECRET,
   InstallerError,
@@ -15,6 +16,7 @@ import {
   PROVIDER_KEYS,
   RECEIPT_FORMAT_VERSION,
   REFUSED,
+  SECRET_PLACEHOLDERS,
   SUPPORTED_RECEIPT_FORMATS,
   gatewayIdFor,
   installationKey,
@@ -99,7 +101,7 @@ export function migrateReceipt(receipt) {
  * drops its `ai-gateway` phase: its Worker runs without the gateway.
  */
 function projectReceipt(receipt) {
-  const { aiTransport, ...projected } = receipt;
+  const { aiTransport, analysisLanguage: _legacyAnalysisLanguage, ...projected } = receipt;
   if (aiTransport === 'direct' && projected.phases?.['ai-gateway']) {
     const { 'ai-gateway': _dropped, ...phases } = projected.phases;
     projected.phases = phases;
@@ -116,8 +118,19 @@ export function receiptProblem(receipt) {
   if (keys.some((key) => !Object.hasOwn(PROVIDER_KEYS, key)) || new Set(keys).size !== keys.length) return `providerKeys ${JSON.stringify(keys)} is not a list of distinct providers`;
   if (!keys.includes(receipt.provider)) return `providerKeys ${JSON.stringify(keys)} lacks the default provider ${receipt.provider}`;
   if (!Array.isArray(receipt.secretEvents)) return 'secretEvents is not a list';
-  if (receipt.analysisLanguage !== undefined && (receipt.analysisLanguage === 'en' || !ANALYSIS_LANGUAGES.includes(receipt.analysisLanguage))) {
-    return `analysisLanguage ${JSON.stringify(receipt.analysisLanguage)} is not one of ${ANALYSIS_LANGUAGES.filter((code) => code !== 'en').join(', ')} (English is recorded as absent)`;
+  if (receipt.access !== undefined && receipt.access !== null) {
+    if (typeof receipt.access !== 'object' || Array.isArray(receipt.access)) return 'access is not an object';
+    const { teamDomain, aud, operatorAud } = receipt.access;
+    if (typeof teamDomain !== 'string' || SECRET_PLACEHOLDERS.test(teamDomain) || !ACCESS_TEAM_DOMAIN_PATTERN.test(teamDomain)) {
+      return `access.teamDomain ${JSON.stringify(teamDomain)} is not <team>.cloudflareaccess.com`;
+    }
+    if (typeof aud !== 'string' || SECRET_PLACEHOLDERS.test(aud) || !ACCESS_AUD_PATTERN.test(aud)) {
+      return `access.aud ${JSON.stringify(aud)} is not a valid Cloudflare Access AUD tag`;
+    }
+    if (typeof operatorAud !== 'string' || SECRET_PLACEHOLDERS.test(operatorAud) || !ACCESS_AUD_PATTERN.test(operatorAud)) {
+      return `access.operatorAud ${JSON.stringify(operatorAud)} is not a valid Cloudflare Access AUD tag`;
+    }
+    if (aud === operatorAud) return 'access.aud and access.operatorAud must be distinct';
   }
   const gateway = receipt.aiGateway;
   if (gateway !== undefined && gateway !== null) {
@@ -246,7 +259,7 @@ export function writeReceipt(file, receipt, registry) {
   writeAtomic(file, text);
 }
 
-export function newReceipt({ install, environment, accountId, names, workspaceId, jurisdiction, provider, providerKeys, origin, bootstrap, analysisLanguage = null }) {
+export function newReceipt({ install, environment, accountId, names, workspaceId, jurisdiction, provider, providerKeys, origin, bootstrap, access }) {
   const now = new Date().toISOString();
   const receipt = {
     formatVersion: RECEIPT_FORMAT_VERSION,
@@ -262,6 +275,7 @@ export function newReceipt({ install, environment, accountId, names, workspaceId
     origin,
     originSource: origin ? 'explicit' : 'workers.dev',
     workersDevUrl: null,
+    access,
     resources: {},
     secrets: { attemptedAt: null, epochGeneratedAt: null },
     operatorToken: null,
@@ -273,8 +287,6 @@ export function newReceipt({ install, environment, accountId, names, workspaceId
     updatedAt: now,
   };
   receipt.aiGateway = newGatewayRecord(receipt);
-  // English (the default) is recorded as absent, so existing receipts need no rewrite.
-  if (analysisLanguage) receipt.analysisLanguage = analysisLanguage;
   return receipt;
 }
 
@@ -289,8 +301,6 @@ function pendingProblem(receipt, pending) {
       return !receipt.providerKeys.includes(pending.provider);
     case 'rotate-ai-gateway-token':
       return !receipt.aiGateway?.observedAt;
-    case 'rotate-admin-password':
-      return false;
     default:
       return true;
   }
@@ -317,14 +327,6 @@ function pendingRefusal(pending) {
         hints: [
           'Finish it first: update --rotate-ai-gateway-token --yes with the new token.',
           'The bound value may already be the new token or still the old one; supplying the new token again settles it.',
-        ],
-      });
-    case 'rotate-admin-password':
-      return new InstallerError(`rotating the administrator password (ADMIN_PASSWORD), started at ${pending.startedAt}, has not finished`, {
-        exitCode: REFUSED,
-        hints: [
-          'Finish it first: update --rotate-admin-password --yes with the new password.',
-          'The bound value may already be the new password or still the old one; supplying the new password again settles it.',
         ],
       });
     default:
@@ -424,11 +426,13 @@ const REQUIRED_TEMPLATE_VARS = [
   'AI_PROVIDER',
   'CF_AI_GATEWAY_ACCOUNT_ID',
   'CF_AI_GATEWAY_ID',
+  'CF_ACCESS_TEAM_DOMAIN',
+  'CF_ACCESS_AUD',
+  'CF_ACCESS_OPERATOR_AUD',
   'APP_BASE_URL',
   'WORKSPACE_ID',
   'WORKSPACE_JURISDICTION',
   'WORKSPACE_BOOTSTRAP',
-  'ANALYSIS_LANGUAGE',
 ];
 
 function templateQueueNames(template) {
@@ -471,12 +475,13 @@ export function buildInstallationConfig(template, receipt, { bootstrap, provider
     AI_PROVIDER: provider,
     CF_AI_GATEWAY_ACCOUNT_ID: receipt.accountId,
     CF_AI_GATEWAY_ID: gatewayIdFor(receipt.names),
+    CF_ACCESS_TEAM_DOMAIN: receipt.access?.teamDomain ?? '',
+    CF_ACCESS_AUD: receipt.access?.aud ?? '',
+    CF_ACCESS_OPERATOR_AUD: receipt.access?.operatorAud ?? '',
     APP_BASE_URL: receipt.origin ?? '',
     WORKSPACE_ID: receipt.workspaceId,
     WORKSPACE_JURISDICTION: JURISDICTIONS[receipt.jurisdiction],
     WORKSPACE_BOOTSTRAP: bootstrap,
-    // Empty is English (the default); otherwise the receipt's analysis language.
-    ANALYSIS_LANGUAGE: receipt.analysisLanguage ?? '',
   };
   config.queues = {
     ...config.queues,

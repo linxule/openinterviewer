@@ -1,7 +1,6 @@
 // The single alarm in the real WorkspaceStore (workerd SQLite + alarms):
 // outbox dispatch, lease watchdog, dispatch budget, quarantine and bounded
-// cleanup. The Queue producer is intercepted;
-// no provider request can happen here.
+// cleanup. The Queue producer is intercepted; no provider request can happen here.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import {
@@ -23,11 +22,9 @@ import {
   LINK_CLEANUP_GRACE_MS,
   QUARANTINE_MAX_MS,
 } from '../../cloudflare/workspace/scheduler';
-import { claimAnalysisJob } from '../../cloudflare/workspace/analysis';
+import { claimRun } from '../../cloudflare/workspace/analysis';
 import { testEnv, workspaceStub } from './helpers';
 import {
-  analysisRow,
-  captureConsole,
   captureQueue,
   currentAlarm,
   deleteInterviewLikeStudyDeletion,
@@ -36,6 +33,7 @@ import {
   installProviderFixture,
   jobRow,
   mutationSeq,
+  OWNER_ACTOR,
   resetWorkspace,
   seedJob,
   SEND_RESPONSE,
@@ -61,8 +59,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function makeDue(jobId: string): Promise<void> {
-  await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 1, jobId);
+async function makeDue(runId: string): Promise<void> {
+  await sqlRun(`UPDATE analysis_runs SET next_due_at = ? WHERE id = ?`, Date.now() - 1, runId);
 }
 
 /** Run the object's alarm now; seeds an alarm first if none is scheduled. */
@@ -82,16 +80,15 @@ describe('dispatch', () => {
     await fireAlarm();
     expect(queue.messages).toEqual([job.message]);
     expect(Object.keys(queue.messages[0] as object).sort()).toEqual(
-      ['generation', 'interviewId', 'jobId', 'recoveryEpoch', 'v', 'workspaceId'],
+      ['recoveryEpoch', 'runId', 'v', 'workspaceId'],
     );
     expect(JSON.stringify(queue.messages)).not.toContain(TRANSCRIPT_MARKER);
-    const row = await jobRow(job.jobId);
+    const row = await jobRow(job.runId);
     expect(row).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 1 });
     expect(row.next_due_at as number).toBeGreaterThanOrEqual(before + ANALYSIS_WATCHDOG_AFTER_SEND_MS);
     const alarm = await currentAlarm();
     expect(alarm).not.toBeNull();
     expect(alarm as number).toBeLessThanOrEqual(row.next_due_at as number);
-    expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'pending', attempts: 0 });
     expect(provider.requests).toHaveLength(0);
   });
 
@@ -101,23 +98,23 @@ describe('dispatch', () => {
     queue.fail = true;
     const first = Date.now();
     await fireAlarm();
-    let row = await jobRow(job.jobId);
+    let row = await jobRow(job.runId);
     expect(row).toMatchObject({ state: 'pending', dispatch_state: 'reserved', dispatch_attempts: 1 });
     expect(row.next_due_at as number).toBeGreaterThanOrEqual(first + dispatchBackoffMs(1));
     expect(row.next_due_at as number).toBeLessThan(first + dispatchBackoffMs(2) + 1_000);
     expect((await currentAlarm()) as number).toBeLessThanOrEqual(row.next_due_at as number);
 
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     const second = Date.now();
     await fireAlarm();
-    row = await jobRow(job.jobId);
+    row = await jobRow(job.runId);
     expect(row).toMatchObject({ dispatch_state: 'reserved', dispatch_attempts: 2 });
     expect(row.next_due_at as number).toBeGreaterThanOrEqual(second + dispatchBackoffMs(2));
 
     queue.fail = false;
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     await fireAlarm();
-    expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 3 });
+    expect(await jobRow(job.runId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 3 });
     expect(queue.messages).toEqual([job.message]);
     expect(provider.requests).toHaveLength(0);
   });
@@ -126,34 +123,31 @@ describe('dispatch', () => {
     const job = await seedJob();
     const nonce = crypto.randomUUID();
     const state = await runInDurableObject(workspaceStub(), (_instance, objectState) => objectState);
-    // The consumer's claim lands while the object awaits the Queue send.
     vi.mocked(testEnv.ANALYSIS_QUEUE.send).mockImplementation(async (body: unknown) => {
       queue.messages.push(body);
-      const claimed = await claimAnalysisJob(workspaceContext(state), { ...fenceOf(job), claimNonce: nonce, now: Date.now() });
+      const claimed = await claimRun(workspaceContext(state), { ...fenceOf(job), claimNonce: nonce, now: Date.now() });
       expect(claimed.status).toBe('claimed');
       return SEND_RESPONSE;
     });
     await fireAlarm();
-    const row = await jobRow(job.jobId);
+    const row = await jobRow(job.runId);
     expect(row).toMatchObject({ state: 'claimed', claim_nonce: nonce, dispatch_attempts: 1 });
     expect(row.next_due_at).toBe(row.claim_expires_at);
   });
 
   it('re-arms no later than the watchdog check in the same unit that records the send', async () => {
     const job = await seedJob();
-    // Attempt 7 backs off 320 s, later than the 300 s watchdog check after an acknowledged send.
-    await sqlRun(`UPDATE analysis_jobs SET dispatch_attempts = 6, dispatch_state = 'reserved', next_due_at = ? WHERE job_id = ?`,
-      Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET dispatch_attempts = 6, dispatch_state = 'reserved', next_due_at = ? WHERE id = ?`,
+      Date.now() - 1, job.runId);
     expect(dispatchBackoffMs(7)).toBeGreaterThan(ANALYSIS_WATCHDOG_AFTER_SEND_MS);
     const commits: Array<{ alarm: number | null; due: number | null; dispatchState: string }> = [];
     await runInDurableObject(workspaceStub(), (_instance, state) => {
       const storage = state.storage;
       const original = storage.transaction.bind(storage) as (closure: () => Promise<unknown>) => Promise<unknown>;
-      // Observe the durable state right after each committed unit, as a crash there would leave it.
       vi.spyOn(storage, 'transaction').mockImplementation((async (closure: () => Promise<unknown>) => {
         const result = await original(closure);
         const row = storage.sql
-          .exec<{ next_due_at: number | null; dispatch_state: string }>(`SELECT next_due_at, dispatch_state FROM analysis_jobs WHERE job_id = ?`, job.jobId)
+          .exec<{ next_due_at: number | null; dispatch_state: string }>(`SELECT next_due_at, dispatch_state FROM analysis_runs WHERE id = ?`, job.runId)
           .one();
         commits.push({ alarm: await storage.getAlarm(), due: row.next_due_at, dispatchState: row.dispatch_state });
         return result;
@@ -164,63 +158,60 @@ describe('dispatch', () => {
     expect(recorded).toBeDefined();
     expect(recorded?.alarm).not.toBeNull();
     expect(recorded?.alarm as number).toBeLessThanOrEqual(recorded?.due as number);
-    expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 7 });
+    expect(await jobRow(job.runId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 7 });
   });
 
   it('processes at most 25 due rows per alarm and re-arms immediately for the rest', async () => {
-    const jobs = [];
-    for (let index = 0; index < ANALYSIS_ALARM_BATCH + 2; index += 1) jobs.push(await seedJob());
-    await sqlRun(`UPDATE analysis_jobs SET next_due_at = ?`, Date.now() - 1);
-    // One alarm invocation, called directly so no background alarm can interleave.
+    for (let index = 0; index < ANALYSIS_ALARM_BATCH + 2; index += 1) await seedJob();
+    await sqlRun(`UPDATE analysis_runs SET next_due_at = ?`, Date.now() - 1);
     const sent = await runInDurableObject(workspaceStub(), async (_instance, state) => {
       await runAlarm(workspaceContext(state), undefined);
       return {
         messages: queue.messages.length,
-        unsent: state.storage.sql.exec(`SELECT job_id FROM analysis_jobs WHERE dispatch_state = 'unsent'`).toArray().length,
+        unsent: state.storage.sql.exec(`SELECT id FROM analysis_runs WHERE dispatch_state = 'unsent'`).toArray().length,
       };
     });
     expect(sent).toEqual({ messages: ANALYSIS_ALARM_BATCH, unsent: 2 });
-    // The immediate re-arm dispatches the remainder well before the 5 s backoff wake-up.
     await vi.waitFor(() => expect(queue.messages).toHaveLength(ANALYSIS_ALARM_BATCH + 2), { timeout: dispatchBackoffMs(1) - 2_000, interval: 25 });
-    expect(new Set(queue.messages.map((message) => (message as { jobId: string }).jobId)).size).toBe(ANALYSIS_ALARM_BATCH + 2);
+    expect(new Set(queue.messages.map((message) => (message as { runId: string }).runId)).size).toBe(ANALYSIS_ALARM_BATCH + 2);
   });
 });
 
 describe('dispatch budget', () => {
-  it('records failed/storage and stops after 16 dispatch attempts', async () => {
+  it('records failed/provider and stops after 16 dispatch attempts', async () => {
     const job = await seedJob();
-    await sqlRun(`UPDATE analysis_jobs SET dispatch_attempts = ?, dispatch_state = 'sent', next_due_at = ? WHERE job_id = ?`,
-      ANALYSIS_MAX_DISPATCH_ATTEMPTS, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET dispatch_attempts = ?, dispatch_state = 'sent', next_due_at = ? WHERE id = ?`,
+      ANALYSIS_MAX_DISPATCH_ATTEMPTS, Date.now() - 1, job.runId);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'storage', next_due_at: null });
-    expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'failed', failure_kind: 'storage', recovery_required: 0 });
-    expect(await workspaceStub().readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId }))
-      .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'storage', recoveryRequired: false } });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'failed', failure_kind: 'provider', next_due_at: null });
+    expect(await workspaceStub().listReadings({ actor: OWNER_ACTOR, interviewId: job.interviewId })).toMatchObject({
+      status: 'readings',
+      readings: [{ runId: job.runId, generation: 1, state: 'failed' }],
+    });
   });
 
-  it('records failed/storage 24 hours after allocation even with budget left', async () => {
+  it('records failed/provider 24 hours after allocation even with budget left', async () => {
     const job = await seedJob();
-    await sqlRun(`UPDATE analysis_jobs SET allocated_at = ?, next_due_at = ? WHERE job_id = ?`,
-      Date.now() - ANALYSIS_MAX_PRESTART_AGE_MS, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET allocated_at = ?, next_due_at = ? WHERE id = ?`,
+      Date.now() - ANALYSIS_MAX_PRESTART_AGE_MS, Date.now() - 1, job.runId);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'storage' });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'failed', failure_kind: 'provider' });
   });
 
   it('re-sends an acknowledged but unclaimed delivery for one budget unit when no consumer contact followed it', async () => {
     const job = await seedJob();
     await fireAlarm();
-    expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
-    await makeDue(job.jobId);
+    expect(await jobRow(job.runId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
+    await makeDue(job.runId);
     await fireAlarm();
     expect(queue.messages).toEqual([job.message, job.message]);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 2 });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 2 });
   });
 
-  /** A consumer invocation working through other deliveries. */
   async function consumerWorksOn(other: Awaited<ReturnType<typeof seedJob>>): Promise<void> {
-    const outcome = await workspaceStub().claimAnalysisJob({ ...fenceOf(other), claimNonce: crypto.randomUUID(), now: Date.now() });
+    const outcome = await workspaceStub().claimRun({ ...fenceOf(other), claimNonce: crypto.randomUUID(), now: Date.now() });
     expect(outcome.status).toBe('claimed');
   }
 
@@ -228,54 +219,50 @@ describe('dispatch budget', () => {
     const job = await seedJob();
     const other = await seedJob();
     await fireAlarm();
-    expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
-    const sends = () => queue.messages.filter((message) => (message as { jobId: string }).jobId === job.jobId).length;
+    expect(await jobRow(job.runId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
+    const sends = () => queue.messages.filter((message) => (message as { runId: string }).runId === job.runId).length;
     expect(sends()).toBe(1);
-    // After this delivery was acknowledged, the consumer keeps claiming earlier work.
-    await sqlRun(`UPDATE analysis_jobs SET updated_at = ? WHERE job_id = ?`, Date.now() - 60_000, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET updated_at = ? WHERE id = ?`, Date.now() - 60_000, job.runId);
     await consumerWorksOn(other);
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     const before = Date.now();
     await fireAlarm();
-    const deferred = await jobRow(job.jobId);
+    const deferred = await jobRow(job.runId);
     expect(deferred).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 1 });
     expect(deferred.next_due_at as number).toBeGreaterThanOrEqual(before + ANALYSIS_WATCHDOG_AFTER_SEND_MS);
     expect((await currentAlarm()) as number).toBeLessThanOrEqual(deferred.next_due_at as number);
     expect(sends()).toBe(1);
 
-    // No consumer contact during the next interval: the delivery is presumed lost.
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     await fireAlarm();
     expect(sends()).toBe(2);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 2 });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: 2 });
   });
 
   it('applies budget exhaustion only when a unit must be charged', async () => {
     const job = await seedJob();
     const other = await seedJob();
     await consumerWorksOn(other);
-    // All 16 units spent; the last delivery was acknowledged before the consumer's latest contact.
-    await sqlRun(`UPDATE analysis_jobs SET dispatch_attempts = ?, dispatch_state = 'sent', updated_at = ?, next_due_at = ? WHERE job_id = ?`,
-      ANALYSIS_MAX_DISPATCH_ATTEMPTS, Date.now() - 60_000, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET dispatch_attempts = ?, dispatch_state = 'sent', updated_at = ?, next_due_at = ? WHERE id = ?`,
+      ANALYSIS_MAX_DISPATCH_ATTEMPTS, Date.now() - 60_000, Date.now() - 1, job.runId);
     await fireAlarm();
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: ANALYSIS_MAX_DISPATCH_ATTEMPTS });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending', dispatch_state: 'sent', dispatch_attempts: ANALYSIS_MAX_DISPATCH_ATTEMPTS });
     expect(queue.messages).toHaveLength(0);
-    // The consumer then goes quiet: the next check would need a 17th unit.
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'storage', next_due_at: null });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'failed', failure_kind: 'provider', next_due_at: null });
   });
 
   it('keeps the 24-hour pre-start cap while the consumer is live', async () => {
     const job = await seedJob();
     const other = await seedJob();
     await consumerWorksOn(other);
-    await sqlRun(`UPDATE analysis_jobs SET dispatch_attempts = 1, dispatch_state = 'sent', allocated_at = ?, updated_at = ?, next_due_at = ? WHERE job_id = ?`,
-      Date.now() - ANALYSIS_MAX_PRESTART_AGE_MS, Date.now() - 60_000, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET dispatch_attempts = 1, dispatch_state = 'sent', allocated_at = ?, updated_at = ?, next_due_at = ? WHERE id = ?`,
+      Date.now() - ANALYSIS_MAX_PRESTART_AGE_MS, Date.now() - 60_000, Date.now() - 1, job.runId);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'storage', next_due_at: null });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'failed', failure_kind: 'provider', next_due_at: null });
   });
 });
 
@@ -284,47 +271,44 @@ describe('lease watchdog', () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
-    await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: nonce, now: Date.now() });
-    // The claiming invocation dies; the object restarts and the lease runs out.
+    await stub.claimRun({ ...fenceOf(job), claimNonce: nonce, now: Date.now() });
     await evictDurableObject(stub);
-    await sqlRun(`UPDATE analysis_jobs SET claim_expires_at = ?, next_due_at = ? WHERE job_id = ?`, Date.now() - 1, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET claim_expires_at = ?, next_due_at = ? WHERE id = ?`, Date.now() - 1, Date.now() - 1, job.runId);
     await fireAlarm();
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', claim_nonce: null, dispatch_state: 'sent', dispatch_attempts: 1 });
-    expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'pending', attempts: 1 });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending', claim_nonce: null, dispatch_state: 'sent', dispatch_attempts: 1 });
     expect(queue.messages).toEqual([job.message]);
-    // The old invocation can no longer start.
-    expect(await stub.markAnalysisStarted({ ...fenceOf(job), claimNonce: nonce, requiredRemainingMs: REQUIRED_REMAINING, now: Date.now() }))
+    expect(await stub.startRun({ ...fenceOf(job), claimNonce: nonce, requiredRemainingMs: REQUIRED_REMAINING, now: Date.now() }))
       .toEqual({ status: 'stale' });
   });
 
-  it('marks a started job whose process died recovery-required after the lease, never pending', async () => {
+  it('marks a started run whose process died recovery-required after the lease, never pending', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
-    await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: nonce, now: Date.now() });
-    await stub.markAnalysisStarted({ ...fenceOf(job), claimNonce: nonce, requiredRemainingMs: REQUIRED_REMAINING, now: Date.now() });
-    // Crash after the start marker: the object restarts, the lease runs out.
+    await stub.claimRun({ ...fenceOf(job), claimNonce: nonce, now: Date.now() });
+    await stub.startRun({ ...fenceOf(job), claimNonce: nonce, requiredRemainingMs: REQUIRED_REMAINING, now: Date.now() });
     await evictDurableObject(stub);
-    await sqlRun(`UPDATE analysis_jobs SET claim_expires_at = ?, next_due_at = ? WHERE job_id = ?`, Date.now() - 1, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET claim_expires_at = ?, next_due_at = ? WHERE id = ?`, Date.now() - 1, Date.now() - 1, job.runId);
     expect(await currentAlarm()).not.toBeNull();
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'recovery-required', failure_kind: 'timeout', next_due_at: null });
-    expect(await stub.readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId }))
-      .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true } });
-    // No new invocation adopts permission to call.
-    expect(await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() })).toEqual({ status: 'terminal' });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'recovery-required', failure_kind: 'timeout', next_due_at: null });
+    expect(await stub.listReadings({ actor: OWNER_ACTOR, interviewId: job.interviewId })).toMatchObject({
+      status: 'readings',
+      readings: [{ runId: job.runId, state: 'recovery-required' }],
+    });
+    expect(await stub.claimRun({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() })).toEqual({ status: 'terminal' });
   });
 
   it('keeps an unexpired lease covered by the alarm instead of redispatching it', async () => {
     const job = await seedJob();
     const stub = workspaceStub();
-    await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() });
-    const leased = await jobRow(job.jobId);
-    await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 1, job.jobId);
+    await stub.claimRun({ ...fenceOf(job), claimNonce: crypto.randomUUID(), now: Date.now() });
+    const leased = await jobRow(job.runId);
+    await sqlRun(`UPDATE analysis_runs SET next_due_at = ? WHERE id = ?`, Date.now() - 1, job.runId);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'claimed', next_due_at: leased.claim_expires_at });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'claimed', next_due_at: leased.claim_expires_at });
     expect((await currentAlarm()) as number).toBeLessThanOrEqual(leased.claim_expires_at as number);
   });
 });
@@ -332,22 +316,20 @@ describe('lease watchdog', () => {
 describe('restore, maintenance and deletion fences', () => {
   it('leaves a restored alarm inert under an epoch mismatch and does not re-arm', async () => {
     const job = await seedJob();
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     await sqlRun(`UPDATE workspace_meta SET activated_epoch = ?`, OTHER_EPOCH);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'unsent', dispatch_attempts: 0 });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending', dispatch_state: 'unsent', dispatch_attempts: 0 });
     expect(await currentAlarm()).toBeNull();
   });
 
   it('keeps an hourly wake-up under a workspace identity mismatch, with no send and no write', async () => {
     const job = await seedJob();
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     const stub = workspaceStub();
-    const rowBefore = await jobRow(job.jobId);
+    const rowBefore = await jobRow(job.runId);
     const metaBefore = await sqlRows(`SELECT * FROM workspace_meta`);
-    // The object's stored alarm fires under a deployment whose WORKSPACE_ID no
-    // longer names it (a changed or invalid binding).
     let originalEnv: unknown;
     await runInDurableObject(stub, (instance) => {
       const target = instance as unknown as { env: Record<string, unknown> };
@@ -368,7 +350,7 @@ describe('restore, maintenance and deletion fences', () => {
     expect(alarm as number).toBeLessThan(firedAt + HOUR_MS + 60_000);
     expect(queue.messages).toHaveLength(0);
     expect(testEnv.ANALYSIS_QUEUE.send).not.toHaveBeenCalled();
-    expect(await jobRow(job.jobId)).toEqual(rowBefore);
+    expect(await jobRow(job.runId)).toEqual(rowBefore);
     expect(await sqlRows(`SELECT * FROM workspace_meta`)).toEqual(metaBefore);
   });
 
@@ -376,38 +358,44 @@ describe('restore, maintenance and deletion fences', () => {
     const job = await seedJob();
     const stub = workspaceStub();
     const nonce = crypto.randomUUID();
-    await stub.claimAnalysisJob({ ...fenceOf(job), claimNonce: nonce, now: Date.now() });
-    await stub.markAnalysisStarted({ ...fenceOf(job), claimNonce: nonce, requiredRemainingMs: REQUIRED_REMAINING, now: Date.now() });
-    await sqlRun(`UPDATE analysis_jobs SET claim_expires_at = ?, next_due_at = ? WHERE job_id = ?`, Date.now() - 1, Date.now() - 1, job.jobId);
+    await stub.claimRun({ ...fenceOf(job), claimNonce: nonce, now: Date.now() });
+    await stub.startRun({ ...fenceOf(job), claimNonce: nonce, requiredRemainingMs: REQUIRED_REMAINING, now: Date.now() });
+    await sqlRun(`UPDATE analysis_runs SET claim_expires_at = ?, next_due_at = ? WHERE id = ?`, Date.now() - 1, Date.now() - 1, job.runId);
     await sqlRun(`UPDATE workspace_meta SET activated_epoch = ?`, OTHER_EPOCH);
     await fireAlarm();
-    // Inert and not re-armed by itself while held.
     expect(await currentAlarm()).toBeNull();
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'started' });
-    // The binding is corrected without an activation or maintenance transition.
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'started' });
+
     await sqlRun(`UPDATE workspace_meta SET activated_epoch = ?`, testEnv.ANALYSIS_RECOVERY_EPOCH);
-    expect(await stub.readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId }))
-      .toEqual({ status: 'ok', body: { status: 'pending', generation: 1, phase: 'running', pollAfterMs: 2000 } });
-    // That read found due work without an alarm and restored it; the platform runs it.
-    await vi.waitFor(async () => expect((await jobRow(job.jobId)).state).toBe('recovery-required'), { timeout: 5_000, interval: 25 });
-    expect(await stub.readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId }))
-      .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true } });
+    expect(await stub.requestReading({
+      actor: OWNER_ACTOR,
+      interviewId: job.interviewId,
+      expectedGeneration: 1,
+      idempotencyKey: 'restore-wakeup-key-01',
+      budget: { counters: [{ key: 'a'.repeat(64), maximum: 10, windowSeconds: 3_600 }] },
+      now: Date.now(),
+    })).toEqual({ status: 'existing', runId: job.runId, generation: 1 });
+    await vi.waitFor(async () => expect((await jobRow(job.runId)).state).toBe('recovery-required'), { timeout: 5_000, interval: 25 });
   });
 
   it('stops dispatch and cleanup when a freeze commits while a Queue send is in flight', async () => {
     const first = await seedJob();
     const second = await seedJob();
-    await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 2, first.jobId);
-    await makeDue(second.jobId);
-    await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES ('c-expired', 's', '{}', ?)`, Date.now() - 1_000);
+    await sqlRun(`UPDATE analysis_runs SET next_due_at = ? WHERE id = ?`, Date.now() - 2, first.runId);
+    await makeDue(second.runId);
+    await sqlRun(
+      `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, disposition, created_at, expires_at)
+       VALUES ('reading-request', 'r-expired', '1', 'accepted', ?, ?)`,
+      Date.now() - 2_000,
+      Date.now() - 1_000,
+    );
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'draining'`);
     const [{ maintenance_version: version }] = await sqlRows<{ maintenance_version: number }>(`SELECT maintenance_version FROM workspace_meta`);
-    const secondBefore = await jobRow(second.jobId);
+    const secondBefore = await jobRow(second.runId);
     const seqBefore = await mutationSeq();
     const transitions: unknown[] = [];
     vi.mocked(testEnv.ANALYSIS_QUEUE.send).mockImplementation(async (body: unknown) => {
       queue.messages.push(structuredClone(body));
-      // The operator's freeze commits while the object awaits this send.
       if (transitions.length === 0) {
         transitions.push(await workspaceStub().transitionMaintenance({
           expectedState: 'draining', expectedVersion: version, nextState: 'frozen', now: Date.now(),
@@ -418,46 +406,54 @@ describe('restore, maintenance and deletion fences', () => {
     await fireAlarm();
     expect(transitions).toEqual([{ status: 'transitioned', state: 'frozen', version: version + 1 }]);
     expect(queue.messages).toEqual([first.message]);
-    // Nothing after the freeze: no acknowledgement record, no second reservation, no cleanup.
-    expect(await jobRow(first.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'reserved', dispatch_attempts: 1 });
-    expect(await jobRow(second.jobId)).toEqual(secondBefore);
-    expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(1);
+    expect(await jobRow(first.runId)).toMatchObject({ state: 'pending', dispatch_state: 'reserved', dispatch_attempts: 1 });
+    expect(await jobRow(second.runId)).toEqual(secondBefore);
+    expect(await sqlRows(`SELECT key_digest FROM idempotency_receipts WHERE key_digest = 'r-expired'`)).toHaveLength(1);
     expect(await mutationSeq()).toBe(seqBefore);
 
-    // Resuming re-arms; the refused delivery is re-sent for a new unit and cleanup runs.
     expect(await workspaceStub().transitionMaintenance({ expectedState: 'frozen', expectedVersion: version + 1, nextState: 'open', now: Date.now() }))
       .toMatchObject({ status: 'transitioned', state: 'open' });
-    await makeDue(first.jobId);
+    await makeDue(first.runId);
     await fireAlarm();
-    expect(await jobRow(first.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 2 });
-    expect(await jobRow(second.jobId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
-    expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(0);
+    expect(await jobRow(first.runId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 2 });
+    expect(await jobRow(second.runId)).toMatchObject({ dispatch_state: 'sent', dispatch_attempts: 1 });
+    expect(await sqlRows(`SELECT key_digest FROM idempotency_receipts WHERE key_digest = 'r-expired'`)).toHaveLength(0);
   });
 
   it('stops the remaining rows and cleanup when a freeze commits during a send that then fails', async () => {
     const first = await seedJob();
     const second = await seedJob();
-    await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 2, first.jobId);
-    await makeDue(second.jobId);
-    await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES ('c-expired', 's', '{}', ?)`, Date.now() - 1_000);
+    await sqlRun(`UPDATE analysis_runs SET next_due_at = ? WHERE id = ?`, Date.now() - 2, first.runId);
+    await makeDue(second.runId);
+    await sqlRun(
+      `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, disposition, created_at, expires_at)
+       VALUES ('reading-request', 'r-expired', '1', 'accepted', ?, ?)`,
+      Date.now() - 2_000,
+      Date.now() - 1_000,
+    );
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'draining'`);
     const [{ maintenance_version: version }] = await sqlRows<{ maintenance_version: number }>(`SELECT maintenance_version FROM workspace_meta`);
-    const secondBefore = await jobRow(second.jobId);
+    const secondBefore = await jobRow(second.runId);
     vi.mocked(testEnv.ANALYSIS_QUEUE.send).mockImplementation(async () => {
       await workspaceStub().transitionMaintenance({ expectedState: 'draining', expectedVersion: version, nextState: 'frozen', now: Date.now() });
       throw new Error('synthetic queue send failure');
     });
     await fireAlarm();
     expect(vi.mocked(testEnv.ANALYSIS_QUEUE.send)).toHaveBeenCalledTimes(1);
-    expect(await jobRow(first.jobId)).toMatchObject({ state: 'pending', dispatch_state: 'reserved', dispatch_attempts: 1 });
-    expect(await jobRow(second.jobId)).toEqual(secondBefore);
-    expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(1);
+    expect(await jobRow(first.runId)).toMatchObject({ state: 'pending', dispatch_state: 'reserved', dispatch_attempts: 1 });
+    expect(await jobRow(second.runId)).toEqual(secondBefore);
+    expect(await sqlRows(`SELECT key_digest FROM idempotency_receipts WHERE key_digest = 'r-expired'`)).toHaveLength(1);
   });
 
   it('skips cleanup when a freeze commits during the last send of the batch', async () => {
     const job = await seedJob();
-    await makeDue(job.jobId);
-    await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES ('c-expired', 's', '{}', ?)`, Date.now() - 1_000);
+    await makeDue(job.runId);
+    await sqlRun(
+      `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, disposition, created_at, expires_at)
+       VALUES ('reading-request', 'r-expired', '1', 'accepted', ?, ?)`,
+      Date.now() - 2_000,
+      Date.now() - 1_000,
+    );
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'draining'`);
     const [{ maintenance_version: version }] = await sqlRows<{ maintenance_version: number }>(`SELECT maintenance_version FROM workspace_meta`);
     vi.mocked(testEnv.ANALYSIS_QUEUE.send).mockImplementation(async () => {
@@ -465,13 +461,13 @@ describe('restore, maintenance and deletion fences', () => {
       throw new Error('synthetic queue send failure');
     });
     await fireAlarm();
-    expect(await jobRow(job.jobId)).toMatchObject({ dispatch_state: 'reserved', dispatch_attempts: 1 });
-    expect(await sqlRows(`SELECT session_digest FROM consents WHERE session_digest = 'c-expired'`)).toHaveLength(1);
+    expect(await jobRow(job.runId)).toMatchObject({ dispatch_state: 'reserved', dispatch_attempts: 1 });
+    expect(await sqlRows(`SELECT key_digest FROM idempotency_receipts WHERE key_digest = 'r-expired'`)).toHaveLength(1);
   });
 
   it('fences dispatch while frozen and dispatches while draining', async () => {
     const job = await seedJob();
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     await sqlRun(`UPDATE workspace_meta SET maintenance_state = 'frozen'`);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
@@ -481,39 +477,17 @@ describe('restore, maintenance and deletion fences', () => {
     expect(queue.messages).toEqual([job.message]);
   });
 
-  it('quarantines a due job whose live interview has no matching analysis row, without writing it', async () => {
-    const missing = await seedJob();
-    const mismatched = await seedJob();
-    await makeDue(missing.jobId);
-    await makeDue(mismatched.jobId);
-    await sqlRun(`DELETE FROM analysis WHERE interview_id = ?`, missing.interviewId);
-    await sqlRun(`UPDATE analysis SET current_generation = 2 WHERE interview_id = ?`, mismatched.interviewId);
-    const before = [await jobRow(missing.jobId), await jobRow(mismatched.jobId)];
-    const logs = captureConsole();
-    const start = Date.now();
-    await fireAlarm();
-    expect(queue.messages).toHaveLength(0);
-    expect([await jobRow(missing.jobId), await jobRow(mismatched.jobId)]).toEqual(before);
-    const corrupt = () => logs.text().split('\n').filter((line) => line.includes('"operation":"alarm"') && line.includes('"reason":"corrupt-record"'));
-    expect(corrupt()).toHaveLength(2);
-    // Out of the scan until its release: no immediate retry loop.
-    expect((await currentAlarm()) as number).toBeGreaterThanOrEqual(start + ANALYSIS_ALARM_FAILURE_RETRY_MS);
-    await fireAlarm();
-    expect([await jobRow(missing.jobId), await jobRow(mismatched.jobId)]).toEqual(before);
-    expect(corrupt()).toHaveLength(2);
-  });
-
-  it('cancels a due job whose interview is gone instead of dispatching it', async () => {
+  it('removes a due run whose study is fenced instead of dispatching it', async () => {
     const job = await seedJob();
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     await sqlRun(`INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at) VALUES ('study', ?, ?, ?)`,
       job.studyId, Date.now(), Date.now() + HOUR_MS);
     await fireAlarm();
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'cancelled', next_due_at: null });
+    expect(await sqlRows(`SELECT id FROM analysis_runs WHERE id = ?`, job.runId)).toHaveLength(0);
   });
 
-  it('dispatches nothing for a job cancelled by deletion', async () => {
+  it('dispatches nothing for a run removed by interview deletion', async () => {
     const job = await seedJob();
     await deleteInterviewLikeStudyDeletion(job);
     await fireAlarm();
@@ -525,7 +499,7 @@ describe('restore, maintenance and deletion fences', () => {
 describe('alarm failure and bounded cleanup', () => {
   it('persists a retry alarm before returning when storage fails during the alarm', async () => {
     const job = await seedJob();
-    await makeDue(job.jobId);
+    await makeDue(job.runId);
     const stub = workspaceStub();
     await runInDurableObject(stub, (_instance, state) => {
       vi.spyOn(state.storage, 'transaction').mockRejectedValueOnce(new Error('synthetic storage fault'));
@@ -539,9 +513,7 @@ describe('alarm failure and bounded cleanup', () => {
     expect(alarm).not.toBeNull();
     expect(alarm as number).toBeGreaterThanOrEqual(before + ANALYSIS_ALARM_FAILURE_RETRY_MS - 1_000);
     expect(queue.messages).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending', dispatch_attempts: 0 });
-    // The failed row sits out a quarantine as long as the retry delay. An
-    // object restart, which forgets the quarantine, stands in for that wait.
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending', dispatch_attempts: 0 });
     await evictDurableObject(stub);
     await fireAlarm();
     expect(queue.messages).toEqual([job.message]);
@@ -550,9 +522,9 @@ describe('alarm failure and bounded cleanup', () => {
   it('quarantines a row whose settlement fails, without patching it or starving the rest of the batch', async () => {
     const first = await seedJob();
     const second = await seedJob();
-    await sqlRun(`UPDATE analysis_jobs SET next_due_at = ? WHERE job_id = ?`, Date.now() - 2, first.jobId);
-    await makeDue(second.jobId);
-    const untouched = await jobRow(first.jobId);
+    await sqlRun(`UPDATE analysis_runs SET next_due_at = ? WHERE id = ?`, Date.now() - 2, first.runId);
+    await makeDue(second.runId);
+    const untouched = await jobRow(first.runId);
     const stub = workspaceStub();
     await runInDurableObject(stub, (_instance, state) => {
       vi.spyOn(state.storage, 'transaction').mockRejectedValueOnce(new Error('synthetic row fault'));
@@ -560,12 +532,10 @@ describe('alarm failure and bounded cleanup', () => {
     const before = Date.now();
     await fireAlarm();
     expect(queue.messages).toEqual([second.message]);
-    expect(await jobRow(first.jobId)).toEqual(untouched);
-    // A wake-up exists no later than the failed row's release.
+    expect(await jobRow(first.runId)).toEqual(untouched);
     expect((await currentAlarm()) as number).toBeLessThanOrEqual(before + ANALYSIS_ALARM_FAILURE_RETRY_MS + 1_000);
-    // An early wake-up keeps skipping it; after the release it settles normally.
     await fireAlarm();
-    expect(await jobRow(first.jobId)).toEqual(untouched);
+    expect(await jobRow(first.runId)).toEqual(untouched);
     await evictDurableObject(stub);
     await fireAlarm();
     expect(queue.messages).toEqual([second.message, first.message]);
@@ -581,49 +551,48 @@ describe('alarm failure and bounded cleanup', () => {
     ]);
   });
 
-  it('deletes only expired rows and prunes old terminal detail but never the current or active generation', async () => {
+  it('deletes only expired rows and prunes old terminal preserved 5.x detail but never the current generation', async () => {
     const now = Date.now();
     const past = now - 1_000;
     const future = now + 3 * HOUR_MS;
-    await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES ('c-old', 's', '{}', ?), ('c-new', 's', '{}', ?)`, past, future);
-    await sqlRun(`INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, disposition, created_at, expires_at)
-      VALUES ('analysis-retry', 'r-old', 'f', 'accepted', ?, ?), ('analysis-retry', 'r-new', 'f', 'accepted', ?, ?)`, past, past, now, future);
+    await sqlRun(
+      `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, disposition, created_at, expires_at)
+       VALUES ('reading-request', 'r-old', 'f', 'accepted', ?, ?), ('reading-request', 'r-new', 'f', 'accepted', ?, ?)`,
+      past, past, now, future,
+    );
     await sqlRun(`INSERT INTO budget_windows (scope_key, count, window_seconds, expires_at) VALUES ('w-old', 1, 60, ?), ('w-new', 1, 60, ?)`, past, future);
     await sqlRun(`INSERT INTO budget_members (plan_key, member, expires_at) VALUES ('p', 'm-old', ?), ('p', 'm-new', ?)`, past, future);
     await sqlRun(`INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at) VALUES ('study', 'f-old', ?, ?), ('study', 'f-new', ?, ?)`, past, past, now, future);
-    await sqlRun(`INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, label) VALUES
-      ('l-old', 's', 1, ?, ?, 'Old'), ('l-recent', 's', 1, ?, ?, 'Recent'), ('l-never', 's', 1, ?, NULL, 'Never')`,
-      past, now - LINK_CLEANUP_GRACE_MS - 1, past, past, past);
+    await sqlRun(
+      `INSERT INTO participant_links (id, study_id, study_revision, created_at, expires_at, label) VALUES
+       ('l-old', 's', 1, ?, ?, 'Old'), ('l-recent', 's', 1, ?, ?, 'Recent'), ('l-never', 's', 1, ?, NULL, 'Never')`,
+      past, now - LINK_CLEANUP_GRACE_MS - 1, past, past, past,
+    );
 
     const old = now - ANALYSIS_TERMINAL_JOB_RETENTION_MS - 1;
-    const superseded = await seedJob();
-    // Generation 1 failed long ago; generation 2 is current and also old.
-    await sqlRun(`UPDATE analysis_jobs SET state = 'failed', failure_kind = 'provider', next_due_at = NULL, terminal_at = ? WHERE job_id = ?`, old, superseded.jobId);
-    await sqlRun(`INSERT INTO analysis_jobs (job_id, interview_id, generation, recovery_epoch, state, input_json, requested_provider,
-        requested_model, allocated_at, updated_at, dispatch_state, dispatch_attempts, terminal_at)
-      SELECT ?, interview_id, 2, recovery_epoch, 'complete', input_json, requested_provider, requested_model, ?, ?, 'none', 1, ?
-        FROM analysis_jobs WHERE job_id = ?`, crypto.randomUUID(), old, old, old, superseded.jobId);
-    await sqlRun(`UPDATE analysis SET status = 'complete', current_generation = 2, synthesis_json = '{}', provenance_json = '{}' WHERE interview_id = ?`, superseded.interviewId);
-    const active = await seedJob();
-    await sqlRun(`UPDATE analysis_jobs SET allocated_at = ?, updated_at = ?, next_due_at = ? WHERE job_id = ?`, old, old, future, active.jobId);
+    await sqlRun(
+      `INSERT INTO analysis (interview_id, status, current_generation, attempts, last_attempt_at, recovery_required, synthesis_json, provenance_json, updated_at)
+       VALUES ('iv-5x', 'complete', 2, 2, ?, 0, '{}', '{}', ?)`,
+      old, old,
+    );
+    await sqlRun(
+      `INSERT INTO analysis_jobs (job_id, interview_id, generation, recovery_epoch, state, input_json, requested_provider,
+         requested_model, allocated_at, updated_at, dispatch_state, dispatch_attempts, terminal_at)
+       VALUES ('job-old-1', 'iv-5x', 1, ?, 'failed', '{}', 'openai', 'gpt', ?, ?, 'none', 1, ?),
+              ('job-cur-2', 'iv-5x', 2, ?, 'complete', '{}', 'openai', 'gpt', ?, ?, 'none', 1, ?)`,
+      testEnv.ANALYSIS_RECOVERY_EPOCH, old, old, old,
+      testEnv.ANALYSIS_RECOVERY_EPOCH, old, old, old,
+    );
 
     await fireAlarm();
     const keys = async (query: string) => (await sqlRows<{ k: string }>(query)).map((row) => row.k).sort();
-    expect(await keys(`SELECT session_digest AS k FROM consents`)).toEqual(['c-new']);
     expect(await keys(`SELECT key_digest AS k FROM idempotency_receipts`)).toEqual(['r-new']);
     expect(await keys(`SELECT scope_key AS k FROM budget_windows`)).toEqual(['w-new']);
     expect(await keys(`SELECT member AS k FROM budget_members`)).toEqual(['m-new']);
     expect(await keys(`SELECT target_id AS k FROM deletion_fences`)).toEqual(['f-new']);
     expect(await keys(`SELECT id AS k FROM participant_links`)).toEqual(['l-never', 'l-recent']);
-    const remaining = await sqlRows<{ interview_id: string; generation: number; state: string }>(
-      `SELECT interview_id, generation, state FROM analysis_jobs ORDER BY interview_id, generation`,
-    );
-    expect(remaining).toEqual(expect.arrayContaining([
-      { interview_id: superseded.interviewId, generation: 2, state: 'complete' },
-      { interview_id: active.interviewId, generation: 1, state: 'pending' },
-    ]));
-    expect(remaining).toHaveLength(2);
-    // Remaining expiries wake cleanup no sooner than the cleanup interval.
+    const remainingJobs = await sqlRows<{ job_id: string }>(`SELECT job_id FROM analysis_jobs ORDER BY job_id`);
+    expect(remainingJobs).toEqual([{ job_id: 'job-cur-2' }]);
     const alarm = await currentAlarm();
     expect(alarm).not.toBeNull();
     expect(alarm as number).toBeLessThanOrEqual(future);
@@ -633,14 +602,17 @@ describe('alarm failure and bounded cleanup', () => {
   it('bounds cleanup per alarm and re-arms immediately when a batch was full', async () => {
     const past = Date.now() - 1_000;
     for (let index = 0; index < CLEANUP_BATCH + 5; index += 1) {
-      await sqlRun(`INSERT INTO consents (session_digest, study_id, record_json, expires_at) VALUES (?, 's', '{}', ?)`, `c-${index}`, past);
+      await sqlRun(
+        `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, disposition, created_at, expires_at)
+         VALUES ('reading-request', ?, '1', 'accepted', ?, ?)`,
+        `r-${index}`, past, past,
+      );
     }
-    // Counted before the callback yields: the alarm re-armed for now cannot run until it does.
     const left = await runInDurableObject(workspaceStub(), async (_instance, state) => {
       await runAlarm(workspaceContext(state), undefined);
-      return state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM consents`).one().n;
+      return state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM idempotency_receipts`).one().n;
     });
     expect(left).toBe(5);
-    await vi.waitFor(async () => expect(await sqlRows(`SELECT session_digest FROM consents`)).toHaveLength(0), { timeout: 5_000, interval: 25 });
+    await vi.waitFor(async () => expect(await sqlRows(`SELECT key_digest FROM idempotency_receipts`)).toHaveLength(0), { timeout: 5_000, interval: 25 });
   });
 });

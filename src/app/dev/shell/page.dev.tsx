@@ -12,13 +12,13 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useMemo, type MouseEvent, type ReactNode } from 'react';
-import OverviewPage from '@/app/(researcher)/studies/[id]/page.v6';
+import OverviewPage from '@/app/(researcher)/studies/[id]/page';
 import AnalysisPage from '@/app/(researcher)/studies/[id]/analysis/page';
 import FilesPage from '@/app/(researcher)/studies/[id]/files/page';
 import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
 import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
 import ProtocolPage from '@/app/(researcher)/studies/[id]/protocol/page';
-import StudiesPage from '@/app/(researcher)/studies/page.v6';
+import StudiesPage from '@/app/(researcher)/studies/page';
 import { NewStudy } from '@/components/shell/NewStudy';
 import ResearcherShell from '@/components/shell/ResearcherShell';
 import { StudyProvider } from '@/components/shell/Study';
@@ -74,7 +74,7 @@ function DevShell() {
   // A link to another researcher address shows that address here.
   const stayHere = (event: MouseEvent) => {
     const href = (event.target as Element).closest('a')?.getAttribute('href');
-    if (!href?.startsWith('/') || href.startsWith('/login')) return;
+    if (!href?.startsWith('/')) return;
     event.preventDefault();
     go(href);
   };

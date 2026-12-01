@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { getAIBehaviorInstruction, QUESTION_CRAFT } from '@/lib/prompts/interview';
-import { MESSAGES } from '@/lib/i18n/messages';
+import { QUESTION_WORDING } from '@/lib/protocol/startingTexts';
 import { upgradeProtocol } from '@/lib/protocol/upgrade';
+import { V5_THANK_YOU } from '@/lib/protocol/v5Words';
 import { validateProtocol } from '@/lib/protocol/validate';
 import { makeStudyConfig } from '../../fixtures/models';
 
@@ -27,23 +27,25 @@ describe('upgradeProtocol', () => {
   const defaultModel = { provider: 'claude', model: 'claude-haiku-5-5' } as const;
   const protocol = upgradeProtocol(study, { defaultModel, transport: 'cloudflare-gateway', readingLanguage: 'fr' });
 
-  // The only words the upgrade changes in what 5.4 told the interviewer: the ones naming machinery the researcher never saw.
-  const PLAIN: [string, string][] = [
-    ['a profile field that has preset options', 'a background detail in the guide that has preset options'],
-    ['beyond the profile fields listed', 'beyond the background details the guide asks about'],
-    ['script completion', 'getting through the guide'],
-    ['for the Exploration phase later', 'to come back to once the questions are covered'],
-    ['Treat the script as a guide', 'Treat the questions as a guide'],
-  ];
-  const plain = (text: string) => PLAIN.reduce((words, [from, to]) => words.replace(from, to), text);
-  const body = (prompt: string) => prompt.slice(prompt.indexOf('\n') + 1);
+  const EXPECTED_FOLLOW_UP = {
+    structured: `- Prioritize brevity and getting through the guide
+- Ask only clarifying follow-ups (0-1 per question)
+- Redirect tangents briefly: "Let's come back to..."`,
+    standard: `- Balance getting through the guide with natural conversation
+- Follow up once or twice on key insights, then move on
+- Note interesting tangents to come back to once the questions are covered`,
+    exploratory: `- Prioritize depth over coverage
+- Follow emotional threads and probe underlying motivations (3+ follow-ups if rich)
+- Chase interesting tangents immediately if relevant
+- Treat the questions as a guide, not a checklist`,
+  } as const;
 
   it('keeps what 5.4 told the interviewer, under plain titles, in plain words', () => {
     expect(protocol.instructions.map((block) => block.title)).toEqual(['How to ask', 'How far to follow up', 'Order of the interview', 'Interviewer manner']);
-    expect(protocol.instructions[0].text).toBe(plain(body(QUESTION_CRAFT)));
+    expect(protocol.instructions[0].text).toBe(QUESTION_WORDING);
     for (const mode of ['structured', 'standard', 'exploratory'] as const) {
       expect(upgradeProtocol({ ...study, aiBehavior: mode }, { defaultModel, transport: 'cloudflare-gateway', readingLanguage: 'en' }).instructions[1].text)
-        .toBe(plain(body(getAIBehaviorInstruction(mode))));
+        .toBe(EXPECTED_FOLLOW_UP[mode]);
     }
     expect(protocol.instructions.at(-1)!.text).toBe('Be warm.\nUse their words.');
     const everything = JSON.stringify([protocol.instructions, protocol.guide]);
@@ -84,7 +86,7 @@ describe('upgradeProtocol', () => {
   it('stores the thank-you page as words: the researcher\'s text as shown, else the 5.4 fallback', () => {
     expect(protocol.thankYou).toEqual({
       en: 'Thank you, really.',
-      fr: MESSAGES.fr.defaults.thankYouText('Night shifts'),
+      fr: V5_THANK_YOU.fr('Night shifts'),
     });
   });
 

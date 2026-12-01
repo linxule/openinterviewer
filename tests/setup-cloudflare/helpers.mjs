@@ -22,6 +22,9 @@ export const SETUP = path.join(ROOT, 'scripts', 'cloudflare', 'setup.mjs');
 
 export const PASSWORD = 'correct-horse-battery-staple-17';
 export const PROVIDER_KEY = 'AIzaFixtureProviderKey-0123456789';
+export const ACCESS_TEAM_DOMAIN = 'acme-research.cloudflareaccess.com';
+export const ACCESS_AUD = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+export const ACCESS_OPERATOR_AUD = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
 /** Synthetic AI Gateway credentials: the management token (process env only) and a Run token. */
 export const ADMIN_TOKEN = 'fixture-cf-admin-token-0123456789abcdefghij';
 export const RUN_TOKEN = 'fixture-aig-run-token-0123456789abcdefghijkl';
@@ -29,7 +32,9 @@ export const RUN_TOKEN = 'fixture-aig-run-token-0123456789abcdefghijkl';
 export const GATEWAY_MISSING = /does not send provider requests through a Cloudflare AI Gateway; OpenInterviewer 6\.0 requires one/;
 
 export function stdinSecrets(overrides = {}) {
-  return JSON.stringify({ ADMIN_PASSWORD: PASSWORD, GEMINI_API_KEY: PROVIDER_KEY, CF_AI_GATEWAY_TOKEN: RUN_TOKEN, ...overrides });
+  const base = { GEMINI_API_KEY: PROVIDER_KEY, CF_AI_GATEWAY_TOKEN: RUN_TOKEN, ...overrides };
+  for (const [name, value] of Object.entries(overrides)) if (value === undefined) delete base[name];
+  return JSON.stringify(base);
 }
 
 export function buildArtifact(artifactDir, commit, { status = 'passed' } = {}) {
@@ -73,9 +78,14 @@ function simulate(state, origin, pathname) {
   const vars = worker.vars ?? {};
   const errors = [];
   if (!vars.APP_BASE_URL) errors.push('missing_app_base_url');
+  if (!vars.CF_ACCESS_TEAM_DOMAIN) errors.push('missing_cf_access_team_domain');
+  else if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/.test(String(vars.CF_ACCESS_TEAM_DOMAIN))) errors.push('invalid_cf_access_team_domain');
+  if (!vars.CF_ACCESS_AUD) errors.push('missing_cf_access_aud');
+  else if (!/^[A-Za-z0-9]{1,128}$/.test(String(vars.CF_ACCESS_AUD))) errors.push('invalid_cf_access_aud');
+  if (!vars.CF_ACCESS_OPERATOR_AUD) errors.push('missing_cf_access_operator_aud');
+  else if (!/^[A-Za-z0-9]{1,128}$/.test(String(vars.CF_ACCESS_OPERATOR_AUD))) errors.push('invalid_cf_access_operator_aud');
+  if (vars.CF_ACCESS_AUD && vars.CF_ACCESS_AUD === vars.CF_ACCESS_OPERATOR_AUD) errors.push('cf_access_audiences_identical');
   for (const [secret, code] of [
-    ['ADMIN_PASSWORD', 'missing_admin_password'],
-    ['SESSION_SECRET', 'missing_session_secret'],
     ['PARTICIPANT_TOKEN_SECRET', 'missing_participant_token_secret'],
     ['RATE_LIMIT_SALT', 'missing_rate_limit_salt'],
   ]) if (!worker.secrets[secret]) errors.push(code);
@@ -389,12 +399,26 @@ export function endStdin(child, input) {
   child.stdin.end(input);
 }
 
-export function applyArgs(sandbox, { install = 'acme', env = 'production', provider = 'gemini', jurisdiction = 'eu', extra = [] } = {}) {
+export function applyArgs(sandbox, {
+  install = 'acme',
+  env = 'production',
+  provider = 'gemini',
+  jurisdiction = 'eu',
+  accessTeamDomain = ACCESS_TEAM_DOMAIN,
+  accessAud = ACCESS_AUD,
+  accessOperatorAud = ACCESS_OPERATOR_AUD,
+  extra = [],
+} = {}) {
+  const accessFlags = [];
+  if (accessTeamDomain !== null && !extra.includes('--access-team-domain')) accessFlags.push('--access-team-domain', accessTeamDomain);
+  if (accessAud !== null && !extra.includes('--access-aud')) accessFlags.push('--access-aud', accessAud);
+  if (accessOperatorAud !== null && !extra.includes('--access-operator-aud')) accessFlags.push('--access-operator-aud', accessOperatorAud);
   return [
     '--install', install,
     '--env', env,
     '--provider', provider,
     '--jurisdiction', jurisdiction,
+    ...accessFlags,
     '--operator-token-file', sandbox.tokenFile,
     '--secrets-stdin',
     '--yes',
@@ -418,14 +442,12 @@ export function filesUnder(dir) {
 
 /** Every secret name an installation binds with the Gemini provider. */
 export const ALL_SECRET_NAMES = [
-  'ADMIN_PASSWORD',
   'ANALYSIS_RECOVERY_EPOCH',
   'CF_AI_GATEWAY_TOKEN',
   'GEMINI_API_KEY',
   'OPERATOR_TOKEN',
   'PARTICIPANT_TOKEN_SECRET',
   'RATE_LIMIT_SALT',
-  'SESSION_SECRET',
 ];
 
 /**

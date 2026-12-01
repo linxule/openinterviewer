@@ -6,10 +6,12 @@ import { GeminiProvider } from '@/lib/providers/gemini';
 import { OpenAIProvider } from '@/lib/providers/openai';
 import { OpenRouterProvider } from '@/lib/providers/openrouter';
 import { execution, SYNTHESIS_DEADLINE_MS } from '@/lib/providers/shared';
+import { followupStudyResponseSchema, interviewerReplySchema } from '@/lib/providerSchemas';
+import { validateFollowupStudy, validateInterviewerReply } from '@/lib/providerValidation';
 import type { AIProvider } from '@/lib/ai';
 import type { AIProviderType } from '@/types';
 import { directEndpoint } from './directEndpoint';
-import { makeStudyConfig } from '../fixtures/models';
+import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 
 const claudeCreate = vi.hoisted(() => vi.fn());
 const openaiCreate = vi.hoisted(() => vi.fn());
@@ -38,29 +40,21 @@ vi.mock('@openrouter/sdk', () => ({
   },
 }));
 
-const synthesis = {
-  statedPreferences: [],
-  revealedPreferences: [],
-  themes: [],
-  contradictions: [],
-  keyInsights: ['Insight'],
-  bottomLine: 'Bottom line.',
+const explorationPayload = {
+  answer: 'A synthetic answer.',
+  findings: [],
+  limitations: ['Small sample.'],
 };
-const text = JSON.stringify(synthesis);
-const behavior = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
-const history = [{ id: 'm1', role: 'user' as const, content: 'Hello', timestamp: 1 }];
-const progress = { questionsAsked: [], total: 1, currentPhase: 'background' as const, isComplete: false };
+const explorationText = JSON.stringify(explorationPayload);
 
 type Case = {
   provider: AIProviderType;
   model: string;
   make: () => AIProvider;
   mock: ReturnType<typeof vi.fn>;
-  /** Index of the per-call request options argument. */
   optionsArg: number;
-  /** The per-call options: the deadline, and no SDK retry. */
   options: (deadline: number) => Record<string, unknown>;
-  respond: () => void;
+  respond: (value?: string) => void;
 };
 
 const cases: Case[] = [
@@ -71,7 +65,7 @@ const cases: Case[] = [
     mock: claudeCreate,
     optionsArg: 1,
     options: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline, maxRetries: 0 }),
-    respond: () => claudeCreate.mockResolvedValue({ model: 'claude-sonnet-5-20260901', content: [{ type: 'text', text }] }),
+    respond: (value = explorationText) => claudeCreate.mockResolvedValue({ model: 'claude-sonnet-5-20260901', content: [{ type: 'text', text: value }] }),
   },
   {
     provider: 'openai',
@@ -80,7 +74,7 @@ const cases: Case[] = [
     mock: openaiCreate,
     optionsArg: 1,
     options: (deadline) => ({ signal: expect.any(AbortSignal), timeout: deadline, maxRetries: 0 }),
-    respond: () => openaiCreate.mockResolvedValue({ model: 'gpt-6.1-sol-2026-09-01', output_text: text }),
+    respond: (value = explorationText) => openaiCreate.mockResolvedValue({ model: 'gpt-6.1-sol-2026-09-01', output_text: value }),
   },
   {
     provider: 'gemini',
@@ -89,7 +83,7 @@ const cases: Case[] = [
     mock: geminiCreate,
     optionsArg: 1,
     options: (deadline) => ({ timeout: deadline, fetchOptions: { signal: expect.any(AbortSignal) }, query: { key: 'gemini-test' }, maxRetries: 0 }),
-    respond: () => geminiCreate.mockResolvedValue({ model: 'gemini-3.8-flash-001', output_text: text }),
+    respond: (value = explorationText) => geminiCreate.mockResolvedValue({ model: 'gemini-3.8-flash-001', output_text: value }),
   },
   {
     provider: 'openrouter',
@@ -98,9 +92,9 @@ const cases: Case[] = [
     mock: openrouterSend,
     optionsArg: 1,
     options: (deadline) => ({ signal: expect.any(AbortSignal), timeoutMs: deadline, retries: { strategy: 'none' } }),
-    respond: () => openrouterSend.mockResolvedValue({
+    respond: (value = explorationText) => openrouterSend.mockResolvedValue({
       model: 'openai/gpt-6.1-sol',
-      choices: [{ message: { content: text, model: 'openai/gpt-6.1-sol-2026-09-01' } }],
+      choices: [{ message: { content: value, model: 'openai/gpt-6.1-sol-2026-09-01' } }],
       openrouterMetadata: { attempts: [{ model: 'openai/gpt-6.1-sol', provider: 'OpenAI', status: 200 }] },
     }),
   },
@@ -112,51 +106,58 @@ beforeEach(() => {
 
 describe.each(cases)('$provider per-call deadline and attempts', (testCase) => {
   const study = () => makeStudyConfig({ aiProvider: testCase.provider, aiModel: testCase.model });
+  const interview = () => makeStoredInterview({ studyId: 'study-1', collectionConfig: study() });
 
-  it('sends synthesis once at the synthesis deadline when no deadline is passed', async () => {
+  it('sends exploration once at the synthesis deadline when no deadline is passed', async () => {
     testCase.respond();
-    await testCase.make().synthesizeInterview(history, study(), behavior, null);
+    await testCase.make().exploreStudy({ question: 'Why?', studyConfig: study(), interviews: [interview()] });
     expect(testCase.mock).toHaveBeenCalledTimes(1);
     expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.options(SYNTHESIS_DEADLINE_MS));
   });
 
-  it('applies an explicit deadline', async () => {
+  it('applies an explicit deadline and caps any larger deadline at SYNTHESIS_DEADLINE_MS', async () => {
     testCase.respond();
-    const result = await testCase.make().synthesizeInterview(history, study(), behavior, null, 45_000);
+    const result = await testCase.make().exploreStudy({ question: 'Why?', studyConfig: study(), interviews: [interview()] }, 45_000);
     expect(testCase.mock).toHaveBeenCalledTimes(1);
     expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.options(45_000));
     expect(result.execution.requestedModel).toBe(testCase.model);
-  });
 
-  it('never lets a deadline exceed the synthesis deadline and rejects an invalid one', async () => {
-    testCase.respond();
-    await testCase.make().synthesizeInterview(history, study(), behavior, null, SYNTHESIS_DEADLINE_MS * 5);
-    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.options(SYNTHESIS_DEADLINE_MS));
-    await expect(testCase.make().synthesizeInterview(history, study(), behavior, null, 0))
+    await testCase.make().exploreStudy({ question: 'Why?', studyConfig: study(), interviews: [interview()] }, SYNTHESIS_DEADLINE_MS * 5);
+    expect(testCase.mock.mock.calls[1][testCase.optionsArg]).toStrictEqual(testCase.options(SYNTHESIS_DEADLINE_MS));
+
+    await expect(testCase.make().exploreStudy({ question: 'Why?', studyConfig: study(), interviews: [interview()] }, 0))
       .rejects.toThrow(/positive integer/);
-    expect(testCase.mock).toHaveBeenCalledTimes(1);
   });
 
-  it('sends participant greeting and interview calls once, with no SDK retry', async () => {
+  it('sends structured interviewer and analysis calls once with maxRetries=0 / strategy=none', async () => {
     const provider = testCase.make();
-    const config = study();
-    const turn = JSON.stringify({ message: 'Tell me more.', questionAddressed: null, phaseTransition: null, profileUpdates: [], shouldConclude: false });
-    const reply = (value: string) => {
-      if (testCase.provider === 'claude') claudeCreate.mockResolvedValue({ model: testCase.model, content: [{ type: 'text', text: value }] });
-      else if (testCase.provider === 'openai') openaiCreate.mockResolvedValue({ model: testCase.model, output_text: value });
-      else if (testCase.provider === 'gemini') geminiCreate.mockResolvedValue({ model: testCase.model, output_text: value });
-      else openrouterSend.mockResolvedValue({ model: testCase.model, choices: [{ message: { content: value } }] });
-    };
-    reply('Hello and welcome.');
-    await provider.getInterviewGreeting(config);
-    reply(turn);
-    await provider.generateInterviewResponse(history, config, null, progress);
+    testCase.respond(JSON.stringify({ next: 'continue', text: 'Tell me more.', asks: null, covered: [], revisit: [], profile: [] }));
+    await provider.structured({
+      system: 'System',
+      input: 'Input',
+      schema: interviewerReplySchema,
+      schemaName: 'interviewer_reply',
+      effort: 'low',
+      maxOutputTokens: 4_096,
+      deadlineMs: 30_000,
+      operation: 'interviewer-turn',
+    }, validateInterviewerReply);
+
+    testCase.respond(JSON.stringify({ name: 'Follow-up', researchQuestion: 'Why?', coreQuestions: ['How?'] }));
+    await provider.structured({
+      system: 'System',
+      input: 'Input',
+      schema: followupStudyResponseSchema,
+      schemaName: 'followup_study',
+      effort: 'medium',
+      maxOutputTokens: 2_048,
+      deadlineMs: 45_000,
+      operation: 'followup',
+    }, validateFollowupStudy);
+
     expect(testCase.mock).toHaveBeenCalledTimes(2);
-    for (const call of testCase.mock.mock.calls) {
-      const options = call[testCase.optionsArg] as Record<string, unknown>;
-      if (testCase.provider === 'openrouter') expect(options.retries).toEqual({ strategy: 'none' });
-      else expect(options.maxRetries).toBe(0);
-    }
+    expect(testCase.mock.mock.calls[0][testCase.optionsArg]).toStrictEqual(testCase.options(30_000));
+    expect(testCase.mock.mock.calls[1][testCase.optionsArg]).toStrictEqual(testCase.options(45_000));
   });
 });
 

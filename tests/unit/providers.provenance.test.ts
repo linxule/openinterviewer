@@ -1,7 +1,10 @@
 // @vitest-environment node
 
 import { describe, expect, it, vi } from 'vitest';
-import { ClaudeProvider, GeminiProvider, OpenAIProvider, OpenRouterProvider, resolveSynthesisModel } from '@/lib/providers';
+import { ClaudeProvider, GeminiProvider, OpenAIProvider, OpenRouterProvider } from '@/lib/providers';
+import { RELEASE } from '@/lib/release';
+import { followupStudyResponseSchema } from '@/lib/providerSchemas';
+import { validateFollowupStudy } from '@/lib/providerValidation';
 import { ProviderFailure } from '@/lib/providerErrors';
 import {
   type AIProviderType,
@@ -11,7 +14,7 @@ import {
   DEFAULT_OPENROUTER_MODEL,
 } from '@/types';
 import { directEndpoint } from './directEndpoint';
-import { makeStudyConfig } from '../fixtures/models';
+import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 
 const providerRequest = vi.hoisted(() => vi.fn());
 
@@ -37,44 +40,11 @@ vi.mock('@openrouter/sdk', () => ({
   },
 }));
 
-/**
- * Synthesis (per-interview synthesis, aggregate synthesis, and follow-up
- * generation) uses the study's own configured provider and model — the
- * researcher's own choice — never a fixed per-provider override. See
- * AGENTS.md's synthesis-provenance invariant.
- */
-describe('synthesis model resolution', () => {
-  it.each(['gemini', 'claude', 'openai', 'openrouter'] as const)(
-    'resolves a %s study to its own configured model, not a fixed override',
-    (provider) => {
-      const config = makeStudyConfig({ aiProvider: provider, aiModel: `${provider}-researcher-choice` });
-
-      expect(resolveSynthesisModel(config)).toBe(`${provider}-researcher-choice`);
-    },
-  );
-
-  it('fails closed rather than substituting a default when the study has no explicit model', () => {
-    const config = makeStudyConfig({ aiProvider: 'gemini' });
-    delete config.aiModel;
-
-    expect(() => resolveSynthesisModel(config)).toThrow(
-      'Study is missing an explicit AI model required for synthesis',
-    );
-  });
-
-  it('fails closed on an empty-string model rather than treating it as configured', () => {
-    const config = makeStudyConfig({ aiProvider: 'openai', aiModel: '' });
-
-    expect(() => resolveSynthesisModel(config)).toThrow(
-      'Study is missing an explicit AI model required for synthesis',
-    );
-  });
-});
-
-function synthesisResponse(provider: AIProviderType, model: string | null | undefined) {
+function explorationResponse(provider: AIProviderType, model: string | null | undefined) {
   const text = JSON.stringify({
-    statedPreferences: [], revealedPreferences: [], themes: [], contradictions: [],
-    keyInsights: ['A synthetic insight.'], bottomLine: 'A synthetic bottom line.',
+    answer: 'A synthetic exploration answer.',
+    findings: [],
+    limitations: ['One synthetic interview.'],
   });
   if (provider === 'claude') return { model, content: [{ type: 'text', text }] };
   if (provider === 'openrouter') return {
@@ -92,31 +62,61 @@ describe.each([
   { provider: 'openrouter' as const, Provider: OpenRouterProvider, requestedModel: DEFAULT_OPENROUTER_MODEL },
 ])('$provider served-model provenance', ({ provider, Provider, requestedModel }) => {
   const config = makeStudyConfig({ aiProvider: provider, aiModel: requestedModel });
-  const behavior = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
+  const interview = makeStoredInterview({ studyId: config.id, collectionConfig: config });
 
-  it.each([undefined, null, '', ' \t '])('rejects absent or blank served models (%j)', async (model) => {
-    providerRequest.mockResolvedValue(synthesisResponse(provider, model));
+  it.each([undefined, null, '', ' \t '])('rejects absent or blank served models on exploreStudy (%j)', async (model) => {
+    providerRequest.mockResolvedValue(explorationResponse(provider, model));
     const adapter = new Provider(requestedModel, 'synthetic-test-key', directEndpoint(provider));
 
-    const result = adapter.synthesizeInterview([], config, behavior, null);
+    const result = adapter.exploreStudy({ question: 'What happened?', studyConfig: config, interviews: [interview] });
 
     await expect(result).rejects.toBeInstanceOf(ProviderFailure);
     await expect(result).rejects.toMatchObject({ kind: 'invalid-response' });
   });
 
-  it('keeps the dated served snapshot separate from the requested alias', async () => {
+  it('keeps the dated served snapshot separate from the requested alias on exploreStudy and structured', async () => {
     const servedModel = `${requestedModel}-2026-09-06`;
-    providerRequest.mockResolvedValue(synthesisResponse(provider, ` ${servedModel} `));
+    providerRequest.mockResolvedValue(explorationResponse(provider, ` ${servedModel} `));
     const adapter = new Provider(requestedModel, 'synthetic-test-key', directEndpoint(provider));
 
-    const result = await adapter.synthesizeInterview([], config, behavior, null);
-
-    expect(result.execution).toEqual({
+    const explored = await adapter.exploreStudy({ question: 'What happened?', studyConfig: config, interviews: [interview] });
+    expect(explored.execution).toEqual({
       aiTransport: 'cloudflare-gateway',
       provider,
       requestedModel,
       model: servedModel,
       ...(provider === 'openrouter' ? { routedProvider: 'OpenAI' } : {}),
+    });
+
+    const followupText = JSON.stringify({
+      name: 'Follow-up',
+      researchQuestion: 'Why?',
+      coreQuestions: ['How?'],
+    });
+    providerRequest.mockResolvedValue(
+      provider === 'claude'
+        ? { model: ` ${servedModel} `, content: [{ type: 'text', text: followupText }] }
+        : provider === 'openrouter'
+          ? { model: ` ${servedModel} `, choices: [{ message: { content: followupText } }], openrouterMetadata: { attempts: [{ provider: 'OpenAI', status: 200 }] } }
+          : { model: ` ${servedModel} `, output_text: followupText },
+    );
+    const structured = await adapter.structured(
+      {
+        system: 'System',
+        input: 'Input',
+        schema: followupStudyResponseSchema,
+        schemaName: 'followup_study',
+        effort: 'medium',
+        maxOutputTokens: 2_048,
+        deadlineMs: 30_000,
+        operation: 'followup',
+      },
+      validateFollowupStudy,
+    );
+    expect(structured.execution).toEqual({
+      release: RELEASE,
+      model: servedModel,
+      routedProvider: provider === 'openrouter' ? 'OpenAI' : null,
     });
   });
 });

@@ -1,9 +1,8 @@
 // The Worker runtime as route tests see it: a ready installation's environment,
 // the Worker invocation route code reads, and a scripted WorkspaceStore object
 // behind the WORKSPACE_STORE binding. Everything else (configuration,
-// readiness gate, authentication, request context, Durable Object client) is
-// the real code. A test file keeps its own `vi.mock` calls; vitest hoists them
-// per file.
+// readiness gate, authentication, Durable Object client) is the real code. A
+// test file keeps its own `vi.mock` calls; vitest hoists them per file.
 
 import { vi } from 'vitest';
 import {
@@ -12,7 +11,6 @@ import {
   type WorkerEnv,
   type WorkerInvocation,
 } from '@/lib/runtime/workerInvocation';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import type { WorkspaceRpc } from './workspaceRpc';
 import type { InterviewListItem, LinkListItem, MethodInput, MethodName, MethodTypes } from '@/lib/storage/methods';
 import type { ParticipantLink } from '@/lib/storage/types';
@@ -34,8 +32,9 @@ export const CLOUDFLARE_ENV: Readonly<Record<string, string>> = {
   CF_AI_GATEWAY_ID: 'oi-unit-test',
   CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-0123456789',
   APP_BASE_URL: ORIGIN,
-  ADMIN_PASSWORD: 'synthetic-admin-password-1',
-  SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
+  CF_ACCESS_TEAM_DOMAIN: 'study.cloudflareaccess.com',
+  CF_ACCESS_AUD: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  CF_ACCESS_OPERATOR_AUD: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
   PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
   RATE_LIMIT_SALT: 'synthetic-rate-limit-salt-0123456789abcdef',
   OPERATOR_TOKEN: 'synthetic-operator-token-0123456789abcdefg',
@@ -80,39 +79,6 @@ export function clearInvocation(): void {
 }
 
 export const analysisQueue = { send: async () => undefined, sendBatch: async () => undefined };
-
-/** Cookies `cookies()` from next/headers returns, for files that mock it with `nextHeadersMock`. */
-export const cookieJar = new Map<string, string>();
-
-/**
- * A signed-in researcher's JSON request to `url` (a path is resolved against
- * ORIGIN); the session cookie is also set in `cookieJar`. A string body is
- * sent as given, any other body as JSON.
- */
-export async function researcherRequest(
-  url: string,
-  init: { method?: string; body?: unknown; preview?: boolean; headers?: Record<string, string> } = {},
-): Promise<Request> {
-  const token = await createSessionToken();
-  cookieJar.set(SESSION_COOKIE_NAME, token);
-  return new Request(new URL(url, ORIGIN), {
-    method: init.method ?? 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Cookie: `${SESSION_COOKIE_NAME}=${token}`,
-      ...(init.preview ? { 'X-OpenInterviewer-Preview': '1' } : {}),
-      ...init.headers,
-    },
-    ...(init.body === undefined ? {} : { body: typeof init.body === 'string' ? init.body : JSON.stringify(init.body) }),
-  });
-}
-
-/** `vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock)` */
-export const nextHeadersMock = {
-  cookies: async () => ({
-    get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined),
-  }),
-};
 
 /** An RPC as the object received it; `input` is undefined for an RPC that takes none. */
 export type RpcCall = { method: string; input: Record<string, unknown> };

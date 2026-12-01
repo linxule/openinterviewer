@@ -11,7 +11,8 @@ import {
   validateBackupLines,
   type BackupChunkRecord,
 } from '../../src/lib/backup/format';
-import { DEMO_STUDY_CONFIG, SAMPLE_INTERVIEW_COUNT, SAMPLE_STUDY_NAME } from '../../src/lib/demoData';
+import { SAMPLE_INTERVIEW_COUNT, SAMPLE_STUDY_NAME } from '../../src/lib/demoData';
+import { SAMPLE_STUDY_ID } from '../../src/lib/sampleFixtures';
 import { isProjectId } from '../../src/lib/projects/validation';
 import { validateProtocol } from '../../src/lib/protocol/validate';
 import { createDurableWorkspaceMethods } from '../../src/lib/storage/durableObject';
@@ -68,7 +69,7 @@ describe('6.0 installation owners and sample study', () => {
     expect(seeded).toEqual({
       status: 'seeded',
       projectId: SAMPLE_PROJECT_ID,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
     });
     expect(await dangling()).toEqual({});
 
@@ -77,7 +78,7 @@ describe('6.0 installation owners and sample study', () => {
       status: 'sample',
       loaded: true,
       projectId: SAMPLE_PROJECT_ID,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
       studyName: SAMPLE_STUDY_NAME,
     });
 
@@ -86,10 +87,10 @@ describe('6.0 installation owners and sample study', () => {
     const studies = await client.listStudies({ actor: ROOT, projectId: SAMPLE_PROJECT_ID, now: T0 + 2 });
     expect(studies).toMatchObject({
       status: 'studies',
-      studies: [{ id: DEMO_STUDY_CONFIG.id, name: SAMPLE_STUDY_NAME, interviews: SAMPLE_INTERVIEW_COUNT }],
+      studies: [{ id: SAMPLE_STUDY_ID, name: SAMPLE_STUDY_NAME, interviews: SAMPLE_INTERVIEW_COUNT }],
     });
 
-    const studyRead = await client.readStudy({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    const studyRead = await client.readStudy({ actor: ROOT, studyId: SAMPLE_STUDY_ID });
     expect(studyRead.status).toBe('found');
     if (studyRead.status === 'found') {
       const validated = validateProtocol(studyRead.current.protocol);
@@ -100,7 +101,7 @@ describe('6.0 installation owners and sample study', () => {
       expect(studyRead.current.protocol.guide.some((item) => item.kind === 'closing')).toBe(true);
     }
 
-    const listedInterviews = await client.listInterviews({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    const listedInterviews = await client.listInterviews({ actor: ROOT, studyId: SAMPLE_STUDY_ID });
     expect(listedInterviews.status).toBe('interviews');
     if (listedInterviews.status === 'interviews') {
       expect(listedInterviews.interviews).toHaveLength(SAMPLE_INTERVIEW_COUNT);
@@ -114,7 +115,7 @@ describe('6.0 installation owners and sample study', () => {
       for (const summary of listedInterviews.interviews) {
         const interviewRead = await client.readInterview({
           actor: ROOT,
-          studyId: DEMO_STUDY_CONFIG.id,
+          studyId: SAMPLE_STUDY_ID,
           number: summary.number,
         });
         expect(interviewRead.status).toBe('found');
@@ -147,7 +148,7 @@ describe('6.0 installation owners and sample study', () => {
       expect(passageDecisions).toBeGreaterThanOrEqual(2);
     }
 
-    const crossCaseReply = await client.listCrossCaseReadings({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    const crossCaseReply = await client.listCrossCaseReadings({ actor: ROOT, studyId: SAMPLE_STUDY_ID });
     expect(crossCaseReply.status).toBe('cross-case-readings');
     if (crossCaseReply.status === 'cross-case-readings') {
       expect(crossCaseReply.readings).toHaveLength(1);
@@ -160,7 +161,7 @@ describe('6.0 installation owners and sample study', () => {
 
     const studyMemos = await client.listMemos({
       actor: ROOT,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
       target: { kind: 'study' },
     });
     expect(studyMemos.status).toBe('memos');
@@ -168,14 +169,14 @@ describe('6.0 installation owners and sample study', () => {
       expect(studyMemos.memos.length).toBeGreaterThanOrEqual(1);
     }
 
-    const exportStudy = await client.readExportStudy({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    const exportStudy = await client.readExportStudy({ actor: ROOT, studyId: SAMPLE_STUDY_ID });
     expect(exportStudy.status).toBe('found');
     if (exportStudy.status === 'found') {
       expect(exportStudy.interviewCount).toBe(SAMPLE_INTERVIEW_COUNT);
       expect(exportStudy.crossCase).toHaveLength(1);
       const exportPage = await client.readExportInterviews({
         actor: ROOT,
-        studyId: DEMO_STUDY_CONFIG.id,
+        studyId: SAMPLE_STUDY_ID,
         cursor: null,
         maximum: 10,
         expectedSnapshot: exportStudy.snapshot,
@@ -194,7 +195,7 @@ describe('6.0 installation owners and sample study', () => {
     expect(await client.seedSampleStudy({ actor: ROOT, now: T0 + 20 })).toEqual({
       status: 'seeded',
       projectId: SAMPLE_PROJECT_ID,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
     });
     expect(await dangling()).toEqual({});
   });
@@ -204,11 +205,11 @@ describe('6.0 installation owners and sample study', () => {
     await sql(
       `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, sample_fixture, number)
        VALUES ('interview-real-participant', ?, '{}', 'fp-real', ?, ?, 0, 99)`,
-      DEMO_STUDY_CONFIG.id,
+      SAMPLE_STUDY_ID,
       T0 + 5,
       T0 + 5,
     );
-    await sql(`UPDATE studies SET next_interview_number = 100 WHERE id = ?`, DEMO_STUDY_CONFIG.id);
+    await sql(`UPDATE studies SET next_interview_number = 100 WHERE id = ?`, SAMPLE_STUDY_ID);
 
     expect(await client.clearSampleStudy({ actor: ROOT, now: T0 + 10 })).toEqual({
       status: 'has-participant-data',
@@ -219,10 +220,10 @@ describe('6.0 installation owners and sample study', () => {
 
   it('refuses to clear the sample study when a real participant session is open', async () => {
     await client.seedSampleStudy({ actor: ROOT, now: T0 });
-    await client.setCollecting({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id, collecting: 'open', now: T0 + 1 });
+    await client.setCollecting({ actor: ROOT, studyId: SAMPLE_STUDY_ID, collecting: 'open', now: T0 + 1 });
     const createdLink = await client.createLink({
       actor: ROOT,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
       label: 'Live recruitment link',
       expiresAt: null,
       now: T0 + 2,
@@ -234,7 +235,7 @@ describe('6.0 installation owners and sample study', () => {
       `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by)
        VALUES (?, ?, ?, 1, 'en', ?, ?, ?)`,
       'f'.repeat(64),
-      DEMO_STUDY_CONFIG.id,
+      SAMPLE_STUDY_ID,
       createdLink.link.id,
       T0 + 3,
       T0 + 3,
@@ -269,7 +270,7 @@ describe('6.0 installation owners and sample study', () => {
     expect(
       await client.moveStudy({
         actor: ROOT,
-        studyId: DEMO_STUDY_CONFIG.id,
+        studyId: SAMPLE_STUDY_ID,
         projectId: realProjectId,
         now: T0 + 3,
       }),
@@ -294,7 +295,7 @@ describe('6.0 installation owners and sample study', () => {
     // 2. Keep SAMPLE_PROJECT_ID owned by ROOT (by placing a real study in it and clearing the sample study),
     // then have a second installation owner (OWNER) re-seed the sample study and open it.
     await client.seedSampleStudy({ actor: ROOT, now: T0 + 10 });
-    const sampleRead = await client.readStudy({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    const sampleRead = await client.readStudy({ actor: ROOT, studyId: SAMPLE_STUDY_ID });
     expect(sampleRead.status).toBe('found');
     if (sampleRead.status !== 'found') return;
 
@@ -313,17 +314,20 @@ describe('6.0 installation owners and sample study', () => {
     expect(await client.seedSampleStudy({ actor: OWNER, now: T0 + 14 })).toEqual({
       status: 'seeded',
       projectId: SAMPLE_PROJECT_ID,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
     });
 
-    const openedBySecondOwner = await client.readStudy({ actor: OWNER, studyId: DEMO_STUDY_CONFIG.id });
+    const openedBySecondOwner = await client.readStudy({ actor: OWNER, studyId: SAMPLE_STUDY_ID });
     expect(openedBySecondOwner.status).toBe('found');
     expect(await dangling()).toEqual({});
   });
 
   it('exports a seeded sample study via exportBackupPage and restores it cleanly via importBackupChunk into a fresh WorkspaceStore', async () => {
     expect(isProjectId(SAMPLE_PROJECT_ID)).toBe(true);
-    await client.seedSampleStudy({ actor: ROOT, now: T0 });
+    expect(await client.seedSampleStudy({ actor: ROOT, now: T0 })).toMatchObject({ status: 'seeded' });
+    const comparisonQuery = { actor: ROOT, studyId: SAMPLE_STUDY_ID };
+    const sourceComparison = await client.listCrossCaseReadings(comparisonQuery);
+    expect(sourceComparison.status).toBe('cross-case-readings');
     expect(await dangling()).toEqual({});
 
     // Simulate a frozen source installation at an earlier recovery epoch before exporting backup pages.
@@ -366,6 +370,7 @@ describe('6.0 installation owners and sample study', () => {
       } while (cursor !== null);
     }
     const { manifest: manifestRecord, trailer } = await writer!.finish();
+    expect(manifestRecord.manifest).toMatchObject({ formatVersion: 6, schemaVersion: 6 });
     const lines = [...chunks, manifestRecord, trailer].map(encodeBackupRecord);
     const validatedBackup = await validateBackupLines(lines);
     expect(validatedBackup.status).toBe('valid');
@@ -406,7 +411,15 @@ describe('6.0 installation owners and sample study', () => {
       finalize: true,
       now: T0 + 102,
     });
-    expect(finalized.status).toBe('finalized');
+    expect(finalized).toMatchObject({
+      status: 'finalized',
+      counts: {
+        interviews: SAMPLE_INTERVIEW_COUNT,
+        sessions: SAMPLE_INTERVIEW_COUNT,
+        readings: SAMPLE_INTERVIEW_COUNT,
+        cross_case_readings: 1,
+      },
+    });
     expect(await dangling()).toEqual({});
 
     // Activate the current deployment recovery epoch, reopen the restored store, and read the sample study.
@@ -432,14 +445,10 @@ describe('6.0 installation owners and sample study', () => {
       status: 'sample',
       loaded: true,
       projectId: SAMPLE_PROJECT_ID,
-      studyId: DEMO_STUDY_CONFIG.id,
+      studyId: SAMPLE_STUDY_ID,
       studyName: SAMPLE_STUDY_NAME,
     });
-    const restoredCrossCase = await client.listCrossCaseReadings({
-      actor: ROOT,
-      studyId: DEMO_STUDY_CONFIG.id,
-    });
-    expect(restoredCrossCase.status).toBe('cross-case-readings');
+    expect(await client.listCrossCaseReadings(comparisonQuery)).toEqual(sourceComparison);
     expect(await dangling()).toEqual({});
   });
 });

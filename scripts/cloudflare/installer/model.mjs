@@ -32,27 +32,14 @@ export const PROVIDER_KEYS = {
 export const JURISDICTIONS = { eu: 'eu', fedramp: 'fedramp', none: '' };
 export const RECOMMENDED_JURISDICTION = 'eu';
 
-export const GENERATED_SECRETS = ['SESSION_SECRET', 'PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN'];
+export const GENERATED_SECRETS = ['PARTICIPANT_TOKEN_SECRET', 'RATE_LIMIT_SALT', 'OPERATOR_TOKEN'];
 export const EPOCH_SECRET = 'ANALYSIS_RECOVERY_EPOCH';
 /** The shapes isValidWorkspaceId / isValidRecoveryEpoch accept (src/lib/storage/analysisProtocol.ts). */
 export const WORKSPACE_ID_PATTERN = /^ws_[a-f0-9]{32}$/;
 export const RECOVERY_EPOCH_PATTERN = /^ep_[a-f0-9]{32}$/;
-export const PASSWORD_SECRET = 'ADMIN_PASSWORD';
-export const MIN_PASSWORD_LENGTH = 16;
-
-/**
- * POST /api/auth refuses a body over this many bytes before it
- * compares the password (MAX_CLOUDFLARE_LOGIN_BODY_BYTES in
- * src/lib/loginBody.ts; tests/unit/adminPasswordLimit.test.ts keeps the two
- * equal). The Login page and the operator CLI both send
- * JSON.stringify({ password }), so a longer password could never sign in.
- */
-export const MAX_LOGIN_BODY_BYTES = 1024;
-
-/** UTF-8 size of the sign-in body the clients send for this password. */
-export function loginBodyBytes(password) {
-  return Buffer.byteLength(JSON.stringify({ password }), 'utf8');
-}
+/** Same Cloudflare Access team hostname and AUD patterns as src/lib/accessUrls.ts and src/lib/accessAuth.ts. */
+export const ACCESS_TEAM_DOMAIN_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
+export const ACCESS_AUD_PATTERN = /^[A-Za-z0-9]{1,128}$/;
 
 /** Same template-value pattern as scripts/check-setup.mjs and src/lib/deploymentConfig.ts. */
 export const SECRET_PLACEHOLDERS = /^(?:change[-_ ]?me|replace[-_ ]?me|your[-_ ]|example|todo|secret$)/i;
@@ -168,16 +155,32 @@ export function validateProviderKeys(providerKeys, defaultProvider) {
   return providerKeys;
 }
 
-/** The interview languages an installation may analyse in (src/lib/i18n/languages.ts); en is the default. */
-export const ANALYSIS_LANGUAGES = ['en', 'zh', 'fr', 'ja', 'ko', 'es'];
-
-/** --analysis-language: one of ANALYSIS_LANGUAGES. Returns the receipt value: null for English (the default). */
-export function validateAnalysisLanguage(value, option = '--analysis-language') {
-  const code = typeof value === 'string' ? value.trim() : '';
-  if (!ANALYSIS_LANGUAGES.includes(code)) {
-    throw new InstallerError(`${option} must be one of ${ANALYSIS_LANGUAGES.join(', ')}`, { exitCode: REFUSED });
+export function validateAccessTeamDomain(value, option = '--access-team-domain') {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!normalized || SECRET_PLACEHOLDERS.test(normalized) || !ACCESS_TEAM_DOMAIN_PATTERN.test(normalized)) {
+    throw new InstallerError(`${option} must be <team>.cloudflareaccess.com`, { exitCode: REFUSED });
   }
-  return code === 'en' ? null : code;
+  return normalized;
+}
+
+export function validateAccessAudience(value, option) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed || SECRET_PLACEHOLDERS.test(trimmed) || !ACCESS_AUD_PATTERN.test(trimmed)) {
+    throw new InstallerError(`${option} must be a Cloudflare Access application AUD tag (1-128 ASCII letters and digits)`, { exitCode: REFUSED });
+  }
+  return trimmed;
+}
+
+export function validateAccessSettings({ teamDomain, aud, operatorAud }) {
+  const validTeam = validateAccessTeamDomain(teamDomain, '--access-team-domain');
+  const validAud = validateAccessAudience(aud, '--access-aud');
+  const validOperatorAud = validateAccessAudience(operatorAud, '--access-operator-aud');
+  if (validAud === validOperatorAud) {
+    throw new InstallerError('--access-aud and --access-operator-aud must be distinct Cloudflare Access application AUD tags', {
+      exitCode: REFUSED,
+    });
+  }
+  return { teamDomain: validTeam, aud: validAud, operatorAud: validOperatorAud };
 }
 
 export function validateJurisdiction(value) {
@@ -213,7 +216,6 @@ export function deriveNames(install, environment) {
 /** Every secret an installation binds, for its recorded provider keys. */
 export function requiredSecretNames(providerKeys) {
   return [
-    PASSWORD_SECRET,
     ...GENERATED_SECRETS,
     EPOCH_SECRET,
     ...providerKeys.map((provider) => PROVIDER_KEYS[provider]),

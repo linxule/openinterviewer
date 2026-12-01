@@ -32,15 +32,16 @@ const USAGE = `Usage: npm run setup:cloudflare -- <command> --install <name> --e
 
 Commands
   plan      read-only: resources, vars, secret names, billing, jurisdiction, artifact readiness
-  apply     fresh installation with its own Cloudflare AI Gateway (needs --provider, --jurisdiction, --yes,
+  apply     fresh installation with its own Cloudflare AI Gateway (needs --provider, --jurisdiction,
+            --access-team-domain, --access-aud, --access-operator-aud, --yes,
             CF_AI_GATEWAY_ADMIN_TOKEN in the environment); on an existing receipt behaves as resume
   resume    continue an interrupted apply from its first incomplete phase (--yes)
   verify    read-only readiness check of the deployed installation (--json for machine output);
             with --config and no --install/--env: the config's APP_BASE_URL, without a receipt
             (for a deploy made outside the installer, such as the CI promotion job)
   update    deploy the current checked artifact to an existing installation (--yes), or run one
-            provider-key operation (--add-provider-key, --rotate-provider-key, --forget-provider-key),
-            --rotate-ai-gateway-token or --rotate-admin-password without deploying, or switch --change-provider
+            provider-key operation (--add-provider-key, --rotate-provider-key, --forget-provider-key)
+            or --rotate-ai-gateway-token without deploying, or switch --change-provider / --change-access
   config    local only: (re)write cloudflare/installations/<install>-<env>/wrangler.jsonc from
             the receipt and print its path; refused until the bootstrap was cleared. This is the
             file to store as CLOUDFLARE_INSTALL_CONFIG for the CI promotion job
@@ -50,23 +51,22 @@ Options
   --env <production|staging>    environment (required); staging uses separate resources
   --provider <name>             gemini | claude | openai | openrouter: the default provider (AI_PROVIDER), whose key is required
   --provider-keys <p[,p]|all>   apply only: the provider keys to bind (default: the --provider key); must include --provider
-  --analysis-language <code>    en (default) | zh | fr | ja | ko | es: the language analysis is written in
-                                (ANALYSIS_LANGUAGE); apply, or update with a plain deploy or --change-provider
+  --access-team-domain <host>   Cloudflare Access team hostname (<team>.cloudflareaccess.com)
+  --access-aud <aud>            Cloudflare Access application AUD tag for researcher sign-in
+  --access-operator-aud <aud>   distinct Cloudflare Access application AUD tag for operator service tokens
   --jurisdiction <eu|fedramp|none>  Durable Object storage jurisdiction (explicit on first apply; recommended eu)
   --origin <https://host>       final origin; otherwise the workers.dev URL is discovered from the first deploy
   --account-id <id>             Cloudflare account (must be accessible to wrangler)
   --import-target               initialize the fresh workspace in 'recovery' for an operational import
-  --secrets-stdin               read {"ADMIN_PASSWORD": ..., "<PROVIDER>_API_KEY": ..., "CF_AI_GATEWAY_TOKEN": ...} as JSON
-                                from stdin (update operations: only the named keys, or {"ADMIN_PASSWORD": ...} alone
-                                with --rotate-admin-password)
+  --secrets-stdin               read {"<PROVIDER>_API_KEY": ..., "CF_AI_GATEWAY_TOKEN": ...} as JSON
+                                from stdin (update operations: only the named keys)
   --operator-token-file <path>  write the generated OPERATOR_TOKEN once (mode 0600, outside the repository)
   --reveal-operator-token       print the generated OPERATOR_TOKEN once (interactive terminal only)
   --change-provider             update only: switch AI_PROVIDER (adds that provider's key if absent)
+  --change-access               update only: update the installation's Cloudflare Access settings and deploy
   --add-provider-key <p[,p]>    update only: bind the named provider keys; one secret upload, no deploy
   --rotate-provider-key <p>     update only: replace one bound provider key; one secret upload, no deploy
   --rotate-ai-gateway-token     update only: replace the bound Run token after probing it; no deploy
-  --rotate-admin-password       update only: replace ADMIN_PASSWORD (stdin JSON or a hidden prompt, asked twice);
-                                no deploy; existing researcher sessions stay valid until they expire
   --forget-provider-key <p[,p]> update only: after a manual wrangler secret delete, drop those non-default
                                 providers from the receipt once their keys are observed gone; no upload, no deploy
   --yes                         confirm the reviewed plan (apply, resume, update)
@@ -92,13 +92,15 @@ const OPTIONS = {
   'operator-token-file': { type: 'string' },
   'reveal-operator-token': { type: 'boolean' },
   'change-provider': { type: 'boolean' },
+  'change-access': { type: 'boolean' },
   'provider-keys': { type: 'string' },
+  'access-team-domain': { type: 'string' },
+  'access-aud': { type: 'string' },
+  'access-operator-aud': { type: 'string' },
   'add-provider-key': { type: 'string' },
   'rotate-provider-key': { type: 'string' },
   'rotate-ai-gateway-token': { type: 'boolean' },
-  'rotate-admin-password': { type: 'boolean' },
   'forget-provider-key': { type: 'string' },
-  'analysis-language': { type: 'string' },
   yes: { type: 'boolean' },
   json: { type: 'boolean' },
   'wait-seconds': { type: 'string' },

@@ -1,21 +1,25 @@
-// schema migrations against the real WorkspaceStore SQLite.
+// Schema migrations against the real WorkspaceStore SQLite.
 // Covers a fresh ledger, an interrupted migration, tampered and gapped
 // ledgers, an unsupported future schema, and the N−1 → N → N−1 rollback
-// rehearsal with pending and completed jobs. N−1 is this build; N is a
-// synthetic migration applied with the production runner.
+// rehearsal with pending and completed runs. N−1 is this build (Schema 6);
+// N is a synthetic migration 7 applied with the production runner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { CURRENT_SCHEMA_VERSION, LINK_REVOCATION_SCHEMA, MIGRATIONS, migrationChecksum, type Migration } from '../../cloudflare/workspace/schema';
+import { conversionInputsFromEnv, conversionMigration } from '../../cloudflare/workspace/conversion';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
+import { makeProtocol } from '../fixtures/protocol';
 import { rewindTo } from './migrationFixtures';
-import { createStudyInput, candidateStudy, randomHex64, T0 } from './fixtures';
+import { randomHex64, T0 } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
 import {
-  analysisRow,
   captureQueue,
+  DEFAULT_PROJECT_ID,
   deliver,
   installProviderFixture,
   jobRow,
+  OWNER_ACTOR,
+  readingRow,
   resetWorkspace,
   seedJob,
   sqlRows,
@@ -24,22 +28,20 @@ import {
 
 const N = CURRENT_SCHEMA_VERSION + 1;
 
-/**
- * An additive N that declares this build (N−1) a compatible reader. Typed as
- * an entry of the production list, so `npm run typecheck` proves a real
- * migration can declare `minReaderVersion` as docs/operations/runbook.md says.
- */
-const ADDITIVE_N: (typeof MIGRATIONS)[number] = {
+function fullMigrations(): Migration[] {
+  return [...MIGRATIONS, conversionMigration(conversionInputsFromEnv(testEnv as never))];
+}
+
+const ADDITIVE_N: Migration = {
   version: N,
   name: 'synthetic additive migration',
   minReaderVersion: CURRENT_SCHEMA_VERSION,
   statements: [
-    'ALTER TABLE analysis_jobs ADD COLUMN st09_priority INTEGER',
+    'ALTER TABLE analysis_runs ADD COLUMN st09_priority INTEGER',
     'CREATE TABLE st09_n_only (id TEXT PRIMARY KEY, note TEXT NOT NULL)',
   ],
 };
 
-/** An N that older builds must not serve (default reader compatibility). */
 const INCOMPATIBLE_N: Migration = {
   version: N,
   name: 'synthetic incompatible migration',
@@ -58,7 +60,6 @@ function tableExists(state: DurableObjectState, name: string): boolean {
   return state.storage.sql.exec(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, name).toArray().length > 0;
 }
 
-/** A second object of the namespace: migrations run, but it never initializes as the workspace. */
 function scratchObject(label: string): DurableObjectStub {
   return testEnv.WORKSPACE_STORE.getByName(`st09-scratch-${label}`);
 }
@@ -69,8 +70,8 @@ async function removeSyntheticSchema(): Promise<void> {
     sql.exec('DELETE FROM schema_migrations WHERE version > ?', CURRENT_SCHEMA_VERSION);
     sql.exec('DROP TABLE IF EXISTS st09_n_only');
     sql.exec('DROP TABLE IF EXISTS st09_incompatible');
-    const columns = sql.exec(`SELECT name FROM pragma_table_info('analysis_jobs') WHERE name = 'st09_priority'`).toArray();
-    if (columns.length > 0) sql.exec('ALTER TABLE analysis_jobs DROP COLUMN st09_priority');
+    const columns = sql.exec(`SELECT name FROM pragma_table_info('analysis_runs') WHERE name = 'st09_priority'`).toArray();
+    if (columns.length > 0) sql.exec('ALTER TABLE analysis_runs DROP COLUMN st09_priority');
   });
   await evictDurableObject(workspaceStub());
 }
@@ -78,19 +79,19 @@ async function removeSyntheticSchema(): Promise<void> {
 describe('migration runner', () => {
   it('records every applied migration with its checksum and reader compatibility', async () => {
     const rows = await runInDurableObject(scratchObject('fresh'), (_instance, state) => ledger(state));
-    expect(rows).toEqual(MIGRATIONS.map((migration) => ({
+    expect(rows).toEqual(fullMigrations().map((migration) => ({
       version: migration.version,
       checksum: migrationChecksum(migration),
       min_reader_version: migration.version,
     })));
   });
 
-  it('upgrades actual schema1 through schema2 to the current schema, keeping study columns in order, and notebook rows', async () => {
+  it('upgrades actual schema1 through schema2..5, keeping study columns in order and notebook rows', async () => {
     await runInDurableObject(scratchObject('projects-upgrade'), (_instance, state) => {
       const sql = state.storage.sql;
       rewindTo(state, 1);
       const before = sql.exec("SELECT name FROM pragma_table_info('studies')").toArray();
-      sql.exec("INSERT INTO studies VALUES (?, ?, 1, 1, 1, 0, 0, 0)", "legacy", JSON.stringify({ id: "legacy" }));
+      sql.exec("INSERT INTO studies VALUES (?, ?, 1, 1, 1, 0, 0, 0)", 'legacy', JSON.stringify({ id: 'legacy' }));
       expect(applyMigrations(state.storage, MIGRATIONS.slice(0, 2))).toMatchObject({ status: 'ready', applied: [2] });
       sql.exec("INSERT INTO exploration_answers VALUES ('answer', 'legacy', '{}', 'fp', 1, 1, 'failed')");
       expect(applyMigrations(state.storage)).toMatchObject({ status: 'ready', applied: [3, 4, 5] });
@@ -100,7 +101,7 @@ describe('migration runner', () => {
       expect(sql.exec('SELECT id FROM exploration_answers').toArray()).toEqual([{ id: 'answer' }]);
       expect(sql.exec('SELECT * FROM study_projects').toArray()).toEqual([]);
       expect(applyMigrations(state.storage, MIGRATIONS.slice(0, 2)))
-        .toEqual({ status: 'schema-unsupported', storedVersion: CURRENT_SCHEMA_VERSION, reason: 'newer-incompatible' });
+        .toEqual({ status: 'schema-unsupported', storedVersion: 5, reason: 'newer-incompatible' });
     });
   });
 
@@ -113,12 +114,13 @@ describe('migration runner', () => {
         { ...migration, statements: [...migration.statements, 'INSERT INTO missing_table VALUES (1)'] }])).toThrow();
       expect(tableExists(state, 'projects')).toBe(false);
       expect(tableExists(state, 'study_projects')).toBe(false);
-      expect(ledger(state).map(row => row.version)).toEqual([1, 2]);
+      expect(ledger(state).map((row) => row.version)).toEqual([1, 2]);
       expect(applyMigrations(state.storage)).toMatchObject({ status: 'ready', applied: [3, 4, 5] });
     });
   });
 
   it('an interrupted migration leaves no partial schema or ledger row and is retried on the next start', async () => {
+    const base = fullMigrations();
     const broken: Migration = {
       version: N,
       name: 'interrupted migration',
@@ -129,43 +131,46 @@ describe('migration runner', () => {
       ],
     };
     await runInDurableObject(scratchObject('interrupted'), (_instance, state) => {
-      expect(() => applyMigrations(state.storage, [...MIGRATIONS, broken])).toThrow();
+      expect(() => applyMigrations(state.storage, [...base, broken])).toThrow();
       expect(tableExists(state, 'st09_partial')).toBe(false);
-      expect(ledger(state).map((row) => row.version)).toEqual(MIGRATIONS.map(migration => migration.version));
+      expect(ledger(state).map((row) => row.version)).toEqual(base.map((migration) => migration.version));
 
       const fixed: Migration = { ...broken, statements: broken.statements.slice(0, 2) };
-      expect(applyMigrations(state.storage, [...MIGRATIONS, fixed])).toEqual({ status: 'ready', storedVersion: N, applied: [N] });
+      expect(applyMigrations(state.storage, [...base, fixed])).toEqual({ status: 'ready', storedVersion: N, applied: [N] });
       expect(state.storage.sql.exec('SELECT id FROM st09_partial').toArray()).toEqual([{ id: 'first' }]);
-      expect(applyMigrations(state.storage, [...MIGRATIONS, fixed])).toEqual({ status: 'ready', storedVersion: N, applied: [] });
+      expect(applyMigrations(state.storage, [...base, fixed])).toEqual({ status: 'ready', storedVersion: N, applied: [] });
     });
   });
 
   it('refuses a ledger whose checksum differs from this build and applies nothing', async () => {
+    const base = fullMigrations();
     await runInDurableObject(scratchObject('checksum'), (_instance, state) => {
       state.storage.sql.exec(`UPDATE schema_migrations SET checksum = 'fnv1a:00000000' WHERE version = 1`);
-      expect(applyMigrations(state.storage, [...MIGRATIONS, ADDITIVE_N]))
+      expect(applyMigrations(state.storage, [...base, ADDITIVE_N]))
         .toEqual({ status: 'schema-unsupported', storedVersion: CURRENT_SCHEMA_VERSION, reason: 'checksum-mismatch' });
       expect(tableExists(state, 'st09_n_only')).toBe(false);
     });
   });
 
   it('refuses a ledger with a gap, even when every newer row claims compatibility', async () => {
+    const base = fullMigrations();
     await runInDurableObject(scratchObject('gap'), (_instance, state) => {
       state.storage.sql.exec(
         'INSERT INTO schema_migrations (version, checksum, applied_at, min_reader_version) VALUES (?, ?, 0, 1)',
         N + 1,
         'fnv1a:00000000',
       );
-      expect(applyMigrations(state.storage)).toEqual({ status: 'schema-unsupported', storedVersion: N + 1, reason: 'ledger-gap' });
+      expect(applyMigrations(state.storage, base)).toEqual({ status: 'schema-unsupported', storedVersion: N + 1, reason: 'ledger-gap' });
     });
   });
 
   it('serves a newer schema only when every unknown migration declares this build a compatible reader', async () => {
+    const base = fullMigrations();
     await runInDurableObject(scratchObject('newer'), (_instance, state) => {
-      expect(applyMigrations(state.storage, [...MIGRATIONS, ADDITIVE_N])).toMatchObject({ status: 'ready', applied: [N] });
-      expect(applyMigrations(state.storage, MIGRATIONS)).toEqual({ status: 'ready', storedVersion: N, applied: [] });
+      expect(applyMigrations(state.storage, [...base, ADDITIVE_N])).toMatchObject({ status: 'ready', applied: [N] });
+      expect(applyMigrations(state.storage, base)).toEqual({ status: 'ready', storedVersion: N, applied: [] });
       state.storage.sql.exec('UPDATE schema_migrations SET min_reader_version = ? WHERE version = ?', N, N);
-      expect(applyMigrations(state.storage, MIGRATIONS))
+      expect(applyMigrations(state.storage, base))
         .toEqual({ status: 'schema-unsupported', storedVersion: N, reason: 'newer-incompatible' });
     });
   });
@@ -187,70 +192,74 @@ describe('WorkspaceStore across schema versions', () => {
 
   it('an unsupported future schema refuses readiness, reads, mutations and dispatch, and keeps a wake-up', async () => {
     const job = await seedJob({ provider: 'openai' });
+    const base = fullMigrations();
     await runInDurableObject(workspaceStub(), (_instance, state) => {
-      expect(applyMigrations(state.storage, [...MIGRATIONS, INCOMPATIBLE_N])).toMatchObject({ status: 'ready', applied: [N] });
+      expect(applyMigrations(state.storage, [...base, INCOMPATIBLE_N])).toMatchObject({ status: 'ready', applied: [N] });
     });
     await evictDurableObject(workspaceStub());
 
     const stub = workspaceStub();
     expect(await stub.readiness()).toEqual({ status: 'held', reason: 'schema-unsupported' });
-    expect(await stub.getStudy({ studyId: job.studyId })).toEqual({ status: 'unavailable' });
-    expect(await stub.createStudy(await createStudyInput(candidateStudy())))
-      .toEqual({ status: 'held', reason: 'schema-unsupported' });
-    expect(await stub.readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId })).toEqual({ status: 'unavailable' });
+    expect(await stub.readStudy({ actor: OWNER_ACTOR, studyId: job.studyId })).toEqual({ status: 'held', reason: 'schema-unsupported' });
+    expect(await stub.saveRevision({
+      actor: OWNER_ACTOR,
+      projectId: DEFAULT_PROJECT_ID,
+      studyId: crypto.randomUUID(),
+      expectedRevision: 0,
+      protocol: makeProtocol(),
+      idempotencyKey: 'held-schema-key-0001',
+      now: T0,
+    })).toEqual({ status: 'held', reason: 'schema-unsupported' });
+    expect(await stub.listReadings({ actor: OWNER_ACTOR, interviewId: job.interviewId })).toEqual({ status: 'held', reason: 'schema-unsupported' });
 
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(queue.messages).toEqual([]);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'pending' });
-    // The held alarm re-arms itself, so a later compatible build resumes dispatch without a researcher request.
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'pending' });
     const alarm = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
     expect(alarm).not.toBeNull();
     expect(await sqlRows('SELECT COUNT(*) AS n FROM studies')).toEqual([{ n: 1 }]);
   });
 
-  it('N−1 → N → N−1 → N keeps serving pending and completed jobs and N\'s data', async () => {
+  it('N−1 → N → N−1 → N keeps serving pending and completed runs and N\'s data', async () => {
     const stub = workspaceStub();
     const provider = installProviderFixture({ kind: 'success' });
+    const base = fullMigrations();
 
-    // N−1 (this build): one generation completed, one pending.
     const completed = await seedJob({ provider: 'openai' });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(queue.messages).toHaveLength(1);
     expect((await deliver([queue.messages[0]])).explicitAcks).toHaveLength(1);
-    expect(await jobRow(completed.jobId)).toMatchObject({ state: 'complete' });
+    expect(await jobRow(completed.runId)).toMatchObject({ state: 'complete' });
     const pending = await seedJob({ provider: 'openai' });
 
-    // Upgrade to N with the production runner; N writes its own data.
     await runInDurableObject(stub, (_instance, state) => {
-      expect(applyMigrations(state.storage, [...MIGRATIONS, ADDITIVE_N])).toEqual({ status: 'ready', storedVersion: N, applied: [N] });
+      expect(applyMigrations(state.storage, [...base, ADDITIVE_N])).toEqual({ status: 'ready', storedVersion: N, applied: [N] });
       state.storage.sql.exec(`INSERT INTO st09_n_only (id, note) VALUES ('n-row', 'written by N')`);
-      state.storage.sql.exec('UPDATE analysis_jobs SET st09_priority = 5 WHERE job_id = ?', pending.jobId);
+      state.storage.sql.exec('UPDATE analysis_runs SET st09_priority = 5 WHERE id = ?', pending.runId);
     });
 
-    // Roll back to N−1: a restarted object running this build.
     await evictDurableObject(stub);
     expect(await stub.readiness()).toEqual({ status: 'ready', maintenance: 'open' });
-    expect(await stub.readAnalysisStatus({ studyId: completed.studyId, interviewId: completed.interviewId }))
-      .toEqual({ status: 'ok', body: { status: 'complete', generation: 1 } });
+    expect(await stub.listReadings({ actor: OWNER_ACTOR, interviewId: completed.interviewId })).toMatchObject({
+      status: 'readings',
+      readings: [{ runId: completed.runId, state: 'complete' }],
+    });
 
-    // N−1 dispatches, claims and finishes N's pending job, and allocates new work.
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(queue.messages).toHaveLength(2);
     expect((await deliver([queue.messages[1]])).explicitAcks).toHaveLength(1);
-    expect(await jobRow(pending.jobId)).toMatchObject({ state: 'complete' });
-    expect(await analysisRow(pending.interviewId)).toMatchObject({ status: 'complete', current_generation: 1 });
+    expect(await jobRow(pending.runId)).toMatchObject({ state: 'complete' });
+    expect(await readingRow(pending.interviewId)).toMatchObject({ run_id: pending.runId });
     const later = await seedJob({ provider: 'openai' });
-    expect(await jobRow(later.jobId)).toMatchObject({ state: 'pending' });
+    expect(await jobRow(later.runId)).toMatchObject({ state: 'pending' });
     expect(provider.requests).toHaveLength(2);
     expect(provider.unexpected).toEqual([]);
 
-    // N's data survived N−1.
-    expect(await sqlRows('SELECT st09_priority AS priority FROM analysis_jobs WHERE job_id = ?', pending.jobId)).toEqual([{ priority: 5 }]);
+    expect(await sqlRows('SELECT st09_priority AS priority FROM analysis_runs WHERE id = ?', pending.runId)).toEqual([{ priority: 5 }]);
     expect(await sqlRows('SELECT id, note FROM st09_n_only')).toEqual([{ id: 'n-row', note: 'written by N' }]);
 
-    // Forward to N again: nothing to apply, the ledger still verifies.
     await runInDurableObject(stub, (_instance, state) => {
-      expect(applyMigrations(state.storage, [...MIGRATIONS, ADDITIVE_N])).toEqual({ status: 'ready', storedVersion: N, applied: [] });
+      expect(applyMigrations(state.storage, [...base, ADDITIVE_N])).toEqual({ status: 'ready', storedVersion: N, applied: [] });
     });
   });
 });

@@ -18,6 +18,19 @@ export const PROVIDER_KEY_NAMES = {
   openrouter: 'OPENROUTER_API_KEY',
 } as const satisfies Record<AIProviderType, string>;
 
+export type ProviderType = AIProviderType;
+
+export const PROVIDER_TYPES: readonly ProviderType[] = [
+  'gemini',
+  'claude',
+  'openai',
+  'openrouter',
+];
+
+export function isProviderType(value: unknown): value is ProviderType {
+  return typeof value === 'string' && (PROVIDER_TYPES as readonly string[]).includes(value);
+}
+
 export const PROVIDER_OPTIONS: ReadonlyArray<{
   id: AIProviderType;
   label: string;

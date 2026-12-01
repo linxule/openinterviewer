@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { readJsonc } from '../../scripts/cloudflare/lib.mjs';
-import { applyArgs, assertNoSecretLeak, buildArtifact, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
+import { ACCESS_AUD, ACCESS_OPERATOR_AUD, ACCESS_TEAM_DOMAIN, applyArgs, assertNoSecretLeak, buildArtifact, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
 
 const ORIGIN = 'https://oi-acme.fixture-sub.workers.dev';
 const NEXT_COMMIT = '3'.repeat(40);
@@ -101,44 +101,42 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     });
   }
 
-  test('update --analysis-language sets ANALYSIS_LANGUAGE in the receipt and the deployed vars, and en clears it', async (t) => {
+  test('update --change-access updates Cloudflare Access settings in the receipt and deployed vars', async (t) => {
     const sandbox = await installed(t);
-    assert.equal(sandbox.state().deploys.at(-1).vars.ANALYSIS_LANGUAGE, '');
-    assert.equal(Object.hasOwn(sandbox.receipt(), 'analysisLanguage'), false);
+    assert.equal(sandbox.state().deploys.at(-1).vars.CF_ACCESS_TEAM_DOMAIN, ACCESS_TEAM_DOMAIN);
     const secrets = sandbox.state().workers['oi-acme'].secrets;
     sandbox.newCommit(NEXT_COMMIT);
+    const nextTeam = 'next-lab.cloudflareaccess.com';
 
-    const run = await sandbox.run('update', [...UPDATE, '--analysis-language', 'zh']);
+    const run = await sandbox.run('update', [...UPDATE, '--change-access', '--access-team-domain', nextTeam]);
     assert.equal(run.code, 0, run.output);
-    assert.match(run.output, /Analysis language: en -> zh/);
-    assert.equal(sandbox.receipt().analysisLanguage, 'zh');
+    assert.match(run.output, /Cloudflare Access: next-lab\.cloudflareaccess\.com/);
+    assert.equal(sandbox.receipt().access.teamDomain, nextTeam);
     const latest = sandbox.state().deploys.at(-1);
-    assert.equal(latest.vars.ANALYSIS_LANGUAGE, 'zh');
+    assert.equal(latest.vars.CF_ACCESS_TEAM_DOMAIN, nextTeam);
     assert.deepEqual(sandbox.state().workers['oi-acme'].secrets, secrets);
-    assert.equal(readJsonc(path.join(sandbox.installDir(), 'wrangler.jsonc')).vars.ANALYSIS_LANGUAGE, 'zh');
+    assert.equal(readJsonc(path.join(sandbox.installDir(), 'wrangler.jsonc')).vars.CF_ACCESS_TEAM_DOMAIN, nextTeam);
 
     // A plain update keeps it; the earlier config is not drift.
     const again = await sandbox.run('update', UPDATE);
     assert.equal(again.code, 0, again.output);
-    assert.equal(sandbox.state().deploys.at(-1).vars.ANALYSIS_LANGUAGE, 'zh');
-
-    const back = await sandbox.run('update', [...UPDATE, '--analysis-language', 'en']);
-    assert.equal(back.code, 0, back.output);
-    assert.equal(Object.hasOwn(sandbox.receipt(), 'analysisLanguage'), false);
-    assert.equal(sandbox.state().deploys.at(-1).vars.ANALYSIS_LANGUAGE, '');
+    assert.equal(sandbox.state().deploys.at(-1).vars.CF_ACCESS_TEAM_DOMAIN, nextTeam);
   });
 
-  test('update refuses --analysis-language that is not a supported code, or with an operation that does not deploy', async (t) => {
+  test('update refuses Access settings without --change-access, invalid settings, or combined with a key-only operation', async (t) => {
     const sandbox = await installed(t);
     const deploys = sandbox.state().deploys.length;
-    const bad = await sandbox.run('update', [...UPDATE, '--analysis-language', 'de']);
+    const withoutFlag = await sandbox.run('update', [...UPDATE, '--access-team-domain', 'other.cloudflareaccess.com']);
+    assert.equal(withoutFlag.code, 2, withoutFlag.output);
+    assert.match(withoutFlag.stderr, /Pass --change-access/);
+    const bad = await sandbox.run('update', [...UPDATE, '--change-access', '--access-team-domain', 'other.example.com']);
     assert.equal(bad.code, 2, bad.output);
-    assert.match(bad.stderr, /--analysis-language must be one of en, zh, fr, ja, ko, es/);
-    const withKeyOperation = await sandbox.run('update', [...UPDATE, '--analysis-language', 'ja', '--rotate-admin-password', '--secrets-stdin'], { input: JSON.stringify({ ADMIN_PASSWORD: 'x'.repeat(24) }) });
+    assert.match(bad.stderr, /--access-team-domain must be <team>\.cloudflareaccess\.com/);
+    const withKeyOperation = await sandbox.run('update', [...UPDATE, '--access-team-domain', 'other.cloudflareaccess.com', '--rotate-provider-key', 'gemini', '--secrets-stdin'], { input: JSON.stringify({ GEMINI_API_KEY: 'AIzaFixtureRotatedKey-9876543210' }) });
     assert.equal(withKeyOperation.code, 2, withKeyOperation.output);
-    assert.match(withKeyOperation.stderr, /--analysis-language changes a var, so it needs a deploy/);
+    assert.match(withKeyOperation.stderr, /Cloudflare Access settings change vars, so they need a deploy/);
     assert.equal(sandbox.state().deploys.length, deploys);
-    assert.equal(Object.hasOwn(sandbox.receipt(), 'analysisLanguage'), false);
+    assert.equal(sandbox.receipt().access.teamDomain, ACCESS_TEAM_DOMAIN);
   });
 
   test('update requires an explicit existing-install identity', async (t) => {
@@ -311,7 +309,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     const plan = JSON.parse(run.stdout);
     assert.equal(plan.status, 'complete');
     assert.deepEqual(plan.resources.map((resource) => resource.action), ['reuse', 'reuse', 'reuse', 'reuse']);
-    assert.equal(plan.secrets.alreadySet.length, 8);
+    assert.equal(plan.secrets.alreadySet.length, 6);
     assert.deepEqual(plan.secrets.generate, []);
     assert.equal(plan.vars.WORKSPACE_BOOTSTRAP, '');
     assert.equal(plan.vars.APP_BASE_URL, ORIGIN);
@@ -509,11 +507,11 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     assert.deepEqual(result.config.diffs, []);
   });
 
-  test('verify accepts a config written before ANALYSIS_LANGUAGE existed as English', async (t) => {
+  test('verify accepts a 5.4.6 config that still sets ANALYSIS_LANGUAGE', async (t) => {
     const sandbox = await installed(t);
     const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
     const config = readJsonc(file);
-    delete config.vars.ANALYSIS_LANGUAGE;
+    config.vars.ANALYSIS_LANGUAGE = 'fr';
     writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
     const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
     const result = JSON.parse(run.stdout);
@@ -523,7 +521,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
   for (const [label, edit, pattern] of [
     ['another gateway than the receipt records', (vars) => ({ ...vars, CF_AI_GATEWAY_ID: 'oi-other' }), /vars\.CF_AI_GATEWAY_ID/],
     ['a 5.x direct config', (vars) => ({ ...vars, AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_AI_GATEWAY_ID: '' }), /vars\.CF_AI_GATEWAY_ACCOUNT_ID[\s\S]*vars\.CF_AI_GATEWAY_ID/],
-    ['an analysis language the receipt does not record', (vars) => ({ ...vars, ANALYSIS_LANGUAGE: 'fr' }), /vars\.ANALYSIS_LANGUAGE/],
+    ['an Access team domain the receipt does not record', (vars) => ({ ...vars, CF_ACCESS_TEAM_DOMAIN: 'other.cloudflareaccess.com' }), /vars\.CF_ACCESS_TEAM_DOMAIN/],
+    ['identical researcher and operator Access AUDs', (vars) => ({ ...vars, CF_ACCESS_OPERATOR_AUD: ACCESS_AUD }), /vars\.CF_ACCESS_OPERATOR_AUD/],
   ]) {
     test(`verify reports config-mismatch for ${label}`, async (t) => {
       const sandbox = await installed(t);

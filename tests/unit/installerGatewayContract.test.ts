@@ -45,7 +45,14 @@ describe('installer and Worker agree on the Cloudflare AI Gateway contract', () 
 
   it('refuses before upload exactly the gateway vars whose route the Worker refuses', () => {
     const account = 'a'.repeat(32);
-    const base = { APP_BASE_URL: 'https://interviews.example.org', WORKSPACE_ID: `ws_${'b'.repeat(32)}`, AI_PROVIDER: 'gemini' };
+    const base = {
+      APP_BASE_URL: 'https://interviews.example.org',
+      CF_ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+      CF_ACCESS_AUD: '1'.repeat(64),
+      CF_ACCESS_OPERATOR_AUD: '2'.repeat(64),
+      WORKSPACE_ID: `ws_${'b'.repeat(32)}`,
+      AI_PROVIDER: 'gemini',
+    };
     // JSON wrangler vars may also hold numbers and booleans.
     const cases: Record<string, unknown>[] = [
       { CF_AI_GATEWAY_ACCOUNT_ID: account, CF_AI_GATEWAY_ID: 'oi-acme' },

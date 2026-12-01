@@ -1,27 +1,29 @@
-// The study list deletes a study without interviews with a bodyless DELETE
-// (the historic empty-only operation). On Workers, OpenNext hands the route
-// an empty body stream rather than a null body; the route must treat it as
-// no body, not as an invalid confirmation.
+// Study deletion from the 6.0 Files place removes the study from its project
+// on Studies and refuses subsequent study reads and exports.
 import { expect, test } from '@playwright/test';
-import { control, createStudy } from './journey';
+import { control, createStudy, rpcCall } from './journey';
 
 test.beforeEach(async ({ request }) => {
   await control(request, 'reset');
 });
 
-test('a study without interviews is deleted from the study list', async ({ page }) => {
-  // The artifact's store outlives a test: a unique name finds this study's row.
+test('a study without interviews is listed under its project on Studies and deleted from Files', async ({ page }) => {
   const name = `List delete study ${Date.now()}`;
   const { studyId } = await createStudy(page, name);
+
   await page.goto('/studies');
-  await expect(page.getByRole('button', { name: `Open actions for ${name}` })).toBeVisible();
-  page.once('dialog', (dialog) => void dialog.accept());
-  const deleted = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === `/api/studies/${studyId}` && response.request().method() === 'DELETE');
-  await page.getByRole('button', { name: `Open actions for ${name}` }).click();
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  expect((await deleted).status()).toBe(200);
-  await expect(page.getByRole('button', { name: `Open actions for ${name}` })).toHaveCount(0);
-  const status = await page.evaluate(async (id) => (await fetch(`/api/studies/${id}`, { cache: 'no-store' })).status, studyId);
-  expect(status).toBe(404);
+  await expect(page.getByRole('link', { name })).toBeVisible();
+
+  await page.goto(`/studies/${studyId}/files`);
+  await page.getByRole('button', { name: 'Delete study', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete study', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Study deleted', exact: true })).toBeVisible();
+
+  await page.goto('/studies');
+  await expect(page.getByRole('link', { name })).toHaveCount(0);
+
+  const readReply = await rpcCall<{ status: string }>(page, 'readStudy', { studyId });
+  expect(readReply.status).toBe('not-found');
+  const exportStatus = await page.evaluate(async (id) => (await fetch(`/api/export/studies/${id}`, { cache: 'no-store' })).status, studyId);
+  expect(exportStatus).toBe(404);
 });

@@ -33,7 +33,7 @@ describe('Landing specimen', () => {
       '/self-host',
       '/self-host',
     ]);
-    expect(screen.getByRole('link', { name: /researcher sign in/i })).toHaveAttribute('href', '/login');
+    expect(screen.getByRole('link', { name: /configured researcher workspace/i })).toHaveAttribute('href', '/studies');
 
     expect(container.querySelectorAll('svg')).toHaveLength(0);
   });

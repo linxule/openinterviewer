@@ -2,19 +2,7 @@
 // Native providers, called directly or through the installation's Cloudflare
 // AI Gateway.
 
-import {
-  StudyConfig,
-  ParticipantProfile,
-  InterviewMessage,
-  SynthesisResult,
-  BehaviorData,
-  AIInterviewResponse,
-  QuestionProgress,
-  AggregateSynthesisResult,
-  AggregateSynthesisProviderPayload,
-  AIProviderType,
-} from '@/types';
-import type { FollowupStudy } from './providerValidation';
+import type { AIProviderType } from '@/types';
 import { validateInterviewerReply, type InterviewerModelReply } from './providerValidation';
 import type { ExplorationProviderInput, ExplorationProviderPayload } from './exploration/types';
 import type { Execution, Turn } from './conversation/types';
@@ -22,14 +10,6 @@ import type { ReasoningEffort } from './providers/effort';
 import { interviewerReplySchema, type ProviderJsonSchema } from './providerSchemas';
 import { buildInterviewerPrompt, type InterviewerInput } from './prompts/interview';
 import { INTERVIEW_DEADLINE_MS } from './providers/shared';
-
-// Re-export prompts from centralized location
-// See src/lib/prompts/ for customization
-export {
-  buildInterviewSystemPrompt,
-  getAIBehaviorInstruction,
-  formatProfileFields
-} from './prompts';
 
 /** One call for a JSON reply. The adapter sends it in its provider's dialect, to the model it was built for. */
 export interface StructuredRequest {
@@ -90,49 +70,16 @@ export function settleInterviewerReply({ ends, asks, ...reply }: InterviewerMode
   return { ...reply, covered: [...new Set([...reply.covered, ...(asks === null ? [] : [asks])])], concludes: false };
 }
 
-// Provider interface for interview AI
 export interface AIProvider {
   /** The one call 6.0 operations make. */
   structured<T>(request: StructuredRequest, validate: (input: unknown) => T): Promise<Served<T>>;
 
-  generateInterviewResponse(
-    history: InterviewMessage[],
-    studyConfig: StudyConfig,
-    participantProfile: ParticipantProfile | null,
-    questionProgress: QuestionProgress,
-  ): Promise<AIInterviewResponse>;
-
-  getInterviewGreeting(studyConfig: StudyConfig): Promise<string>;
-
-  synthesizeInterview(
-    history: InterviewMessage[],
-    studyConfig: StudyConfig,
-    behaviorData: BehaviorData,
-    participantProfile: ParticipantProfile | null,
-    /** Capped at the synthesis deadline; one attempt, as every provider call. */
-    deadlineMs?: number
-  ): Promise<ProviderResult<SynthesisResult>>;
-
-  synthesizeAggregate(
-    studyConfig: StudyConfig,
-    syntheses: SynthesisResult[],
-    interviewCount: number
-  ): Promise<ProviderResult<AggregateSynthesisProviderPayload>>;
-
   exploreStudy(
     input: ExplorationProviderInput,
     /** Capped at the exploration attempt deadline. */
-    deadlineMs?: number
+    deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>>;
-
-  generateFollowupStudy(
-    parentConfig: StudyConfig,
-    synthesis: AggregateSynthesisResult
-  ): Promise<ProviderResult<FollowupStudy>>;
 }
-
-/** The one capability the Queue consumer uses. */
-export type Synthesizer = Pick<AIProvider, 'synthesizeInterview'>;
 
 export interface ProviderExecution {
   provider: AIProviderType;
@@ -149,9 +96,7 @@ export interface ProviderResult<T> {
 }
 
 export {
-  interviewResponseSchema,
-  synthesisResponseSchema,
-  aggregateSynthesisResponseSchema,
+  interviewerReplySchema,
   explorationResponseSchema,
   followupStudyResponseSchema,
 } from './providerSchemas';

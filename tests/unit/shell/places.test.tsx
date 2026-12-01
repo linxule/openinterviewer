@@ -1,7 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import OverviewPage from '@/app/(researcher)/studies/[id]/page.v6';
+import OverviewPage from '@/app/(researcher)/studies/[id]/page';
 import AnalysisPage from '@/app/(researcher)/studies/[id]/analysis/page';
 import FilesPage from '@/app/(researcher)/studies/[id]/files/page';
 import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
@@ -11,7 +11,7 @@ import { ANA, fixturePorts } from '@/app/dev/shell/fixtures';
 import { NewStudy } from '@/components/shell/NewStudy';
 import { nextGround } from '@/lib/protocol/ground';
 import { navigation } from './navigation';
-import { inStudy, renderPage, renderStudyPage } from './render';
+import { inStudy, renderPage, renderStudyPage, SHELL_LOGOUT_URL } from './render';
 
 vi.mock('next/navigation', async () => (await import('./navigation')).navigationMock());
 
@@ -179,7 +179,7 @@ describe('a study’s places', () => {
     const sentence = `You’re signed in as ${ANA.email}, and no study at this address is open to that account.`;
     expect(screen.getByText(sentence)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Studies' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use another account' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Use another account' })).toHaveAttribute('href', SHELL_LOGOUT_URL);
     expect(screen.queryByRole('navigation', { name: 'Study' })).not.toBeInTheDocument();
     expect(document.title).toBe('Interviews · OpenInterviewer');
     unmount();

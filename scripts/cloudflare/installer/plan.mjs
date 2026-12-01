@@ -10,13 +10,14 @@ import {
   GATEWAY_TOKEN_SECRET,
   GENERATED_SECRETS,
   JURISDICTIONS,
-  PASSWORD_SECRET,
   PHASES,
   PROVIDER_KEYS,
   RECOMMENDED_JURISDICTION,
   REFUSED,
   deriveNames,
   parseProviderList,
+  validateAccessAudience,
+  validateAccessTeamDomain,
   validateJurisdiction,
   validateOrigin,
   validateProvider,
@@ -55,6 +56,15 @@ export async function planCommand(ctx) {
   const { options, out } = ctx;
   if (options.provider !== undefined) validateProvider(options.provider);
   if (options.jurisdiction !== undefined) validateJurisdiction(options.jurisdiction);
+  const requestedTeamDomain = options['access-team-domain'] !== undefined
+    ? validateAccessTeamDomain(options['access-team-domain'])
+    : null;
+  const requestedAud = options['access-aud'] !== undefined
+    ? validateAccessAudience(options['access-aud'], '--access-aud')
+    : null;
+  const requestedOperatorAud = options['access-operator-aud'] !== undefined
+    ? validateAccessAudience(options['access-operator-aud'], '--access-operator-aud')
+    : null;
   const { receipt, refusal: missingGateway } = loadReceipt(ctx.paths.receipt);
   checkToolEnvironment(ctx);
   const wrangler = wranglerFor(ctx);
@@ -91,8 +101,9 @@ export async function planCommand(ctx) {
     notes.push(`provider keys: rotating ${pendingChange.provider} has not finished; finish it with update --rotate-provider-key ${pendingChange.provider}`);
   } else if (pendingChange?.kind === 'rotate-ai-gateway-token') {
     notes.push('AI Gateway Run token: a rotation has not finished; finish it with update --rotate-ai-gateway-token');
-  } else if (pendingChange?.kind === 'rotate-admin-password') {
-    notes.push('administrator password: a rotation has not finished; finish it with update --rotate-admin-password');
+  }
+  if (receipt && !receipt.access) {
+    notes.push('Cloudflare Access: this receipt predates 6.0 Access sign-in; pass --access-team-domain, --access-aud and --access-operator-aud on update');
   }
   if (receipt && options.jurisdiction && options.jurisdiction !== receipt.jurisdiction) {
     notes.push(`jurisdiction: installed ${receipt.jurisdiction}; changing it is a data migration that update refuses`);
@@ -172,6 +183,9 @@ export async function planCommand(ctx) {
     AI_PROVIDER: provider ?? '<--provider>',
     CF_AI_GATEWAY_ACCOUNT_ID: account.id,
     CF_AI_GATEWAY_ID: names.worker,
+    CF_ACCESS_TEAM_DOMAIN: receipt?.access?.teamDomain ?? requestedTeamDomain ?? '<--access-team-domain>',
+    CF_ACCESS_AUD: receipt?.access?.aud ?? requestedAud ?? '<--access-aud>',
+    CF_ACCESS_OPERATOR_AUD: receipt?.access?.operatorAud ?? requestedOperatorAud ?? '<--access-operator-aud>',
     APP_BASE_URL: origin ?? '<workers.dev URL discovered after the first deploy>',
     WORKSPACE_ID: receipt?.workspaceId ?? '<generated once at apply>',
     WORKSPACE_JURISDICTION: jurisdiction ? JURISDICTIONS[jurisdiction] : '<--jurisdiction>',
@@ -195,8 +209,8 @@ export async function planCommand(ctx) {
     vars,
     providerKeys,
     secrets: secretsSet
-      ? { alreadySet: [PASSWORD_SECRET, ...GENERATED_SECRETS, EPOCH_SECRET, ...keyNames], generate: [], request: [] }
-      : { alreadySet: [], generate: [...GENERATED_SECRETS, EPOCH_SECRET], request: [PASSWORD_SECRET, ...keyNames] },
+      ? { alreadySet: [...GENERATED_SECRETS, EPOCH_SECRET, ...keyNames], generate: [], request: [] }
+      : { alreadySet: [], generate: [...GENERATED_SECRETS, EPOCH_SECRET], request: [...keyNames] },
     jurisdiction: { value: jurisdiction, recommended: RECOMMENDED_JURISDICTION, note: jurisdictionNote(jurisdiction) },
     billing: BILLING_NOTES,
     aiGateway: GATEWAY_NOTES,
@@ -216,7 +230,7 @@ export async function planCommand(ctx) {
   out.line('Vars');
   for (const [name, value] of Object.entries(vars)) out.line(`  ${name.padEnd(24)} ${value === '' ? "''" : value}`);
   out.line('Secrets (names only; values never displayed)');
-  if (secretsSet) out.line(`  already set, never rotated by apply; provider keys rotate only with update --rotate-provider-key, ADMIN_PASSWORD with update --rotate-admin-password: ${plan.secrets.alreadySet.join(', ')}`);
+  if (secretsSet) out.line(`  already set, never rotated by apply; provider keys rotate only with update --rotate-provider-key: ${plan.secrets.alreadySet.join(', ')}`);
   else {
     out.line(`  generated at apply: ${plan.secrets.generate.join(', ')}`);
     out.line(`  you supply (stdin JSON or hidden prompt): ${plan.secrets.request.join(', ')}`);
@@ -241,6 +255,8 @@ export async function planCommand(ctx) {
     out.line('Next: npm run setup:cloudflare -- apply '
       + `--install ${ctx.install} --env ${ctx.environment} --provider ${provider ?? '<provider>'} `
       + `${providerKeys && providerKeys.length > 1 ? `--provider-keys ${providerKeys.join(',')} ` : ''}`
+      + `--access-team-domain ${requestedTeamDomain ?? '<team>.cloudflareaccess.com'} `
+      + `--access-aud ${requestedAud ?? '<researcher-aud>'} --access-operator-aud ${requestedOperatorAud ?? '<operator-aud>'} `
       + `--jurisdiction ${jurisdiction ?? RECOMMENDED_JURISDICTION} --operator-token-file <path outside the repo> --secrets-stdin --yes`);
   } else if (status === 'in-progress' && !missingGateway) {
     out.line('');

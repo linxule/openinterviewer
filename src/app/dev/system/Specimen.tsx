@@ -28,6 +28,7 @@ import {
   Field,
   Gap,
   Ground,
+  GroundHost,
   GROUNDS,
   Label,
   Mark,
@@ -44,6 +45,7 @@ import {
   RegisterRow,
   ResearcherScope,
   Section,
+  Sheet,
   StudyFrame,
   STUDY_STATE_WORDS,
   StudyRow,
@@ -159,12 +161,12 @@ function ParticipantExample() {
 
 function Composed({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} aria-label={title} data-ground-host="" className="bg-paper-0 pb-12 pt-6 text-ink-900">
+    <GroundHost as="section" id={id} aria-label={title} className="bg-paper-0 pb-12 pt-6 text-ink-900">
       <Page>
         <p className="mb-6 font-sans text-meta font-semibold">Composed · {title}</p>
         {children}
       </Page>
-    </section>
+    </GroundHost>
   )
 }
 
@@ -229,11 +231,11 @@ function Parts() {
                   <Verbatim as="span" className="text-heading font-extrabold">{SHELF[index]}</Verbatim>
                   <span className="mt-4 font-sans text-meta font-semibold">{ground}</span>
                 </Ground>
-                <div data-ground={ground} data-surface="sheet" className="bg-paper-0 px-4 py-3">
+                <Sheet ground={ground} className="px-4 py-3">
                   <Verbatim as="span" size="prose" className="text-ink-900">
                     <Mark by={{ kind: 'person', name: 'Ana Silva' }}>marked</Mark> and <Mark by={{ kind: 'model' }}>open</Mark>
                   </Verbatim>
-                </div>
+                </Sheet>
               </li>
             ))}
           </ul>
@@ -475,12 +477,12 @@ function Parts() {
         </Part>
 
         <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said inside a heavy dashed outline: nobody stands behind it yet.">
-          <div data-ground={CLASSROOM} className="max-w-[28rem] space-y-4">
+          <Sheet ground={CLASSROOM} className="max-w-[28rem] space-y-4">
             <Disclosure>This is a practice interview. It uses the study’s model and won’t appear in Interviews.</Disclosure>
             <PaperFrame label="What a participant reads" aside="English">
               <Verbatim size="prose" className="text-ink-900">Thank you for your time. If you want to add anything later, write to a.silva@uni.example.</Verbatim>
             </PaperFrame>
-          </div>
+          </Sheet>
         </Part>
       </div>
       </Page>

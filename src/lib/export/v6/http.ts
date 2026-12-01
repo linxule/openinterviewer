@@ -1,5 +1,6 @@
 // Shared HTTP request entry and reply mapping for 6.0 Export v2 routes.
 
+import { NextResponse } from 'next/server';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/canonicalStudy';
 import { noStoreJson } from '@/lib/noStoreJson';
 import type { Actor } from '@/lib/people/types';
@@ -9,8 +10,41 @@ import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import type { WorkspaceMethods } from '@/lib/storage/methods';
 import { durableWorkspaceSettings, WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
 import type { WorkspaceHoldReason } from '@/lib/storage/types';
-import { exportChangedResponse, exportUnavailableResponse } from '../studyTranscriptsSource';
 import { ZipLimitError } from '../zipStream';
+
+/** A study or project mutated while its export snapshot was being streamed. */
+export class ExportSnapshotChangedError extends Error {
+  constructor() {
+    super('export snapshot changed');
+    this.name = 'ExportSnapshotChangedError';
+  }
+}
+
+/** A page read or final snapshot check could not be completed; the archive is abandoned. */
+export class ExportStorageUnavailableError extends Error {
+  constructor() {
+    super('export storage unavailable');
+    this.name = 'ExportStorageUnavailableError';
+  }
+}
+
+export function exportChangedResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: 'The interviews changed while the export was being prepared. Try the export again.',
+      code: 'EXPORT_CHANGED',
+      retryable: true,
+    },
+    { status: 409, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+export function exportUnavailableResponse(): NextResponse {
+  return NextResponse.json(
+    { error: 'Interview storage is temporarily unavailable.', retryable: true },
+    { status: 503, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
 
 export interface AuthorizedExportContext {
   actor: Extract<Actor, { kind: 'person' }>;

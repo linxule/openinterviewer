@@ -3,26 +3,23 @@
 import { describe, expect, it } from 'vitest';
 import { toGeminiResponseSchema } from '@/lib/providers/gemini';
 import {
-  aggregateSynthesisResponseSchema,
   explorationResponseSchema,
   followupStudyResponseSchema,
-  interviewResponseSchema,
   interviewerReplySchema,
-  synthesisResponseSchema,
   type ProviderJsonSchema,
 } from '@/lib/providerSchemas';
+import { crossCaseResponseSchema, readingResponseSchema } from '@/lib/reading/schemas';
 
 // Gemini's Interactions API rejects response_format schemas containing these
 // JSON Schema keywords with a 400. They are re-enforced server-side by
-// src/lib/providerValidation.ts, so stripping them from the Gemini-bound wire
-// schema loses no safety. See src/lib/providers/gemini.ts.
+// src/lib/providerValidation.ts and src/lib/reading/validate.ts, so stripping
+// them from the Gemini-bound wire schema loses no safety.
 const REJECTED_KEYWORDS = ['maxLength', 'minimum', 'maximum', 'minItems', 'maxItems'] as const;
 
 const SCHEMAS: Record<string, ProviderJsonSchema> = {
   interviewerReplySchema,
-  interviewResponseSchema,
-  synthesisResponseSchema,
-  aggregateSynthesisResponseSchema,
+  readingResponseSchema: readingResponseSchema([{ id: 'workload', label: 'Workload', definition: 'Time and tasks', addedBy: 'person-ada' }]),
+  crossCaseResponseSchema,
   explorationResponseSchema,
   followupStudyResponseSchema,
 };
@@ -40,8 +37,6 @@ function collectKeys(value: unknown, keys: Set<string>): void {
   }
 }
 
-// Deep copy that also strips the three rejected keywords, used as an
-// independent expectation to deep-equal the sanitizer's output against.
 function stripExpected(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripExpected);
@@ -82,66 +77,25 @@ describe('toGeminiResponseSchema', () => {
     });
   }
 
-  it('preserves additionalProperties: false, required, and enum where present', () => {
-    const sanitized = toGeminiResponseSchema(interviewResponseSchema);
-    expect(sanitized).toMatchObject({
-      additionalProperties: false,
-      required: [
-        'message',
-        'questionAddressed',
-        'phaseTransition',
-        'profileUpdates',
-        'shouldConclude',
-      ],
-    });
-    const sanitizedTyped = sanitized as {
+  it('preserves additionalProperties: false, required, and enum on interviewerReplySchema', () => {
+    const sanitized = toGeminiResponseSchema(interviewerReplySchema) as {
+      additionalProperties: boolean;
+      required: string[];
       properties: {
-        phaseTransition: { enum: unknown[] };
-        profileUpdates: { maxItems?: number; items: { required: unknown[] } };
+        next: { enum: unknown[] };
+        profile: { maxItems?: number; items: { required: unknown[] } };
       };
     };
-    expect(sanitizedTyped.properties.phaseTransition.enum).toEqual([
-      'background',
-      'core-questions',
-      'exploration',
-      'feedback',
-      'wrap-up',
-      null,
-    ]);
-    expect(sanitizedTyped.properties.profileUpdates.maxItems).toBeUndefined();
-    expect(sanitizedTyped.properties.profileUpdates.items.required).toEqual([
-      'fieldId',
-      'value',
-      'status',
-    ]);
-  });
-
-  it('preserves additionalProperties: false in the synthesis schema evidenceRefs', () => {
-    const sanitized = toGeminiResponseSchema(synthesisResponseSchema) as {
-      properties: {
-        themes: {
-          items: {
-            additionalProperties: boolean;
-            properties: {
-              evidenceRefs: { maxItems?: number; items: { additionalProperties: boolean } };
-            };
-          };
-        };
-      };
-    };
-    expect(sanitized.properties.themes.items.additionalProperties).toBe(false);
-    expect(sanitized.properties.themes.items.properties.evidenceRefs.maxItems).toBeUndefined();
-    expect(
-      sanitized.properties.themes.items.properties.evidenceRefs.items.additionalProperties
-    ).toBe(false);
+    expect(sanitized.additionalProperties).toBe(false);
+    expect(sanitized.required).toEqual(['next', 'text', 'asks', 'covered', 'revisit', 'profile']);
+    expect(sanitized.properties.next.enum).toEqual(['continue', 'end']);
+    expect(sanitized.properties.profile.maxItems).toBeUndefined();
+    expect(sanitized.properties.profile.items.required).toEqual(['fieldId', 'value', 'status']);
   });
 
   it('confirms the source schemas actually contain rejected keywords (sanity check)', () => {
     const keys = new Set<string>();
-    collectKeys(synthesisResponseSchema, keys);
-    collectKeys(aggregateSynthesisResponseSchema, keys);
-    collectKeys(explorationResponseSchema, keys);
-    collectKeys(followupStudyResponseSchema, keys);
+    for (const schema of Object.values(SCHEMAS)) collectKeys(schema, keys);
     for (const rejected of REJECTED_KEYWORDS) {
       expect(keys.has(rejected)).toBe(true);
     }

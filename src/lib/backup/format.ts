@@ -1,7 +1,7 @@
-// Operational backup format v2. Format v1/schema v1 remains
-// importable as an explicitly notebook-free legacy workspace. Separate from the researcher
-// ZIP export: it carries every authoritative WorkspaceStore record family so a
-// quiesced workspace can be imported into a fresh isolated object.
+// Operational backup format v6. Released formats 1..5 remain importable and
+// convert legacy 5.x rows into Schema 6 on finalize. Separate from the
+// researcher ZIP export: it carries every authoritative WorkspaceStore record
+// family so a quiesced workspace can be imported into a fresh isolated object.
 //
 // A backup is a sequence of JSON records, one per line:
 //   {"kind":"chunk", family, index, watermark, sha256, rows}   (repeated)
@@ -17,7 +17,7 @@
 // Self-contained (no imports, erasable TypeScript only) so a Node operator
 // script can load it with type stripping, and the Durable Object can share it.
 
-export const BACKUP_FORMAT_VERSION = 5;
+export const BACKUP_FORMAT_VERSION = 6;
 /** Rows per chunk the writer and importer accept. */
 export const BACKUP_MAX_CHUNK_ROWS = 500;
 
@@ -28,14 +28,20 @@ export type BackupColumn = {
   nullable: boolean;
   /** The format that added the column; a row of an older format has no such member. */
   since?: number;
+  /** The last format that carried the column; newer formats omit it. */
+  until?: number;
   /** The format from which a column required before it may be NULL. */
   nullableSince?: number;
+  /** The last format in which a column required afterwards could be NULL. */
+  nullableUntil?: number;
 };
 export type BackupFamily = {
   name: string;
   /** Primary-key columns, in keyset paging order. */
   key: ReadonlyArray<string>;
   columns: ReadonlyArray<BackupColumn>;
+  /** The last format that carried this family; newer formats omit it. */
+  until?: number;
 };
 
 function column(name: string, type: BackupColumnType, nullable: boolean, since?: number): BackupColumn {
@@ -55,13 +61,16 @@ function nullableFrom(base: BackupColumn, version: number): BackupColumn {
   return { ...base, nullable: true, nullableSince: version };
 }
 
+function droppedAfter(base: BackupColumn, version: number): BackupColumn {
+  return { ...base, until: version };
+}
+
 /**
- * Every authoritative table of WorkspaceStore schema v5, in export/import
- * order (parents before children). `schema_migrations` and
- * `schema_migration_progress` travel as the manifest's schemaVersion;
- * `operator_audit` and `login_attempts` belong to each object.
+ * Every released table across formats 1..6, in historical export/import order
+ * (parents before children). `schema_migrations` and `schema_migration_progress`
+ * travel as the manifest's schemaVersion; `operator_audit` belongs to each object.
  */
-export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
+const ALL_BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
   {
     name: 'workspace_meta',
     key: ['singleton'],
@@ -74,9 +83,17 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'studies',
     key: ['id'],
     columns: [
-      text('id'), nullableFrom(text('config_json'), 5), integer('revision'), integer('created_at'), integer('updated_at'),
-      integer('interview_count'), integer('is_locked'), integer('sample_fixture'),
-      text('project_id', true, 5), text('collecting', false, 5), integer('next_interview_number', false, 5),
+      text('id'),
+      droppedAfter(nullableFrom(text('config_json'), 5), 5),
+      integer('revision'),
+      integer('created_at'),
+      integer('updated_at'),
+      droppedAfter(integer('interview_count'), 5),
+      droppedAfter(integer('is_locked'), 5),
+      integer('sample_fixture'),
+      { ...text('project_id', false, 5), nullableUntil: 5 },
+      text('collecting', false, 5),
+      integer('next_interview_number', false, 5),
     ],
   },
   {
@@ -127,6 +144,7 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
     name: 'consents',
     key: ['session_digest'],
     columns: [text('session_digest'), text('study_id'), text('record_json'), integer('expires_at')],
+    until: 5,
   },
   {
     name: 'idempotency_receipts',
@@ -158,7 +176,7 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
       integer('created_at'), integer('updated_at'), text('status')],
   },
   { name: 'projects', key: ['id'], columns: [text('id'), text('name'), integer('created_at'), integer('updated_at')] },
-  { name: 'study_projects', key: ['study_id'], columns: [text('study_id'), text('project_id')] },
+  { name: 'study_projects', key: ['study_id'], columns: [text('study_id'), text('project_id')], until: 5 },
   {
     name: 'people',
     key: ['id'],
@@ -243,6 +261,17 @@ export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
   },
 ]);
 
+/** Every authoritative table of WorkspaceStore schema v6, in export/import order. */
+export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze(
+  ALL_BACKUP_FAMILIES
+    .filter((family) => (family.until ?? BACKUP_FORMAT_VERSION) >= BACKUP_FORMAT_VERSION)
+    .map((family) => ({
+      name: family.name,
+      key: family.key,
+      columns: backupColumnsFor(family, BACKUP_FORMAT_VERSION),
+    })),
+);
+
 // Released family sets are explicit: never infer legacy shape by subtraction.
 const V1_FAMILIES = ['workspace_meta', 'studies', 'interviews', 'analysis', 'analysis_jobs',
   'aggregates', 'participant_links', 'consents', 'idempotency_receipts', 'budget_windows',
@@ -252,27 +281,34 @@ const V3_FAMILIES = [...V2_FAMILIES, 'projects', 'study_projects'];
 const V5_FAMILIES = [...V3_FAMILIES, 'people', 'project_members', 'study_revisions', 'sessions', 'turns',
   'turn_attempts', 'analysis_runs', 'run_sources', 'readings', 'cross_case_readings', 'passages',
   'researcher_decisions', 'memos'];
-const RELEASED_FORMATS = [1, 2, 3, 4, 5] as const;
-/** Format 4 changed stored data (schema migration 4), not the family set. */
+const V6_FAMILIES = V5_FAMILIES.filter((name) => name !== 'consents' && name !== 'study_projects');
+const RELEASED_FORMATS = [1, 2, 3, 4, 5, 6] as const;
+
+/** Format 4 changed stored data (schema migration 4), not the family set; format 6 drops 5.x-only tables. */
 export function backupFamiliesForVersion(version: unknown): readonly string[] | null {
   if (version === 1) return V1_FAMILIES;
   if (version === 2) return V2_FAMILIES;
   if (version === 3 || version === 4) return V3_FAMILIES;
   if (version === 5) return V5_FAMILIES;
+  if (version === 6) return V6_FAMILIES;
   return null;
 }
 
 /** The columns a row of format `version` has, each as nullable as that format allowed. */
 export function backupColumnsFor(family: BackupFamily, version: number): ReadonlyArray<BackupColumn> {
   return family.columns
-    .filter((column) => (column.since ?? 1) <= version)
-    .map((column) => (column.nullableSince !== undefined && version < column.nullableSince ? { ...column, nullable: false } : column));
+    .filter((column) => (column.since ?? 1) <= version && (column.until ?? BACKUP_FORMAT_VERSION) >= version)
+    .map((column) => {
+      if (column.nullableSince !== undefined && version < column.nullableSince) return { ...column, nullable: false };
+      if (column.nullableUntil !== undefined && version <= column.nullableUntil) return { ...column, nullable: true };
+      return column;
+    });
 }
 
 export const BACKUP_FAMILY_NAMES: ReadonlyArray<string> = Object.freeze(BACKUP_FAMILIES.map((family) => family.name));
 
 export function backupFamily(name: unknown): BackupFamily | null {
-  return BACKUP_FAMILIES.find((family) => family.name === name) ?? null;
+  return ALL_BACKUP_FAMILIES.find((family) => family.name === name) ?? null;
 }
 
 // ---------- Canonical JSON and checksums ----------
@@ -354,7 +390,7 @@ export type BackupWatermark = { maintenanceVersion: number; mutationSeq: number 
 export type BackupChunkDescriptor = { index: number; rows: number; sha256: string };
 
 export type BackupManifest = {
-  formatVersion: 1 | 2 | 3 | 4 | typeof BACKUP_FORMAT_VERSION;
+  formatVersion: 1 | 2 | 3 | 4 | 5 | typeof BACKUP_FORMAT_VERSION;
   schemaVersion: number;
   sourceWorkspaceId: string;
   exportedAt: number;
@@ -404,9 +440,9 @@ export function importManifestOf(manifest: BackupManifest): BackupImportManifest
 }
 
 /**
- * The manifest an import request carries, validated: a complete v1/v2/v3 manifest
- * whose counts agree with its families. Returns exactly the manifest's own
- * members, so its digest equals the file trailer's manifestSha256.
+ * The manifest an import request carries, validated: a complete released
+ * manifest whose counts agree with its families. Returns exactly the manifest's
+ * own members, so its digest equals the file trailer's manifestSha256.
  */
 export function manifestFromImport(value: unknown): BackupManifest | null {
   if (!isPlainObject(value)) return null;
@@ -484,7 +520,7 @@ export type BackupWriterInput = {
 
 /**
  * Accumulates chunk descriptors while an operator script pages the
- * workspace. Families must be written in BACKUP_FAMILIES order, each as
+ * workspace. Families must be written in ALL_BACKUP_FAMILIES order, each as
  * consecutive chunks. Every page's watermark must equal the first one.
  */
 export class BackupWriter {
@@ -511,7 +547,7 @@ export class BackupWriter {
     if (!isWatermark(watermark) || !sameWatermark(watermark, this.input.watermark)) {
       throw new BackupFormatError('watermark-changed');
     }
-    const familyIndex = BACKUP_FAMILIES.indexOf(family);
+    const familyIndex = ALL_BACKUP_FAMILIES.indexOf(family);
     if (familyIndex < this.lastFamilyIndex) throw new BackupFormatError('family-order');
     this.lastFamilyIndex = familyIndex;
     if (rows.length === 0 || rows.length > BACKUP_MAX_CHUNK_ROWS) throw new BackupFormatError('chunk-invalid');
@@ -547,7 +583,7 @@ export class BackupWriter {
       sourceWorkspaceId: this.input.sourceWorkspaceId,
       exportedAt: this.input.exportedAt,
       watermark: { ...this.input.watermark },
-      families: BACKUP_FAMILIES.filter((family) => released.includes(family.name)).map((family) => {
+      families: ALL_BACKUP_FAMILIES.filter((family) => released.includes(family.name)).map((family) => {
         const entry = this.families.get(family.name) ?? { count: 0, chunks: [] };
         return { name: family.name, count: entry.count, chunks: entry.chunks };
       }),
@@ -649,7 +685,7 @@ export class BackupValidator {
       if (this.manifest) return this.reject('chunk-unexpected');
       const family = backupFamily(record.family);
       if (!family) return this.reject('family-unknown');
-      const familyIndex = BACKUP_FAMILIES.indexOf(family);
+      const familyIndex = ALL_BACKUP_FAMILIES.indexOf(family);
       if (familyIndex < this.lastFamilyIndex) return this.reject('family-order');
       this.lastFamilyIndex = familyIndex;
       if (!isWatermark(record.watermark)) return this.reject('chunk-invalid');

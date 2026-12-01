@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runInDurableObject, evictDurableObject } from 'cloudflare:test';
 import { testEnv, workspaceStub } from './helpers';
-import { MIGRATIONS } from '../../cloudflare/workspace/schema';
+import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from '../../cloudflare/workspace/schema';
 
 describe('WorkspaceStore bootstrap', () => {
   it('migrates a fresh object, adopts the configured identity and epoch, and reports ready', async () => {
@@ -24,7 +24,7 @@ describe('WorkspaceStore bootstrap', () => {
     const rows = await runInDurableObject(stub, (_instance, state) =>
       state.storage.sql.exec('SELECT version FROM schema_migrations ORDER BY version').toArray(),
     );
-    expect(rows).toEqual(MIGRATIONS.map(migration => ({ version: migration.version })));
+    expect(rows).toEqual([...MIGRATIONS.map(migration => ({ version: migration.version })), { version: CURRENT_SCHEMA_VERSION }]);
     expect(await stub.readiness()).toEqual({ status: 'ready', maintenance: 'open' });
   });
 

@@ -3,32 +3,12 @@
 // What a researcher reads when a page cannot show what they asked for: one
 // notice, in words, with what they can do about it.
 
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { Button, Notice, PageHeading, QUIET_LINK } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { MeState } from './me';
-import { endSignIn, signInHref, useAccessLogoutUrl } from './session';
+import { useAccessLogoutUrl, useSignIn } from './session';
 import { S } from './strings';
-
-/** This page's address with its query, for coming back after signing in. */
-const here = () => window.location.pathname + window.location.search;
-
-/** Signing out, and whether the last try went through. `returnTo` is where the next sign-in lands. */
-export function useSignOut() {
-  const router = useRouter();
-  const logoutUrl = useAccessLogoutUrl();
-  const [failed, setFailed] = useState(false);
-  const signOut = async (returnTo: string) => {
-    if (logoutUrl) {
-      window.location.assign(logoutUrl);
-      return;
-    }
-    if (await endSignIn()) router.push(signInHref(returnTo));
-    else setFailed(true);
-  };
-  return { signOut, failed, logoutUrl };
-}
 
 export type Blocking =
   | { status: 'signed-out' }
@@ -69,23 +49,21 @@ export function Stopped({ heading, why }: { heading: string; why: Blocking }) {
 
 export function Blocked({ why }: { why: Blocking }) {
   const router = useRouter();
-  const { signOut, failed, logoutUrl } = useSignOut();
+  const pathname = usePathname() || '/studies';
+  const logoutUrl = useAccessLogoutUrl();
+  const signIn = useSignIn();
+  const returnTo = () => pathname + (typeof window === 'undefined' ? '' : window.location.search);
   const another = logoutUrl ? (
     <a href={logoutUrl} className={QUIET_LINK}>
-      {S.signOut}
+      {S.useAnotherAccount}
     </a>
-  ) : (
-    <>
-      <Button type="button" onClick={() => void signOut(here())}>{S.useAnotherAccount}</Button>
-      {failed ? <span role="status" className="font-sans text-meta text-error">{S.signOutFailed}</span> : null}
-    </>
-  );
+  ) : null;
   const again = (onRetry: () => void) => <Button type="button" onClick={onRetry}>{S.tryAgain}</Button>;
 
   switch (why.status) {
     case 'signed-out':
       return (
-        <Notice className="mt-7" actions={<Button type="button" variant="primary" onClick={() => router.push(signInHref(here()))}>{S.signIn}</Button>}>
+        <Notice className="mt-7" actions={<Button type="button" variant="primary" onClick={() => signIn(returnTo())}>{S.signIn}</Button>}>
           {S.signedOut}
         </Notice>
       );

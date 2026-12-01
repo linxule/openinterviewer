@@ -1,32 +1,36 @@
 // The workspace's single transactional authority. One SQLite-backed object
 // per installation, selected by the server-owned WORKSPACE_ID. HTTP input never selects an
-// object, table or SQL. No provider call, credential or public SQL surface
-// lives here.
+// object, table or SQL. No provider call (except the object-owned 6.0
+// interviewer turn), credential or public SQL surface lives here.
 
 import { DurableObject } from 'cloudflare:workers';
 import type * as Port from '../../src/lib/storage/types';
-import type * as Protocol from '../../src/lib/storage/analysisProtocol';
 import { isValidRecoveryEpoch, isValidWorkspaceId } from '../../src/lib/storage/analysisProtocol';
+import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
+import type { ModelChoice } from '../../src/lib/protocol/types';
+import { upgradeProtocol, type V5Transport } from '../../src/lib/protocol/upgrade';
+import { isProviderType, validBoundedText } from '../../src/lib/providerRegistry';
 import { applyMigrations } from './migrate';
+import { MIGRATIONS } from './schema';
+import {
+  CONVERSION_VERSION,
+  ConversionRefused,
+  conversionInputsFromEnv,
+  conversionMigration,
+  type ConversionInputs,
+} from './conversion';
 import { gate, HELD_ALARM_RETRY_MS, readMeta, type OperationClass, type WorkspaceContext, type WorkspaceEnv } from './context';
-import { createProjectsStore } from './projects';
 import * as projectSteps from './projects';
-import type { ProjectsStorePort } from '../../src/lib/projects/types';
-import * as studies from './studies';
 import * as participants from './participants';
 import * as budget from './budget';
-import * as completion from './completion';
-import * as reads from './reads';
 import * as sample from './sample';
 import * as analysis from './analysis';
 import * as scheduler from './scheduler';
 import * as exporter from './exports';
 import * as operator from './operator';
-import * as login from './login';
 import * as exploration from './exploration';
 import type * as E from '../../src/lib/exploration/types';
 import type * as Rpc from './rpcTypes';
-import type { StudyListItem } from '../../src/types';
 import type * as M from '../../src/lib/storage/methods';
 import { METHOD_WRITES } from '../../src/lib/storage/methods';
 import { authorize, METHOD_ACTIONS, type AccessTarget, type Grant, type Granted, type ObjectReply, type ResearcherMethod } from './access';
@@ -55,10 +59,34 @@ const decisionTarget = ({ target }: M.SetDecisionInput): AccessTarget =>
 
 type InitState =
   | { status: 'ready' }
+  | { status: 'conversion-pending' }
   | { status: 'schema-unsupported' }
   | { status: 'unconfigured' }
   | { status: 'identity-mismatch' }
   | { status: 'uninitialized' };
+
+const CONVERSION_INPUTS_KV_KEY = 'conversion.inputs';
+
+type StoredConversionParams = {
+  defaultModel: ModelChoice;
+  transport: V5Transport;
+  readingLanguage: InterviewLanguage;
+};
+
+function parseStoredConversionParams(raw: unknown): StoredConversionParams | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  const model = candidate.defaultModel as Record<string, unknown> | null | undefined;
+  if (!model || typeof model !== 'object') return null;
+  if (!isProviderType(model.provider) || !validBoundedText(model.model)) return null;
+  if (candidate.transport !== 'cloudflare-gateway' && candidate.transport !== 'direct') return null;
+  if (!isInterviewLanguage(candidate.readingLanguage)) return null;
+  return {
+    defaultModel: { provider: model.provider, model: model.model },
+    transport: candidate.transport,
+    readingLanguage: candidate.readingLanguage,
+  };
+}
 
 /** The longest id a target may name; ids here are UUIDs, digests and short keys. */
 const MAX_TARGET_ID_CHARS = 200;
@@ -107,25 +135,48 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     };
   }
 
+  private resolveConversionInputs(conversionApplied: boolean): ConversionInputs {
+    if (conversionApplied) {
+      const saved = parseStoredConversionParams(this.ctx.storage.kv.get(CONVERSION_INPUTS_KV_KEY));
+      if (saved) return { upgradeProtocol, ...saved };
+    }
+    return conversionInputsFromEnv(this.env);
+  }
+
   private initialize(): InitState {
     const sql = this.ctx.storage.sql;
-    // Each migration and its ledger row commit together; a throw here resets
-    // the object and the next start retries (migrate.ts).
-    if (applyMigrations(this.ctx.storage).status !== 'ready') return { status: 'schema-unsupported' };
+    // Apply additive 1..5 migrations first so an unfrozen 5.x workspace can
+    // still report operator status and be transitioned to frozen.
+    const hasLedger = sql
+      .exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' LIMIT 1`)
+      .toArray().length > 0;
+    const appliedConversion = hasLedger && sql
+      .exec(`SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1`, CONVERSION_VERSION)
+      .toArray().length > 0;
+    if (!appliedConversion) {
+      const base = applyMigrations(this.ctx.storage, MIGRATIONS);
+      if (base.status !== 'ready') return { status: 'schema-unsupported' };
+    }
+    const inputs = this.resolveConversionInputs(appliedConversion);
+    try {
+      const full = applyMigrations(this.ctx.storage, [...MIGRATIONS, conversionMigration(inputs)]);
+      if (full.status !== 'ready') return { status: 'schema-unsupported' };
+      if (!appliedConversion) {
+        this.ctx.storage.kv.put(CONVERSION_INPUTS_KV_KEY, {
+          defaultModel: inputs.defaultModel,
+          transport: inputs.transport,
+          readingLanguage: inputs.readingLanguage,
+        } satisfies StoredConversionParams);
+      }
+    } catch (error) {
+      if (error instanceof ConversionRefused) return { status: 'conversion-pending' };
+      throw error;
+    }
+
     if (!readMeta(sql)) {
       const workspaceId = this.env.WORKSPACE_ID;
       const epoch = this.env.ANALYSIS_RECOVERY_EPOCH;
       const bootstrap = this.env.WORKSPACE_BOOTSTRAP;
-      // A fresh object initializes only under an explicit installer-set
-      // bootstrap state. Without it, an empty object reached through identity,
-      // jurisdiction or Worker-name drift stays uninitialized and refuses all
-      // writes instead of silently becoming an empty writable workspace. An
-      // object selected under another name never initializes as this one.
-      //
-      // A missing or malformed WORKSPACE_ID or epoch is reported apart from a
-      // name mismatch: it is what a version running before the installer's
-      // secret upload looks like, and it clears once the configuration
-      // arrives, where a mismatch needs operator repair.
       if (!isValidWorkspaceId(workspaceId) || !isValidRecoveryEpoch(epoch)) return { status: 'unconfigured' };
       if (this.ctx.id.name !== undefined && this.ctx.id.name !== workspaceId) return { status: 'identity-mismatch' };
       if (bootstrap !== 'open' && bootstrap !== 'recovery') return { status: 'uninitialized' };
@@ -144,19 +195,22 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return { status: 'ready' };
   }
 
-  private requireInitialized(): Port.WorkspaceHoldReason | null {
+  private requireInitialized(options: { allowConversionPending?: boolean } = {}): Port.WorkspaceHoldReason | null {
     if (this.initState.status === 'ready') return null;
     if (this.initState.status === 'schema-unsupported') return 'schema-unsupported';
-    // Configuration may have been supplied after the first attempt.
+    // Configuration may have arrived, or the workspace may have been frozen.
     this.initState = this.initialize();
     if (this.initState.status === 'ready') return null;
+    if (this.initState.status === 'conversion-pending') {
+      return options.allowConversionPending ? null : 'maintenance';
+    }
     if (this.initState.status === 'schema-unsupported') return 'schema-unsupported';
     if (this.initState.status === 'uninitialized') return 'workspace-uninitialized';
     if (this.initState.status === 'unconfigured') return 'workspace-unconfigured';
     return 'workspace-identity-mismatch';
   }
 
-  // ---------- Readiness ----------
+  // ---------- Readiness & researcher AI budget ----------
 
   async readiness(): Promise<Port.StoreReadiness> {
     const held = this.requireInitialized();
@@ -164,44 +218,13 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return operator.readiness(this.ws);
   }
 
-  async v5ListProjects(): ReturnType<ProjectsStorePort['list']> {
+  async admitResearcherAiRequest(input: Port.ResearcherAiAdmissionInput): Promise<Port.AdmissionOutcome> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };
-    return createProjectsStore(this.ws).list();
-  }
-
-  async readProject(input: Parameters<ProjectsStorePort['read']>[0]): ReturnType<ProjectsStorePort['read']> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return createProjectsStore(this.ws).read(input);
-  }
-
-  async v5CreateProject(input: Parameters<ProjectsStorePort['create']>[0]): ReturnType<ProjectsStorePort['create']> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return createProjectsStore(this.ws).create(input);
-  }
-
-  async v5RenameProject(input: Parameters<ProjectsStorePort['rename']>[0]): ReturnType<ProjectsStorePort['rename']> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return createProjectsStore(this.ws).rename(input);
-  }
-
-  async v5DeleteProject(input: Parameters<ProjectsStorePort['delete']>[0]): ReturnType<ProjectsStorePort['delete']> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return createProjectsStore(this.ws).delete(input);
-  }
-
-  async assignStudyProject(input: Parameters<ProjectsStorePort['assignStudy']>[0]): ReturnType<ProjectsStorePort['assignStudy']> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return createProjectsStore(this.ws).assignStudy(input);
+    return budget.admitResearcherAiRequest(this.ws, input);
   }
 
   // ---------- 6.0 methods ----------
-  // The 5.x methods named v5… are the ones the switch-over deletes.
 
   /**
    * The hold, then one transaction that checks the workspace's maintenance
@@ -438,189 +461,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return this.open(input, conversation.admitTranscription);
   }
 
-  // ---------- Studies ----------
-
-  async getStudy(input: Rpc.StudyIdInput): Promise<Port.StudyLoadResult> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return studies.getStudy(this.ws, input);
-  }
-
-  async v5ListStudies(
-    input: studies.ListStudiesRequest,
-  ): Promise<Port.CollectionLoadResult<Rpc.StoredStudy | StudyListItem> | studies.ListStudiesPage> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return studies.listStudies(this.ws, input);
-  }
-
-  async createStudy(input: Port.CreateStudyInput): Promise<Port.CreateStudyOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return studies.createStudy(this.ws, input);
-  }
-
-  async replaceStudyConfig(input: Rpc.ReplaceStudyConfigInput): Promise<Port.StudyMutationOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return studies.replaceStudyConfig(this.ws, input);
-  }
-
-  async setStudyLinksEnabled(input: Rpc.SetLinksEnabledInput): Promise<Port.StudyMutationOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return studies.setStudyLinksEnabled(this.ws, input);
-  }
-
-  async v5DeleteStudy(input: Rpc.DeleteStudyInput): Promise<Port.DeleteStudyOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held, success: false };
-    return studies.deleteStudy(this.ws, input);
-  }
-
-  // ---------- Participant links, consent, admission ----------
-
-  async createParticipantLink(input: Rpc.CreateLinkRecordInput): Promise<Rpc.CreateLinkRecordOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return participants.createParticipantLink(this.ws, input);
-  }
-
-  async getParticipantLink(input: Rpc.GetLinkInput): Promise<Port.LinkLoadOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return participants.getParticipantLink(this.ws, input);
-  }
-
-  async listParticipantLinks(input: Rpc.ListLinksInput): Promise<Port.LinkListOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return participants.listParticipantLinks(this.ws, input);
-  }
-
-  async revokeParticipantLink(input: Rpc.RevokeLinkInput): Promise<Port.LinkRevokeOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return participants.revokeParticipantLink(this.ws, input);
-  }
-
-  async recordConsent(input: Rpc.ConsentInput): Promise<Port.RecordConsentOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return participants.recordConsent(this.ws, input);
-  }
-
-  async verifyConsent(input: Rpc.ConsentInput): Promise<Port.VerifyConsentOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return participants.verifyConsent(this.ws, input);
-  }
-
-  async admitParticipantRequest(input: Port.AdmissionInput): Promise<Port.AdmissionOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return participants.admitParticipantRequest(this.ws, input);
-  }
-
-  async admitResearcherAiRequest(input: Port.ResearcherAiAdmissionInput): Promise<Port.AdmissionOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return budget.admitResearcherAiRequest(this.ws, input);
-  }
-
-  // ---------- Completion ----------
-
-  async persistCompletedInterview(input: Rpc.PersistInput): Promise<Port.PersistCompletedInterviewOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return completion.persistCompletedInterview(this.ws, input);
-  }
-
-  // ---------- Reads ----------
-
-  async getInterview(input: Rpc.InterviewIdInput): Promise<Port.InterviewLoadResult> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return reads.getInterview(this.ws, input);
-  }
-
-  async v5ListInterviews(input: Port.ListInterviewsInput): Promise<Port.CollectionLoadResult<Rpc.StoredInterview>> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return reads.listInterviews(this.ws, input);
-  }
-
-  async getAggregate(input: Rpc.StudyIdInput): Promise<Port.AggregateLoadResult> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return reads.getAggregate(this.ws, input);
-  }
-
-  async saveAggregate(input: Rpc.SaveAggregateInput): Promise<Port.SaveAggregateOutcome> {
-    if (this.requireInitialized()) return 'held';
-    return reads.saveAggregate(this.ws, input);
-  }
-
-  async readAggregateInputs(input: Rpc.AggregateInputsInput): Promise<Rpc.AggregateInputsOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return reads.readAggregateInputs(this.ws, input);
-  }
-
-  // ---------- Sample workspace ----------
-
-  async seedSampleWorkspace(input: Port.SeedSampleInput): Promise<Port.SeedSampleOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return sample.seedSampleWorkspace(this.ws, input);
-  }
-
-  async clearSampleWorkspace(input: Port.ClearSampleInput & { now: number }): Promise<Port.ClearSampleOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return sample.clearSampleWorkspace(this.ws, input);
-  }
-
-  // ---------- Durable analysis (researcher API) ----------
-
-  async acceptAnalysisRetry(input: Protocol.AcceptAnalysisRetryInput): Promise<Protocol.AcceptAnalysisRetryOutcome> {
-    const held = this.requireInitialized();
-    if (held) return { status: 'held', reason: held };
-    return analysis.acceptAnalysisRetry(this.ws, input);
-  }
-
-  async readAnalysisStatus(input: Rpc.AnalysisStatusInput): Promise<Protocol.ReadAnalysisStatusOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return analysis.readAnalysisStatus(this.ws, input);
-  }
-
-  // ---------- Durable analysis (Queue consumer only) ----------
-
-  async claimAnalysisJob(input: Protocol.ClaimAnalysisJobInput): Promise<Protocol.ClaimAnalysisJobOutcome> {
-    if (this.requireInitialized()) return { status: 'held' };
-    return analysis.claimAnalysisJob(this.ws, input);
-  }
-
-  async markAnalysisStarted(input: Protocol.MarkStartedInput): Promise<Protocol.MarkStartedOutcome> {
-    if (this.requireInitialized()) return { status: 'held' };
-    return analysis.markAnalysisStarted(this.ws, input);
-  }
-
-  async finishAnalysisJob(input: Protocol.FinishAnalysisJobInput): Promise<Protocol.FinishAnalysisJobOutcome> {
-    if (this.requireInitialized()) return { status: 'held' };
-    return analysis.finishAnalysisJob(this.ws, input);
-  }
-
-  // ---------- Researcher export (snapshot-fenced paging) ----------
-
-  async beginExport(input: Rpc.BeginExportInput): Promise<Rpc.BeginExportOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return exporter.beginExport(this.ws, input);
-  }
-
-  async readExportPage(input: Rpc.ExportPageInput): Promise<Rpc.ExportPageOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return exporter.readExportPage(this.ws, input);
-  }
-
-  async verifyExportSequence(input: Rpc.ExportSequenceInput): Promise<Rpc.ExportSequenceOutcome> {
-    if (this.requireInitialized()) return { status: 'unavailable' };
-    return exporter.verifyExportSequence(this.ws, input);
-  }
-
-  // ---------- Operator surface (OPS) ----------
+  // Exploration notebook
 
   async reserveExploration(input: E.ExplorationReservation): Promise<E.ExplorationReserveOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
@@ -662,16 +503,22 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return exploration.settleFollowupDraft(this.ws, input);
   }
 
+  // ---------- Operator surface (OPS) ----------
+
   async operatorStatus(): Promise<Rpc.OperatorStatusOutcome> {
-    const held = this.requireInitialized();
+    const held = this.requireInitialized({ allowConversionPending: true });
     if (held) return { status: 'held', reason: held };
     return operator.operatorStatus(this.ws);
   }
 
   async transitionMaintenance(input: Rpc.MaintenanceTransitionInput): Promise<Rpc.MaintenanceTransitionOutcome> {
-    const held = this.requireInitialized();
+    const held = this.requireInitialized({ allowConversionPending: true });
     if (held) return { status: 'held', reason: held };
-    return operator.transitionMaintenance(this.ws, input);
+    const outcome = await operator.transitionMaintenance(this.ws, input);
+    if ((outcome.status === 'transitioned' || outcome.status === 'already') && outcome.state === 'frozen') {
+      this.initState = this.initialize();
+    }
+    return outcome;
   }
 
   async exportBackupPage(input: Rpc.BackupPageInput): Promise<Rpc.BackupPageOutcome> {
@@ -712,22 +559,6 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
         this.ctx.abort('point-in-time restore scheduled');
       })
       .catch(() => undefined);
-  }
-
-  // ---------- Researcher sign-in budget ----------
-  // Every maintenance state and every epoch/identity hold allows these, so an
-  // operator can sign in to a frozen, recovering or held workspace. Only a
-  // schema this build cannot read refuses: the table may not exist there.
-  // Admission counts the attempt atomically before the password is compared.
-
-  async admitLoginAttempt(input: Rpc.LoginAttemptInput): Promise<Rpc.LoginAdmitOutcome> {
-    if (this.requireInitialized() === 'schema-unsupported') return { status: 'held', reason: 'schema-unsupported' };
-    return login.admitLoginAttempt(this.ws, input);
-  }
-
-  async refundLoginAttempt(input: Rpc.LoginAttemptInput): Promise<Rpc.LoginRefundOutcome> {
-    if (this.requireInitialized() === 'schema-unsupported') return { status: 'held', reason: 'schema-unsupported' };
-    return login.refundLoginAttempt(this.ws, input);
   }
 
   // ---------- The single alarm ----------

@@ -2,7 +2,6 @@ import type { ExplorationProviderInput, ExplorationProviderPayload } from '../ex
 import Anthropic from '@anthropic-ai/sdk';
 import {
   AIProvider,
-  buildInterviewSystemPrompt,
   cleanJSON,
   type ProviderResult,
   type Served,
@@ -10,22 +9,9 @@ import {
 } from '../ai';
 import { gatewayFetch, type ProviderEndpoint } from './endpoint';
 import {
-  buildAggregateSynthesisPrompt,
   buildExplorationPrompt,
   explorationSystemPrompt,
-  buildGreetingPrompt,
-  buildSynthesisPrompt,
 } from '../prompts';
-import {
-  type AggregateSynthesisResult,
-  type AIInterviewResponse,
-  type BehaviorData,
-  type InterviewMessage,
-  type ParticipantProfile,
-  type QuestionProgress,
-  type StudyConfig,
-  type SynthesisResult,
-} from '@/types';
 import {
   ProviderFailure,
   ProviderTimeoutError,
@@ -33,37 +19,17 @@ import {
   providerCallError,
   withProviderDeadline,
 } from '../providerErrors';
+import { validateExplorationPayload } from '../providerValidation';
+import { explorationResponseSchema, type ProviderJsonSchema } from '../providerSchemas';
 import {
-  validateAggregateSynthesisPayload,
-  validateExplorationPayload,
-  validateFollowupStudy,
-  validateInterviewResponse,
-  validateSynthesisResult,
-  type FollowupStudy,
-} from '../providerValidation';
-import {
-  aggregateSynthesisResponseSchema,
-  explorationResponseSchema,
-  followupStudyResponseSchema,
-  interviewResponseSchema,
-  synthesisResponseSchema,
-  type ProviderJsonSchema,
-} from '../providerSchemas';
-import {
-  buildFollowupPrompt,
   execution,
   cappedDeadlineMs,
-  GREETING_MAX_OUTPUT_TOKENS,
-  GREETING_DEADLINE_MS,
-  INTERVIEW_DEADLINE_MS,
   providerResult,
+  resolveSynthesisModel,
   servedExecution,
-  SYNTHESIS_DEADLINE_MS,
-  type AggregateSynthesisPayload,
 } from './shared';
-import { ANALYSIS_EFFORT, conversationEffort, GREETING_EFFORT, type ReasoningEffort } from './effort';
+import { ANALYSIS_EFFORT, type ReasoningEffort } from './effort';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
-import { resolveSynthesisModel } from './synthesisModel';
 
 // Keywords Claude structured outputs refuses with 400 invalid_request_error
 // (observed 24 September 2026, claude-sonnet-5: "For 'integer' type, property
@@ -209,108 +175,11 @@ export class ClaudeProvider implements AIProvider {
     };
   }
 
-  async generateInterviewResponse(
-    history: InterviewMessage[],
-    studyConfig: StudyConfig,
-    participantProfile: ParticipantProfile | null,
-    questionProgress: QuestionProgress,
-  ): Promise<AIInterviewResponse> {
-    const response = await this.createStructured({
-      model: this.model,
-      messages: this.toMessages(history),
-      schema: interviewResponseSchema,
-      system: buildInterviewSystemPrompt(
-        studyConfig,
-        participantProfile,
-        questionProgress,
-      ),
-      effort: conversationEffort(studyConfig),
-      maxTokens: 4096,
-      deadlineMs: INTERVIEW_DEADLINE_MS,
-      operation: 'interview',
-    });
-    return this.parseStructured(response, 'interview', validateInterviewResponse);
-  }
-
-  async getInterviewGreeting(studyConfig: StudyConfig): Promise<string> {
-    let response;
-    try {
-      response = await withProviderDeadline(GREETING_DEADLINE_MS, (signal) =>
-        this.client.messages.create({
-          model: this.model,
-          max_tokens: GREETING_MAX_OUTPUT_TOKENS,
-          messages: [{ role: 'user', content: buildGreetingPrompt(studyConfig) }],
-          ...reasoningMembers(this.model, GREETING_EFFORT),
-        }, {
-          signal,
-          timeout: GREETING_DEADLINE_MS,
-          maxRetries: 0,
-        })
-      );
-    } catch (error) {
-      if (error instanceof ProviderTimeoutError || error instanceof ProviderFailure) throw error;
-      throw providerCallError('claude', 'greeting', error);
-    }
-
-    const text = this.responseText(response);
-    if (!text) throw new ProviderFailure('invalid-response', 'Claude greeting returned no text');
-    return text;
-  }
-
-  async synthesizeInterview(
-    history: InterviewMessage[],
-    studyConfig: StudyConfig,
-    behaviorData: BehaviorData,
-    participantProfile: ParticipantProfile | null,
-    deadlineMs?: number,
-  ): Promise<ProviderResult<SynthesisResult>> {
-    const requestedModel = resolveSynthesisModel(studyConfig);
-    const response = await this.createStructured({
-      model: requestedModel,
-      messages: [{
-        role: 'user',
-        content: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
-      }],
-      schema: synthesisResponseSchema,
-      effort: ANALYSIS_EFFORT,
-      maxTokens: 8192,
-      deadlineMs: cappedDeadlineMs(deadlineMs, SYNTHESIS_DEADLINE_MS),
-      operation: 'synthesis',
-    });
-    const value = this.parseStructured(response, 'synthesis', validateSynthesisResult);
-    return providerResult(value, execution('claude', requestedModel, response.model));
-  }
-
-  async synthesizeAggregate(
-    studyConfig: StudyConfig,
-    syntheses: SynthesisResult[],
-    interviewCount: number,
-  ): Promise<ProviderResult<AggregateSynthesisPayload>> {
-    const requestedModel = resolveSynthesisModel(studyConfig);
-    const response = await this.createStructured({
-      model: requestedModel,
-      messages: [{
-        role: 'user',
-        content: buildAggregateSynthesisPrompt(studyConfig, syntheses, interviewCount),
-      }],
-      schema: aggregateSynthesisResponseSchema,
-      effort: ANALYSIS_EFFORT,
-      maxTokens: 12_000,
-      deadlineMs: SYNTHESIS_DEADLINE_MS,
-      operation: 'aggregate-synthesis',
-    });
-    const value = this.parseStructured(
-      response,
-      'aggregate-synthesis',
-      validateAggregateSynthesisPayload,
-    );
-    return providerResult(value, execution('claude', requestedModel, response.model));
-  }
-
   async exploreStudy(
     input: ExplorationProviderInput,
     deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>> {
+    const resolvedDeadline = cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS);
     const requestedModel = resolveSynthesisModel(input.studyConfig);
     const response = await this.createStructured({
       model: requestedModel,
@@ -319,39 +188,11 @@ export class ClaudeProvider implements AIProvider {
       schema: explorationResponseSchema,
       effort: ANALYSIS_EFFORT,
       maxTokens: 12_000,
-      deadlineMs: cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS),
+      deadlineMs: resolvedDeadline,
       operation: 'exploration',
     });
     const value = this.parseStructured(response, 'exploration', validateExplorationPayload);
     return providerResult(value, execution('claude', requestedModel, response.model));
-  }
-
-  async generateFollowupStudy(
-    parentConfig: StudyConfig,
-    synthesis: AggregateSynthesisResult,
-  ): Promise<ProviderResult<FollowupStudy>> {
-    const requestedModel = resolveSynthesisModel(parentConfig);
-    const response = await this.createStructured({
-      model: requestedModel,
-      messages: [{ role: 'user', content: buildFollowupPrompt(parentConfig, synthesis) }],
-      schema: followupStudyResponseSchema,
-      effort: ANALYSIS_EFFORT,
-      maxTokens: 4096,
-      deadlineMs: SYNTHESIS_DEADLINE_MS,
-      operation: 'follow-up',
-    });
-    const value = this.parseStructured(response, 'follow-up', validateFollowupStudy);
-    return providerResult(value, execution('claude', requestedModel, response.model));
-  }
-
-  private toMessages(history: InterviewMessage[]): Anthropic.MessageParam[] {
-    if (history.length === 0) {
-      return [{ role: 'user', content: 'Please continue the interview.' }];
-    }
-    return history.map((message) => ({
-      role: message.role === 'ai' ? 'assistant' : 'user',
-      content: message.role === 'system' ? `[System event] ${message.content}` : message.content,
-    }));
   }
 
   private responseText(response: Anthropic.Message): string | undefined {

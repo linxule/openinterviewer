@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
-import StudiesPage from '@/app/(researcher)/studies/page.v6';
+import StudiesPage from '@/app/(researcher)/studies/page';
 import { CHEN, DANA_EMAIL, fixturePorts } from '@/app/dev/shell/fixtures';
 import type { ResearcherPorts } from '@/components/shell/ports';
 import { navigation } from './navigation';
-import { renderPage } from './render';
+import { renderPage, SHELL_LOGOUT_URL } from './render';
 
 vi.mock('next/navigation', async () => (await import('./navigation')).navigationMock());
 
@@ -103,17 +103,17 @@ describe('the Studies list', () => {
     open({ ...ports, studies: { ...ports.studies, listProjects: async () => ({ status: 'signed-out' }) } });
     expect(await screen.findByText('You’ve been signed out.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(navigation.push).toHaveBeenCalledWith('/login?redirect=%2F');
+    expect(navigation.push).toHaveBeenCalledWith('/studies');
     expect(screen.queryByText(/Storage Not Configured|could not be loaded/i)).not.toBeInTheDocument();
     // The bar no longer claims anyone is signed in.
     expect(within(screen.getByRole('banner')).queryByText('Ana Silva')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 
   it('tells someone with no project which address to give an owner, and asks them for nothing', async () => {
     open(fixturePorts('stranger'));
     expect(await screen.findByText(`You’re signed in as ${DANA_EMAIL}; ask the project owner to add that address.`)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use another account' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Use another account' })).toHaveAttribute('href', SHELL_LOGOUT_URL);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create project' })).not.toBeInTheDocument();
   });

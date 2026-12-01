@@ -1,15 +1,14 @@
 // Resolves verified researcher authority, 6.0 WorkspaceMethods, provider keys,
-// and person-scoped researcher AI budgets for /api/studies/[id]/followup and /ask.
+// and person-scoped researcher AI budgets for /api/studies/[id]/{try,followup,ask}.
 
 import { NextResponse } from 'next/server';
-import { sha256Hex } from '@/lib/digest';
 import { noStoreJson } from '@/lib/noStoreJson';
 import { PROVIDER_KEY_NAMES } from '@/lib/providerRegistry';
 import type { AIProviderKeys } from '@/lib/providers';
 import { resolveProviderRoute } from '@/lib/providers/endpoint';
 import { logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
-import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
+import { personAiCounters } from '@/lib/researcherAiBudget';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
@@ -19,7 +18,7 @@ import {
   resolveWorkspaceStore,
   WorkspaceStoreUnavailableError,
 } from '@/lib/storage/resolve';
-import { RESEARCHER_AI_KEY_PREFIX, type WorkspaceStorePort } from '@/lib/storage/types';
+import type { ResearcherAiOperation, WorkspaceHoldReason, WorkspaceStorePort } from '@/lib/storage/types';
 
 export type ResolvedAnalysisRoute =
   | {
@@ -96,32 +95,26 @@ export async function resolveAnalysisRoute(
 export type PersonBudgetOutcome =
   | { status: 'admitted' }
   | { status: 'limited'; retryAfterSeconds: number }
+  | { status: 'held'; reason: WorkspaceHoldReason }
   | { status: 'unavailable' };
 
 export async function chargePersonAiBudget(
-  store: WorkspaceStorePort,
-  operation: 'followup' | 'exploration',
+  store: Pick<WorkspaceStorePort, 'admitResearcherAiRequest'>,
+  operation: ResearcherAiOperation,
   actor: PersonActor,
 ): Promise<PersonBudgetOutcome> {
-  const policy = RESEARCHER_AI_POLICY[operation];
-  const personSubject = await sha256Hex(`researcher-person\u0000${actor.email}`);
+  const counters = await personAiCounters(actor.email, operation);
   const outcome = await store.admitResearcherAiRequest({
     operation,
-    counters: [
-      {
-        key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:person:${policy.session.windowSeconds}:${personSubject}`,
-        ...policy.session,
-      },
-      {
-        key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:researcher:${policy.researcher.windowSeconds}:workspace`,
-        ...policy.researcher,
-      },
-    ],
+    counters,
     now: Date.now(),
   });
   if (outcome.status === 'admitted') return { status: 'admitted' };
   if (outcome.status === 'limited') {
     return { status: 'limited', retryAfterSeconds: outcome.retryAfterSeconds };
+  }
+  if (outcome.status === 'held') {
+    return { status: 'held', reason: outcome.reason };
   }
   return { status: 'unavailable' };
 }

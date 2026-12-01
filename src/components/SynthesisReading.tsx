@@ -276,8 +276,7 @@ export function AggregateReading({ synthesis, interviewIndex, openNotes, onNoteO
                                 {`${participantLabel(entry.participantNumber)} · turn ${entry.ref.turnIndex}`}
                               </Coordinate>
                               <Link
-                                href={`/dashboard/interview/${encodeURIComponent(entry.ref.interviewId!)}`
-                                  + `?studyId=${encodeURIComponent(synthesis.studyId)}&turn=${entry.ref.turnIndex}`}
+                                href={`/studies/${encodeURIComponent(synthesis.studyId)}/interviews/${entry.participantNumber}#turn-${entry.ref.turnIndex}`}
                                 className="mt-2 block font-sans text-[13px] text-action underline underline-offset-2"
                               >
                                 {`Read in ${participantLabel(entry.participantNumber)}'s transcript`}

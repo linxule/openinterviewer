@@ -1,17 +1,17 @@
 // Fault cuts no other workers test covers: the throw-after-alarm rollback on
 // the production object's own storage, the bootstrap metadata write that
-// follows the migrations, and the watchdog's per-job epoch fence. Real workerd
+// follows the migrations, and the watchdog's per-run epoch fence. Real workerd
 // SQLite and alarms.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { testEnv, workspaceStub } from './helpers';
-import { MIGRATIONS } from '../../cloudflare/workspace/schema';
+import { CONVERSION_SCHEMA_VERSION, MIGRATIONS } from '../../cloudflare/workspace/schema';
 import {
-  analysisRow,
   captureQueue,
   currentAlarm,
   installProviderFixture,
   jobRow,
+  OWNER_ACTOR,
   resetWorkspace,
   seedJob,
   sqlRun,
@@ -64,8 +64,6 @@ describe('bootstrap metadata after the migrations', () => {
   it('an object whose migrations committed but whose metadata insert never ran initializes it on the next start without re-running migrations', async () => {
     const stub = workspaceStub();
     expect(await stub.readiness()).toEqual({ status: 'ready', maintenance: 'open' });
-    // The durable state a process death between applyMigrations and the
-    // first workspace_meta insert leaves behind: schema and ledger, no metadata.
     await runInDurableObject(stub, (_instance, state) => {
       state.storage.sql.exec(`DELETE FROM workspace_meta`);
     });
@@ -81,24 +79,28 @@ describe('bootstrap metadata after the migrations', () => {
       activated_epoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
       maintenance_state: 'open',
     }]);
-    expect(after.ledger).toEqual(MIGRATIONS.map(migration => ({ version: migration.version })));
+    expect(after.ledger).toEqual([
+      ...MIGRATIONS.map((migration) => ({ version: migration.version })),
+      { version: CONVERSION_SCHEMA_VERSION },
+    ]);
   });
 });
 
 describe('watchdog epoch fence', () => {
-  it('a due job still carrying another recovery epoch is settled recovery-required by the alarm, never dispatched', async () => {
+  it('a due run still carrying another recovery epoch is settled recovery-required by the alarm, never dispatched', async () => {
     const job = await seedJob();
     const provider = installProviderFixture({ kind: 'success' });
-    // A restored row that escaped activation: it may already have executed.
-    await sqlRun(`UPDATE analysis_jobs SET recovery_epoch = ?, next_due_at = ? WHERE job_id = ?`, OTHER_EPOCH, Date.now() - 1, job.jobId);
+    await sqlRun(`UPDATE analysis_runs SET recovery_epoch = ?, next_due_at = ? WHERE id = ?`, OTHER_EPOCH, Date.now() - 1, job.runId);
     expect(await currentAlarm()).not.toBeNull();
     expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
 
     expect(queue.messages).toEqual([]);
     expect(provider.requests).toHaveLength(0);
-    expect(await jobRow(job.jobId)).toMatchObject({ state: 'recovery-required', failure_kind: 'timeout', next_due_at: null });
-    expect(await analysisRow(job.interviewId)).toMatchObject({ status: 'failed', failure_kind: 'timeout', recovery_required: 1 });
-    expect(await workspaceStub().readAnalysisStatus({ studyId: job.studyId, interviewId: job.interviewId }))
-      .toEqual({ status: 'ok', body: { status: 'failed', generation: 1, failureKind: 'timeout', recoveryRequired: true } });
+    expect(await jobRow(job.runId)).toMatchObject({ state: 'recovery-required', failure_kind: 'timeout', next_due_at: null });
+    const readings = await workspaceStub().listReadings({ actor: OWNER_ACTOR, interviewId: job.interviewId });
+    expect(readings).toMatchObject({
+      status: 'readings',
+      readings: [{ runId: job.runId, generation: 1, state: 'recovery-required' }],
+    });
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-// on the Cloudflare target: every native adapter is constructed with an
+// On the Cloudflare target: every native adapter is constructed with an
 // explicit endpoint, so the SDKs' environment defaults (base URL, bearer
 // token, organization/project, Vertex selection) can never move or change a
 // request, and a missing key never falls back to process.env. Real SDKs; only
@@ -21,11 +21,12 @@ import {
   withExactGatewayHeaders,
 } from '@/lib/providers/endpoint';
 import { GeminiProvider } from '@/lib/providers/gemini';
-import { getInterviewProvider } from '@/lib/providers';
+import { providerFor } from '@/lib/providers';
 import { OpenAIProvider } from '@/lib/providers/openai';
 import { OpenRouterProvider } from '@/lib/providers/openrouter';
+import { followupStudyResponseSchema } from '@/lib/providerSchemas';
+import { validateFollowupStudy } from '@/lib/providerValidation';
 import type { AIProviderType } from '@/types';
-import { makeStudyConfig } from '../fixtures/models';
 import { CLOUDFLARE_SDK_OVERRIDE_NAMES } from '../../scripts/check-setup.mjs';
 
 // What a stray Worker var or secret could set. The SDKs read these when
@@ -68,10 +69,7 @@ const ADAPTERS = {
   openai: OpenAIProvider,
   gemini: GeminiProvider,
   openrouter: OpenRouterProvider,
-} satisfies Record<AIProviderType, unknown>;
-
-const behavior = { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] };
-const history = [{ id: 'm1', role: 'user' as const, content: 'Hello', timestamp: 1 }];
+} satisfies Record<AIProviderType, new (model: string, key: string, endpoint: ReturnType<typeof providerEndpoint>) => AIProvider>;
 
 type Captured = { url: string; headers: Record<string, string> };
 let captured: Captured[] = [];
@@ -109,9 +107,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function firstRequest(provider: AIProvider, type: AIProviderType): Promise<Captured> {
+async function firstRequest(provider: AIProvider): Promise<Captured> {
   await provider
-    .synthesizeInterview(history, makeStudyConfig({ aiProvider: type, aiModel: MODELS[type] }), behavior, null)
+    .structured(
+      {
+        system: 'System prompt.',
+        input: 'Input prompt.',
+        schema: followupStudyResponseSchema,
+        schemaName: 'followup_study',
+        effort: 'medium',
+        maxOutputTokens: 2_048,
+        deadlineMs: 30_000,
+        operation: 'followup',
+      },
+      validateFollowupStudy,
+    )
     .then(() => undefined, () => undefined);
   expect(captured.length).toBeGreaterThanOrEqual(1);
   return captured[0];
@@ -208,7 +218,7 @@ describe('provider endpoint seams', () => {
 describe.each(Object.keys(ADAPTERS) as AIProviderType[])('%s adapter with an explicit endpoint', (type) => {
   it('sends to the installation\'s gateway whatever the SDK environment variables say', async () => {
     const Adapter = ADAPTERS[type];
-    const request = await firstRequest(new Adapter(MODELS[type], KEYS[type], providerEndpoint(type, GATEWAY_ROUTE)), type);
+    const request = await firstRequest(new Adapter(MODELS[type], KEYS[type], providerEndpoint(type, GATEWAY_ROUTE)));
     expect(request.url).toBe(gatewayRequestUrl(type));
     expect(request.headers).not.toHaveProperty('openai-organization');
     expect(request.headers).not.toHaveProperty('openai-project');
@@ -226,7 +236,7 @@ describe('Cloudflare provider factory', () => {
   ] as const)('refuses a missing %s key instead of reading %s from process.env', (type, envName) => {
     process.env[envName] = `synthetic-process-env-${type}-key`;
     try {
-      expect(() => getInterviewProvider(makeStudyConfig({ aiProvider: type, aiModel: MODELS[type] }), { route: GATEWAY_ROUTE }))
+      expect(() => providerFor({ provider: type, model: MODELS[type] }, { route: GATEWAY_ROUTE }))
         .toThrow(`${envName} is required`);
     } finally {
       delete process.env[envName];
@@ -234,16 +244,16 @@ describe('Cloudflare provider factory', () => {
   });
 
   it('refuses to construct any adapter without a resolved route', () => {
-    expect(() => getInterviewProvider(makeStudyConfig({ aiProvider: 'claude', aiModel: MODELS.claude }), { anthropicApiKey: KEYS.claude }))
+    expect(() => providerFor({ provider: 'claude', model: MODELS.claude }, { anthropicApiKey: KEYS.claude }))
       .toThrow('The provider route is not configured for this deployment');
   });
 
   it('builds the adapter on the route\'s gateway endpoint', async () => {
-    const provider = getInterviewProvider(
-      makeStudyConfig({ aiProvider: 'claude', aiModel: MODELS.claude }),
+    const provider = providerFor(
+      { provider: 'claude', model: MODELS.claude },
       { anthropicApiKey: KEYS.claude, route: GATEWAY_ROUTE },
     );
-    const request = await firstRequest(provider, 'claude');
+    const request = await firstRequest(provider);
     expect(request.url).toBe(gatewayRequestUrl('claude'));
     expect(request.headers['x-api-key']).toBe(KEYS.claude);
     expect(request.headers).not.toHaveProperty('authorization');

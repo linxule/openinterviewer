@@ -8,7 +8,7 @@
 // Worker serves it.
 
 import { setTimeout as sleep } from 'node:timers/promises';
-import { bootstrapProblems, gatewayVarProblems, missingInstallationVars } from '../deploy.mjs';
+import { accessVarProblems, bootstrapProblems, gatewayVarProblems, missingInstallationVars } from '../deploy.mjs';
 import {
   GATEWAY_ADMIN_TOKEN_ENV,
   InstallerError,
@@ -165,12 +165,23 @@ export function checkInstallationConfig({ template, receipt, configPath }) {
   if (!actual) return { ok: false, diffs: [`installation config ${configPath} is missing`], templateDrift: [] };
   const bootstrap = receipt.phases?.['workspace-init'] ? '' : receipt.bootstrap;
   const expected = buildInstallationConfig(template, receipt, { bootstrap });
-  const owned = ['AI_PROVIDER', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID', 'APP_BASE_URL', 'WORKSPACE_ID', 'WORKSPACE_JURISDICTION', 'WORKSPACE_BOOTSTRAP', 'ANALYSIS_LANGUAGE'];
-  // update's drift check ignores ANALYSIS_LANGUAGE (update itself changes it), so verify is
-  // where a receipt/config mismatch shows. A config written before the var existed is English.
-  const value = (identity, name) => (name === 'ANALYSIS_LANGUAGE' ? identity.vars[name] ?? '' : identity.vars[name]);
-  const pick = (identity) => ({ ...identity, vars: Object.fromEntries(owned.map((name) => [name, value(identity, name)])) });
+  const owned = [
+    'AI_PROVIDER',
+    'CF_AI_GATEWAY_ACCOUNT_ID',
+    'CF_AI_GATEWAY_ID',
+    'CF_ACCESS_TEAM_DOMAIN',
+    'CF_ACCESS_AUD',
+    'CF_ACCESS_OPERATOR_AUD',
+    'APP_BASE_URL',
+    'WORKSPACE_ID',
+    'WORKSPACE_JURISDICTION',
+    'WORKSPACE_BOOTSTRAP',
+  ];
+  const pick = (identity) => ({ ...identity, vars: Object.fromEntries(owned.map((name) => [name, identity.vars[name]])) });
   const diffs = identityDiff(pick(installationIdentity(expected)), pick(installationIdentity(actual)));
+  if (!receipt.access) {
+    diffs.push('receipt has no Cloudflare Access settings recorded (upgrade with update --access-team-domain ... --access-aud ... --access-operator-aud ...)');
+  }
   return { ok: diffs.length === 0, diffs, templateDrift: configDrift(template, actual) };
 }
 
@@ -270,6 +281,7 @@ export function checkDeployedConfig({ template, config }) {
   for (const name of missingInstallationVars(vars)) diffs.push(`vars.${name} is empty`);
   diffs.push(...bootstrapProblems(vars));
   diffs.push(...gatewayVarProblems(vars));
+  diffs.push(...accessVarProblems(vars));
   if (vars.AI_PROVIDER && !Object.hasOwn(PROVIDER_KEYS, vars.AI_PROVIDER)) diffs.push(`vars.AI_PROVIDER ${JSON.stringify(vars.AI_PROVIDER)} is not a supported provider`);
   if (vars.WORKSPACE_ID && !WORKSPACE_ID_PATTERN.test(vars.WORKSPACE_ID)) diffs.push('vars.WORKSPACE_ID is not ws_ followed by 32 hex characters');
   if (!Object.values(JURISDICTIONS).includes(vars.WORKSPACE_JURISDICTION ?? '')) diffs.push(`vars.WORKSPACE_JURISDICTION ${JSON.stringify(vars.WORKSPACE_JURISDICTION)} is not eu, fedramp or empty`);

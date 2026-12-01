@@ -1,11 +1,11 @@
 // scripts/cloudflare/operator.mjs against a fake local installation. The
-// fake server implements the
-// /api/auth and /api/operator/* HTTP contracts with an in-memory workspace
+// fake server implements the /api/operator/* HTTP contracts (Cloudflare Access
+// service-token headers + OPERATOR_TOKEN bearer) with an in-memory workspace
 // made of synthetic rows; no credentials, no network beyond 127.0.0.1.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,9 +15,14 @@ import { OperatorClient, parseCommand, parseRestoreTime, RESTORE_BOOKMARK, RESTO
 import { endStdin } from './helpers.mjs';
 
 const CLI = path.join(ROOT, 'scripts', 'cloudflare', 'operator.mjs');
-const PASSWORD = 'synthetic-admin-password-4471';
+const CLIENT_ID = 'synthetic-cf-access-client-id-0123456789.access';
+const CLIENT_SECRET = 'synthetic-cf-access-client-secret-0123456789abcdefgh';
 const TOKEN = 'synthetic-operator-token-0123456789abcdefgh';
-const CREDENTIALS = JSON.stringify({ ADMIN_PASSWORD: PASSWORD, OPERATOR_TOKEN: TOKEN });
+const CREDENTIALS = JSON.stringify({
+  CF_ACCESS_CLIENT_ID: CLIENT_ID,
+  CF_ACCESS_CLIENT_SECRET: CLIENT_SECRET,
+  OPERATOR_TOKEN: TOKEN,
+});
 const CONTENT_MARKER = 'synthetic-participant-speech-9c1f';
 const WORKSPACE_ID = `ws_${'1'.repeat(32)}`;
 const SOURCE_EPOCH = `ep_${'a'.repeat(32)}`;
@@ -25,8 +30,6 @@ const BOOKMARK = '0000007b-0000b26e-00001538-0c3e87bb37b3db5cc52eedb93cd3b96b';
 const UNDO_BOOKMARK = '0000007c-0000b26f-00001539-1c3e87bb37b3db5cc52eedb93cd3b96c';
 
 const format = await loadFormat();
-/** The Worker's sign-in body bound, which the fake server enforces as POST /api/auth does. */
-const { MAX_CLOUDFLARE_LOGIN_BODY_BYTES: MAX_LOGIN_BODY_BYTES } = await import(new URL('../../src/lib/loginBody.ts', import.meta.url).href);
 
 async function loadFormat() {
   process.removeAllListeners('warning');
@@ -39,11 +42,10 @@ function tempDir(t, prefix) {
   return dir;
 }
 
-// ---------- Synthetic workspace rows ----------
+// ---------- Synthetic workspace rows (Format 6) ----------
 
 const ROW_COUNTS = {
-  projects: 0,
-  study_projects: 0,
+  projects: 1,
   workspace_meta: 1,
   studies: 3,
   interviews: 7,
@@ -51,15 +53,14 @@ const ROW_COUNTS = {
   analysis_jobs: 2,
   aggregates: 1,
   participant_links: 4,
-  consents: 2,
   idempotency_receipts: 1,
   budget_windows: 0,
   budget_members: 5,
   deletion_fences: 0,
   exploration_answers: 0,
-  people: 0,
-  project_members: 0,
-  study_revisions: 0,
+  people: 1,
+  project_members: 1,
+  study_revisions: 3,
   sessions: 0,
   turns: 0,
   turn_attempts: 0,
@@ -72,11 +73,29 @@ const ROW_COUNTS = {
   memos: 0,
 };
 
-function syntheticRow(family, index, watermark) {
-  if (family.name === 'projects') return { id: '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'),
-    name: CONTENT_MARKER + ' project 研究', created_at: 1_800_000_000_000, updated_at: 1_800_000_000_000 };
-  if (family.name === 'study_projects') return { study_id: 'studies-id-000',
-    project_id: '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0') };
+function syntheticRow(family, index, watermark, version = format.BACKUP_FORMAT_VERSION) {
+  if (family.name === 'projects') {
+    return {
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      name: `${CONTENT_MARKER} project 研究`,
+      created_at: 1_800_000_000_000,
+      updated_at: 1_800_000_000_000,
+    };
+  }
+  if (family.name === 'study_projects') {
+    return {
+      study_id: `studies-id-${String(index).padStart(3, '0')}`,
+      project_id: '00000000-0000-4000-8000-000000000001',
+    };
+  }
+  if (family.name === 'consents') {
+    return {
+      session_digest: `consent-digest-${String(index).padStart(3, '0')}`,
+      study_id: 'studies-id-000',
+      record_json: JSON.stringify({ acceptedAt: 1_800_000_000_000 }),
+      expires_at: 1_800_086_400_000,
+    };
+  }
   if (family.name === 'workspace_meta') {
     return {
       singleton: 1,
@@ -91,22 +110,50 @@ function syntheticRow(family, index, watermark) {
   }
   if (family.name === 'exploration_answers') {
     const answer = {
-      id: `notebook-answer-${index}`, studyId: 'studies-id-000', question: 'Which concern does the interview support?',
-      scope: { studyId: 'studies-id-000', selection: {},
+      id: `notebook-answer-${index}`,
+      studyId: 'studies-id-000',
+      question: 'Which concern does the interview support?',
+      scope: {
+        studyId: 'studies-id-000',
+        selection: {},
         sources: [{ interviewId: 'interviews-id-000', studyRevision: 1, contentHash: 'a'.repeat(64) }],
-        totalSaved: 7, selectedCount: 1, excludedCount: 6, unknownProfileCount: 0, pendingAnalysisCount: 0,
-        sourceFingerprint: 'b'.repeat(64) },
-      createdAt: 1_800_000_000_000, updatedAt: 1_800_000_000_001, status: 'complete',
-      requestFingerprint: 'c'.repeat(64), promptVersion: 1,
-      result: { answer: 'A synthetic finding.', findings: [{ heading: 'Recorded concern', interpretation: 'A synthetic interpretation.',
-        supporting: [{ quote: `${CONTENT_MARKER} — 研究`, turnIndex: 2, interviewId: 'interviews-id-000' }], challenging: [], uncertain: [] }], limitations: [] },
+        totalSaved: 7,
+        selectedCount: 1,
+        excludedCount: 6,
+        unknownProfileCount: 0,
+        pendingAnalysisCount: 0,
+        sourceFingerprint: 'b'.repeat(64),
+      },
+      createdAt: 1_800_000_000_000,
+      updatedAt: 1_800_000_000_001,
+      status: 'complete',
+      requestFingerprint: 'c'.repeat(64),
+      promptVersion: 1,
+      result: {
+        answer: 'A synthetic finding.',
+        findings: [{
+          heading: 'Recorded concern',
+          interpretation: 'A synthetic interpretation.',
+          supporting: [{ quote: `${CONTENT_MARKER} — 研究`, turnIndex: 2, interviewId: 'interviews-id-000' }],
+          challenging: [],
+          uncertain: [],
+        }],
+        limitations: [],
+      },
       execution: { provider: 'openai', requestedModel: 'gpt-fixture', model: 'gpt-fixture-served', aiTransport: 'cloudflare-gateway' },
     };
-    return { id: answer.id, study_id: answer.studyId, record_json: JSON.stringify(answer),
-      request_fingerprint: answer.requestFingerprint, created_at: answer.createdAt, updated_at: answer.updatedAt, status: answer.status };
+    return {
+      id: answer.id,
+      study_id: answer.studyId,
+      record_json: JSON.stringify(answer),
+      request_fingerprint: answer.requestFingerprint,
+      created_at: answer.createdAt,
+      updated_at: answer.updatedAt,
+      status: answer.status,
+    };
   }
   const row = {};
-  for (const column of family.columns) {
+  for (const column of format.backupColumnsFor(family, version)) {
     row[column.name] = column.type === 'integer'
       ? 1_800_000_000_000 + index
       : `${family.name}-${column.name}-${String(index).padStart(3, '0')}${column.name === 'record_json' ? ` ${CONTENT_MARKER} — 研究` : ''}`;
@@ -137,12 +184,6 @@ function send(response, status, body, headers = {}) {
   response.end(JSON.stringify(body));
 }
 
-/**
- * Stands in for the reply after the handler has acted, so the request commits
- * and then the reply is lost: `reset` destroys the socket before any byte,
- * `truncate` sends the status and half the body, `html` answers 200 with a
- * body that is not JSON, and `hang` sends the headers and never the body.
- */
 function lostReply(response, mode) {
   let status = 200;
   let headers = {};
@@ -175,13 +216,14 @@ async function fakeInstallation(t, overrides = {}) {
     mutationSeq: 17,
     activatedEpoch: SOURCE_EPOCH,
     pageSize: 3,
-    sessions: new Set(),
-    signIns: 0,
     requests: [],
     maintenanceBodies: [],
     restoreBodies: [],
+    bootstrapBodies: [],
+    ownerEmail: null,
     epochRotated: true,
-    adminPassword: PASSWORD,
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
     importCalls: [],
     imported: new Map(),
     importedRows: new Map(),
@@ -194,7 +236,6 @@ async function fakeInstallation(t, overrides = {}) {
   };
   let pagesServed = 0;
   let importCount = 0;
-  let staleServed = false;
 
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -203,45 +244,29 @@ async function fakeInstallation(t, overrides = {}) {
       method: request.method,
       path: url.pathname,
       authorization: request.headers.authorization ?? null,
-      cookie: request.headers.cookie ?? null,
+      accessClientId: request.headers['cf-access-client-id'] ?? null,
+      accessClientSecret: request.headers['cf-access-client-secret'] ?? null,
     });
-    // faults.lostReplies: [{ path, mode, times, when?(body) }], each rule used up to `times` requests.
     const lost = state.faults.lostReplies?.find((rule) => rule.path === url.pathname && rule.times > 0 && (!rule.when || rule.when(body)));
     if (lost) {
       lost.times -= 1;
       response = lostReply(response, lost.mode);
     }
 
-    if (url.pathname === '/api/auth' && request.method === 'POST') {
-      // Like the Worker: a body over 1 KiB is refused before any comparison.
-      if (Buffer.byteLength(body) > MAX_LOGIN_BODY_BYTES) return send(response, 413, { error: 'Request body is too large' });
-      let password = null;
-      try {
-        password = JSON.parse(body).password;
-      } catch {
-        // falls through to 401
-      }
-      if (password !== state.adminPassword) return send(response, 401, { error: 'Invalid password' });
-      state.signIns += 1;
-      const session = `session-${state.signIns}`;
-      state.sessions.add(session);
-      return send(response, 200, { success: true }, {
-        'set-cookie': `research-auth=${session}; Path=/; HttpOnly; Secure; SameSite=Strict`,
-      });
-    }
-
     if (!url.pathname.startsWith('/api/operator/')) return send(response, 404, { error: 'Not found' });
+    if (state.faults.accessRedirect) {
+      response.writeHead(302, { location: 'https://acme.cloudflareaccess.com/cdn-cgi/access/login' });
+      response.end();
+      return;
+    }
+    if (
+      request.headers['cf-access-client-id'] !== state.clientId
+      || request.headers['cf-access-client-secret'] !== state.clientSecret
+    ) {
+      return send(response, 401, { error: 'Cloudflare Access service token required.', code: 'SIGN_IN_REQUIRED' });
+    }
     if (request.headers.authorization !== `Bearer ${TOKEN}`) {
       return send(response, 401, { error: 'Operator authorization required.', code: 'OPERATOR_UNAUTHORIZED' });
-    }
-    const session = /research-auth=([^;]+)/.exec(request.headers.cookie ?? '')?.[1];
-    if (!session || !state.sessions.has(session)) {
-      return send(response, 401, { error: 'Researcher sign-in required.', code: 'SIGN_IN_REQUIRED' });
-    }
-    if (state.faults.staleOnce && !staleServed) {
-      staleServed = true;
-      state.sessions.delete(session);
-      return send(response, 403, { error: 'Sign in again.', code: 'RECENT_SIGN_IN_REQUIRED' });
     }
     const watermark = { maintenanceVersion: state.maintenance.version, mutationSeq: state.mutationSeq };
 
@@ -255,6 +280,20 @@ async function fakeInstallation(t, overrides = {}) {
         counts: { ...state.rowCounts },
         jobs: { pending: 0, claimed: 0, started: 0, recoveryRequired: 1, oldestActiveAgeMs: null },
         alarm: { scheduledAt: null },
+      });
+    }
+
+    if (url.pathname === '/api/operator/bootstrap' && request.method === 'POST') {
+      const input = JSON.parse(body);
+      state.bootstrapBodies.push(input);
+      if (state.faults.bootstrapReply) return send(response, state.faults.bootstrapReply.status, state.faults.bootstrapReply.body);
+      if (state.ownerEmail) {
+        return send(response, 409, { error: 'Installation owner already exists.', code: 'OWNER_ALREADY_BOOTSTRAPPED' });
+      }
+      state.ownerEmail = input.email;
+      return send(response, 200, {
+        status: 'created',
+        person: { id: 'person-owner-1', email: input.email, name: null, installationOwner: true, createdAt: 1_800_000_000_000 },
       });
     }
 
@@ -388,9 +427,9 @@ function runCli(args, { stdin = CREDENTIALS, env = {} } = {}) {
 
 function assertNoSecretsOrContent(result) {
   const output = `${result.stdout}\n${result.stderr}`;
-  assert.ok(!output.includes(PASSWORD), 'password printed');
+  assert.ok(!output.includes(CLIENT_ID), 'Access client id printed');
+  assert.ok(!output.includes(CLIENT_SECRET), 'Access client secret printed');
   assert.ok(!output.includes(TOKEN), 'operator token printed');
-  assert.ok(!/session-\d/.test(output), 'session cookie printed');
   assert.ok(!output.includes(CONTENT_MARKER), 'record content printed');
 }
 
@@ -413,7 +452,7 @@ async function exportFixture(t) {
 
 // ---------- Credentials and arguments ----------
 
-test('status signs in with stdin credentials, presents the bearer token and prints no secret', async (t) => {
+test('status presents the Access service-token headers and bearer token from stdin and prints no secret', async (t) => {
   const { state, origin } = await fakeInstallation(t);
   const result = await runCli(['status', '--origin', origin]);
   assert.equal(result.code, 0, result.stderr);
@@ -422,36 +461,79 @@ test('status signs in with stdin credentials, presents the bearer token and prin
   assert.equal(result.json.epoch.activated, SOURCE_EPOCH);
   const operatorCall = state.requests.find((request) => request.path === '/api/operator/status');
   assert.equal(operatorCall.authorization, `Bearer ${TOKEN}`);
-  assert.equal(operatorCall.cookie, 'research-auth=session-1');
+  assert.equal(operatorCall.accessClientId, CLIENT_ID);
+  assert.equal(operatorCall.accessClientSecret, CLIENT_SECRET);
   assertNoSecretsOrContent(result);
 });
 
 test('credentials never come from argv or the environment', async (t) => {
   const { state, origin } = await fakeInstallation(t);
-  const viaArgv = await runCli(['status', '--origin', origin, '--password', PASSWORD]);
+  const viaArgv = await runCli(['status', '--origin', origin, '--client-secret', CLIENT_SECRET]);
   assert.equal(viaArgv.code, 2);
   const viaEnv = await runCli(['status', '--origin', origin], {
     stdin: '',
-    env: { ADMIN_PASSWORD: PASSWORD, OPERATOR_TOKEN: TOKEN },
+    env: { CF_ACCESS_CLIENT_ID: CLIENT_ID, CF_ACCESS_CLIENT_SECRET: CLIENT_SECRET, OPERATOR_TOKEN: TOKEN },
   });
   assert.equal(viaEnv.code, 2);
   assert.match(viaEnv.stderr, /stdin must be JSON/);
   const extraName = await runCli(['status', '--origin', origin], {
-    stdin: JSON.stringify({ ADMIN_PASSWORD: PASSWORD, OPERATOR_TOKEN: TOKEN, SESSION_SECRET: 'x'.repeat(40) }),
+    stdin: JSON.stringify({
+      CF_ACCESS_CLIENT_ID: CLIENT_ID,
+      CF_ACCESS_CLIENT_SECRET: CLIENT_SECRET,
+      OPERATOR_TOKEN: TOKEN,
+      ADMIN_PASSWORD: 'x'.repeat(24),
+    }),
   });
   assert.equal(extraName.code, 2);
   assert.equal(state.requests.length, 0);
   for (const result of [viaArgv, viaEnv, extraName]) assertNoSecretsOrContent(result);
 });
 
-test('a refused password stops before any operator call', async (t) => {
-  const { state, origin } = await fakeInstallation(t);
-  const result = await runCli(['status', '--origin', origin], {
-    stdin: JSON.stringify({ ADMIN_PASSWORD: 'not-the-password-0000', OPERATOR_TOKEN: TOKEN }),
+test('refused Access service tokens, Access redirects, and refused operator tokens stop with exit 2', async (t) => {
+  const { origin } = await fakeInstallation(t);
+  const badServiceToken = await runCli(['status', '--origin', origin], {
+    stdin: JSON.stringify({
+      CF_ACCESS_CLIENT_ID: CLIENT_ID,
+      CF_ACCESS_CLIENT_SECRET: 'wrong-service-token-secret-0000',
+      OPERATOR_TOKEN: TOKEN,
+    }),
   });
-  assert.equal(result.code, 2);
-  assert.match(result.stderr, /ADMIN_PASSWORD was not accepted/);
-  assert.deepEqual(state.requests.map((request) => request.path), ['/api/auth']);
+  assert.equal(badServiceToken.code, 2);
+  assert.match(badServiceToken.stderr, /Cloudflare Access service token was not accepted/);
+
+  const badOperatorToken = await runCli(['status', '--origin', origin], {
+    stdin: JSON.stringify({
+      CF_ACCESS_CLIENT_ID: CLIENT_ID,
+      CF_ACCESS_CLIENT_SECRET: CLIENT_SECRET,
+      OPERATOR_TOKEN: 'wrong-operator-token-0000',
+    }),
+  });
+  assert.equal(badOperatorToken.code, 2);
+  assert.match(badOperatorToken.stderr, /OPERATOR_TOKEN was not accepted/);
+
+  const redirected = await fakeInstallation(t, { faults: { accessRedirect: true } });
+  const redirectResult = await runCli(['status', '--origin', redirected.origin]);
+  assert.equal(redirectResult.code, 2);
+  assert.match(redirectResult.stderr, /Cloudflare Access redirected instead of accepting the service token/);
+});
+
+test('bootstrap-owner creates the first installation owner and refuses invalid emails or second bootstraps', async (t) => {
+  const { state, origin } = await fakeInstallation(t);
+  const invalidEmail = await runCli(['bootstrap-owner', '--email', 'not-an-email', '--origin', origin], { stdin: '' });
+  assert.equal(invalidEmail.code, 2);
+  assert.match(invalidEmail.stderr, /--email is required/);
+  assert.equal(state.requests.length, 0);
+
+  const created = await runCli(['bootstrap-owner', '--email', '  Ada@Uni.Example ', '--origin', origin]);
+  assert.equal(created.code, 0, created.stderr);
+  assert.equal(created.json.command, 'bootstrap-owner');
+  assert.equal(created.json.status, 'created');
+  assert.equal(created.json.person.email, 'ada@uni.example');
+  assert.deepEqual(state.bootstrapBodies, [{ email: 'ada@uni.example' }]);
+
+  const duplicate = await runCli(['bootstrap-owner', '--email', 'grace@uni.example', '--origin', origin]);
+  assert.equal(duplicate.code, 2);
+  assert.match(duplicate.stderr, /OWNER_ALREADY_BOOTSTRAPPED/);
 });
 
 test('the CLI runs through a symlinked path (Node runs the real path of a linked script)', async (t) => {
@@ -473,13 +555,6 @@ test('--origin must be https, or http only to a loopback host', async () => {
     const result = await runCli(['status', '--origin', origin]);
     assert.equal(result.code, 2, origin);
   }
-});
-
-test('operator requests sign in again when the Worker asks for a recent sign-in', async (t) => {
-  const { state, origin } = await fakeInstallation(t, { faults: { staleOnce: true } });
-  const result = await runCli(['status', '--origin', origin]);
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(state.signIns, 2);
 });
 
 // ---------- Maintenance ----------
@@ -554,7 +629,6 @@ test('backup export writes private chunk files, a manifest and a completion trai
   const validation = await format.validateBackupLines(backupLines(out));
   assert.equal(validation.status, 'valid');
   assert.deepEqual(validation.counts, ROW_COUNTS);
-  // interviews: 7 rows at 3 per page → 3 chunk files; empty families have none.
   const chunkFiles = readdirSync(path.join(out, 'chunks'));
   assert.equal(chunkFiles.filter((name) => name.includes('-interviews-')).length, 3);
   assert.equal(chunkFiles.filter((name) => name.includes('-budget_windows-')).length, 0);
@@ -660,7 +734,7 @@ test('import sends every chunk in manifest order, then finalizes with matching c
   assertNoSecretsOrContent(result);
 });
 
-test('notebook artifacts round-trip through CLI backup export and import without logging quotes', async (t) => {
+test('notebook artifacts and projects round-trip through CLI backup export and import without logging quotes or names', async (t) => {
   const rowCounts = { ...ROW_COUNTS, exploration_answers: 1 };
   const source = await fakeInstallation(t, { rowCounts });
   const out = path.join(tempDir(t, 'oi-operator-notebook-'), 'backup');
@@ -676,70 +750,69 @@ test('notebook artifacts round-trip through CLI backup export and import without
   const imported = await runCli(['backup', 'import', '--in', out, '--origin', target.origin]);
   assert.equal(imported.code, 0, imported.stderr);
   assert.deepEqual(imported.json.counts, rowCounts);
-  const expected = syntheticRow(format.backupFamily('exploration_answers'), 0, validation.manifest.watermark);
-  assert.deepEqual(target.state.importedRows.get('exploration_answers:0'), [expected]);
-  assert.equal(target.state.importCalls.at(-2), 'exploration_answers:0');
+  assert.deepEqual(target.state.importedRows.get('exploration_answers:0'), [
+    syntheticRow(format.backupFamily('exploration_answers'), 0, validation.manifest.watermark),
+  ]);
+  assert.deepEqual(target.state.importedRows.get('projects:0'), [
+    syntheticRow(format.backupFamily('projects'), 0, validation.manifest.watermark),
+  ]);
   assert.equal(target.state.importCalls.at(-1), 'finalize');
   assertNoSecretsOrContent(exported);
   assertNoSecretsOrContent(imported);
 });
 
-test('CLI exports and imports both project families without logging names', async (t) => {
-  const rowCounts = { ...ROW_COUNTS, projects: 1, study_projects: 1 };
-  const source = await fakeInstallation(t, { rowCounts });
-  const out = path.join(tempDir(t, 'oi-operator-projects-'), 'backup');
-  const exported = await runCli(['backup', 'export', '--out', out, '--origin', source.origin]);
-  assert.equal(exported.code, 0, exported.stderr);
-  const validation = await format.validateBackupLines(backupLines(out));
-  assert.equal(validation.status, 'valid');
-  assert.equal(validation.manifest.formatVersion, format.BACKUP_FORMAT_VERSION);
-  assert.equal(validation.manifest.schemaVersion, format.BACKUP_FORMAT_VERSION);
-  const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
-  const imported = await runCli(['backup', 'import', '--in', out, '--origin', target.origin]);
-  assert.equal(imported.code, 0, imported.stderr);
-  assert.deepEqual(imported.json.counts, rowCounts);
-  for (const family of ['projects', 'study_projects']) assert.deepEqual(target.state.importedRows.get(family + ':0'),
-    [syntheticRow(format.backupFamily(family), 0, validation.manifest.watermark)]);
-  assertNoSecretsOrContent(exported);
-  assertNoSecretsOrContent(imported);
-});
+for (const version of [1, 2, 3, 4]) {
+  test(`legacy format${version}/schema${version} imports with original closed family counts`, async (t) => {
+    const dir = path.join(tempDir(t, `oi-operator-legacy-${version}-`), 'backup');
+    const chunksDir = path.join(dir, 'chunks');
+    mkdirSync(chunksDir, { recursive: true, mode: 0o700 });
+    const watermark = { maintenanceVersion: 4, mutationSeq: 17 };
+    const familyNames = format.backupFamiliesForVersion(version);
+    const legacyCounts = {};
+    const families = [];
+    for (let order = 0; order < familyNames.length; order += 1) {
+      const name = familyNames[order];
+      const family = format.backupFamily(name);
+      const count = name === 'consents' ? 2 : name === 'study_projects' ? 1 : (ROW_COUNTS[name] ?? 0);
+      legacyCounts[name] = count;
+      if (count === 0) {
+        families.push({ name, count: 0, chunks: [] });
+        continue;
+      }
+      const rows = Array.from({ length: count }, (_, idx) => syntheticRow(family, idx, watermark, version));
+      const sha256 = await format.chunkChecksum(rows);
+      const chunkRecord = { kind: 'chunk', family: name, index: 0, watermark, sha256, rows };
+      writeFileSync(path.join(chunksDir, `${String(order).padStart(2, '0')}-${name}-000000.json`), `${JSON.stringify(chunkRecord)}\n`, { mode: 0o600 });
+      families.push({ name, count, chunks: [{ index: 0, rows: count, sha256 }] });
+    }
+    const manifest = {
+      formatVersion: version,
+      schemaVersion: version,
+      sourceWorkspaceId: WORKSPACE_ID,
+      exportedAt: 1_800_000_000_000,
+      watermark,
+      families,
+    };
+    writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify({ kind: 'manifest', manifest })}\n`, { mode: 0o600 });
+    writeFileSync(path.join(dir, 'trailer.json'), `${JSON.stringify({
+      kind: 'trailer',
+      complete: true,
+      manifestSha256: await format.backupManifestDigest(manifest),
+    })}\n`, { mode: 0o600 });
 
-for (const version of [1, 2]) test(`legacy format${version}/schema${version} imports with original closed family counts`, async (t) => {
-  const backup = await exportFixture(t);
-  const manifestFile = path.join(backup, 'manifest.json');
-  const { manifest: current } = JSON.parse(readFileSync(manifestFile, 'utf8'));
-  // The same rows as that format wrote them: only the columns it had.
-  const sums = new Map();
-  for (const name of readdirSync(path.join(backup, 'chunks'))) {
-    const file = path.join(backup, 'chunks', name);
-    const record = JSON.parse(readFileSync(file, 'utf8'));
-    const columns = format.backupColumnsFor(format.backupFamily(record.family), version).map((column) => column.name);
-    record.rows = record.rows.map((row) => Object.fromEntries(columns.map((column) => [column, row[column]])));
-    record.sha256 = await format.chunkChecksum(record.rows);
-    sums.set(`${record.family}:${record.index}`, record.sha256);
-    writeFileSync(file, `${JSON.stringify(record)}\n`);
-  }
-  const manifest = { ...current, formatVersion: version, schemaVersion: version,
-    families: current.families.filter((family) => format.backupFamiliesForVersion(version).includes(family.name))
-      .map((family) => ({ ...family, chunks: family.chunks.map((chunk) => ({ ...chunk, sha256: sums.get(`${family.name}:${chunk.index}`) })) })) };
-  writeFileSync(manifestFile, `${JSON.stringify({ kind: 'manifest', manifest })}\n`);
-  writeFileSync(path.join(backup, 'trailer.json'), `${JSON.stringify({ kind: 'trailer', complete: true,
-    manifestSha256: await format.backupManifestDigest(manifest) })}\n`);
-  const legacyCounts = Object.fromEntries(Object.entries(ROW_COUNTS).filter(([name]) => format.backupFamiliesForVersion(version).includes(name)));
-  const validation = await format.validateBackupLines(backupLines(backup));
-  assert.equal(validation.status, 'valid');
-  assert.deepEqual(validation.counts, legacyCounts);
-  const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
-  const result = await runCli(['backup', 'import', '--in', backup, '--origin', target.origin]);
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(result.json.counts, legacyCounts);
-  assert.deepEqual(target.state.finalized, legacyCounts);
-  assert.equal(target.state.importManifest.formatVersion, version);
-  assert.equal(target.state.importManifest.schemaVersion, version);
-  assert.equal(Object.hasOwn(target.state.importManifest.counts, 'exploration_answers'), version === 2);
-  assert.equal(target.state.importCalls.some((call) => call.startsWith('exploration_answers:')), false);
-  assertNoSecretsOrContent(result);
-});
+    const validation = await format.validateBackupLines(backupLines(dir));
+    assert.equal(validation.status, 'valid');
+    assert.deepEqual(validation.counts, legacyCounts);
+    const target = await fakeInstallation(t, { maintenance: { state: 'recovery', version: 1 } });
+    const result = await runCli(['backup', 'import', '--in', dir, '--origin', target.origin]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(result.json.counts, legacyCounts);
+    assert.deepEqual(target.state.finalized, legacyCounts);
+    assert.equal(target.state.importManifest.formatVersion, version);
+    assert.equal(target.state.importManifest.schemaVersion, version);
+    assertNoSecretsOrContent(result);
+  });
+}
 
 test('import is resumable by chunk identity after an interruption', async (t) => {
   const backup = await exportFixture(t);
@@ -878,13 +951,13 @@ test('--at is a strict ISO 8601 time with a zone inside the 30-day window', () =
   assert.equal(parseRestoreTime('2026-09-21T05:30:00-04:30', now), Date.UTC(2026, 8, 21, 10, 0, 0));
   assert.equal(parseRestoreTime('2026-08-24T12:00:00Z', now), now - RESTORE_WINDOW_MS);
   for (const raw of [
-    '2026-09-21T10:00:00',          // no zone: local time is ambiguous
-    '2026-09-21 10:00:00Z',         // not ISO 8601
-    '2026-02-30T00:00:00Z',         // Date.parse would roll this into March
+    '2026-09-21T10:00:00',
+    '2026-09-21 10:00:00Z',
+    '2026-02-30T00:00:00Z',
     '2026-09-21T24:00:00Z',
     '2026-09-21T10:00:00+24:00',
-    '2026-09-23T12:00:01Z',         // the future
-    '2026-08-24T11:59:59Z',         // one second beyond the window
+    '2026-09-23T12:00:01Z',
+    '2026-08-24T11:59:59Z',
     '1789984800000',
   ]) {
     assert.throws(() => parseRestoreTime(raw, now), (error) => error.exitCode === 2, raw);
@@ -969,6 +1042,12 @@ const MUTATIONS = [
     args: ['recovery', 'restore', '--expected-state', 'frozen', '--expected-version', '4', '--bookmark', BOOKMARK],
     committed: (json) => assert.deepEqual(json.detail.status.maintenance, { state: 'frozen', version: 4 }),
   },
+  {
+    name: 'bootstrap-owner',
+    path: '/api/operator/bootstrap',
+    args: ['bootstrap-owner', '--email', 'ada@uni.example'],
+    committed: (json) => assert.deepEqual(json.detail.status.maintenance, { state: 'frozen', version: 4 }),
+  },
 ];
 
 for (const mutation of MUTATIONS) {
@@ -1048,8 +1127,11 @@ test('a mutation whose reply never finishes is bounded by the request timeout an
     faults: { lostReplies: [{ path: '/api/operator/maintenance', mode: 'hang', times: 1 }] },
   });
   const options = parseCommand(['maintenance', 'recovery', '--expected-state', 'frozen', '--expected-version', '4', '--origin', origin]);
-  const client = new OperatorClient(options.origin, { ADMIN_PASSWORD: PASSWORD, OPERATOR_TOKEN: TOKEN }, { timeoutMs: 500 });
-  await client.signIn();
+  const client = new OperatorClient(
+    options.origin,
+    { CF_ACCESS_CLIENT_ID: CLIENT_ID, CF_ACCESS_CLIENT_SECRET: CLIENT_SECRET, OPERATOR_TOKEN: TOKEN },
+    { timeoutMs: 500 },
+  );
   await assert.rejects(runCommand(client, options), (error) => {
     assert.equal(error.exitCode, 1);
     assert.match(error.message, /^maintenance outcome unknown \(no reply: TimeoutError\); current status is reported below$/);
@@ -1058,25 +1140,4 @@ test('a mutation whose reply never finishes is bounded by the request timeout an
     return true;
   });
   assert.equal(state.maintenanceBodies.length, 1);
-});
-
-// ---------- Sign-in body bound ----------
-
-test('an ADMIN_PASSWORD whose sign-in body exceeds the Worker\'s 1 KiB bound is refused before signing in', async (t) => {
-  const { state, origin } = await fakeInstallation(t);
-  for (const password of ['A'.repeat(1010), '\u20ac'.repeat(342), '"'.repeat(505)]) {
-    assert.ok(Buffer.byteLength(JSON.stringify({ password })) > MAX_LOGIN_BODY_BYTES);
-    const result = await runCli(['status', '--origin', origin], { stdin: JSON.stringify({ ADMIN_PASSWORD: password, OPERATOR_TOKEN: TOKEN }) });
-    assert.equal(result.code, 2);
-    assert.match(result.stderr, /ADMIN_PASSWORD is too long for Cloudflare sign-in/);
-    assert.ok(!result.stderr.includes(password) && !result.stdout.includes(password), 'password printed');
-  }
-  assert.equal(state.requests.length, 0);
-
-  // The largest password that fits still signs in.
-  const largest = 'A'.repeat(MAX_LOGIN_BODY_BYTES - Buffer.byteLength('{"password":""}'));
-  const fits = await fakeInstallation(t, { adminPassword: largest });
-  const accepted = await runCli(['status', '--origin', fits.origin], { stdin: JSON.stringify({ ADMIN_PASSWORD: largest, OPERATOR_TOKEN: TOKEN }) });
-  assert.equal(accepted.code, 0, accepted.stderr);
-  assert.equal(fits.state.signIns, 1);
 });

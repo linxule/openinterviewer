@@ -8,15 +8,12 @@ import {
   ACCESS_TEAM_DOMAIN_ENV,
 } from '@/lib/accessAuth';
 import { createDevAccessJwks, type DevAccessJwks } from '@/lib/accessDevJwks';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import {
   operatorAuthorityRefusal,
   verifyOperatorAccessAssertion,
   type OperatorRequestLabel,
 } from '@/lib/operatorAuth';
-import { clearInvocation, cookieJar, installInvocation, stubEnv } from '../fixtures/workerRuntime';
-
-vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
+import { clearInvocation, installInvocation, stubEnv } from '../fixtures/workerRuntime';
 
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
 const TEAM = 'ops-team.cloudflareaccess.com';
@@ -43,9 +40,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  cookieJar.clear();
   stubEnv({
-    SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
     PARTICIPANT_TOKEN_SECRET: 'synthetic-participant-secret-0123456789abcd',
     NODE_ENV: undefined,
   });
@@ -75,7 +70,7 @@ function makeRequest(headers: Record<string, string> = {}): Request {
   return new Request('https://study.example.edu/api/operator/status', { headers });
 }
 
-describe('verifyOperatorAccessAssertion (6.0 service token + OPERATOR_TOKEN)', () => {
+describe('verifyOperatorAccessAssertion (service token + OPERATOR_TOKEN)', () => {
   it('accepts only when both OPERATOR_TOKEN and a valid operator-AUD service token are present', async () => {
     withEnv();
     const assertion = await jwks.mintServiceAssertion('installer-operator.access');
@@ -146,18 +141,15 @@ describe('verifyOperatorAccessAssertion (6.0 service token + OPERATOR_TOKEN)', (
     }
   });
 
-  it('never falls back to researcher session cookies when Access vars are bound or SESSION_SECRET is absent', async () => {
-    cookieJar.set(SESSION_COOKIE_NAME, await createSessionToken());
-
-    // Partial CF_ACCESS_TEAM_DOMAIN or researcher-only CF_ACCESS_AUD alongside SESSION_SECRET -> fails closed (503).
+  it('always fails closed (503) when Access operator configuration is partial or absent', async () => {
     for (const partialEnv of [
       { [ACCESS_TEAM_DOMAIN_ENV]: '' },
       { [ACCESS_AUD_ENV]: APP_AUD },
+      {},
     ]) {
       installInvocation(
         {
           OPERATOR_TOKEN: TOKEN,
-          SESSION_SECRET: 'synthetic-session-secret-0123456789abcdefgh',
           ...partialEnv,
         },
         { kind: 'address', address: '203.0.113.9' },
@@ -167,14 +159,5 @@ describe('verifyOperatorAccessAssertion (6.0 service token + OPERATOR_TOKEN)', (
       });
       expect(partial?.status).toBe(503);
     }
-
-    // No SESSION_SECRET in Worker env -> Access path runs and fails closed (503).
-    installInvocation({ OPERATOR_TOKEN: TOKEN }, { kind: 'address', address: '203.0.113.9' });
-    const withoutSessionSecret = await operatorAuthorityRefusal(
-      makeRequest({ authorization: `Bearer ${TOKEN}` }),
-      LABEL,
-      { keySetFor: () => jwks.keySet },
-    );
-    expect(withoutSessionSecret?.status).toBe(503);
   });
 });

@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 import type { StoredInterview } from '@/types';
-import { assertExplorationCorpus, buildDatasetDescription, explorationCorpusBytes, immutableSourceContentHash, loadStudyDataset, matchRecordedProfileFilter } from '@/lib/exploration/dataset';
+import { assertExplorationCorpus, buildDatasetDescription, explorationCorpusBytes, immutableSourceContentHash, matchRecordedProfileFilter } from '@/lib/exploration/dataset';
 import { buildExplorationPrompt } from '@/lib/prompts/exploration';
 import { MAX_EXPLORATION_CORPUS_BYTES } from '@/lib/exploration/types';
 
@@ -135,14 +135,5 @@ describe('explicit exploration dataset', () => {
     const rendered = JSON.parse(buildExplorationPrompt({ question: 'Read historical data', studyConfig: config, interviews: [legacy] }));
     expect(explorationCorpusBytes([legacy])).toBe(new TextEncoder().encode(JSON.stringify(rendered.interviewRecords)).byteLength);
     expect(rendered.interviewRecords[0].recordedProfile[0].originalLabel).toBe('UNKNOWN ORIGINAL FIELD DEFINITION');
-  });
-
-  it('uses only a bounded study-scoped portable read and propagates oversize/storage failures', async () => {
-    const listInterviews = vi.fn(async () => ({ status: 'too-large' as const, count: 1001, maximum: 1000 }));
-    expect(await loadStudyDataset({ studyId: config.id, store: { listInterviews } }))
-      .toEqual({ status: 'too-large', count: 1001, maximum: 1000 });
-    expect(listInterviews).toHaveBeenCalledExactlyOnceWith({ scope: 'study', studyId: config.id, maximum: 1000 });
-    listInterviews.mockRejectedValueOnce(new Error('unavailable'));
-    expect(await loadStudyDataset({ studyId: config.id, store: { listInterviews } })).toEqual({ status: 'unavailable' });
   });
 });

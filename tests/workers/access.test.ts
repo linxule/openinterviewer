@@ -87,9 +87,8 @@ describe('the authorization table', () => {
     expect((await ask(ROOT, 'assign-owner', { kind: 'project', projectId: NOWHERE })).status).toBe(N);
   });
 
-  it('a study in no project is not found by anyone', async () => {
-    await sql(`UPDATE studies SET project_id = NULL WHERE id = ?`, STUDY);
-    expect((await ask(OWNER, 'see', study)).status).toBe(N);
+  it('a study cannot be left in no project', async () => {
+    await expect(sql(`UPDATE studies SET project_id = NULL WHERE id = ?`, STUDY)).rejects.toThrow(/NOT NULL/);
   });
 
   it('moving a study needs an editor where it goes: a reader there is refused, and a stranger there learns nothing', async () => {

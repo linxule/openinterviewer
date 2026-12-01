@@ -6,12 +6,11 @@
 // scripted fake that records every RPC. The object's own semantics are
 // exercised against real SQLite in tests/workers/{operator,backup}.test.ts.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   analysisQueue,
   clearInvocation,
   cloudflareEnv,
-  cookieJar,
   installInvocation as installWorkerInvocation,
   OPENAI_PROVIDER,
   ORIGIN,
@@ -20,25 +19,42 @@ import {
   WORKSPACE_ID,
 } from '../fixtures/workerRuntime';
 
-vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
-
 import { GET as statusGET } from '@/app/api/operator/status/route';
 import { POST as maintenancePOST } from '@/app/api/operator/maintenance/route';
+import { POST as bootstrapPOST } from '@/app/api/operator/bootstrap/route';
 import { GET as backupGET } from '@/app/api/operator/backup/route';
 import { POST as importPOST } from '@/app/api/operator/backup/import/route';
 import { POST as activatePOST } from '@/app/api/operator/recovery/activate/route';
 import { POST as restorePOST } from '@/app/api/operator/recovery/restore/route';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { ACCESS_ASSERTION_HEADER, accessCertsUrl } from '@/lib/accessAuth';
+import { createDevAccessJwks, type DevAccessJwks } from '@/lib/accessDevJwks';
 
 const TOKEN = 'synthetic-operator-token-0123456789abcdefg';
 const EPOCH = 'ep_fedcba9876543210fedcba9876543210';
 const OLD_EPOCH = `ep_${'0'.repeat(31)}e`;
 const CONTENT_MARKER = 'synthetic-participant-speech-51aa';
 const CLOUDFLARE_ENV = cloudflareEnv({ ...OPENAI_PROVIDER, OPERATOR_TOKEN: TOKEN, ANALYSIS_RECOVERY_EPOCH: EPOCH });
+const CERTS_URL = accessCertsUrl(CLOUDFLARE_ENV.CF_ACCESS_TEAM_DOMAIN);
 
 const workspace = scriptedWorkspace();
 const { calls: rpcCalls, handlers, jurisdictions } = workspace;
 let logLines: string[] = [];
+let jwks: DevAccessJwks;
+let serviceAssertion: string;
+let personAssertion: string;
+
+beforeAll(async () => {
+  jwks = await createDevAccessJwks({
+    teamDomain: CLOUDFLARE_ENV.CF_ACCESS_TEAM_DOMAIN,
+    audience: CLOUDFLARE_ENV.CF_ACCESS_AUD,
+    operatorAudience: CLOUDFLARE_ENV.CF_ACCESS_OPERATOR_AUD,
+    kid: 'ops-route-key-1',
+  });
+  serviceAssertion = await jwks.mintServiceAssertion('installer.access');
+  personAssertion = await jwks.mintEmailAssertion('ada@example.test', {
+    aud: CLOUDFLARE_ENV.CF_ACCESS_OPERATOR_AUD,
+  });
+});
 
 function installInvocation(env: Record<string, unknown> = {}): void {
   installWorkerInvocation(
@@ -48,7 +64,11 @@ function installInvocation(env: Record<string, unknown> = {}): void {
 }
 
 function operatorHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  return { authorization: `Bearer ${TOKEN}`, ...extra };
+  return {
+    authorization: `Bearer ${TOKEN}`,
+    [ACCESS_ASSERTION_HEADER]: serviceAssertion,
+    ...extra,
+  };
 }
 
 function get(path: string, headers = operatorHeaders()): Request {
@@ -88,11 +108,15 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
     logLines.push(String(line));
   });
-  cookieJar.clear();
-  cookieJar.set(SESSION_COOKIE_NAME, await createSessionToken());
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === CERTS_URL) return Response.json(jwks.jwks);
+    throw new Error(`unexpected fetch to ${url}`);
+  }));
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   clearInvocation();
   vi.unstubAllEnvs();
   const logged = logLines.join('\n');
@@ -103,7 +127,7 @@ afterEach(() => {
 const OK_STATUS = {
   status: 'ok',
   workspaceId: WORKSPACE_ID,
-  schemaVersion: 1,
+  schemaVersion: 6,
   maintenance: { state: 'frozen', version: 7 },
   epoch: { activated: EPOCH, configuredMatches: true },
   counts: { studies: 2, interviews: 5, operator_audit: 9 },
@@ -115,6 +139,7 @@ describe('every operator route requires operator authority before any RPC', () =
   const calls: Array<[string, () => Promise<Response>]> = [
     ['status', () => statusGET(get('/api/operator/status', {}))],
     ['maintenance', () => maintenancePOST(post('/api/operator/maintenance', {}, { 'content-type': 'application/json' }))],
+    ['bootstrap', () => bootstrapPOST(post('/api/operator/bootstrap', {}, { 'content-type': 'application/json' }))],
     ['backup', () => backupGET(get('/api/operator/backup?family=studies', {}))],
     ['backup/import', () => importPOST(post('/api/operator/backup/import', {}, { 'content-type': 'application/json' }))],
     ['recovery/activate', () => activatePOST(post('/api/operator/recovery/activate', {}, { 'content-type': 'application/json' }))],
@@ -128,15 +153,38 @@ describe('every operator route requires operator authority before any RPC', () =
     expect(rpcCalls).toEqual([]);
   });
 
-  it('a stale researcher session is refused on every route (403) with no RPC', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.now() - 16 * 60 * 1000);
-    cookieJar.set(SESSION_COOKIE_NAME, await createSessionToken());
-    vi.useRealTimers();
-    const { status, body } = await read(await statusGET(get('/api/operator/status')));
+  it('a person assertion instead of a service token is refused (403) with no RPC', async () => {
+    const { status, body } = await read(
+      await statusGET(get('/api/operator/status', operatorHeaders({ [ACCESS_ASSERTION_HEADER]: personAssertion }))),
+    );
     expect(status).toBe(403);
-    expect(body.code).toBe('RECENT_SIGN_IN_REQUIRED');
+    expect(body.code).toBe('SERVICE_TOKEN_REQUIRED');
     expect(rpcCalls).toEqual([]);
+  });
+});
+
+describe('POST /api/operator/bootstrap', () => {
+  it('bootstraps the first installation owner and returns the created person', async () => {
+    const person = { id: 'person-1', email: 'ada@example.test', name: null, installationOwner: true };
+    handlers.bootstrapOwner = () => ({ status: 'created', person });
+    const { status, body } = await read(await bootstrapPOST(post('/api/operator/bootstrap', { email: 'ada@example.test' })));
+    expect(status).toBe(200);
+    expect(body).toEqual({ status: 'created', person });
+    expect(rpcCalls).toEqual([{ method: 'bootstrapOwner', input: { email: 'ada@example.test', now: expect.any(Number) } }]);
+  });
+
+  it('maps already-bootstrapped to 409 and malformed email to 400', async () => {
+    handlers.bootstrapOwner = () => ({ status: 'already-bootstrapped' });
+    const conflict = await read(await bootstrapPOST(post('/api/operator/bootstrap', { email: 'ada@example.test' })));
+    expect(conflict.status).toBe(409);
+    expect(conflict.body).toMatchObject({ code: 'ALREADY_BOOTSTRAPPED' });
+
+    handlers.bootstrapOwner = () => ({ status: 'invalid' });
+    const invalid = await read(await bootstrapPOST(post('/api/operator/bootstrap', { email: 'not-an-email' })));
+    expect(invalid.status).toBe(400);
+
+    const blank = await read(await bootstrapPOST(post('/api/operator/bootstrap', { email: '   ' })));
+    expect(blank.status).toBe(400);
   });
 });
 

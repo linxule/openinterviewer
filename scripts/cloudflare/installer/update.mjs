@@ -8,13 +8,10 @@
 // Operations, at most one per run:
 //   (none)                      deploy the current artifact
 //   --change-provider           switch AI_PROVIDER (adds its key if unbound), then deploy
+//   --change-access             update Cloudflare Access settings (--access-*), then deploy
 //   --add-provider-key <p[,p]>  bind the named provider keys; no deploy
 //   --rotate-provider-key <p>   replace one bound provider key; no deploy
 //   --rotate-ai-gateway-token   replace the bound Run token (probed first); no deploy
-//   --rotate-admin-password     replace ADMIN_PASSWORD; no deploy
-//   --analysis-language <code>  with a plain deploy or --change-provider: set
-//                               ANALYSIS_LANGUAGE (en zh fr ja ko es) in the receipt
-//                               and the deployed config
 //   --forget-provider-key <p[,p]> drop non-default providers from providerKeys
 //                               once their keys are observed deleted by hand
 //                               (wrangler secret delete); no upload, no deploy
@@ -29,12 +26,11 @@ import {
   GATEWAY_TOKEN_SECRET,
   HELD,
   InstallerError,
-  PASSWORD_SECRET,
   PROVIDER_KEYS,
   REFUSED,
   parseProviderList,
   requiredSecretNames,
-  validateAnalysisLanguage,
+  validateAccessSettings,
   validateJurisdiction,
   validateOrigin,
   validateProvider,
@@ -57,18 +53,9 @@ import { verifyInstallation } from './verify.mjs';
 const refuse = (message, hints = []) => new InstallerError(message, { exitCode: REFUSED, hints });
 const now = () => new Date().toISOString();
 const DEPLOY_MESSAGE = /^openinterviewer ([0-9a-f]{12})$/;
-const OPERATIONS = ['change-provider', 'add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'rotate-admin-password', 'forget-provider-key'];
+const OPERATIONS = ['change-provider', 'change-access', 'add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'forget-provider-key'];
 /** Operations that upload secrets only and never deploy (keyOperation). */
-const KEY_OPERATIONS = ['add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token', 'rotate-admin-password'];
-
-/**
- * Researcher sessions are JWTs signed with SESSION_SECRET and carry no trace
- * of the password (src/lib/auth.ts), so a new ADMIN_PASSWORD ends none of them.
- */
-export const ADMIN_PASSWORD_SESSION_NOTES = [
-  'Researcher sessions signed in before this rotation stay valid until they expire (up to 7 days after sign-in): a session is signed with SESSION_SECRET, not the password, and sign-out only clears the cookie in that browser.',
-  'The installer never rotates SESSION_SECRET. To end every researcher session after a leaked password, see docs/operations/runbook.md, change the administrator password.',
-];
+const KEY_OPERATIONS = ['add-provider-key', 'rotate-provider-key', 'rotate-ai-gateway-token'];
 
 /** The one operation this run performs (see the header). */
 function selectOperation(options, receipt) {
@@ -96,8 +83,10 @@ function selectOperation(options, receipt) {
     if (!options.provider) throw refuse('--change-provider requires --provider <name>');
     return { kind: 'provider', provider: options.provider };
   }
+  if (options['change-access']) {
+    return { kind: 'change-access', provider: receipt.provider };
+  }
   if (options['rotate-ai-gateway-token']) return { kind: 'rotate-ai-gateway-token' };
-  if (options['rotate-admin-password']) return { kind: 'rotate-admin-password' };
   return { kind: 'deploy', provider: receipt.provider };
 }
 
@@ -112,8 +101,6 @@ function finishes(operation, options) {
         return operation.kind === 'rotate-provider-key' && operation.provider === pending.provider;
       case 'rotate-ai-gateway-token':
         return operation.kind === 'rotate-ai-gateway-token';
-      case 'rotate-admin-password':
-        return operation.kind === 'rotate-admin-password';
       default:
         return false;
     }
@@ -129,7 +116,7 @@ function finishes(operation, options) {
  * be missing.
  * Returns the bound secret names.
  */
-async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting = [] }) {
+async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting = [], changingAccess = false }) {
   const { names } = receipt;
   ctx.out.step(`Checking ${names.worker} for drift`);
   if (!(await wrangler.workerExists(names.worker))) {
@@ -161,11 +148,13 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
       const expected = buildInstallationConfig(ctx.template, receipt, { bootstrap: '', provider });
       const vars = Object.keys(expected.vars).filter((name) => Object.hasOwn(onDisk.vars ?? {}, name));
       const pick = (identity) => ({ ...identity, vars: Object.fromEntries(vars.map((name) => [name, identity.vars[name]])) });
-      // Not identity: ANALYSIS_LANGUAGE is a reading preference update itself
-      // changes, and the gateway vars follow from name and account_id, which
-      // are compared. Each deploy rewrites all three from the receipt.
+      // Gateway vars follow from name and account_id, which are compared.
       return identityDiff(pick(installationIdentity(expected)), pick(installationIdentity(onDisk)), {
-        ignoreVars: ['ANALYSIS_LANGUAGE', 'CF_AI_GATEWAY_ACCOUNT_ID', 'CF_AI_GATEWAY_ID'],
+        ignoreVars: [
+          'CF_AI_GATEWAY_ACCOUNT_ID',
+          'CF_AI_GATEWAY_ID',
+          ...(changingAccess ? ['CF_ACCESS_TEAM_DOMAIN', 'CF_ACCESS_AUD', 'CF_ACCESS_OPERATOR_AUD'] : []),
+        ],
       });
     });
     if (!sides.some((diffs) => diffs.length === 0)) {
@@ -295,18 +284,16 @@ async function finishWithVerification(ctx, receipt, { operation, version, onHeld
 }
 
 /**
- * --add-provider-key / --rotate-provider-key / --rotate-ai-gateway-token /
- * --rotate-admin-password: one secret upload, no deploy. A new Run token is
- * probed against the gateway before anything is recorded or uploaded; a new
- * password passes the same validation as apply's.
+ * --add-provider-key / --rotate-provider-key / --rotate-ai-gateway-token:
+ * one secret upload, no deploy. A new Run token is probed against the gateway
+ * before anything is recorded or uploaded.
  */
 async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, { gatewayApi = null } = {}) {
   const { names } = receipt;
   const token = operation.kind === 'rotate-ai-gateway-token';
-  const password = operation.kind === 'rotate-admin-password';
-  const providers = token || password ? [] : operation.kind === 'add-provider-key' ? operation.providers : [operation.provider];
-  const keyNames = token ? [GATEWAY_TOKEN_SECRET] : password ? [PASSWORD_SECRET] : providers.map((provider) => PROVIDER_KEYS[provider]);
-  const label = token ? 'the AI Gateway Run token' : password ? 'the administrator password (ADMIN_PASSWORD)' : keyNames.join(', ');
+  const providers = token ? [] : operation.kind === 'add-provider-key' ? operation.providers : [operation.provider];
+  const keyNames = token ? [GATEWAY_TOKEN_SECRET] : providers.map((provider) => PROVIDER_KEYS[provider]);
+  const label = token ? 'the AI Gateway Run token' : keyNames.join(', ');
   let upload;
   if (operation.kind === 'add-provider-key') {
     if (!pending) {
@@ -346,7 +333,6 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
   if (!pending) {
     if (operation.kind === 'add-provider-key') receipt.pendingChange = { kind: 'add-provider-key', providers, startedAt: now(), deploymentBefore };
     else if (token) receipt.pendingChange = { kind: 'rotate-ai-gateway-token', startedAt: now(), deploymentBefore };
-    else if (password) receipt.pendingChange = { kind: 'rotate-admin-password', startedAt: now(), deploymentBefore };
     else receipt.pendingChange = { kind: 'rotate-provider-key', provider: operation.provider, startedAt: now(), deploymentBefore };
     saveReceipt(ctx, receipt);
   }
@@ -354,9 +340,7 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
     ? `The key operation is recorded as pending in the receipt; rerun update --add-provider-key ${providers.join(',')} to finish it.`
     : token
       ? 'The rotation is recorded as pending in the receipt; rerun update --rotate-ai-gateway-token with the new token to finish it.'
-      : password
-        ? 'The rotation is recorded as pending in the receipt; rerun update --rotate-admin-password with the new password to finish it.'
-        : `The rotation is recorded as pending in the receipt; rerun update --rotate-provider-key ${operation.provider} with the new key to finish it.`;
+      : `The rotation is recorded as pending in the receipt; rerun update --rotate-provider-key ${operation.provider} with the new key to finish it.`;
   try {
     if (upload.length > 0) {
       await wrangler.putSecrets(names.worker, ctx.paths.config, supplied);
@@ -385,7 +369,6 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
 
   const version = receipt.deployments.at(-1)?.commit ?? null;
   const verb = operation.kind === 'add-provider-key' ? 'Added' : 'Rotated';
-  if (password) for (const line of ADMIN_PASSWORD_SESSION_NOTES) ctx.out.line(line);
   return finishWithVerification(ctx, receipt, {
     operation: operation.kind,
     version,
@@ -395,12 +378,10 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
       'Run verify after reopening it (docs/operations/runbook.md, maintenance states).',
     ],
     failure: `update ${verb.toLowerCase()} ${label}`,
-    onFailureHints: [`${token ? 'The token' : password ? 'The password' : 'The key'} is bound; check the readiness errors above (for example a placeholder value) and rotate it if needed.`],
+    onFailureHints: [`${token ? 'The token' : 'The key'} is bound; check the readiness errors above (for example a placeholder value) and rotate it if needed.`],
     doneLine: token
       ? `Rotated the AI Gateway Run token on ${names.worker}. No redeploy or config regeneration is needed.`
-      : password
-        ? `Rotated ADMIN_PASSWORD on ${names.worker}; sign in with the new password (the operator CLI too). No redeploy or config regeneration is needed.`
-        : `${verb} ${keyNames.join(', ')} on ${names.worker}; provider keys: ${receipt.providerKeys.join(', ')}. No redeploy or config regeneration is needed.`,
+      : `${verb} ${keyNames.join(', ')} on ${names.worker}; provider keys: ${receipt.providerKeys.join(', ')}. No redeploy or config regeneration is needed.`,
   });
 }
 
@@ -459,9 +440,12 @@ export async function updateCommand(ctx) {
   if (!options.yes) throw refuse('--yes is required to confirm the reviewed update');
   if (options.provider !== undefined) validateProvider(options.provider);
   if (options.jurisdiction !== undefined) validateJurisdiction(options.jurisdiction);
-  const analysisLanguage = options['analysis-language'] !== undefined ? validateAnalysisLanguage(options['analysis-language']) : undefined;
   const operation = selectOperation(options, receipt);
   const pending = assertNoPendingChange(receipt, { finishes: finishes(operation, options) });
+  const anyAccessOption =
+    options['access-team-domain'] !== undefined
+    || options['access-aud'] !== undefined
+    || options['access-operator-aud'] !== undefined;
 
   const requested = [];
   if (options.jurisdiction && options.jurisdiction !== receipt.jurisdiction) {
@@ -478,6 +462,32 @@ export async function updateCommand(ctx) {
   if (options.provider && options.provider !== receipt.provider) {
     if (operation.kind === 'provider') provider = options.provider;
     else requested.push(`provider: installed ${receipt.provider}, requested ${options.provider}. Pass --change-provider to switch AI_PROVIDER (no other secret changes).`);
+  }
+  let nextAccess = receipt.access ?? null;
+  if (anyAccessOption || operation.kind === 'change-access') {
+    if (operation.kind !== 'deploy' && operation.kind !== 'provider' && operation.kind !== 'change-access') {
+      requested.push('Cloudflare Access settings change vars, so they need a deploy: run them with update (or --change-access), not with an operation that does not deploy.');
+    } else if (!options['access-team-domain'] && !receipt.access?.teamDomain) {
+      requested.push('Cloudflare Access: pass --access-team-domain <team.cloudflareaccess.com>, --access-aud <aud> and --access-operator-aud <aud>.');
+    } else {
+      const candidate = validateAccessSettings({
+        teamDomain: options['access-team-domain'] ?? receipt.access?.teamDomain,
+        aud: options['access-aud'] ?? receipt.access?.aud,
+        operatorAud: options['access-operator-aud'] ?? receipt.access?.operatorAud,
+      });
+      const differs = Boolean(receipt.access) && (
+        candidate.teamDomain !== receipt.access.teamDomain
+        || candidate.aud !== receipt.access.aud
+        || candidate.operatorAud !== receipt.access.operatorAud
+      );
+      if (differs && operation.kind !== 'change-access') {
+        requested.push('Cloudflare Access: settings differ from the receipt. Pass --change-access to update CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD or CF_ACCESS_OPERATOR_AUD.');
+      } else {
+        nextAccess = candidate;
+      }
+    }
+  } else if (!nextAccess && (operation.kind === 'deploy' || operation.kind === 'provider')) {
+    requested.push('Cloudflare Access: this receipt predates 6.0 Access sign-in; pass --access-team-domain <team.cloudflareaccess.com>, --access-aud <aud> and --access-operator-aud <aud>.');
   }
   if (operation.kind === 'add-provider-key' && !pending) {
     const recorded = operation.providers.filter((entry) => receipt.providerKeys.includes(entry));
@@ -499,9 +509,6 @@ export async function updateCommand(ctx) {
       requested.push(`provider keys: ${receipt.provider} is the default provider (AI_PROVIDER). Switch the default first with --provider <other> --change-provider (a deploy), then forget ${receipt.provider}.`);
     }
   }
-  if (analysisLanguage !== undefined && operation.kind !== 'deploy' && operation.kind !== 'provider') {
-    requested.push('--analysis-language changes a var, so it needs a deploy: run it with a plain update (or --change-provider), not with an operation that does not deploy.');
-  }
   if (requested.length > 0) throw refuse(`update refused:\n  - ${requested.join('\n  - ')}`);
 
   // The management token stays in this process (never forwarded or written).
@@ -520,7 +527,11 @@ export async function updateCommand(ctx) {
     wrangler.useAccount(account.id);
     const { names } = receipt;
     const forgetting = operation.kind === 'forget-provider-key' ? operation.providers.map((entry) => PROVIDER_KEYS[entry]) : [];
-    const bound = await checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting });
+    const bound = await checkDrift(ctx, receipt, wrangler, account, pending, {
+      gatewayApi,
+      forgetting,
+      changingAccess: operation.kind === 'change-access',
+    });
 
     if (operation.kind === 'forget-provider-key') {
       return await forgetOperation(ctx, receipt, bound, operation, { gatewayApi });
@@ -549,10 +560,9 @@ export async function updateCommand(ctx) {
       receipt.pendingChange = { kind: 'provider', from: receipt.provider, to: provider, startedAt: now() };
       saveReceipt(ctx, receipt);
     }
-    if (analysisLanguage !== undefined && analysisLanguage !== (receipt.analysisLanguage ?? null)) {
-      ctx.out.step(`Analysis language: ${receipt.analysisLanguage ?? 'en'} -> ${analysisLanguage ?? 'en'} (ANALYSIS_LANGUAGE; applies to analyses written after this deploy)`);
-      if (analysisLanguage) receipt.analysisLanguage = analysisLanguage;
-      else delete receipt.analysisLanguage;
+    if (nextAccess && JSON.stringify(nextAccess) !== JSON.stringify(receipt.access ?? null)) {
+      ctx.out.step(`Cloudflare Access: ${nextAccess.teamDomain} (researcher and operator AUDs recorded)`);
+      receipt.access = nextAccess;
       saveReceipt(ctx, receipt);
     }
     try {
@@ -579,7 +589,7 @@ export async function updateCommand(ctx) {
     }
 
     return await finishWithVerification(ctx, receipt, {
-      operation: newKey ? 'change-provider' : 'deploy',
+      operation: newKey ? 'change-provider' : operation.kind === 'change-access' ? 'change-access' : 'deploy',
       version: artifact.commit,
       gatewayApi,
       onHeldLines: [

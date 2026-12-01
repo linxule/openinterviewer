@@ -1,44 +1,62 @@
 // @vitest-environment node
 //
 // "Try it" (src/app/api/studies/[id]/try/route.ts): a practice turn from an
-// unsaved draft. Real configuration, readiness gate, researcher session,
-// budget, adapter and SDK; only the WorkspaceStore object is scripted and
+// unsaved draft. Real configuration, readiness gate, person AI budget, adapter
+// and SDK; only the WorkspaceStore object and actor verifier are scripted and
 // global fetch is the synthetic provider behind the AI Gateway.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ADA,
   analysisQueue,
   clearInvocation,
   cloudflareEnv,
-  cookieJar,
   installInvocation,
-  researcherRequest,
+  ORIGIN,
+  personFor,
+  revisionBy,
+  scriptMethod,
   scriptedWorkspace,
   stubEnv,
+  withActorVerifier,
 } from '../fixtures/workerRuntime';
 import { makeProtocol } from '../fixtures/protocol';
 import { gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtures/syntheticProvider';
-
-vi.mock('next/headers', async () => (await import('../fixtures/workerRuntime')).nextHeadersMock);
 
 import { POST } from '@/app/api/studies/[id]/try/route';
 import { RELEASE } from '@/lib/release';
 
 const WORKER_ENV = cloudflareEnv();
 const URL_PATH = '/api/studies/study-try/try';
+const PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 const workspace = scriptedWorkspace();
 let providerBodies: Array<Record<string, unknown>> = [];
 
 beforeEach(() => {
   stubEnv(WORKER_ENV);
   installInvocation(
-    { ...WORKER_ENV, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue },
+    withActorVerifier(
+      { ...WORKER_ENV, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue },
+      async () => ({ status: 'person', actor: ADA }),
+    ),
     { kind: 'address', address: '203.0.113.40' },
   );
   workspace.reset({
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     admitResearcherAiRequest: () => ({ status: 'admitted' }),
   });
+  scriptMethod(workspace, 'readStudy', () => ({ status: 'not-found' }));
+  scriptMethod(workspace, 'listProjects', () => ({
+    status: 'projects',
+    projects: [{
+      id: PROJECT_ID,
+      name: 'Fieldwork',
+      owner: personFor(ADA),
+      role: 'owner',
+      createdAt: 1,
+      updatedAt: 1,
+    }],
+  }));
   providerBodies = [];
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(url, init);
@@ -51,11 +69,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   clearInvocation();
-  cookieJar.clear();
 });
 
 async function tryIt(body: Record<string, unknown>) {
-  return POST(await researcherRequest(URL_PATH, { body }));
+  return POST(new Request(`${ORIGIN}${URL_PATH}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }));
 }
 
 describe('Try it', () => {
@@ -71,7 +92,7 @@ describe('Try it', () => {
     });
     expect(providerBodies).toHaveLength(1);
     expect(providerBodies[0].system_instruction).toContain('A sentence written a moment ago and never saved.');
-    expect(workspace.methods()).toEqual(['readiness', 'admitResearcherAiRequest']);
+    expect(workspace.methods()).toEqual(['readiness', 'readStudy', 'listProjects', 'admitResearcherAiRequest']);
     expect(workspace.inputs('admitResearcherAiRequest')).toEqual([expect.objectContaining({ operation: 'greeting' })]);
   });
 
@@ -109,5 +130,42 @@ describe('Try it', () => {
     expect(response.status).toBe(400);
     expect(providerBodies).toHaveLength(0);
     expect(workspace.methods()).toEqual([]);
+  });
+
+  it('refuses a reader who cannot edit the study before charging the budget or calling a provider', async () => {
+    scriptMethod(workspace, 'readStudy', () => ({
+      status: 'found',
+      study: {
+        id: 'study-try',
+        projectId: PROJECT_ID,
+        name: 'Field study',
+        ground: 'vermilion',
+        revision: 1,
+        collecting: 'paused',
+        interviewCount: 0,
+        inProgressCount: 0,
+        parentStudyId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      current: revisionBy(ADA, { studyId: 'study-try' }),
+      people: [personFor(ADA)],
+    }));
+    scriptMethod(workspace, 'listProjects', () => ({
+      status: 'projects',
+      projects: [{
+        id: PROJECT_ID,
+        name: 'Fieldwork',
+        owner: personFor(ADA),
+        role: 'read',
+        createdAt: 1,
+        updatedAt: 1,
+      }],
+    }));
+
+    const response = await tryIt({ protocol: makeProtocol(), language: 'en', minutesSinceStart: 0, turns: [] });
+    expect(response.status).toBe(403);
+    expect(providerBodies).toHaveLength(0);
+    expect(workspace.methods()).toEqual(['readiness', 'readStudy', 'listProjects']);
   });
 });

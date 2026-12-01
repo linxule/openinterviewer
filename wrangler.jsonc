@@ -20,8 +20,8 @@
   "workers_dev": true,
   "preview_urls": false,
 
-  // Invocation logs would capture raw request URLs, including /p/<code> and
-  // /api/generate-link?token=<code>; keep only allowlisted application events.
+  // Invocation logs would capture raw request URLs, including /p/<code>;
+  // keep only allowlisted application events.
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -36,23 +36,26 @@
     // request goes through.
     "CF_AI_GATEWAY_ACCOUNT_ID": "",
     "CF_AI_GATEWAY_ID": "",
+    // Cloudflare Access team domain (<team>.cloudflareaccess.com) and
+    // distinct application AUD tags for researcher sign-in and the
+    // operator service-token policy.
+    "CF_ACCESS_TEAM_DOMAIN": "",
+    "CF_ACCESS_AUD": "",
+    "CF_ACCESS_OPERATOR_AUD": "",
     "APP_BASE_URL": "",
     "WORKSPACE_ID": "",
     "WORKSPACE_JURISDICTION": "",
     // Set to "open" (or "recovery" for an import target) only by the installer
     // while it initializes a fresh workspace object; empty afterwards.
-    "WORKSPACE_BOOTSTRAP": "",
-    // The language analysis is written in: en, zh, fr, ja, ko or es; empty is English
-    // (installer: --analysis-language).
-    "ANALYSIS_LANGUAGE": ""
+    "WORKSPACE_BOOTSTRAP": ""
   },
-  // Secrets (never in this file): ADMIN_PASSWORD, SESSION_SECRET,
-  // PARTICIPANT_TOKEN_SECRET, RATE_LIMIT_SALT, OPERATOR_TOKEN, each bound
-  // provider key (the AI_PROVIDER key is required), CF_AI_GATEWAY_TOKEN (the
-  // AI Gateway Run token, with cloudflare-gateway), and ANALYSIS_RECOVERY_EPOCH. The epoch is a secret binding
-  // (its value is not sensitive) so that `wrangler rollback` lists it as a
-  // changed secret; that prompt auto-confirms without a TTY or in CI, so it is
-  // a warning, not a guard (docs/operations/runbook.md, point-in-time restore).
+  // Secrets (never in this file): PARTICIPANT_TOKEN_SECRET, RATE_LIMIT_SALT,
+  // OPERATOR_TOKEN, each bound provider key (the AI_PROVIDER key is required),
+  // CF_AI_GATEWAY_TOKEN (the AI Gateway Run token), and ANALYSIS_RECOVERY_EPOCH.
+  // The epoch is a secret binding (its value is not sensitive) so that
+  // `wrangler rollback` lists it as a changed secret; that prompt auto-confirms
+  // without a TTY or in CI, so it is a warning, not a guard
+  // (docs/operations/runbook.md, point-in-time restore).
 
   "durable_objects": {
     "bindings": [{ "name": "WORKSPACE_STORE", "class_name": "WorkspaceStore" }]

@@ -65,8 +65,9 @@ jobs:
         env:
           AI_PROVIDER: openai
           APP_BASE_URL: https://cloudflare-build.example.org
-          ADMIN_PASSWORD: cloudflare-build-admin-password
-          SESSION_SECRET: cloudflare-build-session-secret-1234567890
+          CF_ACCESS_TEAM_DOMAIN: cloudflare-build.cloudflareaccess.com
+          CF_ACCESS_AUD: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          CF_ACCESS_OPERATOR_AUD: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210'
           PARTICIPANT_TOKEN_SECRET: cloudflare-build-participant-secret-1234567890
           RATE_LIMIT_SALT: cloudflare-build-rate-limit-salt-1234567890
           GEMINI_API_KEY: cloudflare-build-gemini-key

@@ -1,5 +1,4 @@
 import type { ProfileField, StoredInterview } from '@/types';
-import type { WorkspaceStorePort } from '@/lib/storage/types';
 import { isAwaitingAnalysis } from '@/lib/analysisState';
 import {
   MAX_EXPLORATION_CORPUS_BYTES,
@@ -190,22 +189,6 @@ export async function buildDatasetDescription(
       historicalProfileUnknownCount: interviews.filter(interview => interview.collectionConfig === undefined).length,
       ambiguousProfileFieldIds: [...ambiguousDefinitions].sort(),
     } };
-  } catch {
-    return { status: 'unavailable' };
-  }
-}
-
-export async function loadStudyDataset(input: {
-  studyId: string;
-  selection?: DatasetSelection;
-  store: Pick<WorkspaceStorePort, 'listInterviews'>;
-}): Promise<DatasetBuildResult> {
-  if (!isExplorationId(input.studyId) || !isDatasetSelection(input.selection ?? {})) return { status: 'invalid-selection', reason: 'shape' };
-  try {
-    // The store pages this read with a bounded keyset cursor.
-    const loaded = await input.store.listInterviews({ scope: 'study', studyId: input.studyId, maximum: MAX_DATASET_RETAINED_INTERVIEWS });
-    if (loaded.status !== 'ok') return loaded;
-    return buildDatasetDescription(input.studyId, loaded.items, input.selection);
   } catch {
     return { status: 'unavailable' };
   }

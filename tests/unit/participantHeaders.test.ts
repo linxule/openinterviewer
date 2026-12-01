@@ -1,8 +1,11 @@
 // @vitest-environment node
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  getParticipantSessionCookieName,
+  PARTICIPANT_SESSION_COOKIE_NAME,
+  PARTICIPANT_SESSION_HEADER_NAME,
+} from '@/lib/auth';
 import {
   PARTICIPANT_SESSION_HANDLE_PATTERN,
   PARTICIPANT_SESSION_HEADER,
@@ -11,11 +14,6 @@ import {
 } from '@/services/participantHeaders';
 
 const sessionHandle = 'participant-handle-a-123456';
-const repoRoot = resolve(__dirname, '../..');
-
-function patternDeclaration(source: string): string | undefined {
-  return source.match(/PARTICIPANT_SESSION_HANDLE_PATTERN = \/\^\[a-zA-Z0-9_-\]\{16,128\}\$\/;/)?.[0];
-}
 
 function expectKeys(headers: Record<string, string>, extra: string[] = []) {
   expect(Object.keys(headers).sort()).toEqual(['Content-Type', ...extra].sort());
@@ -64,53 +62,10 @@ describe('buildParticipantOrPreviewHeaders', () => {
     expectKeys(headers);
   });
 
-  it('maps consent preview/participant/neither the same as the shared builder', () => {
-    const preview = buildParticipantOrPreviewHeaders({
-      researcherPreview: true,
-      participantSessionHandle: sessionHandle,
-    });
-    const participant = buildParticipantOrPreviewHeaders({
-      researcherPreview: false,
-      participantSessionHandle: sessionHandle,
-    });
-    const neither = buildParticipantOrPreviewHeaders({
-      researcherPreview: false,
-      participantSessionHandle: '',
-    });
-
-    expect(Object.keys(preview).sort()).toEqual(['Content-Type', PREVIEW_HEADER].sort());
-    expect(Object.keys(participant).sort()).toEqual(['Content-Type', PARTICIPANT_SESSION_HEADER].sort());
-    expect(Object.keys(neither)).toEqual(['Content-Type']);
-    expect(preview[PREVIEW_HEADER]).toBe('1');
-    expect(participant[PARTICIPANT_SESSION_HEADER]).toBe(sessionHandle);
-  });
-});
-
-describe('participant header pattern lock', () => {
-  it('matches the auth.ts regex source without importing jose', () => {
-    const authSrc = readFileSync(resolve(repoRoot, 'src/lib/auth.ts'), 'utf8');
-    const headerSrc = readFileSync(resolve(repoRoot, 'src/services/participantHeaders.ts'), 'utf8');
-    const authPattern = patternDeclaration(authSrc);
-    const headerPattern = patternDeclaration(headerSrc);
-
-    expect(authPattern).toBeDefined();
-    expect(headerPattern).toBe(authPattern);
+  it('agrees with auth.ts on header name and handle acceptance', () => {
+    expect(PARTICIPANT_SESSION_HEADER.toLowerCase()).toBe(PARTICIPANT_SESSION_HEADER_NAME);
     expect(PARTICIPANT_SESSION_HANDLE_PATTERN.source).toBe('^[a-zA-Z0-9_-]{16,128}$');
-    expect(headerSrc).not.toMatch(/from ['"]@\/lib\/auth['"]/);
-  });
-
-  it('selects the shared builder in every named consumer', () => {
-    const consumers = [
-      'src/services/interviewApi.ts',
-      'src/services/storageService.ts',
-      'src/components/Consent.tsx',
-    ];
-
-    for (const relative of consumers) {
-      const source = readFileSync(resolve(repoRoot, relative), 'utf8');
-      expect(source).toContain('buildParticipantOrPreviewHeaders');
-      expect(source).not.toMatch(/'X-OpenInterviewer-Preview'\s*:/);
-      expect(source).not.toMatch(/'X-OpenInterviewer-Participant-Session'\s*:/);
-    }
+    expect(getParticipantSessionCookieName(sessionHandle)).toBe(`${PARTICIPANT_SESSION_COOKIE_NAME}-${sessionHandle}`);
+    expect(getParticipantSessionCookieName('short')).toBe(PARTICIPANT_SESSION_COOKIE_NAME);
   });
 });

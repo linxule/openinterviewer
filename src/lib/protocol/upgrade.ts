@@ -1,10 +1,10 @@
 import { VOICE_INPUT_MODES, type AIBehavior, type AIProviderType, type StudyConfig, type VoiceInputMode } from '@/types';
 import { consentTextFor, isInterviewLanguage, studyLanguages, thankYouTextFor, type InterviewLanguage } from '@/lib/i18n/languages';
 import { conversationEffort } from '@/lib/providers/effort';
-import { isRecord } from '@/lib/studyConfigFields';
 import { DEFAULT_READING_FOCUS, QUESTION_WORDING } from './startingTexts';
 import { JOBS, type GuideItem, type LocalizedText, type ModelChoice, type Protocol } from './types';
 import { V5_CONSENT, V5_MODEL_NAMES, V5_PROVIDER_NAMES, V5_THANK_YOU } from './v5Words';
+import { isRecord } from './validate';
 
 // What 5.4 told the interviewer, as instructions the researcher can read and
 // own: plain titles, and 5.4's own sentences apart from the words that named

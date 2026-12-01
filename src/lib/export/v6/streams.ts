@@ -6,8 +6,7 @@
 import { createHash } from 'node:crypto';
 import type { Actor } from '@/lib/people/types';
 import type { ExportItem, ExportItemPartCursor, ProjectView, WorkspaceMethods } from '@/lib/storage/methods';
-import { ExportSnapshotChangedError } from '../interviewExport';
-import { ExportStorageUnavailableError } from '../studyTranscriptsSource';
+import { ExportSnapshotChangedError, ExportStorageUnavailableError } from './http';
 export { ExportSnapshotChangedError, ExportStorageUnavailableError };
 import { createZipStream, type ZipStream, type ZipStreamLimits } from '../zipStream';
 import { escapeMarkdownInline } from '../transcriptsMarkdown';

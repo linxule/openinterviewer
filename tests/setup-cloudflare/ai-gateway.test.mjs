@@ -27,6 +27,9 @@ import { GATEWAY_CONFIG_UNCHECKED_LIMITATION, GATEWAY_LIMITATION, checkDeployedC
 import { missingInstallationVars, realConfigDrift } from './fixtures/deploy-config-drift.mjs';
 import { ACCOUNT, digest } from './fixtures/fake-state.mjs';
 import {
+  ACCESS_AUD,
+  ACCESS_OPERATOR_AUD,
+  ACCESS_TEAM_DOMAIN,
   ADMIN_TOKEN,
   RUN_TOKEN,
   applyArgs,
@@ -272,7 +275,7 @@ describe('AI Gateway policy, client and probes (pure)', () => {
 
   test('secret names, the Run token rule and the generated config', () => {
     assert.deepEqual(requiredSecretNames(['gemini']).slice(-2), ['GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
-    assert.deepEqual(suppliedSecretNames(['gemini', 'claude']), ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
+    assert.deepEqual(suppliedSecretNames(['gemini', 'claude']), ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
     assert.throws(() => validateSuppliedSecret('CF_AI_GATEWAY_TOKEN', 'short-token-0123456789'), /at least 32 characters/);
     assert.throws(() => validateSuppliedSecret('CF_AI_GATEWAY_TOKEN', 'fixture aig run token with spaces 0123456789'), /contains whitespace/);
     assert.equal(validateSuppliedSecret('CF_AI_GATEWAY_TOKEN', RUN_TOKEN), RUN_TOKEN);
@@ -280,6 +283,7 @@ describe('AI Gateway policy, client and probes (pure)', () => {
     const receipt = newReceipt({
       install: 'acme', environment: 'production', accountId: ACCOUNT.id, names: deriveNames('acme', 'production'), workspaceId: `ws_${'b'.repeat(32)}`,
       jurisdiction: 'eu', provider: 'gemini', providerKeys: ['gemini'], origin: 'https://interviews.example.org', bootstrap: 'open',
+      access: { teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD, operatorAud: ACCESS_OPERATOR_AUD },
     });
     assert.equal(Object.hasOwn(receipt, 'aiTransport'), false);
     assert.equal(receipt.aiGateway.id, 'oi-acme');
@@ -733,7 +737,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     const withToken = JSON.parse((await sandbox.run('plan', planArgs)).stdout);
     assert.deepEqual(withToken.resources.at(-1), { kind: 'ai-gateway', name: 'oi-acme', exists: false, owned: false, reason: null, created: false, action: 'create' });
     assert.deepEqual([withToken.vars.CF_AI_GATEWAY_ACCOUNT_ID, withToken.vars.CF_AI_GATEWAY_ID], [ACCOUNT.id, 'oi-acme']);
-    assert.deepEqual(withToken.secrets.request, ['ADMIN_PASSWORD', 'GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
+    assert.deepEqual(withToken.secrets.request, ['GEMINI_API_KEY', 'CF_AI_GATEWAY_TOKEN']);
     assert.match(withToken.aiGateway.join('\n'), /not covered by --jurisdiction/);
     const without = JSON.parse((await sandbox.run('plan', planArgs, { env: NO_ADMIN })).stdout);
     assert.equal(without.resources.at(-1).action, 'not checked (CF_AI_GATEWAY_ADMIN_TOKEN not set)');

@@ -1,7 +1,6 @@
-// Synthetic fixtures for durable analysis job tests (package D). Rows are
-// seeded directly with SQL inside the real WorkspaceStore, exactly as the
-// completion transaction leaves them, so these tests never depend on the
-// completion implementation. Provider HTTP is intercepted at globalThis.fetch;
+// Synthetic fixtures for durable 6.0 analysis_runs tests. Rows are seeded
+// directly with SQL inside the real WorkspaceStore, matching Schema 6 tables
+// and reference invariants. Provider HTTP is intercepted at globalThis.fetch;
 // any other outbound request fails the test instead of leaving the process.
 
 import { expect, vi } from 'vitest';
@@ -11,21 +10,23 @@ import {
   getQueueResult,
   runInDurableObject,
 } from 'cloudflare:test';
-import type { AIProviderType, StudyConfig, SynthesisResult } from '../../src/types';
-import {
-  ANALYSIS_INPUT_SCHEMA_VERSION,
-  type AnalysisMessageV1,
-  type FrozenAnalysisInput,
-  type AcceptAnalysisRetryInput,
-} from '../../src/lib/storage/analysisProtocol';
-import { allocateGeneration, armAlarmNoLaterThan, type WorkspaceContext } from '../../cloudflare/workspace/context';
+import type { AIProviderType } from '../../src/types';
+import type { Protocol } from '../../src/lib/protocol/types';
+import type { InterviewLanguage } from '../../src/lib/i18n/languages';
+import type { AnalysisRunMessageV1 } from '../../src/lib/storage/analysisProtocol';
+import { armAlarmNoLaterThan, type WorkspaceContext } from '../../cloudflare/workspace/context';
 import { CONSUMER_CONTACT_KEY } from '../../cloudflare/workspace/analysis';
 import { handleAnalysisBatch, type ConsumerEnv, type ConsumerOptions } from '../../cloudflare/analysis/consumer';
+import { makeProtocol } from '../fixtures/protocol';
 import { testEnv, workspaceStub } from './helpers';
 
 export const HOUR_MS = 60 * 60 * 1000;
-/** Participant speech marker: must never appear in logs, envelopes or job rows. */
+/** Participant speech marker: must never appear in logs, envelopes or run rows. */
 export const TRANSCRIPT_MARKER = 'synthetic-participant-speech-7f3a';
+export const DEFAULT_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
+export const OWNER_PERSON_ID = 'person-owner';
+export const OWNER_EMAIL = 'owner@uni.example';
+export const OWNER_ACTOR = { kind: 'person', email: OWNER_EMAIL } as const;
 
 export const PROVIDER_MODELS: Readonly<Record<AIProviderType, { requested: string; served: string }>> = {
   openai: { requested: 'gpt-6.1-sol', served: 'gpt-6.1-sol-2026-09-01' },
@@ -34,19 +35,27 @@ export const PROVIDER_MODELS: Readonly<Record<AIProviderType, { requested: strin
   openrouter: { requested: 'openai/gpt-6.1-sol', served: 'openai/gpt-6.1-sol-2026-09-01' },
 };
 
-export const SYNTHESIS: SynthesisResult = {
-  statedPreferences: ['Clear onboarding'],
-  revealedPreferences: ['Prefers written guidance'],
-  themes: [{ theme: 'Onboarding friction', frequency: 2, evidenceRefs: [{ quote: 'the first week', turnIndex: 2 }] }],
-  contradictions: [],
-  keyInsights: ['Documentation matters more than meetings'],
-  bottomLine: 'Written onboarding reduces friction.',
+export const READING_REPLY = {
+  summary: 'Written onboarding reduces friction.',
+  passages: [
+    {
+      turn: 2,
+      quote: 'The first week was confusing.',
+      codeId: null,
+      proposedCode: 'Onboarding friction',
+      reason: 'Describes first-week confusion.',
+    },
+  ],
 };
 
 let sequence = 0;
 function uniqueId(prefix: string): string {
   sequence += 1;
   return `${prefix}-${Date.now().toString(36)}-${sequence}`;
+}
+
+function uniqueHex64(seed: number): string {
+  return seed.toString(16).padStart(64, '0');
 }
 
 export function workspaceContext(state: DurableObjectState): WorkspaceContext {
@@ -58,61 +67,13 @@ export function workspaceContext(state: DurableObjectState): WorkspaceContext {
   };
 }
 
-export function studyConfig(studyId: string, provider: AIProviderType, overrides: Partial<StudyConfig> = {}): StudyConfig {
-  return {
-    id: studyId,
+export function studyProtocol(provider: AIProviderType, overrides: Partial<Protocol> = {}): Protocol {
+  const model = { provider, model: PROVIDER_MODELS[provider].requested };
+  return makeProtocol({
     name: 'Synthetic onboarding study',
-    description: 'Synthetic fixture',
-    researchQuestion: 'How do new staff experience onboarding?',
-    coreQuestions: ['What was your first week like?'],
-    topicAreas: ['onboarding'],
-    profileSchema: [],
-    aiBehavior: 'standard',
-    aiProvider: provider,
-    aiModel: PROVIDER_MODELS[provider].requested,
-    consentText: 'Synthetic consent text.',
-    createdAt: 1_790_000_000_000,
+    models: { interview: model, reading: model, crossCase: model, explore: model },
     ...overrides,
-  };
-}
-
-/** `disclosedTransport` writes the member a 5.x object froze for a gateway consent. */
-export function frozenInput(
-  config: StudyConfig,
-  studyRevision: number,
-  disclosedTransport?: 'cloudflare-gateway',
-): FrozenAnalysisInput {
-  return {
-    inputSchemaVersion: ANALYSIS_INPUT_SCHEMA_VERSION,
-    studyConfig: config,
-    studyRevision,
-    requestedProvider: config.aiProvider as AIProviderType,
-    requestedModel: config.aiModel as string,
-    ...(disclosedTransport ? { disclosedTransport } : {}),
-  };
-}
-
-/** A researcher retry of a seeded interview's first analysis. */
-export function retryInput(seeded: SeededInterview, overrides: Partial<AcceptAnalysisRetryInput> = {}): AcceptAnalysisRetryInput {
-  return {
-    studyId: seeded.studyId,
-    interviewId: seeded.interviewId,
-    requestKeyDigest: `digest-${crypto.randomUUID()}`,
-    requestFingerprint: 'fingerprint-v2-expected-0',
-    expectedGeneration: 0,
-    input: frozenInput(seeded.config, 1),
-    now: Date.now(),
-    ...overrides,
-  };
-}
-
-/** The frozen input of the interview's newest job. */
-export async function latestJobInput(interviewId: string): Promise<Record<string, unknown>> {
-  const rows = await sqlRows<{ input_json: string }>(
-    'SELECT input_json FROM analysis_jobs WHERE interview_id = ? ORDER BY generation DESC LIMIT 1',
-    interviewId,
-  );
-  return JSON.parse(rows[0].input_json);
+  });
 }
 
 /** The test Worker's gateway settings (cloudflare/test/wrangler.test.jsonc); fake ids and token. */
@@ -124,20 +85,40 @@ export const GATEWAY_ENV = {
 
 export const GATEWAY_BASE = `https://gateway.ai.cloudflare.com/v1/${GATEWAY_ENV.CF_AI_GATEWAY_ACCOUNT_ID}/${GATEWAY_ENV.CF_AI_GATEWAY_ID}`;
 
-/** Delete every row these tests touch, the alarm and recorded consumer contact; restore an open, activated workspace. */
+/** Delete every row these tests touch, the alarm and recorded consumer contact; restore an open, activated workspace with an owner. */
 export async function resetWorkspace(): Promise<void> {
   const stub = workspaceStub();
   await stub.readiness();
   await runInDurableObject(stub, async (_instance, state) => {
     const sql = state.storage.sql;
     for (const table of [
-      'study_projects', 'projects', 'exploration_answers', 'studies', 'interviews', 'analysis', 'analysis_jobs', 'idempotency_receipts', 'deletion_fences',
-      'consents', 'participant_links', 'budget_windows', 'budget_members', 'aggregates',
+      'memos', 'researcher_decisions', 'passages', 'cross_case_readings', 'readings', 'run_sources', 'analysis_runs',
+      'turn_attempts', 'turns', 'sessions', 'study_revisions', 'project_members', 'people', 'projects',
+      'exploration_answers', 'analysis_jobs', 'analysis', 'interviews', 'aggregates', 'participant_links',
+      'idempotency_receipts', 'deletion_fences', 'budget_windows', 'budget_members', 'studies',
     ]) {
       sql.exec(`DELETE FROM ${table}`);
     }
+    const now = Date.now();
     sql.exec(
-      `UPDATE workspace_meta SET maintenance_state = 'open', activated_epoch = ? WHERE singleton = 1`,
+      `INSERT INTO people (id, email, name, installation_owner, created_at) VALUES (?, ?, 'Owner', 1, ?)`,
+      OWNER_PERSON_ID,
+      OWNER_EMAIL,
+      now,
+    );
+    sql.exec(
+      `INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'Synthetic project', ?, ?)`,
+      DEFAULT_PROJECT_ID,
+      now,
+      now,
+    );
+    sql.exec(
+      `INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'owner')`,
+      DEFAULT_PROJECT_ID,
+      OWNER_PERSON_ID,
+    );
+    sql.exec(
+      `UPDATE workspace_meta SET maintenance_state = 'open', maintenance_version = 0, activated_epoch = ? WHERE singleton = 1`,
       testEnv.ANALYSIS_RECOVERY_EPOCH,
     );
     state.storage.kv.delete(CONSUMER_CONTACT_KEY);
@@ -149,112 +130,144 @@ export type SeededInterview = {
   studyId: string;
   interviewId: string;
   provider: AIProviderType;
-  config: StudyConfig;
+  protocol: Protocol;
 };
 
-export type SeededJob = SeededInterview & { jobId: string; generation: number; message: AnalysisMessageV1 };
+export type SeededJob = SeededInterview & {
+  runId: string;
+  jobId: string;
+  generation: number;
+  message: AnalysisRunMessageV1;
+};
 
 export type SeedOptions = {
   provider?: AIProviderType;
-  /** What a 5.x save recorded for a consent that named Cloudflare AI Gateway. */
-  disclosedTransport?: 'cloudflare-gateway';
-  /** Interview record overrides (for example a legacy `synthesis` or `analysis`). */
-  record?: Record<string, unknown>;
   studyRevision?: number;
+  readingLanguage?: InterviewLanguage;
+  protocolOverrides?: Partial<Protocol>;
 };
 
-/** A study and an immutable interview with no analysis row (a legacy or imported record). */
+/** A 6.0 study and an ended session kept as an interview, with no reading run yet. */
 export async function seedInterview(options: SeedOptions = {}): Promise<SeededInterview> {
   const provider = options.provider ?? 'openai';
   const studyId = uniqueId('study');
   const interviewId = uniqueId('interview');
-  const config = studyConfig(studyId, provider);
   const revision = options.studyRevision ?? 1;
+  const baseProtocol = studyProtocol(provider, options.protocolOverrides);
+  const protocol: Protocol = options.readingLanguage
+    ? { ...baseProtocol, reading: { ...baseProtocol.reading, language: options.readingLanguage } }
+    : baseProtocol;
   const now = Date.now();
-  const record = {
-    id: interviewId,
-    studyId,
-    studyName: config.name,
-    participantProfile: { id: 'profile-1', fields: [], rawContext: 'Synthetic context', timestamp: now },
-    transcript: [
-      { id: 'm1', role: 'ai', content: 'What was your first week like?', timestamp: now - 2000 },
-      { id: 'm2', role: 'user', content: `The first week was confusing. ${TRANSCRIPT_MARKER}`, timestamp: now - 1000 },
-    ],
-    synthesis: null,
-    behaviorData: { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: ['onboarding'], contradictions: [] },
-    createdAt: now - 60_000,
-    completedAt: now,
-    status: 'completed',
-    studyRevision: revision,
-    ...(options.disclosedTransport ? { consentTransport: options.disclosedTransport } : {}),
-    ...options.record,
-  };
+  const linkId = uniqueHex64(sequence * 2 + 1);
+  const sessionDigest = uniqueHex64(sequence * 2 + 2);
+
   await runInDurableObject(workspaceStub(), (_instance, state) => {
     const sql = state.storage.sql;
     sql.exec(
-      `INSERT INTO studies (id, config_json, revision, created_at, updated_at, interview_count, is_locked)
-       VALUES (?, ?, ?, ?, ?, 1, 1)`,
+      `INSERT INTO studies (id, revision, created_at, updated_at, sample_fixture, project_id, collecting, next_interview_number)
+       VALUES (?, ?, ?, ?, 0, ?, 'open', 2)`,
       studyId,
-      JSON.stringify(config),
       revision,
       now,
       now,
+      DEFAULT_PROJECT_ID,
     );
     sql.exec(
-      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json)
+       VALUES (?, ?, ?, ?, ?)`,
+      studyId,
+      revision,
+      now,
+      OWNER_PERSON_ID,
+      JSON.stringify(protocol),
+    );
+    sql.exec(
+      `INSERT INTO participant_links (id, study_id, label, created_at) VALUES (?, ?, 'Fixture link', ?)`,
+      linkId,
+      studyId,
+      now,
+    );
+    sql.exec(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES (?, ?, ?, ?, 'en', ?, ?, ?, ?, 'finished')`,
+      sessionDigest,
+      studyId,
+      linkId,
+      revision,
+      now - 2_000,
+      now - 1_000,
+      now + HOUR_MS,
+      now,
+    );
+    sql.exec(
+      `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json) VALUES
+       (?, 1, ?, 'interviewer', 'What was your first week like?', NULL, '{"covered":[],"revisit":[],"profile":[],"concludes":false,"execution":{"release":"6.0.0","model":"gpt-fixture","routedProvider":null}}'),
+       (?, 2, ?, 'participant', ?, 'msg-1', NULL)`,
+      sessionDigest,
+      now - 2_000,
+      sessionDigest,
+      now - 1_000,
+      `The first week was confusing. ${TRANSCRIPT_MARKER}`,
+    );
+    sql.exec(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, sample_fixture, number, session_digest, ending)
+       VALUES (?, ?, ?, ?, 0, 1, ?, 'finished')`,
       interviewId,
       studyId,
-      JSON.stringify(record),
-      `fp-${interviewId}`,
-      record.createdAt,
-      record.completedAt,
+      now - 2_000,
+      now,
+      sessionDigest,
     );
   });
-  return { studyId, interviewId, provider, config };
+  return { studyId, interviewId, provider, protocol };
 }
 
 /**
- * The state completion leaves behind: interview, analysis row, pending
- * generation 1 and a committed alarm. The alarm defaults to an hour ahead so
- * tests decide when it runs (runDurableObjectAlarm) instead of racing it.
+ * The state finishSession leaves behind: interview, pending reading run
+ * (generation 1), run_sources row, and a committed alarm. The alarm defaults to
+ * an hour ahead so tests decide when it runs (runDurableObjectAlarm).
  */
 export async function seedJob(options: SeedOptions & { alarmAt?: number } = {}): Promise<SeededJob> {
   const seeded = await seedInterview(options);
-  const jobId = crypto.randomUUID();
+  const runId = crypto.randomUUID();
   const revision = options.studyRevision ?? 1;
+  const modelJson = JSON.stringify(seeded.protocol.models.reading);
   await runInDurableObject(workspaceStub(), async (_instance, state) => {
-    const ws = workspaceContext(state);
+    const sql = state.storage.sql;
     const now = Date.now();
     await state.storage.transaction(async () => {
-      ws.sql.exec(
-        `INSERT INTO analysis (interview_id, status, current_generation, attempts, last_attempt_at, recovery_required, updated_at)
-         VALUES (?, 'pending', 0, 0, ?, 0, ?)`,
+      sql.exec(
+        `INSERT INTO analysis_runs (id, kind, study_id, interview_id, generation, spec_revision, collection_revision,
+           model_json, recovery_epoch, state, allocated_at, updated_at, dispatch_state, dispatch_attempts, next_due_at)
+         VALUES (?, 'reading', ?, ?, 1, ?, ?, ?, ?, 'pending', ?, ?, 'unsent', 0, ?)`,
+        runId,
+        seeded.studyId,
         seeded.interviewId,
+        revision,
+        revision,
+        modelJson,
+        testEnv.ANALYSIS_RECOVERY_EPOCH,
+        now,
         now,
         now,
       );
-      allocateGeneration(ws, {
-        interviewId: seeded.interviewId,
-        generation: 1,
-        jobId,
-        recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
-        frozen: frozenInput(seeded.config, revision, options.disclosedTransport),
-        now,
-      });
+      sql.exec(
+        `INSERT INTO run_sources (run_id, ord, interview_id) VALUES (?, 0, ?)`,
+        runId,
+        seeded.interviewId,
+      );
       await armAlarmNoLaterThan(state.storage, options.alarmAt ?? now + HOUR_MS);
     });
   });
   return {
     ...seeded,
-    jobId,
+    runId,
+    jobId: runId,
     generation: 1,
     message: {
       v: 1,
       workspaceId: testEnv.WORKSPACE_ID,
-      interviewId: seeded.interviewId,
-      jobId,
-      generation: 1,
+      runId,
       recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
     },
   };
@@ -263,9 +276,7 @@ export async function seedJob(options: SeedOptions & { alarmAt?: number } = {}):
 export function fenceOf(job: SeededJob) {
   return {
     workspaceId: job.message.workspaceId,
-    interviewId: job.interviewId,
-    jobId: job.jobId,
-    generation: job.generation,
+    runId: job.runId,
     recoveryEpoch: job.message.recoveryEpoch,
   };
 }
@@ -282,9 +293,10 @@ export async function sqlRun(query: string, ...bindings: unknown[]): Promise<voi
   });
 }
 
-export type JobSnapshot = {
-  job_id: string;
-  generation: number;
+export type RunSnapshot = {
+  id: string;
+  generation: number | null;
+  spec_revision: number;
   state: string;
   dispatch_state: string;
   dispatch_attempts: number;
@@ -293,36 +305,31 @@ export type JobSnapshot = {
   claim_expires_at: number | null;
   started_at: number | null;
   failure_kind: string | null;
-  input_json: string;
+  model_json: string;
+  terminal_receipt_json: string | null;
 };
 
-export async function jobRow(jobId: string): Promise<JobSnapshot> {
-  const rows = await sqlRows<JobSnapshot>(
-    `SELECT job_id, generation, state, dispatch_state, dispatch_attempts, next_due_at, claim_nonce,
-            claim_expires_at, started_at, failure_kind, input_json
-       FROM analysis_jobs WHERE job_id = ?`,
-    jobId,
+export async function jobRow(runId: string): Promise<RunSnapshot> {
+  const rows = await sqlRows<RunSnapshot>(
+    `SELECT id, generation, spec_revision, state, dispatch_state, dispatch_attempts, next_due_at, claim_nonce,
+            claim_expires_at, started_at, failure_kind, model_json, terminal_receipt_json
+       FROM analysis_runs WHERE id = ?`,
+    runId,
   );
   expect(rows).toHaveLength(1);
   return rows[0];
 }
 
-export type AnalysisSnapshot = {
-  status: string;
-  current_generation: number;
-  attempts: number;
-  failure_kind: string | null;
-  recovery_required: number;
-  study_revision: number | null;
-  synthesis_json: string | null;
-  provenance_json: string | null;
+export type ReadingSnapshot = {
+  id: string;
+  interview_id: string;
+  run_id: string;
+  summary: string | null;
 };
 
-export async function analysisRow(interviewId: string): Promise<AnalysisSnapshot | null> {
-  const rows = await sqlRows<AnalysisSnapshot>(
-    `SELECT status, current_generation, attempts, failure_kind, recovery_required, study_revision,
-            synthesis_json, provenance_json
-       FROM analysis WHERE interview_id = ?`,
+export async function readingRow(interviewId: string): Promise<ReadingSnapshot | null> {
+  const rows = await sqlRows<ReadingSnapshot>(
+    `SELECT id, interview_id, run_id, summary FROM readings WHERE interview_id = ? ORDER BY rowid DESC LIMIT 1`,
     interviewId,
   );
   return rows[0] ?? null;
@@ -337,44 +344,44 @@ export async function currentAlarm(): Promise<number | null> {
   return runInDurableObject(workspaceStub(), (_instance, state) => state.storage.getAlarm());
 }
 
-/** Edit the stored study configuration and advance its revision (a researcher edit). */
-export async function editStudy(studyId: string, patch: Partial<StudyConfig>): Promise<void> {
+/** Append a new study revision (a researcher protocol edit). */
+export async function editStudy(
+  studyId: string,
+  mutate: (current: Protocol) => Protocol,
+): Promise<void> {
   await runInDurableObject(workspaceStub(), (_instance, state) => {
     const sql = state.storage.sql;
-    const row = sql.exec<{ config_json: string }>(`SELECT config_json FROM studies WHERE id = ?`, studyId).one();
-    const next = { ...(JSON.parse(row.config_json) as StudyConfig), ...patch };
+    const row = sql
+      .exec<{ revision: number; protocol_json: string }>(
+        `SELECT r.revision, r.protocol_json
+           FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
+          WHERE s.id = ?`,
+        studyId,
+      )
+      .one();
+    const nextRevision = row.revision + 1;
+    const nextProtocol = mutate(JSON.parse(row.protocol_json) as Protocol);
+    const now = Date.now();
     sql.exec(
-      `UPDATE studies SET config_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?`,
-      JSON.stringify(next),
-      Date.now(),
+      `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, ?, ?, ?, ?)`,
       studyId,
+      nextRevision,
+      now,
+      OWNER_PERSON_ID,
+      JSON.stringify(nextProtocol),
     );
+    sql.exec(`UPDATE studies SET revision = ?, updated_at = ? WHERE id = ?`, nextRevision, now, studyId);
   });
 }
 
-/** What package C's deletion leaves: a fence, no interview/analysis rows, and cancelled jobs. */
+/** Delete an interview through the production deleteInterview RPC. */
 export async function deleteInterviewLikeStudyDeletion(seeded: SeededInterview): Promise<void> {
-  await runInDurableObject(workspaceStub(), (_instance, state) => {
-    const sql = state.storage.sql;
-    const now = Date.now();
-    state.storage.transactionSync(() => {
-      sql.exec(
-        `INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at) VALUES ('interview', ?, ?, ?)`,
-        seeded.interviewId,
-        now,
-        now + 30 * 24 * HOUR_MS,
-      );
-      sql.exec(
-        `UPDATE analysis_jobs SET state = 'cancelled', next_due_at = NULL, terminal_at = ?, updated_at = ?
-          WHERE interview_id = ? AND state IN ('pending','claimed','started')`,
-        now,
-        now,
-        seeded.interviewId,
-      );
-      sql.exec(`DELETE FROM analysis WHERE interview_id = ?`, seeded.interviewId);
-      sql.exec(`DELETE FROM interviews WHERE id = ?`, seeded.interviewId);
-    });
+  const reply = await workspaceStub().deleteInterview({
+    actor: OWNER_ACTOR,
+    interviewId: seeded.interviewId,
+    now: Date.now(),
   });
+  expect(reply).toEqual({ status: 'deleted' });
 }
 
 // ---------- Queue ----------
@@ -444,14 +451,6 @@ export type ProviderRequest = {
   headers: Record<string, string>;
 };
 
-/**
- * Sent with every error status. Every locked SDK honours `retry-after-ms`
- * ahead of its own backoff (Stainless `retryRequest` in openai and
- * @anthropic-ai/sdk; Speakeasy `retryIntervalFromResponse` in @openrouter/sdk
- * and the @google/genai Interactions client), so an enabled SDK retry lands
- * 1 ms later, well inside the 300 ms queued test deadline, instead of after a
- * randomized backoff (OpenRouter's first one falls anywhere in 0–1000 ms).
- */
 export const RETRY_AFTER_MS = '1';
 
 export type ProviderFixture = {
@@ -480,7 +479,7 @@ function providerFor(url: URL): AIProviderType | null {
 }
 
 function successBody(provider: AIProviderType, requestedModel: string, behavior: Extract<ProviderBehavior, { kind: 'success' }>): unknown {
-  const text = JSON.stringify(behavior.synthesis ?? SYNTHESIS);
+  const text = JSON.stringify(behavior.synthesis ?? READING_REPLY);
   const served = behavior.servedModel ?? PROVIDER_MODELS[provider].served;
   switch (provider) {
     case 'openai':
@@ -519,12 +518,6 @@ function successBody(provider: AIProviderType, requestedModel: string, behavior:
   }
 }
 
-/**
- * Count every outbound provider request and answer it per behavior. Requests
- * to any other origin are recorded as unexpected and rejected. Like fetch, a
- * request whose signal is already aborted is refused unsent, so a retry loop
- * cannot outlive the caller's deadline.
- */
 export function installProviderFixture(behavior: ProviderBehavior): ProviderFixture {
   const fixture: ProviderFixture = { requests: [], unexpected: [], release: () => {} };
   const releases: Array<() => void> = [];
@@ -583,11 +576,6 @@ export function installProviderFixture(behavior: ProviderBehavior): ProviderFixt
     }
   });
   return fixture;
-}
-
-/** Only the synthesis calls (every provider request in these tests is one). */
-export function synthesisRequests(fixture: ProviderFixture): ProviderRequest[] {
-  return fixture.requests;
 }
 
 /** Read everything the code under test wrote to the console. */

@@ -10,15 +10,18 @@ const nextConfig = {
   turbopack: {
     root: __dirname,
   },
-  // A participant link's URL holds its code (RT-10). It is rendered by the
-  // static /p route (src/app/p/page.tsx), so the client router's state, which
-  // it sends in its Next-Url and Next-Router-State-Tree request headers, holds
-  // no code (src/lib/participantLinkHandover.ts). The empty `code` query stops
-  // Next from appending the source's :code to the rewritten URL, as it does
-  // for any source parameter the destination does not use.
+  async redirects() {
+    return [
+      { source: '/login', destination: '/studies', permanent: false },
+    ]
+  },
+  // Only 43-character link codes rewrite to the static /p entry route, so
+  // /p/interview and /p/api/* resolve directly while the client router's state
+  // and request headers never hold the code. The empty `code` query stops Next
+  // from appending the source's :code to the rewritten URL.
   async rewrites() {
     return [
-      { source: '/p/:code', destination: '/p?code=' },
+      { source: '/p/:code([A-Za-z0-9_-]{43})', destination: '/p?code=' },
     ]
   },
   // Never send a participant link's URL as a Referer.

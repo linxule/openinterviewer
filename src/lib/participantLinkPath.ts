@@ -1,6 +1,6 @@
-// Participant link URLs are /p/<code>. next.config.js rewrites them to the
-// static /p route, so the client router's state never holds the code
-// (src/lib/participantLinkHandover.ts); the link page reads it from the URL.
+// Participant link URLs are /p/<code>. next.config.js rewrites 43-character
+// link codes to the static /p route, so the client router's state never holds
+// the code; the entry page reads it from window.location.pathname.
 
 const LINK_PATH = /^\/p\/([^/]+)$/;
 

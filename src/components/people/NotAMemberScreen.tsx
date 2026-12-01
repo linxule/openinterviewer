@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { useSignOut } from '@/components/shell/notices';
+import { useAccessLogoutUrl, useSignIn } from '@/components/shell/session';
 import { Button, Field, Notice, PageHeading, QUIET_LINK, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { ProjectView } from '@/lib/storage/methods';
@@ -50,7 +50,8 @@ export function NotAMemberScreen({
   onCreated,
   onSignedOut,
 }: NotAMemberScreenProps) {
-  const { signOut, logoutUrl: contextLogoutUrl } = useSignOut();
+  const contextLogoutUrl = useAccessLogoutUrl();
+  const signIn = useSignIn();
   const logoutUrl = explicitLogoutUrl !== undefined ? explicitLogoutUrl : contextLogoutUrl;
 
   const [projectName, setProjectName] = useState('');
@@ -68,7 +69,7 @@ export function NotAMemberScreen({
         {S.signOut}
       </a>
     ) : (
-      <Button type="button" onClick={() => void signOut('/studies')}>
+      <Button type="button" onClick={() => signIn('/studies')}>
         {S.useAnotherAccount}
       </Button>
     );

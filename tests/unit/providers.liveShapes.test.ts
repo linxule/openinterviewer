@@ -1,25 +1,23 @@
 // @vitest-environment node
 
-// Request and response shapes the live providers impose, found by the paid
-// staging smoke on 24 September 2026: Claude refuses schema bounds and
-// nullable enums in output_config, and OpenRouter omits `attempts` on a
-// single-endpoint route.
+// Request and response shapes the live providers impose: Claude refuses schema
+// bounds and nullable enums in output_config, and OpenRouter omits `attempts`
+// on a single-endpoint route.
 import { describe, expect, it, vi } from 'vitest';
 import { ClaudeProvider, OpenRouterProvider } from '@/lib/providers';
 import { claudeOutputSchema } from '@/lib/providers/claude';
 import { upstreamProvider } from '@/lib/providers/openrouter';
 import { ProviderFailure } from '@/lib/providerErrors';
 import {
-  aggregateSynthesisResponseSchema,
   explorationResponseSchema,
   followupStudyResponseSchema,
-  interviewResponseSchema,
   interviewerReplySchema,
-  synthesisResponseSchema,
 } from '@/lib/providerSchemas';
+import { validateInterviewerReply } from '@/lib/providerValidation';
+import { crossCaseResponseSchema, readingResponseSchema } from '@/lib/reading/schemas';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OPENROUTER_MODEL } from '@/types';
 import { directEndpoint } from './directEndpoint';
-import { makeStudyConfig } from '../fixtures/models';
+import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 
 const providerRequest = vi.hoisted(() => vi.fn());
 
@@ -38,9 +36,8 @@ vi.mock('@openrouter/sdk', () => ({
 const REFUSED_BY_CLAUDE = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'maxItems'];
 const SCHEMAS = {
   interviewerReplySchema,
-  interviewResponseSchema,
-  synthesisResponseSchema,
-  aggregateSynthesisResponseSchema,
+  readingResponseSchema: readingResponseSchema([{ id: 'workload', label: 'Workload', definition: 'Time and tasks', addedBy: 'person-ada' }]),
+  crossCaseResponseSchema,
   explorationResponseSchema,
   followupStudyResponseSchema,
 };
@@ -73,27 +70,36 @@ describe('claudeOutputSchema', () => {
     }
   });
 
-  it('rewrites the nullable phase enum as anyOf of the phases and null, and keeps everything else', () => {
-    const converted = claudeOutputSchema(interviewResponseSchema) as {
+  it('rewrites a nullable enum as anyOf of the enum values and null, and keeps everything else', () => {
+    const schemaWithNullableEnum = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        code: { type: ['string', 'null'], enum: ['workload', 'trust', null] },
+        turn: { type: ['integer', 'null'] },
+      },
+      required: ['code', 'turn'],
+    };
+    const converted = claudeOutputSchema(schemaWithNullableEnum) as {
       properties: Record<string, Record<string, unknown>>;
       required: string[];
       additionalProperties: boolean;
     };
-    expect(converted.properties.phaseTransition).toEqual({
+    expect(converted.properties.code).toEqual({
       anyOf: [
-        { type: 'string', enum: ['background', 'core-questions', 'exploration', 'feedback', 'wrap-up'] },
+        { type: 'string', enum: ['workload', 'trust'] },
         { type: 'null' },
       ],
     });
-    expect(converted.properties.questionAddressed).toEqual({ type: ['integer', 'null'] });
-    expect(converted.required).toEqual(interviewResponseSchema.required);
+    expect(converted.properties.turn).toEqual({ type: ['integer', 'null'] });
+    expect(converted.required).toEqual(['code', 'turn']);
     expect(converted.additionalProperties).toBe(false);
   });
 
   it('leaves the provider-neutral schema unchanged and removes keywords only, not properties of that name', () => {
-    const before = JSON.stringify(synthesisResponseSchema);
-    claudeOutputSchema(synthesisResponseSchema);
-    expect(JSON.stringify(synthesisResponseSchema)).toBe(before);
+    const before = JSON.stringify(explorationResponseSchema);
+    claudeOutputSchema(explorationResponseSchema);
+    expect(JSON.stringify(explorationResponseSchema)).toBe(before);
 
     const schema = {
       type: 'object',
@@ -113,16 +119,20 @@ describe('claudeOutputSchema', () => {
     providerRequest.mockReset();
     providerRequest.mockResolvedValue({
       model: DEFAULT_CLAUDE_MODEL,
-      content: [{ type: 'text', text: JSON.stringify({ message: 'Tell me more.', questionAddressed: null, phaseTransition: null, profileUpdates: [], shouldConclude: false }) }],
+      content: [{ type: 'text', text: JSON.stringify({ next: 'continue', text: 'Tell me more.', asks: null, covered: [], revisit: [], profile: [] }) }],
     });
     const provider = new ClaudeProvider(DEFAULT_CLAUDE_MODEL, 'synthetic-test-key', directEndpoint('claude'));
-    await provider.generateInterviewResponse(
-      [{ id: 'a1', role: 'ai', content: 'Hello.', timestamp: 1 }, { id: 'u1', role: 'user', content: 'Hi.', timestamp: 2 }],
-      makeStudyConfig({ aiProvider: 'claude', aiModel: DEFAULT_CLAUDE_MODEL }),
-      null,
-      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-    );
-    expect(providerRequest.mock.calls[0][0].output_config.format.schema).toEqual(claudeOutputSchema(interviewResponseSchema));
+    await provider.structured({
+      system: 'System',
+      input: 'Input',
+      schema: interviewerReplySchema,
+      schemaName: 'interviewer_reply',
+      effort: 'low',
+      maxOutputTokens: 4_096,
+      deadlineMs: 30_000,
+      operation: 'interviewer-turn',
+    }, validateInterviewerReply);
+    expect(providerRequest.mock.calls[0][0].output_config.format.schema).toEqual(claudeOutputSchema(interviewerReplySchema));
   });
 });
 
@@ -132,6 +142,8 @@ describe('upstreamProvider (OpenRouter provenance)', () => {
     strategy: 'direct',
     endpoints: { available: [{ model: 'openai/gpt-5.6-terra-20260709', provider: 'Azure', selected: true }], total: 7 },
   };
+  const studyConfig = makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL });
+  const interview = makeStoredInterview({ studyId: studyConfig.id, collectionConfig: studyConfig });
 
   it('reads the selected endpoint when OpenRouter reports no attempts (the live single-endpoint shape)', () => {
     expect(upstreamProvider(live)).toBe('Azure');
@@ -156,41 +168,37 @@ describe('upstreamProvider (OpenRouter provenance)', () => {
     expect(upstreamProvider(metadata as never)).toBeNull();
   });
 
-  it('records the selected endpoint as the routed provider of a synthesis', async () => {
+  it('records the selected endpoint as the routed provider of an exploration', async () => {
     providerRequest.mockReset();
     providerRequest.mockResolvedValue({
       model: DEFAULT_OPENROUTER_MODEL,
       choices: [{ message: { content: JSON.stringify({
-        statedPreferences: [], revealedPreferences: [], themes: [], contradictions: [],
-        keyInsights: ['A synthetic insight.'], bottomLine: 'A synthetic bottom line.',
+        answer: 'A synthetic answer.', findings: [], limitations: ['One interview.'],
       }) } }],
       openrouterMetadata: live,
     });
-    const result = await new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key', directEndpoint('openrouter')).synthesizeInterview(
-      [],
-      makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL }),
-      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-      null,
-    );
+    const result = await new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key', directEndpoint('openrouter')).exploreStudy({
+      question: 'What happened?',
+      studyConfig,
+      interviews: [interview],
+    });
     expect(result.execution).toMatchObject({ provider: 'openrouter', routedProvider: 'Azure' });
   });
 
-  it('still refuses a synthesis whose upstream is not identified', async () => {
+  it('refuses an exploration whose upstream is not identified', async () => {
     providerRequest.mockReset();
     providerRequest.mockResolvedValue({
       model: DEFAULT_OPENROUTER_MODEL,
       choices: [{ message: { content: JSON.stringify({
-        statedPreferences: [], revealedPreferences: [], themes: [], contradictions: [],
-        keyInsights: ['A synthetic insight.'], bottomLine: 'A synthetic bottom line.',
+        answer: 'A synthetic answer.', findings: [], limitations: ['One interview.'],
       }) } }],
       openrouterMetadata: { attempt: 1, endpoints: { available: [] } },
     });
-    const result = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key', directEndpoint('openrouter')).synthesizeInterview(
-      [],
-      makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL }),
-      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-      null,
-    );
+    const result = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'synthetic-test-key', directEndpoint('openrouter')).exploreStudy({
+      question: 'What happened?',
+      studyConfig,
+      interviews: [interview],
+    });
     await expect(result).rejects.toBeInstanceOf(ProviderFailure);
     await expect(result).rejects.toThrow('did not identify the upstream provider');
   });

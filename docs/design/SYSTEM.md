@@ -170,9 +170,6 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
   and a later `focus-visible:outline-[3px]` only the width, so nothing drew.)
 - No `framer-motion`.
 
-Screens written before these laws are listed by name in `eslint.config.mjs` with the laws they break.
-Removing an entry is the fix.
-
 **Review enforces**:
 1. Serif is someone writing for people; the model never speaks in serif.
 2. A person's mark is never quieter than the model's. Every model mark says "Suggested" until a person

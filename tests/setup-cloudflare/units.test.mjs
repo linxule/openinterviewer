@@ -2,18 +2,19 @@
 // real deploy.mjs configDrift(), secret validation and readiness evaluation.
 
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ROOT, readJsonc } from '../../scripts/cloudflare/lib.mjs';
 import { resolveAccount } from '../../scripts/cloudflare/installer/context.mjs';
 import {
-  MAX_LOGIN_BODY_BYTES,
   SECRET_PLACEHOLDERS,
   deriveNames,
-  loginBodyBytes,
   requiredSecretNames,
+  validateAccessAudience,
+  validateAccessSettings,
+  validateAccessTeamDomain,
   validateInstallName,
   validateOrigin,
   workersDevUrlFromOutput,
@@ -29,11 +30,11 @@ import {
 } from '../../scripts/cloudflare/installer/secrets.mjs';
 import { CLOCK_SKEW_MS, queueOwnership, workerOwnership } from '../../scripts/cloudflare/installer/ownership.mjs';
 import { buildInstallationConfig, configDrift, newReceipt, receiptProblem } from '../../scripts/cloudflare/installer/state.mjs';
-import { validateAnalysisLanguage } from '../../scripts/cloudflare/installer/model.mjs';
-import { analysisLanguageProblems } from '../../scripts/cloudflare/deploy.mjs';
+import { accessVarProblems } from '../../scripts/cloudflare/deploy.mjs';
 import { parseWranglerTable } from '../../scripts/cloudflare/installer/tools.mjs';
 import { evaluateProbe } from '../../scripts/cloudflare/installer/verify.mjs';
 import { realConfigDrift } from './fixtures/deploy-config-drift.mjs';
+import { ACCESS_AUD, ACCESS_OPERATOR_AUD, ACCESS_TEAM_DOMAIN } from './helpers.mjs';
 
 const template = readJsonc(path.join(ROOT, 'wrangler.jsonc'));
 
@@ -46,8 +47,10 @@ function receiptFor(install, environment, overrides = {}) {
     workspaceId: generateWorkspaceId(),
     jurisdiction: 'eu',
     provider: 'gemini',
+    providerKeys: ['gemini'],
     origin: 'https://interviews.example.org',
     bootstrap: 'open',
+    access: { teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD, operatorAud: ACCESS_OPERATOR_AUD },
     ...overrides,
   });
 }
@@ -150,23 +153,22 @@ test('generated installation configs pass the real deploy.mjs configDrift()', ()
   assert.equal(none.vars.WORKSPACE_JURISDICTION, '');
 });
 
-test('the analysis language reaches the installation config, empty for English, and the receipt check refuses anything else', () => {
-  const english = buildInstallationConfig(template, receiptFor('acme', 'production'), { bootstrap: '' });
-  assert.equal(english.vars.ANALYSIS_LANGUAGE, '');
-  const chinese = buildInstallationConfig(template, { ...receiptFor('acme', 'production'), analysisLanguage: 'zh' }, { bootstrap: '' });
-  assert.equal(chinese.vars.ANALYSIS_LANGUAGE, 'zh');
-  assert.deepEqual(realConfigDrift(template, chinese), []);
-  const formatTwo = { ...receiptFor('acme', 'production'), providerKeys: ['gemini'], secretEvents: [] };
-  assert.equal(receiptProblem(formatTwo), null);
-  assert.equal(receiptProblem({ ...formatTwo, analysisLanguage: 'zh' }), null);
-  assert.match(receiptProblem({ ...formatTwo, analysisLanguage: 'en' }), /English is recorded as absent/);
-  assert.match(receiptProblem({ ...formatTwo, analysisLanguage: 'de' }), /analysisLanguage "de"/);
-  assert.equal(validateAnalysisLanguage('en'), null);
-  assert.equal(validateAnalysisLanguage('ko'), 'ko');
-  assert.throws(() => validateAnalysisLanguage('zh-CN'), /must be one of/);
-  assert.deepEqual(analysisLanguageProblems({ ANALYSIS_LANGUAGE: '' }), []);
-  assert.deepEqual(analysisLanguageProblems({ ANALYSIS_LANGUAGE: 'fr' }), []);
-  assert.match(analysisLanguageProblems({ ANALYSIS_LANGUAGE: 'French' })[0], /ANALYSIS_LANGUAGE is "French"/);
+test('Cloudflare Access settings reach the installation config and reject malformed or shared audiences', () => {
+  const config = buildInstallationConfig(template, receiptFor('acme', 'production'), { bootstrap: '' });
+  assert.equal(config.vars.CF_ACCESS_TEAM_DOMAIN, ACCESS_TEAM_DOMAIN);
+  assert.equal(config.vars.CF_ACCESS_AUD, ACCESS_AUD);
+  assert.equal(config.vars.CF_ACCESS_OPERATOR_AUD, ACCESS_OPERATOR_AUD);
+  assert.equal(Object.hasOwn(config.vars, 'ANALYSIS_LANGUAGE'), false);
+  assert.equal(receiptProblem(receiptFor('acme', 'production')), null);
+  assert.match(receiptProblem(receiptFor('acme', 'production', { access: { teamDomain: 'bad.example.com', aud: ACCESS_AUD, operatorAud: ACCESS_OPERATOR_AUD } })), /access\.teamDomain/);
+  assert.match(receiptProblem(receiptFor('acme', 'production', { access: { teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD, operatorAud: ACCESS_AUD } })), /must be distinct/);
+  assert.equal(validateAccessTeamDomain('  Acme-Research.cloudflareaccess.com '), 'acme-research.cloudflareaccess.com');
+  assert.throws(() => validateAccessTeamDomain('acme.example.com'), /cloudflareaccess\.com/);
+  assert.equal(validateAccessAudience(ACCESS_AUD, '--access-aud'), ACCESS_AUD);
+  assert.throws(() => validateAccessAudience('not-an-aud!', '--access-aud'), /AUD tag/);
+  assert.throws(() => validateAccessSettings({ teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD, operatorAud: ACCESS_AUD }), /must be distinct/);
+  assert.deepEqual(accessVarProblems(config.vars), []);
+  assert.match(accessVarProblems({ ...config.vars, CF_ACCESS_OPERATOR_AUD: ACCESS_AUD })[0], /must be distinct/);
 });
 
 test('the installer copy of configDrift() agrees with deploy.mjs', () => {
@@ -185,56 +187,16 @@ test('the installer copy of configDrift() agrees with deploy.mjs', () => {
 
 test('supplied credentials are validated without echoing values', () => {
   for (const [name, value, pattern] of [
-    ['ADMIN_PASSWORD', '', /blank/],
-    ['ADMIN_PASSWORD', 'changeme-changeme-changeme', /placeholder/],
-    ['ADMIN_PASSWORD', 'your-admin-password-here', /placeholder/],
-    ['ADMIN_PASSWORD', 'short-password1', /at least 16/],
-    ['ADMIN_PASSWORD', ' leading-space-password', /whitespace/],
+    ['GEMINI_API_KEY', '', /blank/],
     ['GEMINI_API_KEY', 'example-key', /placeholder/],
+    ['GEMINI_API_KEY', ' leading-space-key', /whitespace/],
     ['GEMINI_API_KEY', 'line\nbreak-key-value', /control/],
+    ['CF_AI_GATEWAY_TOKEN', 'short-token-012345', /at least 32/],
   ]) {
     assert.throws(() => validateSuppliedSecret(name, value), (error) => pattern.test(error.message) && (!value || !error.message.includes(value)));
   }
-  assert.equal(validateSuppliedSecret('ADMIN_PASSWORD', 'a-long-enough-password'), 'a-long-enough-password');
-  assert.throws(() => assertIndependent({ ADMIN_PASSWORD: 'same-value-0123456789', GEMINI_API_KEY: 'same-value-0123456789' }), /reuses the value of ADMIN_PASSWORD/);
-});
-
-test('the installer password cap is the Cloudflare sign-in body cap', () => {
-  // The route refuses a larger body with 413 before it compares the password.
-  const definitions = [];
-  for (const entry of readdirSync(path.join(ROOT, 'src'), { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
-    const source = readFileSync(path.join(entry.parentPath, entry.name), 'utf8');
-    for (const match of source.matchAll(/\bMAX_CLOUDFLARE_LOGIN_BODY_BYTES\s*(?::\s*number\s*)?=\s*([\d_]+)/g)) {
-      definitions.push(Number(match[1].replaceAll('_', '')));
-    }
-  }
-  assert.deepEqual(definitions, [MAX_LOGIN_BODY_BYTES]);
-  // The Login page and the operator CLI send exactly this body.
-  for (const file of ['src/components/Login.tsx', 'scripts/cloudflare/operator.mjs']) {
-    assert.match(readFileSync(path.join(ROOT, file), 'utf8'), /JSON\.stringify\(\{ password(?:: [\w.]+)? \}\)/, file);
-  }
-});
-
-test('an ADMIN_PASSWORD whose sign-in body exceeds 1 KiB is refused, measured in UTF-8 after JSON escaping', () => {
-  for (const [label, fits, overflows] of [
-    ['ASCII', 'A'.repeat(1009), 'A'.repeat(1010)],
-    ['3-byte characters', '\u20ac'.repeat(336), '\u20ac'.repeat(337)],
-    ['characters JSON escapes', '"'.repeat(504), '"'.repeat(505)],
-    ['lone surrogates (escaped as \\uXXXX)', '\ud800'.repeat(168), '\ud800'.repeat(169)],
-  ]) {
-    assert.ok(loginBodyBytes(fits) <= MAX_LOGIN_BODY_BYTES, label);
-    assert.equal(validateSuppliedSecret('ADMIN_PASSWORD', fits), fits, label);
-    assert.ok(loginBodyBytes(overflows) > MAX_LOGIN_BODY_BYTES, label);
-    assert.throws(
-      () => validateSuppliedSecret('ADMIN_PASSWORD', overflows),
-      (error) => /ADMIN_PASSWORD is too long: .* at most 1024/.test(error.message) && !error.message.includes(overflows),
-      label,
-    );
-  }
-  assert.equal(loginBodyBytes('A'.repeat(1009)), 1024);
-  // Other credentials keep the 4096-character limit.
   assert.equal(validateSuppliedSecret('GEMINI_API_KEY', 'k'.repeat(2000)), 'k'.repeat(2000));
+  assert.throws(() => assertIndependent({ GEMINI_API_KEY: 'same-value-0123456789abcdefghijkl', CF_AI_GATEWAY_TOKEN: 'same-value-0123456789abcdefghijkl' }), /reuses the value of GEMINI_API_KEY/);
 });
 
 test('the placeholder pattern matches deploymentConfig.ts', () => {
@@ -252,14 +214,12 @@ test('generated identities and secrets have the required shapes', () => {
   assert.equal(new Set(secrets).size, 50);
   for (const secret of secrets) assert.match(secret, /^[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(requiredSecretNames(['claude']).sort(), [
-    'ADMIN_PASSWORD',
     'ANALYSIS_RECOVERY_EPOCH',
     'ANTHROPIC_API_KEY',
     'CF_AI_GATEWAY_TOKEN',
     'OPERATOR_TOKEN',
     'PARTICIPANT_TOKEN_SECRET',
     'RATE_LIMIT_SALT',
-    'SESSION_SECRET',
   ]);
   assert.deepEqual(requiredSecretNames(['gemini', 'openai', 'openrouter']).slice(-4, -1), ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
 });

@@ -10,13 +10,13 @@ Rehearse a procedure on a staging installation before you rely on it in producti
 
 - a clean checkout of the release your installation runs, with `npm ci` done
 - the installer records folder, `<state-dir>/<install>-<env>/`, for installer commands. The examples use the installation `acme`, so the folder is `cloudflare/installations/acme-production/`
-- the administrator password and the operator token, for operator commands
+- a Cloudflare Access service token (`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`) for the operator Access application (`CF_ACCESS_OPERATOR_AUD`), plus the installation's `OPERATOR_TOKEN`, for operator commands
 - the AI Gateway management token, `CF_AI_GATEWAY_ADMIN_TOKEN`, when you want the installer to check the gateway
 
 The installer and the operator CLI never take a secret as a command-line argument. Run them in a terminal and they ask for each secret at a hidden prompt. Or pass one JSON object on standard input:
 
 - installer: see [credentials](installer.md#credentials)
-- operator CLI: `{"ADMIN_PASSWORD": "…", "OPERATOR_TOKEN": "…"}`
+- operator CLI: `{"CF_ACCESS_CLIENT_ID": "…", "CF_ACCESS_CLIENT_SECRET": "…", "OPERATOR_TOKEN": "…"}`
 
 In the commands below, `https://<installation>` is your installation's web address, and `oi-acme` is the Worker name of the installation `acme`.
 
@@ -303,7 +303,7 @@ A time is approximate. Cloudflare resolves it to a nearby point, which can be be
 
    Activation marks every restored unfinished analysis as needs recovery, because provider requests and queue deliveries were not rewound. Old queue messages and late results are then refused.
 8. Run `status` and check `epoch.configuredMatches: true`. Then reopen with `maintenance open --expected-state recovery`.
-9. Deploy a checked release before any key, token or password operation. The `wrangler secret put` in step 3 made a deployment the installer did not record, so those operations refuse until a checked release is the newest deployment again. Run a plain `update` from a checkout of the deployed release. Do this only after step 7.
+9. Deploy a checked release before any key or token operation. The `wrangler secret put` in step 3 made a deployment the installer did not record, so those operations refuse until a checked release is the newest deployment again. Run a plain `update` from a checkout of the deployed release. Do this only after step 7.
 
 What participants see after a restore: consents, links and sessions created after the restore point are gone. Those participants have to consent again or need a new link. Researchers may need to run analyses marked as needs recovery again.
 
@@ -400,24 +400,7 @@ It asks for the new provider's key only if it is not bound yet, then deploys. If
 
 The Run token can send requests through every gateway in the account.
 
-## Change the administrator password
-
-1. Run:
-
-   ```bash
-   npm run setup:cloudflare -- update --install acme --env production --rotate-admin-password --yes
-   ```
-
-   The hidden prompt asks for the new password twice. To pass it on standard input instead, add `--secrets-stdin` and send `{"ADMIN_PASSWORD": "…"}`.
-2. Store the new password wherever you keep the operator CLI's credentials.
-
-The password needs at least 16 characters and must differ from every other credential. If it repeats a generated secret, the check after the upload fails with `secrets_not_independent` and exit 1: run the command again with another password.
-
-Do not use `wrangler secret put ADMIN_PASSWORD`. It works, but its deployment makes every key operation refuse until you deploy a checked release again.
-
-Changing the password does not sign anyone out. Researcher sessions last 7 days from sign-in, and they do not depend on the password. Operator commands need a sign-in from the last 15 minutes, so an old session loses operator access within 15 minutes of its sign-in. To sign everyone out, see [if a password, key or token leaks](#if-a-password-key-or-token-leaks).
-
-## If a password, key or token leaks
+## If a key or token leaks
 
 A provider key:
 
@@ -429,33 +412,19 @@ The AI Gateway Run token:
 1. Delete it in the Cloudflare dashboard. Requests then fail.
 2. [Replace it](#replace-the-ai-gateway-run-token).
 
-The administrator password:
+The Cloudflare Access service token:
 
-1. [Change it](#change-the-administrator-password).
-2. If someone may have signed in with it, sign every researcher out. Replace the secret that signs researcher sessions, which the installer never changes:
-
-   ```bash
-   openssl rand -base64 32
-   node_modules/.bin/wrangler secret put SESSION_SECRET --name oi-acme   # paste the value at the hidden prompt
-   ```
-
-   Every researcher, and the operator CLI, then signs in again. Participants are not affected.
-3. Run a plain `update`, so a checked release is the newest deployment again before the next key operation.
+1. Revoke it in Cloudflare Zero Trust (**Access** -> **Service Auth** -> **Service Tokens**), and create a replacement service token attached to the operator Access application.
 
 The operator token: generate a new value of at least 32 characters, bind it with `wrangler secret put OPERATOR_TOKEN --name oi-acme`, then run a plain `update`.
 
 ## If researchers cannot sign in
 
-Sign-in is limited:
+Researchers sign in through Cloudflare Access on the installation's custom domain, and the Worker verifies `Cf-Access-Jwt-Assertion` (RS256) against `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`:
 
-- 10 failed attempts from one client in 15 minutes
-- 200 failed attempts from all clients in one hour
-
-A client is its IPv4 address, or its /64 range for IPv6. Over a limit, researchers see "Too many sign-in attempts. Please wait before trying again." and the operator CLI exits 1 with `retry after N seconds`. A client's lockout clears within 15 minutes. The all-clients limit blocks every sign-in, including the right password, for up to one hour.
-
-Sign-in works in every maintenance state, and while the installation is not ready. When the workspace store cannot be used, researchers see "Sign-in is temporarily unavailable. Please try again later." Run `verify` to find out why.
-
-"Invalid password" means the password is wrong. If no one knows it, [change it](#change-the-administrator-password).
+1. Run `verify`. If `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` or `CF_ACCESS_OPERATOR_AUD` is missing or malformed, run `update` with `--access-team-domain`, `--access-aud` and `--access-operator-aud`.
+2. Check in Cloudflare Zero Trust that the Access application covers the installation's custom domain, uses the matching `CF_ACCESS_AUD` tag, allows the researcher's email or identity provider, and has a bypass rule on `/p/*` for participant links.
+3. On a fresh or upgraded installation with no installation owner yet, run `bootstrap-owner --email <email>` with the operator CLI so the first owner can create projects and add members.
 
 ## If AI requests fail
 
@@ -491,13 +460,12 @@ To bind a missing generated secret, make a value of at least 32 characters with 
 
 | Code | What it means | What to do |
 | --- | --- | --- |
-| `missing_app_base_url`, `invalid_app_base_url`, `insecure_app_base_url` | `APP_BASE_URL` is missing, not a web address, not HTTPS or a local host. | Run `update`. During `apply`, wait for the `origin` phase. |
-| `missing_session_secret`, `weak_session_secret` | `SESSION_SECRET` is missing or shorter than 32 characters. | Bind a new value. Researchers then sign in again. |
+| `missing_app_base_url`, `invalid_app_base_url`, `insecure_app_base_url` | `APP_BASE_URL` is missing, not a web address, not HTTPS, a local host, or a `workers.dev` hostname. | Configure a custom domain behind Cloudflare Access and run `update`. |
+| `invalid_cf_access_team_domain`, `invalid_cf_access_aud`, `invalid_cf_access_operator_aud`, `duplicate_cf_access_operator_aud` | Cloudflare Access settings are missing, malformed, or share the same AUD tag between researcher sign-in and operator service tokens. | Run `update` with `--access-team-domain`, `--access-aud` and `--access-operator-aud`. |
 | `missing_participant_token_secret`, `weak_participant_token_secret` | `PARTICIPANT_TOKEN_SECRET` is missing or too short. | Bind a new value. Participants in an interview then have to start again. |
 | `missing_rate_limit_salt`, `weak_rate_limit_salt` | `RATE_LIMIT_SALT` is missing or too short. | Bind a new value. |
-| `weak_operator_token` | `OPERATOR_TOKEN` is shorter than 32 characters. | Bind a new value and store it for the operator CLI. |
-| `missing_admin_password`, `weak_admin_password`, `admin_password_too_long` | The administrator password is missing, shorter than 16 characters, or too long to send at sign-in. | [Change the administrator password](#change-the-administrator-password). |
-| `secrets_not_independent` | 2 secrets, or the Run token and a provider key, have the same value. | Change the one you chose by hand: the password, the Run token or the provider key. |
+| `missing_operator_token`, `weak_operator_token` | `OPERATOR_TOKEN` is missing or shorter than 32 characters. | Bind a new value and store it for the operator CLI. |
+| `secrets_not_independent` | 2 secrets, or the Run token and a provider key, have the same value. | Change the one you chose by hand: the Run token or the provider key. |
 | `placeholder_secret` | A secret looks like a template value, such as `change-me`, `example` or `todo`. | Replace that secret. |
 
 ### AI providers and the gateway
@@ -600,6 +568,7 @@ The job does not read the AI Gateway. To check it, run `verify --install acme --
 
 ```bash
 npm run operator:cloudflare -- status --origin https://<installation>
+npm run operator:cloudflare -- bootstrap-owner --email <owner@example.org> --origin https://<installation>
 npm run operator:cloudflare -- maintenance <open|draining|frozen|recovery> --expected-state <state> --expected-version <n> [--classify-in-flight] --origin https://<installation>
 npm run operator:cloudflare -- backup export --out <dir> --origin https://<installation>
 npm run operator:cloudflare -- backup import --in <dir> --origin https://<installation>
@@ -609,17 +578,17 @@ npm run operator:cloudflare -- recovery activate --expected-epoch <ep_…> --ori
 
 `--origin` is the scheme and host only. It must be HTTPS, or HTTP for a loopback host in a local rehearsal.
 
-The CLI reads the administrator password and the operator token from standard input as `{"ADMIN_PASSWORD": "…", "OPERATOR_TOKEN": "…"}`, or asks for them at hidden prompts in a terminal. Never pass them as arguments or environment variables.
+The CLI reads the Cloudflare Access service token and the operator token from standard input as `{"CF_ACCESS_CLIENT_ID": "…", "CF_ACCESS_CLIENT_SECRET": "…", "OPERATOR_TOKEN": "…"}`, or asks for them at hidden prompts in a terminal. Never pass them as arguments or environment variables.
 
-The CLI signs in and sends the operator token with each request. The Worker accepts an operator request only from a sign-in in the last 15 minutes. The CLI signs in again after 12 minutes, so long exports and imports keep working.
+The CLI sends `CF-Access-Client-Id`, `CF-Access-Client-Secret` and `Authorization: Bearer <OPERATOR_TOKEN>` on each request; Cloudflare Access verifies the service token and forwards a signed `Cf-Access-Jwt-Assertion` for `CF_ACCESS_OPERATOR_AUD`, which the Worker verifies again.
 
 It prints one JSON result on standard output, and progress and errors on standard error. Output holds states, versions, counts, identifiers and error classes, never credentials or research content. The Worker logs every accepted or refused action without content, and the workspace store keeps an audit record of each state change, import and activation.
 
 | Exit | Meaning |
 | --- | --- |
 | `0` | Done. |
-| `1` | Failed, or the outcome is unknown: a network error, a sign-in lockout, a refused backup page or import chunk, or a change that may have happened. |
-| `2` | Refused before anything changed: invalid arguments, an incomplete or damaged backup folder, a wrong password or token, the wrong maintenance state, or a definite refusal such as `MAINTENANCE_CONFLICT`, `BOOKMARK_REFUSED`, `DEPLOYMENT_NOT_READY` or `WORKSPACE_HELD`. |
+| `1` | Failed, or the outcome is unknown: a network error, a refused backup page or import chunk, or a change that may have happened. |
+| `2` | Refused before anything changed: invalid arguments, an incomplete or damaged backup folder, a wrong service token or operator token, the wrong maintenance state, or a definite refusal such as `MAINTENANCE_CONFLICT`, `BOOKMARK_REFUSED`, `DEPLOYMENT_NOT_READY` or `WORKSPACE_HELD`. |
 | `130` | You cancelled a credential prompt. |
 
 ### When the outcome is unknown

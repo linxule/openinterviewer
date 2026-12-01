@@ -14,7 +14,7 @@ import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
 import { BODY_TOO_LARGE_ERROR, declaresMoreThan, readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
-import { RESEARCHER_AI_POLICY } from '@/lib/researcherAiBudget';
+import { personAiCounters } from '@/lib/researcherAiBudget';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
@@ -48,20 +48,7 @@ function appOriginFrom(env: WorkerEnv): string {
 
 async function budgetFor(method: 'requestReading' | 'requestCrossCase', actor: PersonActor): Promise<Budget> {
   const operation = method === 'requestReading' ? 'analysis' : 'aggregate';
-  const policy = RESEARCHER_AI_POLICY[operation];
-  const personSubject = await sha256Hex(`researcher-person\u0000${actor.email}`);
-  return {
-    counters: [
-      {
-        key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:person:${policy.session.windowSeconds}:${personSubject}`,
-        ...policy.session,
-      },
-      {
-        key: `${RESEARCHER_AI_KEY_PREFIX}${operation}:researcher:${policy.researcher.windowSeconds}:workspace`,
-        ...policy.researcher,
-      },
-    ],
-  };
+  return { counters: await personAiCounters(actor.email, operation) };
 }
 
 function replyHttpStatus(status: string): number {

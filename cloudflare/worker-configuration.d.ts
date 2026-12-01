@@ -8,11 +8,13 @@ interface __BaseEnv_Env {
 	AI_PROVIDER: string;
 	CF_AI_GATEWAY_ACCOUNT_ID: string;
 	CF_AI_GATEWAY_ID: string;
+	CF_ACCESS_TEAM_DOMAIN: string;
+	CF_ACCESS_AUD: string;
+	CF_ACCESS_OPERATOR_AUD: string;
 	APP_BASE_URL: string;
 	WORKSPACE_ID: string;
 	WORKSPACE_JURISDICTION: string;
 	WORKSPACE_BOOTSTRAP: string;
-	ANALYSIS_LANGUAGE: string;
 	WORKSPACE_STORE: DurableObjectNamespace<import("./worker").WorkspaceStore>;
 }
 declare namespace Cloudflare {
@@ -27,7 +29,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "AI_PROVIDER" | "CF_AI_GATEWAY_ACCOUNT_ID" | "CF_AI_GATEWAY_ID" | "APP_BASE_URL" | "WORKSPACE_ID" | "WORKSPACE_JURISDICTION" | "WORKSPACE_BOOTSTRAP" | "ANALYSIS_LANGUAGE">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "AI_PROVIDER" | "CF_AI_GATEWAY_ACCOUNT_ID" | "CF_AI_GATEWAY_ID" | "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD" | "CF_ACCESS_OPERATOR_AUD" | "APP_BASE_URL" | "WORKSPACE_ID" | "WORKSPACE_JURISDICTION" | "WORKSPACE_BOOTSTRAP">> {}
 }
 declare module "*.txt" {
 	const value: string;

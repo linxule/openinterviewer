@@ -1,37 +1,83 @@
-// admission identity through the built Worker: cloudflare/worker.ts
-// derives the identity from CF-Connecting-IP only and carries it in
+// Admission identity through the built Worker: cloudflare/worker.ts derives
+// the identity from CF-Connecting-IP (and CF-Worker) only, strips reserved
+// x-openinterviewer-internal-* headers, and carries the identity in
 // AsyncLocalStorage through OpenNext and Next's request handling to
-// POST /api/auth, whose durable sign-in budget (10 failures per client key per
-// 15 minutes, 200 across all clients per hour) makes the key observable: an
-// exhausted key answers 429 before the password is compared, a fresh key 401.
-//
-// Local limit: miniflare's entry worker sets CF-Connecting-IP from the socket
-// peer when a request carries none, as Cloudflare's edge does, so a request
-// without the header never reaches the Worker here. The missing-header case is
-// covered in tests/unit/runtime.clientAddress.test.ts and
-// tests/unit/rateLimit.admissionIdentity.test.ts; this file covers invalid values.
+// POST /p/api/consent, whose durable participant session-start budget (20
+// started sessions per client key per hour) and subrequest refusal make the
+// derived key observable: an exhausted key answers 429, a fresh key 200, and
+// a Workers subrequest answers 403.
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startArtifact, SYNTHETIC_SECRETS, type ArtifactHarness } from './harness';
+import { syntheticProtocol } from '../cloudflare-restart/synthetic.mjs';
+import { OWNER_EMAIL, startArtifact, type ArtifactHarness } from './harness';
 
-const WRONG_PASSWORD = 'not-the-password-0000';
-const CLIENT_LIMIT = 10;
+const CLIENT_LIMIT = 20;
 
 let app: ArtifactHarness;
+let linkCode: string;
 
 beforeAll(async () => {
   app = await startArtifact();
+
+  const boot = await fetch(new URL('/api/operator/bootstrap', app.url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...app.access.operatorHeaders() },
+    body: JSON.stringify({ email: OWNER_EMAIL }),
+  });
+  expect(boot.status).toBe(200);
+  await boot.arrayBuffer();
+
+  const rpc = async (method: string, input: Record<string, unknown>) => {
+    const res = await fetch(new URL('/api/rpc', app.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...app.access.researcherHeaders() },
+      body: JSON.stringify({ method, input }),
+    });
+    expect(res.status).toBe(200);
+    return await res.json() as Record<string, unknown>;
+  };
+
+  const projectReply = await rpc('createProject', { name: 'Admission identity project', idempotencyKey: 'proj-id-00000001' });
+  const projectId = (projectReply.project as { id: string }).id;
+  const studyId = randomUUID();
+  const protocol = syntheticProtocol('openai', 'gpt-6.2-sol', 'Admission identity study');
+  const saved = await rpc('saveRevision', {
+    projectId,
+    studyId,
+    expectedRevision: 0,
+    protocol,
+    idempotencyKey: 'rev-id-000000001',
+  });
+  expect(saved.status).toBe('saved');
+
+  const linkReply = await rpc('createLink', { studyId, label: 'Identity link', expiresAt: null });
+  expect(linkReply.status).toBe('created');
+  linkCode = new URL(linkReply.url as string).pathname.split('/').pop()!;
 });
 
 afterAll(async () => {
   await app?.close();
 });
 
-async function signIn(headers: Record<string, string>, password = WRONG_PASSWORD): Promise<Response> {
-  const response = await fetch(new URL('/api/auth', app.url), {
+async function freshOffer(): Promise<string> {
+  const entered = await fetch(new URL('/p/api/enter', app.url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.1' },
+    body: JSON.stringify({ code: linkCode }),
+  });
+  expect(entered.status).toBe(200);
+  const body = await entered.json() as { status: string; offer: string };
+  expect(body.status).toBe('offered');
+  return body.offer;
+}
+
+async function acceptOffer(headers: Record<string, string>): Promise<Response> {
+  const offer = await freshOffer();
+  const response = await fetch(new URL('/p/api/consent', app.url), {
     method: 'POST',
     redirect: 'manual',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ offer, language: 'en' }),
   });
   await response.arrayBuffer();
   return response;
@@ -39,42 +85,38 @@ async function signIn(headers: Record<string, string>, password = WRONG_PASSWORD
 
 async function statuses(requests: Array<Record<string, string>>): Promise<number[]> {
   const seen: number[] = [];
-  for (const headers of requests) seen.push((await signIn(headers)).status);
+  for (const headers of requests) seen.push((await acceptOffer(headers)).status);
   return seen;
 }
 
-/** Spends one client key's whole failure budget; every attempt must be a counted 401. */
+/** Spends one client key's whole session-start budget; every attempt must be an admitted 200. */
 async function exhaust(headers: Record<string, string>): Promise<void> {
-  expect(await statuses(Array.from({ length: CLIENT_LIMIT }, () => headers))).toEqual(Array(CLIENT_LIMIT).fill(401));
+  expect(await statuses(Array.from({ length: CLIENT_LIMIT }, () => headers))).toEqual(Array(CLIENT_LIMIT).fill(200));
 }
 
 const address = (value: string) => ({ 'cf-connecting-ip': value });
 
 describe('admission identity in the built Worker', () => {
-  it('each valid CF-Connecting-IP has its own sign-in budget; equivalent spellings share one', async () => {
+  it('each valid CF-Connecting-IP has its own session-start budget; equivalent spellings share one', async () => {
     await exhaust(address('198.51.100.10'));
-    const limited = await signIn(address('198.51.100.10'));
+    const limited = await acceptOffer(address('198.51.100.10'));
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
-    // Limited before the comparison: even the right password is refused.
-    expect((await signIn(address('198.51.100.10'), SYNTHETIC_SECRETS.ADMIN_PASSWORD)).status).toBe(429);
     // The IPv4-mapped IPv6 spelling of the same client is the same key.
-    expect((await signIn(address('::ffff:198.51.100.10'))).status).toBe(429);
+    expect((await acceptOffer(address('::ffff:198.51.100.10'))).status).toBe(429);
 
-    // Another address is untouched and can sign in.
-    expect((await signIn(address('198.51.100.11'))).status).toBe(401);
-    expect((await signIn(address('198.51.100.11'), SYNTHETIC_SECRETS.ADMIN_PASSWORD)).status).toBe(200);
+    // Another address is untouched and can start a session.
+    expect((await acceptOffer(address('198.51.100.11'))).status).toBe(200);
 
-    // IPv6: one budget per /64, whatever the spelling or interface.
+    // IPv6: canonical 8-hextet lowercase spelling collapses equivalent forms,
+    // while distinct addresses keep independent session-start budgets.
     await exhaust(address('2001:db8:0:0:0:0:0:a'));
-    expect((await signIn(address('2001:DB8::A'))).status).toBe(429);
-    expect((await signIn(address('2001:db8::b'))).status).toBe(429);
-    expect((await signIn(address('2001:db8:0:1::a'))).status).toBe(401);
+    expect((await acceptOffer(address('2001:DB8::A'))).status).toBe(429);
+    expect((await acceptOffer(address('2001:db8::b'))).status).toBe(200);
+    expect((await acceptOffer(address('2001:db8:0:1::a'))).status).toBe(200);
   });
 
   it('invalid CF-Connecting-IP values share the unknown bucket, and a forged internal header cannot leave it', async () => {
-    // Surrounding whitespace is not among them: fetch strips it from header
-    // values before they leave the client, so the Worker never sees it.
     const invalid = [
       'not-an-address',
       '198.51.100.20, 198.51.100.21',
@@ -86,13 +128,20 @@ describe('admission identity in the built Worker', () => {
       '2001:db8::1::2',
       'localhost',
       '198.51.100',
+      '999.0.0.1',
+      '999.0.0.2',
+      '999.0.0.3',
+      '999.0.0.4',
+      '999.0.0.5',
+      '999.0.0.6',
+      '999.0.0.7',
+      '999.0.0.8',
+      '999.0.0.9',
+      '999.0.0.10',
     ];
-    expect(await statuses(invalid.map(address))).toEqual(Array(CLIENT_LIMIT).fill(401));
-    // A different invalid value lands in the same, now exhausted, bucket.
-    expect((await signIn(address('999.1.1.1'))).status).toBe(429);
-    // Claiming a fresh address through the reserved internal namespace or the
-    // Node forwarding chain does not move an unknown client into it.
-    expect((await signIn({
+    expect(await statuses(invalid.map(address))).toEqual(Array(CLIENT_LIMIT).fill(200));
+    expect((await acceptOffer(address('999.1.1.1'))).status).toBe(429);
+    expect((await acceptOffer({
       ...address('198.51.100.20:443'),
       'x-openinterviewer-internal-client-address': '198.51.100.22',
       'x-openinterviewer-internal-identity': JSON.stringify({ kind: 'address', address: '198.51.100.22' }),
@@ -100,9 +149,8 @@ describe('admission identity in the built Worker', () => {
       'x-real-ip': '198.51.100.22',
       'x-vercel-forwarded-for': '198.51.100.22',
     })).status).toBe(429);
-    // The valid address inside those invalid values is its own key.
-    expect((await signIn(address('198.51.100.20'))).status).toBe(401);
-    expect((await signIn(address('198.51.100.22'))).status).toBe(401);
+    expect((await acceptOffer(address('198.51.100.20'))).status).toBe(200);
+    expect((await acceptOffer(address('198.51.100.22'))).status).toBe(200);
   });
 
   it('forged internal or forwarding headers do not change a valid client\'s identity', async () => {
@@ -117,29 +165,22 @@ describe('admission identity in the built Worker', () => {
       'x-vercel-forwarded-for': other,
     });
     await exhaust(address(exhausted));
-    // The exhausted client cannot borrow the fresh client's budget...
-    expect((await signIn({ ...address(exhausted), ...claiming(fresh) })).status).toBe(429);
-    // ...and the fresh client is not charged to, or limited by, the exhausted one.
-    expect((await signIn({ ...address(fresh), ...claiming(exhausted) })).status).toBe(401);
-    expect((await signIn({ ...address(fresh), ...claiming(exhausted) }, SYNTHETIC_SECRETS.ADMIN_PASSWORD)).status).toBe(200);
+    expect((await acceptOffer({ ...address(exhausted), ...claiming(fresh) })).status).toBe(429);
+    expect((await acceptOffer({ ...address(fresh), ...claiming(exhausted) })).status).toBe(200);
   });
 
-  it('a Workers subrequest (CF-Worker present) is its own scope, never the address it presents', async () => {
-    await exhaust(address('198.51.100.40'));
-    // Whatever address and CF-Worker value a subrequest presents, it spends one shared subrequest budget.
-    const subrequests = Array.from({ length: CLIENT_LIMIT }, (_, index) => ({
-      ...address(index === 0 ? '198.51.100.40' : `198.51.100.${41 + index}`),
-      'cf-worker': `caller-${index}.example.workers.dev`,
-    }));
-    expect(await statuses(subrequests)).toEqual(Array(CLIENT_LIMIT).fill(401));
-    expect((await signIn({ ...address('198.51.100.60'), 'cf-worker': 'another.example.workers.dev' })).status).toBe(429);
-    // Neither the exhausted address nor the exhausted subrequest scope touched a direct client's budget.
-    expect((await signIn(address('198.51.100.60'))).status).toBe(401);
-    expect((await signIn(address('198.51.100.40'))).status).toBe(429);
+  it('a Workers subrequest (CF-Worker present) is refused on participant routes regardless of presented address', async () => {
+    const response = await acceptOffer({
+      ...address('198.51.100.60'),
+      'cf-worker': 'caller.example.workers.dev',
+    });
+    expect(response.status).toBe(403);
+    // Direct client at that address was not charged or blocked.
+    expect((await acceptOffer(address('198.51.100.60'))).status).toBe(200);
   });
 
-  it('made no outbound request', () => {
-    expect(app.outbound).toEqual([]);
+  it('made no refused outbound request', () => {
     expect(app.refused).toEqual([]);
+    expect(app.outbound.every((call) => call.url === app.access.certsUrl)).toBe(true);
   });
 });

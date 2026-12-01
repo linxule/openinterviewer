@@ -22,6 +22,7 @@ import { ROOT, readJsonc, sha256File, sha256Tree } from '../../scripts/cloudflar
 import { deriveNames } from '../../scripts/cloudflare/installer/model.mjs';
 import { generateWorkspaceId } from '../../scripts/cloudflare/installer/secrets.mjs';
 import { buildInstallationConfig, newReceipt } from '../../scripts/cloudflare/installer/state.mjs';
+import { ACCESS_AUD, ACCESS_OPERATOR_AUD, ACCESS_TEAM_DOMAIN } from './helpers.mjs';
 
 const DEPLOY = path.join(ROOT, 'scripts', 'cloudflare', 'deploy.mjs');
 const COMMIT = 'c'.repeat(40);
@@ -136,8 +137,10 @@ function installationConfig(bootstrap, overrides = {}) {
     workspaceId: generateWorkspaceId(),
     jurisdiction: 'eu',
     provider: 'gemini',
+    providerKeys: ['gemini'],
     origin: 'https://interviews.example.org',
     bootstrap: 'open',
+    access: { teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD, operatorAud: ACCESS_OPERATOR_AUD },
   });
   const config = buildInstallationConfig(template, receipt, { bootstrap });
   config.vars = { ...config.vars, ...overrides };
@@ -155,9 +158,15 @@ test('WORKSPACE_BOOTSTRAP is accepted only empty, or open|recovery with --bootst
     assert.match(bootstrapProblems({ WORKSPACE_BOOTSTRAP: value }, { bootstrap: true }).join('\n'), /must be empty/, value);
   }
   // APP_BASE_URL may be empty only while bootstrapping.
-  const gateway = { CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32), CF_AI_GATEWAY_ID: 'oi-acme' };
-  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: 'open', ...gateway }), []);
-  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: '', ...gateway }), ['APP_BASE_URL']);
+  const required = {
+    CF_AI_GATEWAY_ACCOUNT_ID: 'a'.repeat(32),
+    CF_AI_GATEWAY_ID: 'oi-acme',
+    CF_ACCESS_TEAM_DOMAIN: ACCESS_TEAM_DOMAIN,
+    CF_ACCESS_AUD: ACCESS_AUD,
+    CF_ACCESS_OPERATOR_AUD: ACCESS_OPERATOR_AUD,
+  };
+  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: 'open', ...required }), []);
+  assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: '', ...required }), ['APP_BASE_URL']);
 });
 
 test('installationConfigProblems combines template drift, required vars and the bootstrap guard', () => {

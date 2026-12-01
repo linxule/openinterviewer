@@ -151,13 +151,13 @@ describe('/api/health/ready', () => {
   });
 
   it('does not probe or expose details when configuration is invalid', async () => {
-    process.env.SESSION_SECRET = 'short';
+    process.env.PARTICIPANT_TOKEN_SECRET = 'short';
     const response = await healthGET();
     const body = await response.json();
 
     expect(response.status).toBe(503);
     expect(body.checks.configuration).toBe(false);
-    expect(JSON.stringify(body)).not.toContain('weak_session_secret');
+    expect(JSON.stringify(body)).not.toContain('weak_participant_token_secret');
     expect(rpcCalls).toEqual([]);
   });
 

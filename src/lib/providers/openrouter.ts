@@ -2,7 +2,6 @@ import type { ExplorationProviderInput, ExplorationProviderPayload } from '../ex
 import { HTTPClient, OpenRouter } from '@openrouter/sdk';
 import {
   AIProvider,
-  buildInterviewSystemPrompt,
   cleanJSON,
   type ProviderResult,
   type Served,
@@ -10,22 +9,9 @@ import {
 } from '../ai';
 import { withExactGatewayHeaders, type ProviderEndpoint } from './endpoint';
 import {
-  buildAggregateSynthesisPrompt,
   buildExplorationPrompt,
   explorationSystemPrompt,
-  buildGreetingPrompt,
-  buildSynthesisPrompt,
 } from '../prompts';
-import {
-  type AggregateSynthesisResult,
-  type AIInterviewResponse,
-  type BehaviorData,
-  type InterviewMessage,
-  type ParticipantProfile,
-  type QuestionProgress,
-  type StudyConfig,
-  type SynthesisResult,
-} from '@/types';
 import {
   ProviderFailure,
   ProviderTimeoutError,
@@ -33,41 +19,20 @@ import {
   providerCallError,
   withProviderDeadline,
 } from '../providerErrors';
+import { validateExplorationPayload } from '../providerValidation';
+import { explorationResponseSchema, type ProviderJsonSchema } from '../providerSchemas';
 import {
-  validateAggregateSynthesisPayload,
-  validateExplorationPayload,
-  validateFollowupStudy,
-  validateInterviewResponse,
-  validateSynthesisResult,
-  type FollowupStudy,
-} from '../providerValidation';
-import {
-  aggregateSynthesisResponseSchema,
-  explorationResponseSchema,
-  followupStudyResponseSchema,
-  interviewResponseSchema,
-  synthesisResponseSchema,
-  type ProviderJsonSchema,
-} from '../providerSchemas';
-import {
-  buildFollowupPrompt,
   execution,
   cappedDeadlineMs,
-  GREETING_MAX_OUTPUT_TOKENS,
-  formatInterviewHistory,
-  GREETING_DEADLINE_MS,
-  INTERVIEW_DEADLINE_MS,
   providerResult,
+  resolveSynthesisModel,
   servedExecution,
-  SYNTHESIS_DEADLINE_MS,
-  type AggregateSynthesisPayload,
 } from './shared';
-import { ANALYSIS_EFFORT, conversationEffort, GREETING_EFFORT, type ReasoningEffort } from './effort';
+import { ANALYSIS_EFFORT, type ReasoningEffort } from './effort';
 import { EXPLORATION_ATTEMPT_DEADLINE_MS } from '../exploration/types';
 import { isListedModel } from '../providerRegistry';
 import { toGeminiResponseSchema } from './gemini';
 import { claudeOutputSchema } from './claude';
-import { resolveSynthesisModel } from './synthesisModel';
 
 const ROUTING_POLICY = {
   requireParameters: true,
@@ -222,94 +187,11 @@ export class OpenRouterProvider implements AIProvider {
     };
   }
 
-  async generateInterviewResponse(
-    history: InterviewMessage[],
-    studyConfig: StudyConfig,
-    participantProfile: ParticipantProfile | null,
-    questionProgress: QuestionProgress,
-  ): Promise<AIInterviewResponse> {
-    const response = await this.send({
-      model: this.model,
-      input: formatInterviewHistory(history) || 'PARTICIPANT: Please continue the interview.',
-      system: buildInterviewSystemPrompt(
-        studyConfig,
-        participantProfile,
-        questionProgress,
-      ),
-      schema: interviewResponseSchema,
-      schemaName: 'interview_response',
-      effort: conversationEffort(studyConfig),
-      maxCompletionTokens: 4096,
-      deadlineMs: INTERVIEW_DEADLINE_MS,
-      operation: 'interview',
-    });
-    return this.parseStructured(response, 'interview', validateInterviewResponse);
-  }
-
-  async getInterviewGreeting(studyConfig: StudyConfig): Promise<string> {
-    const response = await this.send({
-      model: this.model,
-      input: buildGreetingPrompt(studyConfig),
-      maxCompletionTokens: GREETING_MAX_OUTPUT_TOKENS,
-      effort: GREETING_EFFORT,
-      deadlineMs: GREETING_DEADLINE_MS,
-      operation: 'greeting',
-    });
-    const text = this.responseText(response);
-    if (!text) throw new ProviderFailure('invalid-response', 'OpenRouter greeting returned no text');
-    return text;
-  }
-
-  async synthesizeInterview(
-    history: InterviewMessage[],
-    studyConfig: StudyConfig,
-    behaviorData: BehaviorData,
-    participantProfile: ParticipantProfile | null,
-    deadlineMs?: number,
-  ): Promise<ProviderResult<SynthesisResult>> {
-    const requestedModel = resolveSynthesisModel(studyConfig);
-    const response = await this.send({
-      model: requestedModel,
-      input: buildSynthesisPrompt(history, studyConfig, behaviorData, participantProfile),
-      schema: synthesisResponseSchema,
-      schemaName: 'interview_synthesis',
-      effort: ANALYSIS_EFFORT,
-      maxCompletionTokens: 8192,
-      deadlineMs: cappedDeadlineMs(deadlineMs, SYNTHESIS_DEADLINE_MS),
-      operation: 'synthesis',
-    });
-    const value = this.parseStructured(response, 'synthesis', validateSynthesisResult);
-    return providerResult(value, this.executionFor(response, requestedModel));
-  }
-
-  async synthesizeAggregate(
-    studyConfig: StudyConfig,
-    syntheses: SynthesisResult[],
-    interviewCount: number,
-  ): Promise<ProviderResult<AggregateSynthesisPayload>> {
-    const requestedModel = resolveSynthesisModel(studyConfig);
-    const response = await this.send({
-      model: requestedModel,
-      input: buildAggregateSynthesisPrompt(studyConfig, syntheses, interviewCount),
-      schema: aggregateSynthesisResponseSchema,
-      schemaName: 'aggregate_synthesis',
-      effort: ANALYSIS_EFFORT,
-      maxCompletionTokens: 12_000,
-      deadlineMs: SYNTHESIS_DEADLINE_MS,
-      operation: 'aggregate-synthesis',
-    });
-    const value = this.parseStructured(
-      response,
-      'aggregate-synthesis',
-      validateAggregateSynthesisPayload,
-    );
-    return providerResult(value, this.executionFor(response, requestedModel));
-  }
-
   async exploreStudy(
     input: ExplorationProviderInput,
     deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>> {
+    const resolvedDeadline = cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS);
     const requestedModel = resolveSynthesisModel(input.studyConfig);
     const response = await this.send({
       model: requestedModel,
@@ -319,29 +201,10 @@ export class OpenRouterProvider implements AIProvider {
       schemaName: 'study_exploration',
       effort: ANALYSIS_EFFORT,
       maxCompletionTokens: 12_000,
-      deadlineMs: cappedDeadlineMs(deadlineMs, EXPLORATION_ATTEMPT_DEADLINE_MS),
+      deadlineMs: resolvedDeadline,
       operation: 'exploration',
     });
     const value = this.parseStructured(response, 'exploration', validateExplorationPayload);
-    return providerResult(value, this.executionFor(response, requestedModel));
-  }
-
-  async generateFollowupStudy(
-    parentConfig: StudyConfig,
-    synthesis: AggregateSynthesisResult,
-  ): Promise<ProviderResult<FollowupStudy>> {
-    const requestedModel = resolveSynthesisModel(parentConfig);
-    const response = await this.send({
-      model: requestedModel,
-      input: buildFollowupPrompt(parentConfig, synthesis),
-      schema: followupStudyResponseSchema,
-      schemaName: 'followup_study',
-      effort: ANALYSIS_EFFORT,
-      maxCompletionTokens: 4096,
-      deadlineMs: SYNTHESIS_DEADLINE_MS,
-      operation: 'follow-up',
-    });
-    const value = this.parseStructured(response, 'follow-up', validateFollowupStudy);
     return providerResult(value, this.executionFor(response, requestedModel));
   }
 

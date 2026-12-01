@@ -4,13 +4,15 @@
 //
 //   node scripts/cloudflare/operator.mjs <command> --origin <https://installation> [options]
 //
-// The administrator password and the installation's OPERATOR_TOKEN are read
-// from stdin JSON ({"ADMIN_PASSWORD": "…", "OPERATOR_TOKEN": "…"}) or from
-// no-echo terminal prompts, never from arguments or environment variables.
-// The CLI signs in through POST /api/auth (operator requests need a sign-in
-// from the last 15 minutes; it signs in again when needed) and sends the token
-// as `Authorization: Bearer`. It never prints credentials, cookies or record
-// contents: only states, versions, counts, identifiers and error classes.
+// The Cloudflare Access service token (CF_ACCESS_CLIENT_ID and
+// CF_ACCESS_CLIENT_SECRET) and the installation's OPERATOR_TOKEN are read from
+// stdin JSON ({"CF_ACCESS_CLIENT_ID": "…", "CF_ACCESS_CLIENT_SECRET": "…",
+// "OPERATOR_TOKEN": "…"}) or from no-echo terminal prompts, never from
+// arguments or environment variables. Every request presents the service token
+// as CF-Access-Client-Id / CF-Access-Client-Secret (which Cloudflare Access
+// exchanges for an RS256 assertion against CF_ACCESS_OPERATOR_AUD) and the
+// operator token as `Authorization: Bearer`. It never prints credentials or
+// record contents: only states, versions, counts, identifiers and error classes.
 //
 // Operational backup directory (format v1, src/lib/backup/format.ts):
 //   chunks/<NN>-<family>-<index>.json   one chunk record each (rows + sha256)
@@ -40,10 +42,13 @@ Commands
                                              ANALYSIS_RECOVERY_EPOCH must already be bound (runbook, point-in-time restore).
                                              --at is ISO 8601 with a zone (2026-09-21T14:30:00Z) within 30 days
   recovery activate --expected-epoch <ep_…>  activate the deployment's epoch after restore/import
+  bootstrap-owner --email <email>            name the first installation owner (and owner of any
+                                             unowned converted projects); runs once, in any state
 
 Credentials
-  {"ADMIN_PASSWORD": "…", "OPERATOR_TOKEN": "…"} as JSON on stdin, or no-echo prompts
-  in an interactive terminal. Never pass them as arguments or environment variables.
+  {"CF_ACCESS_CLIENT_ID": "…", "CF_ACCESS_CLIENT_SECRET": "…", "OPERATOR_TOKEN": "…"} as JSON on
+  stdin, or no-echo prompts in an interactive terminal. Never pass them as arguments or
+  environment variables.
 `;
 
 export const EXIT_OK = 0;
@@ -51,20 +56,11 @@ export const EXIT_FAILED = 1;
 export const EXIT_REFUSED = 2;
 
 const STATES = ['open', 'draining', 'frozen', 'recovery'];
-const CREDENTIAL_NAMES = ['ADMIN_PASSWORD', 'OPERATOR_TOKEN'];
+export const CREDENTIAL_NAMES = ['CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET', 'OPERATOR_TOKEN'];
 const REQUEST_TIMEOUT_MS = 120_000;
-/** Sign in again before the Worker's 15-minute operator window closes. */
-const SESSION_REFRESH_MS = 12 * 60 * 1000;
 /** Same bound as the import route (src/app/api/operator/_lib/http.ts). */
 const MAX_IMPORT_BODY_BYTES = 24 * 1024 * 1024;
 const IMPORT_ATTEMPTS = 3;
-const SESSION_COOKIE = 'research-auth';
-/**
- * The sign-in body bound: MAX_CLOUDFLARE_LOGIN_BODY_BYTES in
- * src/lib/loginBody.ts, which POST /api/auth enforces (tests/unit/adminPasswordLimit.test.ts
- * keeps the two equal).
- */
-export const MAX_LOGIN_BODY_BYTES = 1024;
 /** Same rule and window as isRestoreBookmark and RESTORE_WINDOW_MS in src/lib/storage/types.ts. */
 export const RESTORE_BOOKMARK = /^[0-9A-Za-z][0-9A-Za-z._-]{0,255}$/;
 export const RESTORE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -99,6 +95,7 @@ const OPTIONS = {
   'expected-epoch': { type: 'string' },
   at: { type: 'string' },
   bookmark: { type: 'string' },
+  email: { type: 'string' },
   help: { type: 'boolean' },
 };
 
@@ -109,6 +106,7 @@ const COMMAND_OPTIONS = {
   'backup import': ['in'],
   'recovery activate': ['expected-epoch'],
   'recovery restore': ['expected-state', 'expected-version', 'at', 'bookmark'],
+  'bootstrap-owner': ['email'],
 };
 
 function expectedVersionOf(values) {
@@ -157,6 +155,7 @@ export function parseCommand(argv) {
   let command;
   let nextState = null;
   if (first === 'status' && positionals.length === 1) command = 'status';
+  else if (first === 'bootstrap-owner' && positionals.length === 1) command = 'bootstrap-owner';
   else if (first === 'maintenance' && positionals.length === 2) {
     command = 'maintenance';
     nextState = second;
@@ -199,6 +198,13 @@ export function parseCommand(argv) {
       throw refuse('--expected-epoch is required: the activated epoch status reports (ep_ followed by 32 hex digits)');
     }
     return { command, origin, expectedEpoch: values['expected-epoch'] };
+  }
+  if (command === 'bootstrap-owner') {
+    const email = typeof values.email === 'string' ? values.email.trim().toLowerCase() : '';
+    if (!email || email.length > 320 || !/^[^\s@\p{C}]+@[^\s@.\p{C}]+(\.[^\s@.\p{C}]+)+$/u.test(email)) {
+      throw refuse('--email is required: a valid email address for the first installation owner');
+    }
+    return { command, origin, email };
   }
   if (command === 'recovery restore') {
     const expectedState = values['expected-state'];
@@ -248,17 +254,9 @@ export function validateOrigin(raw) {
 
 function validateCredential(name, value) {
   if (typeof value !== 'string' || value.length === 0) throw refuse(`${name} is blank`);
+  if (value.trim() !== value) throw refuse(`${name} has leading or trailing whitespace`);
   if (value.length > 4096) throw refuse(`${name} is longer than 4096 characters`);
   if (/[\u0000-\u001f\u007f]/.test(value)) throw refuse(`${name} contains control characters`);
-  // The Worker refuses a larger sign-in body with 413 before comparing the
-  // password, so such a password could never sign in: refuse it here instead.
-  if (name === 'ADMIN_PASSWORD' && Buffer.byteLength(JSON.stringify({ password: value })) > MAX_LOGIN_BODY_BYTES) {
-    throw refuse(
-      `ADMIN_PASSWORD is too long for Cloudflare sign-in: the sign-in request would exceed the ${MAX_LOGIN_BODY_BYTES} bytes `
-        + `the Worker accepts (at most ${MAX_LOGIN_BODY_BYTES - Buffer.byteLength('{"password":""}')} ASCII characters; `
-        + 'fewer with multi-byte or escaped characters). Rotate it to a shorter value.',
-    );
-  }
   return value;
 }
 
@@ -313,7 +311,7 @@ export async function readCredentials() {
   try {
     body = JSON.parse(await readAllStdin());
   } catch {
-    throw refuse('stdin must be JSON: {"ADMIN_PASSWORD": "…", "OPERATOR_TOKEN": "…"}');
+    throw refuse('stdin must be JSON: {"CF_ACCESS_CLIENT_ID": "…", "CF_ACCESS_CLIENT_SECRET": "…", "OPERATOR_TOKEN": "…"}');
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse('stdin JSON must be an object');
   const unexpected = Object.keys(body).filter((key) => !CREDENTIAL_NAMES.includes(key));
@@ -343,14 +341,6 @@ function parseJsonObject(text) {
   }
 }
 
-async function readJson(response) {
-  try {
-    return parseJsonObject(await response.text());
-  } catch {
-    return {};
-  }
-}
-
 /** Server-provided fields that are safe to show: codes, states, counts. Never content. */
 function safeDetail(status, body) {
   const detail = { httpStatus: status };
@@ -364,96 +354,72 @@ export class OperatorClient {
   constructor(origin, credentials, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
     this.origin = origin;
     this.credentials = credentials;
-    this.cookie = null;
-    this.signedInAt = 0;
     this.timeoutMs = timeoutMs;
-  }
-
-  async signIn() {
-    let response;
-    try {
-      response = await fetch(`${this.origin}/api/auth`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ password: this.credentials.ADMIN_PASSWORD }),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } catch (error) {
-      throw networkFailure(error);
-    }
-    const body = await readJson(response);
-    if (response.status === 429) {
-      throw new OperatorError(`sign-in refused: too many attempts; retry after ${response.headers.get('retry-after') ?? '?'} seconds`, {
-        detail: safeDetail(429, body),
-      });
-    }
-    if (response.status === 401) throw refuse('sign-in refused: ADMIN_PASSWORD was not accepted', safeDetail(401, body));
-    if (response.status !== 200) throw new OperatorError(`sign-in failed (HTTP ${response.status})`, { detail: safeDetail(response.status, body) });
-    const setCookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
-    const session = setCookies
-      .map((value) => value.split(';')[0].trim())
-      .find((pair) => pair.startsWith(`${SESSION_COOKIE}=`) && pair.length > SESSION_COOKIE.length + 1);
-    if (!session) throw new OperatorError('sign-in returned no session cookie');
-    this.cookie = session;
-    this.signedInAt = Date.now();
-  }
-
-  async ensureSession() {
-    if (!this.cookie || Date.now() - this.signedInAt > SESSION_REFRESH_MS) await this.signIn();
   }
 
   /**
    * One operator API call. Returns { status, body }; never throws on an HTTP
-   * status. A request that was sent but got no complete reply (reset, timeout,
-   * body cut off) throws an OperatorError with `transport` set.
+   * status other than explicit credential/configuration refusals. A request
+   * that was sent but got no complete reply (reset, timeout, body cut off)
+   * throws an OperatorError with `transport` set.
    */
   async call(method, pathname, { query, body } = {}) {
-    await this.ensureSession();
-    const send = async () => {
-      const url = new URL(pathname, this.origin);
-      for (const [key, value] of Object.entries(query ?? {})) {
-        if (value !== null && value !== undefined) url.searchParams.set(key, String(value));
-      }
-      const headers = {
-        accept: 'application/json',
-        authorization: `Bearer ${this.credentials.OPERATOR_TOKEN}`,
-        cookie: this.cookie,
-      };
-      if (body !== undefined) headers['content-type'] = 'application/json';
-      let response;
-      try {
-        response = await fetch(url, {
-          method,
-          headers,
-          body: body === undefined ? undefined : body,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(this.timeoutMs),
-        });
-        // The timeout signal also bounds reading the body.
-        return { status: response.status, body: parseJsonObject(await response.text()) };
-      } catch (error) {
-        throw networkFailure(error, { transport: true });
-      }
+    const url = new URL(pathname, this.origin);
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== null && value !== undefined) url.searchParams.set(key, String(value));
+    }
+    const headers = {
+      accept: 'application/json',
+      authorization: `Bearer ${this.credentials.OPERATOR_TOKEN}`,
+      'cf-access-client-id': this.credentials.CF_ACCESS_CLIENT_ID,
+      'cf-access-client-secret': this.credentials.CF_ACCESS_CLIENT_SECRET,
     };
-    let result = await send();
-    // Operator authority needs a sign-in from the last 15 minutes; refusals
-    // happen before any storage call, so one retry after signing in is safe.
-    if (
-      (result.status === 403 && result.body.code === 'RECENT_SIGN_IN_REQUIRED')
-      || (result.status === 401 && result.body.code === 'SIGN_IN_REQUIRED')
-    ) {
-      await this.signIn();
-      result = await send();
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    let response;
+    let parsedBody;
+    try {
+      response = await fetch(url, {
+        method,
+        headers,
+        body: body === undefined ? undefined : body,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      // The timeout signal also bounds reading the body.
+      parsedBody = parseJsonObject(await response.text());
+    } catch (error) {
+      throw networkFailure(error, { transport: true });
+    }
+    const result = { status: response.status, body: parsedBody };
+    if (result.status >= 300 && result.status < 400) {
+      throw refuse(
+        'operator request refused: Cloudflare Access redirected instead of accepting the service token (check the service-token policy and CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET)',
+        safeDetail(result.status, result.body),
+      );
     }
     if (result.status === 401 && result.body.code === 'OPERATOR_UNAUTHORIZED') {
       throw refuse('operator request refused: OPERATOR_TOKEN was not accepted', safeDetail(401, result.body));
+    }
+    if (
+      (result.status === 401 && result.body.code === 'SIGN_IN_REQUIRED')
+      || result.status === 403
+    ) {
+      throw refuse(
+        'operator request refused: Cloudflare Access service token was not accepted',
+        safeDetail(result.status, result.body),
+      );
     }
     if (result.status === 404 && pathname.startsWith('/api/operator/')) {
       throw refuse('this origin has no operator API (it is not a Cloudflare installation)', safeDetail(404, result.body));
     }
     if (result.status === 503 && result.body.code === 'OPERATOR_NOT_CONFIGURED') {
       throw refuse('operator access is not configured on this installation (OPERATOR_TOKEN is missing)', safeDetail(503, result.body));
+    }
+    if (result.status === 503 && result.body.code === 'SIGN_IN_NOT_CONFIGURED') {
+      throw refuse(
+        'operator sign-in is not configured on this installation (CF_ACCESS_TEAM_DOMAIN or CF_ACCESS_OPERATOR_AUD is missing or invalid)',
+        safeDetail(503, result.body),
+      );
     }
     return result;
   }
@@ -533,8 +499,9 @@ async function loadFormat() {
   return formatModule;
 }
 
-function chunkFileName(format, family, index) {
-  const order = format.BACKUP_FAMILY_NAMES.indexOf(family);
+function chunkFileName(format, family, index, formatVersion = format.BACKUP_FORMAT_VERSION) {
+  const families = format.backupFamiliesForVersion(formatVersion) ?? format.BACKUP_FAMILY_NAMES;
+  const order = families.indexOf(family);
   return `${String(order).padStart(2, '0')}-${family}-${String(index).padStart(6, '0')}.json`;
 }
 
@@ -758,7 +725,11 @@ async function loadBackupDirectory(format, raw) {
   const expected = [];
   for (const family of manifest.families) {
     for (const descriptor of family.chunks) {
-      expected.push({ family: family.name, index: descriptor.index, name: chunkFileName(format, family.name, descriptor.index) });
+      expected.push({
+        family: family.name,
+        index: descriptor.index,
+        name: chunkFileName(format, family.name, descriptor.index, manifest.formatVersion),
+      });
     }
   }
   const chunksDir = path.join(directory, 'chunks');
@@ -964,7 +935,24 @@ async function restore(client, options) {
   throw refuse(`restore refused (${refusalSummary(result)})`, detail);
 }
 
-/** Runs a parsed command with a signed-in client. */
+async function bootstrapOwner(client, options) {
+  const result = await sendMutation(client, 'bootstrap-owner', '/api/operator/bootstrap', JSON.stringify({
+    email: options.email,
+  }));
+  if (result.status === 200 && result.body.status === 'created') {
+    return {
+      command: 'bootstrap-owner',
+      status: 'created',
+      person: result.body.person,
+      next: 'Verify with status, then return the workspace to service with a maintenance transition.',
+    };
+  }
+  const detail = safeDetail(result.status, result.body);
+  if (isUnknownReply(result)) throw await outcomeUnknown(client, 'bootstrap-owner', unknownSummary(result), detail);
+  throw refuse(`bootstrap-owner refused (${refusalSummary(result)})`, detail);
+}
+
+/** Runs a parsed command with an authenticated operator client. */
 export async function runCommand(client, options, backup = null) {
   switch (options.command) {
     case 'status':
@@ -979,6 +967,8 @@ export async function runCommand(client, options, backup = null) {
       return activate(client, options);
     case 'recovery restore':
       return restore(client, options);
+    case 'bootstrap-owner':
+      return bootstrapOwner(client, options);
     default:
       throw refuse('unknown command');
   }
@@ -1000,7 +990,6 @@ export async function runOperator(argv) {
   if (options.command === 'backup export') checkExportDirectory(options.out);
   const credentials = await readCredentials();
   const client = new OperatorClient(options.origin, credentials);
-  await client.signIn();
   return runCommand(client, options, backup);
 }
 

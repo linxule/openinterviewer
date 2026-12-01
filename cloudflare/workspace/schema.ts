@@ -649,8 +649,10 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   },
 ];
 
+/** Schema version produced once the 6.0 conversion migration completes. */
+export const CONVERSION_SCHEMA_VERSION = 6;
 /** Highest schema version this build can read and write. */
-export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+export const CURRENT_SCHEMA_VERSION = CONVERSION_SCHEMA_VERSION;
 /** Oldest stored schema version this build still reads (N−1 compatibility). */
 export const MIN_READABLE_SCHEMA_VERSION = 1;
 

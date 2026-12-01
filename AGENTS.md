@@ -69,40 +69,32 @@ Production is external state. Verify it through the deployment provider and publ
 - Public landing: `src/app/page.tsx` -> `src/components/Landing.tsx`
 - Keyless synthetic demo: `src/app/demo/page.tsx` -> `src/components/DemoSimulation.tsx`
 - Self-host guide: `src/app/self-host/page.tsx`
-- Researcher workspace: `src/app/{login,studies,setup,dashboard,settings}`
-- Participant link entry: `src/app/p/page.tsx`, serving every `/p/<code>` through a rewrite in `next.config.js` so the client router's state and request headers never hold the code; hand-over to consent in `src/lib/participantLinkHandover.ts`
-- Participant phases: `src/app/{consent,interview,synthesis,export}`
-- Authenticated sample-workspace seed: `src/app/api/demo/seed/route.ts` and `src/lib/demoData.ts`
+- Researcher workspace: `src/app/(researcher)/{studies,projects,installation}` and `/api/rpc`, `/api/studies/[id]/{try,ask,followup}`, `/api/export/{studies,projects}/[id]`
+- Participant link entry and conversation: `src/app/p/page.tsx` (serving 43-character `/p/<code>` links through a rewrite in `next.config.js` so the client router's state and request headers never hold the code), `src/app/p/interview/page.tsx`, and `src/app/p/api/*`
 
-The sample-workspace seed is not the public demo. `/demo` is component-memory-only: it performs no authentication, API, provider, or persistence request.
+`/demo` is component-memory-only: it performs no authentication, API, provider, or persistence request.
 
 ## Architecture map
 
 ### Deployment and request authority
 
 - Configuration and readiness: `src/lib/deploymentConfig.ts`, `src/lib/appBaseUrl.ts`
-- Session and participant-cookie contracts: `src/lib/auth.ts`
-- Page protection: `src/proxy.ts`
-- Researcher and participant request contexts: `src/lib/researcherContext.ts`
+- Participant-cookie contracts: `src/lib/auth.ts`
+- Researcher sign-in and page protection: Cloudflare Access RS256 JWT verification (`Cf-Access-Jwt-Assertion` verified against `<team>.cloudflareaccess.com/cdn-cgi/access/certs`, `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` in `src/lib/accessAuth.ts`, `src/proxy.ts`, and `src/lib/researcherActor.ts`; loopback-only dev JWKS in `src/lib/accessDevJwks.ts`)
 - Worker invocation context, admission identity and the not-ready gate: `src/lib/runtime/`
-- Operator credential and routes: `src/lib/operatorAuth.ts`, `src/app/api/operator/`
-- Researcher sign-in: `src/app/api/auth/route.ts` bounds the body to 1 KiB and admits each attempt against a failed-attempt budget before comparing the password, failing closed (503) when the budget is unavailable. The client subject (IPv4 address, IPv6 /64, or the shared `unknown`/`subrequest` scope) is `signInBudgetSubject` in `src/lib/runtime/clientAddress.ts`; the budget is `cloudflare/workspace/login.ts`
+- Operator credential and routes: `src/lib/operatorAuth.ts` (requires both `OPERATOR_TOKEN` and a Cloudflare Access service-token assertion for `CF_ACCESS_OPERATOR_AUD`), `src/app/api/operator/`
 
-There is one deployment shape. An installation is one Cloudflare Worker with one administrator session, one SQLite-backed Durable Object holding every research record, a Queue for analysis, and the installation's own provider keys, sent through the installation's own Cloudflare AI Gateway. Configuration validation is always strict: it never depends on `NODE_ENV`.
+There is one deployment shape. An installation is one Cloudflare Worker behind Cloudflare Access on a custom domain (`workers.dev` disabled), one SQLite-backed Durable Object holding every research record, a Queue for analysis, and the installation's own provider keys, sent through the installation's own Cloudflare AI Gateway. Configuration validation is always strict: it never depends on `NODE_ENV`.
 
 ### Storage
 
-- The research-store port, analysis protocol and the Durable Object client: `src/lib/storage/` (`types.ts`, `analysisProtocol.ts`, `resolve.ts`, `durableObject.ts`). `durableObject.ts` validates every RPC reply against a closed status table; a reply outside the table is `unavailable`, or `ambiguous` for a mutation that may have committed
+- The research-store port, analysis protocol and the Durable Object client: `src/lib/storage/` (`types.ts`, `methods.ts`, `analysisProtocol.ts`, `resolve.ts`, `durableObject.ts`). `durableObject.ts` validates every RPC reply against a closed status table; a reply outside the table is `unavailable`, or `ambiguous` for a mutation that may have committed
 - Store outcomes as HTTP responses: `src/lib/storeResponses.ts`; held-workspace responses: `src/lib/canonicalStudy.ts`
-- Study-create identity (idempotency-key digest, intent fingerprint): `src/lib/studyCreate.ts`
-- Projects and membership contracts/validation: `src/lib/projects/`; project HTTP routes: `src/app/api/projects/`, `src/app/api/studies/[id]/project/`; storage: `cloudflare/workspace/projects.ts`
-- Study ZIP analysis views: `src/lib/export/analysisFiles.ts`. Combined entries stream from repeated reads of the same fenced snapshot; turn CSVs are per-interview shards. Keep citation indices 1-based over the full stored transcript, including omitted system-message positions.
-- Per-study transcript sources and bounded project composition: `src/lib/export/studyTranscriptsSource.ts`, `src/lib/export/projectTranscriptsMarkdown.ts`; typed browser client: `src/services/projectService.ts`
-- Aggregate synthesis inputs (bounded, paged from one snapshot): `src/lib/aggregateInputs.ts`
+- Study and project exports: `src/lib/export/v6/` and `src/app/api/export/{studies,projects}/[id]/route.ts`
 - Worker entry (OpenNext wrapper, Queue handler): `cloudflare/worker.ts`; it strips the reserved `x-openinterviewer-internal-*` headers from every request before OpenNext with `cloudflare/internalHeaders.ts`
-- `WorkspaceStore` Durable Object and its domain modules (schema, studies, links, completion, analysis jobs, single-alarm scheduler, export snapshots, maintenance/backup/import, login budget, participant and researcher AI budget windows): `cloudflare/workspace/`
+- `WorkspaceStore` Durable Object and its domain modules (Schema 6, people/access, projects, study revisions, participant links, server-turn conversation, queued reading & cross-case runs, passages, memos, single-alarm scheduler, export snapshots, maintenance/backup/import, participant and researcher AI budget windows): `cloudflare/workspace/`
 - Queue consumer and queued provider execution policy: `cloudflare/analysis/`
-- Operational backup format: `src/lib/backup/format.ts`
+- Operational backup format (Format 6, importing Formats 1..6): `src/lib/backup/format.ts`
 
 The Worker-only graph (`cloudflare/analysis/consumer.ts`, `cloudflare/workspace/WorkspaceStore.ts`) must never reach Next.js; `scripts/cloudflare/check-import-boundary.mjs` enforces this. Durable Object state changes that must happen together (rows, mutation sequence, alarm) happen in one storage transaction; never split them across RPC calls.
 
@@ -110,45 +102,40 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 
 ### Participant and AI flow
 
-- Opaque participant links and server-recorded consent: `cloudflare/workspace/participants.ts`, with their records in `src/lib/storage/types.ts`
-- Participant voice input: `src/lib/voice/` (browser recording to 16 kHz WAV, browser dictation, local-only device dictation) and `src/lib/transcription/workersAi.ts` with `src/app/api/transcribe/route.ts` (Workers AI)
+- Opaque participant links and server-turn sessions: `cloudflare/workspace/conversation.ts` and `src/app/p/api/*`
+- Participant voice input: `src/lib/voice/` (browser recording to 16 kHz WAV, browser dictation, local-only device dictation) and `src/lib/transcription/workersAi.ts` with `src/app/p/api/transcribe/route.ts` (Workers AI)
 - Interview languages and participant text: `src/lib/i18n/` (`languages.ts` is pure and shared with the Durable Object; `messages/en.ts` is the source every translation must match)
-- Canonical study loading: `src/lib/canonicalStudy.ts`
-- Save validation and analysis state: `src/lib/interviewSubmission.ts`, `src/lib/analysisState.ts`
-- Server-generated synthesis provenance: `src/lib/synthesisProvenance.ts`
 - Bounded request parsing: `src/lib/requestBody.ts`
-- Providers and prompts: `src/lib/providers/`, `src/lib/prompts/`, `src/lib/ai.ts`, `src/lib/interviewerManner.ts`
+- Providers and prompts: `src/lib/providers/`, `src/lib/prompts/`, `src/lib/ai.ts`
 - The 6.0 interviewer turn: `interviewerTurn` in `src/lib/ai.ts` over each adapter's one `structured` call (the provider's schema dialect, the served model, never a retry), the prompt from `buildInterviewerPrompt` in `src/lib/prompts/interview.ts`. Every turn records `RELEASE` (`src/lib/release.ts`), a build-time constant from `scripts/release.cjs` that every bundler defines: `next.config.js`, the wrangler bundle in `scripts/cloudflare/build.mjs`, and each vitest config that runs source. "Try it" (`src/app/api/studies/[id]/try/route.ts`) runs the same turn on an unsaved draft after `validateProtocol`, charged to the researcher budget and stored nowhere
 - Provider endpoints (explicit per-adapter endpoints on the installation's Cloudflare AI Gateway with the exact `cf-aig-*` header set, route resolution shared by readiness, the fetch path and the Queue consumer, refused SDK environment overrides): `src/lib/providers/endpoint.ts`
 - Provider result validation/errors: `src/lib/providerValidation.ts`, `src/lib/providerErrors.ts`
 - Evidence citation matching (render-time classification; verdicts never stored): `src/lib/evidence.ts`
-- Explicit study datasets, immutable source manifests and saved question protocol: `src/lib/exploration/`; API entry points `src/app/api/studies/[id]/{dataset,exploration}`; researcher UI `StudyDatasetSelector.tsx`, `StudyExploration.tsx`
+- Readings, passages, cross-case comparisons and transcript exploration: `src/lib/reading/`, `src/lib/exploration/`, `cloudflare/workspace/{analysis,passages,memos}.ts`, and `src/app/api/studies/[id]/{ask,followup}/route.ts`
 - Participant limits: `src/lib/rateLimit.ts`; the researcher AI budget (`RESEARCHER_AI_POLICY`, charged before every researcher-initiated provider call): `src/lib/researcherAiBudget.ts`
-- Browser API clients: `src/services/`
-- Session-scoped workflow state: `src/store.ts`, persisted through `src/lib/tolerantSessionStorage.ts` (a failed write leaves the session in memory only)
+- Browser API clients: `src/services/{participantApi,participantHeaders,researcherRpc}.ts`
 
-The participant sequence is link exchange -> HttpOnly participant session -> consent -> greeting/interview -> transcript save -> analysis. Analysis is queued by the completion transaction and executed in the background by the Queue consumer. The saved transcript is immutable; analysis attaches under an atomic claim and can be retried by the researcher. Every participant route must re-resolve authority and the server-owned current study revision before provider use or persistence.
+The participant sequence is link entry (`/p/api/enter`) -> signed consent offer -> `/p/api/consent` (starts session under the offered study revision and sets the HttpOnly participant session cookie) -> `/p/api/turn` (saves each answer before calling the model) -> conclusion or `/p/api/finish` -> queued reading in `analysis_runs`, executed in the background by the Queue consumer.
 
 ## Non-negotiable invariants
 
 - Browser-supplied study configuration, provider/model choice, identity, timestamps, synthesis, and ownership are untrusted.
-- Researcher and participant sessions use different secrets, audiences, types, and cookies. Never restore the old `ADMIN_PASSWORD` signing fallback.
+- Researcher requests verify `Cf-Access-Jwt-Assertion` (RS256, `CF_ACCESS_AUD`) to a person email; operator routes verify an Access service-token assertion (`CF_ACCESS_OPERATOR_AUD`) plus `OPERATOR_TOKEN`; participant sessions use `PARTICIPANT_TOKEN_SECRET`. Never mix person tokens, service tokens, and participant cookies.
 - Participant URLs contain only opaque high-entropy codes. Do not put study configuration or reusable bearer credentials back in URLs or browser storage.
 - The non-secret participant session selector must accompany participant API calls so parallel tabs remain isolated.
-- Consent is a server record bound to participant session, study revision, and consent hash. Client Zustand state alone is not consent authority.
-- Voice transcription runs only for a study whose `voiceInput` is `installation` (the consent notice names Cloudflare), after the same consent verification and participant admission as an interview turn (`transcribe` operation). It calls Workers AI once, never through AI Gateway, and never stores or logs the audio or text.
+- Consent is bound on the server to the study revision and language offered to the participant (`sessions` in SQLite).
+- Voice transcription runs only for a study whose `voice` is `installation` (the consent notice names Cloudflare), after participant session verification and admission (`transcribe` operation). It calls Workers AI once, never through AI Gateway, and never stores or logs the audio or text.
 - Voice modes are `off`, `installation`, `browser` and `device`. Device needs no server capability. Its mic is gated by local pack availability; every recognition uses `processLocally = true`, never a remote fallback. Terminal device failures hide the mic for the participant session. `SPEECH_TAGS` in `src/lib/voice/useVoiceInput.ts` is the single speech-tag table (Chinese needs manual Chrome verification).
-- In a study with interview languages, the consent hash is of the chosen language's consent text. Greeting, interview and save name that language and are verified against the same hash, so a switched language fails consent; the saved record's `interviewLanguage` must match it (rechecked by the Durable Object completion). A study without the setting sends and records no language.
-- Researcher preview may call the real provider but must not persist or increment study results.
+- Researcher practice ("Try it") may call the real provider on a validated draft, charged to the researcher budget, and must never persist or increment study results.
 - Study revision, link status, ownership, consent, rate limits, and storage uncertainty fail closed.
 - Provider requests go only to the installation's Cloudflare AI Gateway on each provider's native path, carry exactly the six `cf-aig-*` headers, and record `aiTransport: 'cloudflare-gateway'`. Without valid gateway settings the Worker is not ready and sends nothing; a stored record without `aiTransport` ran direct (5.x).
-- AI/provider failure is an error. Never substitute a plausible research response, synthesis, or greeting.
-- Completion persistence and study mutation remain atomic and idempotent under retries and concurrency.
-- Project membership is organization metadata, never study configuration or participant authority. Assignment does not advance study revision/timestamps; deleting a project only ungroups studies. Project export requires its distinct final marker, not an inner study marker.
-- Editing a study advances its revision. Links keep working; an interview in progress has to start again.
-- Synthesis (per-interview synthesis, aggregate synthesis, follow-up generation) uses the study's own configured provider and model — never a fixed override. Synthesis provenance must record the provider and model actually used, which may differ from the requested model when the provider serves a specific dated snapshot.
-- Exploration uses the exact selected raw corpus, never a sampled or summary-only substitute. Reserve a durable attempt before admission/provider execution; lookup/replay and the save-only route, which saves the completed answer the browser kept, must never make another provider request. Located quotes are not semantic-entailment verdicts.
-- Pausing collection changes access, not configuration revision. Only real configuration changes advance revision. Study deletion fences all late content writes and removes live derived artifacts.
+- AI/provider failure is an error. Never substitute a plausible research response, reading, or greeting.
+- Session finish, turn recording, and study revision saving remain atomic and idempotent under retries and concurrency.
+- Project membership governs study access (`owner`, `write`, `read`) and never participant link authority. Moving a study between projects does not advance study revision. Project export requires its distinct final marker, not an inner study marker.
+- Saving a protocol change writes a new revision. Links keep working; open interviews keep the revision they consented under.
+- Each job (`interview`, `reading`, `crossCase`, `explore`) uses the revision's configured provider and model — never a fixed override — and records the served model when reported.
+- Transcript exploration ("Ask about whole transcripts") uses the exact selected raw corpus, never a sampled or summary-only substitute, reserving a durable attempt before provider execution. Located quotes are not semantic-entailment verdicts.
+- Pausing collection changes access, not protocol revision. Study deletion fences late content writes and removes live derived artifacts.
 
 ## Change map and focused gates
 
@@ -156,11 +143,11 @@ The participant sequence is link exchange -> HttpOnly participant session -> con
 | --- | --- | --- |
 | Public demo | `DemoSimulation.tsx`, `app/demo`, demo tests | accessibility unit test + `npm run test:e2e:cloudflare` |
 | Configuration/setup | `deploymentConfig.ts`, `scripts/check-setup.mjs`, docs | config and setup tests + `npm run test:setup` |
-| Auth/participant authority | `auth.ts`, `proxy.ts`, `researcherContext.ts`, `cloudflare/workspace/participants.ts` | matching auth/consent/link tests + `npm run test:cloudflare` + `npm run check` |
-| Providers/provenance | `providers/`, `prompts/`, interview/synthesis routes | provider/endpoint/provenance tests + `npm run check` |
-| Completion and export | `Synthesis.tsx`, save/analyze/export routes, `cloudflare/workspace/completion.ts`, `storageService.ts` | lifecycle/save/analysis tests + `npm run test:cloudflare` + `npm run test:e2e:cloudflare` |
+| Auth/participant authority | `accessAuth.ts`, `operatorAuth.ts`, `auth.ts`, `proxy.ts`, `src/app/p/api/` | matching auth/participant tests + `npm run test:cloudflare` + `npm run check` |
+| Providers/provenance | `providers/`, `prompts/`, `ai.ts`, `cloudflare/analysis/` | provider/endpoint/fault tests + `npm run test:cloudflare` + `npm run check` |
+| Conversation, reading and export | `cloudflare/workspace/{conversation,analysis,exports}.ts`, `src/lib/export/v6/` | worker conversation/reading/export tests + `npm run test:cloudflare` + `npm run test:e2e:cloudflare` |
 | Structured request logs | `src/lib/requestLog.ts`, `providerErrors.ts`, API catch sites | `requestLog.test.ts` + `providerErrors.test.ts` + health/config contract tests |
-| Participant/preview headers | `src/services/participantHeaders.ts`, `interviewApi.ts`, `storageService.ts`, `Consent.tsx` | `participantHeaders.test.ts` + `participantSessionHeaders.test.ts` + consent/isolation suites |
+| Participant headers | `src/services/participantHeaders.ts`, `participantApi.ts` | `participantHeaders.test.ts` + participant route suites |
 | Researcher UI | components, services, page entry | paired component/API tests; inspect 375px when layout changes |
 | Runtime/storage | `cloudflare/`, `src/lib/runtime/`, `src/lib/storage/`, `researcherContext.ts` | `npm run test:cloudflare` + `npm run typecheck` + `node scripts/cloudflare/check-import-boundary.mjs` + `npm run check` |
 | Artifact, installer and operations | `scripts/cloudflare/`, `wrangler.jsonc`, `src/app/api/operator/`, `docs/operations/` | `npm run build:cloudflare` + `npm run test:cloudflare:artifact` + `npm run test:e2e:cloudflare` + `npm run test:setup:cloudflare` |

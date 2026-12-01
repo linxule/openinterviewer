@@ -6,17 +6,19 @@ import { describe, expect, it } from 'vitest';
 import {
   BACKUP_FAMILIES,
   BACKUP_FAMILY_NAMES,
+  BACKUP_FORMAT_VERSION,
   BACKUP_MAX_CHUNK_ROWS,
   BackupFormatError,
   BackupWriter,
+  backupFamiliesForVersion,
+  backupFamily,
   backupManifestDigest,
   canonicalJson,
   chunkChecksum,
   encodeBackupRecord,
   importManifestOf,
-  isValidBackupRow,
   isValidBackupManifest,
-  backupFamiliesForVersion,
+  isValidBackupRow,
   manifestFromImport,
   sha256Hex,
   validateBackupLines,
@@ -26,6 +28,7 @@ import {
 
 const WORKSPACE = `ws_${'a'.repeat(32)}`;
 const EPOCH = `ep_${'b'.repeat(32)}`;
+const PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 const WATERMARK: BackupWatermark = { maintenanceVersion: 3, mutationSeq: 41 };
 
 const metaRow = {
@@ -39,7 +42,7 @@ const metaRow = {
   updated_at: 1_700_000_000_500,
 };
 
-function legacyStudyRow(id: string) {
+function v4StudyRow(id: string) {
   return {
     id,
     config_json: JSON.stringify({ id, name: `Étude ${id} — 研究`, coreQuestions: [], profileSchema: [] }),
@@ -52,8 +55,34 @@ function legacyStudyRow(id: string) {
   };
 }
 
-function studyRow(id: string) {
-  return { ...legacyStudyRow(id), project_id: null, collecting: 'open', next_interview_number: 1 };
+function v5StudyRow(id: string) {
+  return { ...v4StudyRow(id), project_id: null, collecting: 'open', next_interview_number: 1 };
+}
+
+function v6StudyRow(id: string) {
+  return {
+    id,
+    revision: 2,
+    created_at: 1_700_000_000_000,
+    updated_at: 1_700_000_000_000,
+    sample_fixture: 0,
+    project_id: PROJECT_ID,
+    collecting: 'open',
+    next_interview_number: 1,
+  };
+}
+
+function linkRow(index: number) {
+  return {
+    id: `${index}`.padStart(64, 'a'),
+    study_id: 'study-1',
+    study_revision: null,
+    created_at: 1_700_000_000_000,
+    // Already expired: backups copy absolute expiries, never renew them.
+    expires_at: 1_600_000_000_000 + index,
+    revoked_at: null,
+    label: `Printemps ${index} — 研究`,
+  };
 }
 
 function consentRow(index: number) {
@@ -61,19 +90,24 @@ function consentRow(index: number) {
     session_digest: `digest-${index}`,
     study_id: 'study-1',
     record_json: '{"acceptedAt":1700000000000}',
-    // Already expired: backups copy absolute expiries, never renew them.
     expires_at: 1_600_000_000_000 + index,
   };
 }
 
-async function buildBackup(formatVersion = 5): Promise<{ records: BackupRecord[]; lines: string[] }> {
+async function buildBackup(formatVersion = BACKUP_FORMAT_VERSION): Promise<{ records: BackupRecord[]; lines: string[] }> {
   const writer = new BackupWriter({ schemaVersion: formatVersion, formatVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1_700_000_001_000, watermark: WATERMARK });
   const records: BackupRecord[] = [];
-  const study = formatVersion < 5 ? legacyStudyRow : studyRow;
   records.push(await writer.chunk('workspace_meta', [metaRow], WATERMARK));
-  records.push(await writer.chunk('studies', [study('study-1'), study('study-2')], WATERMARK));
-  records.push(await writer.chunk('consents', [consentRow(1), consentRow(2)], WATERMARK));
-  records.push(await writer.chunk('consents', [consentRow(3)], WATERMARK));
+  if (formatVersion < 6) {
+    const study = formatVersion < 5 ? v4StudyRow : v5StudyRow;
+    records.push(await writer.chunk('studies', [study('study-1'), study('study-2')], WATERMARK));
+    records.push(await writer.chunk('consents', [consentRow(1), consentRow(2)], WATERMARK));
+    records.push(await writer.chunk('consents', [consentRow(3)], WATERMARK));
+  } else {
+    records.push(await writer.chunk('studies', [v6StudyRow('study-1'), v6StudyRow('study-2')], WATERMARK));
+    records.push(await writer.chunk('participant_links', [linkRow(1), linkRow(2)], WATERMARK));
+    records.push(await writer.chunk('participant_links', [linkRow(3)], WATERMARK));
+  }
   const { manifest, trailer } = await writer.finish();
   records.push(manifest, trailer);
   return { records, lines: records.map(encodeBackupRecord) };
@@ -86,7 +120,7 @@ async function rechecksum(line: string, mutate: (record: Record<string, unknown>
   return JSON.stringify(record);
 }
 
-describe('operational backup format v5 and legacy v1 to v4', () => {
+describe('operational backup format v6 and legacy v1 to v5', () => {
   it.each([1, 2, 3, 4] as const)('accepts authentic format%s bytes without adding synthetic families before checksum validation', async version => {
     const { records } = await buildBackup(4);
     const manifest = records.find(record => record.kind === 'manifest');
@@ -102,12 +136,13 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
       { kind: 'trailer' as const, complete: true as const, manifestSha256: await backupManifestDigest(unsafe) }].map(encodeBackupRecord);
     expect(await validateBackupLines(invalid)).toMatchObject({ status: 'rejected', errorClass: 'manifest-invalid' });
   });
+
   it('a chunk\'s rows must have exactly the columns of the format its manifest names', async () => {
     const swapManifest = (lines: string[], other: string[]) => [...lines.slice(0, -2), ...other.slice(-2)];
     const four = (await buildBackup(4)).lines;
     const five = (await buildBackup(5)).lines;
     expect(await validateBackupLines(four)).toMatchObject({ status: 'valid', manifest: { formatVersion: 4 } });
-    // Same families and counts, other columns: the manifest of one format over the rows of the other.
+    expect(await validateBackupLines(five)).toMatchObject({ status: 'valid', manifest: { formatVersion: 5 } });
     for (const [rows, manifest] of [[four, five], [five, four]]) {
       const reread = JSON.parse(manifest[manifest.length - 2]) as { manifest: { families: Array<{ name: string; chunks: Array<{ sha256: string }> }> } };
       const source = rows.slice(0, -2).map((line) => JSON.parse(line) as { family: string; index: number; sha256: string });
@@ -122,44 +157,48 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
     }
   });
 
-  it('a column that may be NULL from format 5 stays required in a format 4 row', () => {
-    const studies = BACKUP_FAMILIES.find((family) => family.name === 'studies')!;
-    const links = BACKUP_FAMILIES.find((family) => family.name === 'participant_links')!;
+  it('enforces version-specific column nullability and dropped columns across formats 4, 5, and 6', () => {
+    const studies = backupFamily('studies')!;
+    const links = backupFamily('participant_links')!;
     const link = { id: 'l'.repeat(64), study_id: 'study-1', study_revision: null, created_at: 1, expires_at: null, revoked_at: null };
-    expect(isValidBackupRow(studies, { ...legacyStudyRow('s'), config_json: null }, 4)).toBe(false);
-    expect(isValidBackupRow(studies, { ...studyRow('s'), config_json: null }, 5)).toBe(true);
+    expect(isValidBackupRow(studies, { ...v4StudyRow('s'), config_json: null }, 4)).toBe(false);
+    expect(isValidBackupRow(studies, { ...v5StudyRow('s'), config_json: null }, 5)).toBe(true);
+    expect(isValidBackupRow(studies, { ...v6StudyRow('s'), project_id: null }, 6)).toBe(false);
+    expect(isValidBackupRow(studies, v6StudyRow('s'), 6)).toBe(true);
     expect(isValidBackupRow(links, link, 4)).toBe(false);
-    expect(isValidBackupRow(links, { ...link, label: 'Printemps' }, 5)).toBe(true);
+    expect(isValidBackupRow(links, { ...link, label: 'Printemps' }, 6)).toBe(true);
   });
 
   it('accepts only truthful released format/schema pairs, and only the current pair for writers', async () => {
     const { records } = await buildBackup();
     const current = records.find(r => r.kind === 'manifest');
     if (!current || current.kind !== 'manifest') throw new Error('missing manifest');
-    for (const formatVersion of [1, 2, 3, 4, 5, 6]) for (const schemaVersion of [1, 2, 3, 4, 5, 6]) {
-      const manifest = { ...current.manifest, formatVersion, schemaVersion,
-        families: current.manifest.families.filter(f => (backupFamiliesForVersion(formatVersion) ?? []).includes(f.name)) };
-      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 5);
+    for (const formatVersion of [1, 2, 3, 4, 5, 6, 7]) for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7]) {
+      const allowedNames = backupFamiliesForVersion(formatVersion) ?? [];
+      const families = allowedNames.map((name) => current.manifest.families.find((f) => f.name === name) ?? { name, count: 0, chunks: [] });
+      const manifest = { ...current.manifest, formatVersion, schemaVersion, families };
+      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 6);
     }
-    for (const schemaVersion of [1, 2, 3, 4, 6]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
+    for (const schemaVersion of [1, 2, 3, 4, 5, 7]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
     expect(() => new BackupWriter({ schemaVersion: 4, formatVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
   });
+
   it('canonical JSON sorts keys at every depth and drops no values', () => {
     expect(canonicalJson({ b: 1, a: [{ d: null, c: 'x' }], e: {} })).toBe('{"a":[{"c":"x","d":null}],"b":1,"e":{}}');
     expect(canonicalJson([])).toBe('[]');
   });
 
-  it('a written backup validates, with counts per family and chunk checksums', async () => {
+  it('a written format 6 backup validates, with counts per family and chunk checksums', async () => {
     const { lines, records } = await buildBackup();
     const result = await validateBackupLines(lines);
     expect(result.status).toBe('valid');
     if (result.status !== 'valid') return;
-    expect(result.counts).toMatchObject({ workspace_meta: 1, studies: 2, consents: 3, interviews: 0 });
+    expect(result.counts).toMatchObject({ workspace_meta: 1, studies: 2, participant_links: 3, interviews: 0 });
     expect(result.manifest.families.map((family) => family.name)).toEqual(BACKUP_FAMILY_NAMES);
-    const consents = result.manifest.families.find((family) => family.name === 'consents')!;
-    expect(consents.chunks.map((chunk) => chunk.index)).toEqual([0, 1]);
-    const consentChunk = records[2];
-    expect(consentChunk.kind === 'chunk' && consentChunk.sha256).toBe(await sha256Hex(canonicalJson([consentRow(1), consentRow(2)])));
+    const links = result.manifest.families.find((family) => family.name === 'participant_links')!;
+    expect(links.chunks.map((chunk) => chunk.index)).toEqual([0, 1]);
+    const linkChunk = records[2];
+    expect(linkChunk.kind === 'chunk' && linkChunk.sha256).toBe(await sha256Hex(canonicalJson([linkRow(1), linkRow(2)])));
     expect(importManifestOf(result.manifest)).toEqual({ ...result.manifest, counts: result.counts });
   });
 
@@ -174,7 +213,7 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
     expect(await backupManifestDigest(bound!)).toBe(trailer.manifestSha256);
 
     const imported = importManifestOf(manifest.manifest);
-    expect(manifestFromImport({ ...imported, counts: { ...imported.counts, consents: 4 } })).toBeNull();
+    expect(manifestFromImport({ ...imported, counts: { ...imported.counts, participant_links: 4 } })).toBeNull();
     expect(manifestFromImport({ ...imported, extra: true })).toBeNull();
     const { families: _families, ...withoutFamilies } = imported;
     expect(manifestFromImport(withoutFamilies)).toBeNull();
@@ -193,7 +232,7 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
     });
     expect(await validateBackupLines([otherSource, ...lines.slice(1)])).toMatchObject({ status: 'rejected', errorClass: 'identity-mismatch' });
 
-    const writer = new BackupWriter({ schemaVersion: 5, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: 6, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, maintenance_version: 2 }], WATERMARK)).rejects.toMatchObject({ errorClass: 'watermark-changed' });
     await expect(writer.chunk('workspace_meta', [metaRow, metaRow], WATERMARK)).rejects.toMatchObject({ errorClass: 'chunk-invalid' });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, workspace_id: `ws_${'c'.repeat(32)}` }], WATERMARK))
@@ -203,27 +242,26 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
   it('JSON types, Unicode and absolute (expired) lifetimes survive a file round trip', async () => {
     const { lines } = await buildBackup();
     const reread = lines.map((line) => JSON.parse(line) as BackupRecord);
-    const consentChunk = reread[2];
-    expect(consentChunk.kind === 'chunk' && consentChunk.rows).toEqual([consentRow(1), consentRow(2)]);
-    const studies = reread[1];
-    expect(studies.kind === 'chunk' && studies.rows[0].config_json).toContain('Étude study-1 — 研究');
+    const linkChunk = reread[2];
+    expect(linkChunk.kind === 'chunk' && linkChunk.rows).toEqual([linkRow(1), linkRow(2)]);
+    expect(linkChunk.kind === 'chunk' && linkChunk.rows[0].label).toContain('Printemps 1 — 研究');
   });
 
   it('rejects a missing trailer, missing manifest and a missing chunk', async () => {
     const { lines } = await buildBackup();
     expect(await validateBackupLines(lines.slice(0, -1))).toMatchObject({ status: 'rejected', errorClass: 'trailer-missing' });
     expect(await validateBackupLines(lines.slice(0, -2))).toMatchObject({ status: 'rejected', errorClass: 'manifest-missing' });
-    const withoutFirstConsentChunk = [...lines.slice(0, 2), ...lines.slice(3)];
-    expect(await validateBackupLines(withoutFirstConsentChunk)).toMatchObject({ status: 'rejected', errorClass: 'chunk-missing' });
-    const withoutLastConsentChunk = [...lines.slice(0, 3), ...lines.slice(4)];
-    expect(await validateBackupLines(withoutLastConsentChunk)).toMatchObject({ status: 'rejected', errorClass: 'chunk-missing' });
+    const withoutFirstLinkChunk = [...lines.slice(0, 2), ...lines.slice(3)];
+    expect(await validateBackupLines(withoutFirstLinkChunk)).toMatchObject({ status: 'rejected', errorClass: 'chunk-missing' });
+    const withoutLastLinkChunk = [...lines.slice(0, 3), ...lines.slice(4)];
+    expect(await validateBackupLines(withoutLastLinkChunk)).toMatchObject({ status: 'rejected', errorClass: 'chunk-missing' });
   });
 
   it('rejects a count mismatch, a changed watermark and checksum failures', async () => {
     const { lines } = await buildBackup();
 
     const shortChunk = await rechecksum(lines[3], (record) => {
-      record.rows = [consentRow(3), consentRow(4)];
+      record.rows = [linkRow(3), linkRow(4)];
     });
     expect(await validateBackupLines([...lines.slice(0, 3), shortChunk, ...lines.slice(4)]))
       .toMatchObject({ status: 'rejected', errorClass: 'count-mismatch' });
@@ -237,7 +275,6 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
     tampered.rows[0].revision = 3;
     const result = await validateBackupLines([lines[0], JSON.stringify(tampered), ...lines.slice(2)]);
     expect(result).toMatchObject({ status: 'rejected', errorClass: 'checksum-mismatch' });
-    // Counts and a class only: no record content in the rejection.
     expect(JSON.stringify(result)).not.toContain('study-1');
 
     const manifest = JSON.parse(lines[lines.length - 2]) as { manifest: { exportedAt: number } };
@@ -246,13 +283,20 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
       .toMatchObject({ status: 'rejected', errorClass: 'checksum-mismatch' });
   });
 
-  it('rejects unknown families, extra columns, unsafe integers and records after the trailer', async () => {
+  it('rejects unknown families, dropped 5.x families in format 6, extra columns, unsafe integers and records after the trailer', async () => {
     const { lines } = await buildBackup();
     const secretFamily = await rechecksum(lines[1], (record) => {
       record.family = 'api_keys';
     });
     expect(await validateBackupLines([lines[0], secretFamily, ...lines.slice(2)]))
       .toMatchObject({ status: 'rejected', errorClass: 'family-unknown' });
+
+    const droppedConsent = await rechecksum(lines[2], (record) => {
+      record.family = 'consents';
+      record.rows = [consentRow(1), consentRow(2)];
+    });
+    expect(await validateBackupLines([lines[0], lines[1], droppedConsent, ...lines.slice(4)]))
+      .toMatchObject({ status: 'rejected', errorClass: 'chunk-unexpected' });
 
     const extraColumn = await rechecksum(lines[1], (record) => {
       (record.rows as Array<Record<string, unknown>>)[0].session_cookie = 'x';
@@ -272,22 +316,23 @@ describe('operational backup format v5 and legacy v1 to v4', () => {
       .toMatchObject({ status: 'rejected', errorClass: 'format-invalid' });
   });
 
-  it('the writer refuses unknown families, invalid rows, oversized chunks, reordering and watermark drift', async () => {
-    const writer = new BackupWriter({ schemaVersion: 5, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+  it('the writer refuses unknown families, dropped 5.x families in format 6, invalid rows, oversized chunks, reordering and watermark drift', async () => {
+    const writer = new BackupWriter({ schemaVersion: 6, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('credentials', [{}], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
-    await expect(writer.chunk('studies', [{ ...studyRow('s'), revision: '2' }], WATERMARK)).rejects.toMatchObject({ errorClass: 'row-invalid' });
-    await expect(writer.chunk('studies', [studyRow('s')], { maintenanceVersion: 4, mutationSeq: 41 }))
+    await expect(writer.chunk('consents', [consentRow(1)], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
+    await expect(writer.chunk('studies', [{ ...v6StudyRow('s'), revision: '2' }], WATERMARK)).rejects.toMatchObject({ errorClass: 'row-invalid' });
+    await expect(writer.chunk('studies', [v6StudyRow('s')], { maintenanceVersion: 4, mutationSeq: 41 }))
       .rejects.toMatchObject({ errorClass: 'watermark-changed' });
-    const tooMany = Array.from({ length: BACKUP_MAX_CHUNK_ROWS + 1 }, (_, index) => consentRow(index));
-    await expect(writer.chunk('consents', tooMany, WATERMARK)).rejects.toMatchObject({ errorClass: 'chunk-invalid' });
-    await writer.chunk('consents', [consentRow(1)], WATERMARK);
-    await expect(writer.chunk('studies', [studyRow('s')], WATERMARK)).rejects.toBeInstanceOf(BackupFormatError);
+    const tooMany = Array.from({ length: BACKUP_MAX_CHUNK_ROWS + 1 }, (_, index) => linkRow(index));
+    await expect(writer.chunk('participant_links', tooMany, WATERMARK)).rejects.toMatchObject({ errorClass: 'chunk-invalid' });
+    await writer.chunk('participant_links', [linkRow(1)], WATERMARK);
+    await expect(writer.chunk('studies', [v6StudyRow('s')], WATERMARK)).rejects.toBeInstanceOf(BackupFormatError);
   });
 
   it('the family list is closed and carries no secret, session or credential columns', () => {
     expect(BACKUP_FAMILY_NAMES).toEqual([
       'workspace_meta', 'studies', 'interviews', 'analysis', 'analysis_jobs', 'aggregates',
-      'participant_links', 'consents', 'idempotency_receipts', 'budget_windows', 'budget_members', 'deletion_fences', 'exploration_answers', 'projects', 'study_projects',
+      'participant_links', 'idempotency_receipts', 'budget_windows', 'budget_members', 'deletion_fences', 'exploration_answers', 'projects',
       'people', 'project_members', 'study_revisions', 'sessions', 'turns', 'turn_attempts', 'analysis_runs', 'run_sources',
       'readings', 'cross_case_readings', 'passages', 'researcher_decisions', 'memos',
     ]);

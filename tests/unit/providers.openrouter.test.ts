@@ -2,9 +2,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenRouterProvider } from '@/lib/providers/openrouter';
+import { RELEASE } from '@/lib/release';
+import { followupStudyResponseSchema, interviewerReplySchema } from '@/lib/providerSchemas';
+import { validateFollowupStudy, validateInterviewerReply } from '@/lib/providerValidation';
 import { DEFAULT_OPENROUTER_MODEL } from '@/types';
 import { directEndpoint } from './directEndpoint';
-import { makeStudyConfig } from '../fixtures/models';
+import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
 
 const sendMock = vi.hoisted(() => vi.fn());
 const clientCtorMock = vi.hoisted(() => vi.fn());
@@ -19,17 +22,14 @@ vi.mock('@openrouter/sdk', () => ({
   },
 }));
 
-function studyConfig() {
-  return makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL });
-}
-
-function interviewJson() {
+function replyJson() {
   return {
-    message: 'Thanks for sharing.',
-    questionAddressed: null,
-    phaseTransition: null,
-    profileUpdates: [],
-    shouldConclude: false,
+    next: 'continue',
+    text: 'Thanks for sharing.',
+    asks: null,
+    covered: [],
+    revisit: [],
+    profile: [],
   };
 }
 
@@ -42,6 +42,19 @@ function completion(content: string, options?: { model?: string; provider?: stri
       ? { attempts: [{ model, provider: options.provider, status: 200 }] }
       : undefined,
   };
+}
+
+function runTurn(provider: OpenRouterProvider, effort: 'low' | 'medium' = 'low', schema = interviewerReplySchema) {
+  return provider.structured({
+    system: 'System',
+    input: 'Hi',
+    schema,
+    schemaName: 'interviewer_reply',
+    effort,
+    maxOutputTokens: 4_096,
+    deadlineMs: 30_000,
+    operation: 'interviewer-turn',
+  }, validateInterviewerReply);
 }
 
 beforeEach(() => {
@@ -72,15 +85,10 @@ describe('OpenRouterProvider', () => {
   });
 
   it('sends strict schema and privacy-constrained routing on the stable chat API', async () => {
-    sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson())));
+    sendMock.mockResolvedValue(completion(JSON.stringify(replyJson()), { provider: 'OpenAI' }));
     const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
-    await provider.generateInterviewResponse(
-      [{ id: 'm1', role: 'user', content: 'Hi', timestamp: 1 }],
-      studyConfig(),
-      null,
-      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-    );
+    await runTurn(provider, 'low');
 
     const request = sendMock.mock.calls[0][0];
     expect(request.xOpenRouterMetadata).toBe('enabled');
@@ -95,7 +103,7 @@ describe('OpenRouterProvider', () => {
     });
     expect(request.chatRequest.responseFormat).toMatchObject({
       type: 'json_schema',
-      jsonSchema: { strict: true, name: 'interview_response' },
+      jsonSchema: { strict: true, name: 'interviewer_reply' },
     });
     expect(request.chatRequest.responseFormat.jsonSchema.schema.additionalProperties).toBe(false);
     expect(sendMock).toHaveBeenCalledTimes(1);
@@ -103,30 +111,13 @@ describe('OpenRouterProvider', () => {
 
   it('sends reasoning only to a model the picker offers; a custom slug runs at its own default', async () => {
     const custom = 'mistralai/ministral-8b-2512';
-    sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson()), { model: custom }));
-    const progress = { questionsAsked: [], total: 1, currentPhase: 'background' as const, isComplete: false };
-    const turn = (model: string) => new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter'))
-      .generateInterviewResponse([], makeStudyConfig({ aiProvider: 'openrouter', aiModel: model, enableReasoning: true }), null, progress);
+    sendMock.mockResolvedValue(completion(JSON.stringify(replyJson()), { model: custom, provider: 'Mistral' }));
 
-    await turn(custom);
-    await turn(DEFAULT_OPENROUTER_MODEL);
+    await runTurn(new OpenRouterProvider(custom, 'or-test', directEndpoint('openrouter')), 'medium');
+    await runTurn(new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter')), 'medium');
 
     expect(sendMock.mock.calls[0][0].chatRequest).not.toHaveProperty('reasoning');
     expect(sendMock.mock.calls[1][0].chatRequest.reasoning).toEqual({ effort: 'medium' });
-  });
-
-  it('applies the same privacy policy to plain-text greetings', async () => {
-    sendMock.mockResolvedValue(completion('Welcome!'));
-    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
-
-    await expect(provider.getInterviewGreeting(studyConfig())).resolves.toBe('Welcome!');
-    expect(sendMock.mock.calls[0][0].chatRequest.provider).toEqual({
-      requireParameters: true,
-      dataCollection: 'deny',
-      zdr: true,
-      allowFallbacks: false,
-    });
-    expect(sendMock.mock.calls[0][0].chatRequest.responseFormat).toBeUndefined();
   });
 
   it.each([
@@ -134,16 +125,19 @@ describe('OpenRouterProvider', () => {
     ['openai/gpt-6-luna', true],
   ])('%s: the wire schema keeps the bound keywords Google rejects = %s', async (model, keepsBounds) => {
     sendMock.mockResolvedValue(completion(JSON.stringify({
-      statedPreferences: [], revealedPreferences: [], themes: [], contradictions: [],
-      keyInsights: ['Insight'], bottomLine: 'Bottom line.',
+      name: 'Follow-up', researchQuestion: 'Why?', coreQuestions: ['How?'],
     }), { model, provider: 'Upstream' }));
 
-    await new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter')).synthesizeInterview(
-      [],
-      makeStudyConfig({ aiProvider: 'openrouter', aiModel: model }),
-      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-      null,
-    );
+    await new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter')).structured({
+      system: 'System',
+      input: 'Input',
+      schema: followupStudyResponseSchema,
+      schemaName: 'followup_study',
+      effort: 'medium',
+      maxOutputTokens: 2_048,
+      deadlineMs: 30_000,
+      operation: 'followup',
+    }, validateFollowupStudy);
 
     const wire = JSON.stringify(sendMock.mock.calls[0][0].chatRequest.responseFormat.jsonSchema.schema);
     expect(/"(?:maxItems|minItems|maxLength|minimum|maximum)":/.test(wire)).toBe(keepsBounds);
@@ -153,15 +147,25 @@ describe('OpenRouterProvider', () => {
   it.each([
     ['anthropic/claude-haiku-5.5', false],
     ['openai/gpt-6-luna', true],
-  ])('%s: a conversation turn keeps the nullable enum Claude rejects = %s', async (model, keepsNullableEnum) => {
-    sendMock.mockResolvedValue(completion(JSON.stringify(interviewJson()), { model, provider: 'Upstream' }));
+  ])('%s: wire schema keeps nullable enums Claude rejects = %s', async (model, keepsNullableEnum) => {
+    sendMock.mockResolvedValue(completion(JSON.stringify({ code: null }), { model, provider: 'Upstream' }));
+    const schemaWithNullableEnum = {
+      type: 'object',
+      additionalProperties: false,
+      properties: { code: { type: ['string', 'null'], enum: ['a', 'b', null] } },
+      required: ['code'],
+    };
 
-    await new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter')).generateInterviewResponse(
-      [],
-      makeStudyConfig({ aiProvider: 'openrouter', aiModel: model }),
-      null,
-      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-    );
+    await new OpenRouterProvider(model, 'or-test', directEndpoint('openrouter')).structured({
+      system: 'System',
+      input: 'Input',
+      schema: schemaWithNullableEnum,
+      schemaName: 'nullable_enum_test',
+      effort: 'low',
+      maxOutputTokens: 512,
+      deadlineMs: 30_000,
+      operation: 'test',
+    }, (v) => v);
 
     const nullableEnums: unknown[] = [];
     JSON.stringify(sendMock.mock.calls[0][0].chatRequest.responseFormat.jsonSchema.schema, (_key, node) => {
@@ -171,27 +175,37 @@ describe('OpenRouterProvider', () => {
     expect(nullableEnums.length > 0).toBe(keepsNullableEnum);
   });
 
-  it('sends the study\'s own configured model and records requested/resolved model and upstream provider', async () => {
-    sendMock.mockResolvedValue(completion(JSON.stringify({
-      statedPreferences: [],
-      revealedPreferences: [],
-      themes: [],
-      contradictions: [],
-      keyInsights: ['Insight'],
-      bottomLine: 'Bottom line.',
-    }), { model: 'openai/gpt-5.6-sol-2026-08-01', provider: 'OpenAI' }));
-    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
+  it('sends the study\'s own configured model and records served model and upstream provider on structured and exploreStudy', async () => {
     const studyModel = 'openai/gpt-5.6-researcher-choice';
+    const provider = new OpenRouterProvider(studyModel, 'or-test', directEndpoint('openrouter'));
 
-    const result = await provider.synthesizeInterview(
-      [],
-      makeStudyConfig({ aiProvider: 'openrouter', aiModel: studyModel }),
-      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-      null,
-    );
-
+    sendMock.mockResolvedValue(completion(JSON.stringify({
+      name: 'Follow-up', researchQuestion: 'Why?', coreQuestions: ['How?'],
+    }), { model: 'openai/gpt-5.6-sol-2026-08-01', provider: 'OpenAI' }));
+    const structured = await provider.structured({
+      system: 'System',
+      input: 'Input',
+      schema: followupStudyResponseSchema,
+      schemaName: 'followup_study',
+      effort: 'medium',
+      maxOutputTokens: 2_048,
+      deadlineMs: 45_000,
+      operation: 'followup',
+    }, validateFollowupStudy);
     expect(sendMock.mock.calls[0][0].chatRequest.model).toBe(studyModel);
-    expect(result.execution).toEqual({
+    expect(structured.execution).toEqual({
+      release: RELEASE,
+      model: 'openai/gpt-5.6-sol-2026-08-01',
+      routedProvider: 'OpenAI',
+    });
+
+    const config = makeStudyConfig({ aiProvider: 'openrouter', aiModel: studyModel });
+    const interview = makeStoredInterview({ studyId: config.id, collectionConfig: config });
+    sendMock.mockResolvedValue(completion(JSON.stringify({
+      answer: 'A synthetic answer.', findings: [], limitations: ['One interview.'],
+    }), { model: 'openai/gpt-5.6-sol-2026-08-01', provider: 'OpenAI' }));
+    const explored = await provider.exploreStudy({ question: 'Why?', studyConfig: config, interviews: [interview] });
+    expect(explored.execution).toEqual({
       aiTransport: 'cloudflare-gateway',
       provider: 'openrouter',
       requestedModel: studyModel,
@@ -200,37 +214,15 @@ describe('OpenRouterProvider', () => {
     });
   });
 
-  it('fails closed instead of falling back to a default when the study has no explicit model', async () => {
-    const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
-    const config = studyConfig();
-    delete config.aiModel;
-
-    await expect(provider.synthesizeInterview(
-      [],
-      config,
-      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-      null,
-    )).rejects.toThrow('Study is missing an explicit AI model required for synthesis');
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
-  it('fails closed when upstream routing metadata is absent', async () => {
+  it('fails closed on exploreStudy when upstream routing metadata is absent', async () => {
     sendMock.mockResolvedValue(completion(JSON.stringify({
-      statedPreferences: [],
-      revealedPreferences: [],
-      themes: [],
-      contradictions: [],
-      keyInsights: [],
-      bottomLine: 'Bottom line.',
+      answer: 'A synthetic answer.', findings: [], limitations: ['One interview.'],
     })));
+    const config = makeStudyConfig({ aiProvider: 'openrouter', aiModel: DEFAULT_OPENROUTER_MODEL });
+    const interview = makeStoredInterview({ studyId: config.id, collectionConfig: config });
     const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
-    await expect(provider.synthesizeInterview(
-      [],
-      studyConfig(),
-      { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
-      null,
-    )).rejects.toMatchObject({
+    await expect(provider.exploreStudy({ question: 'Why?', studyConfig: config, interviews: [interview] })).rejects.toMatchObject({
       kind: 'invalid-response',
       message: 'OpenRouter response did not identify the upstream provider',
     });
@@ -240,12 +232,7 @@ describe('OpenRouterProvider', () => {
     sendMock.mockRejectedValue({ status: 400, name: 'APIError' });
     const provider = new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter'));
 
-    await expect(provider.generateInterviewResponse(
-      [],
-      studyConfig(),
-      null,
-      { questionsAsked: [], total: 1, currentPhase: 'background', isComplete: false },
-    )).rejects.toMatchObject({ kind: 'config' });
+    await expect(runTurn(provider)).rejects.toMatchObject({ kind: 'config' });
     expect(sendMock).toHaveBeenCalledTimes(1);
   });
 });

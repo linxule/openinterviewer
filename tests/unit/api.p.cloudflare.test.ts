@@ -27,7 +27,15 @@ import { POST as finishPOST } from '@/app/p/api/finish/route';
 import { POST as leavePOST } from '@/app/p/api/leave/route';
 import { GET as stateGET } from '@/app/p/api/state/route';
 import { POST as transcribePOST } from '@/app/p/api/transcribe/route';
-import { createParticipantSessionToken, getParticipantSessionCookieName, PARTICIPANT_SESSION_HEADER_NAME } from '@/lib/auth';
+import * as jose from 'jose';
+import {
+  getParticipantSessionCookieName,
+  getParticipantSigningSecret,
+  PARTICIPANT_AUDIENCE,
+  PARTICIPANT_SESSION_HEADER_NAME,
+  PARTICIPANT_TOKEN_TYPE,
+  TOKEN_ISSUER,
+} from '@/lib/auth';
 import type { Session, Turn } from '@/lib/conversation/types';
 import { hmacSha256Hex } from '@/lib/digest';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
@@ -46,6 +54,23 @@ const ENDS_BY = Date.now() + 7 * 24 * 60 * 60 * 1000;
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
+}
+
+async function v5ParticipantToken(handle: string): Promise<string> {
+  return new jose.SignJWT({
+    type: PARTICIPANT_TOKEN_TYPE,
+    version: 1,
+    studyId: STUDY_ID,
+    studyRevision: REVISION,
+    linkId: LINK_ID,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer(TOKEN_ISSUER)
+    .setAudience(PARTICIPANT_AUDIENCE)
+    .setJti(handle)
+    .setIssuedAt()
+    .setExpirationTime('1h')
+    .sign(getParticipantSigningSecret());
 }
 
 const protocol = makeProtocol();
@@ -155,7 +180,7 @@ describe('POST /p/api/enter', () => {
   it('does not present a 5.x session cookie', async () => {
     scriptMethod(workspace, 'enterLink', () => offered);
     const handle = '3f0c9a52-7c1e-4b8e-9a51-1d2e3f4a5b6c';
-    const token = await createParticipantSessionToken({ linkId: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, sessionId: handle });
+    const token = await v5ParticipantToken(handle);
 
     await enter(`${getParticipantSessionCookieName(handle)}=${token}`);
 
@@ -377,7 +402,7 @@ describe('POST /p/api/turn', () => {
 
   it('refuses a 5.x session cookie', async () => {
     const handle = '3f0c9a52-7c1e-4b8e-9a51-1d2e3f4a5b6c';
-    const token = await createParticipantSessionToken({ linkId: LINK_ID, studyId: STUDY_ID, studyRevision: REVISION, sessionId: handle });
+    const token = await v5ParticipantToken(handle);
 
     const response = await turnPOST(post('/p/api/turn', { kind: 'opening' }, {
       Cookie: `${getParticipantSessionCookieName(handle)}=${token}`,
