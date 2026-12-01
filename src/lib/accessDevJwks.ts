@@ -192,7 +192,7 @@ function isPersona(value: string | null | undefined): value is DevPersona {
  */
 export async function verifyLoopbackDevResearcherAssertion(
   request: Request,
-  options: { persona?: DevPersona; email?: string } = {},
+  options: { persona?: DevPersona; email?: string; allowBearer?: boolean } = {},
 ): Promise<AccessResearcherAuthResult | null> {
   if (process.env.NODE_ENV !== 'development') return null;
   if (currentWorkerInvocation() !== null) return null;
@@ -209,7 +209,7 @@ export async function verifyLoopbackDevResearcherAssertion(
   const issuer = await loopbackJwks();
   let targetRequest = request;
 
-  if (!request.headers.has(ACCESS_ASSERTION_HEADER)) {
+  if (!request.headers.has(ACCESS_ASSERTION_HEADER) && !(options.allowBearer && request.headers.has('authorization'))) {
     const requestedHeader = request.headers.get(DEV_PERSONA_HEADER)?.trim().toLowerCase();
     const envPersona = process.env.DEV_ACCESS_PERSONA?.trim().toLowerCase();
     const envEmail = process.env.DEV_ACCESS_EMAIL?.trim();
@@ -231,5 +231,6 @@ export async function verifyLoopbackDevResearcherAssertion(
 
   return verifyResearcherAccessAssertion(targetRequest, issuer.env, {
     keySetFor: () => issuer.keySet,
+    allowBearer: options.allowBearer,
   });
 }

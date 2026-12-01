@@ -51,6 +51,7 @@ export type KeySetLookup = (teamDomain: string) => JWTVerifyGetKey;
 
 export type AccessVerifyOptions = {
   keySetFor?: KeySetLookup;
+  allowBearer?: boolean;
 };
 
 export type PersonActor = Extract<Actor, { kind: 'person' }>;
@@ -119,8 +120,18 @@ export async function verifyAccessAssertion(
   request: Request,
   settings: AccessSettings,
   keySet: JWTVerifyGetKey = remoteKeySet(settings.teamDomain),
+  { allowBearer = false }: Pick<AccessVerifyOptions, 'allowBearer'> = {},
 ): Promise<{ ok: true; claims: JWTPayload } | { ok: false; reason: 'missing' | 'invalid' }> {
-  const raw = request.headers.get(ACCESS_ASSERTION_HEADER);
+  let raw = request.headers.get(ACCESS_ASSERTION_HEADER);
+  if (!raw && allowBearer) {
+    const header = request.headers.get('authorization');
+    if (header !== null) {
+      if (header.length > MAX_ASSERTION_CHARS + 7) return { ok: false, reason: 'invalid' };
+      const credential = /^bearer +([^\s]+)$/i.exec(header);
+      if (!credential) return { ok: false, reason: 'invalid' };
+      raw = credential[1];
+    }
+  }
   if (raw === null) return { ok: false, reason: 'missing' };
   if (raw === '' || raw.length > MAX_ASSERTION_CHARS || !COMPACT_JWS.test(raw)) {
     return { ok: false, reason: 'invalid' };
@@ -191,7 +202,7 @@ export async function verifyResearcherAccessAssertion(
   if (!settings) return { status: 'sign-in-not-configured' };
 
   const keySet = (options?.keySetFor ?? remoteKeySet)(settings.teamDomain);
-  const verified = await verifyAccessAssertion(request, settings, keySet);
+  const verified = await verifyAccessAssertion(request, settings, keySet, options);
   if (!verified.ok) return { status: 'unauthenticated', reason: verified.reason };
 
   const classified = classifyAccessClaims(verified.claims);

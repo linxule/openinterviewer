@@ -4,6 +4,8 @@
 // breaks typecheck or duplicates a suite; catching it here names the cause.
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { packSkills } from './pack-skills.mjs';
+import { generateSchemas } from '../src/lib/mcp/generate-schemas.mjs';
 
 const SKIP = new Set(['node_modules', '.git']);
 const CONFLICT = /^.+ 2(\.[^/]*)?$/;
@@ -21,6 +23,8 @@ function walk(dir) {
 }
 
 walk('.');
+packSkills(true);
+generateSchemas(true);
 
 if (found.length > 0) {
   console.error(`Sync-conflict copies found (${found.length}); delete them before running the gate:`);

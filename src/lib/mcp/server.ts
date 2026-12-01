@@ -1,0 +1,123 @@
+import { noStoreJson } from '@/lib/noStoreJson';
+import { RELEASE } from '@/lib/release';
+import { readBoundedBytes } from '@/lib/requestBody';
+import { resolveResearcherActor } from '@/lib/researcherActor';
+import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
+import { researcherBridge } from './bridge';
+import { searchOperations } from './catalog';
+import { packedSkills } from './packedSkills.generated';
+import { executeSandbox, type OperationCall } from './sandbox';
+import { isRecord, type Fields } from './values';
+
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_BATCH = 16;
+const headers = { 'Cache-Control': 'no-store' };
+const text = (value: string) => ({ content: [{ type: 'text', text: value }] });
+const toolResult = (v: unknown) => text(JSON.stringify(v));
+const string = { type: 'string' };
+const object = { type: 'object', additionalProperties: true };
+function tool(name: string, description: string, properties: Fields = {}, required: string[] = []) {
+  return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } };
+}
+const tools = [
+  tool('search', 'Find researcher operations by text, namespace or write status. Resolve input/reply schema references in the returned $defs.', { query: string, category: string, writes: { type: 'boolean' } }),
+  tool('execute', 'Run an async JavaScript body with args and oi.call or namespace aliases. Return JSON; logs and execution stats are captured. No imports, network, or TypeScript annotations.', { code: string, args: object }, ['code']),
+  tool('call_operation', 'Call one operation from search with your personal project role.', { operation: string, input: object }, ['operation']),
+  tool('list_skills', 'List the study design, analysis, Code Mode and installation guides.'),
+  tool('read_skill', 'Read a packed skill as Markdown.', { slug: string }, ['slug']),
+];
+const skills = packedSkills.map(({ markdown: _markdown, ...summary }) => summary);
+class RpcError extends Error {
+  constructor(readonly code: number, message: string) { super(message); }
+}
+function invalidParams(): never { throw new RpcError(-32602, 'Invalid params'); }
+async function callTool(params: Fields, call: OperationCall) {
+  const descriptor = tools.find(t => t.name === params.name);
+  if (!descriptor) throw new RpcError(-32602, 'Unknown tool');
+  const args = params.arguments === undefined ? {} : params.arguments;
+  if (!isRecord(args)) invalidParams();
+  const schema = descriptor.inputSchema;
+  if (Object.keys(args).some(key => !Object.hasOwn(schema.properties, key)) ||
+      schema.required.some(key => !Object.hasOwn(args, key)) ||
+      Object.entries(args).some(([key, v]) => {
+        const { type } = schema.properties[key] as { type: string };
+        return type === 'object' ? !isRecord(v) : typeof v !== type;
+      })) invalidParams();
+  try {
+    switch (descriptor.name) {
+      case 'search': return toolResult(searchOperations(args));
+      case 'execute': return toolResult(await executeSandbox(args.code as string, args.args as Fields ?? {}, call));
+      case 'call_operation': return toolResult(await call(args.operation as string, args.input as Fields ?? {}));
+      case 'list_skills': return toolResult({ skills });
+      case 'read_skill': {
+        const skill = packedSkills.find(s => s.slug === args.slug);
+        if (!skill) throw new Error('Unknown skill');
+        return text(skill.markdown);
+      }
+    }
+  } catch (error) {
+    return { ...text(error instanceof Error ? error.message : 'Tool failed'), isError: true };
+  }
+}
+async function dispatch(method: string, params: Fields, call: OperationCall) {
+  switch (method) {
+    case 'initialize': return {
+      protocolVersion: params.protocolVersion === '2024-11-05' ? '2024-11-05' : '2025-03-26',
+      capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'openinterviewer', version: RELEASE },
+      instructions: 'Search for operations and their schemas, then execute JavaScript with oi and args or call_operation once. Use list_skills and read_skill for worked research workflows.',
+    };
+    case 'ping': return {};
+    case 'tools/list': return { tools };
+    case 'tools/call': return callTool(params, call);
+    case 'resources/list': return { resources: skills.map(({ uri, name, description }) => ({ uri, name, description, mimeType: 'text/markdown' })) };
+    case 'resources/read': {
+      if (typeof params.uri !== 'string') invalidParams();
+      const skill = packedSkills.find(s => s.uri === params.uri);
+      if (!skill) throw new RpcError(-32002, 'Resource not found');
+      return { contents: [{ uri: skill.uri, mimeType: 'text/markdown', text: skill.markdown }] };
+    }
+    default: throw new RpcError(-32601, 'Method not found');
+  }
+}
+const failure = (id: unknown, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
+async function message(raw: unknown, call: OperationCall) {
+  if (!isRecord(raw) || raw.jsonrpc !== '2.0' || typeof raw.method !== 'string' ||
+      (raw.id != null && typeof raw.id !== 'string' && !Number.isFinite(raw.id))) return failure(null, -32600, 'Invalid Request');
+  const { id } = raw;
+  try {
+    if (raw.params !== undefined && !isRecord(raw.params)) invalidParams();
+    const result = await dispatch(raw.method, raw.params ?? {}, call);
+    return id === undefined ? null : { jsonrpc: '2.0', id, result };
+  } catch (error) {
+    if (id === undefined) return null;
+    return error instanceof RpcError ? failure(id, error.code, error.message) : failure(id, -32603, 'Internal error');
+  }
+}
+export async function postMcp(request: Request) {
+  const env = currentWorkerInvocation()?.env ?? (process.env as WorkerEnv);
+  const auth = await resolveResearcherActor(request, env, { allowBearer: true });
+  if (auth.status === 'unauthenticated') return noStoreJson({ status: 'signed-out' }, 401, { 'WWW-Authenticate': 'Bearer realm="OpenInterviewer MCP"' });
+  if (auth.status === 'service-token') return noStoreJson({ status: 'forbidden' }, 403);
+  if (auth.status !== 'person') return noStoreJson({ status: 'unavailable' }, 503);
+  // A browser origin cannot borrow a loopback persona or ambient Access sign-in.
+  const origin = request.headers.get('origin');
+  if (origin !== null && origin !== new URL(request.url).origin) return noStoreJson({ status: 'forbidden' }, 403);
+
+  const body = await readBoundedBytes(request, MAX_BODY_BYTES);
+  if (!body.ok) return noStoreJson(failure(null, -32700, body.status === 413 ? 'Request body too large' : 'Parse error'), body.status);
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body.bytes)); }
+  catch { return noStoreJson(failure(null, -32700, 'Parse error'), 400); }
+  const batch = Array.isArray(value);
+  const messages: unknown[] = Array.isArray(value) ? value : [value];
+  if (!messages.length || messages.length > MAX_BATCH) return noStoreJson(failure(null, -32600, 'Batch must contain 1–16 messages'), 400);
+  const call = researcherBridge(auth.actor, env);
+  const responses = [];
+  for (const raw of messages) {
+    const reply = await message(raw, call);
+    if (reply !== null) responses.push(reply);
+  }
+  if (!responses.length) return new Response(null, { status: 202, headers });
+  return noStoreJson(batch ? responses : responses[0]);
+}
+export function methodNotAllowed() { return new Response(null, { status: 405, headers: { ...headers, Allow: 'POST' } }); }

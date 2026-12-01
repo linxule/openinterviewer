@@ -29,6 +29,7 @@ export type ResearcherActorOutcome =
 export type ResearcherActorVerifier = (
   request: Request,
   env: WorkerEnv,
+  options?: AccessVerifyOptions,
 ) => Promise<ResearcherActorOutcome> | ResearcherActorOutcome;
 
 /** Non-global symbol so only in-process test harnesses can attach a scripted verifier to `env`. */
@@ -79,17 +80,26 @@ function fromAccessResult(result: AccessResearcherAuthResult): ResearcherActorOu
 export async function resolveResearcherActor(
   request: Request,
   env: WorkerEnv = currentWorkerInvocation()?.env ?? (process.env as WorkerEnv),
-  verifier?: ResearcherActorVerifier,
-  options?: AccessVerifyOptions,
+  verifierOrOptions?: ResearcherActorVerifier | AccessVerifyOptions,
+  options: AccessVerifyOptions = {},
 ): Promise<ResearcherActorOutcome> {
-  const injected = verifier ?? ((env as Record<symbol, unknown>)[RESEARCHER_ACTOR_VERIFIER] as ResearcherActorVerifier | undefined);
-  if (injected) return normalizeOutcome(await injected(request, env));
+  const verifier = typeof verifierOrOptions === 'function'
+    ? verifierOrOptions
+    : (env as Record<symbol, unknown>)[RESEARCHER_ACTOR_VERIFIER] as ResearcherActorVerifier | undefined;
+  if (typeof verifierOrOptions === 'object') options = verifierOrOptions;
+  if (verifier) return normalizeOutcome(await verifier(request, env, options));
 
   if (
     process.env.NODE_ENV === 'development'
-    && !request.headers.has(ACCESS_ASSERTION_HEADER)
     && isLoopbackDevRequest(request)
   ) {
+    if (request.headers.has(ACCESS_ASSERTION_HEADER) || (options.allowBearer && request.headers.has('authorization'))) {
+      const verified = await verifyResearcherAccessAssertion(request, env, options);
+      if (!options.allowBearer || verified.status !== 'sign-in-not-configured') return fromAccessResult(verified);
+      const { verifyLoopbackDevResearcherAssertion } = await import('./accessDevJwks');
+      const dev = await verifyLoopbackDevResearcherAssertion(request, options);
+      return dev ? fromAccessResult(dev) : fromAccessResult(verified);
+    }
     const envEmail = typeof env.OPENINTERVIEWER_DEV_ACTOR_EMAIL === 'string'
       ? env.OPENINTERVIEWER_DEV_ACTOR_EMAIL
       : process.env.OPENINTERVIEWER_DEV_ACTOR_EMAIL;
