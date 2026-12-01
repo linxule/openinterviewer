@@ -14,6 +14,7 @@ import type { MeReply, ShellPort, SignedOut } from '@/components/shell/port';
 import type { ResearcherPorts } from '@/components/shell/ports';
 import type { StudiesPort } from '@/components/studies/port';
 import type { CreateLinkReply, OverviewPort } from '@/components/study/port';
+import { createFollowupAndAskPort, type AnalysisPlacePort } from '@/components/studyAnalysis/port';
 import { METHOD_REPLIES } from '@/lib/storage/durableObject';
 import {
   METHOD_WRITES,
@@ -172,6 +173,21 @@ const INTERVIEW_METHODS = [
   'deleteMemo',
 ] as const;
 
+const ANALYSIS_METHODS = [
+  'listInterviews',
+  'readInterview',
+  'listReadings',
+  'listCrossCaseReadings',
+  'requestCrossCase',
+  'addCode',
+  'setDecision',
+  'saveRevision',
+  'listMemos',
+  'addMemo',
+  'editMemo',
+  'deleteMemo',
+] as const;
+
 export function createResearcherPorts(options: ResearcherRpcOptions = {}): ResearcherPorts {
   const rpc = createResearcherRpc(options);
   const doFetch = options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
@@ -232,6 +248,10 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
 
   const protocol: ProtocolPort = rpc.port(PROTOCOL_METHODS);
   const interviews: InterviewsPort = rpc.port(INTERVIEW_METHODS);
+  const analysis: AnalysisPlacePort = {
+    ...rpc.port(ANALYSIS_METHODS),
+    ...createFollowupAndAskPort({ fetchImpl: doFetch, onSignedOut: options.onSignedOut }),
+  };
 
   return {
     shell,
@@ -241,6 +261,7 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
     overview,
     protocol,
     interviews,
+    analysis,
     requestTurn: options.requestTurn ?? requestPracticeTurn,
   };
 }

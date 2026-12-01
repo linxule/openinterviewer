@@ -1,6 +1,6 @@
 export { AnalysisPlace, type AnalysisPlaceProps } from './AnalysisPlace';
 export {
-  composeAnalysisPort,
+  createFollowupAndAskPort,
   liveFollowupAndAsk,
   UNSERVED_ANALYSIS_PORT,
   type AnalysisPlacePort,

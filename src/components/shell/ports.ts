@@ -12,6 +12,7 @@ import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { StudiesPort } from '@/components/studies/port';
 import type { OverviewPort } from '@/components/study/port';
+import type { AnalysisPlacePort } from '@/components/studyAnalysis/port';
 import { createResearcherPorts, liveResearcherPorts } from '@/services/researcherRpc';
 import type { ShellPort } from './port';
 
@@ -26,6 +27,8 @@ export interface ResearcherPorts {
   protocol: ProtocolPort;
   /** The Interviews place, its passages, and memos wherever they are shown. */
   interviews: InterviewsPort;
+  /** The Analysis place: codebook, passages across interviews, comparisons and whole-transcript questions. */
+  analysis: AnalysisPlacePort;
   /** "Try it" in the Protocol place: one turn from the study's interviewer. */
   requestTurn: RequestPracticeTurn;
 }

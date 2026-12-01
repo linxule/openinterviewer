@@ -2,6 +2,7 @@
 
 import { UNSERVED_INSTALLATION_PORT } from '@/components/installation/port';
 import { PeoplePortProvider, type PeoplePort } from '@/components/people';
+import { UNSERVED_ANALYSIS_PORT } from '@/components/studyAnalysis/port';
 import type { MeReply } from '@/components/shell/port';
 import type { ResearcherPorts } from '@/components/shell/ports';
 import { requestPracticeTurn } from '@/components/protocol/practiceApi';
@@ -426,6 +427,7 @@ export function createPeopleMemoryFixture(
       editMemo: unserved,
       deleteMemo: unserved,
     },
+    analysis: UNSERVED_ANALYSIS_PORT,
     requestTurn: requestPracticeTurn,
   };
 

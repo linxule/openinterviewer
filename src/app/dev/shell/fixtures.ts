@@ -18,6 +18,7 @@ import type { MeReply } from '@/components/shell/port';
 import { UNSERVED_INSTALLATION_PORT } from '@/components/installation/port';
 import { UNSERVED_PEOPLE_PORT } from '@/components/people/port';
 import type { ResearcherPorts } from '@/components/shell/ports';
+import { UNSERVED_ANALYSIS_PORT } from '@/components/studyAnalysis/port';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
@@ -328,6 +329,40 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
   const listProjects: ResearcherPorts['shell']['listProjects'] = async () =>
     me.status === 'signed-out' ? me : { status: 'projects', projects: visible().map(view) };
 
+  const saveRevision: ResearcherPorts['protocol']['saveRevision'] = async (input) => {
+    const saved = readable(input.studyId);
+    if (saved) return saved.role === 'read' ? { status: 'forbidden' } : saved.protocol.saveRevision(input);
+    // A study's first save puts it in the project it names.
+    const project = 'projectId' in input ? projects.find((candidate) => candidate.id === input.projectId) : undefined;
+    const role = project ? roleIn(project) : null;
+    if (!signedIn || !project || role === null || input.expectedRevision !== 0) return notFound;
+    if (role === 'read') return { status: 'forbidden' };
+    const created = studies.find((candidate) => candidate.id === input.studyId)
+      ?? stored(input.studyId, project.id, [], { collecting: 'open', inProgress: 0 }, INTERVIEWS.day1());
+    if (!studies.includes(created)) studies.push(created);
+    return memoryPort(created.versions, signedIn.id).saveRevision(input);
+  };
+
+  // A code added while reading an interview or in Analysis is a new version of the study, with the code in its codebook.
+  const addCode: ResearcherPorts['interviews']['addCode'] = async (input) => {
+    const read = readable(input.studyId) ?? onScreen();
+    if (!read || !signedIn) return notFound;
+    const held = read.found.versions.get();
+    const last = held.revisions[held.revisions.length - 1];
+    read.found.records.revision = last.revision;
+    const reply = await read.interviews.addCode(input);
+    if (reply.status !== 'added') return reply;
+    const codebook = [...last.protocol.reading.codebook, reply.code];
+    const next = { ...last, revision: reply.revision, createdAt: NOW, createdBy: { by: signedIn.id }, protocol: { ...last.protocol, reading: { ...last.protocol.reading, codebook } } };
+    read.found.versions.set({ ...held, revisions: [...held.revisions, next] });
+    return reply;
+  };
+
+  const interviews: ResearcherPorts['interviews'] = {
+    ...forwarded,
+    addCode,
+  };
+
   return {
     shell: {
       whoAmI: async () => me,
@@ -363,39 +398,32 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
       revokeLink: async (input) => onScreen()?.overview.revokeLink(input) ?? notFound,
     },
     protocol: {
-      async saveRevision(input) {
-        const saved = readable(input.studyId);
-        if (saved) return saved.role === 'read' ? { status: 'forbidden' } : saved.protocol.saveRevision(input);
-        // A study's first save puts it in the project it names.
-        const project = 'projectId' in input ? projects.find((candidate) => candidate.id === input.projectId) : undefined;
-        const role = project ? roleIn(project) : null;
-        if (!signedIn || !project || role === null || input.expectedRevision !== 0) return notFound;
-        if (role === 'read') return { status: 'forbidden' };
-        const created = studies.find((candidate) => candidate.id === input.studyId)
-          ?? stored(input.studyId, project.id, [], { collecting: 'open', inProgress: 0 }, INTERVIEWS.day1());
-        if (!studies.includes(created)) studies.push(created);
-        return memoryPort(created.versions, signedIn.id).saveRevision(input);
-      },
+      saveRevision,
       readStudy,
       listRevisions: async (input) => readable(input.studyId)?.protocol.listRevisions(input) ?? notFound,
       readRevision: async (input) => readable(input.studyId)?.protocol.readRevision(input) ?? notFound,
     },
-    interviews: {
-      ...forwarded,
-      // A code added while reading an interview is a new version of the study, with the code in its codebook.
-      async addCode(input) {
-        const read = onScreen();
-        if (!read || !signedIn) return notFound;
-        const held = read.found.versions.get();
-        const last = held.revisions[held.revisions.length - 1];
-        read.found.records.revision = last.revision;
-        const reply = await read.interviews.addCode(input);
-        if (reply.status !== 'added') return reply;
-        const codebook = [...last.protocol.reading.codebook, reply.code];
-        const next = { ...last, revision: reply.revision, createdAt: NOW, createdBy: { by: signedIn.id }, protocol: { ...last.protocol, reading: { ...last.protocol.reading, codebook } } };
-        read.found.versions.set({ ...held, revisions: [...held.revisions, next] });
-        return reply;
+    interviews,
+    analysis: {
+      ...UNSERVED_ANALYSIS_PORT,
+      listInterviews: async (input) => readable(input.studyId)?.interviews.listInterviews(input) ?? notFound,
+      readInterview: async (input) => readable(input.studyId)?.interviews.readInterview(input) ?? notFound,
+      listReadings: interviews.listReadings,
+      listCrossCaseReadings: async (input) =>
+        readable(input.studyId) ? { status: 'cross-case-readings', readings: [], decisions: [], people: [] } : notFound,
+      requestCrossCase: async (input) => {
+        const saved = readable(input.studyId);
+        if (!saved) return notFound;
+        return saved.role === 'read' ? { status: 'forbidden' } : { status: 'empty' };
       },
+      addCode,
+      setDecision: interviews.setDecision,
+      saveRevision,
+      listMemos: async (input) => readable(input.studyId)?.interviews.listMemos(input) ?? notFound,
+      addMemo: async (input) => readable(input.studyId)?.interviews.addMemo(input) ?? notFound,
+      editMemo: interviews.editMemo,
+      deleteMemo: interviews.deleteMemo,
+      listQuestions: async (input) => (readable(input.studyId) ? { status: 'answers', answers: [] } : notFound),
     },
     requestTurn: scriptedTurn,
   };

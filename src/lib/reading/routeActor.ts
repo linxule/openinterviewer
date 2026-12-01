@@ -53,7 +53,7 @@ export async function resolveAnalysisRoute(
   route: string,
   options: { mutation?: boolean } = {},
 ): Promise<ResolvedAnalysisRoute> {
-  const env = currentWorkerInvocation()?.env ?? {};
+  const env = currentWorkerInvocation()?.env ?? (process.env as WorkerEnv);
   const auth = await resolveResearcherActor(request, env);
   if (auth.status === 'unauthenticated') {
     return { ok: false, response: noStoreJson({ status: 'signed-out', error: 'Unauthorized' }, 401) };

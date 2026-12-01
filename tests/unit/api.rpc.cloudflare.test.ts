@@ -9,6 +9,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as rpcPOST } from '@/app/api/rpc/route';
 import { GET as readinessGET } from '@/app/api/installation/readiness/route';
+import { GET as askGET } from '@/app/api/studies/[id]/ask/route';
 import { ACCESS_ASSERTION_HEADER, ACCESS_AUD_ENV, ACCESS_TEAM_DOMAIN_ENV } from '@/lib/accessAuth';
 import { createDevAccessJwks } from '@/lib/accessDevJwks';
 import { readOverview } from '@/components/study/port';
@@ -429,7 +430,7 @@ describe('POST /api/rpc and researcherRpc', () => {
     scriptMethod(workspace, 'whoAmI', (input) => ({
       status: 'person',
       person: personFor(input.actor as typeof ADA, { installationOwner: true }),
-      memberships: [],
+      memberships: [{ projectId: 'proj-1', personId: 'person-ada', role: 'owner' }],
     }));
     scriptMethod(workspace, 'listInstallationOwners', () => ({
       status: 'owners',
@@ -438,6 +439,32 @@ describe('POST /api/rpc and researcherRpc', () => {
     scriptMethod(workspace, 'readSampleStatus', () => ({ status: 'sample', loaded: false }));
     scriptMethod(workspace, 'seedSampleStudy', () => ({ status: 'seeded', projectId: 'sample', studyId: 'sample-study' }));
     scriptMethod(workspace, 'setName', () => ({ status: 'saved' }));
+    scriptMethod(workspace, 'listCrossCaseReadings', () => ({
+      status: 'cross-case-readings',
+      readings: [],
+      decisions: [],
+      people: [],
+    }));
+    scriptMethod(workspace, 'readStudy', () => ({
+      status: 'found',
+      study: {
+        id: 'study-1',
+        projectId: 'proj-1',
+        revision: 1,
+        collecting: 'open',
+        createdAt: 1_790_000_000_000,
+        updatedAt: 1_790_000_000_000,
+      },
+      current: {
+        studyId: 'study-1',
+        revision: 1,
+        createdAt: 1_790_000_000_000,
+        createdBy: { by: 'person-ada' },
+        protocol: makeProtocol(),
+      },
+      people: [personFor(ADA, { installationOwner: true })],
+    }));
+    workspace.handlers.listExplorations = () => ({ status: 'ok', answers: [], nextCursor: null });
 
     let activeToken: string | null = ownerToken;
     let signedOutCount = 0;
@@ -446,7 +473,9 @@ describe('POST /api/rpc and researcherRpc', () => {
       const headers = new Headers(init?.headers);
       if (activeToken) headers.set(ACCESS_ASSERTION_HEADER, activeToken);
       const req = new Request(url.toString(), { ...init, headers });
-      return url.pathname === '/api/installation/readiness' ? readinessGET(req) : rpcPOST(req);
+      if (url.pathname === '/api/installation/readiness') return readinessGET(req);
+      if (url.pathname === '/api/studies/study-1/ask') return askGET(req, { params: Promise.resolve({ id: 'study-1' }) });
+      return rpcPOST(req);
     };
 
     const ports = createResearcherPorts({
@@ -468,11 +497,19 @@ describe('POST /api/rpc and researcherRpc', () => {
       studyId: 'sample-study',
     });
     expect(await ports.installation.readReadiness()).toMatchObject({ status: 'readiness', ready: true });
+    expect(await ports.analysis.listCrossCaseReadings({ studyId: 'study-1' })).toEqual({
+      status: 'cross-case-readings',
+      readings: [],
+      decisions: [],
+      people: [],
+    });
+    expect(await ports.analysis.listQuestions({ studyId: 'study-1' })).toEqual({ status: 'answers', answers: [] });
 
     activeToken = null;
     expect(await ports.people.listProjects()).toEqual({ status: 'signed-out' });
     expect(await ports.installation.readReadiness()).toEqual({ status: 'signed-out' });
-    expect(signedOutCount).toBe(2);
+    expect(await ports.analysis.listQuestions({ studyId: 'study-1' })).toEqual({ status: 'unavailable' });
+    expect(signedOutCount).toBe(3);
     vi.restoreAllMocks();
   });
 });

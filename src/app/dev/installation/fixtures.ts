@@ -2,6 +2,7 @@
 
 import type { InstallationPort } from '@/components/installation';
 import { UNSERVED_PEOPLE_PORT } from '@/components/people/port';
+import { UNSERVED_ANALYSIS_PORT } from '@/components/studyAnalysis/port';
 import { requestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { MeReply } from '@/components/shell/port';
 import type { ResearcherPorts } from '@/components/shell/ports';
@@ -330,6 +331,7 @@ export function createInstallationMemoryFixture(
       editMemo: unserved,
       deleteMemo: unserved,
     },
+    analysis: UNSERVED_ANALYSIS_PORT,
     requestTurn: requestPracticeTurn,
   };
 
