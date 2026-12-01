@@ -179,16 +179,28 @@ function Place({ frame, projectId, person, start, refresh, port, versionHref, vi
   }, []);
 
   const showProblem = (problem: ProtocolProblem, state: DocumentState) => {
+    let willRender = false;
     if (problem.kind === 'missing-translation') {
-      if (problem.path[0] === 'thankYou') state.setThankYouLanguage(problem.language);
-      else state.setConsentLanguage(problem.language);
+      if (problem.path[0] === 'thankYou') {
+        if (state.thankYouLanguage !== problem.language) {
+          state.setThankYouLanguage(problem.language);
+          willRender = true;
+        }
+      } else if (state.consentLanguage !== problem.language) {
+        state.setConsentLanguage(problem.language);
+        willRender = true;
+      }
     }
     const found = problemTarget(problem);
     if (!found) return;
-    if (found.section && !state.opened.has(found.section)) state.setOpened(new Set([...state.opened, found.section]));
+    if (found.section && !state.opened.has(found.section)) {
+      state.setOpened(new Set([...state.opened, found.section]));
+      willRender = true;
+    }
     const { target } = found;
     if ('list' in target) state.setActive(target);
-    else focusField(target.field);
+    else if (willRender) focusField(target.field);
+    else document.getElementById(target.field)?.focus();
   };
 
   const discard = () => {
@@ -263,9 +275,10 @@ function Place({ frame, projectId, person, start, refresh, port, versionHref, vi
   };
 
   const viewingEarlier = viewing !== null && viewing !== base.number;
-  const shownGround = canEdit && !viewingEarlier
-    ? studyGround(studyId, (practice ?? draft).ground ?? frame.ground)
-    : studyGround(studyId, base.protocol.ground ?? frame.ground);
+  const shownGround = studyGround(
+    studyId,
+    canEdit && !viewingEarlier ? (practice ?? draft).ground : base.protocol.ground,
+  );
 
   const expected = notice?.kind === 'stale' ? notice.current.revision : base.number;
   const { by } = base;

@@ -14,7 +14,7 @@ const preview = () => within(consent()).getByRole('region', { name: 'What a part
 const versionHref = (version: number | null) => (version === null ? '/protocol' : `/protocol?version=${version}`);
 
 /** The place as the shell renders it, with its frame, for one person in one tab. */
-function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start, refresh }: {
+function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start, refresh, frameGround }: {
   who?: Person;
   role?: ProjectRole;
   study?: ReturnType<typeof sharedStudy>;
@@ -22,10 +22,11 @@ function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabSt
   viewing?: number | null;
   start?: StudyRevision;
   refresh?: () => void;
+  frameGround?: ReturnType<typeof studyGround>;
 } = {}) {
   const utils = render(
     <ProtocolPlace
-      frame={{ studyId: STUDY_ID, studyName: 'Classroom AI, spring', project: { name: 'Teachers and AI', href: '/projects/p' }, place: 'protocol', heading: 'Protocol', role }}
+      frame={{ studyId: STUDY_ID, studyName: 'Classroom AI, spring', ground: frameGround, project: { name: 'Teachers and AI', href: '/projects/p' }, place: 'protocol', heading: 'Protocol', role }}
       projectId={PROJECT_ID}
       person={who}
       start={study.start(start)}
@@ -101,6 +102,22 @@ describe('the Protocol place', () => {
     expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     await waitFor(() => expect(document.activeElement).toBe(within(region('About this study')).getByRole('textbox', { name: 'Research question' })));
+  });
+
+  it('focuses an already-mounted field immediately on “Show me” without arming deferred focus theft', async () => {
+    open();
+    const nameInput = screen.getByRole('textbox', { name: 'Study name' });
+    fireEvent.change(nameInput, { target: { value: 'N'.repeat(250) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(document.activeElement).toBe(nameInput);
+
+    const tryItButton = screen.getByRole('button', { name: 'Try it' });
+    tryItButton.focus();
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    expect(document.activeElement).toBe(tryItButton);
   });
 
   it('offers a setting’s consent sentence once, and never again after it is removed', () => {
@@ -357,7 +374,7 @@ describe('the Protocol place', () => {
     const initialGround = studyGround(STUDY_ID, study.current().protocol.ground);
     expect(initialGround).not.toBe('cobalt');
 
-    const first = open({ study, drafts });
+    const first = open({ study, drafts, frameGround: 'plum' });
     const frameEl = () => document.querySelector('[data-study]');
     expect(frameEl()).toHaveAttribute('data-ground', initialGround);
 

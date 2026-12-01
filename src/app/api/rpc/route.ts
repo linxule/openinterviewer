@@ -19,6 +19,7 @@ import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import {
+  METHOD_WRITES,
   RESEARCHER_RPC_METHODS,
   type Budget,
   type MethodInput,
@@ -115,9 +116,6 @@ function replyResponse(reply: { status: string }): NextResponse {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  const notReady = deploymentNotReadyResponse(ROUTE);
-  if (notReady) return notReady;
-
   if (declaresMoreThan(request, MAX_RPC_BODY_BYTES)) {
     return noStoreJson({ status: 'invalid', error: BODY_TOO_LARGE_ERROR }, 413);
   }
@@ -144,12 +142,17 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!isResearcherRpcMethod(method)) return noStoreJson({ status: 'invalid' }, 400);
     if (rawInput !== undefined && !isPlainObject(rawInput)) return noStoreJson({ status: 'invalid' }, 400);
 
+    if (METHOD_WRITES[method]) {
+      const notReady = deploymentNotReadyResponse(ROUTE);
+      if (notReady) return notReady;
+    }
+
     let methods: WorkspaceMethods;
     try {
       methods = createDurableWorkspaceMethods(durableWorkspaceSettings());
     } catch (error) {
       if (error instanceof WorkspaceStoreUnavailableError) {
-        logRequestFailure({ event: 'workspace.store', route: ROUTE, method: 'POST', status: 503, reason: 'binding-missing' }, error);
+        logRequestFailure({ event: 'workspace.store', route: ROUTE, method: 'POST', status: 503, reason: error.reason }, error);
         return noStoreJson({ status: 'unavailable', retryable: false }, 503);
       }
       throw error;

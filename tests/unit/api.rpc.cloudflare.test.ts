@@ -26,6 +26,7 @@ import {
   OPERATOR,
   analysisQueue,
   clearInvocation,
+  cloudflareEnv,
   installInvocation,
   personFor,
   scriptMethod,
@@ -140,6 +141,64 @@ describe('POST /api/rpc and researcherRpc', () => {
     expect(await unconfigured.json()).toEqual({ status: 'unavailable', retryable: false });
 
     expect(workspace.calls).toEqual([]);
+  });
+
+  it('serves sign-out and read RPCs when AI readiness is incomplete, while refusing write RPCs with 503 DEPLOYMENT_NOT_READY before storage', async () => {
+    const unready = cloudflareEnv({ GEMINI_API_KEY: undefined });
+    vi.unstubAllEnvs();
+    stubEnv(unready);
+    installInvocation(
+      withActorVerifier(
+        { ...unready, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue },
+        () => actorOutcome,
+      ),
+      { kind: 'address', address: '203.0.113.42' },
+    );
+
+    actorOutcome = { status: 'unauthenticated' };
+    const signedOutRead = await rpcPOST(rpcRequest({ method: 'whoAmI' }));
+    expect(signedOutRead.status).toBe(401);
+    expect(await signedOutRead.json()).toEqual({ status: 'signed-out' });
+
+    const signedOutWrite = await rpcPOST(rpcRequest({
+      method: 'saveRevision',
+      input: { studyId: 'study-1', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'idem_0123456789abcdef' },
+    }));
+    expect(signedOutWrite.status).toBe(401);
+    expect(await signedOutWrite.json()).toEqual({ status: 'signed-out' });
+
+    actorOutcome = { status: 'person', actor: ADA };
+    scriptMethod(workspace, 'whoAmI', () => ({ status: 'person', person: personFor(ADA), memberships: [] }));
+    const who = await rpcPOST(rpcRequest({ method: 'whoAmI' }));
+    expect(who.status).toBe(200);
+    expect(await who.json()).toEqual({ status: 'person', person: personFor(ADA), memberships: [] });
+
+    const studyReply = {
+      status: 'found' as const,
+      study: { id: 'study-1', projectId: 'proj-1', revision: 1, collecting: 'open' as const, createdAt: 1, updatedAt: 1 },
+      current: { studyId: 'study-1', revision: 1, createdAt: 1, createdBy: 'upgrade' as const, protocol: makeProtocol() },
+      people: [],
+    };
+    scriptMethod(workspace, 'readStudy', () => studyReply);
+    const read = await rpcPOST(rpcRequest({ method: 'readStudy', input: { studyId: 'study-1' } }));
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual(studyReply);
+
+    const writeSave = await rpcPOST(rpcRequest({
+      method: 'saveRevision',
+      input: { studyId: 'study-1', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'idem_0123456789abcdef' },
+    }));
+    expect(writeSave.status).toBe(503);
+    expect(await writeSave.json()).toMatchObject({ code: 'DEPLOYMENT_NOT_READY' });
+
+    const writeLink = await rpcPOST(rpcRequest({
+      method: 'createLink',
+      input: { studyId: 'study-1', label: 'Cohort', expiresAt: null },
+    }));
+    expect(writeLink.status).toBe(503);
+    expect(await writeLink.json()).toMatchObject({ code: 'DEPLOYMENT_NOT_READY' });
+    expect(workspace.inputs('saveRevision')).toEqual([]);
+    expect(workspace.inputs('createLink')).toEqual([]);
   });
 
   it('rejects non-researcher methods, prototype keys and oversized bodies before storage', async () => {
