@@ -13,27 +13,29 @@ function completeProjectPath() {
 }
 
 describe('DemoSimulation trace grammar', () => {
-  it('shows the insight-view evidence quote unfolded by default and toggles it', () => {
+  it('shows the reading-view citation unfolded with its interviewer question and toggles cleanly, including Escape', () => {
     render(<DemoSimulation />);
     beginDemo();
     completeProjectPath();
-    fireEvent.click(screen.getByRole('button', { name: /see researcher view/i }));
+    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
 
     const trigger = screen.getByRole('button', { name: 't.4' });
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/forgotten which project it was for/i)).toBeInTheDocument();
-    expect(screen.getByText('Maya · participant response · turn 4')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/forgotten which project it was for/i);
+    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/when you came back, what got in the way/i);
+    expect(screen.getByText('Maya · Interview 1 · turn 4')).toBeInTheDocument();
 
-    fireEvent.click(trigger);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText(/forgotten which project it was for/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 't.4' })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/forgotten which project it was for/i)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/forgotten which project it was for/i);
   });
 
-  it('keeps the log and status regions as siblings, one of each, on the interview view', () => {
+  it('keeps the log and status regions as siblings, one of each, on the interview view without coordinates until traced', () => {
     const { container } = render(<DemoSimulation />);
     beginDemo();
 
@@ -43,9 +45,10 @@ describe('DemoSimulation trace grammar', () => {
     expect(statusNodes).toHaveLength(1);
     expect(logNodes).toHaveLength(1);
     expect(logNodes[0].contains(statusNodes[0])).toBe(false);
+    expect(screen.queryByText('t. 1')).not.toBeInTheDocument();
   });
 
-  it('carries no icon svgs across intro, interview, or insight views', () => {
+  it('carries no icon svgs across intro, interview, or reading views', () => {
     const { container } = render(<DemoSimulation />);
     expect(container.querySelectorAll('svg')).toHaveLength(0);
 
@@ -53,7 +56,7 @@ describe('DemoSimulation trace grammar', () => {
     expect(container.querySelectorAll('svg')).toHaveLength(0);
 
     completeProjectPath();
-    fireEvent.click(screen.getByRole('button', { name: /see researcher view/i }));
+    fireEvent.click(screen.getByRole('button', { name: /see researcher reading/i }));
     expect(container.querySelectorAll('svg')).toHaveLength(0);
   });
 });

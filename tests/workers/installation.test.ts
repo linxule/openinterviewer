@@ -1,8 +1,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { danglingReferences } from '../../cloudflare/workspace/operator';
+import type { BackupPageOutcome } from '../../cloudflare/workspace/rpcTypes';
 import { SAMPLE_PROJECT_ID } from '../../cloudflare/workspace/sample';
-import { DEMO_INTERVIEWS, DEMO_STUDY_CONFIG } from '../../src/lib/demoData';
+import {
+  BACKUP_FAMILY_NAMES,
+  BackupWriter,
+  encodeBackupRecord,
+  importManifestOf,
+  validateBackupLines,
+  type BackupChunkRecord,
+} from '../../src/lib/backup/format';
+import { DEMO_STUDY_CONFIG, SAMPLE_INTERVIEW_COUNT, SAMPLE_STUDY_NAME } from '../../src/lib/demoData';
+import { isProjectId } from '../../src/lib/projects/validation';
+import { validateProtocol } from '../../src/lib/protocol/validate';
 import { createDurableWorkspaceMethods } from '../../src/lib/storage/durableObject';
 import { testEnv, workspaceStub } from './helpers';
 import { sql, T0 } from './fixtures';
@@ -67,15 +78,113 @@ describe('6.0 installation owners and sample study', () => {
       loaded: true,
       projectId: SAMPLE_PROJECT_ID,
       studyId: DEMO_STUDY_CONFIG.id,
-      studyName: DEMO_STUDY_CONFIG.name,
+      studyName: SAMPLE_STUDY_NAME,
     });
 
-    // The sample study is visible in the sample project's 6.0 study list and has numbered interviews.
+    // The sample study showcases the full 6.0 workbench: protocol blocks, 6.0 turns,
+    // human + model passages, proposed codes, decisions, cross-case deviant case, and memos.
     const studies = await client.listStudies({ actor: ROOT, projectId: SAMPLE_PROJECT_ID, now: T0 + 2 });
     expect(studies).toMatchObject({
       status: 'studies',
-      studies: [{ id: DEMO_STUDY_CONFIG.id, name: DEMO_STUDY_CONFIG.name, interviews: DEMO_INTERVIEWS.length }],
+      studies: [{ id: DEMO_STUDY_CONFIG.id, name: SAMPLE_STUDY_NAME, interviews: SAMPLE_INTERVIEW_COUNT }],
     });
+
+    const studyRead = await client.readStudy({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    expect(studyRead.status).toBe('found');
+    if (studyRead.status === 'found') {
+      const validated = validateProtocol(studyRead.current.protocol);
+      expect(validated.ok).toBe(true);
+      expect(studyRead.current.protocol.consent.blocks.length).toBeGreaterThanOrEqual(3);
+      expect(studyRead.current.protocol.instructions.length).toBeGreaterThanOrEqual(2);
+      expect(studyRead.current.protocol.reading.codebook.length).toBeGreaterThanOrEqual(4);
+      expect(studyRead.current.protocol.guide.some((item) => item.kind === 'closing')).toBe(true);
+    }
+
+    const listedInterviews = await client.listInterviews({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    expect(listedInterviews.status).toBe('interviews');
+    if (listedInterviews.status === 'interviews') {
+      expect(listedInterviews.interviews).toHaveLength(SAMPLE_INTERVIEW_COUNT);
+      expect(listedInterviews.interviews.map((entry) => entry.number)).toEqual([1, 2, 3, 4]);
+      expect(listedInterviews.interviews.some((entry) => entry.ended?.how === 'finished')).toBe(true);
+
+      let humanPassages = 0;
+      let modelCodebookPassages = 0;
+      let modelProposedPassages = 0;
+      let passageDecisions = 0;
+      for (const summary of listedInterviews.interviews) {
+        const interviewRead = await client.readInterview({
+          actor: ROOT,
+          studyId: DEMO_STUDY_CONFIG.id,
+          number: summary.number,
+        });
+        expect(interviewRead.status).toBe('found');
+        if (interviewRead.status === 'found') {
+          expect(interviewRead.transcript.kind).toBe('turns');
+          if (interviewRead.transcript.kind === 'turns') {
+            expect(interviewRead.transcript.turns.length).toBeGreaterThanOrEqual(8);
+            const interviewerTurns = interviewRead.transcript.turns.filter((turn) => turn.role === 'interviewer');
+            expect(interviewerTurns.length).toBeGreaterThanOrEqual(4);
+            expect(interviewerTurns.every((turn) => turn.execution.release.length > 0)).toBe(true);
+          }
+        }
+
+        const readingsReply = await client.listReadings({ actor: ROOT, interviewId: summary.id });
+        expect(readingsReply.status).toBe('readings');
+        if (readingsReply.status === 'readings') {
+          expect(readingsReply.readings).toHaveLength(1);
+          expect(readingsReply.readings[0].state).toBe('complete');
+          for (const passage of readingsReply.passages) {
+            if (passage.source === 'person') humanPassages += 1;
+            else if (passage.code && 'codeId' in passage.code) modelCodebookPassages += 1;
+            else if (passage.code && 'proposed' in passage.code) modelProposedPassages += 1;
+          }
+          passageDecisions += readingsReply.decisions.length;
+        }
+      }
+      expect(humanPassages).toBeGreaterThanOrEqual(4);
+      expect(modelCodebookPassages).toBeGreaterThanOrEqual(6);
+      expect(modelProposedPassages).toBeGreaterThanOrEqual(2);
+      expect(passageDecisions).toBeGreaterThanOrEqual(2);
+    }
+
+    const crossCaseReply = await client.listCrossCaseReadings({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    expect(crossCaseReply.status).toBe('cross-case-readings');
+    if (crossCaseReply.status === 'cross-case-readings') {
+      expect(crossCaseReply.readings).toHaveLength(1);
+      const comparison = crossCaseReply.readings[0];
+      expect(comparison.sources).toHaveLength(SAMPLE_INTERVIEW_COUNT);
+      expect(comparison.reading.patterns.some((pattern) => pattern.challenging.length > 0)).toBe(true);
+      expect(comparison.reading.divergences.length).toBeGreaterThanOrEqual(1);
+      expect(crossCaseReply.decisions.some((decision) => decision.target.kind === 'pattern')).toBe(true);
+    }
+
+    const studyMemos = await client.listMemos({
+      actor: ROOT,
+      studyId: DEMO_STUDY_CONFIG.id,
+      target: { kind: 'study' },
+    });
+    expect(studyMemos.status).toBe('memos');
+    if (studyMemos.status === 'memos') {
+      expect(studyMemos.memos.length).toBeGreaterThanOrEqual(1);
+    }
+
+    const exportStudy = await client.readExportStudy({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id });
+    expect(exportStudy.status).toBe('found');
+    if (exportStudy.status === 'found') {
+      expect(exportStudy.interviewCount).toBe(SAMPLE_INTERVIEW_COUNT);
+      expect(exportStudy.crossCase).toHaveLength(1);
+      const exportPage = await client.readExportInterviews({
+        actor: ROOT,
+        studyId: DEMO_STUDY_CONFIG.id,
+        cursor: null,
+        maximum: 10,
+        expectedSnapshot: exportStudy.snapshot,
+      });
+      expect(exportPage.status).toBe('page');
+      if (exportPage.status === 'page') {
+        expect(exportPage.items).toHaveLength(SAMPLE_INTERVIEW_COUNT);
+      }
+    }
 
     // Clearing removes the sample study and its empty sample project cleanly, allowing re-seeding.
     expect(await client.clearSampleStudy({ actor: ROOT, now: T0 + 10 })).toEqual({ status: 'cleared' });
@@ -105,6 +214,36 @@ describe('6.0 installation owners and sample study', () => {
       status: 'has-participant-data',
     });
     expect(await client.readSampleStatus({ actor: ROOT })).toMatchObject({ status: 'sample', loaded: true });
+    expect(await dangling()).toEqual({});
+  });
+
+  it('refuses to clear the sample study when a real participant session is open', async () => {
+    await client.seedSampleStudy({ actor: ROOT, now: T0 });
+    await client.setCollecting({ actor: ROOT, studyId: DEMO_STUDY_CONFIG.id, collecting: 'open', now: T0 + 1 });
+    const createdLink = await client.createLink({
+      actor: ROOT,
+      studyId: DEMO_STUDY_CONFIG.id,
+      label: 'Live recruitment link',
+      expiresAt: null,
+      now: T0 + 2,
+    });
+    expect(createdLink.status).toBe('created');
+    if (createdLink.status !== 'created') return;
+
+    await sql(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by)
+       VALUES (?, ?, ?, 1, 'en', ?, ?, ?)`,
+      'f'.repeat(64),
+      DEMO_STUDY_CONFIG.id,
+      createdLink.link.id,
+      T0 + 3,
+      T0 + 3,
+      T0 + 86_400_000,
+    );
+
+    expect(await client.clearSampleStudy({ actor: ROOT, now: T0 + 10 })).toEqual({
+      status: 'has-participant-data',
+    });
     expect(await dangling()).toEqual({});
   });
 
@@ -179,6 +318,128 @@ describe('6.0 installation owners and sample study', () => {
 
     const openedBySecondOwner = await client.readStudy({ actor: OWNER, studyId: DEMO_STUDY_CONFIG.id });
     expect(openedBySecondOwner.status).toBe('found');
+    expect(await dangling()).toEqual({});
+  });
+
+  it('exports a seeded sample study via exportBackupPage and restores it cleanly via importBackupChunk into a fresh WorkspaceStore', async () => {
+    expect(isProjectId(SAMPLE_PROJECT_ID)).toBe(true);
+    await client.seedSampleStudy({ actor: ROOT, now: T0 });
+    expect(await dangling()).toEqual({});
+
+    // Simulate a frozen source installation at an earlier recovery epoch before exporting backup pages.
+    const sourceEpoch = `ep_${'0'.repeat(31)}e`;
+    await sql(
+      `UPDATE workspace_meta
+          SET activated_epoch = ?,
+              maintenance_state = 'frozen',
+              maintenance_version = 4`,
+      sourceEpoch,
+    );
+
+    const sourceStub = workspaceStub();
+    let writer: BackupWriter | null = null;
+    let watermark: { maintenanceVersion: number; mutationSeq: number } | null = null;
+    const chunks: BackupChunkRecord[] = [];
+    for (const family of BACKUP_FAMILY_NAMES) {
+      let cursor: string | null = null;
+      do {
+        const page = (await sourceStub.exportBackupPage({
+          watermark,
+          family,
+          cursor,
+          pageSize: 100,
+        })) as BackupPageOutcome;
+        expect(page.status).toBe('ok');
+        if (page.status !== 'ok') return;
+        const pageWatermark = page.watermark;
+        watermark = pageWatermark;
+        writer ??= new BackupWriter({
+          schemaVersion: page.schemaVersion,
+          sourceWorkspaceId: page.workspaceId,
+          exportedAt: T0 + 50,
+          watermark: pageWatermark,
+        });
+        if (page.rows.length > 0) {
+          chunks.push(await writer.chunk(family, page.rows, pageWatermark));
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+    }
+    const { manifest: manifestRecord, trailer } = await writer!.finish();
+    const lines = [...chunks, manifestRecord, trailer].map(encodeBackupRecord);
+    const validatedBackup = await validateBackupLines(lines);
+    expect(validatedBackup.status).toBe('valid');
+
+    // Reset to a brand-new empty WorkspaceStore, enter recovery, and import every chunk + finalize.
+    await reset();
+    const targetStub = workspaceStub();
+    const initialMeta = (await sql(`SELECT maintenance_version FROM workspace_meta`))[0] as {
+      maintenance_version: number;
+    };
+    expect(
+      await targetStub.transitionMaintenance({
+        expectedState: 'open',
+        expectedVersion: initialMeta.maintenance_version,
+        nextState: 'recovery',
+        now: T0 + 100,
+      }),
+    ).toMatchObject({ status: 'transitioned', state: 'recovery' });
+
+    const importManifest = importManifestOf(manifestRecord.manifest);
+    for (const chunk of chunks) {
+      expect(
+        await targetStub.importBackupChunk({
+          manifest: importManifest,
+          chunk: {
+            family: chunk.family,
+            index: chunk.index,
+            sha256: chunk.sha256,
+            rows: chunk.rows,
+          },
+          now: T0 + 101,
+        }),
+      ).toEqual({ status: 'accepted', family: chunk.family, index: chunk.index, duplicate: false });
+    }
+    const finalized = await targetStub.importBackupChunk({
+      manifest: importManifest,
+      chunk: null,
+      finalize: true,
+      now: T0 + 102,
+    });
+    expect(finalized.status).toBe('finalized');
+    expect(await dangling()).toEqual({});
+
+    // Activate the current deployment recovery epoch, reopen the restored store, and read the sample study.
+    expect(
+      await targetStub.activateRecoveryEpoch({
+        expectedActivatedEpoch: sourceEpoch,
+        now: T0 + 103,
+      }),
+    ).toMatchObject({ status: 'activated' });
+    const restoredMeta = (await sql(`SELECT maintenance_version FROM workspace_meta`))[0] as {
+      maintenance_version: number;
+    };
+    expect(
+      await targetStub.transitionMaintenance({
+        expectedState: 'recovery',
+        expectedVersion: restoredMeta.maintenance_version,
+        nextState: 'open',
+        now: T0 + 104,
+      }),
+    ).toMatchObject({ status: 'transitioned', state: 'open' });
+
+    expect(await client.readSampleStatus({ actor: ROOT })).toEqual({
+      status: 'sample',
+      loaded: true,
+      projectId: SAMPLE_PROJECT_ID,
+      studyId: DEMO_STUDY_CONFIG.id,
+      studyName: SAMPLE_STUDY_NAME,
+    });
+    const restoredCrossCase = await client.listCrossCaseReadings({
+      actor: ROOT,
+      studyId: DEMO_STUDY_CONFIG.id,
+    });
+    expect(restoredCrossCase.status).toBe('cross-case-readings');
     expect(await dangling()).toEqual({});
   });
 });
