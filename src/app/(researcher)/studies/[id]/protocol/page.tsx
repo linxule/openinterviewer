@@ -22,6 +22,7 @@ function InFrame({ frame, person, found, refresh, viewing }: StudyInPlace & { vi
   const address = `/studies/${found.study.id}/protocol`;
   return (
     <ProtocolPlace
+      key={found.study.id}
       frame={frame}
       projectId={found.study.projectId}
       person={person}

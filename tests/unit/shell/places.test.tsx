@@ -85,6 +85,33 @@ describe('a study’s places', () => {
     expect(screen.getAllByText(/^Saved as version 6\./).length).toBeGreaterThan(0);
   });
 
+  it('previews a picked colour on Protocol immediately, keeps the saved colour on other places until saved, and updates every place after Save', async () => {
+    const ports = fixturePorts('one', 'owner');
+    const { rerender } = renderStudyPage('study-classroom', <ProtocolPage key="protocol" />, ports);
+    await screen.findByRole('textbox', { name: 'Study name' });
+    const frameEl = () => document.querySelector('[data-study]');
+    const initialGround = frameEl()?.getAttribute('data-ground');
+    const picked = initialGround === 'cobalt' ? { label: 'Marigold', value: 'marigold' } : { label: 'Cobalt', value: 'cobalt' };
+
+    fireEvent.click(screen.getByRole('radio', { name: picked.label }));
+    expect(frameEl()).toHaveAttribute('data-ground', picked.value);
+
+    rerender(inStudy('study-classroom', <OverviewPage key="overview" />, ports));
+    await landedOn('Overview');
+    expect(frameEl()).toHaveAttribute('data-ground', initialGround!);
+
+    rerender(inStudy('study-classroom', <ProtocolPage key="protocol-return" />, ports));
+    await screen.findByRole('textbox', { name: 'Study name' });
+    expect(frameEl()).toHaveAttribute('data-ground', picked.value);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/^Saved as version 6\./);
+
+    rerender(inStudy('study-classroom', <OverviewPage key="overview-saved" />, ports));
+    await landedOn('Overview');
+    await vi.waitFor(() => expect(frameEl()).toHaveAttribute('data-ground', picked.value));
+  });
+
   it('says a place is not built yet inside the study’s frame', async () => {
     renderStudyPage('study-classroom', <FilesPage />, fixturePorts('one', 'owner'));
     await heading('Files');
@@ -185,7 +212,9 @@ describe('a new study', () => {
     expect(screen.getByRole('textbox', { name: 'Study name' })).toHaveValue('Untitled study');
     // The project's first study starts on the first colour, which the researcher can change before saving.
     expect(screen.getByRole('radio', { name: 'Vermilion' })).toBeChecked();
+    expect(document.querySelector('[data-study]')).toHaveAttribute('data-ground', 'vermilion');
     fireEvent.click(screen.getByRole('radio', { name: 'Cobalt' }));
+    expect(document.querySelector('[data-study]')).toHaveAttribute('data-ground', 'cobalt');
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     // A study that is not stored has no other place to go to.
     expect(within(screen.getByRole('navigation', { name: 'Study' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Protocol']);

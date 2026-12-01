@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Coordinate, Empty, ENDING_WORDS, Facts, Register, RegisterRow, SearchField, StudyFrame, Time, Verbatim, type StudyFrameProps } from '@/components/ui';
 import type { InterviewListItem, SearchMatch } from '@/lib/storage/methods';
 import { MAX_SEARCH_CHARS } from '@/lib/reading/locate';
-import type { InterviewsPort } from './port';
+import { listAllInterviews, type InterviewsPort } from './port';
 import { searchInterviews, searchesWords, type Match } from './search';
 import { S } from './strings';
 
@@ -41,7 +41,7 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
   const latest = useRef(0);
 
   const load = useCallback(async () => {
-    const reply = await port.listInterviews({ studyId });
+    const reply = await listAllInterviews(port, studyId);
     setLoaded(reply.status === 'interviews'
       ? { status: 'interviews', interviews: [...reply.interviews].sort((a, b) => b.number - a.number) }
       : { status: reply.status });

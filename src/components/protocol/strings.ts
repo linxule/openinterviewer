@@ -32,6 +32,7 @@ export const S = {
     undo: 'Undo',
     showMe: 'Show me',
     discard: 'Discard them',
+    discardChanges: 'Discard changes',
     check: 'Check',
     tryAgain: 'Try again',
   },
@@ -242,6 +243,7 @@ export const S = {
     ambiguous: 'We couldn’t confirm whether that was saved.',
     notSavedAfterCheck: 'It was not saved. Your changes are still here.',
     restored: (when: string) => `Restored your unsaved changes from ${when}.`,
+    discarded: 'Discarded your unsaved changes.',
   },
 
   stale: {

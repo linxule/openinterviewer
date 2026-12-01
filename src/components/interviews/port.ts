@@ -4,7 +4,8 @@
 // the time and the budget, and returns the method's reply unchanged.
 
 import type { Person } from '@/lib/people/types';
-import type { MethodInput, MethodName, MethodReply } from '@/lib/storage/methods';
+import type { InterviewListItem, MethodInput, MethodName, MethodReply } from '@/lib/storage/methods';
+import { collectPages } from '@/lib/storage/pages';
 
 type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -26,6 +27,19 @@ export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;
 export function personName(people: readonly Person[], id: string): string | null {
   const person = people.find((entry) => entry.id === id);
   return person ? person.name ?? person.email : null;
+}
+
+/** Every kept interview of a study, assembled across continuation pages. */
+export async function listAllInterviews(
+  port: Pick<InterviewsPort, 'listInterviews'>,
+  studyId: string,
+): Promise<{ status: 'interviews'; interviews: InterviewListItem[] } | Exclude<MethodReply<'listInterviews'>, { status: 'interviews' }>> {
+  const collected = await collectPages(
+    (cursor) => port.listInterviews({ studyId, ...(cursor ? { cursor } : {}) }),
+    'interviews',
+    (page) => page.interviews,
+  );
+  return collected.status === 'interviews' ? { status: 'interviews', interviews: collected.items } : collected;
 }
 
 /** The people several replies named, each once; a later reply's word on a person stands. */

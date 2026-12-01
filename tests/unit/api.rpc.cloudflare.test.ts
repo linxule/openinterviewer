@@ -1,0 +1,335 @@
+// @vitest-environment node
+//
+// The 6.0 researcher RPC spine: `resolveResearcherActor`, `POST /api/rpc`, and
+// the browser `createResearcherPorts` client over the real configuration,
+// readiness gate, request body bounds, URL composition, budget salting and
+// Durable Object client, with only `WORKSPACE_STORE` scripted.
+
+import { createHash, createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as rpcPOST } from '@/app/api/rpc/route';
+import { readOverview } from '@/components/study/port';
+import { listAllInterviews } from '@/components/interviews/port';
+import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
+import {
+  personActor,
+  resolveResearcherActor,
+  type ResearcherActorOutcome,
+} from '@/lib/researcherActor';
+import { createResearcherPorts, createResearcherRpc } from '@/services/researcherRpc';
+import { makeProtocol } from '../fixtures/protocol';
+import {
+  ADA,
+  BEN,
+  CLOUDFLARE_ENV,
+  ORIGIN,
+  OPERATOR,
+  analysisQueue,
+  clearInvocation,
+  installInvocation,
+  personFor,
+  scriptMethod,
+  scriptPages,
+  scriptedWorkspace,
+  stubEnv,
+  withActorVerifier,
+} from '../fixtures/workerRuntime';
+
+const workspace = scriptedWorkspace();
+let actorOutcome: ResearcherActorOutcome = { status: 'person', actor: ADA };
+
+function baseEnv(overrides: Record<string, unknown> = {}) {
+  return withActorVerifier(
+    { ...CLOUDFLARE_ENV, WORKSPACE_STORE: workspace.namespace, ANALYSIS_QUEUE: analysisQueue, ...overrides },
+    () => actorOutcome,
+  );
+}
+
+function rpcRequest(body: unknown, headers: Record<string, string> = {}): Request {
+  return new Request(`${ORIGIN}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+const routeFetch: typeof fetch = async (input, init) => {
+  const url = typeof input === 'string' ? new URL(input, ORIGIN).toString() : input.toString();
+  return rpcPOST(new Request(url, init));
+};
+
+beforeEach(() => {
+  actorOutcome = { status: 'person', actor: ADA };
+  stubEnv(CLOUDFLARE_ENV);
+  installInvocation(baseEnv(), { kind: 'address', address: '203.0.113.42' });
+  workspace.reset();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  clearInvocation();
+});
+
+describe('resolveResearcherActor', () => {
+  it('normalizes verified person emails and fails closed in production and Worker invocations', async () => {
+    expect(personActor('  Ada.Lovelace@Example.TEST ')).toEqual({ kind: 'person', email: 'ada.lovelace@example.test' });
+    expect(personActor('not-an-email')).toBeNull();
+    expect(personActor('bad\u0000@example.test')).toBeNull();
+
+    vi.stubEnv('NODE_ENV', 'production');
+    clearInvocation();
+    const localProd = new Request('http://localhost:3290/api/rpc', {
+      method: 'POST',
+      headers: { 'x-openinterviewer-dev-actor': 'ada@example.test' },
+    });
+    expect(await resolveResearcherActor(localProd, {})).toEqual({ status: 'sign-in-not-configured' });
+    expect(await resolveResearcherActor(localProd, {
+      CF_ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
+      CF_ACCESS_AUD: 'aud123456',
+    })).toEqual({ status: 'unauthenticated' });
+
+    // Even when NODE_ENV is development, an active Worker invocation never uses the next-dev fallback.
+    vi.stubEnv('NODE_ENV', 'development');
+    installInvocation({ ...CLOUDFLARE_ENV }, { kind: 'address', address: '127.0.0.1' });
+    expect(await resolveResearcherActor(localProd, {})).toEqual({ status: 'sign-in-not-configured' });
+  });
+
+  it('allows the development actor only on loopback outside a Worker invocation', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    clearInvocation();
+
+    const loopback = new Request('http://localhost:3290/api/rpc', {
+      method: 'POST',
+      headers: { 'x-openinterviewer-dev-actor': '  ADA@Example.Test ' },
+    });
+    expect(await resolveResearcherActor(loopback, {})).toEqual({
+      status: 'person',
+      actor: { kind: 'person', email: 'ada@example.test' },
+    });
+
+    const remoteUrl = new Request('https://interviews.uni.example/api/rpc', {
+      method: 'POST',
+      headers: { 'x-openinterviewer-dev-actor': 'ada@example.test' },
+    });
+    expect(await resolveResearcherActor(remoteUrl, {})).toEqual({ status: 'sign-in-not-configured' });
+
+    const reboundHost = new Request('http://localhost:3290/api/rpc', {
+      method: 'POST',
+      headers: { host: 'evil.example.com', 'x-openinterviewer-dev-actor': 'ada@example.test' },
+    });
+    expect(await resolveResearcherActor(reboundHost, {})).toEqual({ status: 'sign-in-not-configured' });
+  });
+});
+
+describe('POST /api/rpc and researcherRpc', () => {
+  it('refuses unauthenticated, service-token and unconfigured sign-in requests before touching storage', async () => {
+    actorOutcome = { status: 'unauthenticated' };
+    const unauth = await rpcPOST(rpcRequest({ method: 'whoAmI' }));
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get('cache-control')).toBe('no-store');
+    expect(await unauth.json()).toEqual({ status: 'signed-out' });
+
+    actorOutcome = { status: 'service-token' };
+    const service = await rpcPOST(rpcRequest({ method: 'listProjects' }));
+    expect(service.status).toBe(403);
+    expect(await service.json()).toEqual({ status: 'forbidden' });
+
+    actorOutcome = { status: 'sign-in-not-configured' };
+    const unconfigured = await rpcPOST(rpcRequest({ method: 'whoAmI' }));
+    expect(unconfigured.status).toBe(503);
+    expect(await unconfigured.json()).toEqual({ status: 'unavailable', retryable: false });
+
+    expect(workspace.calls).toEqual([]);
+  });
+
+  it('rejects non-researcher methods, prototype keys and oversized bodies before storage', async () => {
+    for (const forbiddenMethod of ['bootstrapOwner', 'claimRun', 'startRun', 'settleRun', 'enterLink', 'beginTurn', 'readExportStudy', '__proto__', 'constructor']) {
+      const response = await rpcPOST(rpcRequest({ method: forbiddenMethod, input: {} }));
+      expect({ forbiddenMethod, status: response.status, body: await response.json() })
+        .toEqual({ forbiddenMethod, status: 400, body: { status: 'invalid' } });
+    }
+
+    const huge = 'x'.repeat(PROTOCOL_LIMITS.bytes + 40 * 1024);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`{"method":"setName","input":{"name":"${huge}"}}`));
+        controller.close();
+      },
+    });
+    const chunked = await rpcPOST(new Request(`${ORIGIN}/api/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit));
+    expect(chunked.status).toBe(413);
+    expect(workspace.calls).toEqual([]);
+  });
+
+  it('overwrites client-supplied actor, now and budget with server-owned values', async () => {
+    scriptMethod(workspace, 'saveRevision', () => ({ status: 'saved', revision: 2 }));
+    scriptMethod(workspace, 'readStudy', () => ({ status: 'not-found' }));
+
+    const protocol = makeProtocol();
+    const response = await rpcPOST(rpcRequest({
+      method: 'saveRevision',
+      input: {
+        actor: OPERATOR,
+        now: 123,
+        studyId: 'study-1',
+        expectedRevision: 1,
+        protocol,
+        idempotencyKey: 'idem_0123456789abcdef',
+      },
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: 'saved', revision: 2 });
+    const sentSave = workspace.inputs('saveRevision')[0];
+    expect(sentSave.actor).toEqual(ADA);
+    expect(sentSave.now).not.toBe(123);
+
+    await rpcPOST(rpcRequest({
+      method: 'readStudy',
+      input: { actor: BEN, now: 999, budget: { counters: [] }, studyId: 'study-1' },
+    }));
+    expect(workspace.inputs('readStudy')).toEqual([{ actor: ADA, studyId: 'study-1' }]);
+  });
+
+  it('composes the full participant URL for createLink at the route boundary and never sends a bare code', async () => {
+    scriptMethod(workspace, 'createLink', (input) => ({
+      status: 'created',
+      link: {
+        id: input.linkId,
+        studyId: input.studyId,
+        label: input.label,
+        createdAt: input.now,
+        expiresAt: input.expiresAt,
+        revokedAt: null,
+      },
+    }));
+
+    const ports = createResearcherPorts({ fetchImpl: routeFetch });
+    const created = await ports.overview.createLink({ studyId: 'study-1', label: 'Spring cohort', expiresAt: null });
+
+    expect(created.status).toBe('created');
+    if (created.status !== 'created') throw new Error(created.status);
+    expect('code' in created).toBe(false);
+    expect(created.url).toMatch(new RegExp(`^${ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/p/[A-Za-z0-9_-]{43}$`));
+    const code = created.url.slice(`${ORIGIN}/p/`.length);
+    const expectedDigest = createHash('sha256').update(code).digest('hex');
+    expect(created.link.id).toBe(expectedDigest);
+    expect(workspace.inputs('createLink')).toEqual([{
+      actor: ADA,
+      studyId: 'study-1',
+      label: 'Spring cohort',
+      expiresAt: null,
+      now: expect.any(Number),
+      linkId: expectedDigest,
+    }]);
+
+    // If a broken endpoint ever leaked `code`, the browser client refuses it rather than passing it on.
+    const leakyPorts = createResearcherPorts({
+      fetchImpl: async () => Response.json({ status: 'created', link: created.link, url: created.url, code }),
+    });
+    expect(await leakyPorts.overview.createLink({ studyId: 'study-1', label: 'Leak', expiresAt: null }))
+      .toEqual({ status: 'ambiguous' });
+  });
+
+  it('enriches unknown whoAmI replies with the verified sign-in email', async () => {
+    scriptMethod(workspace, 'whoAmI', () => ({ status: 'unknown' }));
+    const ports = createResearcherPorts({ fetchImpl: routeFetch });
+    expect(await ports.shell.whoAmI()).toEqual({ status: 'unknown', email: ADA.email });
+
+    scriptMethod(workspace, 'whoAmI', () => ({ status: 'person', person: personFor(ADA), memberships: [] }));
+    expect(await ports.shell.whoAmI()).toEqual({ status: 'person', person: personFor(ADA), memberships: [] });
+  });
+
+  it('salts researcher AI budgets for requestReading and requestCrossCase and forwards Retry-After on 429', async () => {
+    scriptMethod(workspace, 'requestReading', () => ({ status: 'limited', retryAfterSeconds: 45 }));
+    const raw = await rpcPOST(rpcRequest({
+      method: 'requestReading',
+      input: { interviewId: 'interview-1', expectedGeneration: 1, idempotencyKey: 'idem_0123456789abcdef' },
+    }));
+    expect(raw.status).toBe(429);
+    expect(raw.headers.get('retry-after')).toBe('45');
+    expect(await raw.json()).toEqual({ status: 'limited', retryAfterSeconds: 45 });
+
+    const sent = workspace.inputs('requestReading')[0] as { budget: { counters: Array<{ key: string; maximum: number; windowSeconds: number }> } };
+    const personSubject = createHash('sha256').update(`researcher-person\u0000${ADA.email}`).digest('hex');
+    const expectedPersonKey = createHmac('sha256', CLOUDFLARE_ENV.RATE_LIMIT_SALT)
+      .update(`researcher-ai:analysis:person:3600:${personSubject}`)
+      .digest('hex');
+    const expectedWorkspaceKey = createHmac('sha256', CLOUDFLARE_ENV.RATE_LIMIT_SALT)
+      .update('researcher-ai:analysis:researcher:86400:workspace')
+      .digest('hex');
+    expect(sent.budget.counters).toEqual([
+      { key: expectedPersonKey, maximum: 100, windowSeconds: 3_600 },
+      { key: expectedWorkspaceKey, maximum: 500, windowSeconds: 86_400 },
+    ]);
+
+    scriptMethod(workspace, 'requestCrossCase', () => ({ status: 'accepted', runId: 'run-cc-1' }));
+    const rpc = createResearcherRpc({ fetchImpl: routeFetch });
+    expect(await rpc.call('requestCrossCase', {
+      studyId: 'study-1',
+      interviewIds: ['i-1', 'i-2'],
+      idempotencyKey: 'idem_0123456789abcdef',
+    })).toEqual({ status: 'accepted', runId: 'run-cc-1' });
+  });
+
+  it('sanitizes internal hold reasons on 503, maps network drops to ambiguous/unavailable, and pages lists over /api/rpc', async () => {
+    scriptMethod(workspace, 'readStudy', () => ({ status: 'held', reason: 'recovery-epoch-mismatch' }));
+    const heldRaw = await rpcPOST(rpcRequest({ method: 'readStudy', input: { studyId: 'study-1' } }));
+    expect(heldRaw.status).toBe(503);
+    const heldJson = await heldRaw.json();
+    expect(heldJson.reason).toBe('workspace-unavailable');
+    expect(JSON.stringify(heldJson)).not.toContain('recovery-epoch-mismatch');
+
+    const ports = createResearcherPorts({ fetchImpl: routeFetch });
+    expect(await ports.protocol.readStudy({ studyId: 'study-1' })).toEqual({ status: 'held', reason: 'maintenance' });
+
+    // Network loss: writes are ambiguous, reads are unavailable.
+    const offline = createResearcherPorts({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
+    expect(await offline.protocol.saveRevision({
+      studyId: 'study-1', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'idem_0123456789abcdef',
+    })).toEqual({ status: 'ambiguous' });
+    expect(await offline.protocol.readStudy({ studyId: 'study-1' })).toEqual({ status: 'unavailable' });
+
+    // Continuation pages over /api/rpc.
+    const items = Array.from({ length: 5 }, (_, idx) => ({
+      id: `interview-${idx + 1}`,
+      studyId: 'study-1',
+      number: idx + 1,
+      ended: { sessionDigest: `${idx}`.padStart(64, '0'), how: 'finished' as const, at: 1_790_000_000_000 + idx },
+      completedAt: 1_790_000_000_000 + idx,
+    }));
+    const links = Array.from({ length: 3 }, (_, idx) => ({
+      id: `${idx + 1}`.padStart(64, 'f'),
+      studyId: 'study-1',
+      label: `Cohort ${idx + 1}`,
+      createdAt: 1_790_000_000_000 - idx,
+      expiresAt: null,
+      revokedAt: null,
+      interviews: 1,
+    }));
+    scriptMethod(workspace, 'countInProgress', () => ({ status: 'counted', open: 0, byRevision: [] }));
+    scriptPages(workspace, 'listInterviews', items, 2);
+    scriptPages(workspace, 'listLinks', links, 2);
+
+    const overview = await readOverview(ports.overview, 'study-1');
+    expect(overview).toEqual({
+      status: 'read',
+      data: {
+        inProgress: { open: 0, byRevision: [] },
+        interviews: items,
+        links,
+        readAt: expect.any(Number),
+      },
+    });
+    expect(workspace.inputs('listInterviews').map((input) => input.cursor)).toEqual([undefined, '2', '4']);
+    expect(workspace.inputs('listLinks').map((input) => input.cursor)).toEqual([undefined, '2']);
+
+    workspace.calls.length = 0;
+    expect(await listAllInterviews(ports.interviews, 'study-1')).toEqual({ status: 'interviews', interviews: items });
+    expect(workspace.inputs('listInterviews').map((input) => input.cursor)).toEqual([undefined, '2', '4']);
+  });
+});

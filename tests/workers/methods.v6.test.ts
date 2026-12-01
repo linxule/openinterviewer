@@ -11,6 +11,8 @@ import { createDurableWorkspaceMethods, mintParticipantLinkCode } from '../../sr
 import { METHOD_ACTIONS } from '../../cloudflare/workspace/access';
 import { testEnv, workspaceStub } from './helpers';
 import { T0 } from './fixtures';
+import { protocol } from './conversationFixtures';
+import { NIGHT, OWNER, seedInstallation } from './peopleFixtures';
 
 beforeEach(async () => {
   await reset();
@@ -150,6 +152,61 @@ describe('the 6.0 storage client', () => {
       .toEqual({ status: 'limited', retryAfterSeconds: 30 });
     expect(calls[0].input.budget).toEqual({
       counters: [{ key: createHmac('sha256', SALT).update(counters[0].key).digest('hex'), maximum: 20, windowSeconds: 60 }],
+    });
+  });
+
+  it('accepts advancing continuation cursors and refuses a stuck or malformed page reply as unavailable', async () => {
+    const valid = scripted((_method, input) => ({
+      status: 'interviews',
+      interviews: [],
+      ...(input.cursor ? {} : { nextCursor: '500' }),
+    }));
+    expect(await valid.methods.listInterviews({ actor, studyId: 's' }))
+      .toEqual({ status: 'interviews', interviews: [], nextCursor: '500' });
+    expect(await valid.methods.listInterviews({ actor, studyId: 's', cursor: '500' }))
+      .toEqual({ status: 'interviews', interviews: [] });
+
+    const stuck = scripted(() => ({ status: 'interviews', interviews: [], nextCursor: '500' }));
+    expect(await stuck.methods.listInterviews({ actor, studyId: 's', cursor: '500' }))
+      .toEqual({ status: 'unavailable' });
+
+    const nonArray = scripted(() => ({ status: 'links', links: 'bad' }));
+    expect(await nonArray.methods.listLinks({ actor, studyId: 's', now: T0 }))
+      .toEqual({ status: 'unavailable' });
+  });
+
+  it('round-trips study creation, minted participant links, link entry and link listing against the real WorkspaceStore', async () => {
+    await seedInstallation();
+    const methods = createDurableWorkspaceMethods({
+      namespace: testEnv.WORKSPACE_STORE as never,
+      workspaceId: testEnv.WORKSPACE_ID,
+      jurisdiction: '',
+      rateLimitSalt: SALT,
+    });
+
+    const studyId = crypto.randomUUID();
+    expect(await methods.saveRevision({
+      actor: OWNER,
+      studyId,
+      projectId: NIGHT,
+      expectedRevision: 0,
+      protocol: protocol({ name: 'Round-trip study' }),
+      idempotencyKey: crypto.randomUUID(),
+      now: T0,
+    })).toEqual({ status: 'saved', revision: 1 });
+
+    const created = await methods.createLink({ actor: OWNER, studyId, label: 'Field cohort', expiresAt: null, now: T0 });
+    expect(created.status).toBe('created');
+    if (created.status !== 'created') return;
+    expect(created.link.id).toBe(sha256(created.code));
+
+    const offered = await methods.enterLink({ code: created.code, now: T0 + 1_000, presentedSessions: [] });
+    expect(offered.status).toBe('offered');
+
+    const listed = await methods.listLinks({ actor: OWNER, studyId, now: T0 + 2_000 });
+    expect(listed).toEqual({
+      status: 'links',
+      links: [{ ...created.link, interviews: 0 }],
     });
   });
 });

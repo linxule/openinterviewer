@@ -114,4 +114,21 @@ describe('the Interviews list', () => {
     expect(await screen.findByText(/^The installation is not showing interviews at the moment\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
+
+  it('follows nextCursor across pages of interviews', async () => {
+    const cursors: Array<string | undefined> = [];
+    open('day60', (port) => ({
+      ...port,
+      async listInterviews({ studyId, cursor }) {
+        cursors.push(cursor);
+        const full = await port.listInterviews({ studyId });
+        if (full.status !== 'interviews') return full;
+        if (!cursor) return { status: 'interviews', interviews: full.interviews.slice(0, 25), nextCursor: '25' };
+        return { status: 'interviews', interviews: full.interviews.slice(25) };
+      },
+    }));
+    await screen.findByRole('list', { name: 'Interviews' });
+    expect(screen.getByText('59 interviews')).toBeInTheDocument();
+    expect(cursors).toEqual([undefined, '25']);
+  });
 });

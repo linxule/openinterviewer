@@ -14,8 +14,10 @@ import {
 } from '@/lib/runtime/workerInvocation';
 import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import type { WorkspaceRpc } from './workspaceRpc';
-import type { MethodInput, MethodName, MethodTypes } from '@/lib/storage/methods';
+import type { InterviewListItem, LinkListItem, MethodInput, MethodName, MethodTypes } from '@/lib/storage/methods';
+import type { ParticipantLink } from '@/lib/storage/types';
 import type { Actor, Person } from '@/lib/people/types';
+import { RESEARCHER_ACTOR_VERIFIER, type ResearcherActorVerifier } from '@/lib/researcherActor';
 import type { StudyRevision } from '@/lib/protocol/types';
 import type { DecisionTarget, Memo, Passage, PassageChange, ResearcherDecision } from '@/lib/reading/types';
 import { makeProtocol } from './protocol';
@@ -187,19 +189,54 @@ export const BEN: PersonActor = { kind: 'person', email: 'ben@example.test' };
 export const OPERATOR: Actor = { kind: 'operator' };
 type PersonActor = Extract<Actor, { kind: 'person' }>;
 
+/** Attaches a scripted sign-in verifier onto a test Worker `env` for `/api/rpc` route tests. */
+export function withActorVerifier(env: WorkerEnv, verifier: ResearcherActorVerifier): WorkerEnv {
+  return { ...env, [RESEARCHER_ACTOR_VERIFIER]: verifier };
+}
+
 /** The person a scripted object resolves an actor to: the same id for the same email, every time. */
 export function personFor(actor: PersonActor, overrides: Partial<Person> = {}): Person {
   const local = actor.email.split('@')[0];
   return { id: `person-${local}`, email: actor.email, name: local[0].toUpperCase() + local.slice(1), installationOwner: false, ...overrides };
 }
 
+type ScriptedMethodInput<M extends MethodName> =
+  M extends 'createLink' ? MethodInput<'createLink'> & { linkId: string }
+  : M extends 'enterLink' ? Omit<MethodInput<'enterLink'>, 'code'> & { linkId: string }
+  : MethodInput<M>;
+
+type ScriptedMethodReply<M extends MethodName> =
+  M extends 'createLink'
+    ? Exclude<MethodTypes['createLink']['reply'], { status: 'created' }>
+      | { status: 'created'; link: ParticipantLink }
+      | { status: 'id-collision' }
+    : MethodTypes[M]['reply'];
+
 /** Answers `method` with its own input and reply types; the client still checks the reply against its table. */
 export function scriptMethod<M extends MethodName>(
   workspace: ScriptedWorkspace,
   method: M,
-  handler: (input: MethodInput<M>) => MethodTypes[M]['reply'],
+  handler: (input: ScriptedMethodInput<M>) => ScriptedMethodReply<M>,
 ): void {
   workspace.handlers[method] = handler as unknown as RpcHandler;
+}
+
+/** Scripts `listInterviews` or `listLinks` across continuation pages of `pageSize`. */
+export function scriptPages<M extends 'listInterviews' | 'listLinks'>(
+  workspace: ScriptedWorkspace,
+  method: M,
+  items: M extends 'listInterviews' ? InterviewListItem[] : LinkListItem[],
+  pageSize: number,
+): void {
+  scriptMethod(workspace, method, (input) => {
+    const start = input.cursor === undefined ? 0 : Number(input.cursor);
+    if (!Number.isSafeInteger(start) || start < 0) return { status: 'invalid' } as ScriptedMethodReply<M>;
+    const slice = items.slice(start, start + pageSize);
+    const next = start + pageSize < items.length ? String(start + pageSize) : undefined;
+    return (method === 'listInterviews'
+      ? { status: 'interviews', interviews: slice, ...(next ? { nextCursor: next } : {}) }
+      : { status: 'links', links: slice, ...(next ? { nextCursor: next } : {}) }) as ScriptedMethodReply<M>;
+  });
 }
 
 export function revisionBy(actor: PersonActor, overrides: Partial<StudyRevision> = {}): StudyRevision {

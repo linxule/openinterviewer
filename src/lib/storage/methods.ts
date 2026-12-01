@@ -219,8 +219,13 @@ export type LinkListItem = ParticipantLink & {
   interviews: number;
 };
 
-export type ListLinksInput = { actor: Actor; studyId: string; now: number };
-export type ListLinksReply = ResearcherReply<{ status: 'links'; links: LinkListItem[] }>;
+export type ListLinksInput = { actor: Actor; studyId: string; now: number; cursor?: string };
+export type ListLinksReply = ResearcherReply<{
+  status: 'links';
+  links: LinkListItem[];
+  /** More links remain: ask again with this as `cursor`. */
+  nextCursor?: string;
+}>;
 
 /** Ends the link's open sessions as `link-revoked`. */
 export type RevokeLinkInput = { actor: Actor; linkId: string; now: number };
@@ -233,8 +238,13 @@ export type InterviewListItem = Interview & {
   completedAt: number;
 };
 
-export type ListInterviewsInput = { actor: Actor; studyId: string };
-export type ListInterviewsReply = ResearcherReply<{ status: 'interviews'; interviews: InterviewListItem[] }>;
+export type ListInterviewsInput = { actor: Actor; studyId: string; cursor?: string };
+export type ListInterviewsReply = ResearcherReply<{
+  status: 'interviews';
+  interviews: InterviewListItem[];
+  /** More interviews remain: ask again with this as `cursor`. */
+  nextCursor?: string;
+}>;
 
 /**
  * A 6.0 interview's words are its session's turns; a 5.x interview keeps the
@@ -705,3 +715,65 @@ export type MethodReply<M extends MethodName> = MethodTypes[M]['reply'] | ((type
 
 /** The 6.0 storage port: one call per method. */
 export type WorkspaceMethods = { readonly [M in MethodName]: (input: MethodInput<M>) => Promise<MethodReply<M>> };
+
+export type ResearcherServerFields = 'actor' | 'now' | 'budget';
+type ExpectedServerFields<M extends MethodName> =
+  MethodInput<M> extends { actor: Actor }
+    ? 'budget' extends keyof MethodInput<M>
+      ? 'budget'
+      : 'now' extends keyof MethodInput<M>
+        ? 'now'
+        : 'actor'
+    : never;
+
+/**
+ * The 6.0 researcher methods `/api/rpc` forwards, with the server-owned fields
+ * injected at the route boundary (`actor` always; `now` and `budget` where the
+ * method's input declares them).
+ */
+export const RESEARCHER_RPC_METHODS = {
+  whoAmI: 'actor',
+  setName: 'now',
+  addMember: 'now',
+  setRole: 'actor',
+  removeMember: 'actor',
+  transferOwnership: 'actor',
+  leaveProject: 'actor',
+  assignOwner: 'now',
+  setInstallationOwner: 'now',
+  listProjects: 'actor',
+  createProject: 'now',
+  renameProject: 'now',
+  deleteProject: 'now',
+  moveStudy: 'now',
+  listMembers: 'actor',
+  listStudies: 'now',
+  readStudy: 'actor',
+  readRevision: 'actor',
+  listRevisions: 'now',
+  saveRevision: 'now',
+  deleteStudy: 'now',
+  setCollecting: 'now',
+  countInProgress: 'now',
+  endInProgress: 'now',
+  createLink: 'now',
+  listLinks: 'now',
+  revokeLink: 'now',
+  listInterviews: 'actor',
+  readInterview: 'actor',
+  searchInterviews: 'actor',
+  deleteInterview: 'now',
+  listReadings: 'actor',
+  listCrossCaseReadings: 'actor',
+  requestReading: 'budget',
+  requestCrossCase: 'budget',
+  addCode: 'now',
+  addPassage: 'now',
+  setDecision: 'now',
+  listMemos: 'actor',
+  addMemo: 'now',
+  editMemo: 'now',
+  deleteMemo: 'now',
+} as const satisfies { readonly [M in MethodName]?: ExpectedServerFields<M> };
+
+export type ResearcherRpcMethod = keyof typeof RESEARCHER_RPC_METHODS;

@@ -18,8 +18,10 @@ import {
   isPlainObject,
   isRevision,
   isSafeTime,
+  keysetCursorAfter,
   logCorruptRecord,
   logStorageFailure,
+  parseKeysetCursor,
   readStudyRow,
   readStudyWithCurrent,
   STUDY_ID,
@@ -469,27 +471,51 @@ export const createLink: ResearcherStep<'createLink', Rpc.CreateLinkRpcInput, Rp
   return { status: 'created', link: { id: linkId, studyId, label, createdAt: now, expiresAt, revokedAt: null } };
 };
 
+/** Links returned in one `listLinks` page. */
+export const LINKS_PAGE_SIZE = 200;
+
 /**
- * Every link of the study, newest first, each with the kept interviews that
- * came through it: an expired or revoked one stays listed until cleanup removes it,
- * which waits while an interview that came through it is kept.
+ * Every link of the study, newest first, a bounded page at a time, each with
+ * the kept interviews that came through it: an expired or revoked one stays
+ * listed until cleanup removes it, which waits while an interview that came
+ * through it is kept.
  */
 export const listLinks: ResearcherStep<'listLinks'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return invalid;
+  let after: ReturnType<typeof parseKeysetCursor> = null;
+  if (input.cursor !== undefined) {
+    if (typeof input.cursor !== 'string') return invalid;
+    after = parseKeysetCursor(input.cursor);
+    if (!after) return invalid;
+  }
+  const rows = ws.sql
+    .exec<LinkRow & { interviews: number }>(
+      // A 6.0 interview came through its session's link; a 5.x one names its own.
+      `SELECT ${LINK_COLUMNS},
+              (SELECT COUNT(*) FROM interviews i LEFT JOIN sessions s ON s.id_digest = i.session_digest
+                WHERE i.study_id = participant_links.study_id AND COALESCE(s.link_id, i.link_id) = participant_links.id) AS interviews
+         FROM participant_links
+        WHERE study_id = ?${after ? ' AND (created_at < ? OR (created_at = ? AND id > ?))' : ''}
+        ORDER BY created_at DESC, id
+        LIMIT ?`,
+      input.studyId,
+      ...(after ? [after.createdAt, after.createdAt, after.id] : []),
+      LINKS_PAGE_SIZE + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, LINKS_PAGE_SIZE);
   const links: LinkListItem[] = [];
-  const rows = ws.sql.exec<LinkRow & { interviews: number }>(
-    // A 6.0 interview came through its session's link; a 5.x one names its own.
-    `SELECT ${LINK_COLUMNS},
-            (SELECT COUNT(*) FROM interviews i LEFT JOIN sessions s ON s.id_digest = i.session_digest
-              WHERE i.study_id = participant_links.study_id AND COALESCE(s.link_id, i.link_id) = participant_links.id) AS interviews
-       FROM participant_links WHERE study_id = ? ORDER BY created_at DESC, id`,
-    input.studyId,
-  );
-  for (const row of rows) {
+  for (const row of page) {
     const link = decodeLinkRow(row);
     if (link) links.push({ ...link, interviews: row.interviews });
     else logCorruptRecord('listLinks');
   }
-  return { status: 'links', links };
+  const last = page.at(-1);
+  return {
+    status: 'links',
+    links,
+    ...(rows.length > LINKS_PAGE_SIZE && last ? { nextCursor: keysetCursorAfter(last) } : {}),
+  };
 };
 
 /** Revoking a link ends the interviews that came through it; revoking it again ends nothing more. */

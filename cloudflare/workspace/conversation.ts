@@ -87,11 +87,36 @@ function readSession(ws: WorkspaceContext, sessionDigest: string): SessionRow | 
   return ws.sql.exec<SessionRow>(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id_digest = ?`, sessionDigest).toArray()[0] ?? null;
 }
 
-/** Sessions no ending has been recorded for, oldest first; some may be past their time. */
-export function openSessions(ws: WorkspaceContext, by: 'study_id' | 'link_id', id: string): SessionRow[] {
-  return ws.sql
-    .exec<SessionRow>(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE ${by} = ? AND ended_at IS NULL ORDER BY accepted_at, id_digest`, id)
-    .toArray();
+/** Open sessions loaded at a time when iterating by study or link. */
+export const OPEN_SESSIONS_PAGE_SIZE = 200;
+
+/** Sessions no ending has been recorded for, oldest first, read in bounded keyset pages; some may be past their time. */
+export function* openSessions(
+  ws: WorkspaceContext,
+  by: 'study_id' | 'link_id',
+  id: string,
+  pageSize = OPEN_SESSIONS_PAGE_SIZE,
+): IterableIterator<SessionRow> {
+  const limit = Math.max(1, pageSize);
+  let cursor: { acceptedAt: number; idDigest: string } | null = null;
+  for (;;) {
+    const rows: SessionRow[] = ws.sql
+      .exec<SessionRow>(
+        cursor
+          ? `SELECT ${SESSION_COLUMNS} FROM sessions
+              WHERE ${by} = ? AND ended_at IS NULL
+                AND (accepted_at > ? OR (accepted_at = ? AND id_digest > ?))
+              ORDER BY accepted_at, id_digest LIMIT ?`
+          : `SELECT ${SESSION_COLUMNS} FROM sessions WHERE ${by} = ? AND ended_at IS NULL ORDER BY accepted_at, id_digest LIMIT ?`,
+        ...(cursor ? [id, cursor.acceptedAt, cursor.acceptedAt, cursor.idDigest, limit] : [id, limit]),
+      )
+      .toArray();
+    if (rows.length === 0) return;
+    const last = rows[rows.length - 1];
+    cursor = { acceptedAt: last.accepted_at, idDigest: last.id_digest };
+    yield* rows;
+    if (rows.length < limit) return;
+  }
 }
 
 function toSession(row: SessionRow): Session {
@@ -708,12 +733,41 @@ function toListItem(row: InterviewRow): Methods.InterviewListItem {
   };
 }
 
+/** Kept interviews returned in one `listInterviews` page. */
+export const INTERVIEWS_PAGE_SIZE = 500;
+const INTERVIEW_CURSOR = /^[1-9]\d{0,15}$/;
+
+function parseInterviewCursor(cursor: unknown): number | null {
+  if (typeof cursor !== 'string' || !INTERVIEW_CURSOR.test(cursor)) return null;
+  const number = Number(cursor);
+  return Number.isSafeInteger(number) ? number : null;
+}
+
 export const listInterviews: ResearcherStep<'listInterviews'> = (ws, _grant, input) => {
-  const interviews = ws.sql
-    .exec<InterviewRow>(`SELECT ${INTERVIEW_COLUMNS} FROM interviews WHERE study_id = ? AND number IS NOT NULL ORDER BY number`, input.studyId)
-    .toArray()
-    .map(toListItem);
-  return { status: 'interviews', interviews };
+  let after = 0;
+  if (input.cursor !== undefined) {
+    const parsed = parseInterviewCursor(input.cursor);
+    if (parsed === null) return invalid;
+    after = parsed;
+  }
+  const rows = ws.sql
+    .exec<InterviewRow>(
+      `SELECT ${INTERVIEW_COLUMNS} FROM interviews
+        WHERE study_id = ? AND number IS NOT NULL AND number > ?
+        ORDER BY number LIMIT ?`,
+      input.studyId,
+      after,
+      INTERVIEWS_PAGE_SIZE + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, INTERVIEWS_PAGE_SIZE);
+  const interviews = page.map(toListItem);
+  const last = page.at(-1);
+  return {
+    status: 'interviews',
+    interviews,
+    ...(rows.length > INTERVIEWS_PAGE_SIZE && last ? { nextCursor: String(last.number) } : {}),
+  };
 };
 
 export const readInterview: ResearcherStep<'readInterview'> = (ws, _grant, input) => {

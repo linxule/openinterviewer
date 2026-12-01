@@ -7,6 +7,7 @@
 // The study itself is not read here: the shell reads it once and hands it on.
 
 import type { MethodInput, MethodReply } from '@/lib/storage/methods';
+import { collectPages } from '@/lib/storage/pages';
 
 type Read = 'countInProgress' | 'listInterviews' | 'listLinks';
 type Write = 'setCollecting' | 'endInProgress' | 'revokeLink';
@@ -40,12 +41,20 @@ export type OverviewRead =
   | { status: 'read'; data: OverviewData }
   | { status: Exclude<MethodReply<Read>['status'], 'counted' | 'interviews' | 'links'> };
 
-/** Reads the counts, the interviews and the links together. The first reply that is not an answer is the reply. */
+/** Reads the counts, the interviews and the links together, following continuation cursors. */
 export async function readOverview(port: OverviewPort, studyId: string): Promise<OverviewRead> {
   const [counted, interviews, links] = await Promise.all([
     port.countInProgress({ studyId }),
-    port.listInterviews({ studyId }),
-    port.listLinks({ studyId }),
+    collectPages(
+      (cursor) => port.listInterviews({ studyId, ...(cursor ? { cursor } : {}) }),
+      'interviews',
+      (page) => page.interviews,
+    ),
+    collectPages(
+      (cursor) => port.listLinks({ studyId, ...(cursor ? { cursor } : {}) }),
+      'links',
+      (page) => page.links,
+    ),
   ]);
   if (counted.status !== 'counted') return { status: counted.status };
   if (interviews.status !== 'interviews') return { status: interviews.status };
@@ -54,8 +63,8 @@ export async function readOverview(port: OverviewPort, studyId: string): Promise
     status: 'read',
     data: {
       inProgress: { open: counted.open, byRevision: counted.byRevision },
-      interviews: interviews.interviews,
-      links: links.links,
+      interviews: interviews.items,
+      links: links.items,
       readAt: Date.now(),
     },
   };

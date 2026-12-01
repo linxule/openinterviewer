@@ -499,3 +499,107 @@ describe('deleting a study', () => {
     })).toEqual({ status: 'not-found' });
   });
 });
+
+describe('continuation cursors on unbounded lists', () => {
+  it('pages listInterviews across boundaries with deleted-number gaps and refuses malformed cursors', async () => {
+    const studyId = await saveStudy();
+    const linkId = await makeLink(studyId, { now: T0 });
+    // Insert 505 kept interviews directly (with number 500 skipped as deleted) to cross the 500-row page boundary.
+    await runInSql(studyId, linkId, 505, 500);
+    const stub = workspaceStub();
+
+    const first = await stub.listInterviews({ actor: EDITOR, studyId });
+    expect(first.status).toBe('interviews');
+    if (first.status !== 'interviews') throw new Error(first.status);
+    expect(first.interviews).toHaveLength(500);
+    expect(first.interviews[0].number).toBe(1);
+    expect(first.interviews[499].number).toBe(501);
+    expect(first.nextCursor).toBeDefined();
+
+    const second = await stub.listInterviews({ actor: EDITOR, studyId, cursor: first.nextCursor });
+    expect(second.status).toBe('interviews');
+    if (second.status !== 'interviews') throw new Error(second.status);
+    expect(second.interviews.map((item) => item.number)).toEqual([502, 503, 504, 505, 506]);
+    expect(second.nextCursor).toBeUndefined();
+
+    expect(await stub.listInterviews({ actor: EDITOR, studyId, cursor: 'not-a-cursor' })).toEqual({ status: 'invalid' });
+    expect(await stub.listInterviews({ actor: EDITOR, studyId, cursor: '0' })).toEqual({ status: 'invalid' });
+  });
+
+  it('pages listLinks newest first across timestamp ties and refuses malformed cursors', async () => {
+    const studyId = await saveStudy();
+    const expectedIds: string[] = [];
+    // Insert 205 links, including a timestamp tie across the 200-row page boundary.
+    const rows: Array<{ id: string; at: number }> = [];
+    for (let i = 0; i < 205; i += 1) {
+      const id = i.toString(16).padStart(64, '0');
+      const at = i >= 198 && i <= 202 ? T0 + 100 : T0 + (300 - i);
+      rows.push({ id, at });
+      await sql(
+        `INSERT INTO participant_links (id, study_id, created_at, expires_at, revoked_at, label) VALUES (?, ?, ?, NULL, NULL, ?)`,
+        id, studyId, at, `Link ${i}`,
+      );
+    }
+    rows.sort((a, b) => (b.at - a.at) || a.id.localeCompare(b.id));
+    expectedIds.push(...rows.map((row) => row.id));
+
+    const stub = workspaceStub();
+    const collected: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const reply = await stub.listLinks({ actor: EDITOR, studyId, now: T0 + DAY, ...(cursor ? { cursor } : {}) });
+      if (reply.status !== 'links') throw new Error(reply.status);
+      collected.push(...reply.links.map((link) => link.id));
+      cursor = reply.nextCursor;
+      pages += 1;
+    } while (cursor !== undefined);
+
+    expect(pages).toBe(2);
+    expect(collected).toEqual(expectedIds);
+    expect(await stub.listLinks({ actor: EDITOR, studyId, now: T0 + DAY, cursor: 'bad-cursor' })).toEqual({ status: 'invalid' });
+  });
+
+  it('ends more than one page of open sessions without dropping timestamp ties or leaving dangling references', async () => {
+    const studyId = await saveStudy({ unfinished: 'keep' });
+    const linkId = await makeLink(studyId, { now: T0 });
+    for (let i = 1; i <= 205; i += 1) {
+      const digest = `b${i.toString(16).padStart(63, '0')}`;
+      const at = i >= 198 && i <= 202 ? T0 + 50 : T0 + i;
+      await sql(
+        `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by)
+         VALUES (?, ?, ?, 1, 'en', ?, ?, ?)`,
+        digest, studyId, linkId, at, at, at + 7 * DAY,
+      );
+      await sql(
+        `INSERT INTO turns (session_digest, seq, at, role, text, message_id) VALUES (?, 1, ?, 'participant', 'hello', ?)`,
+        digest, at, `m-${i}`,
+      );
+    }
+
+    const ended = await workspaceStub().endInProgress({ actor: EDITOR, studyId, now: T0 + 1_000 });
+    expect(ended).toEqual({ status: 'ended', ended: 205, kept: 205, deleted: 0 });
+    expect(await count('sessions', 'study_id = ? AND ended_at IS NULL', studyId)).toBe(0);
+    expect(await restoreRefuses()).toEqual({});
+  });
+});
+
+async function runInSql(studyId: string, linkId: string, total: number, skipNumber: number): Promise<void> {
+  let num = 0;
+  for (let i = 1; i <= total; i += 1) {
+    num += 1;
+    if (num === skipNumber) num += 1;
+    const digest = i.toString(16).padStart(64, '0');
+    await sql(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES (?, ?, ?, 1, 'en', ?, ?, ?, ?, 'finished')`,
+      digest, studyId, linkId, T0 + i, T0 + i, T0 + 7 * DAY, T0 + i,
+    );
+    await sql(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+       VALUES (?, ?, ?, ?, ?, ?, 'finished')`,
+      `session-${digest}`, studyId, T0 + i, T0 + i, num, digest,
+    );
+  }
+  await sql(`UPDATE studies SET next_interview_number = ? WHERE id = ?`, num + 1, studyId);
+}

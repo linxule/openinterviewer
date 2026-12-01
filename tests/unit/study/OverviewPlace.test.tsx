@@ -249,5 +249,42 @@ describe('the Overview place', () => {
       expect(await screen.findByText('None in progress.')).toBeInTheDocument();
       expect(screen.queryByText(/The study could not be read just now/)).not.toBeInTheDocument();
     });
+
+    it('collects continuation pages for interviews and links, and refuses a non-advancing cursor', async () => {
+      const base = memoryStudy(fixtureStudy('day10', NOW).start);
+      const found = base.found();
+      const raw = base.port('owner');
+      const allInterviews = (await raw.listInterviews({ studyId: STUDY_ID }) as { status: 'interviews'; interviews: import('@/lib/storage/methods').InterviewListItem[] }).interviews;
+      const allLinks = (await raw.listLinks({ studyId: STUDY_ID }) as { status: 'links'; links: import('@/lib/storage/methods').LinkListItem[] }).links;
+      const interviewCursors: Array<string | undefined> = [];
+      const pagedPort = {
+        ...raw,
+        async listInterviews({ cursor }: { studyId: string; cursor?: string }) {
+          interviewCursors.push(cursor);
+          if (!cursor) return { status: 'interviews' as const, interviews: allInterviews.slice(0, 20), nextCursor: 'page-2' };
+          return { status: 'interviews' as const, interviews: allInterviews.slice(20) };
+        },
+        async listLinks({ cursor }: { studyId: string; cursor?: string }) {
+          if (!cursor) return { status: 'links' as const, links: allLinks.slice(0, 1), nextCursor: 'links-2' };
+          return { status: 'links' as const, links: allLinks.slice(1) };
+        },
+      };
+
+      const { unmount } = render(
+        <OverviewPlace frame={{ ...FRAME, role: 'owner' }} found={found} refresh={() => {}} port={pagedPort} memos={null} />,
+      );
+      expect(await screen.findByText('41 interviews: 37 complete, 4 kept unfinished.')).toBeInTheDocument();
+      expect(interviewCursors).toEqual([undefined, 'page-2']);
+      unmount();
+
+      const loopingPort = {
+        ...raw,
+        async listInterviews() {
+          return { status: 'interviews' as const, interviews: allInterviews.slice(0, 1), nextCursor: 'stuck' };
+        },
+      };
+      render(<OverviewPlace frame={{ ...FRAME, role: 'owner' }} found={found} refresh={() => {}} port={loopingPort} memos={null} />);
+      expect(await screen.findByText('The study could not be read just now.')).toBeInTheDocument();
+    });
   });
 });

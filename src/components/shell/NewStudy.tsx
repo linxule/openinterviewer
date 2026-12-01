@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ProtocolPlace } from '@/components/protocol/ProtocolPlace';
 import { placeTitle } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
-import { nextGround } from '@/lib/protocol/ground';
+import { nextGround, studyGround } from '@/lib/protocol/ground';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
@@ -113,6 +113,7 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
       frame={{
         studyId,
         studyName: S.untitledStudy,
+        ground: studyGround(studyId, opened.ground),
         project: { name: project.name, href: `/projects/${project.id}` },
         place: 'protocol',
         heading: S.newStudy,

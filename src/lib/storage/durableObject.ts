@@ -819,7 +819,7 @@ function openReplies<R extends { status: string }>(own: { readonly [S in Exclude
 }
 
 /** Each method's closed reply union, as the object gives it. */
-const REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']> } = {
+export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTypes[N]['reply']> } = {
   whoAmI: researcherReplies<Methods.WhoAmIReply>({ person: true, unknown: true }),
   setName: researcherReplies<Methods.SetNameReply>({ saved: true }),
   addMember: researcherReplies<Methods.AddMemberReply>({ added: true, 'already-member': true }),
@@ -910,6 +910,21 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     };
   }
 
+  function acceptMethod<N extends MethodName>(method: N, input: MethodInput<N>): (value: unknown) => boolean {
+    const base = inUnion(METHOD_REPLIES[method]);
+    if (method !== 'listInterviews' && method !== 'listLinks') return base;
+    const key = method === 'listInterviews' ? 'interviews' : 'links';
+    const sentCursor = (input as { cursor?: unknown }).cursor;
+    return (value: unknown): boolean => {
+      if (!base(value)) return false;
+      const record = value as Record<string, unknown>;
+      if (record.status !== key) return true;
+      const next = record.nextCursor;
+      return Array.isArray(record[key])
+        && (next === undefined || (typeof next === 'string' && next.length > 0 && next !== sentCursor));
+    };
+  }
+
   async function send<N extends MethodName>(method: N, input: MethodInput<N>): Promise<MethodReply<N>> {
     let sent: unknown = input;
     const budget = (input as { budget?: Methods.Budget }).budget;
@@ -921,7 +936,7 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
       }
     }
     const lost = (METHOD_WRITES[method] ? ambiguous : unavailable) as MethodReply<N>;
-    return call(method, sent, lost, inUnion(REPLIES[method]));
+    return call(method, sent, lost, acceptMethod(method, input));
   }
 
   const each = Object.fromEntries(
@@ -967,7 +982,7 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         'enterLink',
         { linkId, now: input.now, presentedSessions: input.presentedSessions },
         unavailable,
-        inUnion(REPLIES.enterLink),
+        inUnion(METHOD_REPLIES.enterLink),
       );
     },
   };

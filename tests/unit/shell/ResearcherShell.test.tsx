@@ -62,4 +62,45 @@ describe('the researcher shell', () => {
     expect(navigation.push).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  it('wires ResearcherShell and usePorts to /api/rpc when no PortsProvider wraps it, and moves to signed-out when a place call returns signed-out', async () => {
+    const { render } = await import('@testing-library/react');
+    const { default: Shell } = await import('@/components/shell/ResearcherShell');
+    const { usePorts } = await import('@/components/shell/ports');
+    const { Blocked, blockingMe } = await import('@/components/shell/notices');
+    const { useMe } = await import('@/components/shell/me');
+
+    let signedIn = true;
+    const calls: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      calls.push(body);
+      if (!signedIn) return Response.json({ status: 'signed-out' }, { status: 401 });
+      if (body.method === 'whoAmI') {
+        return Response.json({
+          status: 'person',
+          person: { id: 'p-1', email: 'ana@uni.example', name: 'Ana Live', installationOwner: false },
+          memberships: [],
+        });
+      }
+      return Response.json({ status: 'set' });
+    }));
+
+    function LiveChild() {
+      const { me, reload } = useMe();
+      const { overview } = usePorts();
+      if (me.status === 'loading') return <p>loading</p>;
+      if (me.status !== 'person') return <Blocked why={blockingMe(me, reload, 'Not loaded')} />;
+      return <button type="button" onClick={() => void overview.setCollecting({ studyId: 's-1', collecting: 'paused' })}>Pause live</button>;
+    }
+
+    render(<Shell><LiveChild /></Shell>);
+    expect(await screen.findByText('Ana Live')).toBeInTheDocument();
+    expect(calls).toEqual([{ method: 'whoAmI', input: {} }]);
+
+    signedIn = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Pause live' }));
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });

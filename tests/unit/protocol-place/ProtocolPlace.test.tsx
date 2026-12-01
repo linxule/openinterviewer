@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { ProtocolPlace } from '@/components/protocol/ProtocolPlace';
 import { writeDraft } from '@/components/protocol/draftStore';
 import type { Person, ProjectRole } from '@/lib/people/types';
+import { studyGround } from '@/lib/protocol/ground';
 import { VOICE_SENTENCES } from '@/lib/protocol/startingTexts';
 import type { StudyRevision } from '@/lib/protocol/types';
 import { ANA, BEN, MEI, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
@@ -348,5 +349,55 @@ describe('the Protocol place', () => {
     open({ viewing: 7 });
     expect(await screen.findByText('There is no version 7 of this study.')).toBeInTheDocument();
     await act(async () => {});
+  });
+
+  it('previews a newly picked study colour on the frame before saving, reverts it with focus when discarded, and keeps the saved colour on earlier versions and read-only views', async () => {
+    const study = sharedStudy();
+    const drafts = tabStorage();
+    const initialGround = studyGround(STUDY_ID, study.current().protocol.ground);
+    expect(initialGround).not.toBe('cobalt');
+
+    const first = open({ study, drafts });
+    const frameEl = () => document.querySelector('[data-study]');
+    expect(frameEl()).toHaveAttribute('data-ground', initialGround);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Cobalt' }));
+    expect(frameEl()).toHaveAttribute('data-ground', 'cobalt');
+    expect(study.saves).toHaveLength(0);
+
+    const discardButton = screen.getByRole('button', { name: 'Discard changes' });
+    discardButton.focus();
+    fireEvent.click(discardButton);
+    expect(frameEl()).toHaveAttribute('data-ground', initialGround);
+    expect(document.activeElement).toHaveTextContent('Discarded your unsaved changes.');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Forest' }));
+    expect(frameEl()).toHaveAttribute('data-ground', 'forest');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(study.current().protocol.ground).toBe('forest');
+    expect(frameEl()).toHaveAttribute('data-ground', 'forest');
+    first.unmount();
+
+    const unsavedPlum = structuredClone(study.current().protocol);
+    unsavedPlum.ground = 'plum';
+    writeDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 2 }, unsavedPlum, Date.UTC(2026, 10, 3));
+
+    const reader = open({ study, drafts, who: MEI, role: 'read' });
+    expect(frameEl()).toHaveAttribute('data-ground', 'forest');
+    reader.unmount();
+
+    const earlier = open({ study, drafts, viewing: 1 });
+    expect(await screen.findByText('The current version is 2. An earlier version stays as it was saved and cannot be changed.')).toBeInTheDocument();
+    expect(frameEl()).toHaveAttribute('data-ground', 'forest');
+    earlier.unmount();
+
+    open({ study, drafts });
+    expect(frameEl()).toHaveAttribute('data-ground', 'plum');
+    const discardRestored = screen.getByRole('button', { name: 'Discard them' });
+    discardRestored.focus();
+    fireEvent.click(discardRestored);
+    expect(frameEl()).toHaveAttribute('data-ground', 'forest');
+    expect(document.activeElement).toHaveTextContent('Discarded your unsaved changes.');
   });
 });

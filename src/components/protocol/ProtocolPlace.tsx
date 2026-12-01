@@ -1,11 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActionBar, Button, Notice, StudyFrame, VersionLine, type StudyFrameProps } from '@/components/ui';
+import { ActionBar, Announcer, Button, Notice, StudyFrame, VersionLine, studyGround, useFocusNext, type StudyFrameProps } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
-import { Announcer, useAnnounce } from '@/components/ui';
 import { clearDraft, readDraft, readUsedOffers, tabStorage, writeDraft, writeUsedOffers, type DraftKey, type SentenceOffer } from './draftStore';
 import { PracticeInterview } from './PracticeInterview';
 import { requestPracticeTurn, type RequestPracticeTurn } from './practiceApi';
@@ -107,17 +106,16 @@ function refusalWords(problems: ProtocolProblem[]): string {
  */
 export function ProtocolPlace(props: ProtocolPlaceProps) {
   return (
-    <StudyFrame {...props.frame}>
-      <Announcer>
-        <Place {...props} />
-      </Announcer>
-    </StudyFrame>
+    <Announcer>
+      <Place {...props} />
+    </Announcer>
   );
 }
 
-function Place({ frame: { studyId, role }, projectId, person, start, refresh, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
+function Place({ frame, projectId, person, start, refresh, port, versionHref, viewing = null, requestTurn = requestPracticeTurn, drafts }: ProtocolPlaceProps) {
+  const { studyId, role } = frame;
   const canEdit = role !== 'read';
-  const announce = useAnnounce();
+  const focusField = useFocusNext((fieldId: string) => document.getElementById(fieldId));
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
   // `by` is who saved the base version, named by the reply that carried it.
   const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null; by: string | null }>(() =>
@@ -190,7 +188,16 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
     if (found.section && !state.opened.has(found.section)) state.setOpened(new Set([...state.opened, found.section]));
     const { target } = found;
     if ('list' in target) state.setActive(target);
-    else requestAnimationFrame(() => document.getElementById(target.field)?.focus());
+    else focusField(target.field);
+  };
+
+  const discard = () => {
+    clearDraft(storage, draftKey);
+    setDraft(base.protocol);
+    setNotice(null);
+    setKept(null);
+    documentState.setActive(null);
+    setSavedMessage(S.save.discarded);
   };
 
   const savedAs = (number: number, protocol: Protocol) => {
@@ -255,90 +262,96 @@ function Place({ frame: { studyId, role }, projectId, person, start, refresh, po
     else setPractice(checked.protocol);
   };
 
-  if (viewing !== null && viewing !== base.number) {
-    return (
-      <VersionView
-        port={port}
-        studyId={studyId}
-        number={viewing}
-        current={base.number}
-        personId={person.id}
-        versionHref={versionHref}
-      />
-    );
-  }
-
-  if (practice) {
-    return <PracticeInterview studyId={studyId} protocol={practice} requestTurn={requestTurn} onBack={() => setPractice(null)} />;
-  }
+  const viewingEarlier = viewing !== null && viewing !== base.number;
+  const shownGround = canEdit && !viewingEarlier
+    ? studyGround(studyId, (practice ?? draft).ground ?? frame.ground)
+    : studyGround(studyId, base.protocol.ground ?? frame.ground);
 
   const expected = notice?.kind === 'stale' ? notice.current.revision : base.number;
   const { by } = base;
   const status = !dirty ? S.status.noChanges : kept === true ? S.status.keptInTab : kept === false ? S.status.notKept : S.status.unsaved;
 
   return (
-    <div>
-      {notice?.kind === 'stale' ? (
-        <p className="font-sans text-meta text-ink-700">{S.version.startedFrom(base.number)}</p>
-      ) : base.revision && by !== null ? (
-        <VersionLine version={base.number} by={by} at={base.revision.createdAt} />
-      ) : base.revision ? (
-        <p className="font-sans text-meta text-ink-500">{S.versions.row(base.number)}</p>
-      ) : (
-        <p className="font-sans text-meta text-ink-500">{S.version.notSaved}</p>
-      )}
-
-      {notice ? (
-        <div ref={noticeRef} tabIndex={-1} className="mt-6">
-          <PlaceNotice
-            notice={notice}
-            draft={draft}
-            personId={person.id}
-            onShow={(problem) => showProblem(problem, documentState)}
-            onDiscard={() => { clearDraft(storage, draftKey); setDraft(base.protocol); setNotice(null); }}
-            onCheck={() => void check()}
-            onRetry={() => void save(expected)}
-            onUseSaved={takeSaved}
-            onSaveMine={() => void save(expected)}
-            saving={saving}
-          />
-        </div>
-      ) : null}
-
-      <div className="mt-8 space-y-10">
-        <ProtocolDocument
+    <StudyFrame {...frame} ground={shownGround}>
+      {viewingEarlier ? (
+        <VersionView
+          port={port}
           studyId={studyId}
-          draft={draft}
-          change={change}
-          canEdit={canEdit}
+          number={viewing}
+          current={base.number}
           personId={person.id}
-          state={documentState}
-          offers={canEdit ? {
-            used: usedOffers,
-            onUsed: (offer) => {
-              const used = [...usedOffers, offer];
-              setUsedOffers(used);
-              writeUsedOffers(person.id, studyId, used);
-            },
-          } : undefined}
+          versionHref={versionHref}
         />
-        <VersionsSection port={port} studyId={studyId} current={base.number} versionHref={versionHref} />
-      </div>
-
-      {canEdit ? (
-        <ActionBar className="mt-12" status={status} outcome={savedMessage}>
-          <Button onClick={tryIt}>{S.actions.tryIt}</Button>
-          {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
-          {notice?.kind === 'stale' ? null : (
-            <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
-              {saving ? S.actions.saving : S.actions.save}
-            </Button>
-          )}
-        </ActionBar>
+      ) : practice ? (
+        <PracticeInterview studyId={studyId} protocol={practice} requestTurn={requestTurn} onBack={() => setPractice(null)} />
       ) : (
-        <div className="h-12" />
+        <div>
+          {notice?.kind === 'stale' ? (
+            <p className="font-sans text-meta text-ink-700">{S.version.startedFrom(base.number)}</p>
+          ) : base.revision && by !== null ? (
+            <VersionLine version={base.number} by={by} at={base.revision.createdAt} />
+          ) : base.revision ? (
+            <p className="font-sans text-meta text-ink-500">{S.versions.row(base.number)}</p>
+          ) : (
+            <p className="font-sans text-meta text-ink-500">{S.version.notSaved}</p>
+          )}
+
+          {notice ? (
+            <div ref={noticeRef} tabIndex={-1} className="mt-6">
+              <PlaceNotice
+                notice={notice}
+                draft={draft}
+                personId={person.id}
+                onShow={(problem) => showProblem(problem, documentState)}
+                onDiscard={discard}
+                onCheck={() => void check()}
+                onRetry={() => void save(expected)}
+                onUseSaved={takeSaved}
+                onSaveMine={() => void save(expected)}
+                saving={saving}
+              />
+            </div>
+          ) : null}
+
+          <div className="mt-8 space-y-10">
+            <ProtocolDocument
+              studyId={studyId}
+              draft={draft}
+              change={change}
+              canEdit={canEdit}
+              personId={person.id}
+              state={documentState}
+              offers={canEdit ? {
+                used: usedOffers,
+                onUsed: (offer) => {
+                  const used = [...usedOffers, offer];
+                  setUsedOffers(used);
+                  writeUsedOffers(person.id, studyId, used);
+                },
+              } : undefined}
+            />
+            <VersionsSection port={port} studyId={studyId} current={base.number} versionHref={versionHref} />
+          </div>
+
+          {canEdit ? (
+            <ActionBar className="mt-12" status={status} outcome={savedMessage}>
+              {dirty && !saving && notice?.kind !== 'stale' ? (
+                <Button variant="text" onClick={discard}>{S.actions.discardChanges}</Button>
+              ) : null}
+              <Button onClick={tryIt}>{S.actions.tryIt}</Button>
+              {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
+              {notice?.kind === 'stale' ? null : (
+                <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
+                  {saving ? S.actions.saving : S.actions.save}
+                </Button>
+              )}
+            </ActionBar>
+          ) : (
+            <div className="h-12" />
+          )}
+        </div>
       )}
-    </div>
+    </StudyFrame>
   );
 }
 

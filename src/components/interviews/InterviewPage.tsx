@@ -20,7 +20,7 @@ import type { Code } from '@/lib/protocol/types';
 import { targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
 import type { InterviewListItem, Transcript as StoredTranscript } from '@/lib/storage/methods';
 import { InterviewFacts } from './InterviewFacts';
-import { withPeople, type InterviewsPort, type StudyFound } from './port';
+import { listAllInterviews, withPeople, type InterviewsPort, type StudyFound } from './port';
 import { S } from './strings';
 import { V5Synthesis } from './V5Synthesis';
 
@@ -130,7 +130,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   }, [port, studyId]);
 
   const load = useCallback(async () => {
-    const [found, list] = await Promise.all([port.readInterview({ studyId, number }), port.listInterviews({ studyId })]);
+    const [found, list] = await Promise.all([port.readInterview({ studyId, number }), listAllInterviews(port, studyId)]);
     if (list.status === 'interviews') setNumbers(list.interviews.map((entry) => entry.number).sort((a, b) => a - b));
     if (found.status !== 'found') return setPage({ status: found.status });
     setPage({ status: 'found', interview: found.interview, transcript: found.transcript, all: positionsOf(found.transcript) });

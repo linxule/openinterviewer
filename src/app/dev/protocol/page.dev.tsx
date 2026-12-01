@@ -7,8 +7,8 @@
 //   &someone-first: another person saves before this person's first save
 
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useMemo } from 'react';
-import { NightToggle, Page, ResearcherScope, Wordmark } from '@/components/ui';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { NightToggle, Page, ResearcherScope, Wordmark, studyGround } from '@/components/ui';
 import { ProtocolPlace, protocolHeading } from '@/components/protocol/ProtocolPlace';
 import { devStudy, FIXTURES, scriptedTurn, VIEWERS, type Fixture, type Viewer } from './fixtures';
 
@@ -33,8 +33,32 @@ function DevProtocol() {
     else next.set('version', String(n));
     return `?${next.toString()}`;
   };
-  const current = study.start.status === 'found' ? study.start.current.revision : 0;
-  const name = study.start.status === 'found' ? study.start.current.protocol.name : study.start.protocol.name;
+  const initialProtocol = study.start.status === 'found' ? study.start.current.protocol : study.start.protocol;
+  const initialRevision = study.start.status === 'found' ? study.start.current.revision : 0;
+  const [savedHead, setSavedHead] = useState({
+    revision: initialRevision,
+    name: initialProtocol.name,
+    ground: studyGround(study.studyId, initialProtocol.ground),
+  });
+
+  useEffect(() => {
+    setSavedHead({
+      revision: initialRevision,
+      name: initialProtocol.name,
+      ground: studyGround(study.studyId, initialProtocol.ground),
+    });
+  }, [study.studyId, initialRevision, initialProtocol.name, initialProtocol.ground]);
+
+  const refresh = useCallback(() => {
+    void study.port.readStudy({ studyId: study.studyId }).then((reply) => {
+      if (reply.status !== 'found') return;
+      setSavedHead({
+        revision: reply.current.revision,
+        name: reply.current.protocol.name,
+        ground: studyGround(study.studyId, reply.current.protocol.ground),
+      });
+    });
+  }, [study]);
 
   return (
     <ResearcherScope>
@@ -52,16 +76,19 @@ function DevProtocol() {
           key={`${fixture}-${viewer}-${run}-${someoneFirst}`}
           frame={{
             studyId: study.studyId,
-            studyName: name,
+            studyName: savedHead.name,
+            ground: savedHead.ground,
             project: study.project,
             place: 'protocol',
-            heading: protocolHeading(version, current),
+            heading: protocolHeading(version, savedHead.revision),
             role: study.role,
-            state: current > 0 ? 'Taking participants' : undefined,
+            state: savedHead.revision > 0 ? 'Taking participants' : undefined,
+            unsaved: savedHead.revision === 0,
           }}
           projectId={study.project.id}
           person={study.person}
           start={study.start}
+          refresh={refresh}
           port={study.port}
           versionHref={versionHref}
           viewing={version}
