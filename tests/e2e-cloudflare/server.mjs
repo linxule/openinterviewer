@@ -272,6 +272,9 @@ const server = http.createServer(async (req, res) => {
     if (value === undefined || name === 'host' || name === 'connection') continue;
     headers.set(name, Array.isArray(value) ? value.join(', ') : value);
   }
+  if (headers.get('origin') === incoming.origin) {
+    headers.set('origin', harnessOrigin);
+  }
   const cookies = cookieMap(req.headers.cookie);
 
   if (incoming.pathname.startsWith('/api/operator/') && headers.get('x-oi-e2e-operator') === '1') {

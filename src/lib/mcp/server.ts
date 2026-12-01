@@ -110,7 +110,8 @@ export async function postMcp(request: Request) {
   if (auth.status !== 'person') return noStoreJson({ status: 'unavailable' }, 503);
   // A browser origin cannot borrow a loopback persona or ambient Access sign-in.
   const origin = request.headers.get('origin');
-  if (origin !== null && origin !== new URL(request.url).origin) return noStoreJson({ status: 'forbidden' }, 403);
+  const expectedOrigin = currentWorkerInvocation()?.requestOrigin ?? new URL(request.url).origin;
+  if (origin !== null && origin !== expectedOrigin) return noStoreJson({ status: 'forbidden' }, 403);
 
   const body = await readBoundedBytes(request, MAX_BODY_BYTES);
   if (!body.ok) return noStoreJson(failure(null, -32700, body.status === 413 ? 'Request body too large' : 'Parse error'), body.status);

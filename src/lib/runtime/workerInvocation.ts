@@ -17,6 +17,7 @@ export type WorkerEnv = Readonly<Record<string, unknown>>;
 export type WorkerInvocation = {
   env: WorkerEnv;
   identity: AdmissionIdentity | null;
+  requestOrigin?: string | null;
 };
 
 export const WORKER_INVOCATION_ACCESSOR = Symbol.for('openinterviewer.worker-invocation');

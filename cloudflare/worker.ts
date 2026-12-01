@@ -29,7 +29,11 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const workerEnv = env as unknown as Record<string, unknown>;
     const identity = cloudflareAdmissionIdentity(request.headers);
-    const invocation: WorkerInvocation = { env: workerEnv, identity };
+    const invocation: WorkerInvocation = {
+      env: workerEnv,
+      identity,
+      requestOrigin: new URL(request.url).origin,
+    };
     return invocations.run(invocation, () =>
       (openNext as OpenNextHandler).fetch(withoutInternalHeaders(request), env, ctx),
     );

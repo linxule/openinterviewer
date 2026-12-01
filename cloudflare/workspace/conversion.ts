@@ -191,13 +191,23 @@ const dropFiveX = statementsStep('drop what only 5.x read', [
 
 /** No 6.0 scheduler runs 5.x jobs. Preserve their outcome on both the job and the interview, without dispatching. */
 export function retireLegacyAnalysis(sql: SqlStorage, now: number): number {
-  const jobs = sql.exec(`UPDATE analysis_jobs SET state = 'recovery-required', failure_kind = 'timeout',
-    terminal_at = ?, terminal_receipt_json = json_object('claimNonce', NULL, 'state', 'recovery-required', 'at', ?),
-    next_due_at = NULL, dispatch_state = 'none', claim_nonce = NULL, claim_expires_at = NULL, updated_at = ?
-    WHERE state IN ('pending', 'claimed', 'started')`, now, now, now).rowsWritten;
-  const analyses = sql.exec(`UPDATE analysis SET status = 'failed', failure_kind = 'timeout', recovery_required = 1, updated_at = ?
-    WHERE status IN ('pending', 'running')`, now).rowsWritten;
-  if (jobs || analyses) bumpMutationSeq(sql, now);
+  const jobs = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM analysis_jobs WHERE state IN ('pending', 'claimed', 'started')`)
+    .one().n;
+  const analyses = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM analysis WHERE status IN ('pending', 'running')`)
+    .one().n;
+  if (jobs > 0) {
+    sql.exec(`UPDATE analysis_jobs SET state = 'recovery-required', failure_kind = 'timeout',
+      terminal_at = ?, terminal_receipt_json = json_object('claimNonce', NULL, 'state', 'recovery-required', 'at', ?),
+      next_due_at = NULL, dispatch_state = 'none', claim_nonce = NULL, claim_expires_at = NULL, updated_at = ?
+      WHERE state IN ('pending', 'claimed', 'started')`, now, now, now);
+  }
+  if (analyses > 0) {
+    sql.exec(`UPDATE analysis SET status = 'failed', failure_kind = 'timeout', recovery_required = 1, updated_at = ?
+      WHERE status IN ('pending', 'running')`, now);
+  }
+  if (jobs > 0 || analyses > 0) bumpMutationSeq(sql, now);
   return jobs;
 }
 

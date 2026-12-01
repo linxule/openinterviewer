@@ -21,7 +21,8 @@ import { currentWorkerInvocation, type WorkerEnv } from './runtime/workerInvocat
 
 export function researcherMutationRefusal(request: Request) {
   const origin = request.headers.get('origin');
-  if (origin !== null && origin !== new URL(request.url).origin) {
+  const expectedOrigin = currentWorkerInvocation()?.requestOrigin ?? new URL(request.url).origin;
+  if (origin !== null && origin !== expectedOrigin) {
     return noStoreJson({ status: 'forbidden', error: 'Cross-origin request refused.' }, 403);
   }
   if (request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
