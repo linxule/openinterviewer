@@ -491,13 +491,26 @@ describe('operational backup import', () => {
 
     const dangling = new BackupWriter({ schemaVersion: 4, formatVersion: 4, sourceWorkspaceId: testEnv.WORKSPACE_ID, exportedAt: NOW, watermark });
     const danglingMeta = await dangling.chunk('workspace_meta', [metaFor(OLD_EPOCH)], watermark);
+    const validStudy = await dangling.chunk('studies', [{
+      id: 's-valid', config_json: '{"id":"s-valid","name":"Valid"}', revision: 1, created_at: NOW, updated_at: NOW,
+      interview_count: 0, is_locked: 0, sample_fixture: 0,
+    }], watermark);
     const orphan = await dangling.chunk('interviews', [{
       id: 'iv-orphan', study_id: 's-missing', record_json: interviewRecord('iv-orphan', 's-missing'), fingerprint: 'a'.repeat(64),
       created_at: NOW, completed_at: NOW, participant_session_id: null, link_id: null, sample_fixture: 0, study_revision: null,
     }], watermark);
     const danglingManifest = (await dangling.finish()).manifest.manifest;
     expect(await importChunk(danglingManifest, danglingMeta)).toMatchObject({ status: 'accepted' });
+    expect(await importChunk(danglingManifest, validStudy)).toMatchObject({ status: 'accepted' });
     expect(await importChunk(danglingManifest, orphan)).toMatchObject({ status: 'accepted' });
+    expect(await importChunk(danglingManifest, null, true))
+      .toEqual({ status: 'rejected', errorClass: 'reference-invalid', counts: { 'interviews.study_id': 1 } });
+    await withSql((sql) => {
+      expect(sql.exec('SELECT id FROM studies').toArray()).toEqual([]);
+      expect(sql.exec('SELECT id FROM projects').toArray()).toEqual([]);
+      expect(sql.exec('SELECT study_id FROM study_revisions').toArray()).toEqual([]);
+      expect(sql.exec('SELECT id FROM _import_studies').toArray()).toEqual([{ id: 's-valid' }]);
+    });
     expect(await importChunk(danglingManifest, null, true))
       .toEqual({ status: 'rejected', errorClass: 'reference-invalid', counts: { 'interviews.study_id': 1 } });
     expect(await transition('recovery', 'open')).toEqual({ status: 'held', reason: 'recovery-epoch-mismatch' });
@@ -520,13 +533,13 @@ describe('operational backup import', () => {
     }
     const a = await backupAt(1, PAST);
     const b = await backupAt(2, FUTURE);
-    expect(await importChunk(a.manifest, a.meta)).toMatchObject({ status: 'accepted', duplicate: false });
-
-    const before = await workspaceStub().exportBackupPage({ watermark: null, family: 'studies', cursor: null, pageSize: 10 }) as BackupPage;
+    const page = { watermark: null, family: 'studies', cursor: null, pageSize: 10 };
+    const before = await workspaceStub().exportBackupPage(page) as BackupPage;
     expect(before.status).toBe('ok');
+    expect(await importChunk(a.manifest, a.meta)).toMatchObject({ status: 'accepted', duplicate: false });
     expect(await importChunk(a.manifest, a.studies)).toMatchObject({ status: 'accepted', duplicate: false });
-    expect(await workspaceStub().exportBackupPage({ watermark: before.watermark!, family: 'studies', cursor: null, pageSize: 10 }))
-      .toEqual({ status: 'watermark-changed' });
+    expect(await workspaceStub().exportBackupPage(page)).toEqual({ status: 'not-frozen' });
+    expect(await workspaceStub().exportBackupPage({ ...page, watermark: before.watermark! })).toEqual({ status: 'not-frozen' });
 
     expect(await importChunk(b.manifest, b.consents)).toEqual({ status: 'rejected', errorClass: 'manifest-mismatch' });
     expect(await importChunk(a.manifest, b.consents)).toEqual({ status: 'rejected', errorClass: 'checksum-mismatch', counts: { rows: 1 } });

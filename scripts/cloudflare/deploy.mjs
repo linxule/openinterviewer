@@ -42,6 +42,7 @@ import {
   isMain,
 } from './lib.mjs';
 import {
+  customWorkersDevProblem,
   ACCESS_AUD_PATTERN,
   ACCESS_TEAM_DOMAIN_PATTERN,
   ACCOUNT_ID_PATTERN,
@@ -197,6 +198,8 @@ export function installationConfigProblems(template, install, { bootstrap = fals
   problems.push(...gatewayVarProblems(install.vars));
   problems.push(...accessVarProblems(install.vars));
   problems.push(...bootstrapProblems(install.vars, { bootstrap }));
+  const alternateHost = !bootstrap && customWorkersDevProblem(install);
+  if (alternateHost) problems.push(alternateHost);
   return problems;
 }
 

@@ -119,6 +119,13 @@ describe('execution limits', () => {
     await expect(run('return "x".repeat(1e9)')).rejects.toThrow(/limit|large/i);
     await expect(run('return new RegExp("(a+)+")')).rejects.toThrow(/Repeated groups/);
   });
+  it('charges an interpreter step for each property copied by object spread', async () => {
+    expect((await run('return { ..."ab", ...[1], ...{ c: 2 } };')).result).toEqual({ 0: 1, 1: 'b', c: 2 });
+    await expect(run('const copy = { ...args.text }; return true;', { text: 'a'.repeat(LIMITS.maxSteps) }))
+      .rejects.toThrow('maxSteps');
+    await expect(run('const { ...copy } = args.items; return true;', { items: Array<number>(LIMITS.maxSteps).fill(1) }))
+      .rejects.toThrow('maxSteps');
+  });
   it('bounds result and log bytes including multibyte and exponentially shared JSON values', async () => {
     await expect(run('return "猫".repeat(90000)')).rejects.toThrow('maxResultBytes');
     await expect(run('console.log("猫".repeat(11000))')).rejects.toThrow('maxLogBytes');

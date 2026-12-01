@@ -54,6 +54,7 @@ export async function ensureProject(page: Page, name = `Project ${Date.now()}`):
   const openCreate = page.getByRole('button', { name: 'Create project', exact: true });
   // When no project exists yet, the form is already open with a submit button; when projects exist, the button opens the form first.
   const nameInput = page.getByLabel('Project name', { exact: true });
+  await expect(nameInput.or(openCreate).first()).toBeVisible();
   if (!(await nameInput.isVisible())) {
     await openCreate.click();
   }

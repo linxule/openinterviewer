@@ -8,15 +8,14 @@ import type { AIProviderKeys } from '@/lib/providers';
 import { resolveProviderRoute } from '@/lib/providers/endpoint';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
-import { resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
+import { researcherMutationRefusal, resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
 import { personAiCounters } from '@/lib/researcherAiBudget';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
-import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
+import { createDurableWorkspaceMethods, createDurableWorkspaceStore } from '@/lib/storage/durableObject';
 import type { WorkspaceMethods } from '@/lib/storage/methods';
 import {
   durableWorkspaceSettings,
-  resolveWorkspaceStore,
   WorkspaceStoreUnavailableError,
 } from '@/lib/storage/resolve';
 import { mapReadinessHold } from '@/lib/storeResponses';
@@ -29,6 +28,7 @@ type ResolvedAnalysisRoute =
       store: WorkspaceStorePort;
       methods: WorkspaceMethods;
       keys: AIProviderKeys;
+      receiptSecret: string;
     }
   | { ok: false; response: NextResponse };
 
@@ -73,14 +73,16 @@ async function resolveAnalysisRoute(
   }
 
   try {
-    const store = resolveWorkspaceStore();
-    const methods = createDurableWorkspaceMethods(durableWorkspaceSettings());
+    const settings = durableWorkspaceSettings();
+    const store = createDurableWorkspaceStore(settings);
+    const methods = createDurableWorkspaceMethods(settings);
     return {
       ok: true,
       actor: auth.actor,
       store,
       methods,
       keys: providerKeysFromEnv(env),
+      receiptSecret: settings.rateLimitSalt,
     };
   } catch (error) {
     if (error instanceof WorkspaceStoreUnavailableError) {
@@ -123,6 +125,10 @@ export function withResearcherRoute<T>(options: ResearcherRoute<T>) {
   const { route, method } = options;
   return async (request: Request, context?: { params: Promise<{ id: string }> }): Promise<NextResponse> => {
     try {
+      if (method !== 'GET') {
+        const refused = researcherMutationRefusal(request);
+        if (refused) return refused;
+      }
       const resolved = await resolveAnalysisRoute(request, route, method);
       if (!resolved.ok) return resolved.response;
       const studyId = (await context?.params)?.id ?? new URL(request.url).pathname.split('/')[3] ?? '';

@@ -183,6 +183,23 @@ export function validateAccessSettings({ teamDomain, aud, operatorAud }) {
   return { teamDomain: validTeam, aud: validAud, operatorAud: validOperatorAud };
 }
 
+/** Read Access identity from the receipt, or supply what a pre-Access receipt could not record. Never change its identity. */
+export function receiptAccess(options, recorded) {
+  const { 'access-team-domain': teamDomain, 'access-aud': aud, 'access-operator-aud': operatorAud } = options;
+  if (teamDomain === undefined && aud === undefined && operatorAud === undefined) return recorded;
+  const access = validateAccessSettings({
+    teamDomain: teamDomain ?? recorded?.teamDomain,
+    aud: aud ?? recorded?.aud,
+    operatorAud: operatorAud ?? recorded?.operatorAud,
+  });
+  if (recorded && Object.keys(access).some((key) => recorded[key] !== access[key])) {
+    throw new InstallerError('the Cloudflare Access settings differ from the receipt', {
+      exitCode: REFUSED, hints: ['Change Cloudflare Access settings on a completed installation with update --change-access.'],
+    });
+  }
+  return access;
+}
+
 export function validateJurisdiction(value) {
   if (!Object.hasOwn(JURISDICTIONS, value)) {
     throw new InstallerError('--jurisdiction must be eu, fedramp or none', { exitCode: REFUSED });
@@ -257,8 +274,10 @@ export function isWorkersDevOrigin(origin) {
 
 /** Only a configured custom origin needs the alternate hostname closed. */
 export function customWorkersDevProblem(config) {
-  const origin = URL.parse(config.vars?.APP_BASE_URL);
-  return config.workers_dev === true && origin?.protocol === 'https:' && !isWorkersDevOrigin(origin)
+  if (config.workers_dev === false) return null;
+  let origin;
+  try { origin = validateOrigin(config.vars?.APP_BASE_URL); } catch { return null; }
+  return !isWorkersDevOrigin(origin)
     ? 'Set workers_dev to false for a custom APP_BASE_URL so the alternate hostname cannot bypass Access.'
     : null;
 }

@@ -12,7 +12,7 @@ Draining avoids these problems in the first minutes after the update:
 
 - a participant who finishes an interview sees the save fail and has to try again
 - a participant's save or a researcher's new study, sent on 5.4.x without an answer and sent again on 6.0.0, is refused as a different request
-- an analysis can end as failed. It succeeds when it is run again
+- a 5.x analysis still pending, claimed or started is marked as needing recovery. It does not restart automatically. The researcher can request a new reading in 6.0
 - an interview whose participant consented on 5.4.x and finished on 6.0.0 does not keep the 5.4.x record of what its consent notice named
 
 The [6.0.0 release notes](../releases/v6.0.0.md) list what changes for researchers, operators and participants.
@@ -42,7 +42,7 @@ From the 6.0.0 checkout, run:
 npm run setup:cloudflare -- verify --install acme --env production --state-dir /path/to/oi-5.4.6/cloudflare/installations
 ```
 
-If the installation uses the gateway, `verify` runs its checks and prints a result. A line starting `i config.template` is expected: the installation config is updated during the upgrade.
+If the installation uses the gateway, `verify` runs its checks. Before the upgrade, a 5.4.x receipt without Access settings reports a config mismatch, and the installation config can differ from the 6.0 template. The upgrade supplies those settings. The gateway checks are separate.
 
 If it does not, `verify` exits 2 with:
 
@@ -109,10 +109,13 @@ If the `promote-cloudflare` job deploys your installation, store its config agai
 Do this after any switch to the gateway, and before you start the workflow for 6.0.0:
 
 ```bash
-npm run setup:cloudflare -- config --install acme --env production --state-dir /path/to/oi-5.4.6/cloudflare/installations
+npm run setup:cloudflare -- config --install acme --env production \
+  --access-team-domain acme.cloudflareaccess.com \
+  --access-aud <researcher-app-aud> --access-operator-aud <operator-app-aud> \
+  --state-dir /path/to/oi-5.4.6/cloudflare/installations
 ```
 
-It prints the path of the file it wrote. Replace the `CLOUDFLARE_INSTALL_CONFIG` variable in the `cloudflare-production` environment with that file's contents. `config` deploys nothing.
+The three Access settings supply what the 5.4.x receipt did not record; the receipt itself stays unchanged. The command prints the config file's path. Replace the `CLOUDFLARE_INSTALL_CONFIG` variable in the `cloudflare-production` environment with that file's contents. `config` deploys nothing.
 
 ## Tell your researchers what will change
 
@@ -151,7 +154,7 @@ Run the operator commands from the checkout the step names. Both checkouts have 
    npm run operator:cloudflare -- maintenance draining --expected-state open --expected-version <version> --origin https://<installation>
    ```
 
-3. Wait until no interview is in progress. A participant session lasts up to 4 hours, so wait 4 hours from the move to `draining` to be sure. Run `status` until `jobs.claimed` and `jobs.started` are also 0.
+3. Wait until no interview is in progress. A participant session lasts up to 4 hours, so wait 4 hours from the move to `draining` to be sure. Run `status` until `jobs.pending`, `jobs.claimed` and `jobs.started` are all 0.
 4. Move the workspace store to `frozen`:
 
    ```bash
@@ -215,7 +218,7 @@ If GitHub Actions deploys your installation, replace step 6: start the `CI` work
    npm run setup:cloudflare -- verify --install acme --env production --state-dir /path/to/oi-5.4.6/cloudflare/installations
    ```
 
-   It must end with `Result: READY`, and the `gateway.settings` and `gateway.logs` lines must pass. For an installation deployed by GitHub Actions, run `verify --config <file>` instead, then `verify --install` with the management token to check the gateway.
+   It must end with `Result: READY`, and the `gateway.settings` and `gateway.logs` lines must pass. For an installation deployed by GitHub Actions, check the deployed file with `verify --config <file>`. To check the gateway too, run the `verify --install` command above with the management token and the same `--access-team-domain`, `--access-aud` and `--access-operator-aud` you supplied to `config`.
 2. Sign in, open a study and check that its interviews and analyses are there. Do not start a new interview on production to test it.
 
 From now on, use the 6.0.0 checkout and the [operator runbook](runbook.md). To stop passing `--state-dir`, copy the `acme-production` folder into the 6.0.0 checkout's `cloudflare/installations/` folder.

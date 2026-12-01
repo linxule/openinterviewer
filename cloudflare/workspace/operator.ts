@@ -64,7 +64,8 @@ import { projectProtocol } from '../../src/lib/protocol/project';
 import { storedModelOf } from '../../src/lib/protocol/upgrade';
 import { targetKey, type DecisionTarget, type MemoTarget } from '../../src/lib/reading/types';
 import { readJob, readRun, settleJob, settleRunTerminal, type JobRow, type RunRow } from './analysis';
-import { CONVERSION_VERSION, UNFILED_PROJECT_NAME, conversionInputsFromEnv } from './conversion';
+import { tableExists } from './migrate';
+import { CONVERSION_VERSION, UNFILED_PROJECT_NAME, conversionInputsFromEnv, retireLegacyAnalysis } from './conversion';
 import { runningCalls } from './conversation';
 import type { StudyConfig } from '../../src/types';
 
@@ -294,36 +295,16 @@ function settleRunRecoveryRequired(sql: SqlStorage, run: RunRow, now: number): v
 
 /**
  * Explicit classification of in-flight attempts before freezing:
- * an unstarted claim returns to pending with its claim cleared (the
- * scheduler's next reservation charges its one dispatch-budget unit); a
- * started attempt's paid outcome is uncertain, so it becomes
- * recovery-required. Nothing is inferred from elapsed time.
+ * only an unstarted 6.0 run returns to its scheduler. A legacy job
+ * has no scheduler here, and a started run may have reached its provider;
+ * both need explicit recovery.
  */
 function classifyInFlight(sql: SqlStorage, now: number, dueAt: number): InFlightCounts {
   const counts: InFlightCounts = { claimed: 0, started: 0 };
   for (const job of jobsInStates(sql, ['claimed', 'started'])) {
-    if (job.state === 'started') {
-      settleRecoveryRequired(sql, job, now);
-      counts.started += 1;
-      continue;
-    }
-    sql.exec(
-      `UPDATE analysis_jobs
-          SET state = 'pending', claim_nonce = NULL, claimed_at = NULL, claim_expires_at = NULL,
-              dispatch_state = 'unsent', next_due_at = ?, updated_at = ?
-        WHERE job_id = ?`,
-      dueAt,
-      now,
-      job.job_id,
-    );
-    sql.exec(
-      `UPDATE analysis SET status = 'pending', updated_at = ? WHERE interview_id = ? AND current_generation = ?`,
-      now,
-      job.interview_id,
-      job.generation,
-    );
-    bumpMutationSeq(sql, now);
-    counts.claimed += 1;
+    settleRecoveryRequired(sql, job, now);
+    if (job.state === 'started') counts.started += 1;
+    else counts.claimed += 1;
   }
   for (const run of runsInStates(sql, ['claimed', 'started'])) {
     if (run.state === 'started') {
@@ -521,6 +502,7 @@ export async function exportBackupPage(ws: WorkspaceContext, input: Rpc.BackupPa
     if (!checked.ok) return { status: 'held', reason: checked.reason };
     const { meta } = checked;
     if (meta.maintenanceState !== 'frozen' && meta.maintenanceState !== 'recovery') return { status: 'not-frozen' };
+    if (meta.maintenanceState === 'recovery' && importProgress(ws.sql).status === 'in-progress') return { status: 'not-frozen' };
     const watermark = { maintenanceVersion: meta.maintenanceVersion, mutationSeq: meta.mutationSeq };
     if (input?.watermark !== null) {
       const presented = input?.watermark;
@@ -689,10 +671,6 @@ function dropLegacyStagingTables(sql: SqlStorage): void {
   sql.exec('DROP TABLE IF EXISTS _import_studies');
   sql.exec('DROP TABLE IF EXISTS _import_study_projects');
   sql.exec('DROP TABLE IF EXISTS _import_consents');
-}
-
-function tableExists(sql: SqlStorage, name: string): boolean {
-  return sql.exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`, name).toArray().length > 0;
 }
 
 function keyExists(
@@ -897,6 +875,11 @@ export function danglingReferences(sql: SqlStorage): Record<string, number> {
   return dangling;
 }
 
+/** Returning a refusal would commit the conversion. Carry it out through the transaction's rollback path. */
+class FinalizeRefusal extends Error {
+  constructor(readonly outcome: Rpc.BackupImportOutcome) { super('Import not finalized'); }
+}
+
 function finalizeImport(ws: WorkspaceContext, manifest: BackupManifest, manifestDigest: string, now: number): Rpc.BackupImportOutcome {
   const accepted = acceptedChunks(ws.sql);
   const expectedFamilies = backupFamiliesForVersion(manifest.formatVersion) ?? BACKUP_FAMILY_NAMES;
@@ -975,7 +958,9 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
       if (input.finalize) {
         if (progress.status === 'none') return reject('chunk-missing', { chunks: 0 });
         if (progress.status === 'finalized') return { status: 'finalized', counts: progress.counts };
-        return finalizeImport(ws, manifest, manifestDigest, input.now);
+        const outcome = finalizeImport(ws, manifest, manifestDigest, input.now);
+        if (outcome.status !== 'finalized') throw new FinalizeRefusal(outcome);
+        return outcome;
       }
       if (!chunk || !family || computed === null) return reject('request-invalid');
 
@@ -1074,6 +1059,7 @@ export async function importBackupChunk(ws: WorkspaceContext, input: Rpc.BackupI
       return { status: 'accepted', family: family.name, index: chunk.index, duplicate: false };
     });
   } catch (error) {
+    if (error instanceof FinalizeRefusal) return error.outcome;
     // The chunk's transaction rolled back. A constraint violation is a
     // property of the rows; anything else leaves the outcome unknown, and a
     // replay of the same (family, index) is safe either way.
@@ -1122,15 +1108,14 @@ export async function activateRecoveryEpoch(ws: WorkspaceContext, input: Rpc.Act
       }
       // Restored start markers may have been rewound: every nonterminal
       // generation's paid outcome is uncertain, so none resumes automatically.
-      const restored = jobsInStates(ws.sql, ['pending', 'claimed', 'started']);
-      for (const job of restored) settleRecoveryRequired(ws.sql, job, now);
+      const legacyJobs = retireLegacyAnalysis(ws.sql, now);
       const restoredRuns = runsInStates(ws.sql, ['pending', 'claimed', 'started']);
       for (const run of restoredRuns) settleRunRecoveryRequired(ws.sql, run, now);
       // A restored notebook reservation may have reached its provider before
       // the snapshot. Never resume or repeat it automatically. A signed,
       // known-result receipt can still settle this exact attempt save-only.
       const reconciledExplorations = classifyExplorations(ws.sql, now, 'restored-attempt');
-      const reconciledJobs = restored.length + restoredRuns.length;
+      const reconciledJobs = legacyJobs + restoredRuns.length;
       ws.sql.exec(`UPDATE workspace_meta SET activated_epoch = ?, updated_at = ? WHERE singleton = 1`, configured, now);
       // workspace_meta changed: a backup taken in recovery must see a new watermark.
       bumpMutationSeq(ws.sql, now);

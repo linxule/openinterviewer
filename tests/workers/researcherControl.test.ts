@@ -17,6 +17,8 @@ beforeEach(async () => {
   await resetWorkspace();
 });
 
+const byOwner = <T>(input: T) => ({ actor: OWNER_ACTOR, input });
+
 async function notebook() {
   const seeded = await seedInterview();
   const answer: ExplorationAnswer = {
@@ -72,7 +74,7 @@ function loseCommittedReply(method: string) {
     workspaceId: testEnv.WORKSPACE_ID,
     jurisdiction: '',
     rateLimitSalt: 'synthetic-notebook-fault-salt',
-  }).exploration!;
+  }).exploration(OWNER_ACTOR);
 }
 
 describe('researcher control and durable notebooks', () => {
@@ -113,14 +115,14 @@ describe('researcher control and durable notebooks', () => {
     const { reservation, studyId, answer } = await notebook();
     const stored = { ...answer, promptVersion: 1, question: 'Q'.repeat(MAX_EXPLORATION_QUESTION_CHARS + 1) };
     const store = workspaceStub();
-    expect(await store.reserveExploration({ ...reservation, answer: stored })).toEqual({ status: 'unavailable' });
-    expect((await store.reserveExploration(reservation)).status).toBe('created');
+    expect(await store.reserveExploration(byOwner({ ...reservation, answer: stored }))).toEqual({ status: 'unavailable' });
+    expect((await store.reserveExploration(byOwner(reservation))).status).toBe('created');
     await sql('UPDATE exploration_answers SET record_json = ? WHERE id = ?', JSON.stringify({ ...stored, unknownField: true }), answer.id);
 
     const client = createDurableWorkspaceStore({
       namespace: testEnv.WORKSPACE_STORE, workspaceId: testEnv.WORKSPACE_ID,
       jurisdiction: '', rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
-    }).exploration;
+    }).exploration(OWNER_ACTOR);
     const identity = { studyId, answerId: answer.id };
     expect(await client.get(identity)).toEqual({ status: 'found', answer: stored });
     expect(await client.lookup({ studyId, keyDigest: reservation.keyDigest, requestFingerprint: answer.requestFingerprint }))
@@ -134,9 +136,9 @@ describe('researcher control and durable notebooks', () => {
 
   it('reservation replay returns its original attempt after refresh/eviction and rejects fingerprint reuse', async () => {
     const { reservation, studyId, answer } = await notebook();
-    expect(await workspaceStub().reserveExploration(reservation)).toEqual({ status: 'created', answer });
+    expect(await workspaceStub().reserveExploration(byOwner(reservation))).toEqual({ status: 'created', answer });
     await evictDurableObject(workspaceStub());
-    expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, id: crypto.randomUUID() } })).toEqual({ status: 'replay', answer });
+    expect(await workspaceStub().reserveExploration(byOwner({ ...reservation, answer: { ...answer, id: crypto.randomUUID() } }))).toEqual({ status: 'replay', answer });
     expect(await workspaceStub().saveRevision({
       actor: OWNER_ACTOR,
       studyId,
@@ -145,11 +147,41 @@ describe('researcher control and durable notebooks', () => {
       idempotencyKey: 'edit-after-answer-01',
       now: T0 + 1,
     })).toMatchObject({ status: 'saved', revision: 2 });
-    expect(await workspaceStub().lookupExploration({ studyId, keyDigest: reservation.keyDigest, requestFingerprint: answer.requestFingerprint })).toEqual({ status: 'found', answer });
-    expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, requestFingerprint: randomHex64() } })).toEqual({ status: 'key-reuse' });
-    expect(await workspaceStub().listExplorations({ studyId, maximum: 500 })).toEqual({ status: 'ok', answers: [answer] });
+    expect(await workspaceStub().lookupExploration(byOwner({ studyId, keyDigest: reservation.keyDigest, requestFingerprint: answer.requestFingerprint }))).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().reserveExploration(byOwner({ ...reservation, answer: { ...answer, requestFingerprint: randomHex64() } }))).toEqual({ status: 'key-reuse' });
+    expect(await workspaceStub().listExplorations(byOwner({ studyId, maximum: 500 }))).toEqual({ status: 'ok', answers: [answer] });
     expect(await count('exploration_answers')).toBe(1);
     expect(await count('budget_windows')).toBe(0);
+  });
+
+  it('checks current project authority on notebook reads, reservation replays and settlement', async () => {
+    const { answer, reservation, studyId } = await notebook();
+    const actor = { kind: 'person', email: 'collaborator@example.test' } as const;
+    const stub = workspaceStub();
+    const added = await stub.addMember({ actor: OWNER_ACTOR, projectId: DEFAULT_PROJECT_ID, email: actor.email, role: 'write', now: T0 });
+    if (added.status !== 'added') throw new Error(added.status);
+    const client = createDurableWorkspaceStore({
+      namespace: testEnv.WORKSPACE_STORE, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: 'synthetic-salt',
+    }).exploration(actor);
+    expect(await client.reserve(reservation)).toMatchObject({ status: 'created' });
+    const id = { studyId, answerId: answer.id, requestFingerprint: answer.requestFingerprint };
+    await stub.removeMember({ actor: OWNER_ACTOR, projectId: DEFAULT_PROJECT_ID, personId: added.person.id });
+    expect(await client.lookup({ studyId, keyDigest: reservation.keyDigest, requestFingerprint: id.requestFingerprint })).toEqual({ status: 'study-not-found' });
+    expect(await client.list({ studyId, maximum: 10 })).toEqual({ status: 'study-not-found' });
+    expect(await client.get({ studyId, answerId: id.answerId })).toEqual({ status: 'study-not-found' });
+    expect(await client.reserve(reservation)).toEqual({ status: 'study-not-found' });
+    expect(await client.complete({ ...id, result: RESULT, execution: EXECUTION, now: T0 + 1 })).toEqual({ status: 'study-not-found' });
+    expect(await client.fail({ ...id, status: 'failed', failureKind: 'storage', now: T0 + 1 })).toEqual({ status: 'study-not-found' });
+  });
+
+  it('retires receipts for an interview’s notebook answers when the interview is removed', async () => {
+    const { reservation, interviewId } = await notebook();
+    const stub = workspaceStub();
+    expect(await stub.reserveExploration(byOwner(reservation))).toMatchObject({ status: 'created' });
+    expect(await stub.deleteInterview({ actor: OWNER_ACTOR, interviewId, now: T0 + 1 })).toMatchObject({ status: 'deleted' });
+    expect(await sql(`SELECT disposition, result_json FROM idempotency_receipts WHERE operation_family = 'exploration' AND key_digest = ?`, reservation.keyDigest))
+      .toEqual([{ disposition: 'deleted', result_json: null }]);
+    expect(await runInDurableObject(stub, (_instance, state) => danglingReferences(state.storage.sql))).toEqual({});
   });
 
   it('a notebook receipt write failure rolls back reservation content and permits one same-key retry', async () => {
@@ -157,13 +189,13 @@ describe('researcher control and durable notebooks', () => {
     const before = await mutationSeq();
     await sql(`CREATE TRIGGER notebook_fail_receipt BEFORE INSERT ON idempotency_receipts
       WHEN NEW.operation_family = 'exploration' BEGIN SELECT RAISE(ABORT, 'synthetic receipt write failure'); END`);
-    expect(await workspaceStub().reserveExploration(reservation)).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().reserveExploration(byOwner(reservation))).toEqual({ status: 'unavailable' });
     expect(await count('exploration_answers')).toBe(0);
     expect(await count('idempotency_receipts', "operation_family = 'exploration'")).toBe(0);
     expect(await mutationSeq()).toBe(before);
     await sql('DROP TRIGGER notebook_fail_receipt');
-    expect(await workspaceStub().reserveExploration(reservation)).toEqual({ status: 'created', answer });
-    expect(await workspaceStub().reserveExploration(reservation)).toEqual({ status: 'replay', answer });
+    expect(await workspaceStub().reserveExploration(byOwner(reservation))).toEqual({ status: 'created', answer });
+    expect(await workspaceStub().reserveExploration(byOwner(reservation))).toEqual({ status: 'replay', answer });
     expect(await count('exploration_answers')).toBe(1);
     expect(await count('budget_windows')).toBe(0);
   });
@@ -183,22 +215,22 @@ describe('researcher control and durable notebooks', () => {
 
   it('a mutation-sequence failure rolls back both notebook completion and failure settlement', async () => {
     const { reservation, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     const before = await mutationSeq();
     const identity = { studyId: answer.studyId, answerId: answer.id, requestFingerprint: answer.requestFingerprint };
     await sql(`CREATE TRIGGER notebook_fail_mutation BEFORE UPDATE OF mutation_seq ON workspace_meta
       BEGIN SELECT RAISE(ABORT, 'synthetic mutation write failure'); END`);
-    expect(await workspaceStub().completeExploration({ ...identity, result: RESULT, execution: EXECUTION, now: T0 + 1 })).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().failExploration({ ...identity, status: 'failed', failureKind: 'provider', now: T0 + 1 })).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().getExploration(identity)).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().completeExploration(byOwner({ ...identity, result: RESULT, execution: EXECUTION, now: T0 + 1 }))).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().failExploration(byOwner({ ...identity, status: 'failed', failureKind: 'provider', now: T0 + 1 }))).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().getExploration(byOwner(identity))).toEqual({ status: 'found', answer });
     expect(await mutationSeq()).toBe(before);
     await sql('DROP TRIGGER notebook_fail_mutation');
-    expect(await workspaceStub().completeExploration({ ...identity, result: RESULT, execution: EXECUTION, now: T0 + 2 })).toMatchObject({ status: 'saved', answer: { status: 'complete' } });
+    expect(await workspaceStub().completeExploration(byOwner({ ...identity, result: RESULT, execution: EXECUTION, now: T0 + 2 }))).toMatchObject({ status: 'saved', answer: { status: 'complete' } });
   });
 
   it('committed notebook settlements with lost RPC replies replay unchanged without another paid attempt', async () => {
     const { reservation, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     const identity = { studyId: answer.studyId, answerId: answer.id, requestFingerprint: answer.requestFingerprint };
     const failure = { ...identity, status: 'recovery-required' as const, failureKind: 'storage', now: T0 + 1 };
     const failingStore = loseCommittedReply('failExploration');
@@ -220,40 +252,40 @@ describe('researcher control and durable notebooks', () => {
 
   it('reserve refuses changed revision, foreign sources and missing ancestry without writes', async () => {
     const { reservation, studyId, answer } = await notebook();
-    expect(await workspaceStub().reserveExploration({ ...reservation, expectedStudyRevision: 2 })).toEqual({ status: 'revision-stale' });
+    expect(await workspaceStub().reserveExploration(byOwner({ ...reservation, expectedStudyRevision: 2 }))).toEqual({ status: 'revision-stale' });
     const other = await notebook();
-    expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, scope: { ...answer.scope, sources: other.answer.scope.sources } } })).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().reserveExploration({ ...reservation, answer: { ...answer, parentAnswerId: crypto.randomUUID() } })).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().reserveExploration(byOwner({ ...reservation, answer: { ...answer, scope: { ...answer.scope, sources: other.answer.scope.sources } } }))).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().reserveExploration(byOwner({ ...reservation, answer: { ...answer, parentAnswerId: crypto.randomUUID() } }))).toEqual({ status: 'unavailable' });
     expect(await count('exploration_answers', 'study_id = ?', studyId)).toBe(0);
   });
 
   it('save-only recovery persists one answer/provenance and protects it from changed settlement', async () => {
     const { reservation, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     const identity = { studyId: answer.studyId, answerId: answer.id, requestFingerprint: answer.requestFingerprint };
-    expect((await workspaceStub().failExploration({ ...identity, status: 'recovery-required', failureKind: 'storage', now: T0 + 1 })).status).toBe('saved');
+    expect((await workspaceStub().failExploration(byOwner({ ...identity, status: 'recovery-required', failureKind: 'storage', now: T0 + 1 }))).status).toBe('saved');
     const completion = { ...identity, result: RESULT, execution: EXECUTION, now: T0 + 2 };
-    const saved = await workspaceStub().completeExploration(completion);
+    const saved = await workspaceStub().completeExploration(byOwner(completion));
     expect(saved).toMatchObject({ status: 'saved', answer: { ...answer, status: 'complete', result: RESULT, execution: EXECUTION, updatedAt: T0 + 2 } });
-    expect(await workspaceStub().completeExploration({ ...completion, now: T0 + 3 })).toEqual(saved);
-    expect(await workspaceStub().completeExploration({ ...completion, result: { ...RESULT, answer: 'Changed result' } })).toEqual({ status: 'conflict' });
-    expect(await workspaceStub().failExploration({ ...identity, status: 'failed', failureKind: 'provider', now: T0 + 3 })).toEqual({ status: 'conflict' });
+    expect(await workspaceStub().completeExploration(byOwner({ ...completion, now: T0 + 3 }))).toEqual(saved);
+    expect(await workspaceStub().completeExploration(byOwner({ ...completion, result: { ...RESULT, answer: 'Changed result' } }))).toEqual({ status: 'conflict' });
+    expect(await workspaceStub().failExploration(byOwner({ ...identity, status: 'failed', failureKind: 'provider', now: T0 + 3 }))).toEqual({ status: 'conflict' });
   });
 
   it('populated deletion cascades all content, consumes receipts, fences replays, preserves another study and leaves zero dangling references', async () => {
     const { reservation, studyId, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     const other = await notebook();
-    expect(await workspaceStub().getExploration({ studyId, answerId: answer.id })).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().getExploration(byOwner({ studyId, answerId: answer.id }))).toEqual({ status: 'found', answer });
     expect(await workspaceStub().deleteStudy({ actor: OWNER_ACTOR, studyId, now: T0 + 2 })).toEqual({ status: 'deleted' });
-    expect(await workspaceStub().completeExploration({
+    expect(await workspaceStub().completeExploration(byOwner({
       studyId,
       answerId: answer.id,
       requestFingerprint: answer.requestFingerprint,
       result: RESULT,
       execution: EXECUTION,
       now: T0 + 3,
-    })).toEqual({ status: 'study-not-found' });
+    }))).toEqual({ status: 'study-not-found' });
     for (const table of ['interviews', 'participant_links', 'aggregates', 'exploration_answers', 'study_revisions', 'sessions', 'analysis_runs']) {
       expect(await count(table, 'study_id = ?', studyId)).toBe(0);
     }
@@ -264,7 +296,7 @@ describe('researcher control and durable notebooks', () => {
 
   it('old schema readers fail closed after migration and preserve existing artifacts', async () => {
     const { reservation } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     const outcome = await runInDurableObject(workspaceStub(), (_instance, state) => applyMigrations(state.storage, [MIGRATIONS[0]]));
     expect(outcome).toEqual({ status: 'schema-unsupported', storedVersion: CURRENT_SCHEMA_VERSION, reason: 'newer-incompatible' });
     expect(await count('exploration_answers')).toBe(1);
@@ -279,21 +311,21 @@ describe('researcher control and durable notebooks', () => {
           VALUES (?, ?, ?, ?, ?, ?, 'running')`, item.id, item.studyId, JSON.stringify(item), item.requestFingerprint, item.createdAt, item.updatedAt);
       }
     });
-    expect(await workspaceStub().reserveExploration(reservation)).toEqual({ status: 'quota' });
-    expect(await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 499 })).toEqual({ status: 'too-large' });
-    const all = await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500 });
+    expect(await workspaceStub().reserveExploration(byOwner(reservation))).toEqual({ status: 'quota' });
+    expect(await workspaceStub().listExplorations(byOwner({ studyId: answer.studyId, maximum: 499 }))).toEqual({ status: 'too-large' });
+    const all = await workspaceStub().listExplorations(byOwner({ studyId: answer.studyId, maximum: 500 }));
     expect(all.status === 'ok' && all.answers.length).toBe(500);
     expect(await count('idempotency_receipts', "operation_family = 'exploration'")).toBe(0);
   });
 
   it('recovery activation classifies a restored running reservation as uncertain, never allocates another attempt', async () => {
     const { reservation, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     const oldEpoch = `ep_${'a'.repeat(32)}`;
     expect(oldEpoch).not.toBe(testEnv.ANALYSIS_RECOVERY_EPOCH);
     await sql(`UPDATE workspace_meta SET maintenance_state = 'recovery', activated_epoch = ?`, oldEpoch);
     expect((await workspaceStub().activateRecoveryEpoch({ expectedActivatedEpoch: oldEpoch, now: T0 + 1 })).status).toBe('activated');
-    expect(await workspaceStub().getExploration({ studyId: answer.studyId, answerId: answer.id })).toMatchObject({
+    expect(await workspaceStub().getExploration(byOwner({ studyId: answer.studyId, answerId: answer.id }))).toMatchObject({
       status: 'found', answer: { status: 'recovery-required', failureKind: 'restored-attempt', updatedAt: T0 + 1 },
     });
     expect(await count('exploration_answers')).toBe(1);
@@ -316,32 +348,32 @@ describe('researcher control and durable notebooks', () => {
           VALUES (?, ?, ?, ?, ?, ?, 'complete')`, item.id, item.studyId, JSON.stringify(item), item.requestFingerprint, item.createdAt, item.updatedAt);
       }
     });
-    const first = await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 25 });
+    const first = await workspaceStub().listExplorations(byOwner({ studyId: answer.studyId, maximum: 500, pageSize: 25 }));
     if (first.status !== 'ok' || !first.nextCursor) throw new Error('paged notebook refused');
     expect(first.answers).toHaveLength(25);
-    const next = await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 25, cursor: first.nextCursor });
+    const next = await workspaceStub().listExplorations(byOwner({ studyId: answer.studyId, maximum: 500, pageSize: 25, cursor: first.nextCursor }));
     if (next.status !== 'ok') throw new Error('second page refused');
     expect(next.answers).toHaveLength(25);
     expect(new Set([...first.answers, ...next.answers].map((item) => item.id)).size).toBe(50);
-    expect(await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 26 })).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().listExplorations({ studyId: answer.studyId, maximum: 500, pageSize: 25, cursor: 'bad-cursor' })).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().listExplorations(byOwner({ studyId: answer.studyId, maximum: 500, pageSize: 26 }))).toEqual({ status: 'unavailable' });
+    expect(await workspaceStub().listExplorations(byOwner({ studyId: answer.studyId, maximum: 500, pageSize: 25, cursor: 'bad-cursor' }))).toEqual({ status: 'unavailable' });
   });
 
   it('operator freeze refuses running notebooks until explicitly classified, without creating another paid attempt', async () => {
     const { reservation, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     expect(await workspaceStub().transitionMaintenance({ expectedState: 'open', expectedVersion: 0, nextState: 'draining', now: T0 + 1 })).toMatchObject({ status: 'transitioned' });
     expect(await workspaceStub().transitionMaintenance({ expectedState: 'draining', expectedVersion: 1, nextState: 'frozen', now: T0 + 2 }))
       .toEqual({ status: 'in-flight', claimed: 0, started: 0, explorations: 1 });
-    expect(await workspaceStub().getExploration({ studyId: answer.studyId, answerId: answer.id })).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().getExploration(byOwner({ studyId: answer.studyId, answerId: answer.id }))).toEqual({ status: 'found', answer });
     expect(await workspaceStub().transitionMaintenance({ expectedState: 'draining', expectedVersion: 1, nextState: 'frozen', classifyInFlight: true, now: T0 + 3 })).toMatchObject({ status: 'transitioned' });
-    expect(await workspaceStub().getExploration({ studyId: answer.studyId, answerId: answer.id })).toMatchObject({ status: 'found', answer: { status: 'recovery-required', failureKind: 'maintenance' } });
+    expect(await workspaceStub().getExploration(byOwner({ studyId: answer.studyId, answerId: answer.id }))).toMatchObject({ status: 'found', answer: { status: 'recovery-required', failureKind: 'maintenance' } });
     expect(await count('budget_windows')).toBe(0);
   });
 
   it('a failure after notebook freeze classification rolls back the answer, operator state and audit together', async () => {
     const { reservation, answer } = await notebook();
-    await workspaceStub().reserveExploration(reservation);
+    await workspaceStub().reserveExploration(byOwner(reservation));
     await workspaceStub().transitionMaintenance({ expectedState: 'open', expectedVersion: 0, nextState: 'draining', now: T0 + 1 });
     const before = await mutationSeq();
     const audits = await count('operator_audit');
@@ -349,7 +381,7 @@ describe('researcher control and durable notebooks', () => {
       WHEN NEW.maintenance_state = 'frozen' BEGIN SELECT RAISE(ABORT, 'synthetic freeze write failure'); END`);
     const freeze = { expectedState: 'draining' as const, expectedVersion: 1, nextState: 'frozen' as const, classifyInFlight: true, now: T0 + 2 };
     expect(await workspaceStub().transitionMaintenance(freeze)).toEqual({ status: 'unavailable' });
-    expect(await workspaceStub().getExploration({ studyId: answer.studyId, answerId: answer.id })).toEqual({ status: 'found', answer });
+    expect(await workspaceStub().getExploration(byOwner({ studyId: answer.studyId, answerId: answer.id }))).toEqual({ status: 'found', answer });
     expect(await sql(`SELECT maintenance_state, maintenance_version FROM workspace_meta`)).toEqual([{ maintenance_state: 'draining', maintenance_version: 1 }]);
     expect(await mutationSeq()).toBe(before);
     expect(await count('operator_audit')).toBe(audits);
@@ -357,7 +389,7 @@ describe('researcher control and durable notebooks', () => {
     expect(await workspaceStub().transitionMaintenance(freeze)).toMatchObject({ status: 'transitioned', state: 'frozen', version: 2 });
     await evictDurableObject(workspaceStub());
     expect(await workspaceStub().transitionMaintenance(freeze)).toEqual({ status: 'already', state: 'frozen', version: 2 });
-    expect(await workspaceStub().getExploration({ studyId: answer.studyId, answerId: answer.id })).toMatchObject({ status: 'found', answer: { status: 'recovery-required', failureKind: 'maintenance' } });
+    expect(await workspaceStub().getExploration(byOwner({ studyId: answer.studyId, answerId: answer.id }))).toMatchObject({ status: 'found', answer: { status: 'recovery-required', failureKind: 'maintenance' } });
     expect(await count('budget_windows')).toBe(0);
   });
 });

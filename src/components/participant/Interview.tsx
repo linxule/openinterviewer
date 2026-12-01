@@ -30,18 +30,19 @@ function Answer({ text, label, children }: { text: string; label: string; childr
 }
 
 /** One notice at most: what stopped the interview, and the one thing to do about it. */
-function Stopped({ open, m, tryAgain, askAgain, finish }: {
+function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   open: Open;
   m: Messages['conversation'];
   /** The words for asking for the opening once more: nothing has been asked yet. */
   tryAgain: string;
   askAgain: () => void;
   finish: () => Promise<void>;
+  hasDraft: boolean;
 }) {
   const { interviewer, notice, turns } = open;
   if (interviewer === 'full') {
     return (
-      <Notice role="status" actions={<Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
+      <Notice role="status" actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
         {notice === 'finish-failed' ? m.finishFailed : m.full}
       </Notice>
     );
@@ -155,8 +156,13 @@ function OpenInterview({ handle, open, conversation }: {
         ) : null}
       </div>
 
-      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgain} finish={finish} />
+      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgain} finish={finish} hasDraft={draft.length > 0} />
 
+      {interviewer === 'full' && draft.length > 0 ? (
+        <Field label={messages.interview.responseLabel} voice="words">
+          <textarea value={draft} readOnly rows={3} />
+        </Field>
+      ) : null}
       {/* Before the first question, and when only the participant can move the interview on (Ask again, or Finish), there is nothing to answer. */}
       {turns.length === 0 || interviewer === 'full' || interviewer === 'no-reply' ? null : (
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
@@ -215,7 +221,7 @@ function OpenInterview({ handle, open, conversation }: {
       <Rule />
       <div className="flex flex-wrap items-start justify-between gap-3">
         {/* Finish is on the page from the first turn; the notice of a full interview carries its own. */}
-        {interviewer === 'full' || turns.length === 0 ? null : (
+        {(interviewer === 'full' && !draft.length) || turns.length === 0 ? null : (
           <ConfirmInPlace
             trigger={m.finish}
             question={m.finishQuestion}
@@ -226,7 +232,7 @@ function OpenInterview({ handle, open, conversation }: {
           >
             {[
               m.finishBody,
-              outgoing && outgoing.delivery !== 'sending' ? m.finishUnsent : null,
+              outgoing ? m.finishUnsent : null,
               draft.trim() === '' ? null : m.finishDraft,
             ].filter(Boolean).join(' ')}
           </ConfirmInPlace>

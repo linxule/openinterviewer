@@ -31,6 +31,7 @@ function providerKeys(env: WorkerEnv) {
 // A bridge is scoped to one verified person and request. Store clients are
 // lazy: search, skills and pure execute programs do not need a workspace.
 export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationCall {
+  let settings: ReturnType<typeof durableWorkspaceSettings> | undefined;
   let methods: WorkspaceMethods | undefined;
   let workspace: WorkspaceStorePort | undefined;
   return async (operation: string, input: Record<string, unknown> = {}) => {
@@ -40,7 +41,8 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
     const { actor: _actor, now: _now, budget: _budget, ...fields } = input;
     const name = spec.name;
     try {
-      methods ??= createDurableWorkspaceMethods(durableWorkspaceSettings());
+      settings ??= durableWorkspaceSettings();
+      methods ??= createDurableWorkspaceMethods(settings);
       if (isRpc(name)) {
         // The object applies METHODS[name].operationClass and project authority
         // inside the transaction, including during maintenance transitions.
@@ -64,15 +66,15 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
       const { studyId } = fields;
       if (typeof studyId !== 'string' || !studyId) return { status: 'invalid' };
       if (name === 'readStudyExport') return await readStudyExport(methods, actor, fields as ArtifactInput);
-      workspace ??= createDurableWorkspaceStore(durableWorkspaceSettings());
+      workspace ??= createDurableWorkspaceStore(settings);
       const store = workspace;
       if (spec.writes) {
         const ready = await store.readiness();
         if (ready.status !== 'ready') return ready;
         if (!OPERATION_STATES[maintenanceClass(name)].includes(ready.maintenance)) return { status: 'held', reason: 'maintenance' };
       }
-      const notebook = store.exploration;
-      const ctx = { actor, studyId, methods, notebook };
+      const notebook = store.exploration(actor);
+      const ctx = { actor, studyId, methods, notebook, receiptSecret: settings.rateLimitSalt };
       switch (name) {
         case 'listExplorations': return await listTranscriptQuestions(ctx);
         case 'getExploration': {
@@ -80,9 +82,10 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
           const study = await methods.readStudy({ actor, studyId });
           if (study.status !== 'found') return study;
           const answer = await notebook.get({ studyId, answerId: fields.answerId });
+          if (answer.status === 'study-not-found') return { status: 'not-found' };
           return answer.status === 'found' ? { status: 'found', answer: await recoverInterruptedAnswer(notebook, answer.answer) } : answer;
         }
-        case 'saveAskReceipt': return await saveTranscriptQuestion({ ...ctx, answer: fields.answer });
+        case 'saveAskReceipt': return await saveTranscriptQuestion({ ...ctx, answer: fields.answer, saveReceipt: fields.saveReceipt });
         case 'askStudy':
           return await askWholeTranscripts({
             ...fields as Composed['askStudy']['input'], ...ctx,
@@ -94,7 +97,7 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
             typeof idempotencyKey !== 'string') return { status: 'invalid' };
           return await generateFollowupFromComparison({
             actor, studyId, methods, crossCaseId: crossCaseId as string, patternId: patternId as string, idempotencyKey,
-            drafts: store.followupDraft, keys: providerKeys(env), chargeBudget: () => chargePersonAiBudget(store, 'followup', actor),
+            drafts: store.followupDraft(actor), keys: providerKeys(env), chargeBudget: () => chargePersonAiBudget(store, 'followup', actor),
           });
         }
       }

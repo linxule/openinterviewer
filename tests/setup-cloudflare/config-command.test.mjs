@@ -14,9 +14,9 @@ import { applyArgs, createSandbox, stdinSecrets } from './helpers.mjs';
 
 const CONFIG = ['--install', 'acme', '--env', 'production'];
 
-async function installed(t) {
+async function installed(t, options) {
   const sandbox = await createSandbox(t);
-  const run = await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets() });
+  const run = await sandbox.run('apply', applyArgs(sandbox, options), { input: stdinSecrets() });
   assert.equal(run.code, 0, run.output);
   return sandbox;
 }
@@ -55,6 +55,26 @@ describe('setup:cloudflare config', { concurrency: 4 }, () => {
       encoding: 'utf8',
     });
     assert.equal(check.status, 0, `${check.stdout}\n${check.stderr}`);
+  });
+
+  test('renders CI config from a pre-Access receipt and explicit Access tags without changing the receipt', async (t) => {
+    const sandbox = await installed(t, { extra: ['--origin', 'https://interviews.research.example'] });
+    const { teamDomain, aud, operatorAud } = sandbox.receipt().access;
+    sandbox.editReceipt((r) => { delete r.access; r.aiTransport = 'cloudflare-gateway'; });
+    const options = [...CONFIG, '--access-team-domain', teamDomain, '--access-aud', aud, '--access-operator-aud', operatorAud];
+    const before = remote(sandbox);
+    const run = await sandbox.run('config', options);
+    assert.equal(run.code, 0, run.output);
+    const config = sandbox.config();
+    assert.equal(config.vars.CF_ACCESS_TEAM_DOMAIN, teamDomain);
+    assert.equal(config.vars.CF_ACCESS_AUD, aud);
+    assert.equal(config.vars.CF_ACCESS_OPERATOR_AUD, operatorAud);
+    assert.equal(config.workers_dev, false);
+    assert.deepEqual(remote(sandbox), before);
+    const verify = await sandbox.run('verify', [...options, '--json']);
+    assert.equal(verify.code, 0, verify.output);
+    assert.equal(JSON.parse(verify.stdout).status, 'ready');
+    assert.equal(sandbox.receipt().access, undefined);
   });
 
   test('rewrites a hand-edited config and reports its path as JSON', async (t) => {

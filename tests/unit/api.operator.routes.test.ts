@@ -7,6 +7,7 @@
 // exercised against real SQLite in tests/workers/{operator,backup}.test.ts.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackupWriter, importManifestOf } from '@/lib/backup/format';
 import {
   analysisQueue,
   clearInvocation,
@@ -397,6 +398,32 @@ describe('POST /api/operator/backup/import', () => {
     expect(status).toBe(200);
     expect(body).toEqual({ status: 'accepted', family: 'studies', index: 0, duplicate: true });
     expect(rpcCalls[0].input).toEqual({ manifest, chunk, finalize: false, now: expect.any(Number) });
+  });
+
+  it.each([3, 4, 5] as const)('forwards consent and project-assignment chunks from format %i', async (version) => {
+    const watermark = { maintenanceVersion: 1, mutationSeq: 2 };
+    const projectId = crypto.randomUUID();
+    const writer = new BackupWriter({ formatVersion: version, schemaVersion: version, sourceWorkspaceId: WORKSPACE_ID, exportedAt: 10, watermark });
+    await writer.chunk('workspace_meta', [{
+      singleton: 1, workspace_id: WORKSPACE_ID, activated_epoch: `ep_${'1'.repeat(32)}`, maintenance_state: 'frozen',
+      maintenance_version: 1, mutation_seq: 2, created_at: 1, updated_at: 2,
+    }], watermark);
+    await writer.chunk('studies', [{
+      id: 's-1', config_json: '{"id":"s-1","name":"Study"}', revision: 1, created_at: 1, updated_at: 2,
+      interview_count: 0, is_locked: 0, sample_fixture: 0,
+      ...(version === 5 ? { project_id: null, collecting: 'open', next_interview_number: 1 } : {}),
+    }], watermark);
+    const consent = await writer.chunk('consents', [{ session_digest: 'c'.repeat(64), study_id: 's-1', record_json: '{}', expires_at: 10 }], watermark);
+    await writer.chunk('projects', [{ id: projectId, name: 'Project', created_at: 1, updated_at: 2 }], watermark);
+    const assignment = await writer.chunk('study_projects', [{ study_id: 's-1', project_id: projectId }], watermark);
+    const legacy = importManifestOf((await writer.finish()).manifest.manifest);
+    for (const { family, index, sha256, rows } of [consent, assignment]) {
+      const part = { family, index, sha256, rows };
+      handlers.importBackupChunk = () => ({ status: 'accepted', family, index, duplicate: false });
+      const response = await importPOST(post('/api/operator/backup/import', { manifest: legacy, chunk: part }));
+      expect(response.status).toBe(200);
+      expect(rpcCalls.at(-1)?.input).toMatchObject({ manifest: legacy, chunk: part });
+    }
   });
 
   it('finalizes and returns counts', async () => {

@@ -34,7 +34,7 @@ import type {
   Transcript,
 } from '@/lib/storage/methods';
 import type { InterviewMessage } from '@/types';
-import { AskSection, type LoadedTranscriptForEvidence } from './AskSection';
+import { AskSection, type LoadedTranscriptForEvidence, type NotebookEntry } from './AskSection';
 import { CodesSection } from './CodesSection';
 import { ComparisonsSection, type PassageCitationContext } from './ComparisonsSection';
 import { MatrixSection } from './MatrixSection';
@@ -121,9 +121,8 @@ export function AnalysisPlace({
   const [comparisonRuns, setComparisonRuns] = useState<CrossCaseRunStatus[]>([]);
   const [patternDecisions, setPatternDecisions] = useState<ResearcherDecision[]>([]);
   const [passageMemos, setPassageMemos] = useState<{ memos: Memo[]; people: Person[] } | null>(null);
-  const [answers, setAnswers] = useState<ExplorationAnswer[]>([]);
+  const [answers, setAnswers] = useState<NotebookEntry[]>([]);
   const [questionsLoadFailed, setQuestionsLoadFailed] = useState(false);
-  const [unsavedAnswerIds, setUnsavedAnswerIds] = useState<Set<string>>(() => new Set());
 
   const [mode, setMode] = useState<Mode>('compare');
   const [codeFilter, setCodeFilter] = useState<string | null>(null);
@@ -144,6 +143,16 @@ export function AnalysisPlace({
     },
     [codeFilter, focusNext, interviewFilter],
   );
+
+  // A list can still contain the running reservation after its paid answer came back to this tab.
+  const showStoredAnswers = useCallback((stored: ExplorationAnswer[]) => {
+    setAnswers((previous) => {
+      const unsaved = previous.filter(({ answer, saveReceipt }) => saveReceipt && answer.studyId === frame.studyId);
+      const pendingIds = new Set(unsaved.map(({ answer }) => answer.id));
+      return [...unsaved, ...stored.filter((answer) => !pendingIds.has(answer.id)).map((answer) => ({ answer }))];
+    });
+    setQuestionsLoadFailed(false);
+  }, [frame.studyId]);
 
   const loadAll = useCallback(async () => {
     setStatus('loading');
@@ -199,8 +208,7 @@ export function AnalysisPlace({
       setPatternDecisions(crossCaseReply.decisions);
     }
     if (questionsReply.status === 'answers') {
-      setAnswers(questionsReply.answers);
-      setQuestionsLoadFailed(false);
+      showStoredAnswers(questionsReply.answers);
     } else {
       setQuestionsLoadFailed(true);
     }
@@ -218,7 +226,7 @@ export function AnalysisPlace({
     setPeople(mergedPeople);
     setInterviewsData(validInterviews);
     setStatus('ready');
-  }, [found.people, frame.studyId, person, port]);
+  }, [found.people, frame.studyId, person, port, showStoredAnswers]);
 
   useEffect(() => {
     void loadAll();
@@ -237,16 +245,11 @@ export function AnalysisPlace({
   const reloadQuestions = useCallback(async () => {
     const reply = await port.listQuestions({ studyId: frame.studyId });
     if (reply.status === 'answers') {
-      setAnswers((prev) => {
-        const unsavedStill = prev.filter((item) => unsavedAnswerIds.has(item.id));
-        const savedIds = new Set(reply.answers.map((item) => item.id));
-        return [...unsavedStill.filter((item) => !savedIds.has(item.id)), ...reply.answers];
-      });
-      setQuestionsLoadFailed(false);
+      showStoredAnswers(reply.answers);
     } else {
       setQuestionsLoadFailed(true);
     }
-  }, [frame.studyId, port, unsavedAnswerIds]);
+  }, [frame.studyId, port, showStoredAnswers]);
 
   const reloadOneInterview = useCallback(
     async (interviewId: string) => {
@@ -485,18 +488,11 @@ export function AnalysisPlace({
                     }))}
                     transcriptsById={transcriptsById}
                     answers={answers}
-                    unsavedIds={unsavedAnswerIds}
                     loadFailed={questionsLoadFailed}
                     canWrite={canWrite}
                     port={port}
-                    onAnswered={(answer, options) => {
-                      setAnswers((prev) => [answer, ...prev.filter((a) => a.id !== answer.id)]);
-                      setUnsavedAnswerIds((prev) => {
-                        const next = new Set(prev);
-                        if (options?.unsaved) next.add(answer.id);
-                        else next.delete(answer.id);
-                        return next;
-                      });
+                    onAnswered={(answer, saveReceipt) => {
+                      setAnswers((prev) => [{ answer, saveReceipt }, ...prev.filter((entry) => entry.answer.id !== answer.id)]);
                     }}
                     onReloadQuestions={reloadQuestions}
                   />

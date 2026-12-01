@@ -13,17 +13,21 @@ export interface LoadedTranscriptForEvidence {
   messages: InterviewMessage[];
 }
 
+export interface NotebookEntry {
+  answer: ExplorationAnswer;
+  saveReceipt?: string;
+}
+
 export interface AskSectionProps {
   studyId: string;
   interviewsHref: string;
   interviews: ReadonlyArray<{ id: string; number: number }>;
   transcriptsById: ReadonlyMap<string, LoadedTranscriptForEvidence>;
-  answers: readonly ExplorationAnswer[];
-  unsavedIds?: ReadonlySet<string>;
+  answers: readonly NotebookEntry[];
   loadFailed?: boolean;
   canWrite: boolean;
   port: Pick<AnalysisPlacePort, 'askQuestion' | 'saveQuestion'>;
-  onAnswered: (answer: ExplorationAnswer, options?: { unsaved?: boolean }) => void;
+  onAnswered: (answer: ExplorationAnswer, saveReceipt?: string) => void;
   onReloadQuestions?: () => Promise<void>;
 }
 
@@ -47,7 +51,6 @@ export function AskSection({
   interviews,
   transcriptsById,
   answers,
-  unsavedIds,
   loadFailed = false,
   canWrite,
   port,
@@ -105,15 +108,17 @@ export function AskSection({
     });
     setBusy(false);
     if (reply.status === 'answered') {
-      if (reply.unsaved) {
-        onAnswered(reply.answer, { unsaved: true });
+      // A repeated Ask can replay the running reservation, not the paid answer already in this tab.
+      const awaitingSave = answers.some(({ answer, saveReceipt }) => answer.id === reply.answer.id && saveReceipt);
+      if (reply.unsaved || (awaitingSave && reply.answer.status !== 'complete')) {
+        if (reply.unsaved) onAnswered(reply.answer, reply.saveReceipt);
         setMessage(S.ask.unsaved);
         focusNext('outcome');
         return;
       }
       pendingAskRef.current = null;
       setQuestion('');
-      onAnswered(reply.answer, { unsaved: false });
+      onAnswered(reply.answer);
       setMessage(S.ask.asked);
       focusNext('answer');
       return;
@@ -135,15 +140,15 @@ export function AskSection({
     focusNext('outcome');
   };
 
-  const saveUnsaved = async (entry: ExplorationAnswer) => {
+  const saveUnsaved = async (entry: ExplorationAnswer, saveReceipt: string) => {
     setSavingId(entry.id);
     setMessage(null);
-    const reply = await port.saveQuestion({ studyId, answer: entry });
+    const reply = await port.saveQuestion({ studyId, answer: entry, saveReceipt });
     setSavingId(null);
     if (reply.status === 'saved') {
       pendingAskRef.current = null;
       if (question.trim() === entry.question) setQuestion('');
-      onAnswered(reply.answer, { unsaved: false });
+      onAnswered(reply.answer);
       setMessage(S.ask.asked);
       focusNext('outcome');
       return;
@@ -335,12 +340,11 @@ export function AskSection({
         >
           {S.ask.notLoaded}
         </Notice>
-      ) : answers.length === 0 ? (
-        <Empty>{S.ask.empty}</Empty>
-      ) : (
+      ) : null}
+      {!loadFailed && answers.length === 0 ? <Empty>{S.ask.empty}</Empty> : null}
+      {answers.length > 0 ? (
         <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
-          {answers.map((entry, idx) => {
-            const isUnsaved = unsavedIds?.has(entry.id) ?? false;
+          {answers.map(({ answer: entry, saveReceipt }, idx) => {
             return (
               <li
                 key={entry.id}
@@ -355,14 +359,14 @@ export function AskSection({
                       ...(entry.execution ? [<Coordinate key="m">{entry.execution.model}</Coordinate>] : []),
                       <Time key="t" at={entry.updatedAt} />,
                       S.ask.interviewsScope(entry.scope.selectedCount, entry.scope.totalSaved),
-                      ...(isUnsaved ? [S.ask.unsavedBadge] : []),
+                      ...(saveReceipt ? [S.ask.unsavedBadge] : []),
                     ]}
                   />
-                  {isUnsaved && canWrite ? (
+                  {saveReceipt && canWrite ? (
                     <div className="pt-1">
                       <Button
                         disabled={savingId === entry.id}
-                        onClick={() => void saveUnsaved(entry)}
+                        onClick={() => void saveUnsaved(entry, saveReceipt)}
                       >
                         {savingId === entry.id ? S.ask.savingAnswer : S.ask.saveAnswer}
                       </Button>
@@ -427,7 +431,7 @@ export function AskSection({
             );
           })}
         </ul>
-      )}
+      ) : null}
     </Section>
   );
 }

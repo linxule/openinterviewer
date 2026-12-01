@@ -70,17 +70,17 @@ export function removeInterview(ws: WorkspaceContext, interviewId: string, now: 
   );
   sql.exec(`DELETE FROM run_sources WHERE interview_id = ?`, interviewId);
   sql.exec(`DELETE FROM analysis_runs WHERE interview_id = ?`, interviewId);
-  sql.exec(
-    `WITH RECURSIVE doomed(id) AS (
+  const doomed = `WITH RECURSIVE doomed(id) AS (
        SELECT a.id FROM exploration_answers a, json_each(a.record_json, '$.scope.sources') s
         WHERE a.study_id = ? AND json_extract(s.value, '$.interviewId') = ?
        UNION
        SELECT c.id FROM exploration_answers c JOIN doomed d ON json_extract(c.record_json, '$.parentAnswerId') = d.id
         WHERE c.study_id = ?
-     )
-     DELETE FROM exploration_answers WHERE id IN (SELECT id FROM doomed)`,
-    row.study_id, interviewId, row.study_id,
-  );
+     )`;
+  const scope = [row.study_id, interviewId, row.study_id];
+  sql.exec(`${doomed} UPDATE idempotency_receipts SET disposition = 'deleted', result_json = NULL
+    WHERE operation_family = 'exploration' AND target_id = ? AND result_json IN (SELECT id FROM doomed)`, ...scope, row.study_id);
+  sql.exec(`${doomed} DELETE FROM exploration_answers WHERE id IN (SELECT id FROM doomed)`, ...scope);
   if (row.session_digest !== null) {
     removeTurns(sql, 'session', row.session_digest);
     if (row.sample_fixture === 1) {
@@ -120,6 +120,11 @@ export function removeStudy(ws: WorkspaceContext, studyId: string, now: number, 
   sql.exec(`DELETE FROM cross_case_readings WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM run_sources WHERE run_id IN (SELECT id FROM analysis_runs WHERE study_id = ?)`, studyId);
   sql.exec(`DELETE FROM analysis_runs WHERE study_id = ?`, studyId);
+  // A sample may have moved. Only the dedicated project created by its seed is ours to remove.
+  const seededProject = sql.exec<{ project_id: string }>(
+    `DELETE FROM idempotency_receipts WHERE operation_family = 'sample-seed' AND key_digest = ?
+     RETURNING json_extract(result_json, '$.projectId') AS project_id`, studyId,
+  ).toArray()[0];
   sql.exec(`UPDATE idempotency_receipts SET disposition = 'deleted', result_json = NULL WHERE target_id = ?`, studyId);
   removeTurns(sql, 'study', studyId);
   sql.exec(`DELETE FROM sessions WHERE study_id = ?`, studyId);
@@ -129,6 +134,7 @@ export function removeStudy(ws: WorkspaceContext, studyId: string, now: number, 
   sql.exec(`DELETE FROM participant_links WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM study_revisions WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM studies WHERE id = ?`, studyId);
+  if (seededProject) removeEmptyProject(ws, seededProject.project_id, now);
   writeFence(ws, 'study', studyId, now, sampleFixture);
   bumpMutationSeq(sql, now);
 }

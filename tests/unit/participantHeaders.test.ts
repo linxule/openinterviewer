@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getParticipantSessionCookieName,
+  getCookieValue,
   PARTICIPANT_SESSION_COOKIE_NAME,
   PARTICIPANT_SESSION_HEADER_NAME,
 } from '@/lib/auth';
@@ -60,6 +61,12 @@ describe('buildParticipantOrPreviewHeaders', () => {
     expect(headers[PREVIEW_HEADER]).toBeUndefined();
     expect(headers[PARTICIPANT_SESSION_HEADER]).toBeUndefined();
     expectKeys(headers);
+  });
+
+  it('treats a malformed cookie value as absent without disturbing other cookies', () => {
+    const req = new Request('https://study.example', { headers: { Cookie: 'broken=%zz; intact=two%20words' } });
+    expect(getCookieValue(req, 'broken')).toBeNull();
+    expect(getCookieValue(req, 'intact')).toBe('two words');
   });
 
   it('agrees with auth.ts on header name and handle acceptance', () => {

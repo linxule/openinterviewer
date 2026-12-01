@@ -109,6 +109,21 @@ describe('saving a version', () => {
     expect(await count('study_revisions', 'study_id = ?', studyId)).toBe(2);
   });
 
+  it('lets two studies use the same save key independently', async () => {
+    const first = await saveStudy();
+    const second = await saveStudy();
+    const key = 'key-0000000000000001';
+    const save = (studyId: string) => workspaceStub().saveRevision({
+      actor: EDITOR, studyId, expectedRevision: 1, protocol: protocol(), idempotencyKey: key, now: T0,
+    });
+    expect(await save(first)).toEqual({ status: 'saved', revision: 2 });
+    // The earlier release stored an unqualified key. It still replays for its study only.
+    await sql("UPDATE idempotency_receipts SET key_digest = ? WHERE operation_family = 'revision-save' AND key_digest = ?", key, `${first}:${key}`);
+    expect(await save(second)).toEqual({ status: 'saved', revision: 2 });
+    expect(await save(first)).toEqual({ status: 'saved', revision: 2 });
+    expect(await save(second)).toEqual({ status: 'saved', revision: 2 });
+  });
+
   it('stores no version of a protocol a participant could not read', async () => {
     const studyId = crypto.randomUUID();
     const reply = await workspaceStub().saveRevision({

@@ -5,7 +5,7 @@
 // complete installation whose WORKSPACE_BOOTSTRAP was cleared.
 
 import { bootstrapFor } from './context.mjs';
-import { InstallerError, REFUSED } from './model.mjs';
+import { InstallerError, REFUSED, receiptAccess } from './model.mjs';
 import { acquireLock, assertNoPendingChange, buildInstallationConfig, readReceipt, writeInstallationConfig } from './state.mjs';
 import { checkDeployedConfig } from './verify.mjs';
 
@@ -13,7 +13,7 @@ import { checkDeployedConfig } from './verify.mjs';
 const CHANGE_OPTIONS = [
   'provider', 'jurisdiction', 'origin', 'account-id', 'import-target', 'secrets-stdin',
   'operator-token-file', 'reveal-operator-token', 'change-provider', 'change-access', 'yes',
-  'provider-keys', 'access-team-domain', 'access-aud', 'access-operator-aud',
+  'provider-keys',
   'add-provider-key', 'rotate-provider-key',
   'rotate-ai-gateway-token', 'forget-provider-key',
 ];
@@ -41,7 +41,8 @@ export async function configCommand(ctx) {
       hints: ['Finish it with resume first. A config that still bootstraps must never be deployed outside the installer.'],
     });
   }
-  const config = buildInstallationConfig(ctx.template, receipt, { bootstrap: bootstrapFor(receipt) });
+  const access = receiptAccess(ctx.options, receipt.access);
+  const config = buildInstallationConfig(ctx.template, { ...receipt, access }, { bootstrap: bootstrapFor(receipt) });
   // The same local check verify --config applies after a CI deploy.
   const local = checkDeployedConfig({ template: ctx.template, config });
   if (!local.ok || local.templateDrift.length > 0) {

@@ -39,7 +39,12 @@ export function getCookieValue(request: Request, name: string): string | null {
     if (eqIndex === -1) continue;
     const key = trimmed.slice(0, eqIndex).trim();
     if (key === name) {
-      return decodeURIComponent(trimmed.slice(eqIndex + 1).trim());
+      try {
+        return decodeURIComponent(trimmed.slice(eqIndex + 1).trim());
+      } catch (error) {
+        if (error instanceof URIError) return null;
+        throw error;
+      }
     }
   }
   return null;

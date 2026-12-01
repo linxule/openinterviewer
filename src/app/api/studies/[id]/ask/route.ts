@@ -17,7 +17,7 @@ export const GET = withResearcherRoute({
       actor,
       studyId,
       methods,
-      notebook: store.exploration,
+      notebook: store.exploration(actor),
     });
     switch (outcome.status) {
       case 'answers':
@@ -47,21 +47,22 @@ export const POST = withResearcherRoute({
       ...(typeof parentAnswerId === 'string' ? { parentAnswerId } : {}),
     };
   },
-  async handle({ actor, studyId, methods, store, keys, request }, input) {
+  async handle({ actor, studyId, methods, store, keys, receiptSecret, request }, input) {
     const outcome = await askWholeTranscripts({
       actor,
       studyId,
       ...input,
       idempotencyKey: request.headers.get('Idempotency-Key') ?? '',
       methods,
-      notebook: store.exploration,
+      notebook: store.exploration(actor),
       keys,
+      receiptSecret,
       chargeBudget: () => chargePersonAiBudget(store, 'exploration', actor),
     });
 
     switch (outcome.status) {
       case 'answered':
-        return noStoreJson({ answer: outcome.answer, ...(outcome.unsaved ? { unsaved: true } : {}) });
+        return noStoreJson({ answer: outcome.answer, ...(outcome.unsaved ? { unsaved: true, saveReceipt: outcome.saveReceipt } : {}) });
       case 'limited':
         return noStoreJson(
           { error: 'AI budget limit reached. Try again shortly.', retryAfterSeconds: outcome.retryAfterSeconds },
@@ -97,20 +98,17 @@ export const PUT = withResearcherRoute({
   readinessTiming: 'before-body',
   maxBytes: MAX_EXPLORATION_ARTIFACT_BYTES + 1024,
   invalidBody: 'Invalid unsaved answer.',
-  parse: ({ answer }) => ({ answer }),
-  async handle({ actor, studyId, methods, store }, { answer }) {
+  parse: ({ answer, saveReceipt }) => ({ answer, saveReceipt }),
+  async handle({ actor, studyId, store, receiptSecret }, { answer, saveReceipt }) {
     const outcome = await saveTranscriptQuestion({
-      actor,
-      studyId,
-      answer,
-      methods,
-      notebook: store.exploration,
+      studyId, answer, saveReceipt, receiptSecret,
+      notebook: store.exploration(actor),
     });
     switch (outcome.status) {
       case 'saved':
         return noStoreJson({ answer: outcome.answer });
       case 'invalid':
-        return noStoreJson({ error: 'Invalid unsaved answer.' }, 400);
+        return noStoreJson({ status: 'invalid', error: 'Invalid unsaved answer.' }, 400);
       case 'forbidden':
         return noStoreJson({ error: 'You cannot save answers in this project.' }, 403);
       case 'not-found':

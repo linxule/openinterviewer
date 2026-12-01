@@ -32,7 +32,7 @@ export const POST = withResearcherRoute({
       patternId,
       idempotencyKey,
       methods,
-      drafts: store.followupDraft,
+      drafts: store.followupDraft(actor),
       keys,
       chargeBudget: () => chargePersonAiBudget(store, 'followup', actor),
     });

@@ -17,7 +17,7 @@ import { ROOT, readJsonc } from './lib.mjs';
 import { applyCommand } from './installer/apply.mjs';
 import { configCommand } from './installer/config.mjs';
 import { Reporter, createContext, gatewayApiFor, parseWaitSeconds } from './installer/context.mjs';
-import { InstallerError, HELD, REFUSED } from './installer/model.mjs';
+import { InstallerError, HELD, REFUSED, receiptAccess } from './installer/model.mjs';
 import { planCommand } from './installer/plan.mjs';
 import { printVerification } from './installer/report.mjs';
 import { readReceipt } from './installer/state.mjs';
@@ -140,7 +140,11 @@ async function verifyCommand(ctx) {
   const waitSeconds = ctx.options['wait-seconds'] === undefined ? 0 : ctx.waitSeconds;
   // Gateway settings and stored logs are read only with the management token.
   const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
-  const result = await verifyInstallation({ template: ctx.template, receipt, configPath: ctx.paths.config, waitSeconds, gatewayApi, verifyAccessEdge: ctx.options['verify-access-edge'] });
+  const access = receiptAccess(ctx.options, receipt.access);
+  const result = await verifyInstallation({
+    template: ctx.template, receipt: { ...receipt, access }, configPath: ctx.paths.config,
+    waitSeconds, gatewayApi, verifyAccessEdge: ctx.options['verify-access-edge'],
+  });
   printVerification(ctx.out, result);
   ctx.out.result(result);
   if (result.status === 'ready') return 0;

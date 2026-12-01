@@ -1,5 +1,7 @@
 // The study-owned notebook. Reservations and settlements are CAS operations;
 // no provider I/O and no source transcript copies live in these artifacts.
+import { authorize } from './access';
+import type { Actor } from '../../src/lib/people/types';
 import type * as E from '../../src/lib/exploration/types';
 import { MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PAGE_SIZE } from '../../src/lib/exploration/types';
 import {
@@ -63,13 +65,22 @@ function sameJson(left: unknown, right: unknown): boolean {
   return canonical(left) === canonical(right);
 }
 
-export async function lookup(ws: WorkspaceContext, input: { studyId: string; keyDigest: string; requestFingerprint: string }): Promise<E.ExplorationLookupOutcome> {
+/** The project membership and the data it grants are read in the very same SQLite transaction. */
+function inNotebook<const T>(ws: WorkspaceContext, actor: Actor, studyId: string, action: 'see' | 'analyze', step: () => T): T | E.NotebookAccessRefusal {
+  return ws.storage.transactionSync(() => {
+    if (actor?.kind !== 'person') return { status: 'forbidden' };
+    const grant = authorize(ws, actor, action, { kind: 'study', studyId });
+    if (grant.status === 'not-found') return { status: 'study-not-found' };
+    return grant.status === 'granted' ? step() : { status: 'forbidden' };
+  });
+}
+
+export async function lookup(ws: WorkspaceContext, actor: Actor, input: { studyId: string; keyDigest: string; requestFingerprint: string }): Promise<E.ExplorationLookupOutcome> {
   try {
     if (!isPlainObject(input) || !isExplorationId(input.studyId) || !isExplorationDigest(input.keyDigest)
       || !isExplorationDigest(input.requestFingerprint)) return { status: 'unavailable' };
-    return ws.storage.transactionSync(() => {
+    return inNotebook(ws, actor, input.studyId, 'analyze', () => {
       if (!gate(ws, 'read').ok) return { status: 'unavailable' };
-      if (parentRevision(ws, input.studyId) === null) return { status: 'not-found' };
       const receipt = ws.sql.exec<{ fingerprint: string; target_id: string | null; disposition: string; result_json: string | null }>(
         `SELECT fingerprint, target_id, disposition, result_json FROM idempotency_receipts WHERE operation_family = 'exploration' AND key_digest = ?`, input.keyDigest,
       ).toArray()[0];
@@ -83,10 +94,10 @@ export async function lookup(ws: WorkspaceContext, input: { studyId: string; key
   } catch (error) { logStorageFailure('lookupExploration', error); return { status: 'unavailable' }; }
 }
 
-export async function reserve(ws: WorkspaceContext, input: E.ExplorationReservation): Promise<E.ExplorationReserveOutcome> {
+export async function reserve(ws: WorkspaceContext, actor: Actor, input: E.ExplorationReservation): Promise<E.ExplorationReserveOutcome> {
   try {
     if (!isExplorationReservation(input)) return { status: 'unavailable' };
-    return ws.storage.transactionSync(() => {
+    return inNotebook(ws, actor, input.answer.studyId, 'analyze', () => {
       if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
       const { answer } = input;
       const parent = parentRevision(ws, answer.studyId);
@@ -125,12 +136,11 @@ export async function reserve(ws: WorkspaceContext, input: E.ExplorationReservat
   } catch (error) { logStorageFailure('reserveExploration', error); return { status: 'unavailable' }; }
 }
 
-export async function get(ws: WorkspaceContext, input: { studyId: string; answerId: string }): Promise<E.ExplorationReadOutcome> {
+export async function get(ws: WorkspaceContext, actor: Actor, input: { studyId: string; answerId: string }): Promise<E.ExplorationReadOutcome> {
   try {
     if (!isPlainObject(input) || !isExplorationId(input.studyId) || !isExplorationId(input.answerId)) return { status: 'unavailable' };
-    return ws.storage.transactionSync(() => {
+    return inNotebook(ws, actor, input.studyId, 'see', () => {
       if (!gate(ws, 'read').ok) return { status: 'unavailable' };
-      if (parentRevision(ws, input.studyId) === null) return { status: 'not-found' };
       const answer = readAnswer(ws, input.studyId, input.answerId);
       if (answer === 'corrupt') { logCorruptRecord('getExploration'); return { status: 'unavailable' }; }
       return answer ? { status: 'found', answer } : { status: 'not-found' };
@@ -138,7 +148,7 @@ export async function get(ws: WorkspaceContext, input: { studyId: string; answer
   } catch (error) { logStorageFailure('getExploration', error); return { status: 'unavailable' }; }
 }
 
-export async function list(ws: WorkspaceContext, input: { studyId: string; maximum: number; pageSize?: number; cursor?: string | null }): Promise<E.ExplorationListOutcome> {
+export async function list(ws: WorkspaceContext, actor: Actor, input: { studyId: string; maximum: number; pageSize?: number; cursor?: string | null }): Promise<E.ExplorationListOutcome> {
   try {
     if (!isPlainObject(input) || !isExplorationId(input.studyId) || !Number.isSafeInteger(input.maximum)
       || input.maximum < 1 || input.maximum > MAX_EXPLORATION_ANSWERS) return { status: 'unavailable' };
@@ -152,8 +162,8 @@ export async function list(ws: WorkspaceContext, input: { studyId: string; maxim
       if (!match || !Number.isSafeInteger(Number(match[1]))) return { status: 'unavailable' };
       cursor = { at: Number(match[1]), id: match[2] };
     }
-    return ws.storage.transactionSync(() => {
-      if (!gate(ws, 'read').ok || parentRevision(ws, input.studyId) === null) return { status: 'unavailable' };
+    return inNotebook(ws, actor, input.studyId, 'see', () => {
+      if (!gate(ws, 'read').ok) return { status: 'unavailable' };
       const size = ws.sql.exec<{ n: number; bytes: number | null }>(
         `SELECT COUNT(*) AS n, SUM(length(CAST(record_json AS BLOB))) AS bytes FROM exploration_answers WHERE study_id = ?`, input.studyId,
       ).one();
@@ -176,12 +186,11 @@ export async function list(ws: WorkspaceContext, input: { studyId: string; maxim
   } catch (error) { logStorageFailure('listExplorations', error); return { status: 'unavailable' }; }
 }
 
-export async function complete(ws: WorkspaceContext, input: E.CompleteExplorationInput): Promise<E.ExplorationWriteOutcome> {
+export async function complete(ws: WorkspaceContext, actor: Actor, input: E.CompleteExplorationInput): Promise<E.ExplorationWriteOutcome> {
   try {
     if (!isCompleteExplorationInput(input)) return { status: 'unavailable' };
-    return ws.storage.transactionSync(() => {
+    return inNotebook(ws, actor, input.studyId, 'analyze', () => {
       if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
-      if (parentRevision(ws, input.studyId) === null) return { status: 'study-not-found' };
       const current = readAnswer(ws, input.studyId, input.answerId);
       if (!current) return { status: 'not-found' };
       if (current === 'corrupt') return { status: 'unavailable' };
@@ -198,12 +207,11 @@ export async function complete(ws: WorkspaceContext, input: E.CompleteExploratio
   } catch (error) { logStorageFailure('completeExploration', error); return { status: 'unavailable' }; }
 }
 
-export async function fail(ws: WorkspaceContext, input: E.FailExplorationInput): Promise<E.ExplorationWriteOutcome> {
+export async function fail(ws: WorkspaceContext, actor: Actor, input: E.FailExplorationInput): Promise<E.ExplorationWriteOutcome> {
   try {
     if (!isFailExplorationInput(input)) return { status: 'unavailable' };
-    return ws.storage.transactionSync(() => {
+    return inNotebook(ws, actor, input.studyId, 'analyze', () => {
       if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
-      if (parentRevision(ws, input.studyId) === null) return { status: 'study-not-found' };
       const current = readAnswer(ws, input.studyId, input.answerId);
       if (!current) return { status: 'not-found' };
       if (current === 'corrupt') return { status: 'unavailable' };
@@ -221,6 +229,7 @@ const FOLLOWUP_DRAFT_LEASE_MS = 135_000;
 
 export async function reserveFollowupDraft(
   ws: WorkspaceContext,
+  actor: Actor,
   input: E.ReserveFollowupDraftInput,
 ): Promise<E.ReserveFollowupDraftOutcome> {
   try {
@@ -233,9 +242,8 @@ export async function reserveFollowupDraft(
     ) {
       return { status: 'unavailable' };
     }
-    return ws.storage.transactionSync((): E.ReserveFollowupDraftOutcome => {
-      if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
-      if (parentRevision(ws, input.studyId) === null) return { status: 'study-not-found' };
+    return inNotebook(ws, actor, input.studyId, 'analyze', (): E.ReserveFollowupDraftOutcome => {
+      if (!gate(ws, 'researcher-ai').ok) return { status: 'held' };
 
       const receipt = ws.sql
         .exec<{
@@ -307,6 +315,7 @@ export async function reserveFollowupDraft(
 
 export async function settleFollowupDraft(
   ws: WorkspaceContext,
+  actor: Actor,
   input: E.SettleFollowupDraftInput,
 ): Promise<E.SettleFollowupDraftOutcome> {
   try {
@@ -320,21 +329,24 @@ export async function settleFollowupDraft(
     ) {
       return { status: 'unavailable' };
     }
-    return ws.storage.transactionSync((): E.SettleFollowupDraftOutcome => {
-      if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
+    return inNotebook(ws, actor, input.studyId, 'analyze', (): E.SettleFollowupDraftOutcome => {
+      if (!gate(ws, 'job-settlement').ok) return { status: 'held' };
       const receipt = ws.sql
-        .exec<{ fingerprint: string; target_id: string | null; disposition: string }>(
-          `SELECT fingerprint, target_id, disposition FROM idempotency_receipts
+        .exec<{ fingerprint: string; target_id: string | null; disposition: string; result_json: string | null }>(
+          `SELECT fingerprint, target_id, disposition, result_json FROM idempotency_receipts
             WHERE operation_family = ? AND key_digest = ?`,
           FOLLOWUP_DRAFT_FAMILY,
           input.keyDigest,
         )
         .toArray()[0];
       if (!receipt || receipt.target_id !== input.studyId || receipt.fingerprint !== input.fingerprint) {
-        return { status: 'settled' };
+        return { status: 'unavailable' };
       }
-      if (receipt.disposition === 'deleted' || receipt.disposition === 'complete') {
-        return { status: 'settled' };
+      if (receipt.disposition === 'deleted') return { status: 'study-not-found' };
+      if (receipt.disposition === 'complete') {
+        const { kind, ...payload } = input.outcome;
+        return kind === 'complete' && receipt.result_json && sameJson(JSON.parse(receipt.result_json), payload)
+          ? { status: 'settled' } : { status: 'unavailable' };
       }
       if (input.outcome.kind === 'aborted') {
         ws.sql.exec(

@@ -29,6 +29,7 @@ import {
   isWorkersDevOrigin,
   parseProviderList,
   requiredSecretNames,
+  receiptAccess,
   validateAccessSettings,
   validateJurisdiction,
   validateOrigin,
@@ -112,22 +113,7 @@ function checkArguments(ctx, receipt, invitations) {
     }
     if (options['access-aud'] !== undefined || options['access-operator-aud'] !== undefined) throw refuse('provisioned Access discovers both AUDs');
   } else if (anyAccessOption) {
-    const requestedAccess = validateAccessSettings({
-      teamDomain: options['access-team-domain'] ?? receipt.access?.teamDomain,
-      aud: options['access-aud'] ?? receipt.access?.aud,
-      operatorAud: options['access-operator-aud'] ?? receipt.access?.operatorAud,
-    });
-    if (
-      receipt.access
-      && (requestedAccess.teamDomain !== receipt.access.teamDomain
-        || requestedAccess.aud !== receipt.access.aud
-        || requestedAccess.operatorAud !== receipt.access.operatorAud)
-    ) {
-      throw refuse('the Cloudflare Access settings differ from the receipt', [
-        'Change Cloudflare Access settings on a completed installation with update --change-access.',
-      ]);
-    }
-    access = requestedAccess;
+    access = receiptAccess(options, receipt.access);
   } else if (!access) {
     throw refuse(
       'this receipt has no Cloudflare Access settings recorded; pass --access-team-domain, --access-aud and --access-operator-aud',

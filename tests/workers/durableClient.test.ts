@@ -184,7 +184,7 @@ describe('durable client transport contract', () => {
       counters: [{ key: 'researcher-ai:greeting:researcher:60:workspace', maximum: 1, windowSeconds: 60 }],
       now: T0,
     })).toEqual(unavailable);
-    expect(await store.exploration!.get({ studyId: 's', answerId: 'a' })).toEqual(unavailable);
+    expect(await store.exploration(ACTOR).get({ studyId: 's', answerId: 'a' })).toEqual(unavailable);
     expect(await methods.readStudy({ actor: ACTOR, studyId: 's' })).toEqual(unavailable);
     expect(await methods.listStudies({ actor: ACTOR, projectId: 'p', now: T0 })).toEqual(unavailable);
     expect(await methods.enterLink({ code: 'a'.repeat(43), now: T0, presentedSessions: [] })).toEqual(unavailable);

@@ -50,6 +50,7 @@ test('apply protects the host, bypasses only public paths, closes workers.dev an
   assert.deepEqual(appFor('non_identity').policies[0].include, [{ service_token: { token_id: state.serviceTokens[0].id } }]);
   assert.deepEqual(appFor('non_identity').destinations.map((d) => d.uri), [host + '/api/operator/*']);
   assert.equal(appFor('allow').domain, host);
+  assert.equal(appFor('allow').same_site_cookie_attribute, 'lax');
   // Cloudflare public destination URIs cover descendants; overrides are exact without a wildcard.
   function decision(pathname) {
     const matches = apps.flatMap((app) => app.destinations.flatMap((d) => {

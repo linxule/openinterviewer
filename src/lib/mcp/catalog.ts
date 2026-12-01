@@ -56,7 +56,7 @@ const rpc = {
 
 const composed = {
   askStudy: ['explorations.ask', 'Ask a question of whole selected transcripts; persist the answer under its request key.', 'analyze', 'researcher-mutation', true],
-  saveAskReceipt: ['explorations.saveReceipt', 'Save an unsaved answer returned by askStudy, without another model call.', 'annotate', 'researcher-mutation', false],
+  saveAskReceipt: ['explorations.saveReceipt', 'Save an unsaved answer with its saveReceipt from askStudy, without another model call.', 'annotate', 'researcher-mutation', false],
   listExplorations: ['explorations.list', 'Read the study’s saved transcript questions and answers.', 'see', 'read', false],
   getExploration: ['explorations.get', 'Read one saved transcript question and answer.', 'see', 'read', false],
   draftFollowupStudy: ['studies.draftFollowup', 'Draft a protocol from a comparison finding; reuse the request key to retrieve the same draft.', 'analyze', 'researcher-ai', true],

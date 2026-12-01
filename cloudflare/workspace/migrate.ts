@@ -43,6 +43,10 @@ const PROGRESS_DDL = `CREATE TABLE IF NOT EXISTS schema_migration_progress (
   cursor TEXT
 )`;
 
+export function tableExists(sql: SqlStorage, name: string): boolean {
+  return sql.exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`, name).toArray().length > 0;
+}
+
 function minReaderOf(migration: Migration): number {
   return migration.minReaderVersion ?? migration.version;
 }

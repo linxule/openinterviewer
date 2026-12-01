@@ -12,6 +12,7 @@
 // was revoked by migration 4 (or by the importer, before this runs), and from
 // schema 4 on such a link is valid, so this conversion revokes none.
 
+import { bumpMutationSeq } from './context';
 import type { StudyConfig } from '../../src/types';
 import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
 import type { ModelChoice, Protocol } from '../../src/lib/protocol/types';
@@ -62,7 +63,7 @@ export class ConversionRefused extends Error {
 
 const HOLDS_ANYTHING = `SELECT EXISTS (SELECT 1 FROM studies) OR EXISTS (SELECT 1 FROM interviews) AS n`;
 
-function requireFrozen(sql: MigrationSql): void {
+export function requireFrozen(sql: MigrationSql): void {
   if (sql.exec<{ n: number }>(HOLDS_ANYTHING).one().n === 0) return;
   const state = sql.exec<{ maintenance_state: string }>(`SELECT maintenance_state FROM workspace_meta`).toArray()[0]?.maintenance_state ?? null;
   if (state !== 'frozen') throw new ConversionRefused(state);
@@ -187,6 +188,18 @@ const dropFiveX = statementsStep('drop what only 5.x read', [
   'DROP INDEX login_attempts_by_expiry',
   'DROP TABLE login_attempts',
 ]);
+
+/** No 6.0 scheduler runs 5.x jobs. Preserve their outcome on both the job and the interview, without dispatching. */
+export function retireLegacyAnalysis(sql: SqlStorage, now: number): number {
+  const jobs = sql.exec(`UPDATE analysis_jobs SET state = 'recovery-required', failure_kind = 'timeout',
+    terminal_at = ?, terminal_receipt_json = json_object('claimNonce', NULL, 'state', 'recovery-required', 'at', ?),
+    next_due_at = NULL, dispatch_state = 'none', claim_nonce = NULL, claim_expires_at = NULL, updated_at = ?
+    WHERE state IN ('pending', 'claimed', 'started')`, now, now, now).rowsWritten;
+  const analyses = sql.exec(`UPDATE analysis SET status = 'failed', failure_kind = 'timeout', recovery_required = 1, updated_at = ?
+    WHERE status IN ('pending', 'running')`, now).rowsWritten;
+  if (jobs || analyses) bumpMutationSeq(sql, now);
+  return jobs;
+}
 
 /** The one-time conversion as migration 6. */
 export function conversionMigration(inputs: ConversionInputs): Migration {

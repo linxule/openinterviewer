@@ -231,6 +231,7 @@ async function ensureApp(inspection, receipt, role, policy, save) {
   const body = {
     type: 'self_hosted', name: receipt.names.worker + ' ' + role,
     domain: targets[0].uri, destinations: targets, app_launcher_visible: role === 'researcher',
+    ...(role === 'researcher' ? { same_site_cookie_attribute: 'lax' } : {}),
   };
   const apps = receipt.accessResources.apps;
   let owned = apps[role];
@@ -242,7 +243,8 @@ async function ensureApp(inspection, receipt, role, policy, save) {
     save();
   } else {
     app = inspection.apps.find((a) => a.id === owned.id);
-    if (!sameDestinations(app.destinations, targets) || app.domain !== body.domain) {
+    if (!sameDestinations(app.destinations, targets) || app.domain !== body.domain
+      || (role === 'researcher' && app.same_site_cookie_attribute !== body.same_site_cookie_attribute)) {
       app = (await api.request('PUT', 'apps/' + owned.id, body)).result;
       if (app.id !== owned.id) throw refuse('Access app update returned a different ID');
     }

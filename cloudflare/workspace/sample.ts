@@ -67,29 +67,42 @@ export const seedSampleStudy: ResearcherStep<'seedSampleStudy'> = async (ws, gra
     }
   }
 
+  const needsOwnProject = ws.sql.exec<{ needed: number }>(
+    `SELECT EXISTS (SELECT 1 FROM studies WHERE project_id = ? AND sample_fixture = 0)
+        AND NOT EXISTS (SELECT 1 FROM project_members WHERE project_id = ? AND person_id = ? AND role IN ('owner', 'write')) AS needed`,
+    SAMPLE_PROJECT_ID, SAMPLE_PROJECT_ID, grant.person.id,
+  ).one().needed;
+  const projectId = needsOwnProject ? crypto.randomUUID() : SAMPLE_PROJECT_ID;
+  if (needsOwnProject) {
+    // The seed receipt identifies the project we created even after a move, rename or backup restore.
+    ws.sql.exec(`INSERT INTO idempotency_receipts
+      (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+      VALUES ('sample-seed', ?, ?, ?, 'seeded', json_object('projectId', ?), ?, ?)`,
+      studyId, studyId, studyId, projectId, now, Number.MAX_SAFE_INTEGER);
+  }
   ws.sql.exec(
     `INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET updated_at = MAX(projects.updated_at, excluded.updated_at)`,
-    SAMPLE_PROJECT_ID,
+    projectId,
     SAMPLE_PROJECT_NAME,
     now,
     now,
   );
   const currentOwner = ws.sql
-    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'`, SAMPLE_PROJECT_ID)
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'`, projectId)
     .one().n;
   if (currentOwner === 0) {
     ws.sql.exec(
       `INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'owner')
        ON CONFLICT (project_id, person_id) DO UPDATE SET role = 'owner'`,
-      SAMPLE_PROJECT_ID,
+      projectId,
       grant.person.id,
     );
   } else {
     ws.sql.exec(
       `INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'write')
-       ON CONFLICT (project_id, person_id) DO NOTHING`,
-      SAMPLE_PROJECT_ID,
+       ON CONFLICT (project_id, person_id) DO UPDATE SET role = 'write' WHERE project_members.role = 'read'`,
+      projectId,
       grant.person.id,
     );
   }
@@ -101,7 +114,7 @@ export const seedSampleStudy: ResearcherStep<'seedSampleStudy'> = async (ws, gra
     studyId,
     fixture.createdAt,
     fixture.updatedAt,
-    SAMPLE_PROJECT_ID,
+    projectId,
     fixture.interviews.length + 1,
   );
   insertRevision(ws, {
@@ -353,7 +366,7 @@ export const seedSampleStudy: ResearcherStep<'seedSampleStudy'> = async (ws, gra
   }
 
   bumpMutationSeq(ws.sql, now);
-  return { status: 'seeded', projectId: SAMPLE_PROJECT_ID, studyId };
+  return { status: 'seeded', projectId, studyId };
 };
 
 export const clearSampleStudy: ResearcherStep<'clearSampleStudy'> = (ws, _grant, input) => {
@@ -382,9 +395,7 @@ export const clearSampleStudy: ResearcherStep<'clearSampleStudy'> = (ws, _grant,
     if (realInterviews > 0 || realSessions > 0) return { status: 'has-participant-data' };
   }
 
-  for (const { id: studyId } of sampleStudies) {
-    removeStudy(ws, studyId, now, true);
-  }
+  for (const { id } of sampleStudies) removeStudy(ws, id, now, true);
 
   removeEmptyProject(ws, SAMPLE_PROJECT_ID, now);
   return { status: 'cleared' };

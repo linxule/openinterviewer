@@ -1,6 +1,7 @@
 import type { EvidenceRef, ProfileField, StoredInterview, StudyConfig } from '@/types';
 import type { ProviderExecution } from '@/lib/ai';
 import type { Execution } from '@/lib/conversation/types';
+import type { Actor } from '../people/types';
 import type { Protocol } from '@/lib/protocol/types';
 import type { FollowupStudy } from '@/lib/providerValidation';
 
@@ -94,6 +95,10 @@ export interface ExplorationAnswer {
   failureKind?: string;
 }
 
+/** A flat pre-upgrade request has no actor-bound input; an old object cannot interpret this envelope as study data either. */
+export type StudyCall<T> = { actor: Actor; input: T };
+export type NotebookAccessRefusal = { status: 'study-not-found' | 'forbidden' };
+
 export interface ExplorationReservation {
   answer: ExplorationAnswer;
   keyDigest: string;
@@ -101,18 +106,22 @@ export interface ExplorationReservation {
 }
 
 export type ExplorationReserveOutcome =
+  | NotebookAccessRefusal
   | { status: 'created' | 'replay'; answer: ExplorationAnswer }
-  | { status: 'key-reuse' | 'quota' | 'study-not-found' | 'revision-stale' | 'held' | 'unavailable' };
+  | { status: 'key-reuse' | 'quota' | 'revision-stale' | 'held' | 'unavailable' };
 
 export type ExplorationReadOutcome =
+  | NotebookAccessRefusal
   | { status: 'found'; answer: ExplorationAnswer }
   | { status: 'not-found' | 'unavailable' };
 
 export type ExplorationLookupOutcome =
+  | NotebookAccessRefusal
   | { status: 'found'; answer: ExplorationAnswer }
   | { status: 'not-found' | 'key-reuse' | 'unavailable' };
 
 export type ExplorationListOutcome =
+  | NotebookAccessRefusal
   | { status: 'ok'; answers: ExplorationAnswer[]; nextCursor?: string | null }
   | { status: 'too-large' | 'unavailable' };
 
@@ -135,10 +144,11 @@ export interface FailExplorationInput {
 }
 
 export type ExplorationWriteOutcome =
+  | NotebookAccessRefusal
   | { status: 'saved'; answer: ExplorationAnswer }
-  | { status: 'study-not-found' | 'not-found' | 'conflict' | 'held' | 'unavailable' };
+  | { status: 'not-found' | 'conflict' | 'held' | 'unavailable' };
 
-/** Optional capability on old test adapters; production backends implement it. */
+/** Notebook operations bound to one verified researcher. */
 export interface ExplorationStorePort {
   /** Replay lookup precedes current-corpus/provider preflight; never admits work. */
   lookup(input: { studyId: string; keyDigest: string; requestFingerprint: string }): Promise<ExplorationLookupOutcome>;
@@ -172,6 +182,7 @@ export interface ReserveFollowupDraftInput {
 }
 
 export type ReserveFollowupDraftOutcome =
+  | NotebookAccessRefusal
   | { status: 'reserved' }
   | ({ status: 'replay' } & FollowupDraftPayload)
   | {
@@ -180,7 +191,6 @@ export type ReserveFollowupDraftOutcome =
         | 'recovery-required'
         | 'failed'
         | 'key-reuse'
-        | 'study-not-found'
         | 'held'
         | 'unavailable';
     };
@@ -195,15 +205,14 @@ export interface SettleFollowupDraftInput {
     | { kind: 'failed' | 'recovery-required' | 'aborted' };
 }
 
-export type SettleFollowupDraftOutcome = {
+export type SettleFollowupDraftOutcome = NotebookAccessRefusal | {
   status: 'settled' | 'held' | 'unavailable';
 };
 
 /**
  * Durable reservation and replay for paid 6.0 follow-up study drafting.
- * Deploy skew: an old object lacks these RPCs, so `durableObject.ts` maps the
- * RPC error to `unavailable` before any budget charge or provider call; an old
- * Worker never calls them.
+ * Like the notebook, both calls require the actor-bound envelope. A flat request
+ * or an object expecting one cannot reserve an attempt; no provider call follows.
  */
 export interface FollowupDraftStorePort {
   reserve(input: ReserveFollowupDraftInput): Promise<ReserveFollowupDraftOutcome>;

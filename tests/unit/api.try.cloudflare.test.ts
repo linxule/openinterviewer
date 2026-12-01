@@ -85,6 +85,14 @@ describe('Try it', () => {
     protocol: makeProtocol(), language: 'en', minutesSinceStart: 0, turns: [],
   }), workspace, 'also-draining');
 
+  it('refuses a foreign origin or non-JSON practice request before storage or provider work', async () => {
+    const request = (headers: Record<string, string>) => new Request(`${ORIGIN}${URL_PATH}`, { method: 'POST', headers, body: '{}' });
+    expect((await POST(request({ origin: 'https://other.example.test', 'content-type': 'application/json' }))).status).toBe(403);
+    expect((await POST(request({ 'content-type': 'text/plain' }))).status).toBe(415);
+    expect(workspace.inputs('readiness')).toEqual([]);
+    expect(providerBodies).toEqual([]);
+  });
+
   it('runs one practice turn from the unsaved draft and stores nothing', async () => {
     const draft = makeProtocol({ instructions: [{ title: '', text: 'A sentence written a moment ago and never saved.' }] });
 

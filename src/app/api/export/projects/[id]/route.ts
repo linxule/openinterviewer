@@ -10,12 +10,10 @@ import { isProjectId } from '@/lib/projects/validation';
 import {
   createProjectExportZipStream,
   createProjectTranscriptsV2Stream,
-  exportChangedResponse,
   exportContentDisposition,
   logStreamExportError,
   mapExportNonSuccessResponse,
   withExportActor,
-  type FoundExportStudy,
 } from '@/lib/export/v6';
 import { TRANSCRIPTS_MARKDOWN_CONTENT_TYPE } from '@/lib/export/transcriptsMarkdown';
 
@@ -54,19 +52,7 @@ export async function GET(
       return noStoreJson({ error: 'Project not found.' }, 404);
     }
 
-    const studies: FoundExportStudy[] = [];
-    for (const summary of studiesReply.studies) {
-      const read = await methods.readExportStudy({ actor, studyId: summary.id });
-      if (read.status === 'not-found' || read.status === 'changed') {
-        return exportChangedResponse();
-      }
-      if (read.status !== 'found') {
-        return mapExportNonSuccessResponse(read, ROUTE, 'Project not found.');
-      }
-      studies.push(read);
-    }
-
-    const prepared = { project, studies };
+    const prepared = { project, studyIds: studiesReply.studies.map((study) => study.id) };
 
     if (format === 'transcripts') {
       const body = createProjectTranscriptsV2Stream({

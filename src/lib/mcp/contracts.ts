@@ -14,7 +14,7 @@ type ApplicationAction<F extends (...args: never[]) => unknown, Keys extends key
   Contract<Pick<Parameters<F>[0], Keys>, Awaited<ReturnType<F>> | Held | Unavailable | Invalid | WriteFailure>;
 export type Composed = {
   askStudy: ApplicationAction<typeof askWholeTranscripts, 'studyId' | 'question' | 'interviewIds' | 'parentAnswerId' | 'idempotencyKey'>;
-  saveAskReceipt: Contract<{ studyId: string; answer: ExplorationAnswer }, Awaited<ReturnType<typeof saveTranscriptQuestion>> | Held | WriteFailure>;
+  saveAskReceipt: Contract<{ studyId: string; answer: ExplorationAnswer; saveReceipt: string }, Awaited<ReturnType<typeof saveTranscriptQuestion>> | Held | WriteFailure>;
   listExplorations: Contract<{ studyId: string }, Awaited<ReturnType<typeof listTranscriptQuestions>> | Invalid>;
   getExploration: Contract<{ studyId: string; answerId: string },
     { status: 'found'; answer: ExplorationAnswer } | { status: 'not-found' | 'forbidden' | 'unavailable' } | Held | Invalid>;

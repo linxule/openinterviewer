@@ -375,6 +375,36 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
     expect(hasProjectTranscriptsV2CompleteMarker(await projMdRes.text())).toBe(true);
   });
 
+  it.each(['zip', 'transcripts'])('starts the project %s before reading study data and checks membership again before completion', async (format) => {
+    seedScriptedStudyExport();
+    const listed = workspace.handlers.listStudies!;
+    let listings = 0;
+    workspace.handlers.listStudies = (input) => ++listings === 1 ? listed(input) : { status: 'studies', studies: [] };
+    const readStudy = workspace.handlers.readExportStudy!;
+    const allowStudy = Promise.withResolvers<void>();
+    let readStarted = false;
+    workspace.handlers.readExportStudy = async (input) => {
+      readStarted = true;
+      await allowStudy.promise;
+      return readStudy(input);
+    };
+    const token = await devJwks.mintEmailAssertion(ADA.email);
+    const response = getProjectExport(new Request(`${ORIGIN}/api/export/projects/${PROJECT_ID}?format=${format}`, {
+      headers: { [ACCESS_ASSERTION_HEADER]: token },
+    }), { params: Promise.resolve({ id: PROJECT_ID }) });
+    // With the first study unavailable, the response and its project header must still reach the reader.
+    try {
+      const first = await response;
+      const reader = first.body!.getReader();
+      expect((await reader.read()).value?.length).toBeGreaterThan(0);
+      allowStudy.resolve();
+      const tail = async () => { while (!(await reader.read()).done) { /* drain the stream */ } };
+      await expect(tail()).rejects.toThrow();
+      expect(readStarted).toBe(true);
+      expect(listings).toBe(2);
+    } finally { allowStudy.resolve(); }
+  });
+
   it('aborts mid-stream without a completion marker when the study snapshot mutates during export', async () => {
     seedScriptedStudyExport();
     let verifyCalls = 0;

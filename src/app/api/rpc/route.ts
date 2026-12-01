@@ -13,7 +13,7 @@ import { noStoreJson } from '@/lib/noStoreJson';
 import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
 import { BODY_TOO_LARGE_ERROR, declaresMoreThan, readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
-import { resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
+import { researcherMutationRefusal, resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
 import { personAiCounters } from '@/lib/researcherAiBudget';
 import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
@@ -107,6 +107,8 @@ function replyResponse(reply: { status: string }): NextResponse {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const refused = researcherMutationRefusal(request);
+  if (refused) return refused;
   if (declaresMoreThan(request, MAX_RPC_BODY_BYTES)) {
     return noStoreJson({ status: 'invalid', error: BODY_TOO_LARGE_ERROR }, 413);
   }

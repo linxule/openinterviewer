@@ -1,6 +1,8 @@
+import { timingSafeEqual } from 'node:crypto';
+import { hmacSha256Hex } from '@/lib/digest';
 import { followupStudyResponseSchema, type AIProvider } from '@/lib/ai';
 import type { Execution } from '@/lib/conversation/types';
-import { assertExplorationCorpus, datasetDigest, immutableSourceContentHash } from '@/lib/exploration/dataset';
+import { assertExplorationCorpus, canonicalJson, datasetDigest, immutableSourceContentHash } from '@/lib/exploration/dataset';
 import { resolveExplorationPayload } from '@/lib/exploration/evidence';
 import { recoverInterruptedAnswer } from '@/lib/exploration/server';
 import {
@@ -13,6 +15,7 @@ import {
   type ExplorationAnswer,
   type ExplorationStorePort,
   type FollowupDraftStorePort,
+  type SettleFollowupDraftInput,
 } from '@/lib/exploration/types';
 import {
   isExplorationAnswer,
@@ -135,23 +138,30 @@ export async function generateFollowupFromComparison(input: {
   if (reserved.status === 'in-progress') return { status: 'in-progress' };
   if (reserved.status === 'recovery-required') return { status: 'recovery-required' };
   if (reserved.status === 'failed') return { status: 'failed' };
+  if (reserved.status === 'forbidden') return { status: 'forbidden' };
   if (reserved.status === 'study-not-found') return { status: 'not-found' };
   if (reserved.status !== 'reserved') return { status: 'unavailable' };
 
+  const settle = async (outcome: SettleFollowupDraftInput['outcome'], result: GenerateFollowupOutcome): Promise<GenerateFollowupOutcome> => {
+    const reply = await input.drafts.settle({ studyId: input.studyId, keyDigest, fingerprint, now: Date.now(), outcome })
+      .catch(() => ({ status: 'unavailable' as const }));
+    if (reply.status === 'settled') return result;
+    if (reply.status === 'forbidden') return { status: 'forbidden' };
+    if (reply.status === 'study-not-found') return { status: 'not-found' };
+    return { status: 'unavailable' };
+  };
   const parentProtocol = studyReply.current.protocol;
   let adapter: AIProvider;
   try {
     adapter = providerFor(parentProtocol.models.crossCase, input.keys);
   } catch {
-    await input.drafts.settle({ studyId: input.studyId, keyDigest, fingerprint, now: Date.now(), outcome: { kind: 'aborted' } });
-    return { status: 'provider-unconfigured' };
+    return settle({ kind: 'aborted' }, { status: 'provider-unconfigured' });
   }
 
   const budget = await input.chargeBudget();
   if (budget.status !== 'admitted') {
-    await input.drafts.settle({ studyId: input.studyId, keyDigest, fingerprint, now: Date.now(), outcome: { kind: 'aborted' } });
-    if (budget.status === 'limited') return { status: 'limited', retryAfterSeconds: budget.retryAfterSeconds };
-    return { status: 'unavailable' };
+    return settle({ kind: 'aborted' }, budget.status === 'limited'
+      ? { status: 'limited', retryAfterSeconds: budget.retryAfterSeconds } : { status: 'unavailable' });
   }
 
   const passageMap = new Map((view.passages ?? []).map((passage) => [passage.id, passage.text]));
@@ -184,30 +194,13 @@ export async function generateFollowupFromComparison(input: {
       validateFollowupStudy,
     );
     const protocol = followupProtocol(parentProtocol, input.studyId, value);
-    await input.drafts.settle({
-      studyId: input.studyId,
-      keyDigest,
-      fingerprint,
-      now: Date.now(),
-      outcome: { kind: 'complete', protocol, suggestion: value, execution },
-    });
-    return {
-      status: 'generated',
-      protocol,
-      suggestion: value,
-      execution,
-    };
+    const draft = { protocol, suggestion: value, execution };
+    return settle({ kind: 'complete', ...draft }, { status: 'generated', ...draft });
   } catch (error) {
     const uncertain =
       error instanceof ProviderTimeoutError || !(error instanceof ProviderFailure) || error.kind === 'unavailable';
-    await input.drafts.settle({
-      studyId: input.studyId,
-      keyDigest,
-      fingerprint,
-      now: Date.now(),
-      outcome: { kind: uncertain ? 'recovery-required' : 'failed' },
-    });
-    return { status: uncertain ? 'recovery-required' : 'failed' };
+    const status = uncertain ? 'recovery-required' : 'failed';
+    return settle({ kind: status }, { status });
   }
 }
 
@@ -236,6 +229,8 @@ export async function listTranscriptQuestions(input: {
       pageSize: MAX_EXPLORATION_PAGE_SIZE,
       ...(cursor ? { cursor } : {}),
     });
+    if (loaded.status === 'study-not-found') return { status: 'not-found' };
+    if (loaded.status === 'forbidden') return { status: 'forbidden' };
     if (loaded.status !== 'ok') return { status: 'unavailable' };
     for (const answer of loaded.answers) {
       answers.push(await recoverInterruptedAnswer(input.notebook, answer));
@@ -316,8 +311,15 @@ function readInterviewToStored(
   };
 }
 
+function askSaveReceipt(secret: string, completion: CompleteExplorationInput): Promise<string> {
+  const { studyId, answerId: id, requestFingerprint, result, execution, now: updatedAt } = completion;
+  return hmacSha256Hex(secret, 'openinterviewer:ask-save-receipt:v1\0'
+    + canonicalJson({ studyId, id, requestFingerprint, result, execution, updatedAt }));
+}
+
 export type AskWholeTranscriptsOutcome =
-  | { status: 'answered'; answer: ExplorationAnswer; unsaved?: boolean }
+  | { status: 'answered'; answer: ExplorationAnswer; unsaved?: false }
+  | { status: 'answered'; answer: ExplorationAnswer; unsaved: true; saveReceipt: string }
   | { status: 'limited'; retryAfterSeconds: number }
   | {
       status:
@@ -341,6 +343,7 @@ export async function askWholeTranscripts(input: {
   idempotencyKey: string;
   methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listInterviews' | 'readInterview'>;
   notebook: ExplorationStorePort;
+  receiptSecret: string;
   keys: AIProviderKeys;
   chargeBudget: () => Promise<PersonBudgetOutcome>;
 }): Promise<AskWholeTranscriptsOutcome> {
@@ -373,12 +376,16 @@ export async function askWholeTranscripts(input: {
   if (existing.status === 'found') {
     return { status: 'answered', answer: await recoverInterruptedAnswer(input.notebook, existing.answer) };
   }
+  if (existing.status === 'study-not-found') return { status: 'not-found' };
+  if (existing.status === 'forbidden') return { status: 'forbidden' };
   if (existing.status === 'key-reuse') return { status: 'key-reuse' };
   if (existing.status === 'unavailable') return { status: 'unavailable' };
 
   let previousQuestions: string[] | undefined;
   if (input.parentAnswerId) {
     const parent = await input.notebook.get({ studyId: input.studyId, answerId: input.parentAnswerId });
+    if (parent.status === 'study-not-found') return { status: 'not-found' };
+    if (parent.status === 'forbidden') return { status: 'forbidden' };
     if (parent.status === 'unavailable') return { status: 'unavailable' };
     if (parent.status !== 'found' || parent.answer.status !== 'complete') return { status: 'invalid' };
     previousQuestions = [parent.answer.question];
@@ -469,6 +476,7 @@ export async function askWholeTranscripts(input: {
   }
   if (reserved.status === 'key-reuse') return { status: 'key-reuse' };
   if (reserved.status === 'quota') return { status: 'quota' };
+  if (reserved.status === 'forbidden') return { status: 'forbidden' };
   if (reserved.status === 'study-not-found') return { status: 'not-found' };
   if (reserved.status !== 'created') return { status: 'unavailable' };
 
@@ -521,6 +529,8 @@ export async function askWholeTranscripts(input: {
       failureKind,
       now: Date.now(),
     });
+    if (failed.status === 'forbidden') return { status: 'forbidden' };
+    if (failed.status === 'study-not-found' || failed.status === 'not-found') return { status: 'not-found' };
     return {
       status: 'answered',
       answer: failed.status === 'saved' ? failed.answer : { ...admitted, updatedAt: Date.now(), status, failureKind },
@@ -529,7 +539,10 @@ export async function askWholeTranscripts(input: {
 
   const saved = await input.notebook.complete(completion).catch(() => ({ status: 'unavailable' as const }));
   if (saved.status === 'saved') return { status: 'answered', answer: saved.answer };
-  return { status: 'answered', answer: completed, unsaved: true };
+  if (saved.status === 'forbidden') return { status: 'forbidden' };
+  if (saved.status === 'study-not-found' || saved.status === 'not-found') return { status: 'not-found' };
+  if (saved.status === 'conflict') return { status: 'unavailable' };
+  return { status: 'answered', answer: completed, unsaved: true, saveReceipt: await askSaveReceipt(input.receiptSecret, completion) };
 }
 
 export type SaveTranscriptQuestionOutcome =
@@ -537,10 +550,10 @@ export type SaveTranscriptQuestionOutcome =
   | { status: 'invalid' | 'not-found' | 'forbidden' | 'conflict' | 'unavailable' };
 
 export async function saveTranscriptQuestion(input: {
-  actor: Actor;
   studyId: string;
   answer: unknown;
-  methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy'>;
+  saveReceipt: unknown;
+  receiptSecret: string;
   notebook: Pick<ExplorationStorePort, 'complete'>;
 }): Promise<SaveTranscriptQuestionOutcome> {
   if (!input.answer || typeof input.answer !== 'object' || Array.isArray(input.answer)) {
@@ -548,7 +561,8 @@ export async function saveTranscriptQuestion(input: {
   }
   const candidate = input.answer as Record<string, unknown>;
   if (
-    candidate.studyId !== input.studyId
+    !isExplorationDigest(input.saveReceipt)
+    || candidate.studyId !== input.studyId
     || !isExplorationId(candidate.id)
     || !isExplorationDigest(candidate.requestFingerprint)
     || !isExplorationResponse(candidate.result)
@@ -558,26 +572,14 @@ export async function saveTranscriptQuestion(input: {
     return { status: 'invalid' };
   }
 
-  const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
-  if (studyReply.status === 'not-found') return { status: 'not-found' };
-  if (studyReply.status === 'forbidden') return { status: 'forbidden' };
-  if (studyReply.status !== 'found') return { status: 'unavailable' };
-
-  const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
-  if (role === 'unavailable') return { status: 'unavailable' };
-  if (!hasProjectRole(role, 'write')) return { status: 'forbidden' };
-
-  const saved = await input.notebook
-    .complete({
-      studyId: input.studyId,
-      answerId: candidate.id,
-      requestFingerprint: candidate.requestFingerprint,
-      result: candidate.result,
-      execution: candidate.execution,
-      now: candidate.updatedAt as number,
-    })
-    .catch(() => ({ status: 'unavailable' as const }));
-
+  const completion: CompleteExplorationInput = {
+    studyId: input.studyId, answerId: candidate.id, requestFingerprint: candidate.requestFingerprint,
+    result: candidate.result, execution: candidate.execution, now: candidate.updatedAt as number,
+  };
+  const expected = await askSaveReceipt(input.receiptSecret, completion);
+  if (!timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(input.saveReceipt, 'hex'))) return { status: 'invalid' };
+  const saved = await input.notebook.complete(completion).catch(() => ({ status: 'unavailable' as const }));
+  if (saved.status === 'forbidden') return { status: 'forbidden' };
   if (saved.status === 'saved') return { status: 'saved', answer: saved.answer };
   if (saved.status === 'study-not-found' || saved.status === 'not-found') return { status: 'not-found' };
   if (saved.status === 'conflict') return { status: 'conflict' };

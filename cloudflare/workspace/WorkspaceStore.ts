@@ -10,13 +10,15 @@ import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/
 import type { ModelChoice } from '../../src/lib/protocol/types';
 import { upgradeProtocol, type V5Transport } from '../../src/lib/protocol/upgrade';
 import { isProviderType, validBoundedText } from '../../src/lib/providerRegistry';
-import { applyMigrations } from './migrate';
-import { MIGRATIONS } from './schema';
+import { applyMigrations, tableExists } from './migrate';
+import { MIGRATIONS, migrationChecksum } from './schema';
 import {
   CONVERSION_VERSION,
   ConversionRefused,
   conversionInputsFromEnv,
   conversionMigration,
+  requireFrozen,
+  retireLegacyAnalysis,
   type ConversionInputs,
 } from './conversion';
 import { gate, HELD_ALARM_RETRY_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
@@ -66,6 +68,7 @@ type InitState =
   | { status: 'uninitialized' };
 
 const CONVERSION_INPUTS_KV_KEY = 'conversion.inputs';
+const LEGACY_ANALYSIS_RETIRED = 'conversion.legacy-analysis-retired';
 
 type StoredConversionParams = {
   defaultModel: ModelChoice;
@@ -127,38 +130,38 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     };
   }
 
-  private resolveConversionInputs(conversionApplied: boolean): ConversionInputs {
-    if (conversionApplied) {
-      const saved = parseStoredConversionParams(this.ctx.storage.kv.get(CONVERSION_INPUTS_KV_KEY));
-      if (saved) return { upgradeProtocol, ...saved };
-    }
-    return conversionInputsFromEnv(this.env);
-  }
-
   private initialize(): InitState {
-    const sql = this.ctx.storage.sql;
-    // Apply additive 1..5 migrations first so an unfrozen 5.x workspace can
-    // still report operator status and be transitioned to frozen.
-    const hasLedger = sql
-      .exec(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' LIMIT 1`)
-      .toArray().length > 0;
-    const appliedConversion = hasLedger && sql
-      .exec(`SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1`, CONVERSION_VERSION)
-      .toArray().length > 0;
-    if (!appliedConversion) {
-      const base = applyMigrations(this.ctx.storage, MIGRATIONS);
-      if (base.status !== 'ready') return { status: 'schema-unsupported' };
+    const { storage } = this.ctx;
+    const { sql } = storage;
+    const appliedConversion = tableExists(sql, 'schema_migrations') && sql
+      .exec('SELECT 1 FROM schema_migrations WHERE version = ?', CONVERSION_VERSION).toArray().length > 0;
+    const progress = tableExists(sql, 'schema_migration_progress')
+      ? sql.exec<{ checksum: string }>('SELECT checksum FROM schema_migration_progress WHERE version = ?', CONVERSION_VERSION).toArray()[0]
+      : undefined;
+    if (!appliedConversion && !progress) {
+      // The additive schema can serve the operator while a 5.x workspace waits to be frozen.
+      if (applyMigrations(storage, MIGRATIONS).status !== 'ready') return { status: 'schema-unsupported' };
     }
-    const inputs = this.resolveConversionInputs(appliedConversion);
+    const saved = parseStoredConversionParams(storage.kv.get(CONVERSION_INPUTS_KV_KEY));
+    const inputs = saved ? { upgradeProtocol, ...saved } : conversionInputsFromEnv(this.env);
+    const conversion = conversionMigration(inputs);
     try {
-      const full = applyMigrations(this.ctx.storage, [...MIGRATIONS, conversionMigration(inputs)]);
-      if (full.status !== 'ready') return { status: 'schema-unsupported' };
-      if (!appliedConversion) {
-        this.ctx.storage.kv.put(CONVERSION_INPUTS_KV_KEY, {
-          defaultModel: inputs.defaultModel,
-          transport: inputs.transport,
-          readingLanguage: inputs.readingLanguage,
+      if (!appliedConversion && !saved) {
+        requireFrozen(sql);
+        // An older interrupted conversion may have a checksum but no saved inputs.
+        if (progress && progress.checksum !== migrationChecksum(conversion)) return { status: 'schema-unsupported' };
+        storage.kv.put(CONVERSION_INPUTS_KV_KEY, {
+          defaultModel: inputs.defaultModel, transport: inputs.transport, readingLanguage: inputs.readingLanguage,
         } satisfies StoredConversionParams);
+      }
+      if (applyMigrations(storage, [...MIGRATIONS, conversion]).status !== 'ready') return { status: 'schema-unsupported' };
+      // Catch up already-converted installations without rescanning their whole analysis history at every boot.
+      // A recovery import keeps its original rows until epoch activation.
+      if (!storage.kv.get(LEGACY_ANALYSIS_RETIRED) && readMeta(sql)?.maintenanceState !== 'recovery') {
+        storage.transactionSync(() => {
+          retireLegacyAnalysis(sql, Date.now());
+          storage.kv.put(LEGACY_ANALYSIS_RETIRED, true);
+        });
       }
     } catch (error) {
       if (error instanceof ConversionRefused) return { status: 'conversion-pending' };
@@ -455,44 +458,44 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
 
   // Exploration notebook
 
-  async reserveExploration(input: E.ExplorationReservation): Promise<E.ExplorationReserveOutcome> {
+  async reserveExploration(call: E.StudyCall<E.ExplorationReservation>): Promise<E.ExplorationReserveOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
-    return exploration.reserve(this.ws, input);
+    return exploration.reserve(this.ws, call.actor, call.input);
   }
 
-  async lookupExploration(input: { studyId: string; keyDigest: string; requestFingerprint: string }): Promise<E.ExplorationLookupOutcome> {
+  async lookupExploration(call: E.StudyCall<{ studyId: string; keyDigest: string; requestFingerprint: string }>): Promise<E.ExplorationLookupOutcome> {
     if (this.requireInitialized()) return { status: 'unavailable' };
-    return exploration.lookup(this.ws, input);
+    return exploration.lookup(this.ws, call.actor, call.input);
   }
 
-  async getExploration(input: { studyId: string; answerId: string }): Promise<E.ExplorationReadOutcome> {
+  async getExploration(call: E.StudyCall<{ studyId: string; answerId: string }>): Promise<E.ExplorationReadOutcome> {
     if (this.requireInitialized()) return { status: 'unavailable' };
-    return exploration.get(this.ws, input);
+    return exploration.get(this.ws, call.actor, call.input);
   }
 
-  async listExplorations(input: { studyId: string; maximum: number; pageSize?: number; cursor?: string | null }): Promise<E.ExplorationListOutcome> {
+  async listExplorations(call: E.StudyCall<{ studyId: string; maximum: number; pageSize?: number; cursor?: string | null }>): Promise<E.ExplorationListOutcome> {
     if (this.requireInitialized()) return { status: 'unavailable' };
-    return exploration.list(this.ws, input);
+    return exploration.list(this.ws, call.actor, call.input);
   }
 
-  async completeExploration(input: E.CompleteExplorationInput): Promise<E.ExplorationWriteOutcome> {
+  async completeExploration(call: E.StudyCall<E.CompleteExplorationInput>): Promise<E.ExplorationWriteOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
-    return exploration.complete(this.ws, input);
+    return exploration.complete(this.ws, call.actor, call.input);
   }
 
-  async failExploration(input: E.FailExplorationInput): Promise<E.ExplorationWriteOutcome> {
+  async failExploration(call: E.StudyCall<E.FailExplorationInput>): Promise<E.ExplorationWriteOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
-    return exploration.fail(this.ws, input);
+    return exploration.fail(this.ws, call.actor, call.input);
   }
 
-  async reserveFollowupDraft(input: E.ReserveFollowupDraftInput): Promise<E.ReserveFollowupDraftOutcome> {
+  async reserveFollowupDraft(call: E.StudyCall<E.ReserveFollowupDraftInput>): Promise<E.ReserveFollowupDraftOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
-    return exploration.reserveFollowupDraft(this.ws, input);
+    return exploration.reserveFollowupDraft(this.ws, call.actor, call.input);
   }
 
-  async settleFollowupDraft(input: E.SettleFollowupDraftInput): Promise<E.SettleFollowupDraftOutcome> {
+  async settleFollowupDraft(call: E.StudyCall<E.SettleFollowupDraftInput>): Promise<E.SettleFollowupDraftOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
-    return exploration.settleFollowupDraft(this.ws, input);
+    return exploration.settleFollowupDraft(this.ws, call.actor, call.input);
   }
 
   // ---------- Operator surface (OPS) ----------

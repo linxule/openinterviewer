@@ -44,9 +44,9 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `--provider-keys <p[,p…]\|all>` | `apply` | The provider keys to bind, comma-separated or `all`. Defaults to the `--provider` key and must include it. On `resume` it must match the receipt. |
 | `--jurisdiction <eu\|fedramp\|none>` | `plan`, `apply` | Where Cloudflare stores the workspace store. It does not cover AI Gateway processing ([AI Gateway policy](#ai-gateway-policy)). Required on the first `apply`. `update` refuses any change. |
 | `--origin <https://host>` | `plan`, `apply`, `resume` | The installation's custom domain, protected by Cloudflare Access (`workers.dev` is disabled so Access cannot be bypassed). HTTPS only, with no credentials, path, query, fragment, IP address or local host. |
-| `--access-team-domain <host>` | `plan`, `apply`, `update` | The manual team hostname, or an optional cross-check against the discovered organization in provisioned mode. |
-| `--access-aud <aud>` | `plan`, `apply`, `update` | Cloudflare Access application AUD tag for researcher sign-in, written to `CF_ACCESS_AUD`. |
-| `--access-operator-aud <aud>` | `plan`, `apply`, `update` | Distinct Cloudflare Access application AUD tag for operator service tokens, written to `CF_ACCESS_OPERATOR_AUD`. |
+| `--access-team-domain <host>` | `plan`, `apply`, `update`, `config`, `verify --install` | The manual team hostname, or an optional cross-check against the discovered organization in provisioned mode. |
+| `--access-aud <aud>` | `plan`, `apply`, `update`, `config`, `verify --install` | Cloudflare Access application AUD tag for researcher sign-in, written to `CF_ACCESS_AUD`. |
+| `--access-operator-aud <aud>` | `plan`, `apply`, `update`, `config`, `verify --install` | Distinct Cloudflare Access application AUD tag for operator service tokens, written to `CF_ACCESS_OPERATOR_AUD`. |
 | `--access-emails <csv>`, `--access-domains <csv>` | `plan`, `apply`, `resume`, `update --change-access` | Provision Access on the custom origin. Give one or both lists; no wildcards. On update the lists supplied replace the whole invitation list. |
 | `--service-token-file <path>` | `plan`, `apply`, `resume`, `update --change-access` | New private JSON destination for the service token. A provisioned plan can check the path without creating it. On a managed update a new path requests rotation; the last delivered path does not. In manual mode this can be an existing private JSON file for owner bootstrap. |
 | `--owner-email <email>` | `apply`, `resume` | Name the first owner after verification. Not for recovery/import targets. Does not add an invitation. |
@@ -517,6 +517,8 @@ npm run setup:cloudflare -- config --install acme --env production [--json]
 ```
 
 `config` writes `<state-dir>/<install>-<env>/wrangler.jsonc` from the receipt and the current template, with an empty `WORKSPACE_BOOTSTRAP`. It is the same file `update` writes. `config` refuses to write a file that fails the local check `verify --config` applies.
+
+For a receipt that predates Access, pass `--access-team-domain`, `--access-aud` and `--access-operator-aud` to `config` and to `verify --install`. Neither command writes those settings to the receipt.
 
 It prints the file's path as the last line. With `--json`, it prints one JSON result with `path`, `worker`, `appBaseUrl`, `provider`, `providerKeys` and `aiGateway`.
 

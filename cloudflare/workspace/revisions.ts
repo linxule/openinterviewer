@@ -156,15 +156,18 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   // An id already used in another project says nothing of the study there, a repeated save included.
   if (found?.current && projectId !== null && found.study.projectId !== projectId) return notFound;
 
+  const receiptKey = `${studyId}:${idempotencyKey}`;
   const receipt = sql
-    .exec<{ fingerprint: string; target_id: string | null; disposition: string; expires_at: number }>(
-      `SELECT fingerprint, target_id, disposition, expires_at FROM idempotency_receipts WHERE operation_family = ? AND key_digest = ?`,
-      SAVE_FAMILY,
-      idempotencyKey,
+    .exec<{ fingerprint: string; disposition: string; expires_at: number }>(
+      // A receipt stored without the prefix belongs only to the study its target names.
+      `SELECT fingerprint, disposition, expires_at FROM idempotency_receipts
+        WHERE operation_family = ? AND target_id = ? AND key_digest IN (?, ?)
+        ORDER BY (key_digest = ?) DESC LIMIT 1`,
+      SAVE_FAMILY, studyId, receiptKey, idempotencyKey, receiptKey,
     )
     .toArray()[0];
   if (receipt && receipt.expires_at > now) {
-    const written = receipt.disposition === 'saved' && receipt.target_id === studyId && receipt.fingerprint === String(revision)
+    const written = receipt.disposition === 'saved' && receipt.fingerprint === String(revision)
       ? sql.exec<{ protocol_json: string }>(`SELECT protocol_json FROM study_revisions WHERE study_id = ? AND revision = ?`, studyId, revision).toArray()[0]
       : undefined;
     return written?.protocol_json === protocolJson ? { status: 'saved', revision } : { status: 'key-reused' };
@@ -186,7 +189,7 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
      ON CONFLICT (operation_family, key_digest) DO UPDATE SET
        fingerprint = excluded.fingerprint, target_id = excluded.target_id, disposition = excluded.disposition,
        created_at = excluded.created_at, expires_at = excluded.expires_at`,
-    SAVE_FAMILY, idempotencyKey, String(revision), studyId, now, now + RECEIPT_TTL_MS,
+    SAVE_FAMILY, receiptKey, String(revision), studyId, now, now + RECEIPT_TTL_MS,
   );
   return { status: 'saved', revision };
 };

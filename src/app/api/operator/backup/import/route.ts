@@ -14,7 +14,7 @@
 export const dynamic = 'force-dynamic';
 
 import type { NextResponse } from 'next/server';
-import { BACKUP_FAMILY_NAMES, BACKUP_MAX_CHUNK_ROWS } from '@/lib/backup/format';
+import { ALL_BACKUP_FAMILY_NAMES, BACKUP_MAX_CHUNK_ROWS } from '@/lib/backup/format';
 import { operatorAuthorityRefusal, operatorRefusal, type OperatorRequestLabel } from '@/lib/operatorAuth';
 import {
   accepted,
@@ -43,7 +43,7 @@ function chunkInput(value: unknown): ChunkInput | null {
   const chunk = value as Record<string, unknown>;
   const keys = Object.keys(chunk);
   if (keys.length !== 4 || !['family', 'index', 'sha256', 'rows'].every((key) => keys.includes(key))) return null;
-  if (typeof chunk.family !== 'string' || !BACKUP_FAMILY_NAMES.includes(chunk.family)) return null;
+  if (typeof chunk.family !== 'string' || !ALL_BACKUP_FAMILY_NAMES.includes(chunk.family)) return null;
   if (!isSafeCount(chunk.index) || typeof chunk.sha256 !== 'string' || !HEX64.test(chunk.sha256)) return null;
   if (!Array.isArray(chunk.rows) || chunk.rows.length === 0 || chunk.rows.length > BACKUP_MAX_CHUNK_ROWS) return null;
   return { family: chunk.family, index: chunk.index, sha256: chunk.sha256, rows: chunk.rows };

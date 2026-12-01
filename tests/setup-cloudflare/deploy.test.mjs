@@ -169,10 +169,19 @@ test('WORKSPACE_BOOTSTRAP is accepted only empty, or open|recovery with --bootst
   assert.deepEqual(missingInstallationVars({ WORKSPACE_ID: 'ws_x', AI_PROVIDER: 'gemini', WORKSPACE_BOOTSTRAP: '', ...required }), ['APP_BASE_URL']);
 });
 
+test('a steady custom-domain deploy cannot leave a workers.dev route open', () => {
+  for (const workers_dev of [true, undefined]) {
+    const unsafe = { ...installationConfig(''), workers_dev };
+    assert.match(installationConfigProblems(template, unsafe).join('; '), /workers_dev/);
+    assert.deepEqual(installationConfigProblems(template, unsafe, { bootstrap: true }), []);
+  }
+});
+
 test('installationConfigProblems combines template drift, required vars and the bootstrap guard', () => {
   assert.deepEqual(installationConfigProblems(template, installationConfig('')), []);
   assert.deepEqual(installationConfigProblems(template, installationConfig('open'), { bootstrap: true }), []);
-  assert.equal(installationConfigProblems(template, installationConfig('open')).length, 1);
+  const bootstrapping = installationConfig('open');
+  assert.deepEqual(installationConfigProblems(template, { ...bootstrapping, workers_dev: false }), bootstrapProblems(bootstrapping.vars));
   const drifted = { ...installationConfig(''), compatibility_date: '2000-01-01' };
   assert.deepEqual(installationConfigProblems(template, drifted), ['installation config drifts from wrangler.jsonc in: compatibility_date']);
   assert.deepEqual(installationConfigProblems(template, installationConfig('', { APP_BASE_URL: '' })), ['installation var APP_BASE_URL is empty']);

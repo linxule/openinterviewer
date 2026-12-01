@@ -127,6 +127,15 @@ describe('resolveResearcherActor', () => {
 });
 
 describe('POST /api/rpc and researcherRpc', () => {
+  it('accepts JSON from its own origin, not foreign origins or simple form media types', async () => {
+    const body = { method: 'whoAmI', input: {} };
+    scriptMethod(workspace, 'whoAmI', () => ({ status: 'person', person: personFor(ADA), memberships: [] }));
+    expect((await rpcPOST(rpcRequest(body, { Origin: 'https://other.example.test' }))).status).toBe(403);
+    expect((await rpcPOST(rpcRequest(body, { 'Content-Type': 'text/plain' }))).status).toBe(415);
+    expect(workspace.inputs('whoAmI')).toEqual([]);
+    expect((await rpcPOST(rpcRequest(body, { Origin: ORIGIN, 'Content-Type': 'Application/JSON; charset=UTF-8' }))).status).toBe(200);
+  });
+
   it('refuses unauthenticated, service-token and unconfigured sign-in requests before touching storage', async () => {
     actorOutcome = { status: 'unauthenticated' };
     const unauth = await rpcPOST(rpcRequest({ method: 'whoAmI' }));

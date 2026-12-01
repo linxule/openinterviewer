@@ -34,7 +34,8 @@ export type ListQuestionsReply =
   | { status: 'forbidden' | 'not-found' | 'unavailable' };
 
 export type AskQuestionReply =
-  | { status: 'answered'; answer: ExplorationAnswer; unsaved?: boolean }
+  | { status: 'answered'; answer: ExplorationAnswer; unsaved?: false }
+  | { status: 'answered'; answer: ExplorationAnswer; unsaved: true; saveReceipt: string }
   | {
       status:
         | 'invalid'
@@ -63,6 +64,7 @@ export interface AskTranscriptsPort {
   saveQuestion(input: {
     studyId: string;
     answer: ExplorationAnswer;
+    saveReceipt: string;
   }): Promise<SaveQuestionReply>;
 }
 
@@ -162,9 +164,13 @@ export function createFollowupAndAskPort(options: {
         const body = (await response.json().catch(() => null)) as {
           answer?: ExplorationAnswer;
           unsaved?: boolean;
+          saveReceipt?: string;
         } | null;
         if (response.ok && body?.answer) {
-          return { status: 'answered', answer: body.answer, ...(body.unsaved ? { unsaved: true } : {}) };
+          if (!body.unsaved) return { status: 'answered', answer: body.answer };
+          return typeof body.saveReceipt === 'string'
+            ? { status: 'answered', answer: body.answer, unsaved: true, saveReceipt: body.saveReceipt }
+            : { status: 'unavailable' };
         }
         if (response.status === 400) return { status: 'invalid' };
         if (response.status === 403) return { status: 'forbidden' };
@@ -179,12 +185,12 @@ export function createFollowupAndAskPort(options: {
       }
     },
 
-    async saveQuestion({ studyId, answer }) {
+    async saveQuestion({ studyId, answer, saveReceipt }) {
       try {
         const response = await doFetch(`/api/studies/${encodeURIComponent(studyId)}/ask`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ answer }),
+          body: JSON.stringify({ answer, saveReceipt }),
         });
         if (response.status === 401) {
           options.onSignedOut?.();

@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { FollowupDraftPayload } from '../../src/lib/exploration/types';
 import { researcherBridge } from '../../src/lib/mcp/bridge';
 import { executeSandbox } from '../../src/lib/mcp/sandbox';
 import { clearInvocation, installInvocation, stubEnv } from '../fixtures/workerRuntime';
 import { seedComparison, seedInterview, seedWorkspace, STUDY } from './marksFixtures';
 import { installProviderFixture } from './jobFixtures';
 import { EDITOR, NOBODY, READER } from './peopleFixtures';
-import { setMaintenance } from './fixtures';
-import { testEnv } from './helpers';
+import { setMaintenance, sql } from './fixtures';
+import { testEnv, workspaceStub } from './helpers';
 
 beforeEach(async () => {
   await seedWorkspace();
@@ -79,13 +80,19 @@ it('asks across full transcripts, replays a paid key, and reads or saves the ans
   const input = { studyId: STUDY, interviewIds: ['interview-a'], question: 'What did they keep?', idempotencyKey: 'mcp-ask-1234567890' };
   expect(await reader('askStudy', input)).toMatchObject({ status: 'forbidden' });
   expect(provider.requests).toHaveLength(0);
+  await sql(`CREATE TRIGGER pause_answer_save BEFORE UPDATE ON exploration_answers BEGIN SELECT RAISE(ABORT, 'temporarily unavailable'); END`);
+  const unsaved = await editor('askStudy', input) as { answer: { id: string }; saveReceipt: string };
+  expect(unsaved).toMatchObject({ status: 'answered', unsaved: true, saveReceipt: expect.any(String) });
+  await sql('DROP TRIGGER pause_answer_save');
+  expect(await editor('saveAskReceipt', { studyId: STUDY, answer: unsaved.answer })).toMatchObject({ status: 'invalid' });
+  expect(await editor('saveAskReceipt', { studyId: STUDY, answer: unsaved.answer, saveReceipt: unsaved.saveReceipt }))
+    .toMatchObject({ status: 'saved' });
   const asked = await editor('askStudy', input);
   expect(asked).toMatchObject({ status: 'answered', answer: { status: 'complete' } });
   const { answer } = asked as { answer: {id: string} };
   expect(await editor('askStudy', input)).toEqual(asked);
   expect(await reader('listExplorations', {studyId: STUDY})).toMatchObject({ answers: [answer] });
   expect(await reader('getExploration', {studyId: STUDY, answerId: answer.id})).toEqual({status: 'found', answer});
-  expect(await editor('saveAskReceipt', {studyId: STUDY, answer})).toMatchObject({ status: 'saved' });
   expect(JSON.stringify(provider.requests[0].body)).toContain('The handwritten field notes.');
   expect(provider.requests).toHaveLength(1);
   expect(provider.unexpected).toEqual([]);
@@ -99,9 +106,20 @@ it('drafts a follow-up from the saved finding and uses its receipt instead of pa
   } });
   const editor = researcherBridge(EDITOR, testEnv);
   const input = {studyId: STUDY, crossCaseId: 'comparison-a', patternId: 'pattern-a', idempotencyKey: 'mcp-followup-1234567890'};
+  await setMaintenance('draining');
   const draft = await editor('draftFollowupStudy', input);
   expect(draft).toMatchObject({ status: 'generated', protocol: { name: 'Following the notes', parentStudyId: STUDY } });
   expect(await editor('draftFollowupStudy', input)).toEqual(draft);
+  const [receipt] = await sql<{ key_digest: string; fingerprint: string; result_json: string }>(
+    "SELECT key_digest, fingerprint, result_json FROM idempotency_receipts WHERE operation_family = 'followup-draft'");
+  const payload = JSON.parse(receipt.result_json) as FollowupDraftPayload;
+  const completion = { actor: EDITOR, input: {
+    studyId: STUDY, keyDigest: receipt.key_digest, fingerprint: receipt.fingerprint, now: Date.now(),
+    outcome: { kind: 'complete' as const, ...payload },
+  } };
+  expect(await workspaceStub().settleFollowupDraft(completion)).toEqual({ status: 'settled' });
+  await sql("DELETE FROM idempotency_receipts WHERE operation_family = 'followup-draft'");
+  expect(await workspaceStub().settleFollowupDraft(completion)).toEqual({ status: 'unavailable' });
   expect(provider.requests).toHaveLength(1);
   expect(provider.unexpected).toEqual([]);
 });

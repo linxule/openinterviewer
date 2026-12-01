@@ -853,7 +853,8 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       question: 'What broke during the week?',
       idempotencyKey: 'ask_native_v6_key_00000001',
       methods,
-      notebook: store.exploration,
+      notebook: store.exploration(EDITOR),
+      receiptSecret: settings.rateLimitSalt,
       keys: {
         anthropicApiKey: 'sk-ant-synthetic',
         openaiApiKey: 'sk-oai-synthetic',
@@ -872,7 +873,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       actor: READER,
       studyId: STUDY,
       methods,
-      notebook: store.exploration,
+      notebook: store.exploration(READER),
     });
     expect(listed).toMatchObject({
       status: 'answers',
@@ -973,7 +974,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       patternId: '1',
       idempotencyKey: 'followup_draft_key_000001',
       methods,
-      drafts: store.followupDraft,
+      drafts: store.followupDraft(EDITOR),
       keys,
       chargeBudget: async () => {
         charges += 1;
@@ -997,7 +998,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       patternId: '1',
       idempotencyKey: 'followup_draft_key_000001',
       methods,
-      drafts: store.followupDraft,
+      drafts: store.followupDraft(EDITOR),
       keys,
       chargeBudget: async () => {
         charges += 1;
@@ -1016,7 +1017,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       patternId: '2',
       idempotencyKey: 'followup_draft_key_000001',
       methods,
-      drafts: store.followupDraft,
+      drafts: store.followupDraft(EDITOR),
       keys,
       chargeBudget: async () => {
         charges += 1;

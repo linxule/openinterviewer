@@ -685,18 +685,13 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     const studiesReply = await client.listStudies({ actor: READER, projectId: NIGHT, now: T0 + 2000 });
     if (studiesReply.status !== 'studies') throw new Error('expected studies');
 
-    const orderedFound = [];
-    for (const s of studiesReply.studies) {
-      const f = await client.readExportStudy({ actor: READER, studyId: s.id });
-      if (f.status !== 'found') throw new Error('expected found');
-      orderedFound.push(f);
-    }
+    const prepared = { project: nightProject, studyIds: studiesReply.studies.map((study) => study.id) };
 
     const projectZipBytes = await readBytes(
       createProjectExportZipStream({
         port,
         actor: READER,
-        prepared: { project: nightProject, studies: orderedFound },
+        prepared,
         pageSize: 120,
       }),
     );
@@ -709,7 +704,7 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
         createProjectTranscriptsV2Stream({
           port,
           actor: READER,
-          prepared: { project: nightProject, studies: orderedFound },
+          prepared,
           pageSize: 150,
         }),
       ),

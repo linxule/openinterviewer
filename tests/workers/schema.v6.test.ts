@@ -3,7 +3,7 @@
 // in-place conversion, Format 3/4 backup import conversion, and resumption
 // after a cut between units — with danglingReferences(sql) === {} verified.
 import { describe, expect, it } from 'vitest';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
 import { danglingReferences, transitionMaintenance } from '../../cloudflare/workspace/operator';
 import { COPY_UNIT_ROWS, CopyCountMismatch, LINK_LABEL_SQL, MIGRATIONS, UNDATED_LINK_LABEL, copyStep, migrationChecksum, type Migration, type MigrationStep } from '../../cloudflare/workspace/schema';
@@ -18,7 +18,9 @@ import {
 import { BackupWriter, importManifestOf, type BackupChunkRecord } from '../../src/lib/backup/format';
 import { upgradeProtocol } from '../../src/lib/protocol/upgrade';
 import type { StudyConfig } from '../../src/types';
-import { studyConfig } from './fixtures';
+import { studyConfig, T0 } from './fixtures';
+import { budget } from './conversationFixtures';
+import { OWNER } from './peopleFixtures';
 import { defaultLinkLabel } from '../../src/lib/storage/types';
 import { rewindTo } from './migrationFixtures';
 import { testEnv, workspaceStub } from './helpers';
@@ -341,6 +343,60 @@ describe('the conversion of a 5.4 installation (migration 6 & format 4 import)',
         .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
       expect(danglingReferences(state.storage.sql)).toEqual({});
     });
+  });
+
+  it('initialization resumes a committed conversion unit with its original installation settings', async () => {
+    await reset();
+    const stub = workspaceStub();
+    await runInDurableObject(stub, async (instance, state) => {
+      rewindTo(state, 5);
+      state.storage.kv.delete('conversion.inputs');
+      state.storage.kv.delete('conversion.legacy-analysis-retired');
+      const sql = state.storage.sql;
+      freeze(sql);
+      sql.exec('UPDATE workspace_meta SET activated_epoch = ?', testEnv.ANALYSIS_RECOVERY_EPOCH);
+      for (let i = 0; i <= STUDIES_PER_UNIT; i++) {
+        const id = String(i).padStart(3, '0');
+        sql.exec('INSERT INTO studies (id, config_json, revision, created_at, updated_at) VALUES (?, ?, 1, 1, 1)',
+          id, JSON.stringify({ id, name: id }));
+      }
+      sql.exec(`INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at)
+        VALUES ('iv', '000', ?, 'f', 1, 1)`, JSON.stringify({
+        id: 'iv', studyId: '000', status: 'completed', createdAt: 1, completedAt: 1,
+        transcript: [{ id: 'm', role: 'user', content: 'Synthetic answer', timestamp: 1 }],
+      }));
+      sql.exec(`INSERT INTO analysis (interview_id, status, current_generation, attempts, last_attempt_at, updated_at)
+        VALUES ('iv', 'pending', 1, 0, 1, 1)`);
+      sql.exec(`INSERT INTO analysis_jobs (job_id, interview_id, generation, recovery_epoch, state, input_json,
+        requested_provider, requested_model, allocated_at, updated_at, dispatch_state, next_due_at)
+        VALUES ('job', 'iv', 1, ?, 'pending', '{}', 'openai', 'model', 1, 1, 'sent', 1)`, OLD_EPOCH);
+      sql.exec(`CREATE TRIGGER cut BEFORE INSERT ON study_revisions WHEN NEW.study_id = '${String(STUDIES_PER_UNIT).padStart(3, '0')}'
+        BEGIN SELECT RAISE(ABORT, 'cut between units'); END`);
+      const object = instance as unknown as { env: Record<string, unknown>; initState: unknown };
+      object.env = { ...object.env, ANALYSIS_LANGUAGE: 'fr' };
+      object.initState = { status: 'unconfigured' };
+      await expect(instance.readiness()).rejects.toThrow('cut between units');
+      expect(sql.exec('SELECT COUNT(*) AS n FROM study_revisions').one()).toEqual({ n: STUDIES_PER_UNIT });
+      expect(sql.exec('SELECT version FROM schema_migration_progress').one()).toEqual({ version: 6 });
+      sql.exec('DROP TRIGGER cut');
+    });
+    await evictDurableObject(stub);
+    expect(await stub.readiness()).toEqual({ status: 'ready', maintenance: 'frozen' });
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      expect(sql.exec(`SELECT DISTINCT json_extract(protocol_json, '$.reading.language') AS language FROM study_revisions`).toArray())
+        .toEqual([{ language: 'fr' }]);
+      expect(sql.exec('SELECT COUNT(*) AS n FROM study_revisions').one()).toEqual({ n: STUDIES_PER_UNIT + 1 });
+      expect(sql.exec('SELECT state, next_due_at FROM analysis_jobs').one()).toEqual({ state: 'recovery-required', next_due_at: null });
+      expect(sql.exec('SELECT status, recovery_required FROM analysis').one()).toEqual({ status: 'failed', recovery_required: 1 });
+      expect(danglingReferences(sql)).toEqual({});
+    });
+    expect(await stub.bootstrapOwner({ email: OWNER.email, now: T0 })).toMatchObject({ status: 'created' });
+    expect(await stub.transitionMaintenance({ expectedState: 'frozen', expectedVersion: 1, nextState: 'open', now: T0 }))
+      .toMatchObject({ status: 'transitioned' });
+    expect(await stub.requestReading({ actor: OWNER, interviewId: 'iv', expectedGeneration: 0,
+      idempotencyKey: 'fresh-reading-after-upgrade', budget: budget(), now: T0 }))
+      .toMatchObject({ status: 'accepted', generation: 1 });
   });
 
   it('resumes after a cut between two units, converting no study twice', async () => {

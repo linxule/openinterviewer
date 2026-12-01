@@ -7,6 +7,7 @@
 // mint and verify an ephemeral RS256 development assertion through the same
 // verification path so researcher screens run locally.
 
+import { noStoreJson } from './noStoreJson';
 import {
   ACCESS_ASSERTION_HEADER,
   verifyResearcherAccessAssertion,
@@ -17,6 +18,17 @@ import { isLocalHostname } from './appBaseUrl';
 import { normalizeEmail } from './people/email';
 import type { Actor } from './people/types';
 import { currentWorkerInvocation, type WorkerEnv } from './runtime/workerInvocation';
+
+export function researcherMutationRefusal(request: Request) {
+  const origin = request.headers.get('origin');
+  if (origin !== null && origin !== new URL(request.url).origin) {
+    return noStoreJson({ status: 'forbidden', error: 'Cross-origin request refused.' }, 403);
+  }
+  if (request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    return noStoreJson({ status: 'invalid', error: 'Content-Type must be application/json.' }, 415);
+  }
+  return null;
+}
 
 export type PersonActor = Extract<Actor, { kind: 'person' }>;
 

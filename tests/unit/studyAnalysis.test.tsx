@@ -501,17 +501,22 @@ describe('6.0 Analysis place UI', () => {
         ...base,
         async listQuestions(input) {
           if (failList) return { status: 'unavailable' };
-          return base.listQuestions(input);
+          const listed = await base.listQuestions(input);
+          if (listed.status !== 'answers') return listed;
+          return { status: 'answers', answers: listed.answers.map((answer) => answer.question === 'Unsaved test question?'
+            ? { ...answer, status: 'running', result: undefined, execution: undefined } : answer) };
         },
         async askQuestion(input) {
           askCalls.push({ idempotencyKey: input.idempotencyKey, interviewIds: input.interviewIds });
           const res = await base.askQuestion(input);
           if (res.status === 'answered') {
-            return { status: 'answered', answer: res.answer, unsaved: true };
+            return { status: 'answered', answer: res.answer, unsaved: true, saveReceipt: 'receipt-for-this-answer' };
           }
           return res;
         },
         async saveQuestion(input) {
+          expect(input.saveReceipt).toBe('receipt-for-this-answer');
+          expect(input.answer).toMatchObject({ status: 'complete', result: { answer: expect.any(String) } });
           saveCalls += 1;
           return base.saveQuestion(input);
         },
@@ -526,15 +531,6 @@ describe('6.0 Analysis place UI', () => {
     expect(within(askRegion).getByText('Saved transcript questions could not be loaded right now.')).toBeTruthy();
     expect(within(askRegion).queryByText('No saved transcript questions yet.')).toBeNull();
 
-    failList = false;
-    fireEvent.click(within(askRegion).getByRole('button', { name: 'Try again' }));
-    await within(askRegion).findByText('When do participants mention tutors, lab partners or classmates?');
-
-    // Emoji citations slice exact 'hello' from both '👋 hello world' and '👋 hello' without shifting or throwing!
-    fireEvent.click(within(askRegion).getByRole('button', { name: '3.t2' }));
-    fireEvent.click(within(askRegion).getByRole('button', { name: '12.t2' }));
-    expect(within(askRegion).getAllByText('hello')).toHaveLength(2);
-
     // Unsaved answer does NOT announce "Answer saved.", shows "Not yet saved" + "Save answer", and saves without calling askQuestion again!
     fireEvent.change(within(askRegion).getByLabelText('Question'), {
       target: { value: 'Unsaved test question?' },
@@ -546,6 +542,15 @@ describe('6.0 Analysis place UI', () => {
     await waitFor(() => expect(document.activeElement).toBe(unsavedMsg));
     expect(within(askRegion).queryByText('Answer saved.')).toBeNull();
     expect(within(askRegion).getByText(/Not yet saved/)).toBeTruthy();
+
+    failList = false;
+    fireEvent.click(within(askRegion).getByRole('button', { name: 'Try again' }));
+    await within(askRegion).findByText('When do participants mention tutors, lab partners or classmates?');
+
+    // Emoji citations slice exact 'hello' from both '👋 hello world' and '👋 hello' without shifting or throwing!
+    fireEvent.click(within(askRegion).getByRole('button', { name: '3.t2' }));
+    fireEvent.click(within(askRegion).getByRole('button', { name: '12.t2' }));
+    expect(within(askRegion).getAllByText('hello')).toHaveLength(2);
 
     fireEvent.click(within(askRegion).getByRole('button', { name: 'Save answer' }));
     const savedMsg = await within(askRegion).findByText('Answer saved.');

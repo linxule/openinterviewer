@@ -191,32 +191,32 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
       }
     },
 
-    exploration: {
-      lookup: (input) => call<E.ExplorationLookupOutcome>('lookupExploration', input, unavailable,
-        explorationOutcome(['found', 'not-found', 'key-reuse', 'unavailable'], ['found'], input)),
-      reserve: (input) => call<E.ExplorationReserveOutcome>('reserveExploration', input, unavailable,
-        explorationOutcome(['created', 'replay', 'key-reuse', 'quota', 'study-not-found', 'revision-stale', 'held', 'unavailable'], ['created', 'replay'], input.answer)),
-      get: (input) => call<E.ExplorationReadOutcome>('getExploration', input, unavailable,
-        explorationOutcome(['found', 'not-found', 'unavailable'], ['found'], input)),
-      list: (input) => call<E.ExplorationListOutcome>('listExplorations', input, unavailable, value => {
+    exploration: (actor) => ({
+      lookup: (input) => call<E.ExplorationLookupOutcome>('lookupExploration', { actor, input }, unavailable,
+        explorationOutcome(['found', 'not-found', 'key-reuse', 'forbidden', 'study-not-found', 'unavailable'], ['found'], input)),
+      reserve: (input) => call<E.ExplorationReserveOutcome>('reserveExploration', { actor, input }, unavailable,
+        explorationOutcome(['created', 'replay', 'key-reuse', 'quota', 'study-not-found', 'forbidden', 'revision-stale', 'held', 'unavailable'], ['created', 'replay'], input.answer)),
+      get: (input) => call<E.ExplorationReadOutcome>('getExploration', { actor, input }, unavailable,
+        explorationOutcome(['found', 'not-found', 'forbidden', 'study-not-found', 'unavailable'], ['found'], input)),
+      list: (input) => call<E.ExplorationListOutcome>('listExplorations', { actor, input }, unavailable, value => {
         if (!value || typeof value !== 'object') return false;
         const result = value as Record<string, unknown>;
-        return result.status === 'unavailable' || result.status === 'too-large'
+        return result.status === 'unavailable' || result.status === 'too-large' || result.status === 'forbidden' || result.status === 'study-not-found'
           || (result.status === 'ok' && Array.isArray(result.answers) && result.answers.length <= input.maximum
             && (input.pageSize === undefined || result.answers.length <= input.pageSize)
             && (result.nextCursor === undefined || result.nextCursor === null
               || (typeof result.nextCursor === 'string' && /^([0-9]{1,16}):([A-Za-z0-9_-]{1,120})$/.test(result.nextCursor)))
             && result.answers.every(answer => hasExplorationIdentity(answer) && answer.studyId === input.studyId));
       }),
-      complete: (input) => call<E.ExplorationWriteOutcome>('completeExploration', input, unavailable,
-        explorationOutcome(['saved', 'study-not-found', 'not-found', 'conflict', 'held', 'unavailable'], ['saved'], input)),
-      fail: (input) => call<E.ExplorationWriteOutcome>('failExploration', input, unavailable,
-        explorationOutcome(['saved', 'study-not-found', 'not-found', 'conflict', 'held', 'unavailable'], ['saved'], input)),
-    },
+      complete: (input) => call<E.ExplorationWriteOutcome>('completeExploration', { actor, input }, unavailable,
+        explorationOutcome(['saved', 'study-not-found', 'forbidden', 'not-found', 'conflict', 'held', 'unavailable'], ['saved'], input)),
+      fail: (input) => call<E.ExplorationWriteOutcome>('failExploration', { actor, input }, unavailable,
+        explorationOutcome(['saved', 'study-not-found', 'forbidden', 'not-found', 'conflict', 'held', 'unavailable'], ['saved'], input)),
+    }),
 
-    followupDraft: {
+    followupDraft: (actor) => ({
       reserve: (input) =>
-        call<E.ReserveFollowupDraftOutcome>('reserveFollowupDraft', input, unavailable, (value) => {
+        call<E.ReserveFollowupDraftOutcome>('reserveFollowupDraft', { actor, input }, unavailable, (value) => {
           if (!isOutcome(value)) return false;
           const record = value as Record<string, unknown>;
           if (record.status === 'replay') {
@@ -233,16 +233,17 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
             'failed',
             'key-reuse',
             'study-not-found',
+            'forbidden',
             'held',
             'unavailable',
           ].includes(value.status);
         }),
       settle: (input) =>
-        call<E.SettleFollowupDraftOutcome>('settleFollowupDraft', input, unavailable, (value) =>
+        call<E.SettleFollowupDraftOutcome>('settleFollowupDraft', { actor, input }, unavailable, (value) =>
           isOutcome(value)
-          && ['settled', 'held', 'unavailable'].includes(value.status),
+          && ['settled', 'held', 'forbidden', 'study-not-found', 'unavailable'].includes(value.status),
         ),
-    },
+    }),
   };
 }
 

@@ -248,7 +248,7 @@ describe('6.0 installation owners and sample study', () => {
     expect(await dangling()).toEqual({});
   });
 
-  it('never deletes a user project when a moved sample study is cleared, and grants membership when re-seeding into an existing sample project', async () => {
+  it('never deletes a user project when a moved sample study is cleared, or exposes real studies when another installation owner re-seeds', async () => {
     // 1. Move the sample study into an empty real user project, then clear the sample study.
     await client.seedSampleStudy({ actor: ROOT, now: T0 });
     const createdProject = await client.createProject({
@@ -311,14 +311,14 @@ describe('6.0 installation owners and sample study', () => {
     expect(await client.clearSampleStudy({ actor: ROOT, now: T0 + 12 })).toEqual({ status: 'cleared' });
 
     await client.setInstallationOwner({ actor: ROOT, email: OWNER.email, value: true, now: T0 + 13 });
-    expect(await client.seedSampleStudy({ actor: OWNER, now: T0 + 14 })).toEqual({
-      status: 'seeded',
-      projectId: SAMPLE_PROJECT_ID,
-      studyId: SAMPLE_STUDY_ID,
-    });
-
-    const openedBySecondOwner = await client.readStudy({ actor: OWNER, studyId: SAMPLE_STUDY_ID });
-    expect(openedBySecondOwner.status).toBe('found');
+    const seeded = await client.seedSampleStudy({ actor: OWNER, now: T0 + 14 });
+    expect(seeded).toMatchObject({ status: 'seeded', studyId: SAMPLE_STUDY_ID });
+    if (seeded.status !== 'seeded') throw new Error(seeded.status);
+    expect(await client.readStudy({ actor: OWNER, studyId: SAMPLE_STUDY_ID })).toMatchObject({ status: 'found' });
+    expect(await client.readStudy({ actor: OWNER, studyId: 'real-study-in-sample-project' })).toEqual({ status: 'not-found' });
+    expect(seeded.projectId).not.toBe(SAMPLE_PROJECT_ID);
+    expect(await client.clearSampleStudy({ actor: OWNER, now: T0 + 15 })).toEqual({ status: 'cleared' });
+    expect(await sql('SELECT id FROM projects WHERE id = ?', seeded.projectId)).toEqual([]);
     expect(await dangling()).toEqual({});
   });
 

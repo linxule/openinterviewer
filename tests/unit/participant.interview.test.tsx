@@ -229,6 +229,44 @@ describe('the interview page', () => {
     expect(session.requests).toEqual([]);
   });
 
+  it('returns an answer to the draft when the full transcript does not contain its message id', async () => {
+    const session = underway();
+    vi.spyOn(session, 'turn').mockResolvedValue({ status: 'input-full' });
+    await open(session);
+    await say(ANSWER);
+    expect(screen.getByText(/reached its length limit/)).toBeInTheDocument();
+    expect(box()).toHaveValue(ANSWER);
+    expect(box()).toHaveAttribute('readonly');
+    expect(screen.queryByText(ANSWER, { selector: 'span' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    expect(screen.getByText(/The answer you are writing has not been sent/)).toBeInTheDocument();
+  });
+
+  it.each(['offline', 'reply'] as const)('waits for a sending answer before finishing: %s', async (step) => {
+    const session = underway([step]);
+    const turn = session.turn.bind(session);
+    const pending = Promise.withResolvers<void>();
+    vi.spyOn(session, 'turn').mockImplementation(async (...args) => { await pending.promise; return turn(...args); });
+    const finish = vi.spyOn(session, 'finish');
+    await open(session);
+    await say(ANSWER);
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    expect(screen.getByText(/Your last answer has not been sent/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    expect(finish).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    await tick();
+    if (step === 'offline') {
+      expect(finish).not.toHaveBeenCalled();
+      expect(screen.getByText(ANSWER)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+      expect(screen.getByText(/Your last answer has not been sent/)).toBeInTheDocument();
+    } else {
+      expect(finish).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(REFERENCE)).toBeInTheDocument();
+    }
+  });
+
   it('offers only Finish when the interview has reached its length limit, and Finish keeps it', async () => {
     const session = underway(['full']);
     await open(session);

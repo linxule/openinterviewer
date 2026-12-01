@@ -90,6 +90,25 @@ class Interpreter {
     }
     throw new SyntaxError('Invalid assignment target');
   }
+  /** Object spread and rest copy one metered own property at a time, never an eager array of entries. */
+  private copyProperties(target: Fields, source: unknown, omitted?: ReadonlySet<string>) {
+    const put = (key: string, value: unknown) => {
+      if (!omitted?.has(key)) this.native.put(target, key, value);
+    };
+    if (typeof source === 'string' || Array.isArray(source)) {
+      for (let i = 0; i < source.length; i++) {
+        this.meter.tick();
+        if (typeof source === 'string' || Object.hasOwn(source, i)) put(String(i), source[i]);
+      }
+    } else if (isRecord(source)) {
+      for (const key in source) {
+        if (!Object.hasOwn(source, key)) continue;
+        this.meter.tick();
+        put(key, source[key]);
+      }
+    }
+  }
+
   private async bind(p: Expr, value: unknown, mutable: boolean, s: Scope, d: number): Promise<void> {
     this.meter.tick();
     if (p.kind === 'name') { s.bind(p.name, value, mutable); return; }
@@ -115,7 +134,7 @@ class Interpreter {
         } else {
           const rest = record();
           if (!isRecord(value) && !Array.isArray(value)) throw new TypeError('Expected an object');
-          for (const [k, v] of Object.entries(value)) if (!used.has(k)) this.native.put(rest, k, v);
+          this.copyProperties(rest, value, used);
           await this.bind(field.value, rest, mutable, s, d);
         }
       }
@@ -192,9 +211,7 @@ class Interpreter {
             const key = keyOf(await this.evaluate(p.key, s, d));
             this.native.put(out, key, await this.evaluate(p.value, s, d));
           } else {
-            const source = await this.evaluate(p.value, s, d);
-            if (isRecord(source) || Array.isArray(source) || typeof source === 'string')
-              for (const [k, v] of Object.entries(source)) this.native.put(out, k, v);
+            this.copyProperties(out, await this.evaluate(p.value, s, d));
           }
         }
         return out;

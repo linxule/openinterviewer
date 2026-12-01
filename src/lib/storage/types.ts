@@ -6,6 +6,7 @@
 // could not establish a result; `ambiguous` is an explicitly possibly-committed
 // mutation. Neither is ever converted to success.
 
+import type { Actor } from '../people/types';
 import type { ExplorationStorePort, FollowupDraftStorePort } from '../exploration/types';
 
 export const MAINTENANCE_STATES = ['open', 'draining', 'frozen', 'recovery'] as const;
@@ -143,8 +144,8 @@ export type ResearcherAiAdmissionInput = {
 };
 
 export interface WorkspaceStorePort {
-  readonly exploration: ExplorationStorePort;
-  readonly followupDraft: FollowupDraftStorePort;
+  exploration(actor: Actor): ExplorationStorePort;
+  followupDraft(actor: Actor): FollowupDraftStorePort;
 
   readiness(): Promise<StoreReadiness>;
   /**

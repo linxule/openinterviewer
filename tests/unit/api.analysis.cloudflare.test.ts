@@ -164,7 +164,7 @@ beforeEach(() => {
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     admitResearcherAiRequest: () => ({ status: 'admitted' }),
     reserveFollowupDraft: (raw) => {
-      const input = raw as unknown as ReserveFollowupDraftInput;
+      const input = raw.input as ReserveFollowupDraftInput;
       const key = `${input.studyId}:${input.keyDigest}`;
       const existing = followupReceipts.get(key);
       if (existing) {
@@ -180,7 +180,7 @@ beforeEach(() => {
       return { status: 'reserved' };
     },
     settleFollowupDraft: (raw) => {
-      const input = raw as unknown as SettleFollowupDraftInput;
+      const input = raw.input as SettleFollowupDraftInput;
       const key = `${input.studyId}:${input.keyDigest}`;
       if (input.outcome.kind === 'aborted') {
         followupReceipts.delete(key);
@@ -241,7 +241,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     const allAnswers = Array.from({ length: 30 }, (_, idx) => makeStoredAnswer(idx + 1));
     scriptStudyRole('read');
     workspace.handlers.listExplorations = (input) => {
-      const cursor = input.cursor as string | undefined;
+      const { cursor } = input.input as { cursor?: string };
       if (!cursor) {
         const page = allAnswers.slice(0, 25);
         const last = page[page.length - 1];
@@ -379,6 +379,16 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     expect(providerBodies).toHaveLength(1);
     expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(1);
 
+    workspace.handlers.settleFollowupDraft = () => ({ status: 'unavailable' });
+    const unsettled = await followupPOST(new Request(`${ORIGIN}/api/studies/${STUDY_ID}/followup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_followup_unsettled' },
+      body: JSON.stringify({ crossCaseId: 'cc-1', patternId: 'pat-1' }),
+    }), params());
+    expect(unsettled.status).toBe(503);
+    expect(providerBodies).toHaveLength(2);
+    expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(2);
+
     // Now test POST /ask paging listInterviews across continuation cursors and charging exploration budget.
     workspace.calls.length = 0;
     providerBodies = [];
@@ -432,13 +442,15 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     const storedAnswers = new Map<string, ExplorationAnswer>();
     workspace.handlers.lookupExploration = () => ({ status: 'not-found' });
     workspace.handlers.reserveExploration = (raw) => {
-      const input = raw as unknown as ExplorationReservation;
+      const input = raw.input as ExplorationReservation;
       const copy = structuredClone(input.answer);
       storedAnswers.set(copy.id, copy);
       return { status: 'created', answer: copy };
     };
+    let savingAvailable = false;
     workspace.handlers.completeExploration = (raw) => {
-      const input = raw as unknown as CompleteExplorationInput;
+      if (!savingAvailable) return { status: 'unavailable' };
+      const input = raw.input as CompleteExplorationInput;
       const base = storedAnswers.get(input.answerId)!;
       const saved: ExplorationAnswer = {
         ...base,
@@ -474,7 +486,9 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
       params(),
     );
     expect(askRes.status).toBe(200);
-    const askJson = (await askRes.json()) as { answer: ExplorationAnswer };
+    const askJson = (await askRes.json()) as { answer: ExplorationAnswer; saveReceipt: string; unsaved: boolean };
+    expect(askJson.unsaved).toBe(true);
+    expect(askJson.saveReceipt).toMatch(/^[a-f0-9]{64}$/);
     expect(askJson.answer.status).toBe('complete');
     expect(askJson.answer.scope.selectedCount).toBe(2);
     expect(askJson.answer.result?.findings[0].supporting[0].interviewId).toBe('interview-1');
@@ -491,29 +505,20 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     ]);
 
     // Save-only PUT /ask persists an unsaved completed answer without calling the provider or charging the budget.
-    const pendingId = '01960000-0000-4000-8000-000000000099';
-    const unsavedCompleted: ExplorationAnswer = {
-      ...askJson.answer,
-      id: pendingId,
-    };
-    storedAnswers.set(pendingId, {
-      ...unsavedCompleted,
-      status: 'running',
-      result: undefined,
-      execution: undefined,
-    });
-    const saveOnlyRes = await askPUT(
+    savingAvailable = true;
+    const saveOnly = (answer: ExplorationAnswer, saveReceipt?: string) => askPUT(
       new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ answer: unsavedCompleted }),
-      }),
-      params(),
-    );
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer, saveReceipt }),
+      }), params());
+    const { answer, saveReceipt } = askJson;
+    expect((await saveOnly(answer)).status).toBe(400);
+    expect((await saveOnly(answer, '0'.repeat(64))).status).toBe(400);
+    expect((await saveOnly({ ...answer, result: { ...answer.result!, answer: 'Different words' } }, saveReceipt)).status).toBe(400);
+    expect((await saveOnly({ ...answer, execution: { ...answer.execution!, model: 'another-model' } }, saveReceipt)).status).toBe(400);
+    expect(workspace.inputs('completeExploration')).toHaveLength(1);
+    const saveOnlyRes = await saveOnly(answer, saveReceipt);
     expect(saveOnlyRes.status).toBe(200);
-    expect(await saveOnlyRes.json()).toMatchObject({
-      answer: { id: pendingId, status: 'complete' },
-    });
+    expect(await saveOnlyRes.json()).toMatchObject({ answer: { id: answer.id, status: 'complete' } });
     expect(providerBodies).toHaveLength(1);
     expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(1);
   });
@@ -599,13 +604,13 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     let failedInput: FailExplorationInput | null = null;
     workspace.handlers.lookupExploration = () => ({ status: 'not-found' });
     workspace.handlers.reserveExploration = (raw) => {
-      const input = raw as unknown as ExplorationReservation;
+      const input = raw.input as ExplorationReservation;
       const copy = structuredClone(input.answer);
       storedAnswers.set(copy.id, copy);
       return { status: 'created', answer: copy };
     };
     workspace.handlers.failExploration = (raw) => {
-      const input = raw as unknown as FailExplorationInput;
+      const input = raw.input as FailExplorationInput;
       failedInput = input;
       const base = storedAnswers.get(input.answerId)!;
       return {

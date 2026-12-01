@@ -305,6 +305,7 @@ export function backupColumnsFor(family: BackupFamily, version: number): Readonl
     });
 }
 
+export const ALL_BACKUP_FAMILY_NAMES: readonly string[] = Object.freeze(ALL_BACKUP_FAMILIES.map((family) => family.name));
 export const BACKUP_FAMILY_NAMES: ReadonlyArray<string> = Object.freeze(BACKUP_FAMILIES.map((family) => family.name));
 
 export function backupFamily(name: unknown): BackupFamily | null {

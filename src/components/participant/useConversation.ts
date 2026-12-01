@@ -60,6 +60,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
   const current = useRef(conversation);
   /** This tab is waiting on its own turn request, whose reply will say what happened. */
   const waiting = useRef(false);
+  const sending = useRef<Promise<void> | null>(null);
   const openingAsked = useRef(false);
   const closing = useRef<string | undefined>(undefined);
   const redelivery = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -118,8 +119,8 @@ export function useConversation(api: ParticipantApi, handle: string) {
       page: state.page,
       turns: state.turns,
       endsBy: state.endsBy,
-      interviewer: state.pending || waiting.current ? 'replying'
-        : unanswered ? (was?.interviewer === 'full' ? 'full' : 'no-reply')
+      interviewer: was?.interviewer === 'full' ? 'full' : state.pending || waiting.current ? 'replying'
+        : unanswered ? 'no-reply'
           : 'idle',
       outgoing: delivered ? null : was?.outgoing ?? null,
       notice: was?.notice ?? null,
@@ -164,8 +165,11 @@ export function useConversation(api: ParticipantApi, handle: string) {
         if (answer) stored();
         return patch({ turns: kept(reply.forSeq), outgoing: null, interviewer: 'no-reply' });
       case 'input-full':
-        if (answer) stored();
-        return patch({ turns: kept((open.turns.at(-1)?.seq ?? 0) + 1), outgoing: null, interviewer: 'full' });
+        await sync();
+        if (current.current.phase !== 'open') return;
+        // sync clears the outgoing answer only when the stored turns include its message id.
+        if (answer && !current.current.turns.some((turn) => turn.messageId === answer.messageId)) handBack(answer);
+        return patch({ interviewer: 'full' });
       case 'pending':
         // Another call is running, perhaps from another tab: the state says whether this answer was stored.
         await sync();
@@ -206,7 +210,13 @@ export function useConversation(api: ParticipantApi, handle: string) {
     if (redelivery.current) clearTimeout(redelivery.current);
     redelivery.current = null;
     patch({ outgoing: { ...answer, delivery: 'sending' }, interviewer: 'replying', notice: null });
-    await request({ kind: 'answer', ...answer }, answer, attempt);
+    const delivery = request({ kind: 'answer', ...answer }, answer, attempt);
+    sending.current = delivery;
+    try {
+      await delivery;
+    } finally {
+      if (sending.current === delivery) sending.current = null;
+    }
   }, [patch, request]);
   const deliverRef = useRef(deliver);
   useEffect(() => { deliverRef.current = deliver; }, [deliver]);
@@ -238,6 +248,14 @@ export function useConversation(api: ParticipantApi, handle: string) {
   }, [patch, request]);
 
   const end = useCallback(async (how: 'finish' | 'leave') => {
+    if (how === 'finish' && sending.current) {
+      const open = current.current;
+      const messageId = open.phase === 'open' ? open.outgoing?.messageId : null;
+      await sending.current;
+      const after = current.current;
+      if (!alive.current || after.phase !== 'open' || after.outgoing
+        || (messageId && !after.turns.some((turn) => turn.messageId === messageId))) return;
+    }
     const reply = await api[how](handle);
     if (reply.status === 'no-session' || reply.status === 'not-found') return show({ phase: 'not-open' });
     if (reply.status !== 'unreachable') return settleEnding();

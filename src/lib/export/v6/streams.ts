@@ -590,18 +590,33 @@ export function createStudySingleExportStream(options: StudySingleExportOptions)
 
 export interface PreparedProjectExport {
   project: ProjectView;
-  studies: FoundExportStudy[];
+  studyIds: string[];
 }
 
-export async function verifyProjectExportUnchanged(
+async function* projectStudies(
+  { port, actor, prepared }: Pick<ProjectExportZipOptions, 'port' | 'actor' | 'prepared'>,
+  snapshots: Map<string, string>,
+) {
+  for (const studyId of prepared.studyIds) {
+    const found = await port.readExportStudy({ actor, studyId });
+    if (found.status === 'changed' || found.status === 'not-found' || found.status === 'forbidden') throw new ExportSnapshotChangedError();
+    if (found.status !== 'found') throw new ExportStorageUnavailableError();
+    if (found.study.projectId !== prepared.project.id || found.study.id !== studyId) throw new ExportSnapshotChangedError();
+    snapshots.set(studyId, found.snapshot);
+    yield found;
+  }
+}
+
+async function verifyProjectExportUnchanged(
   port: ExportV6Port,
   actor: Actor,
   prepared: PreparedProjectExport,
-  now: number,
+  snapshots: ReadonlyMap<string, string>,
 ): Promise<void> {
+  for (const [studyId, snapshot] of snapshots) await verifyStudySnapshot(port, actor, studyId, snapshot);
   const [projectsReply, studiesReply] = await Promise.all([
     port.listProjects({ actor }),
-    port.listStudies({ actor, projectId: prepared.project.id, now }),
+    port.listStudies({ actor, projectId: prepared.project.id, now: Date.now() }),
   ]);
   if (projectsReply.status !== 'projects') throw new ExportStorageUnavailableError();
   const liveProject = projectsReply.projects.find((p) => p.id === prepared.project.id);
@@ -612,15 +627,12 @@ export async function verifyProjectExportUnchanged(
     throw new ExportSnapshotChangedError();
   }
   if (studiesReply.status !== 'studies') throw new ExportStorageUnavailableError();
-  const expectedIds = prepared.studies.map((s) => s.study.id);
+  const expectedIds = prepared.studyIds;
   if (
     studiesReply.studies.length !== expectedIds.length
     || studiesReply.studies.some((s, idx) => s.id !== expectedIds[idx])
   ) {
     throw new ExportSnapshotChangedError();
-  }
-  for (const study of prepared.studies) {
-    await verifyStudySnapshot(port, actor, study.study.id, study.snapshot);
   }
 }
 
@@ -648,7 +660,7 @@ export function createProjectExportZipStream(options: ProjectExportZipOptions): 
       '',
       `- Project ID: ${escapeMarkdownInline(options.prepared.project.id)}`,
       `- Exported: ${exportedAt.toISOString()}`,
-      `- Studies: ${options.prepared.studies.length}`,
+      `- Studies: ${options.prepared.studyIds.length}`,
       '',
       'Each study folder holds its own open-format tables (`interviews.csv`, `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv`), `interviews.jsonl`, `transcripts.md`, `consent/`, `instructions/`, `study.json`, `README.md`, and `manifest.json`.',
       '`project-manifest.json` is written last after verifying that the project and every study snapshot remained unchanged.',
@@ -656,8 +668,9 @@ export function createProjectExportZipStream(options: ProjectExportZipOptions): 
     ];
     await addHashedFile(zip, manifestFiles, 'README.md', `${projectReadmeLines.join('\n')}\n`);
 
-    for (let index = 0; index < options.prepared.studies.length; index += 1) {
-      const found = options.prepared.studies[index];
+    const snapshots = new Map<string, string>();
+    for await (const found of projectStudies(options, snapshots)) {
+      const index = studyManifestEntries.length;
       const ctx = buildStudyExportContext(found);
       const currentRev = ctx.revisionsByNumber.get(found.study.revision) ?? found.revisions.at(-1);
       const studyName = currentRev?.protocol.name ?? found.study.id;
@@ -703,7 +716,7 @@ export function createProjectExportZipStream(options: ProjectExportZipOptions): 
       });
     }
 
-    await verifyProjectExportUnchanged(options.port, options.actor, options.prepared, Date.now());
+    await verifyProjectExportUnchanged(options.port, options.actor, options.prepared, snapshots);
 
     const projectManifest: ProjectExportManifest = {
       schema: EXPORT_MANIFEST_V2_SCHEMA,
@@ -713,7 +726,7 @@ export function createProjectExportZipStream(options: ProjectExportZipOptions): 
       projectName: options.prepared.project.name,
       exportedAt: exportedAt.toISOString(),
       counts: {
-        studies: options.prepared.studies.length,
+        studies: options.prepared.studyIds.length,
         interviews: totalInterviews,
       },
       studies: studyManifestEntries,
@@ -756,17 +769,18 @@ export function createProjectTranscriptsV2Stream(options: ProjectTranscriptsV2Op
   const write = (text: string) => (text.length > 0 ? writer.write(encoder.encode(text)) : Promise.resolve());
 
   const run = async () => {
-    const { project, studies } = options.prepared;
+    const { project, studyIds } = options.prepared;
     await write(
       `# ${escapeMarkdownInline(project.name)} — project transcripts\n\n`
         + `- Project ID: ${escapeMarkdownInline(project.id)}\n`
         + `- Exported: ${exportedAt.toISOString()}\n`
-        + `- Studies: ${studies.length}\n\n`
-        + `<!-- openinterviewer-project-export-v2 studies: ${studies.length} -->\n\n`,
+        + `- Studies: ${studyIds.length}\n\n`
+        + `<!-- openinterviewer-project-export-v2 studies: ${studyIds.length} -->\n\n`,
     );
 
     let totalInterviews = 0;
-    for (const found of studies) {
+    const snapshots = new Map<string, string>();
+    for await (const found of projectStudies(options, snapshots)) {
       const ctx = buildStudyExportContext(found);
       await write(
         `---\n\n<!-- openinterviewer-project-export-v2 study: ${found.study.id}; ${found.interviewCount} ${found.interviewCount === 1 ? 'interview' : 'interviews'} -->\n\n`,
@@ -794,8 +808,8 @@ export function createProjectTranscriptsV2Stream(options: ProjectTranscriptsV2Op
       totalInterviews += count;
     }
 
-    await verifyProjectExportUnchanged(options.port, options.actor, options.prepared, Date.now());
-    await write(`${projectTranscriptsV2CompleteMarker(project.id, studies.length, totalInterviews)}\n`);
+    await verifyProjectExportUnchanged(options.port, options.actor, options.prepared, snapshots);
+    await write(`${projectTranscriptsV2CompleteMarker(project.id, studyIds.length, totalInterviews)}\n`);
     await writer.close();
   };
 
