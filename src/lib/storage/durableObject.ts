@@ -872,8 +872,8 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   addMemo: researcherReplies<Methods.AddMemoReply>({ added: true, 'too-long': true }),
   editMemo: researcherReplies<Methods.EditMemoReply>({ saved: true, conflict: true, 'not-yours': true, 'too-long': true }),
   deleteMemo: researcherReplies<Methods.DeleteMemoReply>({ deleted: true, 'not-yours': true }),
-  readExportStudy: researcherReplies<Methods.ReadExportStudyReply>({ found: true }),
-  readExportInterviews: researcherReplies<Methods.ReadExportInterviewsReply>({ page: true }),
+  readExportStudy: researcherReplies<Methods.ReadExportStudyReply>({ found: true, changed: true }),
+  readExportInterviews: researcherReplies<Methods.ReadExportInterviewsReply>({ page: true, changed: true }),
   enterLink: openReplies<Methods.EnterLinkReply>({ offered: true, 'not-found': true, expired: true, revoked: true, paused: true }),
   startSession: openReplies<Methods.StartSessionReply>({ started: true, 'already-started': true, paused: true, 'link-inactive': true, limited: true }),
   beginTurn: openReplies<Methods.BeginTurnReply>({

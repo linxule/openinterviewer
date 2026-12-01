@@ -39,13 +39,23 @@ import { createHash } from 'node:crypto';
 import type { StoredAggregateSynthesis, StoredInterview } from '../../src/types';
 import { logRequestEvent } from '../../src/lib/requestLog';
 import type * as Rpc from './rpcTypes';
+import type * as Methods from '../../src/lib/storage/methods';
+import type { Ending, Execution } from '../../src/lib/conversation/types';
+import type { ModelChoice, StudyRevision } from '../../src/lib/protocol/types';
+import { projectRevision } from '../../src/lib/protocol/project';
+import { targetKey, type CrossCaseReading, type Passage } from '../../src/lib/reading/types';
+import type { RunSource } from '../../src/lib/reading/crossCase';
 import { gate, type WorkspaceContext, type WorkspaceMeta } from './context';
 import { CorruptRecordError, projectInterview, type AnalysisRow } from './projection';
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import { isDatasetManifest, isExplorationAnswer } from '../../src/lib/exploration/validation';
-import { STUDY_ID } from './studies';
+import { isPlainObject, readStudyWithCurrent, STUDY_ID } from './studies';
 import { utf8Bytes } from '../../src/lib/byteSize';
-import { notBuilt, type ResearcherStep } from './access';
+import type { ResearcherStep } from './access';
+import { peopleByIds } from './names';
+import { decisionOf, type DecisionRow } from './passages';
+import { memoOf, type MemoRow } from './memos';
+import { transcriptOf } from './transcript';
 
 /** Upper bounds on caller-supplied page parameters. */
 export const EXPORT_MAX_PAGE_SIZE = 200;
@@ -550,7 +560,562 @@ export async function verifyExportSequence(ws: WorkspaceContext, input: Rpc.Expo
   }
 }
 
-// ---------- 6.0 export reads, by actor (reply `unavailable` until built) ----------
+// ---------- 6.0 export reads, by actor ----------
 
-export const readExportStudy: ResearcherStep<'readExportStudy'> = notBuilt;
-export const readExportInterviews: ResearcherStep<'readExportInterviews'> = notBuilt;
+/** Maximum interviews materialized in one 6.0 export page; callers continue via `nextCursor`. */
+export const EXPORT_V6_MAX_PAGE_ROWS = 100;
+/** Stored UTF-8 budget per 6.0 export page, keeping worst-case UTF-16 RPC frames well below 32 MiB. */
+export const EXPORT_V6_MAX_PAGE_BYTES = 8 * 1024 * 1024;
+
+const SNAPSHOT_DIGEST = /^[0-9a-f]{64}$/;
+
+function isValidSnapshot(value: unknown): value is string {
+  return typeof value === 'string' && SNAPSHOT_DIGEST.test(value);
+}
+
+function parseModelChoice(raw: string | null): ModelChoice | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (isPlainObject(parsed) && typeof parsed.provider === 'string' && typeof parsed.model === 'string') {
+      return { provider: parsed.provider as ModelChoice['provider'], model: parsed.model };
+    }
+  } catch {
+    // Malformed model JSON omits optional provenance rather than dropping the reading.
+  }
+  return undefined;
+}
+
+function parseRunExecution(raw: string | null): Execution | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return null;
+    const candidate = isPlainObject(parsed.execution) ? parsed.execution : parsed;
+    if (
+      typeof candidate.release === 'string'
+      && (candidate.model === null || typeof candidate.model === 'string')
+      && (candidate.routedProvider === null || typeof candidate.routedProvider === 'string')
+    ) {
+      return {
+        release: candidate.release,
+        model: candidate.model,
+        routedProvider: candidate.routedProvider,
+      };
+    }
+  } catch {
+    // Receipt carries no execution record.
+  }
+  return null;
+}
+
+function studyAuthorIds(sql: SqlStorage, studyId: string, revisions: readonly StudyRevision[]): string[] {
+  const ids: string[] = [];
+  for (const rev of revisions) {
+    if (rev.createdBy !== 'upgrade') ids.push(rev.createdBy.by);
+    for (const code of rev.protocol.reading.codebook) ids.push(code.addedBy);
+  }
+  for (const row of sql.exec<{ id: string }>(
+    `SELECT DISTINCT p.added_by AS id
+       FROM passages p JOIN interviews i ON i.id = p.interview_id
+      WHERE i.study_id = ? AND p.added_by IS NOT NULL`,
+    studyId,
+  )) {
+    ids.push(row.id);
+  }
+  for (const row of sql.exec<{ id: string }>(
+    `SELECT DISTINCT d.author_id AS id
+       FROM researcher_decisions d
+      WHERE json_extract(d.target_json, '$.passageId') IN (
+              SELECT p.id FROM passages p JOIN interviews i ON i.id = p.interview_id WHERE i.study_id = ?
+            )
+         OR json_extract(d.target_json, '$.crossCaseId') IN (
+              SELECT c.id FROM cross_case_readings c WHERE c.study_id = ?
+            )`,
+    studyId,
+    studyId,
+  )) {
+    ids.push(row.id);
+  }
+  for (const row of sql.exec<{ id: string }>(`SELECT DISTINCT author_id AS id FROM memos WHERE study_id = ?`, studyId)) {
+    ids.push(row.id);
+  }
+  return ids;
+}
+
+function readStudyRevisions(sql: SqlStorage, studyId: string): StudyRevision[] {
+  return sql
+    .exec<{ study_id: string; revision: number; created_at: number; created_by: string | null; protocol_json: string }>(
+      `SELECT study_id, revision, created_at, created_by, protocol_json
+         FROM study_revisions WHERE study_id = ? ORDER BY revision ASC`,
+      studyId,
+    )
+    .toArray()
+    .map((row) =>
+      projectRevision({
+        studyId: row.study_id,
+        revision: row.revision,
+        createdAt: row.created_at,
+        createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
+        protocol: JSON.parse(row.protocol_json),
+      }),
+    );
+}
+
+/**
+ * Study-scoped SHA-256 digest over every exported table of `studyId`. Computed
+ * by streaming SQLite cursors into the hash with O(1) memory, so studies of any
+ * size need no stored KV snapshot and unrelated activity in other studies does
+ * not invalidate an in-flight download.
+ */
+function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string, preloadedRevisions?: readonly StudyRevision[]): string {
+  const { sql } = ws;
+  const hash = createHash('sha256');
+  const feed = (tag: string, rows: Iterable<unknown>) => {
+    hash.update(`\u0000${tag}\u0000`, 'utf8');
+    for (const row of rows) {
+      hash.update(JSON.stringify(row), 'utf8');
+      hash.update('\n', 'utf8');
+    }
+  };
+
+  feed(
+    'study',
+    sql.exec(
+      `SELECT id, project_id, revision, collecting, next_interview_number, created_at, updated_at
+         FROM studies WHERE id = ?`,
+      studyId,
+    ),
+  );
+  feed(
+    'revisions',
+    sql.exec(
+      `SELECT revision, created_at, created_by, protocol_json
+         FROM study_revisions WHERE study_id = ? ORDER BY revision ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'interviews',
+    sql.exec(
+      `SELECT i.id, i.number, i.created_at, i.completed_at, i.ending, i.session_digest, i.fingerprint,
+              COALESCE(octet_length(i.record_json), -1) AS r_bytes,
+              COALESCE(substr(i.record_json, 1, 128), '') AS r_head,
+              COALESCE(substr(i.record_json, -128), '') AS r_tail,
+              s.accepted_at, s.revision AS s_rev, s.language AS s_lang,
+              (SELECT COUNT(*) FROM turns t WHERE t.session_digest = i.session_digest) AS t_count,
+              a.status AS a_status, a.current_generation AS a_gen, a.updated_at AS a_upd,
+              COALESCE(octet_length(a.synthesis_json), -1) AS s_bytes,
+              COALESCE(octet_length(a.provenance_json), -1) AS p_bytes
+         FROM interviews i
+         LEFT JOIN sessions s ON s.id_digest = i.session_digest
+         LEFT JOIN analysis a ON a.interview_id = i.id
+        WHERE i.study_id = ? AND i.number IS NOT NULL
+        ORDER BY i.number ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'readings',
+    sql.exec(
+      `SELECT r.id, r.interview_id, r.run_id, r.summary,
+              ar.generation, ar.spec_revision, ar.model_json, ar.state, ar.updated_at, ar.terminal_at, ar.terminal_receipt_json
+         FROM readings r
+         JOIN interviews i ON i.id = r.interview_id
+         LEFT JOIN analysis_runs ar ON ar.id = r.run_id
+        WHERE i.study_id = ?
+        ORDER BY r.id ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'cross_case',
+    sql.exec(
+      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision, ar.state, ar.updated_at, ar.terminal_at, ar.terminal_receipt_json
+         FROM cross_case_readings c
+         LEFT JOIN analysis_runs ar ON ar.id = c.run_id
+        WHERE c.study_id = ?
+        ORDER BY c.id ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'run_sources',
+    sql.exec(
+      `SELECT rs.run_id, rs.ord, rs.interview_id, rs.passage_id, rs.code_id, rs.code_proposed,
+              COALESCE(octet_length(rs.text), -1) AS t_bytes
+         FROM run_sources rs
+         JOIN cross_case_readings c ON c.run_id = rs.run_id
+        WHERE c.study_id = ?
+        ORDER BY rs.run_id ASC, rs.ord ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'passages',
+    sql.exec(
+      `SELECT p.id, p.interview_id, p.reading_id, p.added_by, p.span_turn, p.span_start, p.span_end,
+              p.code_id, p.code_proposed, p.text, p.model_reason
+         FROM passages p
+         JOIN interviews i ON i.id = p.interview_id
+        WHERE i.study_id = ?
+        ORDER BY p.id ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'decisions',
+    sql.exec(
+      `SELECT d.target_key, d.version, d.author_id, d.at, d.change_json
+         FROM researcher_decisions d
+        WHERE json_extract(d.target_json, '$.passageId') IN (
+                SELECT p.id FROM passages p JOIN interviews i ON i.id = p.interview_id WHERE i.study_id = ?
+              )
+           OR json_extract(d.target_json, '$.crossCaseId') IN (
+                SELECT c.id FROM cross_case_readings c WHERE c.study_id = ?
+              )
+        ORDER BY d.target_key ASC`,
+      studyId,
+      studyId,
+    ),
+  );
+  feed(
+    'memos',
+    sql.exec(
+      `SELECT id, target_key, author_id, at, edited_at, text
+         FROM memos WHERE study_id = ? ORDER BY id ASC`,
+      studyId,
+    ),
+  );
+  feed('aggregates', sql.exec(`SELECT saved_at, aggregate_json FROM aggregates WHERE study_id = ?`, studyId));
+  feed(
+    'explorations',
+    sql.exec(
+      `SELECT id, updated_at, status, request_fingerprint, COALESCE(octet_length(record_json), -1) AS bytes
+         FROM exploration_answers WHERE study_id = ? ORDER BY id ASC`,
+      studyId,
+    ),
+  );
+  const revisions = preloadedRevisions ?? readStudyRevisions(sql, studyId);
+  const people = peopleByIds(ws, studyAuthorIds(sql, studyId, revisions));
+  feed('people', people.map((person) => [person.id, person.email, person.name]));
+  return hash.digest('hex');
+}
+
+function readRunSources(sql: SqlStorage, runId: string): RunSource[] {
+  const byInterview = new Map<string, string[]>();
+  for (const row of sql.exec<{ interview_id: string; passage_id: string | null }>(
+    `SELECT interview_id, passage_id FROM run_sources WHERE run_id = ? ORDER BY ord ASC`,
+    runId,
+  )) {
+    let passages = byInterview.get(row.interview_id);
+    if (!passages) {
+      passages = [];
+      byInterview.set(row.interview_id, passages);
+    }
+    if (row.passage_id !== null) passages.push(row.passage_id);
+  }
+  return [...byInterview.entries()].map(([interviewId, passageIds]) => ({ interviewId, passageIds }));
+}
+
+type PassageRow = {
+  id: string;
+  interview_id: string;
+  reading_id: string | null;
+  added_by: string | null;
+  span_turn: number | null;
+  span_start: number | null;
+  span_end: number | null;
+  text: string;
+  code_id: string | null;
+  code_proposed: string | null;
+  model_reason: string | null;
+};
+
+function passageOf(row: PassageRow): Passage {
+  if (row.added_by !== null) {
+    return {
+      id: row.id,
+      interviewId: row.interview_id,
+      text: row.text,
+      source: 'person',
+      by: row.added_by,
+      span: { turn: row.span_turn as number, start: row.span_start as number, end: row.span_end as number },
+      code: row.code_id !== null ? { codeId: row.code_id } : null,
+    };
+  }
+  return {
+    id: row.id,
+    interviewId: row.interview_id,
+    text: row.text,
+    source: 'reading',
+    readingId: row.reading_id as string,
+    span: row.span_turn !== null
+      ? { turn: row.span_turn, start: row.span_start as number, end: row.span_end as number }
+      : null,
+    code: row.code_id !== null
+      ? { codeId: row.code_id }
+      : row.code_proposed !== null
+        ? { proposed: row.code_proposed }
+        : null,
+    modelReason: row.model_reason ?? '',
+  };
+}
+
+export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, input) => {
+  if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
+  if (input.expectedSnapshot !== undefined && !isValidSnapshot(input.expectedSnapshot)) {
+    return { status: 'invalid' };
+  }
+  const found = readStudyWithCurrent(ws, input.studyId);
+  if (!found) return { status: 'not-found' };
+
+  const { sql } = ws;
+  const revisions = readStudyRevisions(sql, input.studyId);
+  const snapshot = computeStudyExportSnapshot(ws, input.studyId, revisions);
+  if (input.expectedSnapshot !== undefined && snapshot !== input.expectedSnapshot) {
+    return { status: 'changed' };
+  }
+
+  const interviewCount = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = ? AND number IS NOT NULL`, input.studyId)
+    .one().n;
+
+  const crossCase: Methods.CrossCaseView[] = sql
+    .exec<{ id: string; run_id: string; reading_json: string; spec_revision: number | null }>(
+      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision
+         FROM cross_case_readings c
+         LEFT JOIN analysis_runs ar ON ar.id = c.run_id
+        WHERE c.study_id = ?
+        ORDER BY COALESCE(ar.allocated_at, 0) ASC, c.id ASC`,
+      input.studyId,
+    )
+    .toArray()
+    .map((row) => ({
+      reading: JSON.parse(row.reading_json) as CrossCaseReading,
+      sources: readRunSources(sql, row.run_id),
+      specRevision: row.spec_revision ?? found.study.revision,
+    }));
+
+  const decisions = sql
+    .exec<DecisionRow>(
+      `SELECT target_json, change_json, version, author_id, at
+         FROM researcher_decisions
+        WHERE json_extract(target_json, '$.crossCaseId') IN (
+                SELECT id FROM cross_case_readings WHERE study_id = ?
+              )
+        ORDER BY at ASC, target_key ASC`,
+      input.studyId,
+    )
+    .toArray()
+    .map(decisionOf);
+
+  const memos = sql
+    .exec<MemoRow>(
+      `SELECT id, study_id, target_json, author_id, at, edited_at, text
+         FROM memos
+        WHERE study_id = ? AND json_extract(target_json, '$.kind') IN ('study', 'code', 'pattern')
+        ORDER BY at ASC, id ASC`,
+      input.studyId,
+    )
+    .toArray()
+    .map(memoOf);
+
+  const rawAggregate = readAggregateRow(sql, input.studyId);
+  const aggregate = rawAggregate ? decodeAggregateJson(rawAggregate, input.studyId) : null;
+
+  const explorations: ExplorationAnswer[] = [];
+  for (const row of sql.exec<{ id: string; study_id: string; record_json: string }>(
+    `SELECT id, study_id, record_json FROM exploration_answers WHERE study_id = ? ORDER BY created_at ASC, id ASC`,
+    input.studyId,
+  )) {
+    try {
+      const decoded: unknown = JSON.parse(row.record_json);
+      if (isExplorationAnswer(decoded) && decoded.id === row.id && decoded.studyId === row.study_id) {
+        explorations.push(decoded);
+      }
+    } catch {
+      logCorrupt();
+    }
+  }
+
+  const people = peopleByIds(ws, studyAuthorIds(sql, input.studyId, revisions));
+  return {
+    status: 'found',
+    snapshot,
+    interviewCount,
+    study: found.study,
+    revisions,
+    crossCase,
+    decisions,
+    memos,
+    aggregate,
+    explorations,
+    people,
+  };
+};
+
+type ExportInterviewRow = {
+  id: string;
+  study_id: string;
+  number: number;
+  completed_at: number;
+  session_digest: string | null;
+  ending: Ending | null;
+  accepted_at: number | null;
+};
+
+export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws, _grant, input) => {
+  if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
+  if (input.cursor !== null && (!Number.isSafeInteger(input.cursor) || input.cursor < 0)) {
+    return { status: 'invalid' };
+  }
+  if (!Number.isSafeInteger(input.maximum) || input.maximum < 1) {
+    return { status: 'invalid' };
+  }
+  if (input.expectedSnapshot !== undefined && !isValidSnapshot(input.expectedSnapshot)) {
+    return { status: 'invalid' };
+  }
+  if (!readStudyWithCurrent(ws, input.studyId)) return { status: 'not-found' };
+
+  if (input.expectedSnapshot !== undefined) {
+    const currentSnapshot = computeStudyExportSnapshot(ws, input.studyId);
+    if (currentSnapshot !== input.expectedSnapshot) return { status: 'changed' };
+  }
+
+  const { sql } = ws;
+  const pageLimit = Math.min(input.maximum, EXPORT_V6_MAX_PAGE_ROWS);
+  const after = input.cursor ?? 0;
+  const rows = sql
+    .exec<ExportInterviewRow>(
+      `SELECT i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending, s.accepted_at
+         FROM interviews i
+         LEFT JOIN sessions s ON s.id_digest = i.session_digest
+        WHERE i.study_id = ? AND i.number IS NOT NULL AND i.number > ?
+        ORDER BY i.number ASC
+        LIMIT ?`,
+      input.studyId,
+      after,
+      pageLimit + 1,
+    )
+    .toArray();
+
+  const items: Methods.ExportItem[] = [];
+  let pageBytes = 0;
+  let stoppedByBytes = false;
+
+  for (const row of rows.slice(0, pageLimit)) {
+    const transcript = transcriptOf(ws, row.id) ?? { kind: 'unreadable' as const };
+    const acceptedAt = row.session_digest !== null
+      ? (row.accepted_at ?? null)
+      : (transcript.kind === 'v5' ? (transcript.record.consentAcceptedAt ?? null) : null);
+
+    const readings: Methods.ExportReading[] = sql
+      .exec<{
+        id: string;
+        interview_id: string;
+        run_id: string;
+        summary: string | null;
+        generation: number | null;
+        spec_revision: number | null;
+        model_json: string | null;
+        terminal_at: number | null;
+        terminal_receipt_json: string | null;
+      }>(
+        `SELECT r.id, r.interview_id, r.run_id, r.summary,
+                ar.generation, ar.spec_revision, ar.model_json, ar.terminal_at, ar.terminal_receipt_json
+           FROM readings r
+           LEFT JOIN analysis_runs ar ON ar.id = r.run_id
+          WHERE r.interview_id = ?
+          ORDER BY COALESCE(ar.generation, 0) ASC, r.id ASC`,
+        row.id,
+      )
+      .toArray()
+      .map((readingRow) => {
+        const model = parseModelChoice(readingRow.model_json);
+        return {
+          id: readingRow.id,
+          interviewId: readingRow.interview_id,
+          runId: readingRow.run_id,
+          summary: readingRow.summary,
+          ...(readingRow.generation !== null ? { generation: readingRow.generation } : {}),
+          ...(readingRow.spec_revision !== null ? { specRevision: readingRow.spec_revision } : {}),
+          ...(model ? { model } : {}),
+          execution: parseRunExecution(readingRow.terminal_receipt_json),
+          completedAt: readingRow.terminal_at,
+        };
+      });
+
+    const passages = sql
+      .exec<PassageRow>(
+        `SELECT id, interview_id, reading_id, added_by, span_turn, span_start, span_end,
+                text, code_id, code_proposed, model_reason
+           FROM passages
+          WHERE interview_id = ?
+          ORDER BY reading_id IS NULL DESC, span_turn ASC, span_start ASC, id ASC`,
+        row.id,
+      )
+      .toArray()
+      .map(passageOf);
+
+    const passageKeys = passages.map((passage) => targetKey({ kind: 'passage', passageId: passage.id }));
+    const decisions = passageKeys.length === 0
+      ? []
+      : sql
+        .exec<DecisionRow>(
+          `SELECT target_json, change_json, version, author_id, at
+             FROM researcher_decisions
+            WHERE target_key IN (SELECT value FROM json_each(?))
+            ORDER BY at ASC, target_key ASC`,
+          JSON.stringify(passageKeys),
+        )
+        .toArray()
+        .map(decisionOf);
+
+    const memoKeys = [
+      targetKey({ kind: 'interview', interviewId: row.id }),
+      ...passageKeys,
+    ];
+    const memos = sql
+      .exec<MemoRow>(
+        `SELECT id, study_id, target_json, author_id, at, edited_at, text
+           FROM memos
+          WHERE study_id = ? AND target_key IN (SELECT value FROM json_each(?))
+          ORDER BY at ASC, id ASC`,
+        input.studyId,
+        JSON.stringify(memoKeys),
+      )
+      .toArray()
+      .map(memoOf);
+
+    const item: Methods.ExportItem = {
+      interview: {
+        id: row.id,
+        studyId: row.study_id,
+        number: row.number,
+        ended: row.session_digest !== null && row.ending !== null
+          ? { sessionDigest: row.session_digest, how: row.ending, at: row.completed_at }
+          : null,
+        completedAt: row.completed_at,
+      },
+      acceptedAt,
+      transcript,
+      readings,
+      passages,
+      decisions,
+      memos,
+    };
+
+    const itemBytes = utf8Bytes(JSON.stringify(item));
+    if (items.length > 0 && pageBytes + itemBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+      stoppedByBytes = true;
+      break;
+    }
+    items.push(item);
+    pageBytes += itemBytes;
+  }
+
+  const hasMore = stoppedByBytes || rows.length > items.length;
+  const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].interview.number : null;
+  return { status: 'page', items, nextCursor };
+};

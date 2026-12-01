@@ -6,10 +6,11 @@
 // object sees, such as a link's digested id, lives in cloudflare/workspace/rpcTypes.ts.
 
 import type { Ground } from '@/lib/protocol/ground';
-import type { StoredInterview, VoiceInputMode } from '@/types';
+import type { StoredAggregateSynthesis, StoredInterview, VoiceInputMode } from '@/types';
+import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
-import type { Code, Protocol, StudyRevision } from '@/lib/protocol/types';
+import type { Code, ModelChoice, Protocol, StudyRevision } from '@/lib/protocol/types';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import type { Execution, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
 import type {
@@ -478,29 +479,69 @@ export type DeleteMemoReply = ResearcherReply<{ status: 'deleted' } | { status: 
 
 // ---------- Export ----------
 
+/** A reading with the run metadata recorded when it settled. */
+export type ExportReading = Reading & {
+  generation?: number;
+  specRevision?: number;
+  model?: ModelChoice;
+  execution?: Execution | null;
+  completedAt?: number | null;
+};
+
 /** One kept interview with everything the export writes about it. */
 export type ExportItem = {
   interview: InterviewListItem;
+  /** When the participant accepted consent, if recorded. */
+  acceptedAt?: number | null;
   transcript: Transcript;
-  readings: Reading[];
+  readings: ExportReading[];
   passages: Passage[];
   decisions: ResearcherDecision[];
   memos: Memo[];
 };
-/** The study-level part: every version, the comparisons and the study's own memos. */
-export type ReadExportStudyInput = { actor: Actor; studyId: string };
-export type ReadExportStudyReply = ResearcherReply<{
-  status: 'found';
-  study: StudyView;
-  revisions: StudyRevision[];
-  crossCase: CrossCaseView[];
-  memos: Memo[];
-  /** Names of everyone the export names as an author. */
-  people: Person[];
-}>;
+/** The study-level part: every version, the comparisons, study/code/pattern memos, and all author names. */
+export type ReadExportStudyInput = {
+  actor: Actor;
+  studyId: string;
+  /** When set, verifies the study's exported state still matches this snapshot and replies `changed` if not. */
+  expectedSnapshot?: string;
+};
+export type ReadExportStudyReply = ResearcherReply<
+  | {
+      status: 'found';
+      /** Opaque snapshot token of this study's exported state. */
+      snapshot: string;
+      /** Kept interviews in this snapshot. */
+      interviewCount: number;
+      study: StudyView;
+      revisions: StudyRevision[];
+      crossCase: CrossCaseView[];
+      /** Decisions on cross-case patterns (`target.kind === 'pattern'`). */
+      decisions: ResearcherDecision[];
+      /** Study, code, and pattern memos (`target.kind` in `'study' | 'code' | 'pattern'`). */
+      memos: Memo[];
+      /** Pre-6.0 aggregate synthesis on an upgraded study, when present. */
+      aggregate: StoredAggregateSynthesis | null;
+      /** Saved Explore answers on this study, when present. */
+      explorations: ExplorationAnswer[];
+      /** Names of everyone the export names as an author. */
+      people: Person[];
+    }
+  | { status: 'changed' }
+>;
 /** Interviews in number order, a bounded page at a time. */
-export type ReadExportInterviewsInput = { actor: Actor; studyId: string; cursor: number | null; maximum: number };
-export type ReadExportInterviewsReply = ResearcherReply<{ status: 'page'; items: ExportItem[]; nextCursor: number | null }>;
+export type ReadExportInterviewsInput = {
+  actor: Actor;
+  studyId: string;
+  cursor: number | null;
+  maximum: number;
+  /** When set, checks that the study's exported state still matches this snapshot before reading the page. */
+  expectedSnapshot?: string;
+};
+export type ReadExportInterviewsReply = ResearcherReply<
+  | { status: 'page'; items: ExportItem[]; nextCursor: number | null }
+  | { status: 'changed' }
+>;
 
 // ---------- Participant path ----------
 
