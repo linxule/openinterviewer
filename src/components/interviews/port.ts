@@ -38,6 +38,7 @@ export async function listAllInterviews(
     (cursor) => port.listInterviews({ studyId, ...(cursor ? { cursor } : {}) }),
     'interviews',
     (page) => page.interviews,
+    (item) => item.id,
   );
   return collected.status === 'interviews' ? { status: 'interviews', interviews: collected.items } : collected;
 }

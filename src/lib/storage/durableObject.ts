@@ -668,6 +668,36 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
         explorationOutcome(['saved', 'study-not-found', 'not-found', 'conflict', 'held', 'unavailable'], ['saved'], input)),
     },
 
+    followupDraft: {
+      reserve: (input) =>
+        call<E.ReserveFollowupDraftOutcome>('reserveFollowupDraft', input, unavailable, (value) => {
+          if (!isOutcome(value)) return false;
+          const record = value as Record<string, unknown>;
+          if (record.status === 'replay') {
+            return (
+              typeof record.protocol === 'object' && record.protocol !== null
+              && typeof record.suggestion === 'object' && record.suggestion !== null
+              && typeof record.execution === 'object' && record.execution !== null
+            );
+          }
+          return [
+            'reserved',
+            'in-progress',
+            'recovery-required',
+            'failed',
+            'key-reuse',
+            'study-not-found',
+            'held',
+            'unavailable',
+          ].includes(value.status);
+        }),
+      settle: (input) =>
+        call<E.SettleFollowupDraftOutcome>('settleFollowupDraft', input, unavailable, (value) =>
+          isOutcome(value)
+          && ['settled', 'held', 'unavailable'].includes(value.status),
+        ),
+    },
+
     seedSampleWorkspace: (input: SeedSampleInput) =>
       call<SeedSampleOutcome>('seedSampleWorkspace', input, unavailable, inUnion(SEED_SAMPLE)),
 
@@ -859,7 +889,7 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   listReadings: researcherReplies<Methods.ListReadingsReply>({ readings: true }),
   listCrossCaseReadings: researcherReplies<Methods.ListCrossCaseReadingsReply>({ 'cross-case-readings': true }),
   requestReading: researcherReplies<Methods.RequestReadingReply>({ accepted: true, existing: true, 'state-changed': true, limited: true }),
-  requestCrossCase: researcherReplies<Methods.RequestCrossCaseReply>({ accepted: true, existing: true, empty: true, limited: true }),
+  requestCrossCase: researcherReplies<Methods.RequestCrossCaseReply>({ accepted: true, existing: true, busy: true, empty: true, limited: true }),
   claimRun: openReplies<Methods.ClaimRunReply>({
     claimed: true, busy: true, stale: true, terminal: true, cancelled: true, 'not-found': true, corrupt: true,
   }),
@@ -949,6 +979,61 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
 
   return {
     ...each,
+
+    async readExportStudy(input) {
+      if (input.cursor !== undefined || input.verifyOnly === true) {
+        return send('readExportStudy', input);
+      }
+      const first = await send('readExportStudy', { ...input, paged: true });
+      if (first.status !== 'found' || first.nextCursor === undefined) {
+        return first;
+      }
+
+      const revisions = [...first.revisions];
+      const crossCase = [...first.crossCase];
+      const decisions = [...first.decisions];
+      const memos = [...first.memos];
+      const explorations = [...first.explorations];
+      let prevCursor = first.nextCursor;
+
+      for (let step = 0; step < 512; step += 1) {
+        const next = await send('readExportStudy', {
+          actor: input.actor,
+          studyId: input.studyId,
+          expectedSnapshot: first.snapshot,
+          paged: true,
+          cursor: prevCursor,
+        });
+        if (next.status !== 'found') return next;
+        revisions.push(...next.revisions);
+        crossCase.push(...next.crossCase);
+        decisions.push(...next.decisions);
+        memos.push(...next.memos);
+        explorations.push(...next.explorations);
+        if (next.nextCursor === undefined) {
+          const { nextCursor: _omitted, ...base } = first;
+          return {
+            ...base,
+            revisions,
+            crossCase,
+            decisions,
+            memos,
+            explorations,
+          };
+        }
+        const c = next.nextCursor;
+        const advanced = (
+          c.revisionAfter > prevCursor.revisionAfter
+          || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset > prevCursor.crossCaseOffset)
+          || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset > prevCursor.decisionOffset)
+          || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset === prevCursor.decisionOffset && c.memoOffset > prevCursor.memoOffset)
+          || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset === prevCursor.decisionOffset && c.memoOffset === prevCursor.memoOffset && c.explorationOffset > prevCursor.explorationOffset)
+        );
+        if (!advanced) return unavailable;
+        prevCursor = c;
+      }
+      return unavailable;
+    },
 
     async createLink(input) {
       // One retry with a fresh code on a (practically impossible) digest collision.

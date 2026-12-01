@@ -338,6 +338,7 @@ export type CrossCaseSourcePassage = {
   interviewId: string;
   text: string;
   code: PassageCode | null;
+  located?: boolean;
 };
 
 export type CrossCaseRunStatus = {
@@ -397,9 +398,15 @@ export type RequestCrossCaseInput = {
   budget: Budget;
   now: number;
 };
+/**
+ * Deploy skew for `busy`: an old object never replies `busy` (accepted by the new Worker);
+ * an old Worker maps an unrecognized `busy` reply to `ambiguous` while the new object left
+ * the caller's idempotency key unconsumed so a retry after completion starts cleanly.
+ */
 export type RequestCrossCaseReply = ResearcherReply<
   | { status: 'accepted'; runId: string }
   | { status: 'existing'; runId: string }
+  | { status: 'busy' }
   | { status: 'empty' }
   | Limited
 >;
@@ -506,16 +513,44 @@ export type ExportItem = {
   decisions: ResearcherDecision[];
   memos: Memo[];
 };
+export type ReadExportStudySectionCursor = {
+  revisionAfter: number;
+  crossCaseOffset: number;
+  decisionOffset: number;
+  memoOffset: number;
+  explorationOffset: number;
+};
+
+export type ExportItemPartCursor = {
+  interviewNumber: number;
+  turnOffset: number;
+  readingOffset: number;
+  passageOffset: number;
+  decisionOffset: number;
+  memoOffset: number;
+};
+
 /**
  * The study-level part: every version, the comparisons, study/code/pattern memos, and all author names.
- * Deploy skew: an old object replies `unavailable` (accepted by the closed reply table -> HTTP 503);
- * an old caller omits `expectedSnapshot`, so a new object replies `found` / `page` and never `changed`.
+ * Deploy skew:
+ * - New Worker -> Old DO: Old DO ignores `paged`, `verifyOnly`, and `onlyRevisions`, returning the full `found`
+ *   reply (`nextCursor` undefined) or `changed` (or failing RPC -> `unavailable` -> HTTP 503 if >32 MiB).
+ * - Old Worker -> New DO: Old Worker omits `paged`, so for studies <=8 MiB New DO returns the full `found` reply,
+ *   and for studies >8 MiB New DO returns `unavailable` (HTTP 503) rather than a partial slice an old caller
+ *   would treat as complete.
  */
 export type ReadExportStudyInput = {
   actor: Actor;
   studyId: string;
   /** When set, verifies the study's exported state still matches this snapshot and replies `changed` if not. */
   expectedSnapshot?: string;
+  /** When true alongside `expectedSnapshot`, verifies the digest without resending revisions or artifacts. */
+  verifyOnly?: boolean;
+  /** Restricts loaded revisions to the named version numbers plus the study's current version (e.g. single consent download). */
+  onlyRevisions?: number[];
+  /** Signals that the caller follows `nextCursor` across bounded <=8 MiB RPC frames. */
+  paged?: boolean;
+  cursor?: ReadExportStudySectionCursor;
 };
 export type ReadExportStudyReply = ResearcherReply<
   | {
@@ -537,10 +572,16 @@ export type ReadExportStudyReply = ResearcherReply<
       explorations: ExplorationAnswer[];
       /** Names of everyone the export names as an author. */
       people: Person[];
+      /** Present when `paged: true` and further study-level slices remain under the same snapshot. */
+      nextCursor?: ReadExportStudySectionCursor;
     }
   | { status: 'changed' }
 >;
-/** Interviews in number order, a bounded page at a time. */
+/**
+ * Interviews in number order, a bounded page at a time.
+ * Deploy skew: when a single interview's descendants exceed 8 MiB, `paged: true` callers receive bounded slices
+ * linked by `nextPartCursor`; an older caller without `paged: true` receives `unavailable` rather than truncation.
+ */
 export type ReadExportInterviewsInput = {
   actor: Actor;
   studyId: string;
@@ -548,9 +589,17 @@ export type ReadExportInterviewsInput = {
   maximum: number;
   /** When set, checks that the study's exported state still matches this snapshot before reading the page. */
   expectedSnapshot?: string;
+  /** Signals that the caller reassembles oversized interviews across `nextPartCursor` slices. */
+  paged?: boolean;
+  partCursor?: ExportItemPartCursor;
 };
 export type ReadExportInterviewsReply = ResearcherReply<
-  | { status: 'page'; items: ExportItem[]; nextCursor: number | null }
+  | {
+      status: 'page';
+      items: ExportItem[];
+      nextCursor: number | null;
+      nextPartCursor?: ExportItemPartCursor;
+    }
   | { status: 'changed' }
 >;
 

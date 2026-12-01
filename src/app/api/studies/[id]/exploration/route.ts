@@ -9,7 +9,7 @@ import { resolveExplorationPayload } from '@/lib/exploration/evidence';
 import { explorationPromptBytes } from '@/lib/prompts/exploration';
 import { isDatasetSelection, isExplorationAnswer, isExplorationId, isExplorationQuestion } from '@/lib/exploration/validation';
 import { explorationContext, recoverInterruptedAnswer, EXPLORATION_ROUTE } from '@/lib/exploration/server';
-import { MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PROMPT_BYTES, type CompleteExplorationInput, type ExplorationAnswer } from '@/lib/exploration/types';
+import { MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PAGE_SIZE, MAX_EXPLORATION_PROMPT_BYTES, type CompleteExplorationInput, type ExplorationAnswer } from '@/lib/exploration/types';
 import { noStoreJson } from '@/lib/noStoreJson';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +23,7 @@ export async function GET(request: Request, params: Params) {
     if (!gated.ok) return gated.response;
     const cursor = new URL(request.url).searchParams.get('cursor') ?? undefined;
     if (cursor !== undefined && !/^[0-9]{1,16}:[A-Za-z0-9_-]{1,120}$/.test(cursor)) return noStoreJson({ error: 'Invalid notebook cursor.' }, 400);
-    const loaded = await gated.notebook.list({ studyId: id, maximum: MAX_EXPLORATION_ANSWERS, pageSize: 25, ...(cursor ? { cursor } : {}) });
+    const loaded = await gated.notebook.list({ studyId: id, maximum: MAX_EXPLORATION_ANSWERS, pageSize: MAX_EXPLORATION_PAGE_SIZE, ...(cursor ? { cursor } : {}) });
     if (loaded.status !== 'ok') return noStoreJson({ error: 'Saved exploration could not be read.', retryable: true }, 503);
     // Sequential bounded storage mutations, never provider calls.
     const answers: ExplorationAnswer[] = [];

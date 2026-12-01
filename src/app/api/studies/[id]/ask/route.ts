@@ -2,8 +2,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 import { noStoreJson } from '@/lib/noStoreJson';
+import { MAX_EXPLORATION_ARTIFACT_BYTES } from '@/lib/exploration/validation';
 import { chargePersonAiBudget, resolveAnalysisRoute } from '@/lib/reading/routeActor';
-import { askWholeTranscripts, listTranscriptQuestions } from '@/lib/reading/studyActions';
+import { askWholeTranscripts, listTranscriptQuestions, saveTranscriptQuestion } from '@/lib/reading/studyActions';
 import { readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestFailure } from '@/lib/requestLog';
 import { mapReadinessHold, RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
@@ -119,5 +120,57 @@ export async function POST(
       requestId: createRequestId(request.headers.get('x-request-id')),
     }, error);
     return noStoreJson({ error: 'The question could not be confirmed.', retryable: true }, 500);
+  }
+}
+
+export async function PUT(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    const resolved = await resolveAnalysisRoute(request, ROUTE, { mutation: true });
+    if (!resolved.ok) return resolved.response;
+
+    const { id: studyId } = await params;
+    const readiness = await resolved.store.readiness();
+    if (readiness.status === 'unavailable') {
+      return noStoreJson({ error: 'Study storage is temporarily unavailable.', retryable: true }, 503);
+    }
+    const held = mapReadinessHold(readiness, RESEARCHER_MUTATION_STATES, ROUTE);
+    if (held) return held;
+
+    const parsed = await readBoundedJsonObject(request, MAX_EXPLORATION_ARTIFACT_BYTES + 1024);
+    if (!parsed.ok) return noStoreJson({ error: 'Invalid unsaved answer.' }, parsed.status);
+
+    const outcome = await saveTranscriptQuestion({
+      actor: resolved.actor,
+      studyId,
+      answer: parsed.value.answer,
+      methods: resolved.methods,
+      notebook: resolved.store.exploration,
+    });
+    switch (outcome.status) {
+      case 'saved':
+        return noStoreJson({ answer: outcome.answer });
+      case 'invalid':
+        return noStoreJson({ error: 'Invalid unsaved answer.' }, 400);
+      case 'forbidden':
+        return noStoreJson({ error: 'You cannot save answers in this project.' }, 403);
+      case 'not-found':
+        return noStoreJson({ error: 'Study or answer not found.' }, 404);
+      case 'conflict':
+        return noStoreJson({ error: 'This answer conflicts with the stored record.' }, 409);
+      case 'unavailable':
+        return noStoreJson({ error: 'Saving this answer could not be confirmed. No provider request was made.', retryable: true }, 503);
+    }
+  } catch (error) {
+    logRequestFailure({
+      event: 'route.failure',
+      route: ROUTE,
+      method: 'PUT',
+      status: 500,
+      requestId: createRequestId(request.headers.get('x-request-id')),
+    }, error);
+    return noStoreJson({ error: 'Saving this answer could not be confirmed.', retryable: true }, 500);
   }
 }

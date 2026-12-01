@@ -17,7 +17,6 @@ import {
   TextLink,
   Time,
   Verbatim,
-  useAnnounce,
   useFocusNext,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -84,7 +83,6 @@ export function ComparisonsSection({
   onReload,
   onPatternDecision,
 }: ComparisonsSectionProps) {
-  const announce = useAnnounce();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [runBusy, setRunBusy] = useState(false);
@@ -97,6 +95,7 @@ export function ComparisonsSection({
   const [patternMessages, setPatternMessages] = useState<Record<string, string>>({});
 
   const [draftingPatternKey, setDraftingPatternKey] = useState<string | null>(null);
+  const draftKeyByPatternRef = useRef<Map<string, string>>(new Map());
   const [followupDraft, setFollowupDraft] = useState<{
     patternKey: string;
     protocol: Protocol;
@@ -110,14 +109,22 @@ export function ComparisonsSection({
     studyId: string;
     name: string;
   } | null>(null);
-  const createKeyRef = useRef<string | null>(null);
+  const pendingCreateRef = useRef<{
+    signature: string;
+    studyId: string;
+    idempotencyKey: string;
+    protocol: Protocol;
+  } | null>(null);
 
   const messageRef = useRef<HTMLParagraphElement>(null);
   const editIdeaRef = useRef<HTMLTextAreaElement>(null);
   const followupNameRef = useRef<HTMLInputElement>(null);
   const createdRef = useRef<HTMLParagraphElement>(null);
+  const patternOutcomeRefs = useRef<Map<string, HTMLParagraphElement>>(new Map());
 
-  const focusNext = useFocusNext<'message' | 'edit' | 'followup' | 'created'>((target) => {
+  type FocusTarget = 'message' | 'edit' | 'followup' | 'created' | { kind: 'pattern'; key: string };
+  const focusNext = useFocusNext<FocusTarget>((target) => {
+    if (typeof target === 'object') return patternOutcomeRefs.current.get(target.key);
     if (target === 'edit') return editIdeaRef.current;
     if (target === 'followup') return followupNameRef.current;
     if (target === 'created') return createdRef.current;
@@ -126,10 +133,12 @@ export function ComparisonsSection({
 
   const open = readings.find((entry) => entry.reading.id === selectedId) ?? readings[readings.length - 1] ?? null;
   const activeRun = runs.find((run) => run.state === 'pending' || run.state === 'claimed' || run.state === 'started') ?? null;
-  const latestNonComplete = runs.reduce<CrossCaseRunStatus | null>(
-    (latest, run) => (latest === null || run.allocatedAt >= latest.allocatedAt ? run : latest),
-    null,
-  );
+  const latestNonComplete = runs
+    .filter((run) => run.state !== 'cancelled')
+    .reduce<CrossCaseRunStatus | null>(
+      (latest, run) => (latest === null || run.allocatedAt >= latest.allocatedAt ? run : latest),
+      null,
+    );
   const latestCompletedAt = readings.reduce<number | null>(
     (latest, entry) =>
       entry.completedAt != null && (latest === null || entry.completedAt > latest) ? entry.completedAt : latest,
@@ -143,7 +152,6 @@ export function ComparisonsSection({
       : null;
 
   const say = (words: string) => {
-    announce(words);
     if (message === words) {
       messageRef.current?.focus();
       return;
@@ -172,6 +180,11 @@ export function ComparisonsSection({
       say(S.comparisons.requested);
       return;
     }
+    if (reply.status === 'busy') {
+      await onReload();
+      say(S.comparisons.busy);
+      return;
+    }
     if (reply.status === 'empty') {
       say(S.comparisons.noPassagesYet);
       return;
@@ -193,13 +206,18 @@ export function ComparisonsSection({
     const target = { kind: 'pattern', crossCaseId, patternId } as const;
     const key = targetKey(target);
     setDecisionBusyKey(key);
+    setPatternMessages((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     const reply = await port.setDecision({ target, change, expectedVersion });
     setDecisionBusyKey(null);
     if (reply.status === 'saved') {
       onPatternDecision({ version: reply.version, by: person.id, at: nowMillis(), target, change });
       setEditingKey(null);
       setPatternMessages((prev) => ({ ...prev, [key]: doneWords }));
-      announce(doneWords);
+      focusNext({ kind: 'pattern', key });
       return;
     }
     if (reply.status === 'conflict') {
@@ -209,21 +227,28 @@ export function ComparisonsSection({
       const who = personName(withPeople(people, reply.people), current.by) ?? S.unknownPerson;
       const conflictWords = S.comparisons.conflictBy(who);
       setPatternMessages((prev) => ({ ...prev, [key]: conflictWords }));
-      announce(conflictWords);
+      focusNext({ kind: 'pattern', key });
       return;
     }
     const errWords = S.reply[reply.status];
     setPatternMessages((prev) => ({ ...prev, [key]: errWords }));
-    announce(errWords);
+    focusNext({ kind: 'pattern', key });
   };
 
   const startFollowup = async (crossCaseId: string, patternId: string) => {
     const key = `${crossCaseId}:${patternId}`;
+    let idempotencyKey = draftKeyByPatternRef.current.get(key);
+    if (!idempotencyKey) {
+      idempotencyKey = crypto.randomUUID();
+      draftKeyByPatternRef.current.set(key, idempotencyKey);
+    }
     setDraftingPatternKey(key);
     setCreatedFollowup(null);
-    const reply = await port.draftFollowup({ studyId, crossCaseId, patternId });
+    const reply = await port.draftFollowup({ studyId, crossCaseId, patternId, idempotencyKey });
     setDraftingPatternKey(null);
     if (reply.status === 'generated') {
+      draftKeyByPatternRef.current.delete(key);
+      pendingCreateRef.current = null;
       const questions = reply.protocol.guide
         .filter((item): item is Exclude<Protocol['guide'][number], { kind: 'profile' }> => item.kind !== 'profile')
         .filter((item) => item.kind === 'question')
@@ -238,6 +263,19 @@ export function ComparisonsSection({
       focusNext('followup');
       return;
     }
+    if (reply.status === 'in-progress') {
+      say(S.comparisons.followupInProgress);
+      return;
+    }
+    if (reply.status === 'unavailable') {
+      say(S.reply.unavailable);
+      return;
+    }
+    draftKeyByPatternRef.current.delete(key);
+    if (reply.status === 'recovery-required') {
+      say(S.comparisons.followupUncertain);
+      return;
+    }
     if (reply.status === 'limited') {
       say(S.comparisons.followupLimited);
       return;
@@ -247,32 +285,42 @@ export function ComparisonsSection({
 
   const createFollowup = async () => {
     if (!followupDraft) return;
-    createKeyRef.current ??= crypto.randomUUID();
-    const newStudyId = `study-${crypto.randomUUID().slice(0, 12)}`;
-    const nextProtocol: Protocol = {
-      ...followupDraft.protocol,
-      name: followupDraft.name.trim() || followupDraft.protocol.name,
-      researchQuestion: followupDraft.researchQuestion.trim() || followupDraft.protocol.researchQuestion,
-      parentStudyId: studyId,
-    };
+    const nextName = followupDraft.name.trim() || followupDraft.protocol.name;
+    const nextQuestion = followupDraft.researchQuestion.trim() || followupDraft.protocol.researchQuestion;
+    const signature = JSON.stringify([followupDraft.patternKey, nextName, nextQuestion]);
+    let pending = pendingCreateRef.current?.signature === signature ? pendingCreateRef.current : null;
+    if (!pending) {
+      pending = {
+        signature,
+        studyId: crypto.randomUUID(),
+        idempotencyKey: crypto.randomUUID(),
+        protocol: {
+          ...followupDraft.protocol,
+          name: nextName,
+          researchQuestion: nextQuestion,
+          parentStudyId: studyId,
+        },
+      };
+      pendingCreateRef.current = pending;
+    }
     setCreatingFollowup(true);
     const reply = await port.saveRevision({
-      studyId: newStudyId,
+      studyId: pending.studyId,
       projectId,
       expectedRevision: 0,
-      protocol: nextProtocol,
-      idempotencyKey: createKeyRef.current,
+      protocol: pending.protocol,
+      idempotencyKey: pending.idempotencyKey,
     });
     setCreatingFollowup(false);
     if (reply.status === 'saved') {
-      createKeyRef.current = null;
-      const created = { patternKey: followupDraft.patternKey, studyId: newStudyId, name: nextProtocol.name };
+      pendingCreateRef.current = null;
+      const created = { patternKey: followupDraft.patternKey, studyId: pending.studyId, name: pending.protocol.name };
       setFollowupDraft(null);
       setCreatedFollowup(created);
-      announce(S.comparisons.followupCreated(created.name));
       focusNext('created');
       return;
     }
+    if (reply.status === 'key-reused') pendingCreateRef.current = null;
     say(
       reply.status === 'ambiguous'
         ? S.comparisons.unconfirmed
@@ -625,7 +673,16 @@ export function ComparisonsSection({
                   ) : null}
 
                   {patternMessages[pKey] ? (
-                    <p className="text-meta text-ink-900">{patternMessages[pKey]}</p>
+                    <p
+                      ref={(el) => {
+                        if (el) patternOutcomeRefs.current.set(pKey, el);
+                        else patternOutcomeRefs.current.delete(pKey);
+                      }}
+                      tabIndex={-1}
+                      className="text-meta text-ink-900"
+                    >
+                      {patternMessages[pKey]}
+                    </p>
                   ) : null}
 
                   {followupDraft?.patternKey === followupKey && canWrite ? (
@@ -670,7 +727,13 @@ export function ComparisonsSection({
                         >
                           {creatingFollowup ? S.comparisons.creatingFollowup : S.comparisons.createFollowup}
                         </Button>
-                        <Button disabled={creatingFollowup} onClick={() => setFollowupDraft(null)}>
+                        <Button
+                          disabled={creatingFollowup}
+                          onClick={() => {
+                            pendingCreateRef.current = null;
+                            setFollowupDraft(null);
+                          }}
+                        >
                           {S.comparisons.cancelFollowup}
                         </Button>
                       </div>

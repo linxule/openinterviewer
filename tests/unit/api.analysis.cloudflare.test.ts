@@ -7,13 +7,16 @@
 
 import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET as askGET, POST as askPOST } from '@/app/api/studies/[id]/ask/route';
+import { GET as askGET, POST as askPOST, PUT as askPUT } from '@/app/api/studies/[id]/ask/route';
 import { POST as followupPOST } from '@/app/api/studies/[id]/followup/route';
 import type {
   CompleteExplorationInput,
   ExplorationAnswer,
   ExplorationReservation,
   FailExplorationInput,
+  ReserveFollowupDraftInput,
+  ReserveFollowupDraftOutcome,
+  SettleFollowupDraftInput,
 } from '@/lib/exploration/types';
 import type { ProjectRole } from '@/lib/people/types';
 import { RELEASE } from '@/lib/release';
@@ -151,9 +154,57 @@ beforeEach(() => {
   providerBodies = [];
   nextProviderPayload = {};
   installEnv();
+  const followupReceipts = new Map<
+    string,
+    {
+      fingerprint: string;
+      disposition: string;
+      replay?: Extract<ReserveFollowupDraftOutcome, { status: 'replay' }>;
+    }
+  >();
   workspace.reset({
     readiness: () => ({ status: 'ready', maintenance: 'open' }),
     admitResearcherAiRequest: () => ({ status: 'admitted' }),
+    reserveFollowupDraft: (raw) => {
+      const input = raw as unknown as ReserveFollowupDraftInput;
+      const key = `${input.studyId}:${input.keyDigest}`;
+      const existing = followupReceipts.get(key);
+      if (existing) {
+        if (existing.fingerprint !== input.fingerprint) return { status: 'key-reuse' };
+        if (existing.disposition === 'complete' && existing.replay) {
+          return existing.replay;
+        }
+        if (existing.disposition === 'in-progress') return { status: 'in-progress' };
+        if (existing.disposition === 'recovery-required') return { status: 'recovery-required' };
+        return { status: 'failed' };
+      }
+      followupReceipts.set(key, { fingerprint: input.fingerprint, disposition: 'in-progress' });
+      return { status: 'reserved' };
+    },
+    settleFollowupDraft: (raw) => {
+      const input = raw as unknown as SettleFollowupDraftInput;
+      const key = `${input.studyId}:${input.keyDigest}`;
+      if (input.outcome.kind === 'aborted') {
+        followupReceipts.delete(key);
+      } else if (input.outcome.kind === 'complete') {
+        followupReceipts.set(key, {
+          fingerprint: input.fingerprint,
+          disposition: 'complete',
+          replay: {
+            status: 'replay',
+            protocol: input.outcome.protocol,
+            suggestion: input.outcome.suggestion,
+            execution: input.outcome.execution,
+          },
+        });
+      } else {
+        followupReceipts.set(key, {
+          fingerprint: input.fingerprint,
+          disposition: input.outcome.kind === 'recovery-required' ? 'recovery-required' : 'failed',
+        });
+      }
+      return { status: 'settled' };
+    },
   });
   vi.stubGlobal(
     'fetch',
@@ -327,7 +378,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     const followupRes = await followupPOST(
       new Request(`${ORIGIN}/api/studies/${STUDY_ID}/followup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_followup_0123456789' },
         body: JSON.stringify({ crossCaseId: 'cc-1', patternId: 'pat-1' }),
       }),
       params(),
@@ -353,6 +404,22 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
         now: expect.any(Number),
       },
     ]);
+
+    // Replaying the same Idempotency-Key replays the cached follow-up draft with zero extra budget or provider calls!
+    const followupReplayRes = await followupPOST(
+      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/followup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_followup_0123456789' },
+        body: JSON.stringify({ crossCaseId: 'cc-1', patternId: 'pat-1' }),
+      }),
+      params(),
+    );
+    expect(followupReplayRes.status).toBe(200);
+    expect(await followupReplayRes.json()).toMatchObject({
+      protocol: { name: 'Follow-up: Quiet triage' },
+    });
+    expect(providerBodies).toHaveLength(1);
+    expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(1);
 
     // Now test POST /ask paging listInterviews across continuation cursors and charging exploration budget.
     workspace.calls.length = 0;
@@ -464,6 +531,33 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
         now: expect.any(Number),
       },
     ]);
+
+    // Save-only PUT /ask persists an unsaved completed answer without calling the provider or charging the budget.
+    const pendingId = '01960000-0000-4000-8000-000000000099';
+    const unsavedCompleted: ExplorationAnswer = {
+      ...askJson.answer,
+      id: pendingId,
+    };
+    storedAnswers.set(pendingId, {
+      ...unsavedCompleted,
+      status: 'running',
+      result: undefined,
+      execution: undefined,
+    });
+    const saveOnlyRes = await askPUT(
+      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer: unsavedCompleted }),
+      }),
+      params(),
+    );
+    expect(saveOnlyRes.status).toBe(200);
+    expect(await saveOnlyRes.json()).toMatchObject({
+      answer: { id: pendingId, status: 'complete' },
+    });
+    expect(providerBodies).toHaveLength(1);
+    expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(1);
   });
 
   it('returns 429 with Retry-After when the person or workspace AI budget is exhausted, without calling the provider', async () => {
@@ -502,7 +596,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     const followupRes = await followupPOST(
       new Request(`${ORIGIN}/api/studies/${STUDY_ID}/followup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_followup_limited_01' },
         body: JSON.stringify({ crossCaseId: 'cc-1', patternId: 'pat-1' }),
       }),
       params(),

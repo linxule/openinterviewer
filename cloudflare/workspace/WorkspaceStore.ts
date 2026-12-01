@@ -652,6 +652,16 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return exploration.fail(this.ws, input);
   }
 
+  async reserveFollowupDraft(input: E.ReserveFollowupDraftInput): Promise<E.ReserveFollowupDraftOutcome> {
+    if (this.requireInitialized()) return { status: 'held' };
+    return exploration.reserveFollowupDraft(this.ws, input);
+  }
+
+  async settleFollowupDraft(input: E.SettleFollowupDraftInput): Promise<E.SettleFollowupDraftOutcome> {
+    if (this.requireInitialized()) return { status: 'held' };
+    return exploration.settleFollowupDraft(this.ws, input);
+  }
+
   async operatorStatus(): Promise<Rpc.OperatorStatusOutcome> {
     const held = this.requireInitialized();
     if (held) return { status: 'held', reason: held };

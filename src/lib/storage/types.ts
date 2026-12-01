@@ -20,7 +20,7 @@ import type {
   ReadAnalysisStatusOutcome,
 } from './analysisProtocol';
 import type { AdmissionIdentity } from '../runtime/workerInvocation';
-import type { ExplorationAnswer, ExplorationStorePort } from '../exploration/types';
+import type { ExplorationAnswer, ExplorationStorePort, FollowupDraftStorePort } from '../exploration/types';
 
 // ---------- Loads ----------
 
@@ -400,6 +400,7 @@ export type AggregateInputsPage =
 export interface WorkspaceStorePort {
   readonly projects: import('../projects/types').ProjectsStorePort;
   readonly exploration: ExplorationStorePort;
+  readonly followupDraft: FollowupDraftStorePort;
 
   readiness(): Promise<StoreReadiness>;
 

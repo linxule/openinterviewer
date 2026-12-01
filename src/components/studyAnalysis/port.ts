@@ -6,13 +6,26 @@ import type { FollowupStudy } from '@/lib/providerValidation';
 
 export type DraftFollowupReply =
   | { status: 'generated'; protocol: Protocol; suggestion: FollowupStudy; execution: Execution }
-  | { status: 'forbidden' | 'not-found' | 'limited' | 'provider-unconfigured' | 'failed' | 'unavailable' };
+  | {
+      status:
+        | 'invalid'
+        | 'key-reuse'
+        | 'in-progress'
+        | 'recovery-required'
+        | 'forbidden'
+        | 'not-found'
+        | 'limited'
+        | 'provider-unconfigured'
+        | 'failed'
+        | 'unavailable';
+    };
 
 export interface FollowupPort {
   draftFollowup(input: {
     studyId: string;
     crossCaseId: string;
     patternId: string;
+    idempotencyKey: string;
   }): Promise<DraftFollowupReply>;
 }
 
@@ -35,6 +48,10 @@ export type AskQuestionReply =
         | 'unavailable';
     };
 
+export type SaveQuestionReply =
+  | { status: 'saved'; answer: ExplorationAnswer }
+  | { status: 'invalid' | 'forbidden' | 'not-found' | 'conflict' | 'unavailable' };
+
 export interface AskTranscriptsPort {
   listQuestions(input: { studyId: string }): Promise<ListQuestionsReply>;
   askQuestion(input: {
@@ -43,6 +60,10 @@ export interface AskTranscriptsPort {
     interviewIds?: readonly string[];
     idempotencyKey: string;
   }): Promise<AskQuestionReply>;
+  saveQuestion(input: {
+    studyId: string;
+    answer: ExplorationAnswer;
+  }): Promise<SaveQuestionReply>;
 }
 
 /** Everything the 6.0 Analysis place calls from the browser. */
@@ -70,11 +91,14 @@ export function createFollowupAndAskPort(options: {
   const doFetch = options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
 
   return {
-    async draftFollowup({ studyId, crossCaseId, patternId }) {
+    async draftFollowup({ studyId, crossCaseId, patternId, idempotencyKey }) {
       try {
         const response = await doFetch(`/api/studies/${encodeURIComponent(studyId)}/followup`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': idempotencyKey,
+          },
           body: JSON.stringify({ crossCaseId, patternId }),
         });
         if (response.status === 401) {
@@ -85,14 +109,19 @@ export function createFollowupAndAskPort(options: {
           protocol?: Protocol;
           suggestion?: FollowupStudy;
           execution?: Execution;
+          inProgress?: boolean;
+          recoveryRequired?: boolean;
         } | null;
         if (response.ok && body?.protocol && body.suggestion && body.execution) {
           return { status: 'generated', protocol: body.protocol, suggestion: body.suggestion, execution: body.execution };
         }
+        if (response.status === 400) return { status: 'invalid' };
         if (response.status === 403) return { status: 'forbidden' };
         if (response.status === 404) return { status: 'not-found' };
+        if (response.status === 409) return { status: body?.inProgress ? 'in-progress' : 'key-reuse' };
         if (response.status === 429) return { status: 'limited' };
         if (response.status === 502) return { status: 'failed' };
+        if (response.status === 504 && body?.recoveryRequired) return { status: 'recovery-required' };
         return { status: 'unavailable' };
       } catch {
         return { status: 'unavailable' };
@@ -149,6 +178,29 @@ export function createFollowupAndAskPort(options: {
         return { status: 'unavailable' };
       }
     },
+
+    async saveQuestion({ studyId, answer }) {
+      try {
+        const response = await doFetch(`/api/studies/${encodeURIComponent(studyId)}/ask`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ answer }),
+        });
+        if (response.status === 401) {
+          options.onSignedOut?.();
+          return { status: 'unavailable' };
+        }
+        const body = (await response.json().catch(() => null)) as { answer?: ExplorationAnswer } | null;
+        if (response.ok && body?.answer) return { status: 'saved', answer: body.answer };
+        if (response.status === 400) return { status: 'invalid' };
+        if (response.status === 403) return { status: 'forbidden' };
+        if (response.status === 404) return { status: 'not-found' };
+        if (response.status === 409) return { status: 'conflict' };
+        return { status: 'unavailable' };
+      } catch {
+        return { status: 'unavailable' };
+      }
+    },
   };
 }
 
@@ -170,4 +222,5 @@ export const UNSERVED_ANALYSIS_PORT: AnalysisPlacePort = {
   draftFollowup: unavailable,
   listQuestions: unavailable,
   askQuestion: unavailable,
+  saveQuestion: unavailable,
 };

@@ -609,11 +609,21 @@ function parseRunExecution(raw: string | null): Execution | null {
   return null;
 }
 
-function studyAuthorIds(sql: SqlStorage, studyId: string, revisions: readonly StudyRevision[]): string[] {
-  const ids: string[] = [];
-  for (const rev of revisions) {
-    if (rev.createdBy !== 'upgrade') ids.push(rev.createdBy.by);
-    for (const code of rev.protocol.reading.codebook) ids.push(code.addedBy);
+function studyAuthorIds(sql: SqlStorage, studyId: string): string[] {
+  const ids = new Set<string>();
+  for (const row of sql.exec<{ created_by: string | null }>(
+    `SELECT DISTINCT created_by FROM study_revisions WHERE study_id = ? AND created_by IS NOT NULL`,
+    studyId,
+  )) {
+    if (row.created_by !== null) ids.add(row.created_by);
+  }
+  for (const row of sql.exec<{ added_by: string | null }>(
+    `SELECT DISTINCT json_extract(c.value, '$.addedBy') AS added_by
+       FROM study_revisions sr, json_each(sr.protocol_json, '$.reading.codebook') c
+      WHERE sr.study_id = ? AND json_type(sr.protocol_json, '$.reading.codebook') = 'array'`,
+    studyId,
+  )) {
+    if (typeof row.added_by === 'string') ids.add(row.added_by);
   }
   for (const row of sql.exec<{ id: string }>(
     `SELECT DISTINCT p.added_by AS id
@@ -621,7 +631,7 @@ function studyAuthorIds(sql: SqlStorage, studyId: string, revisions: readonly St
       WHERE i.study_id = ? AND p.added_by IS NOT NULL`,
     studyId,
   )) {
-    ids.push(row.id);
+    ids.add(row.id);
   }
   for (const row of sql.exec<{ id: string }>(
     `SELECT DISTINCT d.author_id AS id
@@ -635,31 +645,30 @@ function studyAuthorIds(sql: SqlStorage, studyId: string, revisions: readonly St
     studyId,
     studyId,
   )) {
-    ids.push(row.id);
+    ids.add(row.id);
   }
   for (const row of sql.exec<{ id: string }>(`SELECT DISTINCT author_id AS id FROM memos WHERE study_id = ?`, studyId)) {
-    ids.push(row.id);
+    ids.add(row.id);
   }
-  return ids;
+  return [...ids];
 }
 
-function readStudyRevisions(sql: SqlStorage, studyId: string): StudyRevision[] {
-  return sql
-    .exec<{ study_id: string; revision: number; created_at: number; created_by: string | null; protocol_json: string }>(
-      `SELECT study_id, revision, created_at, created_by, protocol_json
-         FROM study_revisions WHERE study_id = ? ORDER BY revision ASC`,
-      studyId,
-    )
-    .toArray()
-    .map((row) =>
-      projectRevision({
-        studyId: row.study_id,
-        revision: row.revision,
-        createdAt: row.created_at,
-        createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
-        protocol: JSON.parse(row.protocol_json),
-      }),
-    );
+type RevisionSqlRow = {
+  study_id: string;
+  revision: number;
+  created_at: number;
+  created_by: string | null;
+  protocol_json: string;
+};
+
+function revisionOfRow(row: RevisionSqlRow): StudyRevision {
+  return projectRevision({
+    studyId: row.study_id,
+    revision: row.revision,
+    createdAt: row.created_at,
+    createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
+    protocol: JSON.parse(row.protocol_json),
+  });
 }
 
 /**
@@ -668,7 +677,7 @@ function readStudyRevisions(sql: SqlStorage, studyId: string): StudyRevision[] {
  * size need no stored KV snapshot and unrelated activity in other studies does
  * not invalidate an in-flight download.
  */
-function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string, preloadedRevisions?: readonly StudyRevision[]): string {
+function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string): string {
   const { sql } = ws;
   const hash = createHash('sha256');
   const feed = (tag: string, rows: Iterable<unknown>) => {
@@ -731,7 +740,7 @@ function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string, prelo
   feed(
     'cross_case',
     sql.exec(
-      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision, ar.state, ar.updated_at, ar.terminal_at, ar.terminal_receipt_json
+      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision, ar.model_json, ar.state, ar.updated_at, ar.terminal_at, ar.terminal_receipt_json
          FROM cross_case_readings c
          LEFT JOIN analysis_runs ar ON ar.id = c.run_id
         WHERE c.study_id = ?
@@ -796,26 +805,118 @@ function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string, prelo
       studyId,
     ),
   );
-  const revisions = preloadedRevisions ?? readStudyRevisions(sql, studyId);
-  const people = peopleByIds(ws, studyAuthorIds(sql, studyId, revisions));
-  feed('people', people.map((person) => [person.id, person.email, person.name]));
+  const people = peopleByIds(ws, studyAuthorIds(sql, studyId));
+  feed('people', people.map((person) => [person.id, person.email, person.name, person.installationOwner]));
   return hash.digest('hex');
 }
 
-function readRunSources(sql: SqlStorage, runId: string): RunSource[] {
-  const byInterview = new Map<string, string[]>();
-  for (const row of sql.exec<{ interview_id: string; passage_id: string | null }>(
-    `SELECT interview_id, passage_id FROM run_sources WHERE run_id = ? ORDER BY ord ASC`,
-    runId,
-  )) {
-    let passages = byInterview.get(row.interview_id);
-    if (!passages) {
-      passages = [];
-      byInterview.set(row.interview_id, passages);
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function deletedInterviewsOf(modelJson: string | null, remainingSourcesCount: number): number {
+  if (!modelJson) return 0;
+  try {
+    const parsed = JSON.parse(modelJson) as { deletedInterviews?: unknown; sourceInterviews?: unknown };
+    const deleted = isNonNegativeSafeInt(parsed?.deletedInterviews) ? parsed.deletedInterviews : 0;
+    if (isNonNegativeSafeInt(parsed?.sourceInterviews)) {
+      return Math.max(deleted, parsed.sourceInterviews - remainingSourcesCount);
     }
-    if (row.passage_id !== null) passages.push(row.passage_id);
+    return deleted;
+  } catch {
+    return 0;
   }
-  return [...byInterview.entries()].map(([interviewId, passageIds]) => ({ interviewId, passageIds }));
+}
+
+type CrossCaseSqlRow = {
+  id: string;
+  run_id: string;
+  reading_json: string;
+  has_run: number;
+  spec_revision: number | null;
+  model_json: string | null;
+  terminal_at: number | null;
+  terminal_receipt_json: string | null;
+};
+
+function exportCrossCaseOfRow(sql: SqlStorage, row: CrossCaseSqlRow, fallbackRevision: number): Methods.ExportCrossCaseView {
+  const raw = JSON.parse(row.reading_json) as CrossCaseReading;
+  const sourceRows = sql
+    .exec<{
+      interview_id: string;
+      passage_id: string | null;
+      text: string | null;
+      code_id: string | null;
+      code_proposed: string | null;
+      span_turn: number | null;
+      live_text: string | null;
+    }>(
+      `SELECT s.interview_id, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn, p.text AS live_text
+         FROM run_sources s
+         LEFT JOIN passages p ON p.id = s.passage_id AND p.interview_id = s.interview_id
+        WHERE s.run_id = ?
+        ORDER BY s.ord ASC`,
+      row.run_id,
+    )
+    .toArray();
+
+  const byInterview = new Map<string, string[]>();
+  const passages: Methods.CrossCaseSourcePassage[] = [];
+  for (const source of sourceRows) {
+    let ids = byInterview.get(source.interview_id);
+    if (!ids) {
+      ids = [];
+      byInterview.set(source.interview_id, ids);
+    }
+    const passageText = source.text ?? source.live_text;
+    if (source.passage_id !== null && passageText !== null) {
+      ids.push(source.passage_id);
+      const code: Passage['code'] = source.code_id !== null
+        ? { codeId: source.code_id }
+        : source.code_proposed !== null
+          ? { proposed: source.code_proposed }
+          : null;
+      passages.push({
+        id: source.passage_id,
+        interviewId: source.interview_id,
+        text: passageText,
+        code,
+        located: source.span_turn !== null,
+      });
+    }
+  }
+
+  const sources: RunSource[] = [...byInterview.entries()].map(([interviewId, passageIds]) => ({ interviewId, passageIds }));
+  const livePassageIds = new Set(passages.map((entry) => entry.id));
+  const filterIds = (ids: readonly string[]) => (row.has_run === 1 ? ids.filter((id) => livePassageIds.has(id)) : [...ids]);
+
+  const reading: CrossCaseReading = {
+    ...raw,
+    patterns: raw.patterns.map((pattern) => ({
+      ...pattern,
+      supporting: filterIds(pattern.supporting),
+      challenging: filterIds(pattern.challenging),
+    })),
+    divergences: raw.divergences.map((divergence) => ({
+      ...divergence,
+      positions: divergence.positions.map((position) => ({
+        ...position,
+        passages: filterIds(position.passages),
+      })),
+    })),
+  };
+
+  const model = parseModelChoice(row.model_json);
+  return {
+    reading,
+    sources,
+    passages,
+    specRevision: row.spec_revision ?? fallbackRevision,
+    ...(model ? { model } : {}),
+    execution: parseRunExecution(row.terminal_receipt_json),
+    completedAt: row.terminal_at,
+    deletedInterviews: deletedInterviewsOf(row.model_json, sources.length),
+  };
 }
 
 type PassageRow = {
@@ -862,98 +963,285 @@ function passageOf(row: PassageRow): Passage {
   };
 }
 
+function isValidStudyCursor(value: unknown): value is Methods.ReadExportStudySectionCursor {
+  if (!isPlainObject(value)) return false;
+  return (
+    isNonNegativeSafeInt(value.revisionAfter)
+    && isNonNegativeSafeInt(value.crossCaseOffset)
+    && isNonNegativeSafeInt(value.decisionOffset)
+    && isNonNegativeSafeInt(value.memoOffset)
+    && isNonNegativeSafeInt(value.explorationOffset)
+  );
+}
+
+function isValidPartCursor(value: unknown): value is Methods.ExportItemPartCursor {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.interviewNumber === 'number' && Number.isSafeInteger(value.interviewNumber) && value.interviewNumber >= 1
+    && isNonNegativeSafeInt(value.turnOffset)
+    && isNonNegativeSafeInt(value.readingOffset)
+    && isNonNegativeSafeInt(value.passageOffset)
+    && isNonNegativeSafeInt(value.decisionOffset)
+    && isNonNegativeSafeInt(value.memoOffset)
+  );
+}
+
 export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, input) => {
   if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
   if (input.expectedSnapshot !== undefined && !isValidSnapshot(input.expectedSnapshot)) {
     return { status: 'invalid' };
   }
+  if (input.verifyOnly !== undefined && typeof input.verifyOnly !== 'boolean') {
+    return { status: 'invalid' };
+  }
+  if (input.verifyOnly === true && input.expectedSnapshot === undefined) {
+    return { status: 'invalid' };
+  }
+  if (input.onlyRevisions !== undefined) {
+    if (
+      !Array.isArray(input.onlyRevisions)
+      || input.onlyRevisions.length === 0
+      || input.onlyRevisions.length > 50
+      || !input.onlyRevisions.every((rev) => typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= 1)
+    ) {
+      return { status: 'invalid' };
+    }
+  }
+  if (input.cursor !== undefined) {
+    if (!input.paged || input.expectedSnapshot === undefined || !isValidStudyCursor(input.cursor)) {
+      return { status: 'invalid' };
+    }
+  }
+
   const found = readStudyWithCurrent(ws, input.studyId);
   if (!found) return { status: 'not-found' };
 
   const { sql } = ws;
-  const revisions = readStudyRevisions(sql, input.studyId);
-  const snapshot = computeStudyExportSnapshot(ws, input.studyId, revisions);
+  const snapshot = computeStudyExportSnapshot(ws, input.studyId);
   if (input.expectedSnapshot !== undefined && snapshot !== input.expectedSnapshot) {
     return { status: 'changed' };
+  }
+
+  if (input.verifyOnly === true) {
+    return {
+      status: 'found',
+      snapshot,
+      interviewCount: 0,
+      study: found.study,
+      revisions: [],
+      crossCase: [],
+      decisions: [],
+      memos: [],
+      aggregate: null,
+      explorations: [],
+      people: [],
+    };
   }
 
   const interviewCount = sql
     .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = ? AND number IS NOT NULL`, input.studyId)
     .one().n;
 
-  const crossCase: Methods.ExportCrossCaseView[] = sql
-    .exec<{
-      id: string;
-      run_id: string;
-      reading_json: string;
-      spec_revision: number | null;
-      model_json: string | null;
-      terminal_at: number | null;
-      terminal_receipt_json: string | null;
-    }>(
-      `SELECT c.id, c.run_id, c.reading_json, ar.spec_revision, ar.model_json, ar.terminal_at, ar.terminal_receipt_json
+  if (input.onlyRevisions !== undefined) {
+    const wanted = [...new Set([...input.onlyRevisions, found.study.revision])];
+    const revisions = sql
+      .exec<RevisionSqlRow>(
+        `SELECT study_id, revision, created_at, created_by, protocol_json
+           FROM study_revisions
+          WHERE study_id = ? AND revision IN (SELECT value FROM json_each(?))
+          ORDER BY revision ASC`,
+        input.studyId,
+        JSON.stringify(wanted),
+      )
+      .toArray()
+      .map(revisionOfRow);
+    const people = peopleByIds(ws, studyAuthorIds(sql, input.studyId));
+    return {
+      status: 'found',
+      snapshot,
+      interviewCount,
+      study: found.study,
+      revisions,
+      crossCase: [],
+      decisions: [],
+      memos: [],
+      aggregate: null,
+      explorations: [],
+      people,
+    };
+  }
+
+  const startCursor: Methods.ReadExportStudySectionCursor = input.cursor ?? {
+    revisionAfter: 0,
+    crossCaseOffset: 0,
+    decisionOffset: 0,
+    memoOffset: 0,
+    explorationOffset: 0,
+  };
+  const isFirstPage = input.cursor === undefined;
+  const people = isFirstPage ? peopleByIds(ws, studyAuthorIds(sql, input.studyId)) : [];
+  const rawAggregate = isFirstPage ? readAggregateRow(sql, input.studyId) : null;
+  const aggregate = rawAggregate ? decodeAggregateJson(rawAggregate, input.studyId) : null;
+
+  let usedBytes = utf8Bytes(JSON.stringify({ study: found.study, people, aggregate })) + 4096;
+  let madeProgress = false;
+  let stopped = false;
+
+  let revisionAfter = startCursor.revisionAfter;
+  let crossCaseOffset = startCursor.crossCaseOffset;
+  let decisionOffset = startCursor.decisionOffset;
+  let memoOffset = startCursor.memoOffset;
+  let explorationOffset = startCursor.explorationOffset;
+
+  const revisions: StudyRevision[] = [];
+  if (revisionAfter < Number.MAX_SAFE_INTEGER) {
+    let exhaustedRevisions = true;
+    for (const row of sql.exec<RevisionSqlRow>(
+      `SELECT study_id, revision, created_at, created_by, protocol_json
+         FROM study_revisions
+        WHERE study_id = ? AND revision > ?
+        ORDER BY revision ASC`,
+      input.studyId,
+      revisionAfter,
+    )) {
+      const rev = revisionOfRow(row);
+      const revBytes = utf8Bytes(row.protocol_json) + 256;
+      if (madeProgress && usedBytes + revBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+        stopped = true;
+        exhaustedRevisions = false;
+        break;
+      }
+      revisions.push(rev);
+      usedBytes += revBytes;
+      madeProgress = true;
+      revisionAfter = rev.revision;
+    }
+    if (exhaustedRevisions) {
+      revisionAfter = Number.MAX_SAFE_INTEGER;
+    }
+  }
+
+  const crossCase: Methods.ExportCrossCaseView[] = [];
+  if (!stopped) {
+    for (const row of sql.exec<CrossCaseSqlRow>(
+      `SELECT c.id, c.run_id, c.reading_json,
+              CASE WHEN ar.id IS NULL THEN 0 ELSE 1 END AS has_run,
+              ar.spec_revision, ar.model_json, ar.terminal_at, ar.terminal_receipt_json
          FROM cross_case_readings c
          LEFT JOIN analysis_runs ar ON ar.id = c.run_id
         WHERE c.study_id = ?
-        ORDER BY COALESCE(ar.allocated_at, 0) ASC, c.id ASC`,
+        ORDER BY COALESCE(ar.allocated_at, 0) ASC, c.id ASC
+        LIMIT -1 OFFSET ?`,
       input.studyId,
-    )
-    .toArray()
-    .map((row) => {
-      const model = parseModelChoice(row.model_json);
-      return {
-        reading: JSON.parse(row.reading_json) as CrossCaseReading,
-        sources: readRunSources(sql, row.run_id),
-        specRevision: row.spec_revision ?? found.study.revision,
-        ...(model ? { model } : {}),
-        execution: parseRunExecution(row.terminal_receipt_json),
-        completedAt: row.terminal_at,
-      };
-    });
+      crossCaseOffset,
+    )) {
+      const view = exportCrossCaseOfRow(sql, row, found.study.revision);
+      const viewBytes = utf8Bytes(JSON.stringify(view)) + 64;
+      if (madeProgress && usedBytes + viewBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+        stopped = true;
+        break;
+      }
+      crossCase.push(view);
+      usedBytes += viewBytes;
+      madeProgress = true;
+      crossCaseOffset += 1;
+    }
+  }
 
-  const decisions = sql
-    .exec<DecisionRow>(
+  const decisions: ReturnType<typeof decisionOf>[] = [];
+  if (!stopped) {
+    for (const row of sql.exec<DecisionRow>(
       `SELECT target_json, change_json, version, author_id, at
          FROM researcher_decisions
         WHERE json_extract(target_json, '$.crossCaseId') IN (
                 SELECT id FROM cross_case_readings WHERE study_id = ?
               )
-        ORDER BY at ASC, target_key ASC`,
+        ORDER BY at ASC, target_key ASC
+        LIMIT -1 OFFSET ?`,
       input.studyId,
-    )
-    .toArray()
-    .map(decisionOf);
-
-  const memos = sql
-    .exec<MemoRow>(
-      `SELECT id, study_id, target_json, author_id, at, edited_at, text
-         FROM memos
-        WHERE study_id = ? AND json_extract(target_json, '$.kind') IN ('study', 'code', 'pattern')
-        ORDER BY at ASC, id ASC`,
-      input.studyId,
-    )
-    .toArray()
-    .map(memoOf);
-
-  const rawAggregate = readAggregateRow(sql, input.studyId);
-  const aggregate = rawAggregate ? decodeAggregateJson(rawAggregate, input.studyId) : null;
-
-  const explorations: ExplorationAnswer[] = [];
-  for (const row of sql.exec<{ id: string; study_id: string; record_json: string }>(
-    `SELECT id, study_id, record_json FROM exploration_answers WHERE study_id = ? ORDER BY created_at ASC, id ASC`,
-    input.studyId,
-  )) {
-    try {
-      const decoded: unknown = JSON.parse(row.record_json);
-      if (isExplorationAnswer(decoded) && decoded.id === row.id && decoded.studyId === row.study_id) {
-        explorations.push(decoded);
+      decisionOffset,
+    )) {
+      const dec = decisionOf(row);
+      const decBytes = utf8Bytes(row.target_json) + (row.change_json ? utf8Bytes(row.change_json) : 0) + 128;
+      if (madeProgress && usedBytes + decBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+        stopped = true;
+        break;
       }
-    } catch {
-      logCorrupt();
+      decisions.push(dec);
+      usedBytes += decBytes;
+      madeProgress = true;
+      decisionOffset += 1;
     }
   }
 
-  const people = peopleByIds(ws, studyAuthorIds(sql, input.studyId, revisions));
+  const memos: ReturnType<typeof memoOf>[] = [];
+  if (!stopped) {
+    for (const row of sql.exec<MemoRow>(
+      `SELECT id, study_id, target_json, author_id, at, edited_at, text
+         FROM memos
+        WHERE study_id = ? AND json_extract(target_json, '$.kind') IN ('study', 'code', 'pattern')
+        ORDER BY at ASC, id ASC
+        LIMIT -1 OFFSET ?`,
+      input.studyId,
+      memoOffset,
+    )) {
+      const memo = memoOf(row);
+      const memoBytes = utf8Bytes(row.text) + utf8Bytes(row.target_json) + 160;
+      if (madeProgress && usedBytes + memoBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+        stopped = true;
+        break;
+      }
+      memos.push(memo);
+      usedBytes += memoBytes;
+      madeProgress = true;
+      memoOffset += 1;
+    }
+  }
+
+  const explorations: ExplorationAnswer[] = [];
+  if (!stopped) {
+    for (const row of sql.exec<{ id: string; study_id: string; record_json: string }>(
+      `SELECT id, study_id, record_json
+         FROM exploration_answers
+        WHERE study_id = ?
+        ORDER BY created_at ASC, id ASC
+        LIMIT -1 OFFSET ?`,
+      input.studyId,
+      explorationOffset,
+    )) {
+      const rowBytes = utf8Bytes(row.record_json) + 64;
+      if (madeProgress && usedBytes + rowBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+        stopped = true;
+        break;
+      }
+      explorationOffset += 1;
+      try {
+        const decoded: unknown = JSON.parse(row.record_json);
+        if (isExplorationAnswer(decoded) && decoded.id === row.id && decoded.studyId === row.study_id) {
+          explorations.push(decoded);
+          usedBytes += rowBytes;
+          madeProgress = true;
+        }
+      } catch {
+        logCorrupt();
+      }
+    }
+  }
+
+  if (stopped && !input.paged) {
+    return { status: 'unavailable' };
+  }
+
+  const nextCursor: Methods.ReadExportStudySectionCursor | undefined = stopped
+    ? {
+        revisionAfter,
+        crossCaseOffset,
+        decisionOffset,
+        memoOffset,
+        explorationOffset,
+      }
+    : undefined;
+
   return {
     status: 'found',
     snapshot,
@@ -966,6 +1254,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
     aggregate,
     explorations,
     people,
+    ...(nextCursor ? { nextCursor } : {}),
   };
 };
 
@@ -977,7 +1266,305 @@ type ExportInterviewRow = {
   session_digest: string | null;
   ending: Ending | null;
   accepted_at: number | null;
+  session_revision: number | null;
+  session_language: string | null;
 };
+
+type ExportTurnSqlRow = {
+  seq: number;
+  at: number;
+  role: 'participant' | 'interviewer';
+  text: string;
+  message_id: string | null;
+  reply_json: string | null;
+};
+
+type ExportTurn = Extract<Methods.Transcript, { kind: 'turns' }>['turns'][number];
+
+function exportTurnOfRow(row: ExportTurnSqlRow): ExportTurn {
+  if (row.role === 'participant') {
+    return {
+      seq: row.seq,
+      at: row.at,
+      role: 'participant',
+      text: row.text,
+      messageId: row.message_id ?? '',
+    };
+  }
+  const reply = JSON.parse(row.reply_json ?? '{}') as Extract<ExportTurn, { role: 'interviewer' }>;
+  return {
+    seq: row.seq,
+    at: row.at,
+    role: 'interviewer',
+    text: row.text,
+    covered: reply.covered,
+    revisit: reply.revisit,
+    profile: reply.profile,
+    concludes: reply.concludes,
+    execution: reply.execution,
+  };
+}
+
+function zeroPartCursor(interviewNumber: number): Methods.ExportItemPartCursor {
+  return {
+    interviewNumber,
+    turnOffset: 0,
+    readingOffset: 0,
+    passageOffset: 0,
+    decisionOffset: 0,
+    memoOffset: 0,
+  };
+}
+
+function buildBoundedInterviewSlice(
+  ws: WorkspaceContext,
+  studyId: string,
+  row: ExportInterviewRow,
+  startOffsets: Methods.ExportItemPartCursor,
+  byteBudget: number,
+): { item: Methods.ExportItem; itemBytes: number; nextPartCursor: Methods.ExportItemPartCursor | null } {
+  const { sql } = ws;
+  let usedBytes = 1024;
+  let madeProgress = false;
+  let stopped = false;
+
+  let turnOffset = startOffsets.turnOffset;
+  let readingOffset = startOffsets.readingOffset;
+  let passageOffset = startOffsets.passageOffset;
+  let decisionOffset = startOffsets.decisionOffset;
+  let memoOffset = startOffsets.memoOffset;
+
+  let transcript: Methods.Transcript;
+  let acceptedAt: number | null;
+
+  if (row.session_digest !== null) {
+    acceptedAt = row.accepted_at ?? null;
+    if (row.session_revision === null || row.session_language === null) {
+      transcript = { kind: 'unreadable' };
+      turnOffset = Number.MAX_SAFE_INTEGER;
+    } else {
+      const turns: ExportTurn[] = [];
+      if (turnOffset < Number.MAX_SAFE_INTEGER) {
+        let exhaustedTurns = true;
+        for (const turnRow of sql.exec<ExportTurnSqlRow>(
+          `SELECT seq, at, role, text, message_id, reply_json
+             FROM turns
+            WHERE session_digest = ?
+            ORDER BY seq ASC
+            LIMIT -1 OFFSET ?`,
+          row.session_digest,
+          turnOffset,
+        )) {
+          const turnBytes = utf8Bytes(turnRow.text) + (turnRow.reply_json ? utf8Bytes(turnRow.reply_json) : 0) + 128;
+          if (madeProgress && usedBytes + turnBytes > byteBudget) {
+            stopped = true;
+            exhaustedTurns = false;
+            break;
+          }
+          turns.push(exportTurnOfRow(turnRow));
+          usedBytes += turnBytes;
+          madeProgress = true;
+          turnOffset += 1;
+        }
+        if (exhaustedTurns) turnOffset = Number.MAX_SAFE_INTEGER;
+      }
+      transcript = {
+        kind: 'turns',
+        revision: row.session_revision,
+        language: row.session_language as Extract<Methods.Transcript, { kind: 'turns' }>['language'],
+        turns,
+      };
+    }
+  } else if (turnOffset === 0) {
+    transcript = transcriptOf(ws, row.id) ?? { kind: 'unreadable' };
+    acceptedAt = transcript.kind === 'v5' ? (transcript.record.consentAcceptedAt ?? null) : null;
+    const tBytes = utf8Bytes(JSON.stringify(transcript));
+    if (tBytes > byteBudget) {
+      // A single 5.x record_json is capped at 4 MiB in SQLite (< 8 MiB page budget),
+      // so this only triggers when packing behind prior interviews on the same page.
+      return {
+        item: {
+          interview: { id: row.id, studyId: row.study_id, number: row.number, ended: null, completedAt: row.completed_at },
+          acceptedAt,
+          transcript: { kind: 'unreadable' },
+          readings: [],
+          passages: [],
+          decisions: [],
+          memos: [],
+        },
+        itemBytes: tBytes,
+        nextPartCursor: startOffsets,
+      };
+    }
+    usedBytes += tBytes;
+    madeProgress = true;
+    turnOffset = 1;
+  } else {
+    transcript = { kind: 'unreadable' };
+    acceptedAt = null;
+  }
+
+  const readings: Methods.ExportReading[] = [];
+  if (!stopped) {
+    for (const readingRow of sql.exec<{
+      id: string;
+      interview_id: string;
+      run_id: string;
+      summary: string | null;
+      generation: number | null;
+      spec_revision: number | null;
+      model_json: string | null;
+      terminal_at: number | null;
+      terminal_receipt_json: string | null;
+    }>(
+      `SELECT r.id, r.interview_id, r.run_id, r.summary,
+              ar.generation, ar.spec_revision, ar.model_json, ar.terminal_at, ar.terminal_receipt_json
+         FROM readings r
+         LEFT JOIN analysis_runs ar ON ar.id = r.run_id
+        WHERE r.interview_id = ?
+        ORDER BY COALESCE(ar.generation, 0) ASC, r.id ASC
+        LIMIT -1 OFFSET ?`,
+      row.id,
+      readingOffset,
+    )) {
+      const model = parseModelChoice(readingRow.model_json);
+      const reading: Methods.ExportReading = {
+        id: readingRow.id,
+        interviewId: readingRow.interview_id,
+        runId: readingRow.run_id,
+        summary: readingRow.summary,
+        ...(readingRow.generation !== null ? { generation: readingRow.generation } : {}),
+        ...(readingRow.spec_revision !== null ? { specRevision: readingRow.spec_revision } : {}),
+        ...(model ? { model } : {}),
+        execution: parseRunExecution(readingRow.terminal_receipt_json),
+        completedAt: readingRow.terminal_at,
+      };
+      const rBytes = (readingRow.summary ? utf8Bytes(readingRow.summary) : 0) + 256;
+      if (madeProgress && usedBytes + rBytes > byteBudget) {
+        stopped = true;
+        break;
+      }
+      readings.push(reading);
+      usedBytes += rBytes;
+      madeProgress = true;
+      readingOffset += 1;
+    }
+  }
+
+  const passages: Passage[] = [];
+  if (!stopped) {
+    for (const pRow of sql.exec<PassageRow>(
+      `SELECT id, interview_id, reading_id, added_by, span_turn, span_start, span_end,
+              text, code_id, code_proposed, model_reason
+         FROM passages
+        WHERE interview_id = ?
+        ORDER BY reading_id IS NULL DESC, span_turn ASC, span_start ASC, id ASC
+        LIMIT -1 OFFSET ?`,
+      row.id,
+      passageOffset,
+    )) {
+      const pBytes = utf8Bytes(pRow.text) + (pRow.model_reason ? utf8Bytes(pRow.model_reason) : 0) + 200;
+      if (madeProgress && usedBytes + pBytes > byteBudget) {
+        stopped = true;
+        break;
+      }
+      passages.push(passageOf(pRow));
+      usedBytes += pBytes;
+      madeProgress = true;
+      passageOffset += 1;
+    }
+  }
+
+  const decisions: ReturnType<typeof decisionOf>[] = [];
+  if (!stopped) {
+    for (const dRow of sql.exec<DecisionRow>(
+      `SELECT target_json, change_json, version, author_id, at
+         FROM researcher_decisions
+        WHERE json_extract(target_json, '$.passageId') IN (
+                SELECT id FROM passages WHERE interview_id = ?
+              )
+        ORDER BY at ASC, target_key ASC
+        LIMIT -1 OFFSET ?`,
+      row.id,
+      decisionOffset,
+    )) {
+      const dBytes = utf8Bytes(dRow.target_json) + (dRow.change_json ? utf8Bytes(dRow.change_json) : 0) + 128;
+      if (madeProgress && usedBytes + dBytes > byteBudget) {
+        stopped = true;
+        break;
+      }
+      decisions.push(decisionOf(dRow));
+      usedBytes += dBytes;
+      madeProgress = true;
+      decisionOffset += 1;
+    }
+  }
+
+  const interviewTargetKey = targetKey({ kind: 'interview', interviewId: row.id });
+  const memos: ReturnType<typeof memoOf>[] = [];
+  if (!stopped) {
+    for (const mRow of sql.exec<MemoRow>(
+      `SELECT id, study_id, target_json, author_id, at, edited_at, text
+         FROM memos
+        WHERE study_id = ?
+          AND (
+            target_key = ?
+            OR json_extract(target_json, '$.passageId') IN (
+              SELECT id FROM passages WHERE interview_id = ?
+            )
+          )
+        ORDER BY at ASC, id ASC
+        LIMIT -1 OFFSET ?`,
+      studyId,
+      interviewTargetKey,
+      row.id,
+      memoOffset,
+    )) {
+      const mBytes = utf8Bytes(mRow.text) + utf8Bytes(mRow.target_json) + 160;
+      if (madeProgress && usedBytes + mBytes > byteBudget) {
+        stopped = true;
+        break;
+      }
+      memos.push(memoOf(mRow));
+      usedBytes += mBytes;
+      madeProgress = true;
+      memoOffset += 1;
+    }
+  }
+
+  const item: Methods.ExportItem = {
+    interview: {
+      id: row.id,
+      studyId: row.study_id,
+      number: row.number,
+      ended: row.session_digest !== null && row.ending !== null
+        ? { sessionDigest: row.session_digest, how: row.ending, at: row.completed_at }
+        : null,
+      completedAt: row.completed_at,
+    },
+    acceptedAt,
+    transcript,
+    readings,
+    passages,
+    decisions,
+    memos,
+  };
+
+  return {
+    item,
+    itemBytes: usedBytes,
+    nextPartCursor: stopped
+      ? {
+          interviewNumber: row.number,
+          turnOffset,
+          readingOffset,
+          passageOffset,
+          decisionOffset,
+          memoOffset,
+        }
+      : null,
+  };
+}
 
 export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws, _grant, input) => {
   if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
@@ -990,6 +1577,9 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   if (input.expectedSnapshot !== undefined && !isValidSnapshot(input.expectedSnapshot)) {
     return { status: 'invalid' };
   }
+  if (input.partCursor !== undefined && (!input.paged || !isValidPartCursor(input.partCursor))) {
+    return { status: 'invalid' };
+  }
   if (!readStudyWithCurrent(ws, input.studyId)) return { status: 'not-found' };
 
   if (input.expectedSnapshot !== undefined) {
@@ -998,11 +1588,53 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   }
 
   const { sql } = ws;
+
+  if (input.partCursor !== undefined) {
+    const row = sql
+      .exec<ExportInterviewRow>(
+        `SELECT i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
+                s.accepted_at, s.revision AS session_revision, s.language AS session_language
+           FROM interviews i
+           LEFT JOIN sessions s ON s.id_digest = i.session_digest
+          WHERE i.study_id = ? AND i.number = ?`,
+        input.studyId,
+        input.partCursor.interviewNumber,
+      )
+      .toArray()[0];
+    if (!row) {
+      return input.expectedSnapshot !== undefined
+        ? { status: 'changed' }
+        : { status: 'page', items: [], nextCursor: null };
+    }
+    const slice = buildBoundedInterviewSlice(ws, input.studyId, row, input.partCursor, EXPORT_V6_MAX_PAGE_BYTES);
+    if (slice.nextPartCursor !== null) {
+      return {
+        status: 'page',
+        items: [slice.item],
+        nextCursor: input.cursor,
+        nextPartCursor: slice.nextPartCursor,
+      };
+    }
+    const hasAfter = sql
+      .exec<{ n: number }>(
+        `SELECT 1 AS n FROM interviews WHERE study_id = ? AND number IS NOT NULL AND number > ? LIMIT 1`,
+        input.studyId,
+        row.number,
+      )
+      .toArray().length > 0;
+    return {
+      status: 'page',
+      items: [slice.item],
+      nextCursor: hasAfter ? row.number : null,
+    };
+  }
+
   const pageLimit = Math.min(input.maximum, EXPORT_V6_MAX_PAGE_ROWS);
   const after = input.cursor ?? 0;
   const rows = sql
     .exec<ExportInterviewRow>(
-      `SELECT i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending, s.accepted_at
+      `SELECT i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
+              s.accepted_at, s.revision AS session_revision, s.language AS session_language
          FROM interviews i
          LEFT JOIN sessions s ON s.id_digest = i.session_digest
         WHERE i.study_id = ? AND i.number IS NOT NULL AND i.number > ?
@@ -1019,114 +1651,34 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   let stoppedByBytes = false;
 
   for (const row of rows.slice(0, pageLimit)) {
-    const transcript = transcriptOf(ws, row.id) ?? { kind: 'unreadable' as const };
-    const acceptedAt = row.session_digest !== null
-      ? (row.accepted_at ?? null)
-      : (transcript.kind === 'v5' ? (transcript.record.consentAcceptedAt ?? null) : null);
-
-    const readings: Methods.ExportReading[] = sql
-      .exec<{
-        id: string;
-        interview_id: string;
-        run_id: string;
-        summary: string | null;
-        generation: number | null;
-        spec_revision: number | null;
-        model_json: string | null;
-        terminal_at: number | null;
-        terminal_receipt_json: string | null;
-      }>(
-        `SELECT r.id, r.interview_id, r.run_id, r.summary,
-                ar.generation, ar.spec_revision, ar.model_json, ar.terminal_at, ar.terminal_receipt_json
-           FROM readings r
-           LEFT JOIN analysis_runs ar ON ar.id = r.run_id
-          WHERE r.interview_id = ?
-          ORDER BY COALESCE(ar.generation, 0) ASC, r.id ASC`,
-        row.id,
-      )
-      .toArray()
-      .map((readingRow) => {
-        const model = parseModelChoice(readingRow.model_json);
+    if (items.length === 0) {
+      const slice = buildBoundedInterviewSlice(ws, input.studyId, row, zeroPartCursor(row.number), EXPORT_V6_MAX_PAGE_BYTES);
+      if (slice.nextPartCursor !== null) {
+        if (!input.paged) return { status: 'unavailable' };
         return {
-          id: readingRow.id,
-          interviewId: readingRow.interview_id,
-          runId: readingRow.run_id,
-          summary: readingRow.summary,
-          ...(readingRow.generation !== null ? { generation: readingRow.generation } : {}),
-          ...(readingRow.spec_revision !== null ? { specRevision: readingRow.spec_revision } : {}),
-          ...(model ? { model } : {}),
-          execution: parseRunExecution(readingRow.terminal_receipt_json),
-          completedAt: readingRow.terminal_at,
+          status: 'page',
+          items: [slice.item],
+          nextCursor: input.cursor,
+          nextPartCursor: slice.nextPartCursor,
         };
-      });
+      }
+      items.push(slice.item);
+      pageBytes += slice.itemBytes;
+      continue;
+    }
 
-    const passages = sql
-      .exec<PassageRow>(
-        `SELECT id, interview_id, reading_id, added_by, span_turn, span_start, span_end,
-                text, code_id, code_proposed, model_reason
-           FROM passages
-          WHERE interview_id = ?
-          ORDER BY reading_id IS NULL DESC, span_turn ASC, span_start ASC, id ASC`,
-        row.id,
-      )
-      .toArray()
-      .map(passageOf);
-
-    const passageKeys = passages.map((passage) => targetKey({ kind: 'passage', passageId: passage.id }));
-    const decisions = passageKeys.length === 0
-      ? []
-      : sql
-        .exec<DecisionRow>(
-          `SELECT target_json, change_json, version, author_id, at
-             FROM researcher_decisions
-            WHERE target_key IN (SELECT value FROM json_each(?))
-            ORDER BY at ASC, target_key ASC`,
-          JSON.stringify(passageKeys),
-        )
-        .toArray()
-        .map(decisionOf);
-
-    const memoKeys = [
-      targetKey({ kind: 'interview', interviewId: row.id }),
-      ...passageKeys,
-    ];
-    const memos = sql
-      .exec<MemoRow>(
-        `SELECT id, study_id, target_json, author_id, at, edited_at, text
-           FROM memos
-          WHERE study_id = ? AND target_key IN (SELECT value FROM json_each(?))
-          ORDER BY at ASC, id ASC`,
-        input.studyId,
-        JSON.stringify(memoKeys),
-      )
-      .toArray()
-      .map(memoOf);
-
-    const item: Methods.ExportItem = {
-      interview: {
-        id: row.id,
-        studyId: row.study_id,
-        number: row.number,
-        ended: row.session_digest !== null && row.ending !== null
-          ? { sessionDigest: row.session_digest, how: row.ending, at: row.completed_at }
-          : null,
-        completedAt: row.completed_at,
-      },
-      acceptedAt,
-      transcript,
-      readings,
-      passages,
-      decisions,
-      memos,
-    };
-
-    const itemBytes = utf8Bytes(JSON.stringify(item));
-    if (items.length > 0 && pageBytes + itemBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+    const remainingBudget = EXPORT_V6_MAX_PAGE_BYTES - pageBytes;
+    if (remainingBudget <= 2048) {
       stoppedByBytes = true;
       break;
     }
-    items.push(item);
-    pageBytes += itemBytes;
+    const slice = buildBoundedInterviewSlice(ws, input.studyId, row, zeroPartCursor(row.number), remainingBudget);
+    if (slice.nextPartCursor !== null || pageBytes + slice.itemBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+      stoppedByBytes = true;
+      break;
+    }
+    items.push(slice.item);
+    pageBytes += slice.itemBytes;
   }
 
   const hasMore = stoppedByBytes || rows.length > items.length;

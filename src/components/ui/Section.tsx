@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { cn } from '@/lib/cn'
 import { Button } from './Button'
 
@@ -15,6 +15,8 @@ export interface SectionProps {
   /** The section's id; its heading is `${id}-heading` and a link to `#${id}` lands on it. */
   id: string
   title: string
+  /** Optional ref for programmatic focus onto the section's visible h2. */
+  headingRef?: Ref<HTMLHeadingElement>
   /** One sentence under the title: what the section is for. */
   intro?: ReactNode
   /** Actions beside the title, such as "All interviews" or "Add a memo". */
@@ -33,7 +35,7 @@ export interface SectionProps {
  * it says what it holds in one line and opens in place; nothing is behind a
  * dialog.
  */
-export function Section({ id, title, intro, actions, aside, fold, children, className }: SectionProps) {
+export function Section({ id, title, headingRef, intro, actions, aside, fold, children, className }: SectionProps) {
   const body = `${id}-body`
   const shown = !fold || fold.open
   return (
@@ -42,7 +44,12 @@ export function Section({ id, title, intro, actions, aside, fold, children, clas
         <div className="min-w-0 space-y-4">
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-              <h2 id={`${id}-heading`} className="font-sans text-heading text-ink-900">
+              <h2
+                ref={headingRef}
+                id={`${id}-heading`}
+                tabIndex={headingRef ? -1 : undefined}
+                className="font-sans text-heading text-ink-900"
+              >
                 {title}
               </h2>
               {actions || fold ? (

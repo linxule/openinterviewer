@@ -67,8 +67,12 @@ describe the patterns across them.
 
 ${DATA_NOT_INSTRUCTIONS}
 
-Each passage has a ref such as "12.3": interview 12, its third passage. Cite passages only by these
-refs.
+Each passage has a ref such as "12.3" (interview 12, its third passage) and a boolean "located":
+- "located": true means the text was verified verbatim in the interview transcript.
+- "located": false means the text is an unlocated model suggestion whose words were not found
+  verbatim in the transcript; treat it as an unverified model suggestion, never as a verified
+  participant quotation.
+Cite passages only by these refs.
 
 Return:
 - patterns: each with a heading, its central idea in a few sentences, supporting (refs of passages
@@ -97,8 +101,11 @@ export function buildCrossCasePrompt(
       const ref = passageRef(interview.number, index);
       refs.set(ref, passage.id);
       const code = passage.code;
+      const located = passage.located !== false;
       return {
         ref,
+        located,
+        ...(!located ? { unlocatedSuggestion: true } : {}),
         codebookCode: code && 'codeId' in code ? codes.get(code.codeId) ?? code.codeId : null,
         proposedCode: code && 'proposed' in code ? code.proposed : null,
         text: passage.text,

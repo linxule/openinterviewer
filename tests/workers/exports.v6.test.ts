@@ -17,7 +17,7 @@ import {
 } from '../../src/lib/export/v6';
 import type { ExplorationAnswer } from '../../src/lib/exploration/types';
 import type { Code, Protocol } from '../../src/lib/protocol/types';
-import type { Reading } from '../../src/lib/reading/types';
+import { targetKey, type Reading } from '../../src/lib/reading/types';
 import { createDurableWorkspaceMethods } from '../../src/lib/storage/durableObject';
 import type { StoredAggregateSynthesis, StoredInterview } from '../../src/types';
 import { makeProtocol } from '../fixtures/protocol';
@@ -799,5 +799,227 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     const partialText = new TextDecoder().decode(abortedMd.bytes);
     expect(partialText).toContain('Answer 1');
     expect(hasTranscriptsV2CompleteMarker(partialText)).toBe(false);
+  });
+
+  it('filters deleted comparison citations, includes frozen source passages & deletedInterviews, and invalidates snapshots on installationOwner changes', async () => {
+    await seedWorkspace();
+    await seedInterview('iv-del', [{ p: 'First shift kept silent.' }], { number: 1 });
+    await seedInterview('iv-keep', [{ p: 'Second shift double-checked every handoff.' }], { number: 2 });
+    const stub = workspaceStub();
+    const client = methodsClient();
+
+    await sql(
+      `INSERT INTO passages (id, interview_id, added_by, span_turn, span_start, span_end, text, code_id)
+       VALUES ('p-del', 'iv-del', ?, 1, 0, 24, 'First shift kept silent.', ?),
+              ('p-keep', 'iv-keep', ?, 1, 0, 42, 'Second shift double-checked every handoff.', ?)`,
+      idOf(EDITOR),
+      CODE.id,
+      idOf(EDITOR),
+      CODE.id,
+    );
+
+    await sql(
+      `INSERT INTO analysis_runs (id, kind, study_id, spec_revision, model_json, recovery_epoch, state, allocated_at, updated_at, dispatch_state, terminal_at, terminal_receipt_json)
+       VALUES ('run-comp-del', 'crossCase', ?, 1, ?, 'ep-1', 'complete', ?, ?, 'none', ?, ?)`,
+      STUDY,
+      JSON.stringify({ provider: 'gemini', model: 'gemini-4-hydrogen', sourceInterviews: 2, deletedInterviews: 0 }),
+      T0 + 10,
+      T0 + 15,
+      T0 + 15,
+      JSON.stringify({ execution: { release: '6.0.0', model: 'gemini-4-hydrogen-001', routedProvider: null } }),
+    );
+    await sql(
+      `INSERT INTO cross_case_readings (id, study_id, run_id, reading_json)
+       VALUES ('comp-del', ?, 'run-comp-del', ?)`,
+      STUDY,
+      JSON.stringify({
+        id: 'comp-del',
+        studyId: STUDY,
+        runId: 'run-comp-del',
+        patterns: [
+          {
+            id: 'pat-del',
+            heading: 'Handoff verification',
+            centralIdea: 'Teams differed on silent drops versus double-checks.',
+            supporting: ['p-del', 'p-keep'],
+            challenging: ['p-del'],
+          },
+        ],
+        divergences: [
+          {
+            topic: 'Silent drops',
+            positions: [
+              { description: 'Dropped silently', passages: ['p-del'] },
+              { description: 'Checked explicitly', passages: ['p-keep'] },
+            ],
+          },
+        ],
+        limitations: [],
+      }),
+    );
+    await sql(
+      `INSERT INTO run_sources (run_id, ord, interview_id, passage_id, text, code_id)
+       VALUES ('run-comp-del', 0, 'iv-del', 'p-del', 'First shift kept silent.', ?),
+              ('run-comp-del', 1, 'iv-keep', 'p-keep', 'Second shift double-checked every handoff.', ?)`,
+      CODE.id,
+      CODE.id,
+    );
+
+    const deleted = await stub.deleteInterview({ actor: EDITOR, interviewId: 'iv-del', now: T0 + 20 });
+    expect(deleted.status).toBe('deleted');
+
+    const exported = await client.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(exported.status).toBe('found');
+    if (exported.status !== 'found') throw new Error('expected found');
+
+    const zipBytes = await readBytes(
+      createStudyExportZipStream({ port: exportPort(), actor: READER, found: exported }),
+    );
+    const zip = await JSZip.loadAsync(zipBytes);
+    const studyJson = JSON.parse(await zip.file('study.json')!.async('string'));
+
+    expect(studyJson.comparisons).toHaveLength(1);
+    expect(studyJson.comparisons[0]).toMatchObject({
+      id: 'comp-del',
+      deletedInterviews: 1,
+      sources: [{ interviewId: 'iv-keep', passageIds: ['p-keep'] }],
+      passages: [
+        {
+          id: 'p-keep',
+          interviewId: 'iv-keep',
+          text: 'Second shift double-checked every handoff.',
+          code: { codeId: CODE.id },
+          located: true,
+        },
+      ],
+    });
+    expect(studyJson.comparisons[0].patterns[0].supporting).toEqual(['p-keep']);
+    expect(studyJson.comparisons[0].patterns[0].challenging).toEqual([]);
+    expect(studyJson.comparisons[0].divergences[0].positions).toEqual([
+      { description: 'Dropped silently', passages: [] },
+      { description: 'Checked explicitly', passages: ['p-keep'] },
+    ]);
+
+    // Promoting an author (`EDITOR`) to installationOwner changes study.json's `people` and MUST invalidate `expectedSnapshot`!
+    const promoted = await stub.setInstallationOwner({
+      actor: ROOT,
+      email: EDITOR.email,
+      value: true,
+      now: T0 + 30,
+    });
+    expect(promoted.status).toBe('saved');
+
+    const afterPromotion = await client.readExportStudy({
+      actor: READER,
+      studyId: STUDY,
+      expectedSnapshot: exported.snapshot,
+    });
+    expect(afterPromotion).toEqual({ status: 'changed' });
+  });
+
+  it('pages >35 MB of validated study revisions and an >8 MiB interview without hitting the 32 MiB Durable Object RPC cap', async () => {
+    await seedWorkspace();
+    const client = methodsClient();
+
+    // Build a large (~460 KB) validated protocol so 81 revisions serialize to >37 MB (> 33,554,432-byte DO RPC limit).
+    const bigBlock = 'B'.repeat(18_000);
+    const largeProtocol = makeProtocol({
+      name: 'Longitudinal archive stress study',
+      description: 'D'.repeat(9_000),
+      instructions: Array.from({ length: 24 }, (_, idx) => ({
+        title: `Block ${idx + 1}`,
+        text: `${idx}:${bigBlock}`,
+      })),
+    });
+    const largeProtocolJson = JSON.stringify(largeProtocol);
+    expect(largeProtocolJson.length).toBeGreaterThan(440_000);
+
+    // Seed revisions 2..81 (81 total > 35 MB) plus 1 interview whose memos exceed EXPORT_V6_MAX_PAGE_BYTES (8 MiB).
+    const hugeMemoText = 'M'.repeat(3_900);
+    await inObject((ws) => {
+      ws.storage.transactionSync(() => {
+        ws.sql.exec(`UPDATE studies SET revision = 81, updated_at = ? WHERE id = ?`, T0 + 81, STUDY);
+        for (let rev = 2; rev <= 81; rev += 1) {
+          ws.sql.exec(
+            `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json)
+             VALUES (?, ?, ?, ?, ?)`,
+            STUDY,
+            rev,
+            T0 + rev,
+            idOf(OWNER),
+            largeProtocolJson,
+          );
+        }
+
+        const digest = 'digest-oversized-iv-1';
+        ws.sql.exec(
+          `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+           VALUES (?, ?, 'link-1', 81, 'en', ?, ?, ?, ?, 'concluded')`,
+          digest, STUDY, T0 + 100, T0 + 101, T0 + 1_000, T0 + 101,
+        );
+        ws.sql.exec(
+          `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+           VALUES ('iv-oversized-1', ?, ?, ?, 1, ?, 'concluded')`,
+          STUDY, T0 + 100, T0 + 101, digest,
+        );
+        ws.sql.exec(
+          `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+           VALUES (?, 1, ?, 'participant', 'Participant turn with 2400 extensive memos.', 'msg-over-1', null)`,
+          digest, T0 + 101,
+        );
+
+        // 2400 * 3.9 KB = ~9.4 MB of interview memos on a single interview (> 8 MiB page limit!).
+        const target = { kind: 'interview' as const, interviewId: 'iv-oversized-1' };
+        const key = targetKey(target);
+        const targetJson = JSON.stringify(target);
+        for (let m = 1; m <= 2_400; m += 1) {
+          ws.sql.exec(
+            `INSERT INTO memos (id, study_id, target_key, target_json, author_id, at, text)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            `memo-over-${m}`,
+            STUDY,
+            key,
+            targetJson,
+            idOf(EDITOR),
+            T0 + 200 + m,
+            `${m}:${hugeMemoText}`,
+          );
+        }
+      });
+    });
+
+    // Old Worker deploy skew (`paged` omitted) fails closed with `unavailable` rather than returning truncated revisions.
+    const stub = workspaceStub();
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY })).toEqual({ status: 'unavailable' });
+    expect(await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10 })).toEqual({
+      status: 'unavailable',
+    });
+
+    // Single-consent version load (`onlyRevisions: [81]`) loads just version 81 without paging all 81 revisions.
+    const singleRev = await client.readExportStudy({ actor: READER, studyId: STUDY, onlyRevisions: [81] });
+    expect(singleRev.status).toBe('found');
+    if (singleRev.status === 'found') {
+      expect(singleRev.revisions.map((r) => r.revision)).toEqual([81]);
+    }
+
+    const found = await client.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(found.status).toBe('found');
+    if (found.status !== 'found') throw new Error('expected found');
+    expect(found.revisions).toHaveLength(81);
+    expect(found.interviewCount).toBe(1);
+
+    const zipBytes = await readBytes(
+      createStudyExportZipStream({
+        port: exportPort(),
+        actor: READER,
+        found,
+      }),
+    );
+    const zip = await JSZip.loadAsync(zipBytes);
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as StudyExportManifest;
+    expect(manifest.complete).toBe(true);
+    expect(manifest.counts.versions).toBe(81);
+    expect(manifest.counts.interviews).toBe(1);
+    expect(manifest.counts.memos).toBe(2_400);
   });
 });

@@ -6,13 +6,22 @@ import { recoverInterruptedAnswer } from '@/lib/exploration/server';
 import {
   EXPLORATION_ATTEMPT_DEADLINE_MS,
   MAX_EXPLORATION_ANSWERS,
+  MAX_EXPLORATION_PAGE_SIZE,
   MAX_EXPLORATION_PROMPT_BYTES,
   type CompleteExplorationInput,
   type DatasetManifest,
   type ExplorationAnswer,
   type ExplorationStorePort,
+  type FollowupDraftStorePort,
 } from '@/lib/exploration/types';
-import { isExplorationAnswer, isExplorationId, isExplorationQuestion } from '@/lib/exploration/validation';
+import {
+  isExplorationAnswer,
+  isExplorationDigest,
+  isExplorationId,
+  isExplorationQuestion,
+  isExplorationResponse,
+  isProviderExecution,
+} from '@/lib/exploration/validation';
 import type { Actor, ProjectRole } from '@/lib/people/types';
 import { explorationPromptBytes } from '@/lib/prompts/exploration';
 import { buildFollowupFromPatternPrompt, followupProtocol } from '@/lib/prompts/reading';
@@ -26,8 +35,10 @@ import type { WorkspaceMethods } from '@/lib/storage/methods';
 import { collectPages } from '@/lib/storage/pages';
 import type { InterviewMessage, StoredInterview, StudyConfig } from '@/types';
 import type { PersonBudgetOutcome } from './routeActor';
+import { targetKey, type ResearcherDecision } from './types';
 
 const FOLLOWUP_MAX_OUTPUT_TOKENS = 4096;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 async function projectRoleOf(
   methods: Pick<WorkspaceMethods, 'whoAmI'>,
@@ -43,14 +54,27 @@ async function projectRoleOf(
 export type GenerateFollowupOutcome =
   | { status: 'generated'; protocol: Protocol; suggestion: FollowupStudy; execution: Execution }
   | { status: 'limited'; retryAfterSeconds: number }
-  | { status: 'not-found' | 'forbidden' | 'provider-unconfigured' | 'failed' | 'unavailable' };
+  | {
+      status:
+        | 'invalid'
+        | 'key-reuse'
+        | 'in-progress'
+        | 'recovery-required'
+        | 'not-found'
+        | 'forbidden'
+        | 'provider-unconfigured'
+        | 'failed'
+        | 'unavailable';
+    };
 
 export async function generateFollowupFromComparison(input: {
   actor: Actor;
   studyId: string;
   crossCaseId: string;
   patternId: string;
+  idempotencyKey: string;
   methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listCrossCaseReadings'>;
+  drafts: FollowupDraftStorePort;
   keys: AIProviderKeys;
   chargeBudget: () => Promise<PersonBudgetOutcome>;
 }): Promise<GenerateFollowupOutcome> {
@@ -63,6 +87,10 @@ export async function generateFollowupFromComparison(input: {
   if (role === 'unavailable') return { status: 'unavailable' };
   if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
 
+  if (typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(input.idempotencyKey)) {
+    return { status: 'invalid' };
+  }
+
   const comparisons = await input.methods.listCrossCaseReadings({ actor: input.actor, studyId: input.studyId });
   if (comparisons.status === 'not-found') return { status: 'not-found' };
   if (comparisons.status === 'forbidden') return { status: 'forbidden' };
@@ -71,6 +99,59 @@ export async function generateFollowupFromComparison(input: {
   const view = comparisons.readings.find((entry) => entry.reading.id === input.crossCaseId);
   const pattern = view?.reading.patterns.find((entry) => entry.id === input.patternId);
   if (!view || !pattern) return { status: 'not-found' };
+
+  const patternKey = targetKey({ kind: 'pattern', crossCaseId: input.crossCaseId, patternId: input.patternId });
+  const patternDecision = comparisons.decisions.find(
+    (decision): decision is Extract<ResearcherDecision, { target: { kind: 'pattern' } }> =>
+      decision.target.kind === 'pattern' && targetKey(decision.target) === patternKey,
+  );
+  const effectiveCentralIdea =
+    patternDecision?.change?.kind === 'edit' ? patternDecision.change.text : pattern.centralIdea;
+
+  const keyDigest = await datasetDigest({ studyId: input.studyId, key: input.idempotencyKey });
+  const fingerprint = await datasetDigest({
+    studyId: input.studyId,
+    crossCaseId: input.crossCaseId,
+    patternId: input.patternId,
+    centralIdea: effectiveCentralIdea,
+  });
+
+  const reserved = await input.drafts.reserve({
+    studyId: input.studyId,
+    keyDigest,
+    fingerprint,
+    now: Date.now(),
+  });
+  if (reserved.status === 'replay') {
+    return {
+      status: 'generated',
+      protocol: reserved.protocol,
+      suggestion: reserved.suggestion,
+      execution: reserved.execution,
+    };
+  }
+  if (reserved.status === 'key-reuse') return { status: 'key-reuse' };
+  if (reserved.status === 'in-progress') return { status: 'in-progress' };
+  if (reserved.status === 'recovery-required') return { status: 'recovery-required' };
+  if (reserved.status === 'failed') return { status: 'failed' };
+  if (reserved.status === 'study-not-found') return { status: 'not-found' };
+  if (reserved.status !== 'reserved') return { status: 'unavailable' };
+
+  const parentProtocol = studyReply.current.protocol;
+  let adapter: AIProvider;
+  try {
+    adapter = providerFor(parentProtocol.models.crossCase, input.keys);
+  } catch {
+    await input.drafts.settle({ studyId: input.studyId, keyDigest, fingerprint, now: Date.now(), outcome: { kind: 'aborted' } });
+    return { status: 'provider-unconfigured' };
+  }
+
+  const budget = await input.chargeBudget();
+  if (budget.status !== 'admitted') {
+    await input.drafts.settle({ studyId: input.studyId, keyDigest, fingerprint, now: Date.now(), outcome: { kind: 'aborted' } });
+    if (budget.status === 'limited') return { status: 'limited', retryAfterSeconds: budget.retryAfterSeconds };
+    return { status: 'unavailable' };
+  }
 
   const passageMap = new Map((view.passages ?? []).map((passage) => [passage.id, passage.text]));
   const supportingQuotes = pattern.supporting.flatMap((id) => {
@@ -82,22 +163,10 @@ export async function generateFollowupFromComparison(input: {
     return text === undefined ? [] : [text];
   });
 
-  const parentProtocol = studyReply.current.protocol;
-  let adapter: AIProvider;
-  try {
-    adapter = providerFor(parentProtocol.models.crossCase, input.keys);
-  } catch {
-    return { status: 'provider-unconfigured' };
-  }
-
-  const budget = await input.chargeBudget();
-  if (budget.status === 'limited') return { status: 'limited', retryAfterSeconds: budget.retryAfterSeconds };
-  if (budget.status !== 'admitted') return { status: 'unavailable' };
-
   try {
     const prompt = buildFollowupFromPatternPrompt(parentProtocol, {
       heading: pattern.heading,
-      centralIdea: pattern.centralIdea,
+      centralIdea: effectiveCentralIdea,
       supportingQuotes,
       challengingQuotes,
     });
@@ -113,14 +182,31 @@ export async function generateFollowupFromComparison(input: {
       },
       validateFollowupStudy,
     );
+    const protocol = followupProtocol(parentProtocol, input.studyId, value);
+    await input.drafts.settle({
+      studyId: input.studyId,
+      keyDigest,
+      fingerprint,
+      now: Date.now(),
+      outcome: { kind: 'complete', protocol, suggestion: value, execution },
+    });
     return {
       status: 'generated',
-      protocol: followupProtocol(parentProtocol, input.studyId, value),
+      protocol,
       suggestion: value,
       execution,
     };
-  } catch {
-    return { status: 'failed' };
+  } catch (error) {
+    const uncertain =
+      error instanceof ProviderTimeoutError || !(error instanceof ProviderFailure) || error.kind === 'unavailable';
+    await input.drafts.settle({
+      studyId: input.studyId,
+      keyDigest,
+      fingerprint,
+      now: Date.now(),
+      outcome: { kind: uncertain ? 'recovery-required' : 'failed' },
+    });
+    return { status: uncertain ? 'recovery-required' : 'failed' };
   }
 }
 
@@ -146,7 +232,7 @@ export async function listTranscriptQuestions(input: {
     const loaded = await input.notebook.list({
       studyId: input.studyId,
       maximum: MAX_EXPLORATION_ANSWERS,
-      pageSize: 100,
+      pageSize: MAX_EXPLORATION_PAGE_SIZE,
       ...(cursor ? { cursor } : {}),
     });
     if (loaded.status !== 'ok') return { status: 'unavailable' };
@@ -301,6 +387,7 @@ export async function askWholeTranscripts(input: {
     (cursor) => input.methods.listInterviews({ actor: input.actor, studyId: input.studyId, ...(cursor ? { cursor } : {}) }),
     'interviews',
     (page) => page.interviews,
+    (item) => item.id,
   );
   if (listed.status !== 'interviews') return { status: 'unavailable' };
   const allItems = listed.items;
@@ -442,4 +529,56 @@ export async function askWholeTranscripts(input: {
   const saved = await input.notebook.complete(completion).catch(() => ({ status: 'unavailable' as const }));
   if (saved.status === 'saved') return { status: 'answered', answer: saved.answer };
   return { status: 'answered', answer: completed, unsaved: true };
+}
+
+export type SaveTranscriptQuestionOutcome =
+  | { status: 'saved'; answer: ExplorationAnswer }
+  | { status: 'invalid' | 'not-found' | 'forbidden' | 'conflict' | 'unavailable' };
+
+export async function saveTranscriptQuestion(input: {
+  actor: Actor;
+  studyId: string;
+  answer: unknown;
+  methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy'>;
+  notebook: Pick<ExplorationStorePort, 'complete'>;
+}): Promise<SaveTranscriptQuestionOutcome> {
+  if (!input.answer || typeof input.answer !== 'object' || Array.isArray(input.answer)) {
+    return { status: 'invalid' };
+  }
+  const candidate = input.answer as Record<string, unknown>;
+  if (
+    candidate.studyId !== input.studyId
+    || !isExplorationId(candidate.id)
+    || !isExplorationDigest(candidate.requestFingerprint)
+    || !isExplorationResponse(candidate.result)
+    || !isProviderExecution(candidate.execution)
+    || !Number.isSafeInteger(candidate.updatedAt)
+  ) {
+    return { status: 'invalid' };
+  }
+
+  const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
+  if (studyReply.status === 'not-found') return { status: 'not-found' };
+  if (studyReply.status === 'forbidden') return { status: 'forbidden' };
+  if (studyReply.status !== 'found') return { status: 'unavailable' };
+
+  const role = await projectRoleOf(input.methods, input.actor, studyReply.study.projectId);
+  if (role === 'unavailable') return { status: 'unavailable' };
+  if (role !== 'write' && role !== 'owner') return { status: 'forbidden' };
+
+  const saved = await input.notebook
+    .complete({
+      studyId: input.studyId,
+      answerId: candidate.id,
+      requestFingerprint: candidate.requestFingerprint,
+      result: candidate.result,
+      execution: candidate.execution,
+      now: candidate.updatedAt as number,
+    })
+    .catch(() => ({ status: 'unavailable' as const }));
+
+  if (saved.status === 'saved') return { status: 'saved', answer: saved.answer };
+  if (saved.status === 'study-not-found' || saved.status === 'not-found') return { status: 'not-found' };
+  if (saved.status === 'conflict') return { status: 'conflict' };
+  return { status: 'unavailable' };
 }

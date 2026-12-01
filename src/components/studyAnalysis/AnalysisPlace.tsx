@@ -122,6 +122,8 @@ export function AnalysisPlace({
   const [patternDecisions, setPatternDecisions] = useState<ResearcherDecision[]>([]);
   const [passageMemos, setPassageMemos] = useState<{ memos: Memo[]; people: Person[] } | null>(null);
   const [answers, setAnswers] = useState<ExplorationAnswer[]>([]);
+  const [questionsLoadFailed, setQuestionsLoadFailed] = useState(false);
+  const [unsavedAnswerIds, setUnsavedAnswerIds] = useState<Set<string>>(() => new Set());
 
   const [mode, setMode] = useState<Mode>('compare');
   const [codeFilter, setCodeFilter] = useState<string | null>(null);
@@ -198,6 +200,9 @@ export function AnalysisPlace({
     }
     if (questionsReply.status === 'answers') {
       setAnswers(questionsReply.answers);
+      setQuestionsLoadFailed(false);
+    } else {
+      setQuestionsLoadFailed(true);
     }
     if (studyMemosReply.status === 'memos' && validInterviews.every((e) => e.memos !== null)) {
       mergedPeople = withPeople(mergedPeople, studyMemosReply.people);
@@ -228,6 +233,20 @@ export function AnalysisPlace({
       setPatternDecisions(reply.decisions);
     }
   }, [frame.studyId, port]);
+
+  const reloadQuestions = useCallback(async () => {
+    const reply = await port.listQuestions({ studyId: frame.studyId });
+    if (reply.status === 'answers') {
+      setAnswers((prev) => {
+        const unsavedStill = prev.filter((item) => unsavedAnswerIds.has(item.id));
+        const savedIds = new Set(reply.answers.map((item) => item.id));
+        return [...unsavedStill.filter((item) => !savedIds.has(item.id)), ...reply.answers];
+      });
+      setQuestionsLoadFailed(false);
+    } else {
+      setQuestionsLoadFailed(true);
+    }
+  }, [frame.studyId, port, unsavedAnswerIds]);
 
   const reloadOneInterview = useCallback(
     async (interviewId: string) => {
@@ -460,11 +479,26 @@ export function AnalysisPlace({
                   <AskSection
                     studyId={frame.studyId}
                     interviewsHref={interviewsHref}
+                    interviews={interviewsData.map((entry) => ({
+                      id: entry.interview.id,
+                      number: entry.interview.number,
+                    }))}
                     transcriptsById={transcriptsById}
                     answers={answers}
+                    unsavedIds={unsavedAnswerIds}
+                    loadFailed={questionsLoadFailed}
                     canWrite={canWrite}
                     port={port}
-                    onAnswered={(answer) => setAnswers((prev) => [answer, ...prev.filter((a) => a.id !== answer.id)])}
+                    onAnswered={(answer, options) => {
+                      setAnswers((prev) => [answer, ...prev.filter((a) => a.id !== answer.id)]);
+                      setUnsavedAnswerIds((prev) => {
+                        const next = new Set(prev);
+                        if (options?.unsaved) next.add(answer.id);
+                        else next.delete(answer.id);
+                        return next;
+                      });
+                    }}
+                    onReloadQuestions={reloadQuestions}
                   />
                 )}
               </>

@@ -303,4 +303,39 @@ describe('resolveThemeEvidence — span fidelity and joining', () => {
     );
     expect(view).toEqual({ kind: 'legacy', text: 'A free-text supporting passage.' });
   });
+
+  it('maps astral-plane surrogate pairs and case-folding expansions to exact UTF-16 slice offsets without shifting or throwing', () => {
+    const midTranscript = [turn('user', '👋 hello world')];
+    const midView = resolveThemeEvidence(
+      { theme: 'Emoji mid', frequency: 1, evidenceRefs: [ref('hello', 1)] },
+      midTranscript,
+    );
+    expect(midView.kind).toBe('refs');
+    if (midView.kind === 'refs') {
+      expect(midView.entries[0].match.status).toBe('verified');
+      expect(midView.entries[0].quotedFromRecord).toBe('hello');
+    }
+
+    const endTranscript = [turn('user', '👋 hello')];
+    const endView = resolveThemeEvidence(
+      { theme: 'Emoji end', frequency: 1, evidenceRefs: [ref('hello', 1)] },
+      endTranscript,
+    );
+    expect(endView.kind).toBe('refs');
+    if (endView.kind === 'refs') {
+      expect(endView.entries[0].match.status).toBe('verified');
+      expect(endView.entries[0].quotedFromRecord).toBe('hello');
+    }
+
+    const foldTranscript = [turn('user', 'İSTANBUL café 👋 right now')];
+    const foldView = resolveThemeEvidence(
+      { theme: 'Case fold expansion', frequency: 1, evidenceRefs: [ref('i\u0307stanbul café 👋 right', 1)] },
+      foldTranscript,
+    );
+    expect(foldView.kind).toBe('refs');
+    if (foldView.kind === 'refs') {
+      expect(foldView.entries[0].match.status).toBe('verified');
+      expect(foldView.entries[0].quotedFromRecord).toBe('İSTANBUL café 👋 right');
+    }
+  });
 });

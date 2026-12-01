@@ -44,10 +44,27 @@ describe('a cross-case reading', () => {
     const { input, refs } = buildCrossCasePrompt(protocol, cases);
     const data = JSON.parse(input);
     expect(data.interviews.find((entry: { interview: number }) => entry.interview === 3).passages).toEqual([
-      { ref: '3.1', codebookCode: 'Walking', proposedCode: null, text: 'I would never walk that far; I took a taxi every time.' },
+      { ref: '3.1', located: true, codebookCode: 'Walking', proposedCode: null, text: 'I would never walk that far; I took a taxi every time.' },
     ]);
     expect(data.interviewsWithNoPassage).toEqual([4]);
     expect(refs.get('3.1')).toBe('c1');
+  });
+
+  it('distinguishes located participant quotations from unlocated model suggestions in the comparison prompt', () => {
+    const locatedPrompt = buildCrossCasePrompt(protocol, [
+      { interviewId: 'i-1', number: 1, passages: [{ id: 'p-1', text: 'I work at night.', code: null, located: true }] },
+    ]);
+    const unlocatedPrompt = buildCrossCasePrompt(protocol, [
+      { interviewId: 'i-1', number: 1, passages: [{ id: 'p-1', text: 'I work at night.', code: null, located: false }] },
+    ]);
+    expect(locatedPrompt.input).not.toBe(unlocatedPrompt.input);
+    const unlocatedData = JSON.parse(unlocatedPrompt.input);
+    expect(unlocatedData.interviews[0].passages[0]).toMatchObject({
+      ref: '1.1',
+      located: false,
+      text: 'I work at night.',
+    });
+    expect(unlocatedPrompt.system).toMatch(/located/i);
   });
 
   it('counts an interview that both supports and challenges in both, and one with no cited passage in neither', () => {

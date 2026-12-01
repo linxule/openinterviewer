@@ -1333,7 +1333,8 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
       return { status: 'invalid' };
     }
     const recorded = JSON.parse(receipt.result_json) as { runId: string };
-    if (readRun(sql, recorded.runId)) {
+    const recordedRun = readRun(sql, recorded.runId);
+    if (recordedRun && recordedRun.state !== 'cancelled') {
       await restoreLostWakeUp(ws);
       return { status: receipt.disposition === 'existing' ? 'existing' : 'accepted', runId: recorded.runId };
     }
@@ -1384,17 +1385,75 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
   }
   if (totalPassages === 0) return { status: 'empty' };
 
+  const plannedSources: Array<{
+    interview_id: string;
+    passage_id: string | null;
+    text: string | null;
+    code_id: string | null;
+    code_proposed: string | null;
+  }> = [];
+  for (const entry of perInterview) {
+    if (entry.passages.length === 0) {
+      plannedSources.push({
+        interview_id: entry.interviewId,
+        passage_id: null,
+        text: null,
+        code_id: null,
+        code_proposed: null,
+      });
+      continue;
+    }
+    for (const passage of entry.passages) {
+      plannedSources.push({
+        interview_id: entry.interviewId,
+        passage_id: passage.id,
+        text: passage.text,
+        code_id: passage.code && 'codeId' in passage.code ? passage.code.codeId : null,
+        code_proposed: passage.code && 'proposed' in passage.code ? passage.code.proposed : null,
+      });
+    }
+  }
+
   const active = sql
-    .exec<{ id: string }>(
-      `SELECT id FROM analysis_runs
+    .exec<{ id: string; spec_revision: number }>(
+      `SELECT id, spec_revision FROM analysis_runs
         WHERE study_id = ? AND kind = 'crossCase' AND state IN ('pending', 'claimed', 'started')
         ORDER BY allocated_at DESC LIMIT 1`,
       input.studyId,
     )
     .toArray()[0];
   if (active) {
-    storeRunReceipt(sql, CROSS_CASE_RECEIPT_FAMILY, keyDigest, fingerprint, input.studyId, 'existing', { runId: active.id }, input.now);
+    const activeSources = sql
+      .exec<{
+        interview_id: string;
+        passage_id: string | null;
+        text: string | null;
+        code_id: string | null;
+        code_proposed: string | null;
+      }>(
+        `SELECT interview_id, passage_id, text, code_id, code_proposed
+           FROM run_sources WHERE run_id = ? ORDER BY ord ASC`,
+        active.id,
+      )
+      .toArray();
+    const sameInput =
+      active.spec_revision === found.study.revision
+      && activeSources.length === plannedSources.length
+      && activeSources.every((row, index) => {
+        const expected = plannedSources[index];
+        return (
+          row.interview_id === expected.interview_id
+          && row.passage_id === expected.passage_id
+          && row.text === expected.text
+          && row.code_id === expected.code_id
+          && row.code_proposed === expected.code_proposed
+        );
+      });
     await restoreLostWakeUp(ws);
+    if (!sameInput) {
+      return { status: 'busy' };
+    }
+    storeRunReceipt(sql, CROSS_CASE_RECEIPT_FAMILY, keyDigest, fingerprint, input.studyId, 'existing', { runId: active.id }, input.now);
     return { status: 'existing', runId: active.id };
   }
 
@@ -1422,30 +1481,19 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
     input.now,
     input.now,
   );
-  let ord = 0;
-  for (const entry of perInterview) {
-    if (entry.passages.length === 0) {
-      sql.exec(`INSERT INTO run_sources (run_id, ord, interview_id) VALUES (?, ?, ?)`, runId, ord, entry.interviewId);
-      ord += 1;
-      continue;
-    }
-    for (const passage of entry.passages) {
-      const codeId = passage.code && 'codeId' in passage.code ? passage.code.codeId : null;
-      const codeProposed = passage.code && 'proposed' in passage.code ? passage.code.proposed : null;
-      sql.exec(
-        `INSERT INTO run_sources (run_id, ord, interview_id, passage_id, text, code_id, code_proposed)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        runId,
-        ord,
-        entry.interviewId,
-        passage.id,
-        passage.text,
-        codeId,
-        codeProposed,
-      );
-      ord += 1;
-    }
-  }
+  plannedSources.forEach((source, ord) => {
+    sql.exec(
+      `INSERT INTO run_sources (run_id, ord, interview_id, passage_id, text, code_id, code_proposed)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      runId,
+      ord,
+      source.interview_id,
+      source.passage_id,
+      source.text,
+      source.code_id,
+      source.code_proposed,
+    );
+  });
   storeRunReceipt(sql, CROSS_CASE_RECEIPT_FAMILY, keyDigest, fingerprint, input.studyId, 'accepted', { runId }, input.now);
   bumpMutationSeq(sql, input.now);
   await armAlarmNoLaterThan(ws.storage, input.now);
@@ -1554,9 +1602,12 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
         text: string | null;
         code_id: string | null;
         code_proposed: string | null;
+        span_turn: number | null;
       }>(
-        `SELECT interview_id, passage_id, text, code_id, code_proposed
-           FROM run_sources WHERE run_id = ? ORDER BY ord ASC`,
+        `SELECT s.interview_id, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn
+           FROM run_sources s
+           LEFT JOIN passages p ON p.id = s.passage_id AND p.interview_id = s.interview_id
+          WHERE s.run_id = ? ORDER BY s.ord ASC`,
         row.run_id,
       )
       .toArray();
@@ -1574,7 +1625,13 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
         const code: PassageCode | null = source.code_id !== null
           ? { codeId: source.code_id }
           : source.code_proposed !== null ? { proposed: source.code_proposed } : null;
-        passages.push({ id: source.passage_id, interviewId: source.interview_id, text: source.text, code });
+        passages.push({
+          id: source.passage_id,
+          interviewId: source.interview_id,
+          text: source.text,
+          code,
+          located: source.span_turn !== null,
+        });
       }
     }
     const sources: RunSource[] = [...byInterview.entries()].map(([interviewId, passageIds]) => ({ interviewId, passageIds }));
@@ -1686,10 +1743,12 @@ function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<Re
       text: string | null;
       code_id: string | null;
       code_proposed: string | null;
+      span_turn: number | null;
     }>(
-      `SELECT s.interview_id, i.number, s.passage_id, s.text, s.code_id, s.code_proposed
+      `SELECT s.interview_id, i.number, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn
          FROM run_sources s
          JOIN interviews i ON i.id = s.interview_id AND i.study_id = ?
+         LEFT JOIN passages p ON p.id = s.passage_id AND p.interview_id = s.interview_id
         WHERE s.run_id = ? AND i.number IS NOT NULL
         ORDER BY i.number ASC, s.ord ASC`,
       run.study_id,
@@ -1708,7 +1767,12 @@ function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<Re
       const code: PassageCode | null = row.code_id !== null
         ? { codeId: row.code_id }
         : row.code_proposed !== null ? { proposed: row.code_proposed } : null;
-      entry.passages.push({ id: row.passage_id, text: row.text, code });
+      entry.passages.push({
+        id: row.passage_id,
+        text: row.text,
+        code,
+        located: row.span_turn !== null,
+      });
       passageCount += 1;
     }
   }
@@ -1804,11 +1868,16 @@ export const startRun: OpenStep<'startRun'> = async (ws, input) => {
     return await ws.storage.transaction(async (): Promise<Methods.StartRunReply> => {
       const run = readRun(sql, input.runId);
       if (!run || run.recovery_epoch !== input.recoveryEpoch || run.state === 'cancelled') return { status: 'stale' };
-      if (!liveRunParent(ws, run)) {
+      const parent = liveRunParent(ws, run);
+      if (!parent) {
         removeOrphanedRun(sql, run, now);
         return { status: 'stale' };
       }
       if ((run.state !== 'claimed' && run.state !== 'started') || run.claim_nonce !== input.claimNonce || run.claim_expires_at === null) {
+        return { status: 'stale' };
+      }
+      if (run.kind === 'crossCase' && buildRunInput(ws, run, parent) === 'cancelled') {
+        settleRunTerminal(sql, run, { state: 'cancelled' }, null, now);
         return { status: 'stale' };
       }
       if (run.claim_expires_at - now < input.requiredRemainingMs) return { status: 'lease-expired' };

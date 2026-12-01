@@ -75,11 +75,28 @@ describe('classifyProviderError', () => {
     [402, 'config'],
     [403, 'config'],
     [404, 'config'],
+    [413, 'config'],
     [422, 'config'],
   ])('maps HTTP %s to a non-retryable config failure', (status, kind) => {
     const failure = classifyProviderError('gemini', 'interview', { status });
     expect(failure).toBeInstanceOf(ProviderFailure);
     expect((failure as ProviderFailure).kind).toBe(kind);
+  });
+
+  it('maps a successful-status response validation error (OpenRouter statusCode 200) to invalid-response', () => {
+    const failure = classifyProviderError('openrouter', 'reading', {
+      name: 'ResponseValidationError',
+      statusCode: 200,
+    }) as ProviderFailure;
+    expect(failure).toBeInstanceOf(ProviderFailure);
+    expect(failure.kind).toBe('invalid-response');
+
+    const payloadTooLarge = classifyProviderError('openrouter', 'reading', {
+      name: 'PayloadTooLargeResponseError',
+      statusCode: 413,
+    }) as ProviderFailure;
+    expect(payloadTooLarge).toBeInstanceOf(ProviderFailure);
+    expect(payloadTooLarge.kind).toBe('config');
   });
 
   it('maps HTTP 429 to a retryable rate-limited failure', () => {

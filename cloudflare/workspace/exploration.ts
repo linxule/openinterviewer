@@ -1,13 +1,13 @@
 // The study-owned notebook. Reservations and settlements are CAS operations;
 // no provider I/O and no source transcript copies live in these artifacts.
 import type * as E from '../../src/lib/exploration/types';
-import { MAX_EXPLORATION_ANSWERS } from '../../src/lib/exploration/types';
+import { MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PAGE_SIZE } from '../../src/lib/exploration/types';
 import {
   isCompleteExplorationInput, isExplorationAnswer, isExplorationId, isExplorationDigest,
   isExplorationReservation, isFailExplorationInput, parseExplorationAnswer,
 } from '../../src/lib/exploration/validation';
-import { bumpMutationSeq, gate, type WorkspaceContext } from './context';
-import { decodeStudyRow, isPlainObject, logCorruptRecord, logStorageFailure, readStudyRow, readStudyWithCurrent } from './studies';
+import { bumpMutationSeq, gate, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
+import { decodeStudyRow, isPlainObject, isSafeTime, logCorruptRecord, logStorageFailure, readStudyRow, readStudyWithCurrent } from './studies';
 
 type AnswerRow = {
   id: string; study_id: string; record_json: string; request_fingerprint: string;
@@ -29,11 +29,19 @@ function readAnswer(ws: WorkspaceContext, studyId: string, id: string): E.Explor
   return decodeAnswerRow(row) ?? 'corrupt';
 }
 
-function parentReady(ws: WorkspaceContext, studyId: string): 'ready' | 'missing' | 'corrupt' {
+function parentRevision(ws: WorkspaceContext, studyId: string): { status: 'ready'; revision: number } | { status: 'missing' } | { status: 'corrupt' } {
   const row = readStudyRow(ws, studyId);
-  if (!row) return 'missing';
-  if (row.config_json === null) return readStudyWithCurrent(ws, studyId) ? 'ready' : 'corrupt';
-  return decodeStudyRow(row) ? 'ready' : 'corrupt';
+  if (!row) return { status: 'missing' };
+  if (row.config_json === null) {
+    const found = readStudyWithCurrent(ws, studyId);
+    return found ? { status: 'ready', revision: found.study.revision } : { status: 'corrupt' };
+  }
+  const decoded = decodeStudyRow(row);
+  return decoded ? { status: 'ready', revision: decoded.revision } : { status: 'corrupt' };
+}
+
+function parentReady(ws: WorkspaceContext, studyId: string): 'ready' | 'missing' | 'corrupt' {
+  return parentRevision(ws, studyId).status;
 }
 
 function sourcesLive(ws: WorkspaceContext, answer: E.ExplorationAnswer): boolean {
@@ -88,10 +96,9 @@ export async function reserve(ws: WorkspaceContext, input: E.ExplorationReservat
     return ws.storage.transactionSync(() => {
       if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
       const { answer } = input;
-      const row = readStudyRow(ws, answer.studyId);
-      if (!row) return { status: 'study-not-found' };
-      const study = decodeStudyRow(row);
-      if (!study) return { status: 'unavailable' };
+      const parent = parentRevision(ws, answer.studyId);
+      if (parent.status === 'missing') return { status: 'study-not-found' };
+      if (parent.status !== 'ready') return { status: 'unavailable' };
       const receipt = ws.sql.exec<{ fingerprint: string; disposition: string; result_json: string | null; target_id: string | null }>(
         `SELECT fingerprint, disposition, result_json, target_id FROM idempotency_receipts
          WHERE operation_family = 'exploration' AND key_digest = ?`, input.keyDigest,
@@ -105,7 +112,7 @@ export async function reserve(ws: WorkspaceContext, input: E.ExplorationReservat
         if (!original || original === 'corrupt') return { status: 'unavailable' };
         return { status: 'replay', answer: original };
       }
-      if (study.revision !== input.expectedStudyRevision) return { status: 'revision-stale' };
+      if (parent.revision !== input.expectedStudyRevision) return { status: 'revision-stale' };
       if (!sourcesLive(ws, answer)) return { status: 'unavailable' };
       if (answer.parentAnswerId) {
         const parent = readAnswer(ws, answer.studyId, answer.parentAnswerId);
@@ -146,7 +153,7 @@ export async function list(ws: WorkspaceContext, input: { studyId: string; maxim
     if (!isPlainObject(input) || !isExplorationId(input.studyId) || !Number.isSafeInteger(input.maximum)
       || input.maximum < 1 || input.maximum > MAX_EXPLORATION_ANSWERS) return { status: 'unavailable' };
     const paged = input.pageSize !== undefined;
-    if (paged && (!Number.isSafeInteger(input.pageSize) || input.pageSize! < 1 || input.pageSize! > 25)) return { status: 'unavailable' };
+    if (paged && (!Number.isSafeInteger(input.pageSize) || input.pageSize! < 1 || input.pageSize! > MAX_EXPLORATION_PAGE_SIZE)) return { status: 'unavailable' };
     if (!paged && input.cursor !== undefined && input.cursor !== null) return { status: 'unavailable' };
     let cursor: { at: number; id: string } | null = null;
     if (input.cursor !== undefined && input.cursor !== null) {
@@ -227,4 +234,170 @@ export async function fail(ws: WorkspaceContext, input: E.FailExplorationInput):
       return { status: 'saved', answer };
     });
   } catch (error) { logStorageFailure('failExploration', error); return { status: 'unavailable' }; }
+}
+
+const FOLLOWUP_DRAFT_FAMILY = 'followup-draft';
+const FOLLOWUP_DRAFT_LEASE_MS = 135_000;
+
+export async function reserveFollowupDraft(
+  ws: WorkspaceContext,
+  input: E.ReserveFollowupDraftInput,
+): Promise<E.ReserveFollowupDraftOutcome> {
+  try {
+    if (
+      !isPlainObject(input)
+      || !isExplorationId(input.studyId)
+      || !isExplorationDigest(input.keyDigest)
+      || !isExplorationDigest(input.fingerprint)
+      || !isSafeTime(input.now)
+    ) {
+      return { status: 'unavailable' };
+    }
+    return ws.storage.transactionSync((): E.ReserveFollowupDraftOutcome => {
+      if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
+      const parent = parentRevision(ws, input.studyId);
+      if (parent.status === 'missing') return { status: 'study-not-found' };
+      if (parent.status !== 'ready') return { status: 'unavailable' };
+
+      const receipt = ws.sql
+        .exec<{
+          fingerprint: string;
+          target_id: string | null;
+          disposition: string;
+          result_json: string | null;
+          created_at: number;
+          expires_at: number;
+        }>(
+          `SELECT fingerprint, target_id, disposition, result_json, created_at, expires_at
+             FROM idempotency_receipts
+            WHERE operation_family = ? AND key_digest = ?`,
+          FOLLOWUP_DRAFT_FAMILY,
+          input.keyDigest,
+        )
+        .toArray()[0];
+
+      if (receipt && receipt.expires_at > input.now) {
+        if (receipt.disposition === 'deleted') return { status: 'study-not-found' };
+        if (receipt.target_id !== input.studyId || receipt.fingerprint !== input.fingerprint) {
+          return { status: 'key-reuse' };
+        }
+        if (receipt.disposition === 'complete' && receipt.result_json) {
+          const parsed = JSON.parse(receipt.result_json) as E.FollowupDraftPayload;
+          return { status: 'replay', ...parsed };
+        }
+        if (receipt.disposition === 'running') {
+          if (input.now - receipt.created_at >= FOLLOWUP_DRAFT_LEASE_MS) {
+            ws.sql.exec(
+              `UPDATE idempotency_receipts SET disposition = 'recovery-required'
+                WHERE operation_family = ? AND key_digest = ?`,
+              FOLLOWUP_DRAFT_FAMILY,
+              input.keyDigest,
+            );
+            bumpMutationSeq(ws.sql, input.now);
+            return { status: 'recovery-required' };
+          }
+          return { status: 'in-progress' };
+        }
+        if (receipt.disposition === 'recovery-required') return { status: 'recovery-required' };
+        if (receipt.disposition === 'failed') return { status: 'failed' };
+        return { status: 'unavailable' };
+      }
+
+      ws.sql.exec(
+        `INSERT INTO idempotency_receipts
+           (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+         VALUES (?, ?, ?, ?, 'running', NULL, ?, ?)
+         ON CONFLICT (operation_family, key_digest) DO UPDATE SET
+           fingerprint = excluded.fingerprint, target_id = excluded.target_id,
+           disposition = 'running', result_json = NULL,
+           created_at = excluded.created_at, expires_at = excluded.expires_at`,
+        FOLLOWUP_DRAFT_FAMILY,
+        input.keyDigest,
+        input.fingerprint,
+        input.studyId,
+        input.now,
+        input.now + RECEIPT_TTL_MS,
+      );
+      bumpMutationSeq(ws.sql, input.now);
+      return { status: 'reserved' };
+    });
+  } catch (error) {
+    logStorageFailure('reserveFollowupDraft', error);
+    return { status: 'unavailable' };
+  }
+}
+
+export async function settleFollowupDraft(
+  ws: WorkspaceContext,
+  input: E.SettleFollowupDraftInput,
+): Promise<E.SettleFollowupDraftOutcome> {
+  try {
+    if (
+      !isPlainObject(input)
+      || !isExplorationId(input.studyId)
+      || !isExplorationDigest(input.keyDigest)
+      || !isExplorationDigest(input.fingerprint)
+      || !isSafeTime(input.now)
+      || !isPlainObject(input.outcome)
+    ) {
+      return { status: 'unavailable' };
+    }
+    return ws.storage.transactionSync((): E.SettleFollowupDraftOutcome => {
+      if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
+      const receipt = ws.sql
+        .exec<{ fingerprint: string; target_id: string | null; disposition: string }>(
+          `SELECT fingerprint, target_id, disposition FROM idempotency_receipts
+            WHERE operation_family = ? AND key_digest = ?`,
+          FOLLOWUP_DRAFT_FAMILY,
+          input.keyDigest,
+        )
+        .toArray()[0];
+      if (!receipt || receipt.target_id !== input.studyId || receipt.fingerprint !== input.fingerprint) {
+        return { status: 'settled' };
+      }
+      if (receipt.disposition === 'deleted' || receipt.disposition === 'complete') {
+        return { status: 'settled' };
+      }
+      if (input.outcome.kind === 'aborted') {
+        ws.sql.exec(
+          `DELETE FROM idempotency_receipts WHERE operation_family = ? AND key_digest = ?`,
+          FOLLOWUP_DRAFT_FAMILY,
+          input.keyDigest,
+        );
+        bumpMutationSeq(ws.sql, input.now);
+        return { status: 'settled' };
+      }
+      if (input.outcome.kind === 'complete') {
+        const payload: E.FollowupDraftPayload = {
+          protocol: input.outcome.protocol,
+          suggestion: input.outcome.suggestion,
+          execution: input.outcome.execution,
+        };
+        ws.sql.exec(
+          `UPDATE idempotency_receipts
+              SET disposition = 'complete', result_json = ?, expires_at = ?
+            WHERE operation_family = ? AND key_digest = ?`,
+          JSON.stringify(payload),
+          input.now + RECEIPT_TTL_MS,
+          FOLLOWUP_DRAFT_FAMILY,
+          input.keyDigest,
+        );
+      } else {
+        ws.sql.exec(
+          `UPDATE idempotency_receipts
+              SET disposition = ?, result_json = NULL, expires_at = ?
+            WHERE operation_family = ? AND key_digest = ?`,
+          input.outcome.kind,
+          input.now + RECEIPT_TTL_MS,
+          FOLLOWUP_DRAFT_FAMILY,
+          input.keyDigest,
+        );
+      }
+      bumpMutationSeq(ws.sql, input.now);
+      return { status: 'settled' };
+    });
+  } catch (error) {
+    logStorageFailure('settleFollowupDraft', error);
+    return { status: 'unavailable' };
+  }
 }

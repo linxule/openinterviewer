@@ -1,9 +1,9 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Section, TextLink, Time, useAnnounce, useFocusNext } from '@/components/ui';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Section, TextLink, Time, useFocusNext } from '@/components/ui';
 import { resolveEvidenceRef } from '@/lib/evidence';
-import type { ExplorationAnswer } from '@/lib/exploration/types';
+import { MAX_EXPLORATION_SELECTED_INTERVIEWS, type ExplorationAnswer } from '@/lib/exploration/types';
 import type { EvidenceRef, InterviewMessage } from '@/types';
 import type { AnalysisPlacePort } from './port';
 import { S } from './strings';
@@ -16,11 +16,15 @@ export interface LoadedTranscriptForEvidence {
 export interface AskSectionProps {
   studyId: string;
   interviewsHref: string;
+  interviews: ReadonlyArray<{ id: string; number: number }>;
   transcriptsById: ReadonlyMap<string, LoadedTranscriptForEvidence>;
   answers: readonly ExplorationAnswer[];
+  unsavedIds?: ReadonlySet<string>;
+  loadFailed?: boolean;
   canWrite: boolean;
-  port: Pick<AnalysisPlacePort, 'askQuestion'>;
-  onAnswered: (answer: ExplorationAnswer) => void;
+  port: Pick<AnalysisPlacePort, 'askQuestion' | 'saveQuestion'>;
+  onAnswered: (answer: ExplorationAnswer, options?: { unsaved?: boolean }) => void;
+  onReloadQuestions?: () => Promise<void>;
 }
 
 function precedingQuestion(messages: readonly InterviewMessage[], turnIndex: number): string | null {
@@ -30,43 +34,95 @@ function precedingQuestion(messages: readonly InterviewMessage[], turnIndex: num
   return null;
 }
 
+function defaultSelectedInterviewIds(interviews: ReadonlyArray<{ id: string; number: number }>): Set<string> {
+  if (interviews.length <= MAX_EXPLORATION_SELECTED_INTERVIEWS) {
+    return new Set(interviews.map((item) => item.id));
+  }
+  return new Set(interviews.slice(-MAX_EXPLORATION_SELECTED_INTERVIEWS).map((item) => item.id));
+}
+
 export function AskSection({
   studyId,
   interviewsHref,
+  interviews,
   transcriptsById,
   answers,
+  unsavedIds,
+  loadFailed = false,
   canWrite,
   port,
   onAnswered,
+  onReloadQuestions,
 }: AskSectionProps) {
-  const announce = useAnnounce();
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
+  const [savingId, setSavingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const askKeyRef = useRef<string | null>(null);
-  const latestAnswerRef = useRef<HTMLLIElement>(null);
+  const [pickerOpen, setPickerOpen] = useState(() => interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => defaultSelectedInterviewIds(interviews));
 
-  const focusNext = useFocusNext<'answer'>(() => latestAnswerRef.current);
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const valid = new Set(interviews.map((item) => item.id));
+      const kept = [...prev].filter((id) => valid.has(id));
+      if (kept.length > 0 && kept.length <= MAX_EXPLORATION_SELECTED_INTERVIEWS) {
+        return new Set(kept);
+      }
+      return defaultSelectedInterviewIds(interviews);
+    });
+    if (interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS) {
+      setPickerOpen(true);
+    }
+  }, [interviews]);
+
+  const pendingAskRef = useRef<{ signature: string; key: string } | null>(null);
+  const latestAnswerRef = useRef<HTMLLIElement>(null);
+  const outcomeRef = useRef<HTMLParagraphElement>(null);
+
+  const focusNext = useFocusNext<'answer' | 'outcome'>((target) =>
+    target === 'outcome' ? outcomeRef.current : latestAnswerRef.current,
+  );
+
+  const orderedSelectedIds = interviews.filter((item) => selectedIds.has(item.id)).map((item) => item.id);
+  const narrowed = orderedSelectedIds.length < interviews.length;
+  const overMax = orderedSelectedIds.length > MAX_EXPLORATION_SELECTED_INTERVIEWS;
 
   const submit = async () => {
     const trimmed = question.trim();
-    if (!trimmed) return;
-    askKeyRef.current ??= crypto.randomUUID();
+    if (!trimmed || orderedSelectedIds.length === 0 || overMax) return;
+    const interviewIdsParam = narrowed ? orderedSelectedIds : undefined;
+    const signature = JSON.stringify([trimmed, interviewIdsParam ?? null]);
+    if (pendingAskRef.current?.signature !== signature) {
+      pendingAskRef.current = { signature, key: crypto.randomUUID() };
+    }
     setBusy(true);
     setMessage(null);
     const reply = await port.askQuestion({
       studyId,
       question: trimmed,
-      idempotencyKey: askKeyRef.current,
+      ...(interviewIdsParam ? { interviewIds: interviewIdsParam } : {}),
+      idempotencyKey: pendingAskRef.current.key,
     });
     setBusy(false);
     if (reply.status === 'answered') {
-      askKeyRef.current = null;
+      if (reply.unsaved) {
+        onAnswered(reply.answer, { unsaved: true });
+        setMessage(S.ask.unsaved);
+        focusNext('outcome');
+        return;
+      }
+      pendingAskRef.current = null;
       setQuestion('');
-      onAnswered(reply.answer);
-      announce(S.ask.asked);
+      onAnswered(reply.answer, { unsaved: false });
+      setMessage(S.ask.asked);
       focusNext('answer');
       return;
+    }
+    if (reply.status === 'too-large') {
+      setPickerOpen(true);
+      pendingAskRef.current = null;
+    } else if (reply.status !== 'unavailable') {
+      pendingAskRef.current = null;
     }
     const errWords = reply.status === 'empty'
       ? S.ask.emptyCorpus
@@ -76,7 +132,24 @@ export function AskSection({
           ? S.ask.quotaLimited
           : S.reply.unavailable;
     setMessage(errWords);
-    announce(errWords);
+    focusNext('outcome');
+  };
+
+  const saveUnsaved = async (entry: ExplorationAnswer) => {
+    setSavingId(entry.id);
+    setMessage(null);
+    const reply = await port.saveQuestion({ studyId, answer: entry });
+    setSavingId(null);
+    if (reply.status === 'saved') {
+      pendingAskRef.current = null;
+      if (question.trim() === entry.question) setQuestion('');
+      onAnswered(reply.answer, { unsaved: false });
+      setMessage(S.ask.asked);
+      focusNext('outcome');
+      return;
+    }
+    setMessage(S.ask.unsaved);
+    focusNext('outcome');
   };
 
   const renderEvidenceRefs = (refs: readonly EvidenceRef[]) => {
@@ -168,36 +241,134 @@ export function AskSection({
               onChange={(event) => setQuestion(event.target.value)}
             />
           </Field>
+
+          {interviews.length > 1 ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 text-meta text-ink-700">
+                <span>{S.ask.interviewsScope(orderedSelectedIds.length, interviews.length)}</span>
+                <Button variant="text" onClick={() => setPickerOpen((prev) => !prev)}>
+                  {pickerOpen ? S.ask.hideInterviews : S.ask.chooseInterviews}
+                </Button>
+              </div>
+              {pickerOpen ? (
+                <fieldset className="space-y-2 border-l-2 border-ink-300 pl-3">
+                  <legend className="sr-only">{S.ask.interviewsLegend}</legend>
+                  {interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS ? (
+                    <p className="text-meta text-ink-700">
+                      {S.ask.maxInterviewsNote(MAX_EXPLORATION_SELECTED_INTERVIEWS)}
+                    </p>
+                  ) : null}
+                  <div className="flex flex-wrap gap-3 text-meta">
+                    {interviews.length <= MAX_EXPLORATION_SELECTED_INTERVIEWS ? (
+                      <Button
+                        variant="text"
+                        onClick={() => setSelectedIds(new Set(interviews.map((item) => item.id)))}
+                      >
+                        {S.ask.selectAllInterviews}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="text"
+                        onClick={() => setSelectedIds(defaultSelectedInterviewIds(interviews))}
+                      >
+                        {S.ask.selectLatest(MAX_EXPLORATION_SELECTED_INTERVIEWS)}
+                      </Button>
+                    )}
+                    <Button variant="text" onClick={() => setSelectedIds(new Set())}>
+                      {S.ask.clearInterviews}
+                    </Button>
+                  </div>
+                  <div className="flex max-h-48 flex-wrap gap-x-4 gap-y-1.5 overflow-y-auto py-1 text-meta text-ink-900">
+                    {interviews.map((item) => {
+                      const checked = selectedIds.has(item.id);
+                      const disableCheck = !checked && selectedIds.size >= MAX_EXPLORATION_SELECTED_INTERVIEWS;
+                      return (
+                        <label key={item.id} className="inline-flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disableCheck}
+                            onChange={(event) => {
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (event.target.checked) next.add(item.id);
+                                else next.delete(item.id);
+                                return next;
+                              });
+                            }}
+                          />
+                          <span>{S.interviewName(item.number)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" variant="primary" disabled={busy || question.trim() === ''}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || question.trim() === '' || orderedSelectedIds.length === 0 || overMax}
+            >
               {busy ? S.ask.submitting : S.ask.submit}
             </Button>
-            {message ? <span className="text-meta text-ink-900">{message}</span> : null}
+            {message ? (
+              <p ref={outcomeRef} tabIndex={-1} className="text-meta text-ink-900">
+                {message}
+              </p>
+            ) : null}
           </div>
         </form>
       ) : null}
 
-      {answers.length === 0 ? (
+      {loadFailed ? (
+        <Notice
+          tone="error"
+          actions={
+            onReloadQuestions ? (
+              <Button onClick={() => void onReloadQuestions()}>{S.retry}</Button>
+            ) : undefined
+          }
+        >
+          {S.ask.notLoaded}
+        </Notice>
+      ) : answers.length === 0 ? (
         <Empty>{S.ask.empty}</Empty>
       ) : (
         <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
-          {answers.map((entry, idx) => (
-            <li
-              key={entry.id}
-              ref={idx === 0 ? latestAnswerRef : undefined}
-              tabIndex={idx === 0 ? -1 : undefined}
-              className="space-y-3 py-5"
-            >
-              <div className="space-y-1">
-                <h3 className="text-heading text-ink-900">{entry.question}</h3>
-                <Facts
-                  items={[
-                    ...(entry.execution ? [<Coordinate key="m">{entry.execution.model}</Coordinate>] : []),
-                    <Time key="t" at={entry.updatedAt} />,
-                    S.ask.interviewsScope(entry.scope.selectedCount, entry.scope.totalSaved),
-                  ]}
-                />
-              </div>
+          {answers.map((entry, idx) => {
+            const isUnsaved = unsavedIds?.has(entry.id) ?? false;
+            return (
+              <li
+                key={entry.id}
+                ref={idx === 0 ? latestAnswerRef : undefined}
+                tabIndex={idx === 0 ? -1 : undefined}
+                className="space-y-3 py-5"
+              >
+                <div className="space-y-1">
+                  <h3 className="text-heading text-ink-900">{entry.question}</h3>
+                  <Facts
+                    items={[
+                      ...(entry.execution ? [<Coordinate key="m">{entry.execution.model}</Coordinate>] : []),
+                      <Time key="t" at={entry.updatedAt} />,
+                      S.ask.interviewsScope(entry.scope.selectedCount, entry.scope.totalSaved),
+                      ...(isUnsaved ? [S.ask.unsavedBadge] : []),
+                    ]}
+                  />
+                  {isUnsaved && canWrite ? (
+                    <div className="pt-1">
+                      <Button
+                        disabled={savingId === entry.id}
+                        onClick={() => void saveUnsaved(entry)}
+                      >
+                        {savingId === entry.id ? S.ask.savingAnswer : S.ask.saveAnswer}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
 
               {entry.status === 'running' ? (
                 <p className="text-meta text-ink-500">{S.ask.running}</p>
@@ -251,9 +422,10 @@ export function AskSection({
                     </div>
                   ) : null}
                 </div>
-              ) : null}
-            </li>
-          ))}
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </Section>

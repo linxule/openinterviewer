@@ -95,6 +95,7 @@ describe('GeminiProvider Interactions API', () => {
     expect(request).toMatchObject({
       model: DEFAULT_GEMINI_MODEL,
       store: false,
+      automatic_continuation: false,
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -106,6 +107,43 @@ describe('GeminiProvider Interactions API', () => {
     expect(request.input).toContain('turn-11');
     expect(request.previous_interaction_id).toBeUndefined();
   });
+
+  it.each(['requires_continuation', 'incomplete'] as const)(
+    'disables automatic continuation on structured and legacy calls and fails closed on %s output',
+    async (status) => {
+      geminiCreateMock.mockResolvedValue({
+        status,
+        continuation_token: 'tok_partial',
+        output_text: JSON.stringify(interview),
+        model: DEFAULT_GEMINI_MODEL,
+      });
+      const provider = new GeminiProvider(DEFAULT_GEMINI_MODEL, 'gemini-test', directEndpoint('gemini'));
+      const config = makeStudyConfig({ aiProvider: 'gemini', aiModel: DEFAULT_GEMINI_MODEL });
+
+      await expect(
+        provider.structured(
+          {
+            system: 'System instructions',
+            input: 'Participant transcript',
+            schema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'], additionalProperties: false },
+            schemaName: 'test',
+            effort: 'low',
+            maxOutputTokens: 1024,
+            deadlineMs: 5_000,
+            operation: 'reading',
+          },
+          (raw) => raw,
+        ),
+      ).rejects.toMatchObject({ kind: 'invalid-response' });
+
+      await expect(provider.getInterviewGreeting(config)).rejects.toMatchObject({ kind: 'invalid-response' });
+
+      expect(geminiCreateMock).toHaveBeenCalledTimes(2);
+      for (const [params] of geminiCreateMock.mock.calls) {
+        expect(params.automatic_continuation).toBe(false);
+      }
+    },
+  );
 
   it('sends the study\'s own configured model and returns requested/resolved provenance', async () => {
     geminiCreateMock.mockResolvedValue({

@@ -617,4 +617,51 @@ describe('Cloudflare AI Gateway in the Queue consumer', () => {
     expect(provider.requests[0].url).toBe(GATEWAY_URL.openai);
     expect(await jobRow(job.jobId)).toMatchObject({ state: 'recovery-required' });
   });
+
+  it('Gemini requires_continuation stops after one request and settles as invalid-output instead of resending input', async () => {
+    const job = await seedJob({ provider: 'gemini' });
+    const provider = installProviderFixture({
+      kind: 'status',
+      status: 200,
+      failures: 1,
+      body: {
+        id: 'interaction_partial',
+        model: PROVIDER_MODELS.gemini.served,
+        status: 'requires_continuation',
+        continuation_token: 'tok_synthetic_hop_1',
+        role: 'model',
+        created: '2026-09-23T00:00:00Z',
+        updated: '2026-09-23T00:00:00Z',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(SYNTHESIS) }] }],
+      },
+    });
+    const result = await deliver([job.message]);
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(result.retryMessages).toEqual([]);
+    expect(provider.requests).toHaveLength(1);
+    expect(await jobRow(job.jobId)).toMatchObject({ state: 'failed', failure_kind: 'invalid-output' });
+  });
+
+  it('OpenRouter status-200 invalid envelope settles as invalid-output and HTTP 413 settles as provider failure', async () => {
+    const invalidJob = await seedJob({ provider: 'openrouter' });
+    const invalidEnvelope = installProviderFixture({
+      kind: 'status',
+      status: 200,
+      body: { id: 'gen_invalid', object: 'chat.completion' },
+    });
+    expect((await deliver([invalidJob.message])).explicitAcks).toHaveLength(1);
+    expect(invalidEnvelope.requests).toHaveLength(1);
+    expect(await jobRow(invalidJob.jobId)).toMatchObject({ state: 'failed', failure_kind: 'invalid-output' });
+    vi.restoreAllMocks();
+
+    const oversizedJob = await seedJob({ provider: 'openrouter' });
+    const oversized = installProviderFixture({
+      kind: 'status',
+      status: 413,
+      body: { error: { code: 413, message: 'Payload Too Large' } },
+    });
+    expect((await deliver([oversizedJob.message])).explicitAcks).toHaveLength(1);
+    expect(oversized.requests).toHaveLength(1);
+    expect(await jobRow(oversizedJob.jobId)).toMatchObject({ state: 'failed', failure_kind: 'provider' });
+  });
 });

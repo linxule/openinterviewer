@@ -167,4 +167,44 @@ describe('Installation owner page & Copy study (Slice 24)', () => {
       `/studies/${copiedStudies[0].studyId}/protocol`,
     );
   });
+
+  it('retains the exact pending studyId, idempotencyKey and protocol when retrying Copy study after a lost reply', async () => {
+    const created = createInstallationMemoryFixture('ready');
+    const calls: Array<{ studyId: string; idempotencyKey: string; name: string }> = [];
+    let attempt = 0;
+    const baseSave = created.installationPort.saveRevision.bind(created.installationPort);
+    vi.spyOn(created.installationPort, 'saveRevision').mockImplementation(async (input) => {
+      attempt += 1;
+      calls.push({ studyId: input.studyId, idempotencyKey: input.idempotencyKey, name: input.protocol.name });
+      if (attempt === 1) return { status: 'ambiguous' };
+      return baseSave(input);
+    });
+
+    render(
+      <AccessSessionProvider teamDomain={DEV_INSTALLATION_TEAM_DOMAIN}>
+        <PortsProvider value={created.shellPorts}>
+          <InstallationPortProvider value={created.installationPort}>
+            <ResearcherShell>
+              <InstallationPage port={created.installationPort} />
+            </ResearcherShell>
+          </InstallationPortProvider>
+        </PortsProvider>
+      </AccessSessionProvider>,
+    );
+
+    const copySection = await screen.findByRole('region', { name: 'Copy a study' });
+    fireEvent.change(within(copySection).getByLabelText('New study name'), {
+      target: { value: 'Idempotent copy' },
+    });
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Copy study' }));
+    await screen.findByRole('button', { name: 'Copy study' });
+
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Copy study' }));
+    await screen.findByText(/Copied study as Idempotent copy/);
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1].studyId).toBe(calls[0].studyId);
+    expect(calls[1].idempotencyKey).toBe(calls[0].idempotencyKey);
+    expect(calls[1].name).toBe(calls[0].name);
+  });
 });

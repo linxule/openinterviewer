@@ -19,6 +19,7 @@ export function createMemoryAnalysisPort(
 ): MemoryAnalysisController {
   const canWrite = viewer.role === 'write' || viewer.role === 'owner';
   const savedProtocols: Array<{ studyId: string; projectId?: string; protocol: Protocol }> = [];
+  const followupDraftReceipts = new Map<string, { fingerprint: string; reply: Awaited<ReturnType<AnalysisPlacePort['draftFollowup']>> }>();
 
   const port: AnalysisPlacePort = {
     async listInterviews({ studyId }) {
@@ -182,11 +183,22 @@ export function createMemoryAnalysisPort(
       return { status: 'deleted' };
     },
 
-    async draftFollowup({ studyId, crossCaseId, patternId }) {
+    async draftFollowup({ studyId, crossCaseId, patternId, idempotencyKey }) {
       if (!canWrite) return { status: 'forbidden' };
       const view = dataset.comparisons.find((c) => c.reading.id === crossCaseId);
       const pattern = view?.reading.patterns.find((p) => p.id === patternId);
       if (!view || !pattern) return { status: 'not-found' };
+      const pKey = targetKey({ kind: 'pattern', crossCaseId, patternId });
+      const decision = dataset.decisions.find((d) => targetKey(d.target) === pKey);
+      const effectiveIdea =
+        decision?.target.kind === 'pattern' && decision.change?.kind === 'edit'
+          ? decision.change.text
+          : pattern.centralIdea;
+      const fingerprint = JSON.stringify([studyId, crossCaseId, patternId, effectiveIdea]);
+      const existing = followupDraftReceipts.get(idempotencyKey);
+      if (existing) {
+        return existing.fingerprint === fingerprint ? existing.reply : { status: 'key-reuse' };
+      }
       const suggestion = {
         name: `Follow-up: ${pattern.heading.slice(0, 60)}`,
         researchQuestion: `Why do some students verify generated steps privately while others rely on peer group chats?`,
@@ -197,8 +209,8 @@ export function createMemoryAnalysisPort(
         ],
       };
       const protocol = followupProtocol(dataset.found.current.protocol, studyId, suggestion);
-      return {
-        status: 'generated',
+      const reply = {
+        status: 'generated' as const,
         protocol,
         suggestion,
         execution: {
@@ -207,6 +219,8 @@ export function createMemoryAnalysisPort(
           routedProvider: null,
         },
       };
+      followupDraftReceipts.set(idempotencyKey, { fingerprint, reply });
+      return reply;
     },
 
     async listQuestions({ studyId }) {
@@ -214,24 +228,27 @@ export function createMemoryAnalysisPort(
       return { status: 'answers', answers: [...dataset.answers] };
     },
 
-    async askQuestion({ studyId, question }) {
+    async askQuestion({ studyId, question, interviewIds }) {
       if (!canWrite) return { status: 'forbidden' };
-      if (dataset.interviews.length === 0) return { status: 'empty' };
+      const selected = interviewIds
+        ? dataset.interviews.filter((i) => interviewIds.includes(i.item.id))
+        : dataset.interviews;
+      if (selected.length === 0) return { status: 'empty' };
       const answer: ExplorationAnswer = {
         id: `ask-${dataset.answers.length + 1}`,
         studyId,
         question,
         scope: {
           studyId,
-          selection: {},
-          sources: dataset.interviews.map((i) => ({
+          selection: interviewIds ? { interviewIds: [...interviewIds] } : {},
+          sources: selected.map((i) => ({
             interviewId: i.item.id,
             studyRevision: 3,
             contentHash: 'd'.repeat(64),
           })),
           totalSaved: dataset.interviews.length,
-          selectedCount: dataset.interviews.length,
-          excludedCount: 0,
+          selectedCount: selected.length,
+          excludedCount: dataset.interviews.length - selected.length,
           unknownProfileCount: 0,
           pendingAnalysisCount: 0,
           sourceFingerprint: 'e'.repeat(64),
@@ -253,6 +270,13 @@ export function createMemoryAnalysisPort(
       };
       dataset.answers.unshift(answer);
       return { status: 'answered', answer };
+    },
+
+    async saveQuestion({ studyId, answer }) {
+      if (!canWrite) return { status: 'forbidden' };
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      dataset.answers = [answer, ...dataset.answers.filter((a) => a.id !== answer.id)];
+      return { status: 'saved', answer };
     },
   };
 

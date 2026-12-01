@@ -29,7 +29,7 @@ function effective(id: string, code: PassageCode | null): EffectivePassage {
 describe('effective passages of one interview', () => {
   it('holds a person\'s passage on an interview that has no reading, and the code counts include it', () => {
     const passages = effectivePassages([], [personPassage('person-1', { codeId: 'code-cost' })], []);
-    expect(passages).toEqual([{ id: 'person-1', text: 'marked words', code: { codeId: 'code-cost' } }]);
+    expect(passages).toEqual([{ id: 'person-1', text: 'marked words', code: { codeId: 'code-cost' }, located: true }]);
 
     expect(codeMatrix(codebook, [{ interviewId: 'interview-1', number: 1, passages }])).toEqual([
       { code: { codeId: 'code-delay' }, cells: [[]], interviews: 0 },
@@ -41,16 +41,16 @@ describe('effective passages of one interview', () => {
     const passages = effectivePassages([
       modelPassage('model-1', 'reading-2', { codeId: 'code-delay' }),
       modelPassage('model-2', 'reading-2', { proposed: 'Weather' }),
-      modelPassage('model-3', 'reading-2', null),
+      { ...modelPassage('model-3', 'reading-2', null), span: null },
     ], [personPassage('person-1', null)], [
       decision('model-2', { kind: 'exclude' }),
       decision('model-3', { kind: 'set-code', code: { codeId: 'code-cost' } }),
       decision('person-1', { kind: 'set-code', code: { codeId: 'code-delay' } }),
     ]);
     expect(passages).toEqual([
-      { id: 'model-1', text: 'words', code: { codeId: 'code-delay' } },
-      { id: 'model-3', text: 'words', code: { codeId: 'code-cost' } },
-      { id: 'person-1', text: 'marked words', code: { codeId: 'code-delay' } },
+      { id: 'model-1', text: 'words', code: { codeId: 'code-delay' }, located: true },
+      { id: 'model-3', text: 'words', code: { codeId: 'code-cost' }, located: false },
+      { id: 'person-1', text: 'marked words', code: { codeId: 'code-delay' }, located: true },
     ]);
   });
 });

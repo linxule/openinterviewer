@@ -35,12 +35,15 @@ export async function POST(
     const held = mapReadinessHold(readiness, PAID_CALL_STATES, ROUTE);
     if (held) return held;
 
+    const idempotencyKey = request.headers.get('Idempotency-Key') ?? '';
     const outcome = await generateFollowupFromComparison({
       actor: resolved.actor,
       studyId,
       crossCaseId,
       patternId,
+      idempotencyKey,
       methods: resolved.methods,
+      drafts: resolved.store.followupDraft,
       keys: resolved.keys,
       chargeBudget: () => chargePersonAiBudget(resolved.store, 'followup', resolved.actor),
     });
@@ -48,6 +51,17 @@ export async function POST(
     switch (outcome.status) {
       case 'generated':
         return noStoreJson({ protocol: outcome.protocol, suggestion: outcome.suggestion, execution: outcome.execution });
+      case 'invalid':
+        return noStoreJson({ error: 'Provide a valid request key.' }, 400);
+      case 'key-reuse':
+        return noStoreJson({ error: 'This request key was already used for another finding.' }, 409);
+      case 'in-progress':
+        return noStoreJson({ error: 'This follow-up draft is still running.', inProgress: true }, 409);
+      case 'recovery-required':
+        return noStoreJson(
+          { error: 'The follow-up draft was interrupted before its outcome was confirmed.', recoveryRequired: true },
+          504,
+        );
       case 'not-found':
         return noStoreJson({ error: 'Comparison finding not found.' }, 404);
       case 'forbidden':

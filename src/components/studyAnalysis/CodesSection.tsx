@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { personName } from '@/components/interviews/port';
-import { Button, Code as CodePart, Empty, Facts, Field, Label, Section, useAnnounce, useFocusNext } from '@/components/ui';
+import { Button, Code as CodePart, Empty, Facts, Field, Label, Section, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import type { CodeRow } from '@/lib/reading/passages';
@@ -37,7 +37,6 @@ export function CodesSection({
   onCodeAdded,
   onSelectCode,
 }: CodesSectionProps) {
-  const announce = useAnnounce();
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState('');
   const [definition, setDefinition] = useState('');
@@ -46,9 +45,12 @@ export function CodesSection({
 
   const openButtonRef = useRef<HTMLButtonElement>(null);
   const labelInputRef = useRef<HTMLInputElement>(null);
-  const focusNext = useFocusNext<'open' | 'input'>((target) =>
-    target === 'input' ? labelInputRef.current : openButtonRef.current,
-  );
+  const outcomeRef = useRef<HTMLParagraphElement>(null);
+  const focusNext = useFocusNext<'open' | 'input' | 'outcome'>((target) => {
+    if (target === 'input') return labelInputRef.current;
+    if (target === 'outcome') return outcomeRef.current;
+    return openButtonRef.current;
+  });
 
   const countByCodeId = new Map<string, number>();
   const proposedRows: Array<{ label: string; interviews: number; key: string }> = [];
@@ -75,19 +77,18 @@ export function CodesSection({
     if (reply.status === 'added' || reply.status === 'exists') {
       onCodeAdded(reply.code, reply.people, reply.status === 'added');
       const words = reply.status === 'added' ? S.codes.added(reply.code.label) : S.codes.exists(reply.code.label);
-      setMessage(words);
-      announce(words);
       if (fromForm) {
         setLabel('');
         setDefinition('');
         setAdding(false);
-        focusNext('open');
       }
+      setMessage(words);
+      focusNext('outcome');
       return;
     }
     const words = S.reply[reply.status];
     setMessage(words);
-    announce(words);
+    focusNext('outcome');
   };
 
   const openAction = canWrite && !adding ? (
@@ -221,7 +222,11 @@ export function CodesSection({
         </div>
       ) : null}
 
-      {message ? <p className="max-w-measure font-sans text-meta text-ink-900">{message}</p> : null}
+      {message ? (
+        <p ref={outcomeRef} tabIndex={-1} className="max-w-measure font-sans text-meta text-ink-900">
+          {message}
+        </p>
+      ) : null}
     </Section>
   );
 }

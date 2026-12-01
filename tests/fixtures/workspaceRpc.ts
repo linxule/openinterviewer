@@ -47,6 +47,8 @@ export type WorkspaceRpc =
   | 'listExplorations'
   | 'completeExploration'
   | 'failExploration'
+  | 'reserveFollowupDraft'
+  | 'settleFollowupDraft'
   | 'operatorStatus'
   | 'transitionMaintenance'
   | 'exportBackupPage'

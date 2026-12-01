@@ -131,11 +131,12 @@ export class GeminiProvider implements AIProvider {
     operation: string;
   }) {
     try {
-      return await withProviderDeadline(options.deadlineMs, (signal) =>
+      const response = await withProviderDeadline(options.deadlineMs, (signal) =>
         this.ai.interactions.create({
           model: options.model,
           input: options.input,
           store: false,
+          automatic_continuation: false,
           ...(options.systemInstruction
             ? { system_instruction: options.systemInstruction }
             : {}),
@@ -163,6 +164,13 @@ export class GeminiProvider implements AIProvider {
           maxRetries: 0,
         })
       );
+      if (response.status !== undefined && response.status !== 'completed') {
+        throw new ProviderFailure(
+          'invalid-response',
+          `Gemini ${options.operation} stopped incomplete (${response.status})`,
+        );
+      }
+      return response;
     } catch (error) {
       if (error instanceof ProviderTimeoutError || error instanceof ProviderFailure) throw error;
       throw providerCallError('gemini', options.operation, error);

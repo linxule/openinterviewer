@@ -49,11 +49,13 @@ export async function readOverview(port: OverviewPort, studyId: string): Promise
       (cursor) => port.listInterviews({ studyId, ...(cursor ? { cursor } : {}) }),
       'interviews',
       (page) => page.interviews,
+      (item) => item.id,
     ),
     collectPages(
       (cursor) => port.listLinks({ studyId, ...(cursor ? { cursor } : {}) }),
       'links',
       (page) => page.links,
+      (link) => link.id,
     ),
   ]);
   if (counted.status !== 'counted') return { status: counted.status };

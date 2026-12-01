@@ -100,6 +100,12 @@ export function InstallationPage({ port }: InstallationPageProps) {
   const [copyName, setCopyName] = useState('');
   const [copying, setCopying] = useState(false);
   const [copiedStudy, setCopiedStudy] = useState<{ studyId: string; message: string } | null>(null);
+  const pendingCopyRef = useRef<{
+    signature: string;
+    studyId: string;
+    idempotencyKey: string;
+    protocol: Protocol;
+  } | null>(null);
 
   const [ownerEmail, setOwnerEmail] = useState('');
   const [addingOwner, setAddingOwner] = useState(false);
@@ -390,41 +396,50 @@ export function InstallationPage({ port }: InstallationPageProps) {
     setPageError(null);
     setCopiedStudy(null);
 
-    const sourceRead = await port.readStudy({ studyId: selectedSource.study.id });
-    if (sourceRead.status === 'signed-out') {
-      setCopying(false);
-      signedOut();
-      return;
-    }
-    if (sourceRead.status !== 'found') {
-      setCopying(false);
-      showError(mapFailure(sourceRead.status, S.errors.notFound));
-      return;
+    const signature = JSON.stringify([selectedSource.study.id, selectedDestination.id, wantedName]);
+    let pending = pendingCopyRef.current?.signature === signature ? pendingCopyRef.current : null;
+    if (!pending) {
+      const sourceRead = await port.readStudy({ studyId: selectedSource.study.id });
+      if (sourceRead.status === 'signed-out') {
+        setCopying(false);
+        signedOut();
+        return;
+      }
+      if (sourceRead.status !== 'found') {
+        setCopying(false);
+        showError(mapFailure(sourceRead.status, S.errors.notFound));
+        return;
+      }
+
+      const takenGrounds = (studiesByProject[selectedDestination.id] ?? []).map((s) => s.ground);
+      const baseProtocol = structuredClone(sourceRead.current.protocol);
+      const copiedProtocol: Protocol = {
+        ...baseProtocol,
+        name: wantedName,
+        ground: nextGround(takenGrounds),
+        reading: {
+          ...baseProtocol.reading,
+          codebook: baseProtocol.reading.codebook.map((code) => ({
+            ...code,
+            addedBy: person.id,
+          })),
+        },
+      };
+      pending = {
+        signature,
+        studyId: crypto.randomUUID(),
+        idempotencyKey: `copy-${crypto.randomUUID()}`,
+        protocol: copiedProtocol,
+      };
+      pendingCopyRef.current = pending;
     }
 
-    const takenGrounds = (studiesByProject[selectedDestination.id] ?? []).map((s) => s.ground);
-    const baseProtocol = structuredClone(sourceRead.current.protocol);
-    const copiedProtocol: Protocol = {
-      ...baseProtocol,
-      name: wantedName,
-      ground: nextGround(takenGrounds),
-      reading: {
-        ...baseProtocol.reading,
-        codebook: baseProtocol.reading.codebook.map((code) => ({
-          ...code,
-          addedBy: person.id,
-        })),
-      },
-    };
-
-    const newStudyId = crypto.randomUUID();
-    const idempotencyKey = `copy-${crypto.randomUUID()}`;
     const saveReply = await port.saveRevision({
-      studyId: newStudyId,
+      studyId: pending.studyId,
       expectedRevision: 0,
       projectId: selectedDestination.id,
-      protocol: copiedProtocol,
-      idempotencyKey,
+      protocol: pending.protocol,
+      idempotencyKey: pending.idempotencyKey,
     });
     setCopying(false);
 
@@ -433,13 +448,15 @@ export function InstallationPage({ port }: InstallationPageProps) {
       return;
     }
     if (saveReply.status !== 'saved') {
+      if (saveReply.status === 'key-reused') pendingCopyRef.current = null;
       showError(mapFailure(saveReply.status, S.errors.invalidCopy));
       return;
     }
 
+    pendingCopyRef.current = null;
     focusNext('copied-outcome');
     setCopiedStudy({
-      studyId: newStudyId,
+      studyId: pending.studyId,
       message: S.copy.copiedOutcome(wantedName, selectedDestination.name),
     });
     await load(person);

@@ -68,19 +68,22 @@ describe('6.0 Analysis place UI', () => {
     expect(cellBtn).toBeTruthy();
     expect(within(matrixRegion).getByLabelText('Origin of use, Interview 41: 0 passages')).toBeTruthy();
 
-    // Clicking a matrix cell moves focus to Passages both on first selection and when already selected (no focus-theft trap).
+    // Clicking a matrix cell moves focus to the visible Passages h2 (never sr-only) both on first selection and when already selected.
     fireEvent.click(cellBtn);
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.classList.contains('sr-only')).toBe(false);
     expect(document.activeElement?.textContent).toBe('Passages across interviews');
     cellBtn.focus();
     fireEvent.click(cellBtn);
+    expect(document.activeElement?.tagName).toBe('H2');
     expect(document.activeElement?.textContent).toBe('Passages across interviews');
 
     // Ruling 22 #13: never show a "yours" tally.
     expect(container.textContent?.toLowerCase()).not.toContain('yours');
   });
 
-  it('adds a new code to the codebook and moves focus back to the trigger via useFocusNext', async () => {
-    renderAnalysis('day60', 'editor');
+  it('adds a new code to the codebook and moves focus to the visible outcome via useFocusNext without duplicate live announcement', async () => {
+    const { container } = renderAnalysis('day60', 'editor');
     const codesRegion = await screen.findByRole('region', { name: 'Codes' });
 
     const openBtn = within(codesRegion).getByRole('button', { name: 'Add a code' });
@@ -95,11 +98,14 @@ describe('6.0 Analysis place UI', () => {
     });
     fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add code' }));
 
-    await within(codesRegion).findByText('Added “Bench notebook first” to the codebook.');
+    const outcome = await within(codesRegion).findByText('Added “Bench notebook first” to the codebook.');
     expect(within(codesRegion).getByText('Bench notebook first')).toBeTruthy();
     await waitFor(() => {
-      expect(document.activeElement).toBe(within(codesRegion).getByRole('button', { name: 'Add a code' }));
+      expect(document.activeElement).toBe(outcome);
     });
+    expect(container.querySelector('[aria-live="polite"]')?.textContent ?? '').not.toContain(
+      'Added “Bench notebook first” to the codebook.',
+    );
   });
 
   it('shows who changed a passage first when two people correct the same passage concurrently', async () => {
@@ -402,6 +408,188 @@ describe('6.0 Analysis place UI', () => {
     await within(codesRegion).findByText('“Collaborator code” is already in the codebook.');
     expect(within(codesRegion).getByText('added by Elena Rostova')).toBeTruthy();
     expect(onRefreshStudy).toHaveBeenCalledTimes(1);
+  });
+
+  it('focuses visible per-pattern outcomes on Keep/Edit/Remove and retains idempotent identities on follow-up draft and creation retries', async () => {
+    const draftCalls: Array<{ idempotencyKey: string; patternId: string }> = [];
+    const saveCalls: Array<{ studyId: string; idempotencyKey: string; name: string }> = [];
+    let draftAttempt = 0;
+    let saveAttempt = 0;
+
+    const { container } = renderAnalysis('day60', 'owner', {
+      wrapPort: (base) => ({
+        ...base,
+        async draftFollowup(input) {
+          draftAttempt += 1;
+          draftCalls.push({ idempotencyKey: input.idempotencyKey, patternId: input.patternId });
+          if (draftAttempt === 1) return { status: 'unavailable' };
+          return base.draftFollowup(input);
+        },
+        async saveRevision(input) {
+          saveAttempt += 1;
+          saveCalls.push({ studyId: input.studyId, idempotencyKey: input.idempotencyKey, name: input.protocol.name });
+          if (saveAttempt === 1) return { status: 'ambiguous' };
+          return base.saveRevision(input);
+        },
+      }),
+    });
+
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+
+    // Pattern 2 starts unaccepted ("Suggested finding"): clicking Keep removes Keep button and focuses "Finding kept."
+    const keepButtons = within(comparisons).getAllByRole('button', { name: 'Keep' });
+    fireEvent.click(keepButtons[0]);
+    const keptOutcome = await within(comparisons).findByText('Finding kept.');
+    await waitFor(() => expect(document.activeElement).toBe(keptOutcome));
+    expect(container.querySelector('[aria-live="polite"]')?.textContent ?? '').not.toContain('Finding kept.');
+
+    // Edit finding -> Save finding -> focuses "Finding updated."
+    fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Edit' })[0]);
+    const ideaInput = await within(comparisons).findByLabelText('Central idea');
+    fireEvent.change(ideaInput, { target: { value: 'Edited finding idea.' } });
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Save finding' }));
+    const updatedOutcome = await within(comparisons).findByText('Finding updated.');
+    await waitFor(() => expect(document.activeElement).toBe(updatedOutcome));
+
+    // Remove finding -> focuses "Finding removed."
+    fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Remove' })[1]);
+    const removedOutcome = await within(comparisons).findByText('Finding removed.');
+    await waitFor(() => expect(document.activeElement).toBe(removedOutcome));
+
+    // Follow-up draft retry retains idempotencyKey across lost reply
+    fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Start a follow-up study' })[0]);
+    await within(comparisons).findByText('Could not reach the study store. Try again.');
+    fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Start a follow-up study' })[0]);
+    await within(comparisons).findByLabelText('Study name');
+    expect(draftCalls).toHaveLength(2);
+    expect(draftCalls[1].idempotencyKey).toBe(draftCalls[0].idempotencyKey);
+
+    // Follow-up study creation retry retains exact studyId, idempotencyKey and protocol
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Create follow-up study' }));
+    await within(comparisons).findByText('Could not confirm whether that change was saved.');
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Create follow-up study' }));
+    const createdOutcome = await within(comparisons).findByText(/Created follow-up study/);
+    await waitFor(() => expect(document.activeElement).toBe(createdOutcome));
+    expect(saveCalls).toHaveLength(2);
+    expect(saveCalls[1].studyId).toBe(saveCalls[0].studyId);
+    expect(saveCalls[1].idempotencyKey).toBe(saveCalls[0].idempotencyKey);
+    expect(saveCalls[1].name).toBe(saveCalls[0].name);
+  });
+
+  it('distinguishes failed Ask loads from empty notebooks, handles unsaved answers honestly with save-only recovery, supports >100 interview narrowing, and slices astral-plane emoji citations cleanly', async () => {
+    let failList = true;
+    const askCalls: Array<{ idempotencyKey: string; interviewIds?: readonly string[] }> = [];
+    let saveCalls = 0;
+
+    const { unmount } = renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        // Put astral-plane emoji in Interview 3 turn 2 and Interview 12 turn 2 (trailing word)
+        const int3 = dataset.interviews.find((i) => i.item.id === 'int-3')!;
+        if (int3.transcript.kind === 'turns') {
+          int3.transcript.turns[1] = { ...int3.transcript.turns[1], text: '👋 hello world' };
+        }
+        const int12 = dataset.interviews.find((i) => i.item.id === 'int-12')!;
+        if (int12.transcript.kind === 'turns') {
+          int12.transcript.turns[1] = { ...int12.transcript.turns[1], text: '👋 hello' };
+        }
+        dataset.answers[0].result!.findings[0].supporting = [
+          { interviewId: 'int-3', turnIndex: 2, quote: 'hello' },
+          { interviewId: 'int-12', turnIndex: 2, quote: 'hello' },
+        ];
+      },
+      wrapPort: (base) => ({
+        ...base,
+        async listQuestions(input) {
+          if (failList) return { status: 'unavailable' };
+          return base.listQuestions(input);
+        },
+        async askQuestion(input) {
+          askCalls.push({ idempotencyKey: input.idempotencyKey, interviewIds: input.interviewIds });
+          const res = await base.askQuestion(input);
+          if (res.status === 'answered') {
+            return { status: 'answered', answer: res.answer, unsaved: true };
+          }
+          return res;
+        },
+        async saveQuestion(input) {
+          saveCalls += 1;
+          return base.saveQuestion(input);
+        },
+      }),
+    });
+
+    await screen.findByRole('region', { name: 'Codes' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    const askRegion = await screen.findByRole('region', { name: 'Ask about whole transcripts' });
+
+    // Failed list load shows error notice + Try again, NOT "No saved transcript questions yet."
+    expect(within(askRegion).getByText('Saved transcript questions could not be loaded right now.')).toBeTruthy();
+    expect(within(askRegion).queryByText('No saved transcript questions yet.')).toBeNull();
+
+    failList = false;
+    fireEvent.click(within(askRegion).getByRole('button', { name: 'Try again' }));
+    await within(askRegion).findByText('When do participants mention tutors, lab partners or classmates?');
+
+    // Emoji citations slice exact 'hello' from both '👋 hello world' and '👋 hello' without shifting or throwing!
+    fireEvent.click(within(askRegion).getByRole('button', { name: '3.t2' }));
+    fireEvent.click(within(askRegion).getByRole('button', { name: '12.t2' }));
+    expect(within(askRegion).getAllByText('hello')).toHaveLength(2);
+
+    // Unsaved answer does NOT announce "Answer saved.", shows "Not yet saved" + "Save answer", and saves without calling askQuestion again!
+    fireEvent.change(within(askRegion).getByLabelText('Question'), {
+      target: { value: 'Unsaved test question?' },
+    });
+    fireEvent.click(within(askRegion).getByRole('button', { name: 'Ask transcripts' }));
+    const unsavedMsg = await within(askRegion).findByText(
+      'Answer ready, not yet saved. Save it before leaving this page.',
+    );
+    await waitFor(() => expect(document.activeElement).toBe(unsavedMsg));
+    expect(within(askRegion).queryByText('Answer saved.')).toBeNull();
+    expect(within(askRegion).getByText(/Not yet saved/)).toBeTruthy();
+
+    fireEvent.click(within(askRegion).getByRole('button', { name: 'Save answer' }));
+    const savedMsg = await within(askRegion).findByText('Answer saved.');
+    await waitFor(() => expect(document.activeElement).toBe(savedMsg));
+    expect(saveCalls).toBe(1);
+    expect(askCalls).toHaveLength(1);
+    unmount();
+
+    // >100 interviews: defaults to 100 selected and sends narrowed interviewIds
+    const oversizedAskCalls: Array<readonly string[] | undefined> = [];
+    renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        const template = dataset.interviews[0];
+        while (dataset.interviews.length < 101) {
+          const n = dataset.interviews.length + 50;
+          dataset.interviews.push({
+            ...template,
+            item: { ...template.item, id: `int-extra-${n}`, number: n },
+            readings: [],
+            passages: [],
+          });
+        }
+      },
+      wrapPort: (base) => ({
+        ...base,
+        async askQuestion(input) {
+          oversizedAskCalls.push(input.interviewIds);
+          return base.askQuestion(input);
+        },
+      }),
+    });
+
+    await screen.findByRole('region', { name: 'Codes' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    const bigAsk = await screen.findByRole('region', { name: 'Ask about whole transcripts' });
+    expect(within(bigAsk).getByText('100 of 101 interviews')).toBeTruthy();
+
+    fireEvent.change(within(bigAsk).getByLabelText('Question'), {
+      target: { value: 'Narrowed 100-interview question?' },
+    });
+    fireEvent.click(within(bigAsk).getByRole('button', { name: 'Ask transcripts' }));
+    await within(bigAsk).findByText('Narrowed 100-interview question?');
+    expect(oversizedAskCalls).toHaveLength(1);
+    expect(oversizedAskCalls[0]).toHaveLength(100);
   });
 });
 

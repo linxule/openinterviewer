@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Actor } from '@/lib/people/types';
-import type { ExportItem, ProjectView, WorkspaceMethods } from '@/lib/storage/methods';
+import type { ExportItem, ExportItemPartCursor, ProjectView, WorkspaceMethods } from '@/lib/storage/methods';
 import { ExportSnapshotChangedError } from '../interviewExport';
 import { ExportStorageUnavailableError } from '../studyTranscriptsSource';
 export { ExportSnapshotChangedError, ExportStorageUnavailableError };
@@ -67,6 +67,30 @@ export type SingleStudyFormat =
   | 'codes-csv'
   | 'memos-csv';
 
+function partCursorAdvances(prev: ExportItemPartCursor, next: ExportItemPartCursor): boolean {
+  if (next.interviewNumber !== prev.interviewNumber) return false;
+  const a = [prev.turnOffset, prev.readingOffset, prev.passageOffset, prev.decisionOffset, prev.memoOffset];
+  const b = [next.turnOffset, next.readingOffset, next.passageOffset, next.decisionOffset, next.memoOffset];
+  for (let i = 0; i < a.length; i += 1) {
+    if (b[i] > a[i]) return true;
+    if (b[i] < a[i]) return false;
+  }
+  return false;
+}
+
+function mergeExportItemPart(target: ExportItem, part: ExportItem): void {
+  if (target.transcript.kind === 'turns' && part.transcript.kind === 'turns') {
+    target.transcript = {
+      ...target.transcript,
+      turns: [...target.transcript.turns, ...part.transcript.turns],
+    };
+  }
+  target.readings.push(...part.readings);
+  target.passages.push(...part.passages);
+  target.decisions.push(...part.decisions);
+  target.memos.push(...part.memos);
+}
+
 /**
  * Walks every interview of `studyId` in ascending `number` order against
  * `snapshot`, throwing `ExportSnapshotChangedError` if the study changed or
@@ -81,17 +105,26 @@ export async function* iterateStudyExportPages(
   pageSize = EXPORT_V6_DEFAULT_PAGE_SIZE,
 ): AsyncGenerator<ExportItem[]> {
   let cursor: number | null = null;
+  let partCursor: ExportItemPartCursor | undefined;
+  let pendingItem: ExportItem | null = null;
+  let partCount = 0;
   let emitted = 0;
   let lastNumber = 0;
-  const maxPages = expectedCount + 2;
+  const maxOuterPages = expectedCount + 2;
+  let outerPages = 0;
 
-  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+  while (outerPages < maxOuterPages) {
+    if (partCursor === undefined) {
+      outerPages += 1;
+    }
     const reply = await port.readExportInterviews({
       actor,
       studyId,
       cursor,
       maximum: pageSize,
       expectedSnapshot: snapshot,
+      paged: true,
+      ...(partCursor ? { partCursor } : {}),
     });
     if (reply.status === 'changed' || reply.status === 'not-found' || reply.status === 'forbidden') {
       throw new ExportSnapshotChangedError();
@@ -99,6 +132,70 @@ export async function* iterateStudyExportPages(
     if (reply.status !== 'page') {
       throw new ExportStorageUnavailableError();
     }
+
+    if (pendingItem !== null) {
+      if (
+        reply.items.length !== 1
+        || reply.items[0].interview.id !== pendingItem.interview.id
+        || reply.items[0].interview.number !== pendingItem.interview.number
+      ) {
+        throw new ExportStorageUnavailableError();
+      }
+      mergeExportItemPart(pendingItem, reply.items[0]);
+      if (reply.nextPartCursor !== undefined) {
+        partCount += 1;
+        if (partCount > 256 || !partCursor || !partCursorAdvances(partCursor, reply.nextPartCursor)) {
+          throw new ExportStorageUnavailableError();
+        }
+        partCursor = reply.nextPartCursor;
+        continue;
+      }
+      const completed = pendingItem;
+      pendingItem = null;
+      partCursor = undefined;
+      partCount = 0;
+      lastNumber = completed.interview.number;
+      emitted += 1;
+      if (emitted > expectedCount) {
+        throw new ExportSnapshotChangedError();
+      }
+      yield [completed];
+      if (reply.nextCursor === null) {
+        if (emitted !== expectedCount) throw new ExportSnapshotChangedError();
+        return;
+      }
+      if (reply.nextCursor !== lastNumber) {
+        throw new ExportStorageUnavailableError();
+      }
+      cursor = reply.nextCursor;
+      continue;
+    }
+
+    if (reply.nextPartCursor !== undefined) {
+      if (
+        reply.items.length !== 1
+        || reply.items[0].interview.studyId !== studyId
+        || reply.items[0].interview.number <= lastNumber
+        || reply.nextPartCursor.interviewNumber !== reply.items[0].interview.number
+      ) {
+        throw new ExportStorageUnavailableError();
+      }
+      const firstPart = reply.items[0];
+      pendingItem = {
+        ...firstPart,
+        transcript: firstPart.transcript.kind === 'turns'
+          ? { ...firstPart.transcript, turns: [...firstPart.transcript.turns] }
+          : firstPart.transcript,
+        readings: [...firstPart.readings],
+        passages: [...firstPart.passages],
+        decisions: [...firstPart.decisions],
+        memos: [...firstPart.memos],
+      };
+      partCursor = reply.nextPartCursor;
+      partCount = 1;
+      continue;
+    }
+
     for (const item of reply.items) {
       if (item.interview.studyId !== studyId || item.interview.number <= lastNumber) {
         throw new ExportStorageUnavailableError();
@@ -130,7 +227,7 @@ export async function verifyStudySnapshot(
   studyId: string,
   snapshot: string,
 ): Promise<void> {
-  const reply = await port.readExportStudy({ actor, studyId, expectedSnapshot: snapshot });
+  const reply = await port.readExportStudy({ actor, studyId, expectedSnapshot: snapshot, verifyOnly: true });
   if (reply.status === 'changed' || reply.status === 'not-found' || reply.status === 'forbidden') {
     throw new ExportSnapshotChangedError();
   }

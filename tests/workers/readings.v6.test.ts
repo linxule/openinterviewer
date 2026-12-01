@@ -13,12 +13,16 @@ import { testEnv, workspaceStub } from './helpers';
 import {
   captureQueue,
   deliver,
+  GATEWAY_ENV,
   installProviderFixture,
   PROVIDER_MODELS,
   type QueueCapture,
 } from './jobFixtures';
+import { resolveProviderRoute } from '../../src/lib/providers/endpoint';
 import { CODE, OTHER_CODE, STUDY, seedInterview, seedWorkspace } from './marksFixtures';
-import { EDITOR, OWNER, READER, asPerson } from './peopleFixtures';
+import { EDITOR, OWNER, READER, ROOT, asPerson } from './peopleFixtures';
+import { createDurableWorkspaceMethods, createDurableWorkspaceStore } from '../../src/lib/storage/durableObject';
+import { askWholeTranscripts, generateFollowupFromComparison, listTranscriptQuestions } from '../../src/lib/reading/studyActions';
 
 let queue: QueueCapture;
 
@@ -667,6 +671,361 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     expect(await count('passages')).toBe(0);
     expect(await count('exploration_answers')).toBe(0);
     expect(targetKey({ kind: 'interview', interviewId: 'int-started' })).toBe('["interview","int-started"]');
+    await assertCleanReferences();
+  });
+
+  it('cancels claimed and started cross-case comparisons when a source interview is deleted so deleted words are neither sent nor attached', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-cc-1', [{ i: 'Q?' }, { p: 'Sensitive participant words.' }], { number: 1 });
+    await seedCleanInterview('int-cc-2', [{ i: 'Q?' }, { p: 'Second participant words.' }], { number: 2 });
+    await stub.addPassage({ actor: OWNER, interviewId: 'int-cc-1', span: { turn: 2, start: 0, end: 28 }, code: { codeId: CODE.id }, now: T0 });
+    await stub.addPassage({ actor: OWNER, interviewId: 'int-cc-2', span: { turn: 2, start: 0, end: 25 }, code: { codeId: CODE.id }, now: T0 });
+
+    const claimedReq = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-cc-1'],
+      idempotencyKey: 'cc_delete_claimed_00000001',
+      budget: BUDGET,
+      now: T0 + 1,
+    });
+    expect(claimedReq.status).toBe('accepted');
+    if (claimedReq.status !== 'accepted') return;
+
+    const claimed = await stub.claimRun({
+      runId: claimedReq.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_cc_claimed_0000001',
+      now: Date.now(),
+    });
+    expect(claimed.status).toBe('claimed');
+
+    // Delete the sole source interview after claimRun, before startRun: startRun must refuse!
+    expect(await stub.deleteInterview({ actor: EDITOR, interviewId: 'int-cc-1', now: T0 + 2 })).toEqual({ status: 'deleted' });
+    expect(
+      await stub.startRun({
+        runId: claimedReq.runId,
+        recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+        claimNonce: 'nonce_cc_claimed_0000001',
+        requiredRemainingMs: 1_000,
+        now: Date.now(),
+      }),
+    ).toEqual({ status: 'stale' });
+
+    // Now test deleting a source interview while a cross-case comparison is already started: settleRun must refuse!
+    const startedReq = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-cc-2'],
+      idempotencyKey: 'cc_delete_started_00000002',
+      budget: BUDGET,
+      now: T0 + 3,
+    });
+    expect(startedReq.status).toBe('accepted');
+    if (startedReq.status !== 'accepted') return;
+
+    await stub.claimRun({
+      runId: startedReq.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_cc_started_0000002',
+      now: Date.now(),
+    });
+    expect(
+      await stub.startRun({
+        runId: startedReq.runId,
+        recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+        claimNonce: 'nonce_cc_started_0000002',
+        requiredRemainingMs: 1_000,
+        now: Date.now(),
+      }),
+    ).toMatchObject({ status: 'started' });
+
+    expect(await stub.deleteInterview({ actor: EDITOR, interviewId: 'int-cc-2', now: T0 + 4 })).toEqual({ status: 'deleted' });
+    expect(
+      await stub.settleRun({
+        runId: startedReq.runId,
+        recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+        claimNonce: 'nonce_cc_started_0000002',
+        now: Date.now(),
+        outcome: {
+          kind: 'crossCase',
+          reading: {
+            patterns: [{ id: '1', heading: 'Ghost pattern', centralIdea: 'From deleted interview.', supporting: [], challenging: [] }],
+            divergences: [],
+            limitations: [],
+          },
+          execution: { release: '6.0.0', model: 'claude-sonnet-4-6', routedProvider: null },
+        },
+      }),
+    ).toEqual({ status: 'stale' });
+    expect(await count('cross_case_readings')).toBe(0);
+    await assertCleanReferences();
+  });
+
+  it('reuses an active cross-case comparison only for an identical frozen input and returns busy without consuming a disjoint cohort key', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-cohort-a', [{ i: 'Q?' }, { p: 'Cohort A words.' }], { number: 1 });
+    await seedCleanInterview('int-cohort-b', [{ i: 'Q?' }, { p: 'Cohort B words.' }], { number: 2 });
+    expect(await stub.addPassage({ actor: OWNER, interviewId: 'int-cohort-a', span: { turn: 2, start: 0, end: 15 }, code: { codeId: CODE.id }, now: T0 })).toMatchObject({ status: 'added' });
+    expect(await stub.addPassage({ actor: OWNER, interviewId: 'int-cohort-b', span: { turn: 2, start: 0, end: 15 }, code: { codeId: CODE.id }, now: T0 })).toMatchObject({ status: 'added' });
+
+    const reqA = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-cohort-a'],
+      idempotencyKey: 'cc_cohort_a_key_000000001',
+      budget: BUDGET,
+      now: T0 + 1,
+    });
+    expect(reqA.status).toBe('accepted');
+    if (reqA.status !== 'accepted') return;
+
+    // Identical cohort + frozen passages with a new key reuses the active run.
+    const sameCohort = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-cohort-a'],
+      idempotencyKey: 'cc_cohort_a_dup_000000002',
+      budget: BUDGET,
+      now: T0 + 2,
+    });
+    expect(sameCohort).toEqual({ status: 'existing', runId: reqA.runId });
+
+    // Disjoint cohort B while A is pending returns busy and does NOT consume B's key!
+    const reqBWhileBusy = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-cohort-b'],
+      idempotencyKey: 'cc_cohort_b_key_000000003',
+      budget: BUDGET,
+      now: T0 + 3,
+    });
+    expect(reqBWhileBusy).toEqual({ status: 'busy' });
+
+    // Complete A, then replay B with the exact same key: B now starts its own run!
+    installProviderFixture({
+      kind: 'success',
+      synthesis: { patterns: [], divergences: [], limitations: [] },
+    });
+    await makeDueNow(reqA.runId);
+    await deliver([await dispatchNextRun()]);
+
+    const reqBAfter = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-cohort-b'],
+      idempotencyKey: 'cc_cohort_b_key_000000003',
+      budget: BUDGET,
+      now: T0 + 10,
+    });
+    expect(reqBAfter.status).toBe('accepted');
+    if (reqBAfter.status === 'accepted') {
+      expect(reqBAfter.runId).not.toBe(reqA.runId);
+    }
+    await assertCleanReferences();
+  });
+
+  it('reserves, completes and reloads Ask answers on a native 6.0 study and preserves sample fixture fences on deleteInterview', async () => {
+    const settings = {
+      namespace: testEnv.WORKSPACE_STORE,
+      workspaceId: testEnv.WORKSPACE_ID,
+      jurisdiction: '' as const,
+      rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
+    };
+    const methods = createDurableWorkspaceMethods(settings);
+    const store = createDurableWorkspaceStore(settings);
+
+    await seedCleanInterview('int-ask-1', [{ i: 'What broke?' }, { p: 'The handoff broke every Tuesday.' }], { number: 1 });
+    installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        answer: 'Tuesday handoffs broke.',
+        findings: [],
+        limitations: ['Single interview.'],
+      },
+    });
+
+    const route = resolveProviderRoute({ ...testEnv, ...GATEWAY_ENV });
+    if (!route.ok) throw new Error('expected valid route');
+    const asked = await askWholeTranscripts({
+      actor: EDITOR,
+      studyId: STUDY,
+      question: 'What broke during the week?',
+      idempotencyKey: 'ask_native_v6_key_00000001',
+      methods,
+      notebook: store.exploration,
+      keys: {
+        anthropicApiKey: 'sk-ant-synthetic',
+        openaiApiKey: 'sk-oai-synthetic',
+        geminiApiKey: 'sk-gem-synthetic',
+        openrouterApiKey: 'sk-or-synthetic',
+        route: route.route,
+      },
+      chargeBudget: async () => ({ status: 'admitted' }),
+    });
+    expect(asked).toMatchObject({
+      status: 'answered',
+      answer: { status: 'complete', result: { answer: 'Tuesday handoffs broke.' } },
+    });
+
+    const listed = await listTranscriptQuestions({
+      actor: READER,
+      studyId: STUDY,
+      methods,
+      notebook: store.exploration,
+    });
+    expect(listed).toMatchObject({
+      status: 'answers',
+      answers: [{ question: 'What broke during the week?', status: 'complete' }],
+    });
+
+    // Seed sample study, delete one sample fixture interview, clear sample study, and re-seed immediately!
+    const seeded = await methods.seedSampleStudy({ actor: ROOT, now: T0 + 20 });
+    expect(seeded.status).toBe('seeded');
+    if (seeded.status !== 'seeded') throw new Error('expected seeded sample study');
+    const sampleList = await methods.listInterviews({ actor: ROOT, studyId: seeded.studyId });
+    expect(sampleList.status).toBe('interviews');
+    if (sampleList.status !== 'interviews') throw new Error('expected sample interviews');
+    expect(
+      await methods.deleteInterview({ actor: ROOT, interviewId: sampleList.interviews[0].id, now: T0 + 21 }),
+    ).toEqual({ status: 'deleted' });
+    expect(await methods.clearSampleStudy({ actor: ROOT, now: T0 + 22 })).toEqual({ status: 'cleared' });
+    expect(await methods.seedSampleStudy({ actor: ROOT, now: T0 + 23 })).toMatchObject({ status: 'seeded' });
+    await assertCleanReferences();
+  });
+
+  it('drafts a follow-up study from the researcher-edited finding and replays idempotently without a second charge or provider call', async () => {
+    const settings = {
+      namespace: testEnv.WORKSPACE_STORE,
+      workspaceId: testEnv.WORKSPACE_ID,
+      jurisdiction: '' as const,
+      rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
+    };
+    const methods = createDurableWorkspaceMethods(settings);
+    const store = createDurableWorkspaceStore(settings);
+    const stub = workspaceStub();
+    const route = resolveProviderRoute({ ...testEnv, ...GATEWAY_ENV });
+    if (!route.ok) throw new Error('expected valid route');
+    const keys = {
+      anthropicApiKey: 'sk-ant-synthetic',
+      openaiApiKey: 'sk-oai-synthetic',
+      geminiApiKey: 'sk-gem-synthetic',
+      openrouterApiKey: 'sk-or-synthetic',
+      route: route.route,
+    };
+
+    await seedCleanInterview('int-fu-1', [{ i: 'Q?' }, { p: 'I check equations on paper.' }], { number: 1 });
+    await stub.addPassage({ actor: OWNER, interviewId: 'int-fu-1', span: { turn: 2, start: 0, end: 27 }, code: { codeId: CODE.id }, now: T0 });
+    const ccReq = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-fu-1'],
+      idempotencyKey: 'cc_for_followup_000000001',
+      budget: BUDGET,
+      now: T0 + 1,
+    });
+    if (ccReq.status !== 'accepted') throw new Error('expected accepted');
+
+    installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        patterns: [
+          { heading: 'Paper checking', centralIdea: 'Original model central idea.', supporting: ['1.1'], challenging: [] },
+          { heading: 'Second pattern', centralIdea: 'Another idea.', supporting: ['1.1'], challenging: [] },
+        ],
+        divergences: [],
+        limitations: [],
+      },
+    });
+    await makeDueNow(ccReq.runId);
+    await deliver([await dispatchNextRun()]);
+
+    const listed = await methods.listCrossCaseReadings({ actor: EDITOR, studyId: STUDY });
+    if (listed.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    const crossCaseId = listed.readings[0].reading.id;
+
+    // Researcher edits pattern '1'
+    expect(
+      await methods.setDecision({
+        actor: EDITOR,
+        target: { kind: 'pattern', crossCaseId, patternId: '1' },
+        change: { kind: 'edit', text: 'Researcher replacement central idea.' },
+        expectedVersion: 0,
+        now: T0 + 5,
+      }),
+    ).toEqual({ status: 'saved', version: 1 });
+
+    vi.restoreAllMocks();
+    const followupProvider = installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        name: 'Paper verification follow-up',
+        researchQuestion: 'Why do engineers verify on paper?',
+        coreQuestions: ['Question one?', 'Question two?', 'Question three?'],
+      },
+    });
+
+    let charges = 0;
+    const first = await generateFollowupFromComparison({
+      actor: EDITOR,
+      studyId: STUDY,
+      crossCaseId,
+      patternId: '1',
+      idempotencyKey: 'followup_draft_key_000001',
+      methods,
+      drafts: store.followupDraft,
+      keys,
+      chargeBudget: async () => {
+        charges += 1;
+        return { status: 'admitted' };
+      },
+    });
+    expect(first).toMatchObject({
+      status: 'generated',
+      protocol: { name: 'Paper verification follow-up', parentStudyId: STUDY },
+    });
+    expect(charges).toBe(1);
+    expect(followupProvider.requests).toHaveLength(1);
+    expect(JSON.stringify(followupProvider.requests[0].body)).toContain('Researcher replacement central idea.');
+    expect(JSON.stringify(followupProvider.requests[0].body)).not.toContain('Original model central idea.');
+
+    // Replay with the same idempotencyKey -> zero additional charges and zero additional provider requests!
+    const replayed = await generateFollowupFromComparison({
+      actor: EDITOR,
+      studyId: STUDY,
+      crossCaseId,
+      patternId: '1',
+      idempotencyKey: 'followup_draft_key_000001',
+      methods,
+      drafts: store.followupDraft,
+      keys,
+      chargeBudget: async () => {
+        charges += 1;
+        return { status: 'admitted' };
+      },
+    });
+    expect(replayed).toEqual(first);
+    expect(charges).toBe(1);
+    expect(followupProvider.requests).toHaveLength(1);
+
+    // Reusing the same idempotencyKey on a different finding -> key-reuse!
+    const reused = await generateFollowupFromComparison({
+      actor: EDITOR,
+      studyId: STUDY,
+      crossCaseId,
+      patternId: '2',
+      idempotencyKey: 'followup_draft_key_000001',
+      methods,
+      drafts: store.followupDraft,
+      keys,
+      chargeBudget: async () => {
+        charges += 1;
+        return { status: 'admitted' };
+      },
+    });
+    expect(reused).toEqual({ status: 'key-reuse' });
+    expect(charges).toBe(1);
+    expect(followupProvider.requests).toHaveLength(1);
     await assertCleanReferences();
   });
 });

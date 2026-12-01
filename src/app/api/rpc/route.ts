@@ -85,6 +85,7 @@ function replyHttpStatus(status: string): number {
     case 'not-empty':
     case 'quota-exceeded':
     case 'state-changed':
+    case 'busy':
     case 'empty':
       return 409;
     case 'too-long':

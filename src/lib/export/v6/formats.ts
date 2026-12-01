@@ -81,6 +81,7 @@ export interface StudyExportContext {
   study: FoundExportStudy;
   peopleById: ReadonlyMap<string, Person>;
   revisionsByNumber: ReadonlyMap<number, StudyRevision>;
+  codeLabelsByRevision: ReadonlyMap<number, ReadonlyMap<string, string>>;
   codeLabelsById: ReadonlyMap<string, string>;
   codesInOrder: ExportCodeEntry[];
 }
@@ -142,17 +143,29 @@ export function buildStudyExportContext(found: FoundExportStudy): StudyExportCon
   for (const code of currentRevision?.protocol.reading.codebook ?? []) pushCode(code);
   for (const code of latestCode.values()) pushCode(code);
 
+  const codeLabelsByRevision = new Map<number, ReadonlyMap<string, string>>(
+    found.revisions.map((rev) => [
+      rev.revision,
+      new Map(rev.protocol.reading.codebook.map((code) => [code.id, code.label])),
+    ]),
+  );
   const codeLabelsById = new Map(codesInOrder.map((code) => [code.id, code.label]));
-  return { study: found, peopleById, revisionsByNumber, codeLabelsById, codesInOrder };
+  return { study: found, peopleById, revisionsByNumber, codeLabelsByRevision, codeLabelsById, codesInOrder };
+}
+
+function truncateCodePoints(value: string, maxCodePoints: number): string {
+  return Array.from(value).slice(0, maxCodePoints).join('');
 }
 
 export function slugifyExportName(raw: string, fallbackPrefix: string, id: string): string {
-  const clean = (raw || '')
-    .normalize('NFKC')
-    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 72);
+  const clean = truncateCodePoints(
+    (raw || '')
+      .normalize('NFKC')
+      .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    72,
+  );
   const ascii = clean
     .normalize('NFKD')
     .replace(/[^\x20-\x7e]/g, '')
@@ -163,12 +176,14 @@ export function slugifyExportName(raw: string, fallbackPrefix: string, id: strin
 }
 
 export function exportContentDisposition(rawName: string, fallbackPrefix: string, id: string, suffix: string): string {
-  const clean = (rawName || '')
-    .normalize('NFKC')
-    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 72);
+  const clean = truncateCodePoints(
+    (rawName || '')
+      .normalize('NFKC')
+      .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    72,
+  );
   const ascii = slugifyExportName(rawName, fallbackPrefix, id);
   const fallback = `${ascii}${suffix}`;
   const utf8 = `${clean || `${fallbackPrefix}-${id.slice(0, 8)}`}${suffix}`;
@@ -331,6 +346,7 @@ export interface ExportTurnEntry {
   execution: Execution | null;
   covered?: string[];
   revisit?: number[];
+  profile?: ProfileUpdate[];
   concludes?: boolean;
 }
 
@@ -465,12 +481,13 @@ function foldV6Profile(turns: readonly Turn[], revision: StudyRevision | undefin
 function resolveCodeParts(
   code: PassageCode | null,
   codeLabelsById: ReadonlyMap<string, string>,
+  fallbackLabelsById?: ReadonlyMap<string, string>,
 ): { codeId: string | null; label: string | null; proposed: string | null } {
   if (!code) return { codeId: null, label: null, proposed: null };
   if ('codeId' in code) {
     return {
       codeId: code.codeId,
-      label: codeLabelsById.get(code.codeId) ?? code.codeId,
+      label: codeLabelsById.get(code.codeId) ?? fallbackLabelsById?.get(code.codeId) ?? code.codeId,
       proposed: null,
     };
   }
@@ -533,6 +550,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
           execution: turn.execution,
           covered: turn.covered,
           revisit: turn.revisit,
+          profile: turn.profile,
           concludes: turn.concludes,
         };
       }
@@ -602,6 +620,9 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   const readingGenerationById = new Map<string, number | null>(
     item.readings.map((reading) => [reading.id, reading.generation ?? null]),
   );
+  const readingSpecRevisionById = new Map<string, number | null>(
+    item.readings.map((reading) => [reading.id, reading.specRevision ?? null]),
+  );
   const pinnedReading: ExportReading | null = item.readings.at(-1) ?? null;
 
   const decisionByPassageId = new Map<string, ResearcherDecision>();
@@ -618,7 +639,11 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   const computedEffective = effectivePassages(pinnedModelPassages, personPassages, item.decisions);
 
   const projectedPassages: ExportPassageEntry[] = item.passages.map((passage: Passage) => {
-    const orig = resolveCodeParts(passage.code, ctx.codeLabelsById);
+    const pinnedRevision = passage.source === 'reading'
+      ? (readingSpecRevisionById.get(passage.readingId) ?? null)
+      : null;
+    const pinnedLabels = pinnedRevision !== null ? ctx.codeLabelsByRevision.get(pinnedRevision) : undefined;
+    const orig = resolveCodeParts(passage.code, pinnedLabels ?? ctx.codeLabelsById, ctx.codeLabelsById);
     const decision = decisionByPassageId.get(passage.id);
     const isSuperseded = passage.source === 'reading' && passage.readingId !== pinnedReading?.id;
     let effectiveStatus: ExportPassageEntry['effectiveStatus'] = 'active';
@@ -892,7 +917,9 @@ export function buildStudyMetadataObject(ctx: StudyExportContext, exportedAt: Da
       requestedModel: view.model ?? null,
       execution: view.execution ?? null,
       completedAt: isoUtc(view.completedAt),
+      deletedInterviews: view.deletedInterviews ?? 0,
       sources: view.sources,
+      passages: view.passages ?? [],
       patterns: view.reading.patterns.map((pattern) => {
         const dec = patternDecisions.get(targetKey({ kind: 'pattern', crossCaseId: view.reading.id, patternId: pattern.id }));
         return {

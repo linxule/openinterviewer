@@ -151,10 +151,21 @@ export function classifyProviderError(
   }
   const status = errorStatus(err);
   if (status !== undefined) {
+    if (status >= 200 && status < 300) {
+      return new ProviderFailure('invalid-response', `${provider} ${operation} returned an invalid response envelope`, err);
+    }
     if (status === 429) {
       return new ProviderFailure('rate-limited', `${provider} ${operation} was rate limited`, err);
     }
-    if (status === 400 || status === 401 || status === 402 || status === 403 || status === 404 || status === 422) {
+    if (
+      status === 400 ||
+      status === 401 ||
+      status === 402 ||
+      status === 403 ||
+      status === 404 ||
+      status === 413 ||
+      status === 422
+    ) {
       return new ProviderFailure('config', `${provider} ${operation} was rejected (configuration error)`, err);
     }
     if (status >= 500) {

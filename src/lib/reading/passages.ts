@@ -7,11 +7,12 @@ import { targetKey, type Passage, type PassageCode, type Reading, type Researche
 export type ModelPassage = Extract<Passage, { source: 'reading' }>;
 export type PersonPassage = Extract<Passage, { source: 'person' }>;
 
-/** A passage as counts, the code matrix and a comparison read it: its words, and its code after the researcher's decision. */
+/** A passage as counts, the code matrix and a comparison read it: its words, whether it was located in the transcript, and its code after the researcher's decision. */
 export interface EffectivePassage {
   id: string;
   text: string;
   code: PassageCode | null;
+  located?: boolean;
 }
 
 /** One interview's effective passages. */
@@ -85,7 +86,12 @@ export function effectivePassages(
   return [...pinned, ...people].flatMap((passage) => {
     const change = changes.get(targetKey({ kind: 'passage', passageId: passage.id }));
     if (change?.kind === 'exclude') return [];
-    return [{ id: passage.id, text: passage.text, code: change?.kind === 'set-code' ? change.code : passage.code }];
+    return [{
+      id: passage.id,
+      text: passage.text,
+      code: change?.kind === 'set-code' ? change.code : passage.code,
+      located: passage.span !== null,
+    }];
   });
 }
 

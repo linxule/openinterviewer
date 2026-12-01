@@ -67,7 +67,11 @@ export async function GET(
       consentVersion = parsedVersion;
     }
 
-    const found = await methods.readExportStudy({ actor, studyId });
+    const found = await methods.readExportStudy({
+      actor,
+      studyId,
+      ...(consentVersion !== null ? { onlyRevisions: [consentVersion] } : {}),
+    });
     if (found.status !== 'found') {
       return mapExportNonSuccessResponse(found, ROUTE, 'Study not found.');
     }

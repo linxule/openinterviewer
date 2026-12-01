@@ -1,5 +1,8 @@
 import type { EvidenceRef, ProfileField, StoredInterview, StudyConfig } from '@/types';
 import type { ProviderExecution } from '@/lib/ai';
+import type { Execution } from '@/lib/conversation/types';
+import type { Protocol } from '@/lib/protocol/types';
+import type { FollowupStudy } from '@/lib/providerValidation';
 
 /** A stored execution: answers recorded before the gateway carry no `aiTransport`. */
 export type RecordedExecution = Omit<ProviderExecution, 'aiTransport'> & { aiTransport?: ProviderExecution['aiTransport'] };
@@ -146,9 +149,62 @@ export interface ExplorationStorePort {
 }
 
 export const MAX_EXPLORATION_ANSWERS = 500;
+export const MAX_EXPLORATION_PAGE_SIZE = 25;
 export const MAX_EXPLORATION_SELECTED_INTERVIEWS = 100;
 export const MAX_EXPLORATION_CORPUS_BYTES = 256 * 1024;
 /** Corpus plus the current study context, question, continuity and system instructions. */
 export const MAX_EXPLORATION_PROMPT_BYTES = 320 * 1024;
 export const MAX_EXPLORATION_QUESTION_CHARS = 2_000;
 export const EXPLORATION_ATTEMPT_DEADLINE_MS = 120_000;
+
+export interface FollowupDraftPayload {
+  protocol: Protocol;
+  suggestion: FollowupStudy;
+  execution: Execution;
+}
+
+export interface ReserveFollowupDraftInput {
+  studyId: string;
+  keyDigest: string;
+  fingerprint: string;
+  now: number;
+}
+
+export type ReserveFollowupDraftOutcome =
+  | { status: 'reserved' }
+  | ({ status: 'replay' } & FollowupDraftPayload)
+  | {
+      status:
+        | 'in-progress'
+        | 'recovery-required'
+        | 'failed'
+        | 'key-reuse'
+        | 'study-not-found'
+        | 'held'
+        | 'unavailable';
+    };
+
+export interface SettleFollowupDraftInput {
+  studyId: string;
+  keyDigest: string;
+  fingerprint: string;
+  now: number;
+  outcome:
+    | ({ kind: 'complete' } & FollowupDraftPayload)
+    | { kind: 'failed' | 'recovery-required' | 'aborted' };
+}
+
+export type SettleFollowupDraftOutcome = {
+  status: 'settled' | 'held' | 'unavailable';
+};
+
+/**
+ * Durable reservation and replay for paid 6.0 follow-up study drafting.
+ * Deploy skew: an old object lacks these RPCs, so `durableObject.ts` maps the
+ * RPC error to `unavailable` before any budget charge or provider call; an old
+ * Worker never calls them.
+ */
+export interface FollowupDraftStorePort {
+  reserve(input: ReserveFollowupDraftInput): Promise<ReserveFollowupDraftOutcome>;
+  settle(input: SettleFollowupDraftInput): Promise<SettleFollowupDraftOutcome>;
+}

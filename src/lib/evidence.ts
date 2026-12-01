@@ -107,7 +107,7 @@ function normalizeForMatch(text: string): NormalizedText {
   const clusters = segmentGraphemes(text);
 
   // Step 1-5: fold each cluster (NFKC, quotes, dashes, ellipsis, zero-width),
-  // keeping a per-character map back to the source cluster's range.
+  // keeping a per-UTF-16-code-unit map back to the source cluster's UTF-16 range.
   let folded = '';
   const foldedMap: ClusterRange[] = [];
   let sourceIndex = 0;
@@ -117,30 +117,38 @@ function normalizeForMatch(text: string): NormalizedText {
     sourceIndex = clusterEnd;
 
     const out = foldCluster(cluster);
-    for (const ch of out) {
-      folded += ch;
+    for (let u = 0; u < out.length; u += 1) {
+      folded += out[u];
       foldedMap.push({ start: clusterStart, end: clusterEnd });
     }
   }
 
   // Step 6: collapse whitespace runs to a single space, trim ends.
-  // Step 7: case fold.
+  // Step 7: case fold (mapping every resulting UTF-16 code unit, including
+  // multi-unit expansions such as U+0130 -> "i\u0307", back to `range`).
   let collapsed = '';
   const collapsedMap: ClusterRange[] = [];
   let pendingSpace = false;
-  for (let i = 0; i < folded.length; i++) {
-    const ch = folded[i];
+  let i = 0;
+  while (i < folded.length) {
+    const cp = folded.codePointAt(i)!;
+    const ch = String.fromCodePoint(cp);
+    const range = foldedMap[i];
+    i += ch.length;
     if (isWhitespaceChar(ch)) {
       if (collapsed.length > 0) pendingSpace = true;
       continue;
     }
     if (pendingSpace) {
       collapsed += ' ';
-      collapsedMap.push(foldedMap[i]);
+      collapsedMap.push(range);
       pendingSpace = false;
     }
-    collapsed += ch.toLowerCase();
-    collapsedMap.push(foldedMap[i]);
+    const lower = ch.toLowerCase();
+    for (let u = 0; u < lower.length; u += 1) {
+      collapsed += lower[u];
+      collapsedMap.push(range);
+    }
   }
 
   return { normalized: collapsed, map: collapsedMap };

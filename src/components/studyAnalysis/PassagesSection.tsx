@@ -88,6 +88,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
     <Section
       id="passages"
       title={S.passages.title}
+      headingRef={headingFocusRef}
       intro={S.passages.intro(activeItems.length, interviewsWithPassages, interviews.length)}
       actions={
         hasFilter ? (
@@ -103,10 +104,6 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
         ) : undefined
       }
     >
-      <div ref={headingFocusRef} tabIndex={-1} className="sr-only">
-        {S.passages.title}
-      </div>
-
       {items.length > 0 ? (
         <div className="flex flex-wrap items-end gap-4 font-sans">
           <Field label={S.passages.filterCode}>
