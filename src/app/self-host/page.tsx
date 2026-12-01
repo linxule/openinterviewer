@@ -1,11 +1,14 @@
 import Link from 'next/link';
-import { Label, Page } from '@/components/ui';
+import { Label, Page, Wordmark } from '@/components/ui';
 
 export default function SelfHostPage() {
   return (
     <main className="min-h-dvh bg-paper-0">
       <Page className="space-y-16 py-12 md:py-20">
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <Link href="/" aria-label="OpenInterviewer" className="inline-flex min-h-11 items-center md:min-h-10">
+            <Wordmark />
+          </Link>
           <Link
             href="/"
             className="font-sans text-[13px] text-ink-500 underline underline-offset-2 hover:text-ink-900"
