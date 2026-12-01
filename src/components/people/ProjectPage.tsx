@@ -17,6 +17,7 @@ import {
   Notice,
   PageHeading,
   PersonLine,
+  QUIET_LINK,
   ROLE_WORDS,
   Register,
   STUDY_STATE_WORDS,
@@ -49,9 +50,6 @@ type LoadedProject =
     };
 
 type PageError = { words: string; ambiguous?: boolean };
-
-const DOWNLOAD_LINK_CLASS =
-  'inline-flex min-h-11 items-center justify-center border-2 border-ink-900 px-5 font-sans text-body font-semibold text-ink-900 transition-colors hover:bg-ink-900 hover:text-paper-1 md:min-h-10';
 
 const ROLE_OPTIONS: readonly { value: Exclude<ProjectRole, 'owner'>; label: string }[] = [
   { value: 'write', label: ROLE_WORDS.write },
@@ -706,7 +704,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
           isMember ? (
             <a
               href={exportUrlFor({ scope: 'project', projectId: project.id, format: 'zip' })}
-              className={DOWNLOAD_LINK_CLASS}
+              className={QUIET_LINK}
             >
               {S.downloadProject}
             </a>

@@ -35,7 +35,7 @@ export function Notice({ tone = 'neutral', eyebrow, actions, children, className
     >
       {eyebrow ? <Label>{eyebrow}</Label> : null}
       {children}
-      {actions ? <div className="mt-4 flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">{actions}</div> : null}
     </div>
   )
 }

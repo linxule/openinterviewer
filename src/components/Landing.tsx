@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Citation, Coordinate, Disclosure, Label, Page, Verbatim, Wordmark } from '@/components/ui';
+import { Citation, Coordinate, Disclosure, Label, Page, QUIET_LINK, Verbatim, Wordmark } from '@/components/ui';
 
 // Excerpt from the scripted demo's "project" branch (see DemoSimulation.tsx).
 // Kept in sync by hand.
@@ -50,7 +50,7 @@ const Landing: React.FC = () => {
               Turn a research guide into an adaptive interview. Participants get thoughtful follow-ups; researchers get interpretations linked back to transcript evidence.
             </p>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            <div className="flex flex-col items-start gap-x-6 gap-y-3 sm:flex-row sm:flex-wrap sm:items-center">
               <Link
                 href="/demo"
                 className="inline-flex min-h-11 items-center justify-center border-2 border-action bg-action px-5 font-sans text-body font-bold text-paper-1 transition-colors hover:bg-paper-1 hover:text-action"
@@ -59,7 +59,7 @@ const Landing: React.FC = () => {
               </Link>
               <Link
                 href="/self-host"
-                className="inline-flex min-h-11 items-center justify-center border border-ink-900 bg-transparent px-4 font-sans text-body font-semibold text-ink-900 transition-colors hover:bg-ink-900 hover:text-paper-1"
+                className={QUIET_LINK}
               >
                 Self-host your own
               </Link>

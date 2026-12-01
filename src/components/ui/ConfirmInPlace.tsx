@@ -137,7 +137,7 @@ export function ConfirmInPlace({
         {question}
       </p>
       <div className="mt-1 text-body text-ink-700">{children}</div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Button type="button" variant={tone} disabled={busy} onClick={() => void act()}>
           {confirm}
         </Button>

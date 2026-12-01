@@ -127,7 +127,7 @@ export function ActionBar({ status, outcome = null, children, className }: Actio
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-2">{children}</div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{children}</div>
       </div>
     </div>
   )

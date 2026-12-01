@@ -68,13 +68,13 @@ export interface PersonLineProps {
 /** One member of a project: name, address, and what their role lets them do. A list item. */
 export function PersonLine({ name, email, role, controls }: PersonLineProps) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 py-3 font-sans sm:grid-cols-[minmax(0,18rem)_7rem_minmax(0,1fr)]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 py-3 font-sans sm:grid-cols-[minmax(0,19rem)_6.5rem_auto] sm:justify-start sm:gap-x-8">
       <span className="min-w-0">
         <span className="block truncate text-body font-bold text-ink-900">{name ?? email}</span>
         {name ? <span className="block truncate text-meta text-ink-500">{email}</span> : null}
       </span>
       <span className="text-meta text-ink-700">{ROLE_WORDS[role]}</span>
-      {controls ? <span className="col-span-2 flex flex-wrap gap-x-3 sm:col-span-1 sm:-my-3 sm:justify-end sm:has-[[role=group]]:my-0 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start"><RowName.Provider value={name ?? email}>{controls}</RowName.Provider></span> : null}
+      {controls ? <span className="col-span-2 flex flex-wrap gap-x-4 sm:col-span-1 sm:-my-3 sm:justify-start sm:has-[[role=group]]:my-0 has-[[role=group]]:col-span-full has-[[role=group]]:col-start-1 has-[[role=group]]:row-start-auto has-[[role=group]]:justify-start"><RowName.Provider value={name ?? email}>{controls}</RowName.Provider></span> : null}
     </li>
   )
 }
@@ -256,7 +256,7 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
         onFocus={(event) => event.currentTarget.select()}
         className="mt-3 w-full border-0 border-b-2 border-ink-900 bg-paper-2 px-3 py-2 font-mono text-coord text-ink-900"
       />
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Button variant="primary" type="button" onClick={copy}>
           Copy link
         </Button>

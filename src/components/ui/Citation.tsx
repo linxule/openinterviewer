@@ -60,7 +60,7 @@ export function Citation({ label, question, children, open, onOpenChange, classN
           id={regionId}
           role="region"
           aria-labelledby={triggerId}
-          className="citation-note mt-2 block border-l-[6px] border-ink-900 bg-paper-2 p-4 font-serif"
+          className="citation-note mt-2 block border-l-[6px] border-ink-900 py-1 pl-4 font-serif"
         >
           {question ? (
             <span className="mb-2 block font-sans text-question font-medium text-ink-500">{question}</span>

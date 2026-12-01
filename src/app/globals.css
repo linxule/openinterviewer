@@ -71,6 +71,11 @@
   --text-title--line-height: 1.08;
   --text-title--letter-spacing: -0.025em;
   --text-title--font-weight: 800;
+  /* A place's heading inside a study's frame: stepped below the study's serif name. */
+  --text-place-heading: clamp(1.625rem, 1.45rem + 0.7vw, 2rem);
+  --text-place-heading--line-height: 1.12;
+  --text-place-heading--letter-spacing: -0.02em;
+  --text-place-heading--font-weight: 800;
   /* A study's name over the places where people read and write. */
   --text-running: clamp(1.625rem, 1.3rem + 1.4vw, 2.375rem);
   --text-running--line-height: 1.05;
@@ -559,23 +564,35 @@ html:has([data-action-bar]) {
 }
 
 /*
-  The open mark on "Open" in the wordmark: four pure-CSS percentage-locked
-  dashed rails (6 horizontal dashes + 5 gaps; 3 vertical dashes + 2 gaps) that
-  meet in exact 90-degree corner brackets with matched horizontal/vertical dash
-  lengths at every scale, without SVG nodes or browser border-dashed snapping.
+  The open mark on "Open" in the wordmark: a single inset ring whose four
+  corners are structurally flush (zero subpixel corner protrusion at any DPR),
+  masked by intersecting horizontal (6 dashes + 5 gaps) and vertical (3 dashes
+  + 2 gaps) repeating gradients. Pure CSS, zero SVG nodes.
 */
 @utility open-frame {
-  --wm-stroke: 0.09em;
-  --wm-h: repeating-linear-gradient(90deg, currentColor 0 9.9%, transparent 9.9% 18.02%);
-  --wm-v: repeating-linear-gradient(180deg, currentColor 0 21.56%, transparent 21.56% 39.22%);
-  background-image: var(--wm-h), var(--wm-h), var(--wm-v), var(--wm-v);
-  background-repeat: no-repeat;
-  background-size: 100% var(--wm-stroke), 100% var(--wm-stroke), var(--wm-stroke) 100%, var(--wm-stroke) 100%;
-  background-position: 0 0, 0 100%, 0 0, 100% 0;
+  position: relative;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 var(--wm-stroke, 1.5px) currentColor;
+    --wm-h: repeating-linear-gradient(90deg, #000 0 9.9%, transparent 9.9% 18.02%);
+    --wm-v: repeating-linear-gradient(180deg, #000 0 21.56%, transparent 21.56% 39.22%);
+    -webkit-mask-image: var(--wm-h), var(--wm-v);
+    -webkit-mask-composite: source-in;
+    mask-image: var(--wm-h), var(--wm-v);
+    mask-composite: intersect;
+  }
 
   @media (forced-colors: active) {
-    background-image: none;
-    border: 1.5px dashed CanvasText;
+    &::after {
+      box-shadow: none;
+      -webkit-mask-image: none;
+      mask-image: none;
+      border: 1.5px dashed CanvasText;
+    }
   }
 }
 

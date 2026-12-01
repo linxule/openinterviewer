@@ -1,5 +1,5 @@
 // Atoms
-export { Button, TextLink, type ButtonProps } from './Button'
+export { Button, QUIET_LINK, TextLink, type ButtonProps } from './Button'
 export { Label } from './Label'
 export { Rule, type RuleProps } from './Rule'
 export { Coordinate } from './Coordinate'

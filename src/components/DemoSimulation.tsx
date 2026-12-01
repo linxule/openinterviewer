@@ -412,7 +412,7 @@ const DemoSimulation: React.FC = () => {
                           key={choice.id}
                           data-testid={`demo-choice-${choice.id}`}
                           onClick={() => handleChoice(choice)}
-                          className="min-h-11 w-full text-left leading-[24px]"
+                          className="min-h-11 w-full justify-start text-left leading-[24px]"
                         >
                           {choice.text}
                         </Button>

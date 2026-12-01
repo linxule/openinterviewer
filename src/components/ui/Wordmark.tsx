@@ -7,16 +7,16 @@ export interface WordmarkProps {
 }
 
 const SIZE_CLASS: Record<NonNullable<WordmarkProps['size']>, string> = {
-  bar: 'text-[1.0625rem]',
-  entry: 'text-[1.25rem]',
-  hero: 'text-[1.5rem]',
+  bar: 'text-[1.0625rem] [--wm-stroke:1.5px]',
+  entry: 'text-[1.25rem] [--wm-stroke:1.75px]',
+  hero: 'text-[1.5rem] [--wm-stroke:2px]',
 }
 
 /**
- * The tool's name. "Open" sits inside a precision open mark: four symmetrical
- * dashed rails meeting in exact corner brackets (pure CSS, zero SVG), optically
- * trimmed to Public Sans's cap-height and descender so the box sits balanced on
- * the baseline with crisp breathing room before "Interviewer".
+ * The tool's name. "Open" sits inside a precision open mark: an inset ring
+ * masked into symmetrical dashed rails with structurally flush 90-degree
+ * corner brackets (pure CSS, zero SVG), optically trimmed to Public Sans's
+ * cap-height and descender with crisp breathing room before "Interviewer".
  */
 export function Wordmark({ size = 'bar', className }: WordmarkProps) {
   return (

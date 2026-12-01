@@ -5,7 +5,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Button, Notice, PageHeading } from '@/components/ui';
+import { Button, Notice, PageHeading, QUIET_LINK } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { MeState } from './me';
 import { endSignIn, signInHref, useAccessLogoutUrl } from './session';
@@ -13,9 +13,6 @@ import { S } from './strings';
 
 /** This page's address with its query, for coming back after signing in. */
 const here = () => window.location.pathname + window.location.search;
-
-const LOGOUT_LINK_CLASS =
-  'inline-flex min-h-11 items-center justify-center border-2 border-ink-900 px-5 font-sans text-body font-semibold text-ink-900 transition-colors hover:bg-ink-900 hover:text-paper-1 md:min-h-10';
 
 /** Signing out, and whether the last try went through. `returnTo` is where the next sign-in lands. */
 export function useSignOut() {
@@ -74,7 +71,7 @@ export function Blocked({ why }: { why: Blocking }) {
   const router = useRouter();
   const { signOut, failed, logoutUrl } = useSignOut();
   const another = logoutUrl ? (
-    <a href={logoutUrl} className={LOGOUT_LINK_CLASS}>
+    <a href={logoutUrl} className={QUIET_LINK}>
       {S.signOut}
     </a>
   ) : (

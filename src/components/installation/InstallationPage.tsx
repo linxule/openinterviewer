@@ -691,7 +691,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
             return (
               <li
                 key={owner.id}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 py-3"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,19rem)_auto] sm:justify-start sm:gap-x-8"
               >
                 <span className="min-w-0">
                   <span className="block truncate text-body font-bold text-ink-900">{label}</span>

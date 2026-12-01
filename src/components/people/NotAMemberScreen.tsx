@@ -3,14 +3,11 @@
 import Link from 'next/link';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useSignOut } from '@/components/shell/notices';
-import { Button, Field, Notice, PageHeading, useFocusNext } from '@/components/ui';
+import { Button, Field, Notice, PageHeading, QUIET_LINK, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { ProjectView } from '@/lib/storage/methods';
 import type { PeoplePort } from './port';
 import { S } from './strings';
-
-const LOGOUT_LINK_CLASS =
-  'inline-flex min-h-11 items-center justify-center border-2 border-ink-900 px-5 font-sans text-body font-semibold text-ink-900 transition-colors hover:bg-ink-900 hover:text-paper-1 md:min-h-10';
 
 function createFailure(status: 'forbidden' | 'not-found' | 'held' | 'unavailable' | 'invalid' | 'ambiguous'): string {
   switch (status) {
@@ -67,7 +64,7 @@ export function NotAMemberScreen({
 
   if (!installationOwner?.installationOwner || !port) {
     const action = logoutUrl ? (
-      <a href={logoutUrl} className={LOGOUT_LINK_CLASS}>
+      <a href={logoutUrl} className={QUIET_LINK}>
         {S.signOut}
       </a>
     ) : (

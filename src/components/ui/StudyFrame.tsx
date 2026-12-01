@@ -13,25 +13,27 @@ export interface PageHeadingProps {
   title: string
   /** The page's own actions, beside its title; they wrap below it on a narrow screen. */
   actions?: ReactNode
+  /** page: top-level places (Studies, Project, Installation). place: stepped down inside StudyFrame under the study's serif name. */
+  level?: 'page' | 'place'
 }
 
 /**
  * A page's title row: its one h1, focused when the page arrives so a screen
  * reader hears where it is, and the page's actions beside it. StudyFrame uses
- * it for every place; pages outside a study (Studies, a project, Installation)
- * use it directly.
+ * it with level="place" so the study's serif name stays the top of the
+ * hierarchy; pages outside a study use it at level="page".
  */
-export function PageHeading({ title, actions }: PageHeadingProps) {
+export function PageHeading({ title, actions, level = 'page' }: PageHeadingProps) {
   const ref = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true })
   }, [title])
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 font-sans">
-      <h1 ref={ref} tabIndex={-1} className="text-title text-ink-900">
+      <h1 ref={ref} tabIndex={-1} className={cn('text-ink-900', level === 'place' ? 'text-place-heading' : 'text-title')}>
         {title}
       </h1>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{actions}</div> : null}
     </div>
   )
 }
@@ -159,7 +161,7 @@ export function StudyFrame({
         ) : null}
       </div>
       <div data-surface="sheet" className="-mx-4 bg-paper-0 px-4 pb-16 pt-8 text-ink-700 has-[[data-action-bar]]:pb-0 sm:-mx-8 sm:px-8 sm:pt-10 lg:-mx-12 lg:px-12">
-        <PageHeading title={heading} actions={actions} />
+        <PageHeading title={heading} actions={actions} level="place" />
         <div className="mt-8">{children}</div>
       </div>
     </div>

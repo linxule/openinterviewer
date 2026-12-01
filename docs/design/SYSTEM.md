@@ -22,10 +22,11 @@ The model never speaks in serif. A quotation the model could not find in the tra
 the model's claim (sans, in quotation marks), not as someone's words.
 
 **The hand and the machine, side by side, legibly.** A passage a person marked is filled with the
-study's marker and their name is beside it. A passage the model suggested is the same shape left open:
-a dashed outline with nothing in it, and the word "Suggested". When a person keeps or changes a
-suggestion it fills and carries their name, and no word moves. The person's mark is never the quieter
-one. This, with the trace from a claim to the exact words, is the system's signature.
+study's marker and their name is beside it. A passage the model suggested is left open: a crisp 2 px
+dashed rail under the exact words, a dashed margin bar beside its note, and the word "Suggested". When
+a person keeps or changes a suggestion it fills and carries their name, and no word moves. The person's
+mark is never the quieter one. This, with the trace from a claim to the exact words, is the system's
+signature.
 
 **Their study, their reading: the tool has no colour of its own.** A study's colour is the ground of
 its frame, so a researcher knows where they are before they read a word. The page where people read and
@@ -47,9 +48,9 @@ a participant reads, in the same face, beside the participant's own page.
 replying"), about what was sent, or about what a reader concluded.
 
 **The study's colour is the identity.** Night is a researcher's choice, remembered in their browser:
-the ground goes dark and the study's colour moves into its name, the current place and the marks. A
-participant's page is always Paper on its study's colour, including the participant's page shown inside
-a researcher's screen.
+the frame shifts to the study's nocturnal cloth wrapping an obsidian `#0E0E0E` reading sheet, and the
+study's marking ink carries its name, active place rule, shelf spine, and marks. A participant's page
+is always Paper on its study's colour, including the participant's page shown inside a researcher's screen.
 
 ---
 
@@ -84,10 +85,10 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | **Writing** | | |
 | `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls. The place owns the behaviour and the `data-focus` hooks. | A list of records (`Register`). |
 | `Field` | A labelled control on a ruled sheet one step lighter than the page. `voice="words"` for text a participant will read: serif while edited; a textarea grows with its text. A `select` is as wide as its options. | Search (`SearchField`). |
-| `Choice` | One of two to six short options (one to three words each), as segments, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
+| `Choice` | One of two to six short options (one to three words each), as an unboxed typographic underline strip, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
 | `ChoiceList` | One of many, or options that need a sentence: a vertical radio list, grouped, each option with a description. A model, a speech setting. | Two to six short options (`Choice`). |
 | `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
-| `Gap` | Words that are missing: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
+| `Gap` | Words that are missing, set beside a left dashed margin bar: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
 | `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state (`status`, spoken as it changes), then the actions. After an action its `outcome` ("Saved as version 2.") takes focus (law 14). Render it straight in the document's column (`className` for its margin), never in a wrapper of its own, or it cannot stick; it keeps its own measured height clear of whatever takes focus. | A short page: its buttons sit after its last field. |
 | **Reading** | | |
 | `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
@@ -107,16 +108,15 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". `markedBy` names the people who have marked what the row leads to. Everything else is inside the row's page. | Rows with buttons in them (`PersonLine`, `LinkLine`). |
 | `Empty` | Nothing here yet, as one sentence and at most one action: "No participant link yet." Also a whole empty place, under its `PageHeading`. | Explaining the feature. |
 | **Speaking up** | | |
-| `Notice` | The one thing that stops the person, with what they can do about it, set as the opposite page (ink where the paper was). One per screen. `tone="error"` only when something failed; what is missing or in conflict is neutral. | Success ("Saved" is a sentence in place), or a second notice. |
+| `Notice` | The one thing that stops the person, with what they can do about it: inverted dark ink in Paper, elevated dark `#1E1E1E` with a 6 px left ink/error bar in Night (never a white glare). One per screen. `tone="error"` only when something failed; what is missing or in conflict is neutral. | Success ("Saved" is a sentence in place), or a second notice. |
 | `ConfirmInPlace` | A consequential action asked where it was requested: the question, the consequence, two buttons. `triggerVariant="text"` inside a row, where it takes the row's width when open. After confirming, law 14: a sentence returned from `onConfirm` is said there and takes focus; otherwise focus stays where the place moved it, or returns to the trigger. A place whose action takes the trigger away moves focus itself. | Anything reversible: just do it and offer Undo. |
 | `Announcer`, `useAnnounce` | A place's one polite live region: wrap the place once; `useAnnounce()("Moved to position 2 of 6.")` speaks without moving focus. | What the person must see (a sentence in place). |
-| `Disclosure` | What a participant is told about the interview itself (a practice, a preview, synthetic), inside a heavy dashed outline: nobody stands behind it yet. | Researcher-only warnings (`Notice`). |
+| `Disclosure` | What a participant is told about the interview itself (a practice, a preview, synthetic), set beside a 4 px left dashed margin bar on `paper-2`: nobody stands behind it yet. | Researcher-only warnings (`Notice`). |
 
-**Atoms**: `Button` (primary: the one thing the screen is for; quiet: the rest; text: inside a row;
-destructive: the confirm of a `ConfirmInPlace`; a text action's words sit on the column's edge), `TextLink`
+**Atoms**: `Button` (primary: the one thing the screen is for — the only solid button slab; quiet: bold underlined ink with no box; text: compact underlined control inside a row; destructive: bold underlined error ink with the alert sign; disabled controls drop fill and underline to quiet ink with no box and no dashes), `QUIET_LINK` (shared quiet-action look for navigation links), `TextLink`
 (where a heading or row leads, "All interviews", in the look of a text action), `Label`, `Rule`, `Coordinate`, `Verbatim`, `Time`
 (a `<time>` in the reader's locale), `Icon` (Lucide, 16 to 18 px, for an action only, never decoration),
-`ExternalLink`, `Page`, `Measure`, `Wordmark` (the tool's name, "Open" in an open mark). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
+`ExternalLink`, `Page`, `Measure`, `Wordmark` (the tool's name, "Open" inside a pure-CSS `open-frame`, in `bar`/`entry`/`hero` sizes). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
 `ENDING_WORDS`, `READING_WORDS`, `STUDY_STATE_WORDS`.
 
 The specimen shows each part and three composed screens: run `npm run dev` and open `/dev/system`.
@@ -179,8 +179,8 @@ Removing an entry is the fix.
    stands behind it, and then names them.
 3. One notice on a screen.
 4. A number is shown only if the researcher acts on it or reports it.
-5. What a person cannot do is absent. A disabled control means "not now": it loses its fill and its edge
-   (a text action's underline) goes dashed, not faded.
+5. What a person cannot do is absent. A disabled control means "not now": it drops its fill and underline
+   to quiet unboxed ink without dashes, reserving dashes for the open mark and model suggestions.
 6. A role is shown by absence: a reader sees text where a writer sees controls.
 7. Controls open on the active row only.
 8. Each place has its own title and `h1`, and focus lands on it.

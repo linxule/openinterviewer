@@ -280,8 +280,8 @@ function Parts() {
           </div>
         </Part>
 
-        <Part name="Button" use="Primary for the one thing the screen is for; quiet for the rest; text inside rows.">
-          <div className="flex flex-wrap items-center gap-3">
+        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; disabled drops emphasis without dashes.">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <Button variant="primary">Save</Button>
             <Button>Try it</Button>
             <Button variant="text">Move up</Button>
