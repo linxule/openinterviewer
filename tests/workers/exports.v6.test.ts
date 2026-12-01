@@ -1,0 +1,798 @@
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
+import { describe, expect, it } from 'vitest';
+import {
+  createProjectExportZipStream,
+  createProjectTranscriptsV2Stream,
+  createStudyExportZipStream,
+  createStudySingleExportStream,
+  EXPORT_MANIFEST_V2_SCHEMA,
+  ExportSnapshotChangedError,
+  hasProjectTranscriptsV2CompleteMarker,
+  hasTranscriptsV2CompleteMarker,
+  renderConsentPageMarkdown,
+  type ExportV6Port,
+  type ProjectExportManifest,
+  type StudyExportManifest,
+} from '../../src/lib/export/v6';
+import type { ExplorationAnswer } from '../../src/lib/exploration/types';
+import type { Code, Protocol } from '../../src/lib/protocol/types';
+import type { Reading } from '../../src/lib/reading/types';
+import type { StoredAggregateSynthesis, StoredInterview } from '../../src/types';
+import { makeProtocol } from '../fixtures/protocol';
+import { restoreRefuses, sweep } from './conversationFixtures';
+import { sql, T0 } from './fixtures';
+import { workspaceStub } from './helpers';
+import { CODE, inObject, OTHER_STUDY, seedComparison, seedInterview, seedRecord, seedWorkspace, STUDY } from './marksFixtures';
+import { EDITOR, NIGHT, NOBODY, OPERATOR, OUTSIDER, OWNER, READER, ROOT, idOf } from './peopleFixtures';
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function readBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function readPartialUntilError(stream: ReadableStream<Uint8Array>): Promise<{ error: unknown; bytes: Uint8Array }> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('expected stream to abort with snapshot change error');
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } catch (error) {
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { error, bytes: merged };
+  }
+}
+
+/** Wraps `workspaceStub()` as an `ExportV6Port`, with optional hooks for deterministic mid-export fault/mutation injection. */
+function exportPort(hooks: {
+  onBeforePage?: (pageIndex: number, cursor: number | null) => Promise<void>;
+  onBeforeVerify?: () => Promise<void>;
+} = {}): ExportV6Port {
+  const stub = workspaceStub();
+  let pageIndex = 0;
+  return {
+    readExportStudy: async (input) => {
+      if (input.expectedSnapshot !== undefined) {
+        await hooks.onBeforeVerify?.();
+      }
+      return stub.readExportStudy(input);
+    },
+    readExportInterviews: async (input) => {
+      pageIndex += 1;
+      await hooks.onBeforePage?.(pageIndex, input.cursor);
+      return stub.readExportInterviews(input);
+    },
+    listProjects: (input) => stub.listProjects(input),
+    listStudies: (input) => stub.listStudies(input),
+  };
+}
+
+function multilingualProtocol(): Protocol {
+  const secondCode: Code = {
+    id: 'code-repair',
+    label: 'Repairing trust',
+    definition: 'Checking output by hand.',
+    addedBy: idOf(OWNER),
+  };
+  return makeProtocol({
+    name: 'Night shift handovers',
+    languages: ['en', 'fr'],
+    consent: {
+      label: { en: 'Research consent', fr: 'Consentement à la recherche' },
+      blocks: [
+        {
+          text: {
+            en: 'This study examines how night-shift teams hand over unfinished work.',
+            fr: 'Cette étude examine comment les équipes de nuit transmettent le travail en cours.',
+          },
+        },
+        {
+          text: {
+            en: 'An AI interviewer conducts this conversation, and your responses are processed by AI services chosen by the researcher.',
+            fr: 'Un entretien mené par une IA recueille vos réponses, traitées par les services choisis par l’équipe de recherche.',
+          },
+        },
+      ],
+      acceptLabel: {
+        en: 'I agree — begin the interview',
+        fr: 'J’accepte — commencer l’entretien',
+      },
+    },
+    thankYou: {
+      en: 'Thank you for sharing your shift notes.',
+      fr: 'Merci d’avoir partagé votre expérience.',
+    },
+    instructions: [
+      { title: '', text: 'Ask one question at a time. When an answer is general, ask for a concrete shift.' },
+    ],
+    reading: {
+      focus: 'Read for how teams decide what to hand over and what to drop.',
+      codebook: [CODE, secondCode],
+      language: 'en',
+    },
+  });
+}
+
+describe('6.0 Durable Object export reads and Export v2 archives', () => {
+  it('allows Owner, Can edit, and Can read to export while refusing outsiders, non-member installation owners, and operators', async () => {
+    await seedWorkspace();
+    await seedInterview('iv-1', [{ i: 'Tell me about last night.' }, { p: 'We handed two tickets over.' }], { number: 1 });
+    const stub = workspaceStub();
+
+    for (const allowed of [OWNER, EDITOR, READER]) {
+      const studyReply = await stub.readExportStudy({ actor: allowed, studyId: STUDY });
+      expect(studyReply.status).toBe('found');
+      if (studyReply.status !== 'found') throw new Error('expected found');
+      expect(studyReply.interviewCount).toBe(1);
+
+      const pageReply = await stub.readExportInterviews({
+        actor: allowed,
+        studyId: STUDY,
+        cursor: null,
+        maximum: 10,
+        expectedSnapshot: studyReply.snapshot,
+      });
+      expect(pageReply.status).toBe('page');
+      if (pageReply.status === 'page') {
+        expect(pageReply.items).toHaveLength(1);
+        expect(pageReply.items[0].interview.number).toBe(1);
+      }
+    }
+
+    for (const denied of [OUTSIDER, ROOT, NOBODY]) {
+      expect(await stub.readExportStudy({ actor: denied, studyId: STUDY })).toEqual({ status: 'not-found' });
+      expect(await stub.readExportInterviews({ actor: denied, studyId: STUDY, cursor: null, maximum: 10 })).toEqual({ status: 'not-found' });
+    }
+
+    expect(await stub.readExportStudy({ actor: OPERATOR, studyId: STUDY })).toEqual({ status: 'forbidden' });
+    expect(await stub.readExportInterviews({ actor: OPERATOR, studyId: STUDY, cursor: null, maximum: 10 })).toEqual({ status: 'forbidden' });
+  });
+
+  it('exports a mixed 5.x and 6.0 study with human passages, readings, decisions, memos, multilingual consent pages, and author names', async () => {
+    await seedWorkspace();
+    const stub = workspaceStub();
+
+    const savedRev = await stub.saveRevision({
+      actor: OWNER,
+      studyId: STUDY,
+      expectedRevision: 1,
+      idempotencyKey: 'save-rev-2-idempotency-key',
+      protocol: multilingualProtocol(),
+      now: T0 + 10,
+    });
+    expect(savedRev.status).toBe('saved');
+
+    // Interview 1: 5.x stored record with an omitted system slot at position 2, consent provenance, and a 5.x synthesis.
+    const v5Record: StoredInterview = {
+      id: 'iv-v5',
+      studyId: STUDY,
+      studyName: 'Keeping up with work',
+      studyRevision: 1,
+      interviewLanguage: 'en',
+      consentHash: 'sha256:consent-v5-hash',
+      consentAcceptedAt: T0 - 500,
+      aiTransport: 'cloudflare-gateway',
+      consentTransport: 'cloudflare-gateway',
+      providerCommitment: 'fixed',
+      conductedByProvider: 'gemini',
+      conductedByModel: 'gemini-3-flash',
+      conductedWithInstructions: 'Ask brief, open questions.',
+      participantProfile: { id: 'iv-v5', fields: [], rawContext: '', timestamp: T0 - 400 },
+      transcript: [
+        { id: 'm1', role: 'ai', content: 'How did the handover start?', timestamp: T0 - 400 },
+        { id: 'm2', role: 'system', content: 'internal marker', timestamp: T0 - 399 },
+        { id: 'm3', role: 'user', content: 'We left two low-priority alerts for morning.', timestamp: T0 - 398 },
+      ],
+      synthesis: {
+        summary: 'Routine alerts were deferred until the morning shift.',
+        themes: [],
+        keyInsight: 'Morning crew picks up routine alerts.',
+        contradictions: [],
+        followUpQuestions: [],
+        aiProvider: 'gemini',
+        requestedAiModel: 'gemini-3-flash',
+        aiModel: 'gemini-3-flash-2026-08',
+        generatedAt: T0 - 300,
+        studyRevision: 1,
+      },
+      behaviorData: { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
+      createdAt: T0 - 400,
+      completedAt: T0 - 350,
+      status: 'completed',
+    };
+    await seedRecord('iv-v5', JSON.stringify(v5Record), 1);
+    await sql(
+      `INSERT INTO analysis (interview_id, status, current_generation, attempts, last_attempt_at, study_revision, synthesis_json, provenance_json, updated_at)
+       VALUES ('iv-v5', 'complete', 1, 1, ?, 1, ?, ?, ?)`,
+      T0 - 300,
+      JSON.stringify({
+        summary: 'Routine alerts were deferred until the morning shift.',
+        themes: [],
+        keyInsight: 'Morning crew picks up routine alerts.',
+        contradictions: [],
+        followUpQuestions: [],
+      }),
+      JSON.stringify({
+        aiProvider: 'gemini',
+        requestedAiModel: 'gemini-3-flash',
+        aiModel: 'gemini-3-flash-2026-08',
+        generatedAt: T0 - 300,
+        aiTransport: 'cloudflare-gateway',
+      }),
+      T0 - 300,
+    );
+
+    // Mark a human passage on the 5.x interview's participant turn (1-based position 3, preserving the system slot at 2).
+    const v5Passage = await stub.addPassage({
+      actor: EDITOR,
+      interviewId: 'iv-v5',
+      span: { turn: 3, start: 8, end: 31 },
+      code: { codeId: CODE.id },
+      now: T0 + 15,
+    });
+    expect(v5Passage.status).toBe('added');
+
+    // Interview 2: 6.0 French server-turn interview with a formula-like prefix to verify CSV neutralization vs raw JSONL.
+    const digest2 = 'digest-of-iv-v6';
+    await sql(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES (?, ?, 'link-1', 2, 'fr', ?, ?, ?, ?, 'concluded')`,
+      digest2, STUDY, T0 + 20, T0 + 40, T0 + 5_000, T0 + 45,
+    );
+    await sql(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+       VALUES ('iv-v6', ?, ?, ?, 2, ?, 'concluded')`,
+      STUDY, T0 + 20, T0 + 45, digest2,
+    );
+    await sql(
+      `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+       VALUES (?, 1, ?, 'interviewer', 'Comment s’est passée la relève ?', null, ?)`,
+      digest2,
+      T0 + 21,
+      JSON.stringify({
+        covered: ['opening'],
+        revisit: [],
+        profile: [],
+        concludes: false,
+        execution: { release: '6.0.0', model: 'gemini-4-hydrogen-001', routedProvider: null },
+      }),
+    );
+    const participantFrText = '=SUM(1,2) Nous avons vérifié chaque dossier manuellement avant 6h.';
+    await sql(
+      `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+       VALUES (?, 2, ?, 'participant', ?, 'msg-fr-2', null)`,
+      digest2,
+      T0 + 30,
+      participantFrText,
+    );
+
+    // Seed a 6.0 model reading + analysis_runs row + one located model passage and one unlocated model passage.
+    await sql(
+      `INSERT INTO analysis_runs (id, kind, study_id, interview_id, generation, spec_revision, collection_revision, model_json, recovery_epoch, state, allocated_at, updated_at, dispatch_state, terminal_at, terminal_receipt_json)
+       VALUES ('run-read-1', 'reading', ?, 'iv-v6', 1, 2, 2, ?, 'ep-1', 'complete', ?, ?, 'none', ?, ?)`,
+      STUDY,
+      JSON.stringify({ provider: 'gemini', model: 'gemini-4-hydrogen' }),
+      T0 + 50,
+      T0 + 55,
+      T0 + 55,
+      JSON.stringify({ execution: { release: '6.0.0', model: 'gemini-4-hydrogen-001', routedProvider: null } }),
+    );
+    const readingRow: Reading = {
+      id: 'reading-1',
+      interviewId: 'iv-v6',
+      runId: 'run-read-1',
+      summary: 'The night team verified every handover record by hand before 06:00.',
+    };
+    await sql(
+      `INSERT INTO readings (id, interview_id, run_id, summary) VALUES ('reading-1', 'iv-v6', 'run-read-1', ?)`,
+      readingRow.summary,
+    );
+    const locatedQuote = 'vérifié chaque dossier manuellement';
+    const startIdx = participantFrText.indexOf(locatedQuote);
+    await sql(
+      `INSERT INTO passages (id, interview_id, reading_id, span_turn, span_start, span_end, text, code_id, model_reason)
+       VALUES ('p-model-loc', 'iv-v6', 'reading-1', 2, ?, ?, ?, ?, 'Manual verification before shift change.')`,
+      startIdx,
+      startIdx + locatedQuote.length,
+      locatedQuote,
+      CODE.id,
+    );
+    await sql(
+      `INSERT INTO passages (id, interview_id, reading_id, span_turn, span_start, span_end, text, code_id, model_reason)
+       VALUES ('p-model-unloc', 'iv-v6', 'reading-1', null, null, null, 'paraphrased quote not in transcript', null, 'Paraphrased.')`,
+    );
+
+    // Add a human passage by OWNER on Interview 2, plus researcher decisions (recode located passage, exclude unlocated passage).
+    const humanP2 = await stub.addPassage({
+      actor: OWNER,
+      interviewId: 'iv-v6',
+      span: { turn: 2, start: 10, end: 20 },
+      code: { codeId: 'code-repair' },
+      now: T0 + 58,
+    });
+    expect(humanP2.status).toBe('added');
+
+    expect((await stub.setDecision({
+      actor: EDITOR,
+      target: { kind: 'passage', passageId: 'p-model-loc' },
+      expectedVersion: 0,
+      change: { kind: 'set-code', code: { codeId: 'code-repair' } },
+      now: T0 + 60,
+    })).status).toBe('saved');
+
+    expect((await stub.setDecision({
+      actor: OWNER,
+      target: { kind: 'passage', passageId: 'p-model-unloc' },
+      expectedVersion: 0,
+      change: { kind: 'exclude' },
+      now: T0 + 61,
+    })).status).toBe('saved');
+
+    // Seed a cross-case comparison + run_sources + pattern decision.
+    await sql(
+      `INSERT INTO analysis_runs (id, kind, study_id, spec_revision, model_json, recovery_epoch, state, allocated_at, updated_at, dispatch_state, terminal_at, terminal_receipt_json)
+       VALUES ('run-of-comp-1', 'crossCase', ?, 2, ?, 'ep-1', 'complete', ?, ?, 'none', ?, ?)`,
+      STUDY,
+      JSON.stringify({ provider: 'gemini', model: 'gemini-4-hydrogen' }),
+      T0 + 70,
+      T0 + 75,
+      T0 + 75,
+      JSON.stringify({ execution: { release: '6.0.0', model: 'gemini-4-hydrogen-001', routedProvider: null } }),
+    );
+    await seedComparison('comp-1', STUDY, 'pat-1');
+    await sql(
+      `INSERT INTO run_sources (run_id, ord, interview_id, passage_id, text, code_id)
+       VALUES ('run-of-comp-1', 0, 'iv-v6', 'p-model-loc', ?, 'code-repair'),
+              ('run-of-comp-1', 1, 'iv-v5', null, null, null)`,
+      locatedQuote,
+    );
+    expect((await stub.setDecision({
+      actor: OWNER,
+      target: { kind: 'pattern', crossCaseId: 'comp-1', patternId: 'pat-1' },
+      expectedVersion: 0,
+      change: { kind: 'accept' },
+      now: T0 + 76,
+    })).status).toBe('saved');
+
+    // Add memos across all 5 target kinds (study, code, pattern, interview, passage) and edit the study memo.
+    const studyMemo = await stub.addMemo({ actor: OWNER, studyId: STUDY, target: { kind: 'study' }, text: '=Note: compare night vs morning.', now: T0 + 80 });
+    expect(studyMemo.status).toBe('added');
+    if (studyMemo.status === 'added') {
+      expect((await stub.editMemo({
+        actor: OWNER,
+        memoId: studyMemo.memo.id,
+        expectedAt: studyMemo.memo.at,
+        text: '=Note: compare night vs morning crews.',
+        now: T0 + 81,
+      })).status).toBe('saved');
+    }
+    expect((await stub.addMemo({ actor: EDITOR, studyId: STUDY, target: { kind: 'code', codeId: 'code-repair' }, text: 'Used whenever staff double-check.', now: T0 + 82 })).status).toBe('added');
+    expect((await stub.addMemo({ actor: OWNER, studyId: STUDY, target: { kind: 'pattern', crossCaseId: 'comp-1', patternId: 'pat-1' }, text: 'Hold for follow-up study.', now: T0 + 83 })).status).toBe('added');
+    expect((await stub.addMemo({ actor: EDITOR, studyId: STUDY, target: { kind: 'interview', interviewId: 'iv-v6' }, text: 'Rich French handover account.', now: T0 + 84 })).status).toBe('added');
+    expect((await stub.addMemo({ actor: OWNER, studyId: STUDY, target: { kind: 'passage', passageId: 'p-model-loc' }, text: 'Key quote on manual verification.', now: T0 + 85 })).status).toBe('added');
+
+    // Seed legacy 5.x aggregate synthesis and saved Explore answer to ensure upgraded data exports cleanly in study.json.
+    const legacyAgg: StoredAggregateSynthesis = {
+      studyId: STUDY,
+      studyRevision: 1,
+      interviewIds: ['iv-v5'],
+      interviewCount: 1,
+      commonThemes: [],
+      divergentViews: [],
+      keyFindings: ['Routine alerts deferred.'],
+      researchImplications: [],
+      bottomLine: 'Routine alerts wait for morning.',
+      generatedAt: T0 - 200,
+      savedAt: T0 - 200,
+      aiProvider: 'gemini',
+      requestedAiModel: 'gemini-3-flash',
+      aiModel: 'gemini-3-flash-2026-08',
+    };
+    await sql(`INSERT INTO aggregates (study_id, aggregate_json, saved_at) VALUES (?, ?, ?)`, STUDY, JSON.stringify(legacyAgg), T0 - 200);
+    const legacyExp: ExplorationAnswer = {
+      id: 'exp-1',
+      studyId: STUDY,
+      question: 'Which alerts waited until morning?',
+      scope: {
+        studyId: STUDY,
+        selection: {},
+        sources: [{ interviewId: 'iv-v5', studyRevision: 1, contentHash: 'b'.repeat(64) }],
+        totalSaved: 1,
+        selectedCount: 1,
+        excludedCount: 0,
+        unknownProfileCount: 0,
+        pendingAnalysisCount: 0,
+        sourceFingerprint: 'c'.repeat(64),
+      },
+      createdAt: T0 - 190,
+      updatedAt: T0 - 185,
+      status: 'complete',
+      requestFingerprint: 'a'.repeat(64),
+      result: {
+        answer: 'Two low-priority alerts waited.',
+        findings: [],
+        limitations: [],
+      },
+      execution: {
+        provider: 'gemini',
+        requestedModel: 'gemini-3-flash',
+        model: 'gemini-3-flash-2026-08',
+        aiTransport: 'cloudflare-gateway',
+      },
+    };
+    await sql(
+      `INSERT INTO exploration_answers (id, study_id, record_json, request_fingerprint, created_at, updated_at, status)
+       VALUES ('exp-1', ?, ?, ?, ?, ?, 'complete')`,
+      STUDY, JSON.stringify(legacyExp), 'a'.repeat(64), T0 - 190, T0 - 185,
+    );
+
+    // Export as Can read collaborator (READER)!
+    const exportStudy = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(exportStudy.status).toBe('found');
+    if (exportStudy.status !== 'found') throw new Error('expected found');
+    expect(exportStudy.interviewCount).toBe(2);
+
+    const zipBytes = await readBytes(
+      createStudyExportZipStream({
+        port: exportPort(),
+        actor: READER,
+        found: exportStudy,
+        pageSize: 1,
+      }),
+    );
+    const zip = await JSZip.loadAsync(zipBytes);
+
+    const manifestRaw = await zip.file('manifest.json')?.async('string');
+    expect(manifestRaw).toBeTruthy();
+    const manifest = JSON.parse(manifestRaw!) as StudyExportManifest;
+    expect(manifest.schema).toBe(EXPORT_MANIFEST_V2_SCHEMA);
+    expect(manifest.complete).toBe(true);
+    expect(manifest.counts).toEqual({
+      versions: 2,
+      interviews: 2,
+      turns: 4,
+      readings: 1,
+      passages: 4,
+      codes: 2,
+      memos: 5,
+      comparisons: 1,
+    });
+
+    // Every file in manifest.json matches its actual unzipped byte length and SHA-256 digest, with zero ethics lectures.
+    for (const entry of manifest.files) {
+      const file = zip.file(entry.name);
+      expect(file, `missing ${entry.name}`).toBeTruthy();
+      const content = await file!.async('uint8array');
+      expect(content.byteLength, `byte size for ${entry.name}`).toBe(entry.bytes);
+      expect(sha256Hex(content), `sha256 for ${entry.name}`).toBe(entry.sha256);
+
+      const text = new TextDecoder().decode(content);
+      expect(text).not.toMatch(/remain responsible|ethics approval requires|before you share it with an AI/i);
+    }
+
+    // Multilingual rendered consent pages match renderConsentPageMarkdown for v2 in both en and fr.
+    const rev2 = exportStudy.revisions.find((rev) => rev.revision === 2)!;
+    const peopleById = new Map(exportStudy.people.map((person) => [person.id, person]));
+    expect(await zip.file('consent/version-2-en.md')!.async('string')).toBe(renderConsentPageMarkdown(rev2, 'en', peopleById));
+    expect(await zip.file('consent/version-2-fr.md')!.async('string')).toBe(renderConsentPageMarkdown(rev2, 'fr', peopleById));
+    expect(await zip.file('consent/version-2-fr.md')!.async('string')).toContain('Cette étude examine comment les équipes de nuit');
+    expect(await zip.file('instructions/version-2.md')!.async('string')).toContain('Ask one question at a time. When an answer is general, ask for a concrete shift.');
+
+    // JSONL holds raw unescaped strings, both 5.x and 6.0 provenance, human & model passages, effective recodes/exclusions, and author names.
+    const jsonlLines = (await zip.file('interviews.jsonl')!.async('string')).trim().split('\n').map((line) => JSON.parse(line));
+    expect(jsonlLines).toHaveLength(2);
+    expect(jsonlLines[0].interview).toMatchObject({
+      number: 1,
+      id: 'iv-v5',
+      format: 'v5',
+      version: 1,
+      ending: null,
+    });
+    expect(jsonlLines[0].legacyV5).toMatchObject({
+      consentHash: 'sha256:consent-v5-hash',
+      providerCommitment: 'fixed',
+      analysisProvider: 'gemini',
+      analysisRequestedModel: 'gemini-3-flash',
+      analysisServedModel: 'gemini-3-flash-2026-08',
+    });
+    // System message at slot 2 was omitted, keeping participant turn at 1-based position 3!
+    expect(jsonlLines[0].turns.map((turn: { turn: number; role: string }) => [turn.turn, turn.role])).toEqual([
+      [1, 'interviewer'],
+      [3, 'participant'],
+    ]);
+    expect(jsonlLines[0].passages).toHaveLength(1);
+    expect(jsonlLines[0].passages[0]).toMatchObject({
+      source: 'person',
+      span: { turn: 3, start: 8, end: 31 },
+      addedByName: 'editor',
+      effectiveCodeLabel: 'Letting go',
+      effectiveStatus: 'active',
+    });
+
+    expect(jsonlLines[1].interview).toMatchObject({
+      number: 2,
+      id: 'iv-v6',
+      format: 'v6',
+      version: 2,
+      language: 'fr',
+      ending: 'concluded',
+    });
+    expect(jsonlLines[1].turns[1].text).toBe(participantFrText); // Unmodified raw string in JSONL!
+    const recodedPassage = jsonlLines[1].passages.find((p: { id: string }) => p.id === 'p-model-loc');
+    expect(recodedPassage).toMatchObject({
+      source: 'reading',
+      effectiveCodeId: 'code-repair',
+      effectiveCodeLabel: 'Repairing trust',
+      effectiveStatus: 'active',
+      decisionByName: 'editor',
+    });
+    const excludedPassage = jsonlLines[1].passages.find((p: { id: string }) => p.id === 'p-model-unloc');
+    expect(excludedPassage).toMatchObject({
+      source: 'reading',
+      span: null,
+      located: false,
+      effectiveStatus: 'excluded',
+      decisionByName: 'owner',
+    });
+
+    // CSV neutralizes formula-leading cells (`'=SUM...`, `'=Note...`) while preserving columns.
+    const turnsCsv = await zip.file('turns.csv')!.async('string');
+    expect(turnsCsv).toContain("'=SUM(1,2) Nous avons vérifié chaque dossier manuellement avant 6h.");
+    const memosCsv = await zip.file('memos.csv')!.async('string');
+    expect(memosCsv).toContain("'=Note: compare night vs morning crews.");
+
+    // study.json holds cross-case comparison sources, pattern decision, people directory, and upgraded 5.x records.
+    const studyJson = JSON.parse(await zip.file('study.json')!.async('string'));
+    expect(studyJson.comparisons[0]).toMatchObject({
+      id: 'comp-1',
+      sources: [
+        { interviewId: 'iv-v6', passageIds: ['p-model-loc'] },
+        { interviewId: 'iv-v5', passageIds: [] },
+      ],
+    });
+    expect(studyJson.comparisons[0].patterns[0].decision).toMatchObject({
+      byName: 'owner',
+      change: { kind: 'accept' },
+    });
+    expect(studyJson.legacyV5Aggregate).toBeTruthy();
+    expect(studyJson.explorations).toHaveLength(1);
+
+    // Deleting the study is Owner-only and leaves zero dangling references for backup/import!
+    expect(await stub.deleteStudy({ actor: READER, studyId: STUDY, now: T0 + 100 })).toEqual({ status: 'forbidden' });
+    expect(await stub.deleteStudy({ actor: EDITOR, studyId: STUDY, now: T0 + 100 })).toEqual({ status: 'forbidden' });
+    expect(await stub.deleteStudy({ actor: OWNER, studyId: STUDY, now: T0 + 100 })).toEqual({ status: 'deleted' });
+    await sweep();
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('streams >500 interviews in both study and project Export v2 without hitting any interview-count cap', async () => {
+    await seedWorkspace();
+    const secondStudy = 'study-night-2';
+    await sql('INSERT INTO studies (id, revision, created_at, updated_at, project_id) VALUES (?, 1, ?, ?, ?)', secondStudy, T0 + 1, T0 + 1, NIGHT);
+    await sql(
+      'INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, 1, ?, ?, ?)',
+      secondStudy,
+      T0 + 1,
+      idOf(OWNER),
+      JSON.stringify(makeProtocol({ name: 'Morning follow-ups' })),
+    );
+
+    // Batch-insert 525 kept 6.0 interviews in STUDY and 12 in secondStudy (537 total > old 500 cap!).
+    await inObject((ws) => {
+      ws.storage.transactionSync(() => {
+        for (let n = 1; n <= 525; n += 1) {
+          const digest = `bulk-s1-${n}`;
+          ws.sql.exec(
+            `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+             VALUES (?, ?, 'link-1', 1, 'en', ?, ?, ?, ?, 'finished')`,
+            digest, STUDY, T0 + n, T0 + n, T0 + n + 1000, T0 + n,
+          );
+          ws.sql.exec(
+            `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+             VALUES (?, ?, ?, ?, ?, ?, 'finished')`,
+            `iv-bulk-${n}`, STUDY, T0 + n, T0 + n, n, digest,
+          );
+          ws.sql.exec(
+            `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+             VALUES (?, 1, ?, 'participant', ?, ?, null)`,
+            digest, T0 + n, `Participant answer number ${n}.`, `msg-${n}`,
+          );
+        }
+        for (let n = 1; n <= 12; n += 1) {
+          const digest = `bulk-s2-${n}`;
+          ws.sql.exec(
+            `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+             VALUES (?, ?, 'link-2', 1, 'en', ?, ?, ?, ?, 'finished')`,
+            digest, secondStudy, T0 + n, T0 + n, T0 + n + 1000, T0 + n,
+          );
+          ws.sql.exec(
+            `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+             VALUES (?, ?, ?, ?, ?, ?, 'finished')`,
+            `iv-s2-${n}`, secondStudy, T0 + n, T0 + n, n, digest,
+          );
+          ws.sql.exec(
+            `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+             VALUES (?, 1, ?, 'participant', ?, ?, null)`,
+            digest, T0 + n, `Second study answer ${n}.`, `msg-s2-${n}`,
+          );
+        }
+      });
+    });
+
+    const stub = workspaceStub();
+    const port = exportPort();
+    const study1 = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(study1.status).toBe('found');
+    if (study1.status !== 'found') throw new Error('expected found');
+    expect(study1.interviewCount).toBe(525);
+
+    const studyZipBytes = await readBytes(
+      createStudyExportZipStream({ port, actor: READER, found: study1, pageSize: 100 }),
+    );
+    const studyZip = await JSZip.loadAsync(studyZipBytes);
+    const studyManifest = JSON.parse(await studyZip.file('manifest.json')!.async('string')) as StudyExportManifest;
+    expect(studyManifest.counts.interviews).toBe(525);
+    expect(studyManifest.counts.turns).toBe(525);
+
+    const jsonlNumbers = (await studyZip.file('interviews.jsonl')!.async('string'))
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as { interview: { number: number } }).interview.number);
+    expect(jsonlNumbers).toHaveLength(525);
+    expect(jsonlNumbers[0]).toBe(1);
+    expect(jsonlNumbers[524]).toBe(525);
+
+    // Project export across both studies (537 interviews > old 500 project wall): both ZIP and Markdown complete with final markers!
+    const projectsReply = await stub.listProjects({ actor: READER });
+    if (projectsReply.status !== 'projects') throw new Error('expected projects');
+    const nightProject = projectsReply.projects.find((p) => p.id === NIGHT)!;
+    const studiesReply = await stub.listStudies({ actor: READER, projectId: NIGHT, now: T0 + 2000 });
+    if (studiesReply.status !== 'studies') throw new Error('expected studies');
+
+    const orderedFound = [];
+    for (const s of studiesReply.studies) {
+      const f = await stub.readExportStudy({ actor: READER, studyId: s.id });
+      if (f.status !== 'found') throw new Error('expected found');
+      orderedFound.push(f);
+    }
+
+    const projectZipBytes = await readBytes(
+      createProjectExportZipStream({
+        port,
+        actor: READER,
+        prepared: { project: nightProject, studies: orderedFound },
+        pageSize: 120,
+      }),
+    );
+    const projectZip = await JSZip.loadAsync(projectZipBytes);
+    const projectManifest = JSON.parse(await projectZip.file('project-manifest.json')!.async('string')) as ProjectExportManifest;
+    expect(projectManifest.counts).toEqual({ studies: 2, interviews: 537 });
+
+    const projectMd = new TextDecoder().decode(
+      await readBytes(
+        createProjectTranscriptsV2Stream({
+          port,
+          actor: READER,
+          prepared: { project: nightProject, studies: orderedFound },
+          pageSize: 150,
+        }),
+      ),
+    );
+    expect(hasProjectTranscriptsV2CompleteMarker(projectMd)).toBe(true);
+    expect(projectMd).toContain('Participant answer number 525.');
+    expect(projectMd).toContain('Second study answer 12.');
+  });
+
+  it('detects mid-export study mutations without writing a false-complete archive or marker, while ignoring edits to other studies', async () => {
+    await seedWorkspace();
+    for (let n = 1; n <= 4; n += 1) {
+      await seedInterview(`iv-${n}`, [{ p: `Answer ${n}` }], { number: n });
+    }
+    const stub = workspaceStub();
+
+    // 1. Mutating ANOTHER study mid-export does NOT invalidate STUDY's snapshot.
+    const baseline = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    if (baseline.status !== 'found') throw new Error('expected found');
+    const unaffectedMd = new TextDecoder().decode(
+      await readBytes(
+        createStudySingleExportStream({
+          port: exportPort({
+            onBeforePage: async (pageIndex) => {
+              if (pageIndex === 2) {
+                await seedInterview('other-iv-1', [{ p: 'Unrelated study turn' }], { studyId: OTHER_STUDY, number: 1 });
+              }
+            },
+          }),
+          actor: READER,
+          found: baseline,
+          format: 'transcripts',
+          pageSize: 2,
+        }),
+      ),
+    );
+    expect(hasTranscriptsV2CompleteMarker(unaffectedMd)).toBe(true);
+
+    // 2. Mutating STUDY between page 1 and page 2 aborts the ZIP stream without writing manifest.json or central directory!
+    const snapMidPage = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    if (snapMidPage.status !== 'found') throw new Error('expected found');
+
+    const abortedZip = await readPartialUntilError(
+      createStudyExportZipStream({
+        port: exportPort({
+          onBeforePage: async (pageIndex) => {
+            if (pageIndex === 2) {
+              const added = await stub.addMemo({
+                actor: EDITOR,
+                studyId: STUDY,
+                target: { kind: 'study' },
+                text: 'Concurrent memo added mid-export.',
+                now: T0 + 500,
+              });
+              expect(added.status).toBe('added');
+            }
+          },
+        }),
+        actor: READER,
+        found: snapMidPage,
+        pageSize: 2,
+      }),
+    );
+    expect(abortedZip.error).toBeInstanceOf(ExportSnapshotChangedError);
+    await expect(JSZip.loadAsync(abortedZip.bytes)).rejects.toThrow();
+
+    // 3. Mutating STUDY after all pages were read, right before final verification, aborts before writing the completion marker!
+    const snapBeforeFinish = await stub.readExportStudy({ actor: READER, studyId: STUDY });
+    if (snapBeforeFinish.status !== 'found') throw new Error('expected found');
+
+    const abortedMd = await readPartialUntilError(
+      createStudySingleExportStream({
+        port: exportPort({
+          onBeforeVerify: async () => {
+            const deleted = await stub.deleteInterview({ actor: EDITOR, interviewId: 'iv-4', now: T0 + 501 });
+            expect(deleted.status).toBe('deleted');
+          },
+        }),
+        actor: READER,
+        found: snapBeforeFinish,
+        format: 'transcripts',
+        pageSize: 10,
+      }),
+    );
+    expect(abortedMd.error).toBeInstanceOf(ExportSnapshotChangedError);
+    const partialText = new TextDecoder().decode(abortedMd.bytes);
+    expect(partialText).toContain('Answer 1');
+    expect(hasTranscriptsV2CompleteMarker(partialText)).toBe(false);
+  });
+});

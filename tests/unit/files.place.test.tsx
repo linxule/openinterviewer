@@ -1,0 +1,180 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { buildFilesFixture, type FixtureRole } from '@/app/dev/files/fixtures';
+import {
+  downloadExportFromApi,
+  FilesPlace,
+  S,
+  type DownloadHandler,
+  type DownloadTarget,
+  type FilesPort,
+} from '@/components/files';
+
+const NOW = Date.UTC(2026, 10, 15, 12, 0, 0);
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function openFilesPlace(
+  as: FixtureRole,
+  overrides: {
+    download?: DownloadHandler;
+    port?: Partial<FilesPort>;
+  } = {},
+) {
+  const bundle = buildFilesFixture('day10', as, NOW);
+  const calls: DownloadTarget[] = [];
+  const defaultDownload: DownloadHandler = async (target) => {
+    calls.push(target);
+    return bundle.download(target);
+  };
+  const port: FilesPort = {
+    ...bundle.port,
+    ...overrides.port,
+  };
+  const utils = render(
+    <FilesPlace
+      frame={bundle.frame}
+      found={bundle.found}
+      project={bundle.project}
+      port={port}
+      download={overrides.download ?? defaultDownload}
+    />,
+  );
+  return { ...bundle, calls, port, ...utils };
+}
+
+describe('the 6.0 Files place', () => {
+  it('gives Can read collaborators every study, consent, and project download while showing zero destructive controls', async () => {
+    const { calls } = openFilesPlace('reader');
+
+    // StudyFrame role-by-absence banner for Can read
+    expect(screen.getByText(/You can read this project/)).toBeInTheDocument();
+
+    // Wait for version summaries & preloaded protocols to appear
+    expect(await screen.findByText(/Version 3/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'View Français, version 3' })).toBeInTheDocument();
+
+    // All downloads are available to Can read
+    expect(screen.getByRole('button', { name: S.studyFiles.archiveAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.transcriptsAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.interviewsCsvAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.turnsCsvAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.passagesCsvAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.codesCsvAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.memosCsvAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.jsonlAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.jsonAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.projectFiles.downloadZip })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.projectFiles.downloadTranscripts })).toBeInTheDocument();
+
+    // Zero destructive controls or headings for Can read!
+    expect(screen.queryByRole('region', { name: S.deleteStudy.title })).toBeNull();
+    expect(screen.queryByRole('button', { name: S.deleteStudy.trigger })).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+
+    // Can read downloads the project archive and receives focus on the outcome notice in the commit that draws it
+    fireEvent.click(screen.getByRole('button', { name: S.projectFiles.downloadZip }));
+    const outcome = await screen.findByText('Downloaded teachers-and-ai-export.zip.');
+    expect(calls).toEqual([{ scope: 'project', projectId: 'project-teachers', format: 'zip' }]);
+    expect(document.activeElement).toBe(outcome);
+  });
+
+  it('keeps Delete study absent for Can edit collaborators as well', async () => {
+    openFilesPlace('editor');
+    expect(await screen.findByText(/Version 3/)).toBeInTheDocument();
+    expect(screen.queryByText(/You can read this project/)).toBeNull();
+    expect(screen.getByRole('button', { name: S.studyFiles.archiveAction })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: S.deleteStudy.title })).toBeNull();
+    expect(screen.queryByRole('button', { name: S.deleteStudy.trigger })).toBeNull();
+  });
+
+  it('shows Delete study only to Owner with one inline confirmation, no checkbox or browser dialog, and immediate focus management', async () => {
+    let deleteCount = 0;
+    openFilesPlace('owner', {
+      port: {
+        deleteStudy: async () => {
+          deleteCount += 1;
+          return { status: 'deleted' };
+        },
+      },
+    });
+
+    expect(await screen.findByText(/Version 3/)).toBeInTheDocument();
+
+    const deleteRegion = screen.getByRole('region', { name: S.deleteStudy.title });
+    const trigger = within(deleteRegion).getByRole('button', { name: S.deleteStudy.trigger });
+
+    // Open inline confirmation: zero checkboxes, zero browser confirm() calls
+    fireEvent.click(trigger);
+    expect(within(deleteRegion).getByText('Delete Classroom AI, spring and its 41 interviews?')).toBeInTheDocument();
+    expect(within(deleteRegion).queryByRole('checkbox')).toBeNull();
+
+    // Cancel returns focus to the trigger without deleting
+    fireEvent.click(within(deleteRegion).getByRole('button', { name: S.deleteStudy.cancel }));
+    expect(deleteCount).toBe(0);
+    const restoredTrigger = within(deleteRegion).getByRole('button', { name: S.deleteStudy.trigger });
+    expect(document.activeElement).toBe(restoredTrigger);
+
+    // Reopen and confirm permanent deletion; focus moves immediately to the deletion confirmation status
+    fireEvent.click(restoredTrigger);
+    fireEvent.click(within(deleteRegion).getByRole('button', { name: S.deleteStudy.confirm }));
+
+    const deletedNotice = await screen.findByText('Classroom AI, spring was deleted from this installation.');
+    expect(deleteCount).toBe(1);
+    expect(document.activeElement).toBe(deletedNotice);
+    expect(screen.getByRole('link', { name: 'Back to Teachers and AI' })).toHaveAttribute('href', '/projects/project-teachers');
+  });
+
+  it('previews rendered consent pages per version and language inside PaperFrame and returns focus on Hide', async () => {
+    openFilesPlace('reader');
+
+    const viewLatestFr = await screen.findByRole('button', { name: 'View Français, version 3' });
+    fireEvent.click(viewLatestFr);
+
+    const previewRegion = await screen.findByRole('region', { name: 'What a participant reads · version 3' });
+    expect(document.activeElement?.contains(previewRegion)).toBe(true);
+    expect(within(previewRegion).getByRole('heading', { name: 'Classroom AI, spring' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: S.consent.hidePreview }));
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'What a participant reads · version 3' })).toBeNull();
+    });
+    expect(document.activeElement).toBe(viewLatestFr);
+  });
+
+  it('reports mid-export snapshot changes cleanly and moves focus to the failure message without claiming success', async () => {
+    openFilesPlace('owner', {
+      download: async () => ({ status: 'changed' }),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: S.studyFiles.archiveAction }));
+    const changedNotice = await screen.findByText(S.download.changed);
+    expect(document.activeElement).toBe(changedNotice);
+    expect(screen.queryByText(/^Downloaded .+\.$/)).toBeNull();
+  });
+
+  it('refuses to save truncated ZIP or Markdown HTTP responses lacking their final completion sentinel', async () => {
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]), { status: 200 }),
+    );
+    expect(await downloadExportFromApi({ scope: 'study', studyId: 'study-classroom', format: 'zip' })).toEqual({
+      status: 'changed',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('# Classroom AI — interview transcripts\n\n## Interview 1\n\n> Partial stream without footer\n', {
+        status: 200,
+      }),
+    );
+    expect(await downloadExportFromApi({ scope: 'study', studyId: 'study-classroom', format: 'transcripts' })).toEqual({
+      status: 'changed',
+    });
+
+    expect(createObjectUrl).not.toHaveBeenCalled();
+  });
+});

@@ -499,7 +499,11 @@ export type ExportItem = {
   decisions: ResearcherDecision[];
   memos: Memo[];
 };
-/** The study-level part: every version, the comparisons, study/code/pattern memos, and all author names. */
+/**
+ * The study-level part: every version, the comparisons, study/code/pattern memos, and all author names.
+ * Deploy skew: an old object replies `unavailable` (accepted by the closed reply table -> HTTP 503);
+ * an old caller omits `expectedSnapshot`, so a new object replies `found` / `page` and never `changed`.
+ */
 export type ReadExportStudyInput = {
   actor: Actor;
   studyId: string;
