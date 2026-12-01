@@ -8,21 +8,29 @@ import { useState } from 'react';
 import { Button, Notice, PageHeading } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { MeState } from './me';
-import { endSignIn, signInHref } from './session';
+import { endSignIn, signInHref, useAccessLogoutUrl } from './session';
 import { S } from './strings';
 
 /** This page's address with its query, for coming back after signing in. */
 const here = () => window.location.pathname + window.location.search;
 
+const LOGOUT_LINK_CLASS =
+  'inline-flex min-h-11 items-center justify-center border-2 border-ink-900 px-5 font-sans text-body font-semibold text-ink-900 transition-colors hover:bg-ink-900 hover:text-paper-1 md:min-h-10';
+
 /** Signing out, and whether the last try went through. `returnTo` is where the next sign-in lands. */
 export function useSignOut() {
   const router = useRouter();
+  const logoutUrl = useAccessLogoutUrl();
   const [failed, setFailed] = useState(false);
   const signOut = async (returnTo: string) => {
+    if (logoutUrl) {
+      window.location.assign(logoutUrl);
+      return;
+    }
     if (await endSignIn()) router.push(signInHref(returnTo));
     else setFailed(true);
   };
-  return { signOut, failed };
+  return { signOut, failed, logoutUrl };
 }
 
 export type Blocking =
@@ -64,8 +72,12 @@ export function Stopped({ heading, why }: { heading: string; why: Blocking }) {
 
 export function Blocked({ why }: { why: Blocking }) {
   const router = useRouter();
-  const { signOut, failed } = useSignOut();
-  const another = (
+  const { signOut, failed, logoutUrl } = useSignOut();
+  const another = logoutUrl ? (
+    <a href={logoutUrl} className={LOGOUT_LINK_CLASS}>
+      {S.signOut}
+    </a>
+  ) : (
     <>
       <Button type="button" onClick={() => void signOut(here())}>{S.useAnotherAccount}</Button>
       {failed ? <span role="status" className="font-sans text-meta text-error">{S.signOutFailed}</span> : null}

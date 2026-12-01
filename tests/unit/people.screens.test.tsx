@@ -1,0 +1,294 @@
+import { Suspense } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  ANA,
+  DANA,
+  DEV_ORIGIN,
+  DEV_TEAM_DOMAIN,
+  createPeopleMemoryFixture,
+  type PeopleAs,
+  type PeopleFixture,
+} from '@/app/dev/people/fixtures';
+import { fixturePorts as shellFixturePorts } from '@/app/dev/shell/fixtures';
+import OverviewPage from '@/app/(researcher)/studies/[id]/page.v6';
+import ProtocolPage from '@/app/(researcher)/studies/[id]/protocol/page';
+import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
+import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
+import AnalysisPage from '@/app/(researcher)/studies/[id]/analysis/page';
+import FilesPage from '@/app/(researcher)/studies/[id]/files/page';
+import { NotAMemberScreen, PeoplePortProvider, ProjectPage } from '@/components/people';
+import ResearcherShell from '@/components/shell/ResearcherShell';
+import { StudyProvider } from '@/components/shell/Study';
+import { PortsProvider } from '@/components/shell/ports';
+import { AccessSessionProvider } from '@/components/shell/session';
+import { navigation } from './shell/navigation';
+
+vi.mock('next/navigation', async () => (await import('./shell/navigation')).navigationMock());
+
+const LOGOUT_URL = `https://${DEV_TEAM_DOMAIN}/cdn-cgi/access/logout`;
+
+function renderPeople(fixture: PeopleFixture = 'project', as: PeopleAs = 'owner') {
+  const { projectId, shellPorts, peoplePort } = createPeopleMemoryFixture(fixture, as);
+  return render(
+    <AccessSessionProvider teamDomain={DEV_TEAM_DOMAIN}>
+      <PortsProvider value={shellPorts}>
+        <PeoplePortProvider value={peoplePort}>
+          <ResearcherShell>
+            {fixture === 'no-project' ? (
+              <NotAMemberScreen email={DANA.email} />
+            ) : fixture === 'create-project' ? (
+              <NotAMemberScreen
+                email={ANA.email}
+                installationOwner={ANA}
+                port={peoplePort}
+              />
+            ) : (
+              <ProjectPage projectId={projectId} port={peoplePort} origin={DEV_ORIGIN} />
+            )}
+          </ResearcherShell>
+        </PeoplePortProvider>
+      </PortsProvider>
+    </AccessSessionProvider>,
+  );
+}
+
+beforeEach(() => {
+  document.title = 'OpenInterviewer';
+  navigation.pathname = '/projects/teachers-and-ai';
+  navigation.push.mockReset();
+  localStorage.clear();
+});
+
+describe('Projects & People screens (Slice 17)', () => {
+  it('never reveals a project name or owner to a non-member, and links sign-out to Cloudflare Access logout', async () => {
+    const { unmount } = renderPeople('project', 'stranger');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Project' })).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'You’re signed in as outsider@uni.example, and no project at this address is open to that account.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Teachers and AI/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ana Silva/)).not.toBeInTheDocument();
+    // Never asks a non-member for a display name.
+    expect(screen.queryByLabelText('Your name')).not.toBeInTheDocument();
+    const logoutLinks = screen.getAllByRole('link', { name: 'Sign out' });
+    expect(logoutLinks.length).toBeGreaterThan(0);
+    for (const link of logoutLinks) {
+      expect(link).toHaveAttribute('href', LOGOUT_URL);
+    }
+    unmount();
+
+    // Dedicated "no project yet" screen for an unknown signed-in email.
+    renderPeople('no-project');
+    expect(
+      await screen.findByText(`You’re signed in as ${DANA.email}; ask the project owner to add that address.`),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Your name')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Sign out' })[0]).toHaveAttribute('href', LOGOUT_URL);
+  });
+
+  it('prompts signed-in first-visit members for a display name and updates the shell top bar via useFocusNext', async () => {
+    renderPeople('first-visit', 'editor');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Choose how your name appears' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: '  Dana Al-Mansoor ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    const outcome = await screen.findByText('Saved your name as Dana Al-Mansoor.');
+    expect(outcome).toHaveFocus();
+    const banner = screen.getByRole('banner');
+    expect(await within(banner).findByRole('button', { name: 'Dana Al-Mansoor' })).toBeInTheDocument();
+  });
+
+  it('offers "Create project" to installation owners with no project yet', async () => {
+    renderPeople('create-project', 'owner');
+    fireEvent.change(await screen.findByLabelText('Project name'), {
+      target: { value: 'Fieldwork 2027' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+
+    const outcome = await screen.findByText('Created the project Fieldwork 2027.');
+    expect(outcome).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Fieldwork 2027' })).toBeInTheDocument();
+  });
+
+  it('supports inviting with plain copy, changing roles, removing members, and atomic ownership handover', async () => {
+    renderPeople('project', 'owner');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Download project' })).toHaveAttribute(
+      'href',
+      '/api/projects/teachers-and-ai/export',
+    );
+
+    // 1. Invite by email + role ("Can read") -> exact plain copy and focus.
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: '  Colleague@Uni.EDU ' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Can read' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add person' }));
+
+    const expectedCopy =
+      'Send colleague@uni.edu this address: https://study.uni.example/projects/teachers-and-ai. They sign in with that email address.';
+    expect(await screen.findByText(expectedCopy)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: expectedCopy })).toHaveFocus();
+
+    // 2. Change Ben Okafor from Can edit to Can read.
+    fireEvent.click(screen.getByRole('button', { name: 'Change role to Can read for Ben Okafor' }));
+    const roleOutcome = await screen.findByText('Ben Okafor now has can read access.');
+    expect(roleOutcome).toHaveFocus();
+
+    // 3. Remove Chen Wei in place (no browser dialog).
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Chen Wei' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove access' }));
+    const removeOutcome = await screen.findByText('Chen Wei’s project access was removed.');
+    expect(removeOutcome).toHaveFocus();
+    expect(screen.queryByText('Chen Wei')).not.toBeInTheDocument();
+
+    // 4. Atomic ownership transfer to Ben Okafor: old owner becomes Can edit and owner controls disappear.
+    fireEvent.change(screen.getByLabelText('New owner'), { target: { value: 'person-ben' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make them owner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make owner' }));
+
+    const handoverOutcome = await screen.findByText('Ben Okafor is now the owner. You can edit.');
+    expect(handoverOutcome).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Add person' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Project name')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Leave this project' })).toBeInTheDocument();
+  });
+
+  it('renames a project and deletes an empty project in place', async () => {
+    renderPeople('empty', 'owner');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Project name'), {
+      target: { value: 'Teachers and AI, autumn' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(await screen.findByText('Renamed project to Teachers and AI, autumn.')).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Teachers and AI, autumn' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete empty project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete project' }));
+    expect(await screen.findByText('Deleted Teachers and AI, autumn.')).toHaveFocus();
+  });
+
+  it('lets an installation owner assign a new owner to a project they are not in without reading its research', async () => {
+    renderPeople('recovery', 'owner');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Night-shift nursing' })).toBeInTheDocument();
+    expect(screen.getByText(/Owner: Chen Wei/)).toBeInTheDocument();
+    expect(screen.getByText(/You are not a member of this project/)).toBeInTheDocument();
+    // No studies, no download link, and no member list are shown.
+    expect(screen.queryByRole('link', { name: 'Download project' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Studies' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'People' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('New owner’s email address'), {
+      target: { value: 'successor@uni.example' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Assign new owner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assign owner' }));
+
+    const assigned = await screen.findByText('successor@uni.example is now the owner of this project.');
+    expect(assigned).toHaveFocus();
+  });
+
+  it('renders Account menu with Installation link only for installation owners (role by absence)', async () => {
+    const { unmount } = renderPeople('project', 'owner');
+    const banner = screen.getByRole('banner');
+    const accountTrigger = await within(banner).findByRole('button', { name: 'Ana Silva' });
+    fireEvent.click(accountTrigger);
+
+    const accountRegion = screen.getByRole('region', { name: 'Account' });
+    expect(within(accountRegion).getByText(`Signed in as ${ANA.email}`)).toBeInTheDocument();
+    expect(within(accountRegion).getByRole('link', { name: 'Installation' })).toHaveAttribute(
+      'href',
+      '/installation',
+    );
+    expect(within(accountRegion).getByRole('link', { name: 'Sign out' })).toHaveAttribute(
+      'href',
+      LOGOUT_URL,
+    );
+    unmount();
+
+    // Non-installation owner (editor) sees zero Installation links in bar or account menu.
+    renderPeople('project', 'editor');
+    const editorBanner = screen.getByRole('banner');
+    const editorTrigger = await within(editorBanner).findByRole('button', { name: 'Ben Okafor' });
+    expect(screen.queryByRole('link', { name: 'Installation' })).not.toBeInTheDocument();
+    fireEvent.click(editorTrigger);
+    expect(screen.queryByRole('link', { name: 'Installation' })).not.toBeInTheDocument();
+  });
+
+  it('shows zero write controls to Can read on the project page and across all study places, while allowing leaveProject', async () => {
+    const { unmount } = renderPeople('project', 'reader');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
+    expect(screen.getByText(/You can read this project/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Download project' })).toBeInTheDocument();
+
+    // Zero project/study/member write controls for Can read:
+    expect(screen.queryByRole('link', { name: /New study/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Move study/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add person/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Change role/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Remove/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Make them owner/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Project name')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete empty project/i })).not.toBeInTheDocument();
+
+    // Reader can leave the project (`leaveProject`).
+    fireEvent.click(screen.getByRole('button', { name: 'Leave this project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave project' }));
+    expect(await screen.findByText('You’ve left Teachers and AI.')).toHaveFocus();
+    unmount();
+
+    // Walk every study place as a reader: zero write buttons and zero paid-question boxes.
+    const readerShellPorts = shellFixturePorts('one', 'reader');
+    const studyPlaces = [
+      { label: 'Overview', node: <OverviewPage /> },
+      { label: 'Protocol', node: <ProtocolPage /> },
+      { label: 'Interviews', node: <InterviewsPage /> },
+      {
+        label: 'Interview 12',
+        node: (
+          <Suspense fallback={null}>
+            <InterviewPage params={Promise.resolve({ n: '12' })} />
+          </Suspense>
+        ),
+      },
+      { label: 'Analysis', node: <AnalysisPage /> },
+      { label: 'Files', node: <FilesPage /> },
+    ];
+    for (const place of studyPlaces) {
+      let rendered!: ReturnType<typeof render>;
+      await act(async () => {
+        rendered = render(
+          <PortsProvider value={readerShellPorts}>
+            <ResearcherShell>
+              <StudyProvider studyId="study-classroom">{place.node}</StudyProvider>
+            </ResearcherShell>
+          </PortsProvider>,
+        );
+      });
+      expect(await screen.findByRole('heading', { level: 1, name: place.label })).toBeInTheDocument();
+      expect(screen.getByText(/You can read this project/)).toBeInTheDocument();
+      for (const forbidden of [
+        /Save/i,
+        /Try it/i,
+        /Pause/i,
+        /End .* in progress/i,
+        /Make a link/i,
+        /Revoke/i,
+        /Delete/i,
+        /Get a new reading/i,
+        /Add memo/i,
+        /Mark a passage/i,
+      ]) {
+        expect(screen.queryByRole('button', { name: forbidden }), `${place.label}: ${forbidden}`).not.toBeInTheDocument();
+      }
+      rendered.unmount();
+    }
+  });
+});

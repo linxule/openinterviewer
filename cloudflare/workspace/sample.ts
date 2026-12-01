@@ -4,10 +4,14 @@
 // given, so it can never delete a real study or participant interview.
 
 import type * as Port from '../../src/lib/storage/types';
-import type { StoredInterview, StoredStudy } from '../../src/types';
+import { DEFAULT_GEMINI_MODEL, type StoredInterview, type StoredStudy } from '../../src/types';
+import { DEMO_INTERVIEWS, DEMO_STUDY_CONFIG } from '../../src/lib/demoData';
+import { upgradeProtocol } from '../../src/lib/protocol/upgrade';
+import type { ResearcherStep } from './access';
 import { bumpMutationSeq, gate, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
 import { sha256Hex } from '../../src/lib/digest';
 import {
+  insertRevision,
   INTERVIEW_ID,
   isFenced,
   isPlainObject,
@@ -16,6 +20,7 @@ import {
   logStorageFailure,
   MAX_ROW_BYTES,
   readStudyRow,
+  removeStudy,
   STUDY_ID,
   writeFence,
 } from './studies';
@@ -240,3 +245,159 @@ export async function clearSampleWorkspace(
     return { status: 'unavailable' };
   }
 }
+
+// ---------- 6.0 sample study (Installation page, by actor) ----------
+
+export const SAMPLE_PROJECT_ID = 'sample-project-demo';
+export const SAMPLE_PROJECT_NAME = 'Sample project';
+
+export const readSampleStatus: ResearcherStep<'readSampleStatus'> = (ws) => {
+  const row = ws.sql
+    .exec<{ study_id: string; project_id: string | null; study_name: string | null }>(
+      `SELECT s.id AS study_id, s.project_id, json_extract(r.protocol_json, '$.name') AS study_name
+         FROM studies s LEFT JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
+        WHERE s.sample_fixture = 1 AND s.project_id IS NOT NULL
+        ORDER BY s.created_at DESC, s.id LIMIT 1`,
+    )
+    .toArray()[0];
+  if (!row || !row.project_id) return { status: 'sample', loaded: false };
+  return {
+    status: 'sample',
+    loaded: true,
+    projectId: row.project_id,
+    studyId: row.study_id,
+    studyName: row.study_name ?? DEMO_STUDY_CONFIG.name,
+  };
+};
+
+export const seedSampleStudy: ResearcherStep<'seedSampleStudy'> = async (ws, grant, input) => {
+  if (!grant.person) return { status: 'forbidden' };
+  if (!isSafeTime(input.now)) return { status: 'invalid' };
+  const { now } = input;
+  const studyId = DEMO_STUDY_CONFIG.id;
+
+  const existingSample = ws.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM studies WHERE sample_fixture = 1`).one().n;
+  if (existingSample > 0 || readStudyRow(ws, studyId) || isFenced(ws, 'study', studyId, now, { ignoreSampleFences: true })) {
+    return { status: 'already-seeded' };
+  }
+
+  const orderedInterviews = structuredClone(DEMO_INTERVIEWS).sort(
+    (left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+  );
+  const encodedInterviews: Array<{ interview: StoredInterview; recordJson: string; fingerprint: string; number: number }> = [];
+  for (const [index, interview] of orderedInterviews.entries()) {
+    const exists = ws.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE id = ?`, interview.id).one().n;
+    if (exists > 0 || isFenced(ws, 'interview', interview.id, now, { ignoreSampleFences: true })) {
+      return { status: 'already-seeded' };
+    }
+    const seededRecord: StoredInterview = { ...interview, studyRevision: 1 };
+    const recordJson = JSON.stringify(seededRecord);
+    encodedInterviews.push({
+      interview: seededRecord,
+      recordJson,
+      fingerprint: await sha256Hex(recordJson),
+      number: index + 1,
+    });
+  }
+
+  const protocol = upgradeProtocol(DEMO_STUDY_CONFIG, {
+    defaultModel: { provider: 'gemini', model: DEFAULT_GEMINI_MODEL },
+    transport: 'cloudflare-gateway',
+    readingLanguage: 'en',
+  });
+
+  ws.sql.exec(
+    `INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET updated_at = MAX(projects.updated_at, excluded.updated_at)`,
+    SAMPLE_PROJECT_ID,
+    SAMPLE_PROJECT_NAME,
+    now,
+    now,
+  );
+  const currentOwner = ws.sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'`, SAMPLE_PROJECT_ID)
+    .one().n;
+  if (currentOwner === 0) {
+    ws.sql.exec(
+      `INSERT INTO project_members (project_id, person_id, role) VALUES (?, ?, 'owner')
+       ON CONFLICT (project_id, person_id) DO UPDATE SET role = 'owner'`,
+      SAMPLE_PROJECT_ID,
+      grant.person.id,
+    );
+  }
+
+  ws.sql.exec(`DELETE FROM deletion_fences WHERE kind = 'study' AND target_id = ? AND sample_fixture = 1`, studyId);
+  ws.sql.exec(
+    `INSERT INTO studies (id, revision, created_at, updated_at, sample_fixture, project_id, collecting, next_interview_number)
+     VALUES (?, 1, ?, ?, 1, ?, 'paused', ?)`,
+    studyId,
+    now,
+    now,
+    SAMPLE_PROJECT_ID,
+    encodedInterviews.length + 1,
+  );
+  insertRevision(ws, {
+    studyId,
+    revision: 1,
+    createdAt: now,
+    createdBy: 'upgrade',
+    protocol,
+  });
+
+  for (const { interview, recordJson, fingerprint, number } of encodedInterviews) {
+    ws.sql.exec(`DELETE FROM deletion_fences WHERE kind = 'interview' AND target_id = ? AND sample_fixture = 1`, interview.id);
+    ws.sql.exec(
+      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at,
+         participant_session_id, link_id, sample_fixture, study_revision, number)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 1, 1, ?)`,
+      interview.id,
+      studyId,
+      recordJson,
+      fingerprint,
+      interview.createdAt,
+      interview.completedAt,
+      number,
+    );
+  }
+
+  bumpMutationSeq(ws.sql, now);
+  return { status: 'seeded', projectId: SAMPLE_PROJECT_ID, studyId };
+};
+
+export const clearSampleStudy: ResearcherStep<'clearSampleStudy'> = (ws, _grant, input) => {
+  if (!isSafeTime(input.now)) return { status: 'invalid' };
+  const { now } = input;
+
+  const sampleStudies = ws.sql
+    .exec<{ id: string; project_id: string | null }>(`SELECT id, project_id FROM studies WHERE sample_fixture = 1`)
+    .toArray();
+
+  for (const { id: studyId } of sampleStudies) {
+    const realInterviews = ws.sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = ? AND sample_fixture = 0`, studyId)
+      .one().n;
+    const sessions = ws.sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM sessions WHERE study_id = ?`, studyId)
+      .one().n;
+    if (realInterviews > 0 || sessions > 0) return { status: 'has-participant-data' };
+  }
+
+  const touchedProjects = new Set<string>();
+  for (const { id: studyId, project_id: projectId } of sampleStudies) {
+    if (projectId) touchedProjects.add(projectId);
+    removeStudy(ws, studyId, now, true);
+  }
+
+  for (const projectId of touchedProjects) {
+    const remaining = ws.sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM studies WHERE project_id = ?`, projectId)
+      .one().n;
+    if (remaining === 0) {
+      ws.sql.exec(`DELETE FROM project_members WHERE project_id = ?`, projectId);
+      ws.sql.exec(`DELETE FROM projects WHERE id = ?`, projectId);
+      bumpMutationSeq(ws.sql, now);
+    }
+  }
+
+  return { status: 'cleared' };
+};

@@ -681,16 +681,18 @@ export function insertRevision(ws: WorkspaceContext, revision: StudyRevision): v
  * id and its interviews' ids so a late reply, a queued run or an import
  * cannot bring any of it back. Runs inside the caller's transaction.
  */
-export function removeStudy(ws: WorkspaceContext, studyId: string, now: number): void {
+export function removeStudy(ws: WorkspaceContext, studyId: string, now: number, sampleFixture = false): void {
   const { sql } = ws;
+  const sampleFlag = sampleFixture ? 1 : 0;
   const interviews = `SELECT id FROM interviews WHERE study_id = ?`;
   const sessions = `SELECT id_digest FROM sessions WHERE study_id = ?`;
   sql.exec(
     `INSERT INTO deletion_fences (kind, target_id, deleted_at, expires_at, sample_fixture)
-     SELECT 'interview', id, ?, ?, 0 FROM interviews WHERE study_id = ?
+     SELECT 'interview', id, ?, ?, ? FROM interviews WHERE study_id = ?
      ON CONFLICT (kind, target_id) DO UPDATE SET
-       deleted_at = excluded.deleted_at, expires_at = excluded.expires_at, sample_fixture = 0`,
-    now, now + DELETION_FENCE_TTL_MS, studyId,
+       deleted_at = excluded.deleted_at, expires_at = excluded.expires_at,
+       sample_fixture = MIN(deletion_fences.sample_fixture, excluded.sample_fixture)`,
+    now, now + DELETION_FENCE_TTL_MS, sampleFlag, studyId,
   );
   for (const { id } of sql.exec<{ id: string }>(interviews, studyId).toArray()) deletePassages(sql, id);
   // The decisions on a comparison's patterns go with the comparison.
@@ -717,6 +719,6 @@ export function removeStudy(ws: WorkspaceContext, studyId: string, now: number):
   sql.exec(`DELETE FROM participant_links WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM study_revisions WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM studies WHERE id = ?`, studyId);
-  writeFence(ws, 'study', studyId, now, false);
+  writeFence(ws, 'study', studyId, now, sampleFixture);
   bumpMutationSeq(sql, now);
 }

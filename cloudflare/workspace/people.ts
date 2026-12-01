@@ -158,6 +158,14 @@ export const setInstallationOwner: ResearcherStep<'setInstallationOwner'> = (ws,
   return { status: 'saved' };
 };
 
+export const listInstallationOwners: ResearcherStep<'listInstallationOwners'> = (ws) => ({
+  status: 'owners',
+  owners: ws.sql
+    .exec<PersonRow>(`SELECT id, email, name, installation_owner FROM people WHERE installation_owner = 1 ORDER BY email`)
+    .toArray()
+    .map(personOf),
+});
+
 export const listMembers: ResearcherStep<'listMembers'> = (ws, _grant, { projectId }) => ({
   status: 'members',
   members: ws.sql

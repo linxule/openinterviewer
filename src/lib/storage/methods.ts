@@ -76,6 +76,27 @@ export type AssignOwnerReply = ResearcherReply<{ status: 'assigned'; person: Per
 export type SetInstallationOwnerInput = { actor: Actor; email: string; value: boolean; now: number };
 export type SetInstallationOwnerReply = ResearcherReply<{ status: 'saved' } | { status: 'last-owner' }>;
 
+export type ListInstallationOwnersInput = { actor: Actor };
+export type ListInstallationOwnersReply = ResearcherReply<{ status: 'owners'; owners: Person[] }>;
+
+export type ReadSampleStatusInput = { actor: Actor };
+export type ReadSampleStatusReply = ResearcherReply<
+  | { status: 'sample'; loaded: false }
+  | { status: 'sample'; loaded: true; projectId: string; studyId: string; studyName: string }
+>;
+
+export type SeedSampleStudyInput = { actor: Actor; now: number };
+export type SeedSampleStudyReply = ResearcherReply<
+  | { status: 'seeded'; projectId: string; studyId: string }
+  | { status: 'already-seeded' }
+>;
+
+export type ClearSampleStudyInput = { actor: Actor; now: number };
+export type ClearSampleStudyReply = ResearcherReply<
+  | { status: 'cleared' }
+  | { status: 'has-participant-data' }
+>;
+
 /** Operator only, and only while no installation owner exists. */
 export type BootstrapOwnerInput = { email: string; now: number };
 export type BootstrapOwnerReply = Reply<{ status: 'created'; person: Person } | { status: 'already-bootstrapped' }>;
@@ -598,6 +619,10 @@ export type MethodTypes = {
   leaveProject: { input: LeaveProjectInput; reply: LeaveProjectReply };
   assignOwner: { input: AssignOwnerInput; reply: AssignOwnerReply };
   setInstallationOwner: { input: SetInstallationOwnerInput; reply: SetInstallationOwnerReply };
+  listInstallationOwners: { input: ListInstallationOwnersInput; reply: ListInstallationOwnersReply };
+  readSampleStatus: { input: ReadSampleStatusInput; reply: ReadSampleStatusReply };
+  seedSampleStudy: { input: SeedSampleStudyInput; reply: SeedSampleStudyReply };
+  clearSampleStudy: { input: ClearSampleStudyInput; reply: ClearSampleStudyReply };
   bootstrapOwner: { input: BootstrapOwnerInput; reply: BootstrapOwnerReply };
   listProjects: { input: ListProjectsInput; reply: ListProjectsReply };
   createProject: { input: CreateProjectInput; reply: CreateProjectReply };
@@ -662,6 +687,10 @@ export const METHOD_WRITES = {
   leaveProject: true,
   assignOwner: true,
   setInstallationOwner: true,
+  listInstallationOwners: false,
+  readSampleStatus: false,
+  seedSampleStudy: true,
+  clearSampleStudy: true,
   bootstrapOwner: true,
   listProjects: false,
   createProject: true,

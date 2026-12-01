@@ -263,6 +263,18 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async setInstallationOwner(input: M.SetInstallationOwnerInput): Promise<ObjectReply<'setInstallationOwner'>> {
     return this.researcher('setInstallationOwner', input, installation, people.setInstallationOwner);
   }
+  async listInstallationOwners(input: M.ListInstallationOwnersInput): Promise<ObjectReply<'listInstallationOwners'>> {
+    return this.researcher('listInstallationOwners', input, installation, people.listInstallationOwners);
+  }
+  async readSampleStatus(input: M.ReadSampleStatusInput): Promise<ObjectReply<'readSampleStatus'>> {
+    return this.researcher('readSampleStatus', input, installation, sample.readSampleStatus);
+  }
+  async seedSampleStudy(input: M.SeedSampleStudyInput): Promise<ObjectReply<'seedSampleStudy'>> {
+    return this.researcher('seedSampleStudy', input, installation, sample.seedSampleStudy);
+  }
+  async clearSampleStudy(input: M.ClearSampleStudyInput): Promise<ObjectReply<'clearSampleStudy'>> {
+    return this.researcher('clearSampleStudy', input, installation, sample.clearSampleStudy);
+  }
   async bootstrapOwner(input: M.BootstrapOwnerInput): Promise<ObjectReply<'bootstrapOwner'>> {
     return this.open(input, people.bootstrapOwner);
   }

@@ -1,24 +1,34 @@
 // Operator authority for /api/operator/*.
 //
-// An operator request is accepted only when all of these hold, checked in
-// this order so every refusal happens before any storage call:
-//  1. the OPERATOR_TOKEN secret is present in the current Worker invocation's
-//     env and is at least 32 characters (503 otherwise: never open);
-//  2. `Authorization: Bearer <token>` matches it in constant time
-//     (timingSafeEqual over equal-length SHA-256 digests, so neither content
-//     nor length leaks through timing) (401 otherwise);
-//  3. a valid researcher session cookie (401 otherwise)
-//  4. issued within the last 15 minutes (403 otherwise).
+// In 6.0 with Cloudflare Access (`verifyOperatorAccessAssertion`), an operator
+// request requires two independent secrets checked before any storage call:
+//  1. `OPERATOR_TOKEN` in the current Worker invocation's env (>= 32 chars,
+//     non-placeholder), matched in constant time against `Authorization: Bearer <token>`;
+//  2. a valid RS256 `Cf-Access-Jwt-Assertion` service token verified against
+//     `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_OPERATOR_AUD` (never a person's
+//     email token, and never sharing `CF_ACCESS_AUD` or `OPERATOR_TOKEN`).
+//
+// Until Wave 2 switch-over updates the 5.x artifact/restart harnesses' fixture
+// env (which bind `SESSION_SECRET` and no `CF_ACCESS_*` variables),
+// `operatorAuthorityRefusal` delegates to `verifyOperatorAccessAssertion`
+// whenever any `CF_ACCESS_*` variable is present in the Worker env or
+// `SESSION_SECRET` is absent, and otherwise runs the 5.x recent-session check.
 // Every decision, accepted or refused, is logged as one allowlisted
 // `operator.action` event without content.
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import {
+  ACCESS_OPERATOR_AUD_ENV,
+  ACCESS_TEAM_DOMAIN_ENV,
+  verifyServiceAccessAssertion,
+  type AccessVerifyOptions,
+} from './accessAuth';
 import { SESSION_COOKIE_NAME, verifySessionToken } from './auth';
 import { logRequestEvent, type RequestLogReason } from './requestLog';
 import { hasRecentResearcherSession } from './researcherContext';
-import { currentWorkerInvocation } from './runtime/workerInvocation';
+import { currentWorkerInvocation, type WorkerEnv } from './runtime/workerInvocation';
 import { SECRET_PLACEHOLDERS } from './deploymentConfig';
 import { noStoreJson } from '@/lib/noStoreJson';
 
@@ -80,8 +90,8 @@ export function operatorTokensMatch(presented: string, configured: string): bool
   return timingSafeEqual(digest(presented), digest(configured));
 }
 
-function configuredOperatorToken(): string | null {
-  const value = currentWorkerInvocation()?.env.OPERATOR_TOKEN;
+function configuredOperatorToken(env: WorkerEnv | undefined): string | null {
+  const value = env?.OPERATOR_TOKEN;
   if (typeof value !== 'string') return null;
   if (value.length < MIN_OPERATOR_TOKEN_LENGTH || value.trim() !== value || SECRET_PLACEHOLDERS.test(value)) return null;
   return value;
@@ -93,26 +103,26 @@ function presentedBearerToken(header: string | null): string | null {
   return match ? match[1] : null;
 }
 
-/**
- * Null when the request carries operator authority, otherwise the refusal
- * response to return unchanged.
- */
-export async function operatorAuthorityRefusal(
+function bearerTokenRefusal(
   request: Request,
+  env: WorkerEnv | undefined,
   label: OperatorRequestLabel,
-): Promise<NextResponse | null> {
-  const configured = configuredOperatorToken();
+): { configured: string; refusal: null } | { configured: null; refusal: NextResponse } {
+  const configured = configuredOperatorToken(env);
   if (!configured) {
-    return operatorRefusal(
-      label,
-      503,
-      {
-        error: 'Operator access is not configured for this deployment.',
-        code: 'OPERATOR_NOT_CONFIGURED',
-        retryable: false,
-      },
-      'not-configured',
-    );
+    return {
+      configured: null,
+      refusal: operatorRefusal(
+        label,
+        503,
+        {
+          error: 'Operator access is not configured for this deployment.',
+          code: 'OPERATOR_NOT_CONFIGURED',
+          retryable: false,
+        },
+        'not-configured',
+      ),
+    };
   }
 
   const presented = presentedBearerToken(request.headers.get('authorization'));
@@ -120,14 +130,109 @@ export async function operatorAuthorityRefusal(
   // token take the same path.
   const tokenMatches = operatorTokensMatch(presented ?? '', configured) && presented !== null;
   if (!tokenMatches) {
+    return {
+      configured: null,
+      refusal: operatorRefusal(
+        label,
+        401,
+        { error: 'Operator authorization required.', code: 'OPERATOR_UNAUTHORIZED' },
+        'invalid',
+        { 'WWW-Authenticate': 'Bearer' },
+      ),
+    };
+  }
+  return { configured, refusal: null };
+}
+
+/**
+ * 6.0 operator authority: `OPERATOR_TOKEN` bearer secret + Cloudflare Access
+ * service token (`CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_OPERATOR_AUD`) as two
+ * independent credentials. Returns `null` when authorized, otherwise the
+ * logged refusal response.
+ */
+export async function verifyOperatorAccessAssertion(
+  request: Request,
+  label: OperatorRequestLabel,
+  options?: AccessVerifyOptions,
+): Promise<NextResponse | null> {
+  const env = currentWorkerInvocation()?.env;
+  const bearer = bearerTokenRefusal(request, env, label);
+  if (bearer.refusal) return bearer.refusal;
+
+  const operatorAud = typeof env?.[ACCESS_OPERATOR_AUD_ENV] === 'string' ? env[ACCESS_OPERATOR_AUD_ENV].trim() : '';
+  if (!env || (operatorAud && operatorTokensMatch(operatorAud, bearer.configured))) {
+    return operatorRefusal(
+      label,
+      503,
+      {
+        error: 'Sign-in is not configured.',
+        code: 'SIGN_IN_NOT_CONFIGURED',
+        retryable: false,
+      },
+      'not-configured',
+    );
+  }
+
+  const access = await verifyServiceAccessAssertion(request, env, options);
+  if (access.status === 'sign-in-not-configured') {
+    return operatorRefusal(
+      label,
+      503,
+      {
+        error: 'Sign-in is not configured.',
+        code: 'SIGN_IN_NOT_CONFIGURED',
+        retryable: false,
+      },
+      'not-configured',
+    );
+  }
+  if (access.status === 'person-token') {
+    return operatorRefusal(
+      label,
+      403,
+      {
+        error: 'The operator route requires a service token, not a person.',
+        code: 'SERVICE_TOKEN_REQUIRED',
+      },
+      'invalid',
+    );
+  }
+  if (access.status !== 'authenticated') {
     return operatorRefusal(
       label,
       401,
-      { error: 'Operator authorization required.', code: 'OPERATOR_UNAUTHORIZED' },
+      { error: 'Operator service token required.', code: 'SIGN_IN_REQUIRED' },
       'invalid',
-      { 'WWW-Authenticate': 'Bearer' },
     );
   }
+  return null;
+}
+
+function usesAccessOperatorAuth(env: WorkerEnv | undefined): boolean {
+  if (!env) return false;
+  if (env[ACCESS_TEAM_DOMAIN_ENV] !== undefined || env[ACCESS_OPERATOR_AUD_ENV] !== undefined) {
+    return true;
+  }
+  const sessionSecret = env.SESSION_SECRET;
+  return typeof sessionSecret !== 'string' || sessionSecret.trim() === '';
+}
+
+/**
+ * Null when the request carries operator authority, otherwise the refusal
+ * response to return unchanged.
+ */
+export async function operatorAuthorityRefusal(
+  request: Request,
+  label: OperatorRequestLabel,
+  options?: AccessVerifyOptions,
+): Promise<NextResponse | null> {
+  const env = currentWorkerInvocation()?.env;
+  if (usesAccessOperatorAuth(env)) {
+    return verifyOperatorAccessAssertion(request, label, options);
+  }
+
+  const bearer = bearerTokenRefusal(request, env, label);
+  if (bearer.refusal) return bearer.refusal;
 
   const cookieStore = await cookies();
   const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
