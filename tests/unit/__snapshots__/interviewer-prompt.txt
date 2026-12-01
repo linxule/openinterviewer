@@ -11,7 +11,7 @@ Description: How people in small teams handle work that grows faster than their 
 Topic areas: Workload change; Deciding what to set aside
 
 THE GUIDE
-In the researcher's order. Each item starts with its id. Closing items are your last questions, each one the participant answers; the end comes after them.
+In the researcher's order. Each item starts with the id used in NOW. Closing items are your last questions, each one the participant answers; the end comes after them unless the participant wants to stop sooner.
 - opening (opening): Invite them to describe their own situation
 - role (profile, required): Role: Their job and the size of their team
 - set-aside (question): When there is more to do than time allows, how do they decide what to set aside?
@@ -35,25 +35,18 @@ Reply with one JSON object:
 
 === input (the opening) ===
 
-THE GUIDE SO FAR
-- opening: not asked
-- set-aside: not asked
-- closing: not asked
-Profile: role: pending; seniority: pending.
-Minutes since the participant began: 0.
-
 THE CONVERSATION SO FAR
 Nothing yet. What you write opens the interview.
 
-=== input (after four turns) ===
+NOW
+Already asked or covered: none
+Main questions not yet asked: opening, set-aside
+Closing questions not yet asked: closing
+Required profile items still pending: role
+You meant to come back to: none
+Elapsed: 0 min since consent. Participant answers so far: 0.
 
-THE GUIDE SO FAR
-- opening: asked or answered by turn 3
-- set-aside: not asked
-- closing: not asked
-Profile: role: extracted "Maths teacher, team of four"; seniority: pending.
-You meant to come back to: turn 2.
-Minutes since the participant began: 12.
+=== input (after four turns) ===
 
 THE CONVERSATION SO FAR
 [1] INTERVIEWER: To start, could you tell me about your work and your team?
@@ -63,3 +56,11 @@ THE CONVERSATION SO FAR
 [3] INTERVIEWER: You said "since the merger". What changed?
 
 [4] PARTICIPANT: Twice the classes. I stopped marking homework in detail.
+
+NOW
+Already asked or covered: opening
+Main questions not yet asked: set-aside
+Closing questions not yet asked: closing
+Required profile items still pending: none
+You meant to come back to: 2
+Elapsed: 12 min since consent. Participant answers so far: 2.

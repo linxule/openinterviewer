@@ -7,7 +7,7 @@
 import { INTERVIEW_LANGUAGES, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { VoiceInputMode } from '@/types';
 import { JOBS, type LocalizedText, type ModelChoice, type Protocol } from './types';
-import { V5_CONSENT, V5_THANK_YOU } from './v5Words';
+import { V5_CONSENT } from './v5Words';
 
 /** Words in each language a starting text has been written in. */
 export type StartingText = Partial<Record<InterviewLanguage, string>>;
@@ -61,7 +61,17 @@ export const STARTING_CONSENT_BLOCKS = {
       es: 'Si te detienes antes del final, lo que hayas dicho hasta ese momento se conserva para el estudio, salvo que elijas eliminarlo.',
     } satisfies StartingText,
   },
-  dataAndContact: { title: 'Data and contact', text: everyLanguage((language) => V5_CONSENT[language].controller) },
+  dataAndContact: {
+    title: 'Data and contact',
+    text: {
+      en: 'The researcher is the study\'s data controller. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details.',
+      zh: '研究人员是本研究的数据控制者。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。',
+      fr: 'La personne qui mène l’étude est responsable du traitement des données. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression.',
+      ja: 'この研究のデータ管理者は研究者です。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。',
+      ko: '연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)입니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요.',
+      es: 'La persona que dirige el estudio es responsable del tratamiento de los datos. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación.',
+    } satisfies Record<InterviewLanguage, string>,
+  },
 } as const;
 
 /** The sentence that names who turns a participant's speech into text, for each voice mode. */
@@ -71,14 +81,16 @@ export const VOICE_SENTENCES: Record<Exclude<VoiceInputMode, 'off'>, StartingTex
   device: everyLanguage((language) => V5_CONSENT[language].voice.device),
 };
 
-/** A line naming the researcher's contact, as the consent page's last block. */
-export function contactBlock(contact: string): StartingText {
-  return everyLanguage((language) => `${V5_CONSENT[language].researcherContact} ${contact}`);
-}
-
 export const STARTING_CONSENT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].label);
 export const STARTING_ACCEPT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].accept);
-export const startingThankYou = (studyName: string): StartingText => everyLanguage((language) => V5_THANK_YOU[language](studyName));
+const STARTING_THANK_YOU: Record<InterviewLanguage, string> = {
+  en: 'Thank you for taking part.\n\nYour responses will be used in this study.',
+  zh: '感谢您的参与。\n\n您的回答将用于本研究。',
+  fr: 'Merci de votre participation.\n\nVos réponses seront utilisées dans cette étude.',
+  ja: 'ご参加ありがとうございました。\n\nあなたの回答はこの研究で使用されます。',
+  ko: '참여해 주셔서 감사합니다.\n\n참여자님의 응답은 이 연구에 사용됩니다.',
+  es: 'Gracias por tu participación.\n\nTus respuestas se utilizarán en este estudio.',
+};
 
 /** 5.4's rules for wording a question; an upgraded study starts with them as "How to ask". */
 export const QUESTION_WORDING = `- Ask ONE question per turn. Never stack two questions, and never offer either/or alternatives inside a question. (Exception: a background detail in the guide that has preset options may be asked as a closed question listing those options.)
@@ -185,7 +197,7 @@ export function startingProtocol(input: {
       { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add.', probes: [] },
     ],
     instructions: [{ ...DEFAULT_INSTRUCTIONS }],
-    thankYou: inLanguages(startingThankYou(input.name), languages),
+    thankYou: inLanguages(STARTING_THANK_YOU, languages),
     voice: 'off',
     unfinished: 'discard',
     models: Object.fromEntries(JOBS.map((job) => [job, { ...input.model }])) as Protocol['models'],

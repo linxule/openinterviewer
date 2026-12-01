@@ -30,9 +30,11 @@ export interface InterviewerInput {
   language: InterviewLanguage;
   /** Every turn so far, in order. */
   turns: readonly PromptTurn[];
-  minutesSinceConsent: number;
+  minutesSinceConsent?: number;
   /** The conversation's length limit in characters; MODEL_INPUT_CHARS unless a smaller one is given (the evaluation's). */
   inputLimit?: number;
+  /** Maximum participant answers, when the caller has a turn budget. */
+  turnBudget?: number;
 }
 
 /** Every provider receives these two strings: `system` is the same for every turn of a revision and language. */
@@ -49,6 +51,7 @@ export interface GuideState {
   profile: ReadonlyMap<string, ProfileUpdate>;
   /** Participant turns the latest interviewer turn means to come back to. */
   revisit: readonly number[];
+  participantAnswerCount: number;
 }
 
 export function foldGuideState(guide: readonly GuideItem[], turns: readonly PromptTurn[]): GuideState {
@@ -64,7 +67,7 @@ export function foldGuideState(guide: readonly GuideItem[], turns: readonly Prom
     for (const update of turn.profile) if (profileIds.has(update.fieldId)) profile.set(update.fieldId, update);
     revisit = turn.revisit.filter((seq) => answers.has(seq));
   }
-  return { covered, profile, revisit };
+  return { covered, profile, revisit, participantAnswerCount: answers.size };
 }
 
 const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
@@ -77,7 +80,7 @@ Reply with one JSON object:
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".`;
 
 const OPENING_STATE = 'Nothing yet. What you write opens the interview.';
-export const ALL_ASKED = 'Every guide item has been asked or answered, the closing ones included: ask none of them again. If there is more to learn from what the participant has just said, follow it up; otherwise end the interview with your farewell.';
+export const ALL_ASKED = 'Every guide item, including closing, has been asked: write a brief, natural farewell and set next to "end", unless the participant just asked a direct question or opened an unfinished thought in reply to your closing question.';
 export const CLOSE_STATE = 'The conversation is near its length limit. Ask at most one more question, then end the interview with your farewell.';
 
 function guideLine(item: GuideItem): string {
@@ -109,35 +112,6 @@ function studyBlock(protocol: Protocol): string {
   ].join('\n');
 }
 
-/**
- * What the guide record says, in the guide's order: each item asked or
- * answered, with the turn that recorded it, or not asked. It is a record, not
- * a plan: when to move on is the researcher's instructions' to say.
- */
-function guideRecord(guide: readonly GuideItem[], state: GuideState, minutes: number, nearLimit: boolean): string {
-  const questions = guide.filter((item) => item.kind !== 'profile');
-  const items = questions.map((item) => {
-    const at = state.covered.get(item.id);
-    return `- ${item.id}: ${at === undefined ? 'not asked' : `asked or answered by turn ${at}`}`;
-  });
-  const profile = guide.flatMap((item) => {
-    if (item.kind !== 'profile') return [];
-    const update = state.profile.get(item.id);
-    if (!update) return [`${item.id}: pending`];
-    return [`${item.id}: ${update.status}${update.value === null ? '' : ` "${update.value}"`}`];
-  });
-  const allAsked = questions.length > 0 && questions.every((item) => state.covered.has(item.id));
-  return [
-    'THE GUIDE SO FAR',
-    ...items,
-    ...(allAsked ? [ALL_ASKED] : []),
-    ...(profile.length ? [`Profile: ${profile.join('; ')}.`] : []),
-    ...(state.revisit.length ? [`You meant to come back to: turn ${state.revisit.join(', turn ')}.`] : []),
-    `Minutes since the participant began: ${Math.max(0, Math.floor(minutes))}.`,
-    ...(nearLimit ? [CLOSE_STATE] : []),
-  ].join('\n');
-}
-
 /** The conversation as every provider receives it: each turn numbered by its seq, its text unchanged. */
 export function renderTurns(turns: readonly PromptTurn[]): string {
   return turns
@@ -145,22 +119,75 @@ export function renderTurns(turns: readonly PromptTurn[]): string {
     .join('\n\n');
 }
 
-export function buildInterviewerPrompt({ protocol, language, turns, minutesSinceConsent, inputLimit }: InterviewerInput): InterviewerPrompt {
+/** The transcript stays verbatim; the last thing the interviewer reads is what is left to ask. */
+function buildInterviewerTurnInput({ protocol, turns, minutesSinceConsent, inputLimit = MODEL_INPUT_CHARS, turnBudget }: InterviewerInput): string {
+  const conversation = renderTurns(turns);
+  const state = foldGuideState(protocol.guide, turns);
+  const covered: string[] = [];
+  const main: string[] = [];
+  const closing: string[] = [];
+  const pendingProfile: string[] = [];
+  const lastReplySeq = turns.findLast((turn) => turn.role === 'interviewer')?.seq;
+  let mainJustCovered = false;
+  let closingAskedCount = 0;
+  for (const item of protocol.guide) {
+    const recordedAt = state.covered.get(item.id);
+    if (recordedAt !== undefined) covered.push(item.id);
+    if (item.kind === 'profile') {
+      const status = state.profile.get(item.id)?.status;
+      if (item.field.required && (status === undefined || status === 'vague')) pendingProfile.push(item.id);
+    } else if (recordedAt === undefined) {
+      const unasked = item.kind === 'closing' ? closing : main;
+      unasked.push(item.id);
+    } else if (item.kind === 'closing') {
+      closingAskedCount += 1;
+    } else if (recordedAt === lastReplySeq) {
+      mainJustCovered = true;
+    }
+  }
+
+  const remainingTurns = turnBudget === undefined ? Infinity : turnBudget - state.participantAnswerCount;
+  const charNearLimit = conversation.length >= inputLimit * CLOSE_AT_SHARE;
+  const budgetWindow = remainingTurns <= Math.max(1, closing.length + 1);
+  const oneQuestionLeft = charNearLimit || remainingTurns <= 2;
+  const elapsed = minutesSinceConsent === undefined ? 'not available' : `${Math.max(0, Math.floor(minutesSinceConsent))} min since consent`;
+  const list = (items: readonly (string | number)[]) => items.join(', ') || 'none';
+  const now = [
+    'NOW',
+    `Already asked or covered: ${list(covered)}`,
+    `Main questions not yet asked: ${list(main)}`,
+    `Closing questions not yet asked: ${list(closing)}`,
+    `Required profile items still pending: ${list(pendingProfile)}`,
+    `You meant to come back to: ${list(state.revisit)}`,
+    `Elapsed: ${elapsed}. Participant answers so far: ${state.participantAnswerCount}.`,
+  ];
+  if (main.length === 0) {
+    now.push(closing.length === 0 ? ALL_ASKED : 'All main guide questions are covered.');
+  }
+  if (oneQuestionLeft) {
+    now.push(CLOSE_STATE);
+  } else if (budgetWindow) {
+    now.push('Your remaining turn budget leaves room only for the remaining closing questions and your farewell.');
+  }
+  if (oneQuestionLeft && (closing.length === 0 || remainingTurns < 2 || (charNearLimit && closingAskedCount > 0))) {
+    now.push('Write a brief, natural farewell now and set next to "end". Do not ask another question.');
+  } else if (closing.length > 0 && (budgetWindow || charNearLimit || main.length === 0)) {
+    now.push(mainJustCovered && !budgetWindow && !charNearLimit
+      ? 'Take at most one essential follow-up on the latest answer, if needed, then go directly to the next closing question.'
+      : `Ask the next closing question now (${closing[0]}) and set next to "continue" so the participant can answer it.`);
+  }
+  return `THE CONVERSATION SO FAR\n${conversation || OPENING_STATE}\n\n${now.join('\n')}`;
+}
+
+export function buildInterviewerPrompt(input: InterviewerInput): InterviewerPrompt {
+  const { protocol, language } = input;
   const instructions = protocol.instructions.map(({ title, text }) => (title ? `${title}\n${text}` : text));
   const system = [
     ...instructions,
     studyBlock(protocol),
-    ['THE GUIDE', 'In the researcher\'s order. Each item starts with its id. Closing items are your last questions, each one the participant answers; the end comes after them.', ...protocol.guide.map(guideLine)].join('\n'),
+    ['THE GUIDE', 'In the researcher\'s order. Each item starts with the id used in NOW. Closing items are your last questions, each one the participant answers; the end comes after them unless the participant wants to stop sooner.', ...protocol.guide.map(guideLine)].join('\n'),
     languageLine(language),
     INTERVIEWER_REPLY_FORMAT,
   ].join('\n\n');
-  const conversation = renderTurns(turns);
-  const state = foldGuideState(protocol.guide, turns);
-  const nearLimit = conversation.length >= (inputLimit ?? MODEL_INPUT_CHARS) * CLOSE_AT_SHARE;
-  // The record comes first, so the last thing the model reads is the participant's latest answer.
-  const input = [
-    guideRecord(protocol.guide, state, minutesSinceConsent, nearLimit),
-    `THE CONVERSATION SO FAR\n${conversation || OPENING_STATE}`,
-  ].join('\n\n');
-  return { system, input };
+  return { system, input: buildInterviewerTurnInput(input) };
 }

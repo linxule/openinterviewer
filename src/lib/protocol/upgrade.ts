@@ -27,7 +27,8 @@ const ORDER = `- Ask about the background details naturally, one question at a t
 - Then work through the remaining questions. Weave them naturally - don't follow strict order. Probe deeper on interesting responses.`;
 
 function opening(questionCount: number, firstRequiredLabel: string | undefined): string {
-  return `In one or two brief sentences, thank them for taking part and say there will be about ${questionCount} main questions. Then ask one plain, open question about their ${firstRequiredLabel?.toLowerCase() || 'background'} and context, without praising or evaluating, so that it does not feel like a form.`;
+  const count = questionCount > 0 ? ` and say there will be about ${questionCount} main question${questionCount === 1 ? '' : 's'}` : '';
+  return `In one or two brief sentences, thank them for taking part${count}. Then ask one plain, open question about their ${firstRequiredLabel?.toLowerCase() || 'background'} and context, without praising or evaluating, so that it does not feel like a form.`;
 }
 
 const CLOSING_QUESTIONS = [
@@ -130,10 +131,12 @@ function disclosureAndCommitment(
  * A 5.x study as blocks: every sentence the released 5.4.8 consent page
  * showed for its settings, in every language it offered, and the
  * instructions its interviewer was sent, stored as the study's own text. The
- * time estimate 5.4 showed is not carried: it was untrue. Every job runs on
- * the model the study stored, or on `defaultModel` when it stored none; such a
- * study's page disclosed no provider and made no commitment, so neither is
- * written. A stored record of any shape converts without throwing.
+ * time estimate 5.4 showed is not carried: it was untrue. A gap in a custom
+ * consent block takes its first nonblank text in the study's language order.
+ * Every job runs on the model the study stored, or on `defaultModel` when it
+ * stored none; such a study's page disclosed no provider and made no
+ * commitment, so neither is written. A stored record of any shape converts
+ * without throwing.
  */
 export function upgradeProtocol(
   stored: object,
@@ -157,9 +160,9 @@ export function upgradeProtocol(
   ];
 
   const researcherText = each((language) => consentTextFor(study, language));
+  const fallback = Object.values(researcherText).find((words) => words.trim() !== '');
   const blocks: LocalizedText[] = [
-    // A study that stored no consent text showed none.
-    ...(Object.values(researcherText).some((words) => words !== '') ? [researcherText] : []),
+    ...(fallback === undefined ? [] : [each((language) => present(researcherText[language]) ?? fallback)]),
     each((language) => {
       const m = V5_CONSENT[language];
       return [

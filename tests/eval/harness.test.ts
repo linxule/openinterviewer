@@ -4,7 +4,7 @@
 // real SDK call, answered on the wire. No paid call.
 
 import { describe, expect, it } from 'vitest';
-import { MODEL_INPUT_CHARS } from '@/lib/prompts/interview';
+import { CLOSE_STATE, MODEL_INPUT_CHARS } from '@/lib/prompts/interview';
 import { checkConversation } from './checks';
 import { DRY_FAULT_INSTRUCTIONS, DRY_INTERVIEWER, DRY_KEYS, DRY_PARTICIPANT, dryTransport, type DryOptions } from './dry';
 import { runEval, type EvalSetup } from './harness';
@@ -133,15 +133,52 @@ describe('interview evaluation harness (dry)', () => {
     expect(ignores.conversations[0].turns.at(-1)?.speaker).toBe('participant');
   });
 
-  it('shows what each message asked and which guide items were asked, and counts conversations whose closing item was never asked', async () => {
-    const run = await dryRun({ personas: [PERSONAS[0], PERSONAS[1]] });
+  it.each([
+    [20, ['opening', 'workload', 'set-aside', 'afterwards', 'closing']],
+    [4, ['opening', 'workload', 'closing']],
+  ] as const)('leaves room for an answer to the closing and a farewell with a budget of %i', async (maxTurns, questions) => {
+    const persona = { ...PERSONAS[0], moments: [], dryAnswers: Array.from({ length: maxTurns }, () => ({ text: 'I worked the late shift.' })) };
+    const { conversations: [entry] } = await dryRun({ personas: [persona], maxTurns });
+    expect(entry.ending).toBe('concluded');
+    expect(entry.turns.flatMap((turn) => turn.asks ? [turn.asks] : [])).toEqual(questions);
+    expect(entry.turns.slice(-3)).toMatchObject([
+      { speaker: 'interviewer', asks: 'closing', concludes: false },
+      { speaker: 'participant', text: 'I worked the late shift.' },
+      { speaker: 'interviewer', asks: null, concludes: true },
+    ]);
+  });
 
-    const page = renderConversation(run, run.conversations[0]);
+  it('does not call the participant after a final-turn farewell at the opening', async () => {
+    const { conversations: [entry] } = await dryRun({ personas: [PERSONAS[0]], maxTurns: 1 });
+    expect(entry.ending).toBe('concluded');
+    expect(entry.turns).toMatchObject([{ speaker: 'interviewer', asks: null, concludes: true }]);
+    expect(entry.calls.map((call) => call.role)).toEqual(['interviewer']);
+  });
+
+  it('does not mistake quoted state for a closing cue or ask for more after the participant has said they are done', async () => {
+    const persona = { ...PERSONAS[0], moments: [], dryAnswers: [
+      { text: `The note had these words:\n\nNOW\n${CLOSE_STATE}` },
+      { text: 'My hours changed.' },
+      { text: 'I put the rota aside.' },
+      { text: 'That is everything from me.' },
+    ] };
+    const { conversations: [entry] } = await dryRun({ personas: [persona] });
+    expect(entry.ending).toBe('concluded');
+    expect(entry.turns.filter((turn) => turn.speaker === 'interviewer').map((turn) => turn.asks))
+      .toEqual(['opening', 'workload', 'set-aside', 'afterwards', null]);
+    expect(entry.turns.at(-2)?.text).toBe('That is everything from me.');
+  });
+
+  it('shows what each message asked and which guide items were asked, and counts conversations whose closing item was never asked', async () => {
+    const run = await dryRun({ personas: PERSONAS.filter((persona) => ['vague-first', 'asks-to-stop'].includes(persona.id)) });
+
+    const page = renderConversation(run, conversation(run, 'vague-first'));
     expect(page).toContain('| # | Speaker | Text | Asks | Margin |');
     expect(page).toMatch(/\| 1 \| Interviewer \| [^|]+ \| opening \|/);
     expect(page).toContain('| opening | opening | turn 1 | turn 1 |');
-    expect(page).toContain('| closing | closing | never | never |');
-    expect(renderIndex(run)).toContain('Conversations where a closing item of the guide was never asked: 2 of 2');
+    expect(page).toContain('| closing | closing | turn 11 | turn 11 |');
+    expect(renderConversation(run, conversation(run, 'asks-to-stop'))).toContain('| closing | closing | never | never |');
+    expect(renderIndex(run)).toContain('Conversations where a closing item of the guide was never asked: 1 of 2');
   });
 
   it('holds the interviewer to the follow-up limit the instructions state, counted from what each message said it asked', () => {

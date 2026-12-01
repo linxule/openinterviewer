@@ -43,7 +43,7 @@ export const ja: Messages = {
     tryAgain: 'もう一度試す',
     started: (date) => `${date}にこのインタビューを開始しています。`,
     continueOrNew: '続きから再開するか、新しく始めることができます。',
-    continueOnly: '続きから再開することはできます。',
+    continueOnly: 'まだ続きから再開できます。',
     continue: '続ける',
     startNew: '新しく始める',
     startFailed: 'インタビューを開始できませんでした。もう一度お試しください。',

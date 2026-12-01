@@ -220,10 +220,13 @@ describe('how a turn ends the interview', () => {
 
   it('a model that asks what the state lists and never marks anything covered asks each guide item once, then is told nothing is outstanding', async () => {
     const protocol = makeProtocol();
-    const prompts: string[] = [];
+    const states: string[] = [];
     respond = (prompt) => {
-      prompts.push(prompt);
-      const next = /^- ([^:\s]+): not asked$/m.exec(prompt)?.[1];
+      const [, now] = prompt.split('\n\nNOW\n');
+      states.push(now);
+      const next = [...now.matchAll(/^(?:Main|Closing) questions not yet asked: (.+)$/gm)]
+        .map(([, ids]) => ids.split(', ')[0])
+        .find((id) => id !== 'none');
       return next ? interviewerReplyText(`Question for ${next}?`, { asks: next }) : interviewerReplyText(FAREWELL, { ends: true });
     };
     const session: Turn[] = [];
@@ -238,8 +241,14 @@ describe('how a turn ends the interview', () => {
 
     const asked = session.filter((t) => t.role === 'interviewer' && !t.concludes).map((t) => t.text);
     expect(asked).toEqual(['Question for opening?', 'Question for set-aside?', 'Question for closing?']);
+    expect(session[4]).toMatchObject({ seq: 5, role: 'interviewer', covered: ['closing'] });
     expect(session.at(-1)).toMatchObject({ text: FAREWELL, concludes: true });
-    expect(prompts.at(-1)).toContain(`- closing: asked or answered by turn 5\n${ALL_ASKED}`);
+    expect(states.at(-1)?.split('\n')).toEqual(expect.arrayContaining([
+      'Already asked or covered: opening, set-aside, closing',
+      'Main questions not yet asked: none',
+      'Closing questions not yet asked: none',
+      ALL_ASKED,
+    ]));
   });
 
   it.each([

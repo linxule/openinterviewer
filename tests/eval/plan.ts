@@ -27,7 +27,7 @@ type PlanSetup = Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | '
 
 export function planRun(setup: PlanSetup): Plan {
   const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions ?? null);
-  const opening = buildInterviewerPrompt(new InterviewState(study, 0).input());
+  const opening = buildInterviewerPrompt(new InterviewState(study, 0, setup).input());
   const prompt = opening.system.length + opening.input.length + JSON.stringify(interviewerReplySchema).length;
   const turns = setup.maxTurns;
   const personas = setup.personas.length;

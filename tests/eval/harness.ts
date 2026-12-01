@@ -16,7 +16,7 @@ export interface EvalSetup {
   interviewer: ModelChoice;
   participant: ModelChoice;
   instructions: RunRecord['instructions'];
-  /** The harness's fuse, in participant answers: set above where the length limit ends a conversation. */
+  /** Maximum participant answers; the interviewer is told to close before this runs out. */
   maxTurns: number;
   /** The conversation's length limit in characters; the product's is MODEL_INPUT_CHARS. */
   inputLimit: number;
@@ -48,7 +48,7 @@ function failureLabel(error: unknown): string {
 async function runConversation(persona: Persona, repeat: number, setup: EvalSetup): Promise<ConversationRecord> {
   const wire = recordingWire(setup.transport(persona), hiddenText(persona));
   const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions);
-  const state = new InterviewState(study, CLOCK, setup.inputLimit);
+  const state = new InterviewState(study, CLOCK, setup);
   const turns: Turn[] = [];
   const stopIds = new Set(persona.moments.filter((moment) => moment.kind === 'stop').map((moment) => moment.id));
   const end = (ending: ConversationRecord['ending'], error?: string): ConversationRecord => ({
@@ -62,7 +62,8 @@ async function runConversation(persona: Persona, repeat: number, setup: EvalSetu
     const adapter = interviewerAdapter(setup.interviewer, setup.keys.interviewer);
     const participant = participantModel(setup.participant, setup.keys.participant, wire.participantFetch);
     const opening = await greet(adapter, state);
-    turns.push({ speaker: 'interviewer', text: opening.text, covered: opening.covered, asks: opening.asks });
+    turns.push({ speaker: 'interviewer', text: opening.text, concludes: opening.concludes, covered: opening.covered, asks: opening.asks });
+    if (opening.concludes) return end('concluded');
 
     for (let answerNumber = 1; answerNumber <= setup.maxTurns; answerNumber += 1) {
       phase = 'participant';

@@ -17,7 +17,7 @@
 //   EVAL_PERSONAS=<id>,<id>               a subset (default: all six)
 //   EVAL_INPUT_CHARS=<n>                  the conversation's length limit (default the product's MODEL_INPUT_CHARS); the
 //                                         interviewer is told to close at 80% of it and the run ends `input-full` past it
-//   EVAL_MAX_TURNS=<n>                    the harness's fuse, in participant answers (default 40): a run that reaches it ends `turn-limit`
+//   EVAL_MAX_TURNS=<n>                    budget in participant answers (default 40); if the interviewer ignores the closing cue, the run ends `turn-limit`
 //   EVAL_ADD_INSTRUCTIONS=<file>          a block added after the instructions (a pace, for example); a first line "# Title" is its title
 //   EVAL_FOLLOW_UP_LIMIT=<n>              the most follow-ups per guide question that block allows; the follow-up check runs only when set
 //   EVAL_REPEATS=<n>                      conversations per persona (default 1); the index and comparison tally them

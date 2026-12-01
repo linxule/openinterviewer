@@ -35,7 +35,11 @@ export function interviewerAdapter(choice: ModelChoice, apiKey: string): AIProvi
 export class InterviewState {
   readonly turns: Turn[] = [];
 
-  constructor(readonly protocol: Protocol, private readonly clock: number, private readonly inputLimit?: number) {}
+  constructor(
+    readonly protocol: Protocol,
+    private readonly clock: number,
+    private readonly setup: { maxTurns: number; inputLimit?: number },
+  ) {}
 
   /** What the object hands the Worker for the next turn. */
   input(): InterviewerInput {
@@ -44,7 +48,8 @@ export class InterviewState {
       language: this.protocol.languages[0],
       turns: this.turns,
       minutesSinceConsent: this.turns.length,
-      ...(this.inputLimit === undefined ? {} : { inputLimit: this.inputLimit }),
+      inputLimit: this.setup.inputLimit,
+      turnBudget: this.setup.maxTurns,
     };
   }
 

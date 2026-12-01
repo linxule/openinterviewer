@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { renderConsentPage } from '@/lib/protocol/consentPage';
 import { QUESTION_WORDING } from '@/lib/protocol/startingTexts';
 import { upgradeProtocol } from '@/lib/protocol/upgrade';
 import { V5_THANK_YOU } from '@/lib/protocol/v5Words';
@@ -100,5 +101,37 @@ describe('upgradeProtocol', () => {
       profileSchema: Array.from({ length: 50 }, (_, index) => ({ id: `f${index}`, label: `Field ${index}`, extractionHint: 'hint', required: index % 2 === 0 })),
     });
     expect(validateProtocol(upgradeProtocol(large, { defaultModel, transport: 'cloudflare-gateway', readingLanguage: 'en' }))).toMatchObject({ ok: true });
+  });
+
+  it('fills only missing or blank consent translations, with the original words of the first offered language that has any', () => {
+    const options = { defaultModel, transport: 'cloudflare-gateway', readingLanguage: 'en' } as const;
+    const stored = {
+      ...study,
+      interviewLanguages: ['fr', 'ja', 'zh', 'en', 'ko', 'es'],
+      consentTextTranslations: { en: ' English consent. ', ja: '', ko: '  \n', zh: '中文同意书。' },
+    };
+    for (const primary of [' Consentement.\nDeuxième ligne. ', ' \t']) {
+      const result = validateProtocol(upgradeProtocol({ ...stored, consentText: primary }, options));
+      if (!result.ok) throw new Error(JSON.stringify(result.problems));
+      const fallback = primary.trim() ? primary : '中文同意书。';
+      expect(result.protocol.consent.blocks[0].text).toEqual({ fr: fallback, ja: fallback, zh: '中文同意书。', en: ' English consent. ', ko: fallback, es: fallback });
+      expect(renderConsentPage(result.protocol, 'ja').blocks[0]).toBe(fallback);
+    }
+  });
+
+  it('omits a blank custom block rather than taking consent text from a language the study never offered', () => {
+    const upgraded = upgradeProtocol({
+      ...study, consentText: ' \n', interviewLanguages: ['en', 'fr', 'ja'], consentTextTranslations: { fr: '\t', ko: 'Not offered.' },
+    }, { defaultModel, transport: 'cloudflare-gateway', readingLanguage: 'en' });
+    expect(renderConsentPage(upgraded, 'en').blocks[0]).toMatch(/^Interview Structure\n/);
+    expect(validateProtocol(upgraded)).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    [[], 'thank them for taking part. Then ask'],
+    [['Only one?'], 'there will be about 1 main question. Then ask'],
+  ] as const)('announces only real main questions in the opening, with the right number: %j', (coreQuestions, wording) => {
+    const upgraded = upgradeProtocol({ ...study, coreQuestions }, { defaultModel, transport: 'cloudflare-gateway', readingLanguage: 'en' });
+    expect(upgraded.guide[0]).toMatchObject({ kind: 'opening', text: expect.stringContaining(wording) });
   });
 });
