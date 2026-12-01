@@ -45,7 +45,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
-    "@google/genai": "^2.32.0",
+    "@google/genai": "^3.0.0",
     "@openrouter/sdk": "1.5.50",
     "clsx": "^2.1.1",
     "jose": "^6.2.15",
