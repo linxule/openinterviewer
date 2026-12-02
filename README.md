@@ -44,6 +44,7 @@ To install OpenInterviewer, you need:
 - a custom domain on that Cloudflare account
 - an API key from Google Gemini, Anthropic Claude, OpenAI, or OpenRouter
 - 2 Cloudflare AI Gateway tokens (see [the 2 AI Gateway tokens in the install guide](docs/install.md#the-2-ai-gateway-tokens))
+- the email address of the first installation owner
 - git and Node.js 24.19 or newer on your computer
 
 ## Guides
@@ -59,7 +60,7 @@ Follow the guide for your task:
 
 ## What changed
 
-Read the [release notes](docs/releases/), including what changed in [OpenInterviewer 6.0.0](docs/releases/v6.0.0.md).
+Read the [release notes](docs/releases/), including [OpenInterviewer 6.0.1](docs/releases/v6.0.1.md) and [6.0.0](docs/releases/v6.0.0.md).
 
 ## Contribute
 

@@ -23,10 +23,10 @@ export default function SelfHostPage() {
             Run OpenInterviewer on your own Cloudflare account
           </h1>
           <p className="max-w-measure font-sans text-[17px] leading-[28px] text-ink-700">
-            When you self-host OpenInterviewer, every study, interview, and credential stays in your own Cloudflare
-            account. Every interview and analysis request goes through your installation&apos;s Cloudflare AI Gateway
-            with logging and caching turned off. You and your teammates sign in by email through Cloudflare Access,
-            while participant links open without an account.
+            When you self-host OpenInterviewer, every stored study, interview, and Worker secret stays in your own
+            Cloudflare account. Interview and analysis requests go through your installation&apos;s Cloudflare AI
+            Gateway (with logging and caching turned off) to the AI provider you chose. You and your teammates sign in
+            by email through Cloudflare Access, while participant links open without an account.
           </p>
         </section>
 
@@ -49,6 +49,7 @@ export default function SelfHostPage() {
               </a>
               )
             </li>
+            <li>the email address of the first installation owner</li>
             <li>git and Node.js 24.19 or newer on your computer</li>
           </ul>
         </section>

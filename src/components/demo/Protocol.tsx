@@ -114,7 +114,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
       <Section id="demo-models" title="Models and speech">
         <ul className="space-y-2">
           <li><Facts items={['Interview', <Coordinate key="model">{interview.name}</Coordinate>, `${interview.reasoning} reasoning`]} /></li>
-          <li><Facts items={['Reading & comparison', <Coordinate key="model">{readingAndComparison.name}</Coordinate>, `${readingAndComparison.reasoning} reasoning`]} /></li>
+          <li><Facts items={['Reading and comparison', <Coordinate key="model">{readingAndComparison.name}</Coordinate>, `${readingAndComparison.reasoning} reasoning`]} /></li>
           <li><Facts items={['Voice', protocol.voice]} /></li>
         </ul>
       </Section>

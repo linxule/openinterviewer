@@ -253,4 +253,3 @@ export function sampleMaya(language: DemoLanguage, guide: DemoProtocol['topicGui
   const run = choices.reduce((current, choice) => answerMaya(current, choice, guide), startMaya(language, guide));
   return keepMaya(run, 'concluded');
 }
-
