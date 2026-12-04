@@ -46,11 +46,11 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
     "@google/genai": "^2.32.0",
-    "@openrouter/sdk": "1.5.50",
+    "@openrouter/sdk": "1.5.151",
     "clsx": "^2.1.1",
     "jose": "^6.2.15",
     "next": "^16.4.5",
-    "openai": "^7.50.0",
+    "openai": "^7.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
