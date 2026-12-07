@@ -95,7 +95,7 @@ export function Entry({ api, code, open }: {
     const started = m.started(moment(resumable.startedAt, language, false));
     return (
       <Sheet language={language} title={title} ground={stage.offered.ground}>
-        <Verbatim as="h1" size="display" className="text-ink-900 lg:sr-only">{title}</Verbatim>
+        <Verbatim as="h1" size="display" className="text-ink-900 @5xl:sr-only">{title}</Verbatim>
         <div className="space-y-2 font-sans text-body text-ink-700">
           {closed ? <p>{closed === 'paused' ? m.paused : m.expired}</p> : null}
           <p>{started} {closed ? m.continueOnly : m.continueOrNew}</p>

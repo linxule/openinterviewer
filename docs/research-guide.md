@@ -31,7 +31,7 @@ Every study belongs to a project. The **Studies** page lists studies under their
   - **Can read** sees "You can read this project" in the study header, can read every place, transcript, reading, comparison and memo, and can download all study and project files. Write controls and new paid AI actions are absent.
 - Inviting a teammate adds their email and role and shows the address to send them; OpenInterviewer does not send invitation email. Removing a member refuses their next request while keeping their name on work they already authored.
 
-The shell header also includes a **Night** / **Paper** toggle for researcher screens. Participant pages always appear on paper.
+The shell header also includes a **Paper** / **Night** choice for researcher screens. Participant pages always appear on paper.
 
 ## Create a study and edit its protocol
 

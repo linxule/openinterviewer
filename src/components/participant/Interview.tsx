@@ -127,7 +127,7 @@ function OpenInterview({ handle, open, conversation }: {
     <Sheet language={language} title={page.name} ground={page.ground}>
       <header>
         <Label>{m.heading}</Label>
-        <Verbatim as="h1" size="display" className="mt-2 text-ink-900 lg:sr-only">{page.name}</Verbatim>
+        <Verbatim as="h1" size="display" className="mt-2 text-ink-900 @5xl:sr-only">{page.name}</Verbatim>
       </header>
 
       <div role="log" aria-live="polite" className="relative space-y-7">

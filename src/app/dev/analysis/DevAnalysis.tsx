@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { AnalysisPlace } from '@/components/studyAnalysis';
-import { NightToggle, Page, ResearcherScope, Wordmark } from '@/components/ui';
+import { ThemeChoice, Page, ResearcherScope, Wordmark } from '@/components/ui';
 import { buildDataset, frameFor, ROLES, type As, type Fixture } from './fixtures';
 import { createMemoryAnalysisPort } from './memoryPort';
 
@@ -21,7 +21,7 @@ export function DevAnalysis({ fixture, as }: { fixture: Fixture; as: As }) {
           <Wordmark />
           <span className="flex items-center gap-4 text-meta text-ink-500">
             <span>{ROLES[as].me.name ?? ROLES[as].me.email}</span>
-            <NightToggle />
+            <ThemeChoice />
           </span>
         </Page>
       </div>

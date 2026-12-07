@@ -6,7 +6,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, NightToggle, Page, ResearcherScope, Sheet, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, Field, ThemeChoice, Page, ResearcherScope, Sheet, Wordmark, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -108,7 +108,7 @@ function TopBar() {
               {S.signOut}
             </a>
           )}
-          <NightToggle className="shrink-0" />
+          <ThemeChoice className="shrink-0" />
         </div>
       </Page>
       {accountOpen && person ? (

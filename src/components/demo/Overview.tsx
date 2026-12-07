@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
 import { Button, Ground, LinkLine, LinkMade, Section, VersionLine, useFocusNext } from '@/components/ui';
-import { DemoInterviewRegister, MayaInvite } from './InterviewRegister';
-import { DEMO_RESEARCHER } from './study';
+import { DemoInterviewRegister, TakeInterviewInvite } from './InterviewRegister';
 import type { DemoSession } from './useDemo';
 
 export function DemoOverview({ demo }: { demo: DemoSession }) {
+  const { script } = demo;
   const { collecting, interviews, protocol, version } = demo.study;
   const complete = interviews.filter((interview) => interview.ending === 'concluded').length;
   const finished = interviews.length - complete;
@@ -18,7 +18,7 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
         <p className="max-w-[24ch] text-balance text-heading text-ink-900 sm:text-title">
           {`${interviews.length} interviews: ${complete} complete${finished > 0 ? `, ${finished} ended with Finish` : ''}.`}
         </p>
-        <VersionLine version={version.number} by={DEMO_RESEARCHER} at={version.at} />
+        <VersionLine version={version.number} by={script.researcher} at={version.at} />
         <div className="flex flex-wrap items-baseline gap-x-5 pt-2">
           <Button type="button" variant="quiet" onClick={() => {
             focusOutcome(null);
@@ -37,15 +37,16 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
       </Section>
       <DemoParticipantLinks demo={demo} />
       <Section id="demo-kept-interviews" title="Kept interviews">
-        <DemoInterviewRegister label="Kept interviews" interviews={interviews} onOpen={demo.openInterview} />
+        <DemoInterviewRegister label="Kept interviews" researcher={script.researcher} visitor={script.participant.number} interviews={interviews} onOpen={demo.openInterview} />
       </Section>
-      {!demo.maya ? <MayaInvite place="overview" onTake={demo.takeMaya} onSample={demo.loadSample} /> : null}
+      {!demo.kept ? <TakeInterviewInvite place="overview" participant={script.participant} onTake={demo.takeInterview} onSample={demo.loadSample} /> : null}
     </>
   );
 }
 
 function DemoParticipantLinks({ demo }: { demo: DemoSession }) {
   const { added, showingLatest } = demo.study.links;
+  const { name, slug } = demo.script.link;
   const button = useRef<HTMLButtonElement>(null);
   const focusCreate = useFocusNext(() => button.current);
 
@@ -54,17 +55,17 @@ function DemoParticipantLinks({ demo }: { demo: DemoSession }) {
       <Button ref={button} type="button" variant="text" onClick={demo.createLink}>Create participant link</Button>
     }>
       <ul>
-        <LinkLine name="Reader panel" facts={['No expiry']} />
+        <LinkLine name={name} facts={['No expiry']} />
         {Array.from({ length: added }, (_, index) => (
-          <LinkLine key={index} name={`Reader panel ${index + 2}`} facts={['No expiry']} />
+          <LinkLine key={index} name={`${name} ${index + 2}`} facts={['No expiry']} />
         ))}
       </ul>
       {showingLatest ? (
         <div className="space-y-3">
           <LinkMade
             key={added}
-            name={`Reader panel ${added + 1}`}
-            url={`https://demo.example/p/reader-panel-${added + 1}`}
+            name={`${name} ${added + 1}`}
+            url={`https://demo.example/p/${slug}-${added + 1}`}
             onDismiss={() => {
               focusCreate(null);
               demo.dismissLink();

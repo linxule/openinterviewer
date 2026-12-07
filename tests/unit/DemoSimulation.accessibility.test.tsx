@@ -22,45 +22,68 @@ function select(name: string) {
   fireEvent.click(screen.getByRole('radio', { name }));
 }
 
+function pick(study: RegExp) {
+  fireEvent.click(within(screen.getByRole('list', { name: 'Studies in this demo' })).getByRole('button', { name: study }));
+}
+
+const READING_LISTS = /Reading lists people actually return to/;
+const TEACHERS = /Teachers bringing generative AI into their lessons/;
+
+function kept() {
+  return screen.getByRole('region', { name: 'What the researcher keeps' });
+}
+
 function beginInterview() {
-  click('Begin participant walkthrough');
+  pick(READING_LISTS);
   click('I agree — start interview');
 }
 
 describe('DemoSimulation', () => {
-  it('starts on the study ground, discloses the fiction, and enters consent before any answers', () => {
-    const { container } = render(<DemoSimulation />);
-    expect(container.querySelector('[data-ground="teal"]')).toBeInTheDocument();
-    expect(container.querySelector('[data-surface="sheet"]')).toBeInTheDocument();
+  it('opens on a choice of two studies and says once that it is scripted', () => {
+    render(<DemoSimulation />);
     expect(screen.getByRole('heading', { level: 1, name: /see an interview from both sides/i })).toBeInTheDocument();
-    const disclosure = screen.getByRole('complementary', { name: 'Demo disclosure' });
-    expect(disclosure).toHaveTextContent(/maya is fictional/i);
-    expect(disclosure).toHaveTextContent(/both sides run in browser memory/i);
-    expect(screen.getByRole('group', { name: 'Demo perspective' })).toContainElement(
-      screen.getByRole('button', { name: 'Participant side', pressed: true }),
-    );
+    expect(within(screen.getByRole('list', { name: 'Studies in this demo' })).getAllByRole('button').map((button) => button.textContent))
+      .toEqual([
+        expect.stringMatching(/^Teachers bringing generative AI into their lessonsYou answer as Noor/),
+        expect.stringMatching(/^Reading lists people actually return toYou answer as Maya/),
+      ]);
+    expect(screen.getByText(/No model runs here/)).toBeInTheDocument();
+    expect(screen.getByText('Scripted demo · nothing leaves this tab')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Demo perspective' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reset demo' })).not.toBeInTheDocument();
+  });
 
-    click('Begin participant walkthrough');
-    expect(screen.getByRole('heading', { level: 1, name: 'Reading lists people actually return to' })).toHaveFocus();
+  it.each([
+    { study: TEACHERS, name: 'Teachers bringing generative AI into their lessons', ground: 'marigold', participant: 'Noor', clause: /本研究想了解中学教师/ },
+    { study: READING_LISTS, name: 'Reading lists people actually return to', ground: 'teal', participant: 'Maya', clause: /本研究想了解人们为什么收藏文章/ },
+  ])('goes straight from $name to its consent page, with nothing kept yet', ({ study, name, ground, participant, clause }) => {
+    const { container } = render(<DemoSimulation />);
+    pick(study);
+    expect(screen.getByRole('heading', { level: 1, name })).toHaveFocus();
+    expect(container.querySelector('[data-participant]')).toHaveAttribute('data-ground', ground);
     expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('I agree — start interview');
-    expect(screen.queryByTestId('demo-progress')).not.toBeInTheDocument();
+    expect(kept()).toHaveTextContent(`Nothing is kept yet. The record starts when ${participant} agrees on the consent page.`);
+    expect(screen.getByRole('group', { name: 'Demo perspective' })).toContainElement(
+      screen.getByRole('button', { name: 'Participant side', current: true }),
+    );
 
     select('中文');
-    expect(screen.getByText(/本研究想了解/)).toBeInTheDocument();
+    expect(screen.getByText(clause)).toBeInTheDocument();
     expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('我同意，开始访谈');
     select('Español');
     expect(screen.getByText(/Participar es tu decisión/)).toBeInTheDocument();
     click('Acepto — iniciar la entrevista');
 
     expect(screen.getByRole('status')).toHaveTextContent('Question 1 of 3');
-    expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
+    expect(screen.getByRole('group', { name: `Choose ${participant}’s answer` })).toHaveFocus();
+    expect(kept()).toHaveTextContent('Consent in Español');
     expect(screen.queryByTestId('demo-finish-early')).not.toBeInTheDocument();
 
     click('Reset demo');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('See an interview from both sides');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('See an interview from both sides');
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
-    click('Begin participant walkthrough');
+    pick(study);
     expect(screen.getByRole('radio', { name: 'English' })).toBeChecked();
   });
 
@@ -91,26 +114,27 @@ describe('DemoSimulation', () => {
 
     expect(screen.getByTestId('demo-progress')).toHaveTextContent('Interview complete');
     expect(screen.getAllByTestId('demo-message-ai')).toHaveLength(4);
-    expect(screen.getByTestId('demo-finish-complete')).toHaveFocus();
-    click('See researcher reading');
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Interview 4' })).toHaveFocus();
-    expect(screen.getByTestId('demo-insight-disclosure')).toHaveTextContent('No model analyzed Maya');
-    expect(screen.getByRole('heading', { name: theme })).toBeInTheDocument();
+    // The reading appears beside the interview, said once to be pre-written, citing Maya's turn 4.
+    expect(within(kept()).getByRole('heading', { name: 'Reading' })).toHaveFocus();
+    expect(within(kept()).getAllByRole('listitem').filter((item) => item.matches('[data-speaker]'))).toHaveLength(7);
+    expect(kept()).toHaveTextContent('Pre-written for this demo. No model wrote this reading.');
+    expect(within(kept()).getByRole('heading', { name: theme })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(quote);
+    expect(screen.queryByTestId('demo-own-words-note')).not.toBeInTheDocument();
 
-    switchSide('participant');
     click('Continue to thank-you page');
     expect(screen.getByRole('heading', { level: 1, name: 'Thank you' })).toHaveFocus();
-    expect(screen.getByText('4f8a2c91')).toBeInTheDocument();
-    expect(screen.getByText(/\bComplete$/)).toBeInTheDocument();
-    click('Open Interview 4 on the researcher side');
-    expect(screen.getByRole('heading', { level: 1, name: 'Interview 4' })).toHaveFocus();
+    expect(screen.getAllByText('4f8a2c91')).toHaveLength(2);
+    click('Trace the quotation to turn 4');
+    expect(screen.getByRole('heading', { level: 1, name: 'Interview 4' })).toBeInTheDocument();
+    expect(screen.getByTestId('demo-evidence-turn')).toHaveFocus();
+    expect(screen.getByTestId('demo-evidence-turn')).toHaveTextContent(quote);
   });
 
   it('keeps a partial interview when Maya chooses Finish, but does not invent later evidence', () => {
     render(<DemoSimulation />);
-    click('Begin participant walkthrough');
+    pick(READING_LISTS);
     select('Español');
     click('Acepto — iniciar la entrevista');
     choose('recommendation');
@@ -118,9 +142,13 @@ describe('DemoSimulation', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Gracias' })).toHaveFocus();
     expect(screen.getByText(/Gracias por contarnos/)).toBeInTheDocument();
-    expect(screen.getByText('4f8a2c91')).toBeInTheDocument();
-    expect(screen.getByText(/Participant chose Finish$/)).toBeInTheDocument();
-    click('Open Interview 4 on the researcher side');
+    expect(screen.getAllByText('4f8a2c91')).toHaveLength(2);
+    expect(screen.getAllByText(/Participant chose Finish$/)).toHaveLength(2);
+    expect(kept()).toHaveTextContent('No reading: the interview ended before Maya’s second answer.');
+    expect(within(kept()).queryByRole('button', { name: /Trace the quotation/ })).not.toBeInTheDocument();
+    switchSide('researcher');
+    place('Interviews');
+    click(/Interview 4 · Maya/);
     expect(within(screen.getByRole('list', { name: 'Transcript' })).getAllByRole('listitem')).toHaveLength(3);
     expect(screen.getByText('No reading yet.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 't.4' })).not.toBeInTheDocument();
@@ -137,6 +165,7 @@ describe('DemoSimulation', () => {
 
     expect(screen.getByRole('heading', { name: 'Answers deleted from this demo.' })).toHaveFocus();
     expect(screen.queryByRole('log')).not.toBeInTheDocument();
+    expect(kept()).toHaveTextContent('Maya’s answers were deleted. The study keeps nothing from this interview.');
     switchSide('researcher');
     place('Interviews');
     expect(within(screen.getByRole('list', { name: 'Kept interviews' })).getAllByRole('button')).toHaveLength(3);
@@ -153,7 +182,8 @@ describe('DemoSimulation', () => {
 
   it('offers the five places, toggles collection, and opens an example participant link in memory', () => {
     render(<DemoSimulation />);
-    click('Open researcher workspace');
+    pick(READING_LISTS);
+    switchSide('researcher');
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toHaveFocus();
     expect(within(screen.getByRole('navigation', { name: 'Study' })).getAllByRole('button').map((button) => button.textContent))
       .toEqual(['Overview', 'Protocol', 'Interviews', 'Analysis', 'Files']);
@@ -185,7 +215,7 @@ describe('DemoSimulation', () => {
 
   it('shares consent, color, guide edits, and thank-you text without losing an open interview', () => {
     const { container } = render(<DemoSimulation />);
-    click('Begin participant walkthrough');
+    pick(READING_LISTS);
     switchSide('researcher');
     place('Protocol');
     expect(screen.getByRole('heading', { level: 1, name: 'Protocol' })).toHaveFocus();
@@ -222,16 +252,18 @@ describe('DemoSimulation', () => {
     expect(screen.getByRole('group', { name: 'Choose Maya’s answer' })).toHaveFocus();
     choose('project-moved-on');
     expect(within(screen.getByRole('log')).getByText('What would help you open it next week?')).toBeInTheDocument();
+    // An edited guide question is asked as written, so the record shows no guide question beside it.
+    expect(within(kept()).getByTestId('demo-kept-turn-5')).toHaveTextContent(/^t\. 5\s*Interviewer: What would help you open it next week\?$/);
     choose('project-question');
     click('Continue to thank-you page');
     expect(screen.getByText('Thanks for sharing your reading habits.')).toBeInTheDocument();
-    click('Open Interview 4 on the researcher side');
     expect(screen.getByRole('region', { name: 't.4' })).toHaveTextContent(/could not remember why i had saved it/i);
-    expect(screen.getByText(/reconstructing purpose becomes part of the cost/i)).toBeInTheDocument();
+    expect(screen.getByText(/reconstructing why the link was saved becomes part of the cost/i)).toBeInTheDocument();
   });
 
   it('loads the sample, searches by reference and words, and carries keeps, memos, and codes into analysis and files', () => {
     render(<DemoSimulation />);
+    pick(READING_LISTS);
     switchSide('researcher');
     place('Analysis');
     expect(screen.getAllByText('Supporting passages from 2 of 3 interviews')).toHaveLength(3);
@@ -310,28 +342,150 @@ describe('DemoSimulation', () => {
     const write = vi.spyOn(Storage.prototype, 'setItem');
 
     const { container } = render(<DemoSimulation />);
+    pick(READING_LISTS);
     switchSide('researcher');
     place('Protocol');
     const scope = container.querySelector('[data-researcher-scope]');
     const preview = screen.getByRole('region', { name: 'What a participant reads' });
     expect(scope).toHaveAttribute('data-theme', 'paper');
     expect(scope?.querySelector('script')).toBeNull();
-    click('Night');
+    fireEvent.click(screen.getByRole('radio', { name: 'Night' }));
     expect(scope).toHaveAttribute('data-theme', 'night');
-    expect(screen.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('radio', { name: 'Night' })).toBeChecked();
     expect(preview).toHaveAttribute('data-theme', 'paper');
     // The demo's own bar is in the same Night as the researcher's pages under it.
     expect(screen.getByRole('link', { name: 'OpenInterviewer' }).closest('[data-theme]')).toHaveAttribute('data-theme', 'night');
 
     switchSide('participant');
-    click('Begin participant walkthrough');
     expect(container.querySelector('[data-participant]')).toHaveAttribute('data-theme', 'paper');
-    expect(screen.queryByRole('button', { name: 'Night' })).not.toBeInTheDocument();
+    // What the researcher keeps, beside the participant's page, is in the researcher's Night.
+    expect(kept().closest('[data-researcher-scope]')).toHaveAttribute('data-theme', 'night');
+    expect(screen.queryByRole('radio', { name: 'Night' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'OpenInterviewer' }).closest('[data-theme]')).toHaveAttribute('data-theme', 'paper');
     switchSide('researcher');
     expect(container.querySelector('[data-researcher-scope]')).toHaveAttribute('data-theme', 'night');
     expect(read).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     expect(localStorage.getItem('oi-theme')).toBeNull();
+  });
+
+  it('keeps a last answer in the visitor’s own words exactly, and nothing claims to have read it', () => {
+    render(<DemoSimulation />);
+    pick(TEACHERS);
+    click('I agree — start interview');
+    choose('planning');
+    choose('planning-checked');
+
+    // Under the conversation the saved turns wait behind a button; beside it (from 1024 px) they are always shown.
+    const toggle = within(kept()).getByRole('button', { name: 'Show the saved turns' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(kept()).toHaveTextContent('5 turns saved');
+    fireEvent.click(toggle);
+    expect(within(kept()).getByRole('button', { name: 'Hide the saved turns' })).toHaveAttribute('aria-expanded', 'true');
+
+    // Each question says the guide question it came from when the interviewer adapted it.
+    expect(within(kept()).getByTestId('demo-kept-turn-1')).not.toHaveTextContent('Guide question');
+    expect(within(kept()).getByTestId('demo-kept-turn-3')).toHaveTextContent('Guide question 2: What happened when it met your students?');
+    expect(within(kept()).getByTestId('demo-kept-turn-4')).toHaveTextContent('I checked every step.');
+
+    // The record keeps the guide question as it read when the question was asked; a later edit does not rewrite it.
+    switchSide('researcher');
+    place('Protocol');
+    click(/block 2 of 3,\s*what happened when it met your students/i);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Follow-up 1' }), { target: { value: 'What did your students make of it?' } });
+    switchSide('participant');
+    expect(within(kept()).getByTestId('demo-kept-turn-3')).toHaveTextContent('Guide question 2: What happened when it met your students?');
+
+    expect(screen.getByRole('button', { name: 'Send this answer' })).toBeDisabled();
+    const words = 'Only for drafts I check first, and   never for <grading>.';
+    fireEvent.change(screen.getByRole('textbox', { name: /Or answer in your own words/ }), { target: { value: words } });
+    click('Send this answer');
+
+    expect(within(screen.getByRole('log')).getByText(words, { normalizer: (text) => text })).toBeInTheDocument();
+    expect(within(kept()).getByTestId('demo-kept-turn-6').textContent).toBe(`t. 6Noor: ${words}`);
+    expect(screen.getByTestId('demo-own-words-note')).toHaveTextContent(
+      'In a live study the reading would cover Noor’s last answer too, but in this demo no model reads what you type.',
+    );
+    // The pane says it once; the stored reading rests on the first two answers and says nothing about the demo.
+    expect(kept()).toHaveTextContent('Noor turned to the tool to save planning time and checked what it produced before it reached the class.');
+    expect(kept()).not.toHaveTextContent('Follow-up question to test');
+    expect(screen.getAllByText(/own words|no model/i)).toHaveLength(2);
+
+    click('Find Noor’s words in transcripts.md');
+    expect(screen.getByText('## Interview 4')).toHaveFocus();
+    expect(screen.getByLabelText('transcripts.md preview').textContent).toContain(`### Turn 6 · Participant\n\n> ${words}`);
+    select('study.json');
+    const record = JSON.parse(screen.getByLabelText('study.json preview').textContent!).interviews
+      .find((interview: { number: number }) => interview.number === 4);
+    expect(record.turns[5].text).toBe(words);
+    expect(record.reading).not.toHaveProperty('hypothesis');
+    expect(record.reading.summary).toBe('Noor turned to the tool to save planning time and checked what it produced before it reached the class.');
+
+    place('Interviews');
+    click(/Interview 4 · Noor/);
+    expect(screen.getByText(words, { normalizer: (text) => text })).toBeInTheDocument();
+    expect(screen.queryByText('Suggested passage:')).not.toBeInTheDocument();
+  });
+
+  it('compares the visitor’s interview with the others in Analysis in one click', () => {
+    render(<DemoSimulation />);
+    pick(TEACHERS);
+    click('I agree — start interview');
+    choose('students');
+    choose('students-talk');
+    choose('students-open');
+
+    click('Compare this interview with the others in Analysis');
+    expect(screen.getByRole('heading', { level: 1, name: 'Analysis' })).toHaveFocus();
+    expect(screen.getByText('Supporting passages from 3 of 4 interviews')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Interview 4 · t.4' })).toBeInTheDocument();
+  });
+
+  it('makes no network request and touches no browser storage across both studies', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const open = vi.spyOn(XMLHttpRequest.prototype, 'open');
+    const read = vi.spyOn(Storage.prototype, 'getItem');
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+
+    render(<DemoSimulation />);
+    for (const [study, answers] of [[TEACHERS, ['department', 'department-levels', 'department-choose']], [READING_LISTS, ['curiosity', 'curiosity-crowded-list', 'curiosity-expire']]] as const) {
+      pick(study);
+      click('I agree — start interview');
+      for (const answer of answers) choose(answer);
+      click('Explore the whole workspace');
+      for (const name of ['Overview', 'Protocol', 'Interviews', 'Analysis', 'Files']) place(name);
+      click('Reset demo');
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('starts a fresh interview on every consent, and shows nothing kept while consent is open', () => {
+    render(<DemoSimulation />);
+    beginInterview();
+    choose('project');
+    switchSide('researcher');
+    click('Create participant link');
+    click('Open as participant');
+    expect(kept()).toHaveTextContent('Nothing is kept yet.');
+    select('Español');
+    click('Acepto — iniciar la entrevista');
+    expect(screen.getByRole('status')).toHaveTextContent('Question 1 of 3');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Path:');
+    expect(kept()).toHaveTextContent('Consent in Español · 1 turn saved');
+
+    choose('recommendation');
+    choose('recommendation-why');
+    choose('recommendation-dismiss');
+    switchSide('researcher');
+    click('Create participant link');
+    click('Open as participant');
+    expect(within(kept()).queryByRole('listitem')).not.toBeInTheDocument();
+    expect(kept()).not.toHaveTextContent('Complete');
+    expect(within(kept()).queryByRole('heading', { name: 'Reading' })).not.toBeInTheDocument();
+    expect(kept()).toHaveTextContent('Nothing is kept yet.');
   });
 });

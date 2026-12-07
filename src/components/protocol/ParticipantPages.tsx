@@ -26,7 +26,7 @@ export function ConsentPage({ page, heading, onAccept, accepting = false }: {
     <div lang={LANGUAGE_TAGS[language]} className="space-y-6">
       <div className="space-y-2">
         {page.label !== null ? <Label>{page.label}</Label> : <Gap lang="en">{S.consent.gapPart('page label', language)}</Gap>}
-        <Verbatim as={heading} size="display" className={cn('text-ink-900', heading === 'h1' && 'lg:sr-only')}>{page.name}</Verbatim>
+        <Verbatim as={heading} size="display" className={cn('text-ink-900', heading === 'h1' && '@5xl:sr-only')}>{page.name}</Verbatim>
       </div>
       {page.blocks.map((block, index) => block !== null ? (
         <Verbatim key={index} size="prose" className="whitespace-pre-wrap text-ink-700">{block}</Verbatim>

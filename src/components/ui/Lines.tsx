@@ -97,8 +97,9 @@ export function Register({ label, children, className }: RegisterProps) {
   )
 }
 
-export interface RegisterRowProps {
-  href: string
+export type RegisterRowProps = ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void }) & {
+  /** For a place that moves focus to this row. */
+  id?: string
   title: ReactNode
   /** Short facts, joined with " · ". */
   facts?: readonly ReactNode[]
@@ -110,36 +111,42 @@ export interface RegisterRowProps {
   markedBy?: readonly string[]
 }
 
-/** One row, one link: its title, who has marked it, then its facts. Everything else is inside it. */
-export function RegisterRow({ href, title, facts = [], markedBy = [] }: RegisterRowProps) {
+/**
+ * One row, one link (or one button, for a row that opens in place): its
+ * title, underlined, who has marked it, then its facts. Everything else is
+ * inside it, and only the title carries the underline.
+ */
+export function RegisterRow({ href, onSelect, id, title, facts = [], markedBy = [] }: RegisterRowProps) {
+  const className = 'group -mx-3 flex w-[calc(100%+1.5rem)] flex-col items-start gap-0.5 px-3 py-3 text-left font-sans outline-offset-[-3px] hover:bg-paper-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6'
+  const face = (
+    <>
+      <span className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+        <span className="text-body font-bold text-ink-900 underline decoration-1 underline-offset-4 group-hover:decoration-2">{title}</span>
+        {markedBy.length > 0 ? (
+          <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
+            <span className="sr-only">Marked by </span>
+            {markedBy.map((name, index) => (
+              <span key={name}>
+                <MarkedName>{name}</MarkedName>
+                {index < markedBy.length - 1 ? <span className="sr-only">, </span> : null}
+              </span>
+            ))}
+          </span>
+        ) : null}
+      </span>
+      <Facts items={facts} />
+    </>
+  )
   return (
     <li>
-      <Link
-        href={href}
-        className="group -mx-3 flex flex-col gap-0.5 px-3 py-3 font-sans outline-offset-[-3px] hover:bg-paper-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6"
-      >
-        <span className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-          <span className="text-body font-bold text-ink-900 underline decoration-1 underline-offset-4 group-hover:decoration-2">{title}</span>
-          {markedBy.length > 0 ? (
-            <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
-              <span className="sr-only">Marked by </span>
-              {markedBy.map((name, index) => (
-                <span key={name}>
-                  <MarkedName>{name}</MarkedName>
-                  {index < markedBy.length - 1 ? <span className="sr-only">, </span> : null}
-                </span>
-              ))}
-            </span>
-          ) : null}
-        </span>
-        <Facts items={facts} />
-      </Link>
+      {href !== undefined
+        ? <Link id={id} href={href} className={className}>{face}</Link>
+        : <button id={id} type="button" onClick={onSelect} className={className}>{face}</button>}
     </li>
   )
 }
 
-export interface StudyRowProps {
-  href: string
+export type StudyRowProps = ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void }) & {
   /** The study's name, in the researcher's words. */
   name: string
   /** The study's colour, from `studyGround(studyId, protocol.ground)`. */
@@ -163,23 +170,27 @@ export function Shelf({ label, children, className }: { label: string; children:
 /**
  * One study on a shelf: a block of its colour, its quote at the head in the
  * colour's own deep tone, its name in the researcher's serif at the foot, and
- * its facts under the name. One block, one link.
+ * its facts under the name. One block, one link (or one button).
  */
-export function StudyRow({ href, name, ground, facts = [] }: StudyRowProps) {
+export function StudyRow({ href, onSelect, name, ground, facts = [] }: StudyRowProps) {
+  const className = 'group flex min-h-56 w-full flex-col justify-between gap-8 p-5 text-left font-sans outline-offset-[-3px] sm:min-h-64 sm:p-7'
+  const face = (
+    <>
+      <QuoteMark size="block" className="text-[2.75rem] sm:text-[3.5rem]" />
+      <span className="flex flex-col gap-3">
+        <Verbatim as="span" size="shelf" className="max-w-[18ch] text-balance text-study-name group-hover:underline group-hover:decoration-2 group-hover:underline-offset-[0.16em]">
+          {name}
+        </Verbatim>
+        <Facts items={facts} className="font-semibold" />
+      </span>
+    </>
+  )
+  // A study that opens in place (the demo's chooser) is a button; one that is somewhere else is a link.
   return (
     <Ground as="li" ground={ground} className="flex">
-      <Link
-        href={href}
-        className="group flex min-h-56 w-full flex-col justify-between gap-8 p-5 font-sans outline-offset-[-3px] sm:min-h-64 sm:p-7"
-      >
-        <QuoteMark size="block" className="text-[2.75rem] sm:text-[3.5rem]" />
-        <span className="flex flex-col gap-3">
-          <Verbatim as="span" size="shelf" className="max-w-[18ch] text-balance text-study-name group-hover:underline group-hover:decoration-2 group-hover:underline-offset-[0.16em]">
-            {name}
-          </Verbatim>
-          <Facts items={facts} className="font-semibold" />
-        </span>
-      </Link>
+      {href !== undefined
+        ? <Link href={href} className={className}>{face}</Link>
+        : <button type="button" onClick={onSelect} className={className}>{face}</button>}
     </Ground>
   )
 }

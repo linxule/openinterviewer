@@ -5,16 +5,16 @@ import {
   Code, Disclosure, Ground, Mark, MarkNote, Page, PRIMARY_LINK, QUIET_LINK, QuoteMark, Sheet, Transcript, Turn, Verbatim, Wordmark, studyGround,
 } from '@/components/ui';
 import type { MarkedBy } from '@/components/ui/Mark';
-import { BRANCHES } from '@/components/demo/maya';
-import { DEMO_RESEARCHER, DEMO_STUDY_ID, INITIAL_PROTOCOL } from '@/components/demo/study';
+import { READING_LISTS } from '@/components/demo/scripts/readingLists';
 
 // One exchange from the scripted demo, shown the way a researcher reads it:
-// the interviewer's follow-up, Maya's answer, a passage a person marked and a
+// the interviewer's follow-up, the participant's answer, a passage a person marked and a
 // passage the model suggested.
-const GROUND = studyGround(DEMO_STUDY_ID, INITIAL_PROTOCOL.ground);
-const QUESTION = BRANCHES.project.followUp;
-const MAYA = BRANCHES.project.secondChoices[0].text;
-const PERSON: MarkedBy = { kind: 'person', name: DEMO_RESEARCHER };
+const GROUND = studyGround(READING_LISTS.id, READING_LISTS.protocol.ground);
+const QUESTION = READING_LISTS.branches.project.followUp;
+const ANSWER = READING_LISTS.branches.project.secondChoices[0].text;
+const PARTICIPANT = READING_LISTS.participant.name;
+const PERSON: MarkedBy = { kind: 'person', name: READING_LISTS.researcher };
 const MODEL: MarkedBy = { kind: 'model' };
 
 const TILE = 'flex min-h-[26rem] flex-col justify-between gap-12 p-6 sm:p-8';
@@ -65,10 +65,10 @@ const Landing: React.FC = () => (
           <QuoteMark size="block" className="text-[4rem] sm:text-[6rem] lg:text-[7rem]" />
           <blockquote className="mt-10 sm:mt-14">
             <Verbatim as="p" className="max-w-[22ch] text-[2rem] font-medium leading-[1.15] tracking-[-0.012em] text-ink-900 sm:text-[3.25rem] lg:text-[4rem]">
-              {MAYA}
+              {ANSWER}
             </Verbatim>
           </blockquote>
-          <figcaption className="mt-8 font-sans text-meta font-semibold">Maya, a fictional participant in the scripted demo</figcaption>
+          <figcaption className="mt-8 font-sans text-meta font-semibold">{PARTICIPANT}, a fictional participant in the scripted demo</figcaption>
         </figure>
       </Page>
     </Ground>
@@ -93,7 +93,7 @@ const Landing: React.FC = () => (
           </Link>
         </div>
         <Disclosure title="Scripted demo" className="mt-8 max-w-[40rem]">
-          See both sides of one interview in your browser: what the participant reads and answers, and the researcher&rsquo;s study from its protocol to its files. The participant is fictional and the answers are written in advance. There is no sign-in, no AI request and nothing is saved.
+          Answer one interview as a fictional participant and see, beside it, what the researcher keeps: each turn as it is saved, then a reading that cites it, and the study from its protocol to its files. The questions and readings are written in advance. You can write the last answer yourself, and no model reads it. There is no sign-in, no AI request and nothing is saved.
         </Disclosure>
       </section>
 
@@ -103,7 +103,7 @@ const Landing: React.FC = () => (
           <Turn speaker="interviewer" speakerLabel="Interviewer" turnIndex={3} showCoordinate>{QUESTION}</Turn>
           <Turn
             speaker="participant"
-            speakerLabel="Maya, fictional participant"
+            speakerLabel={`${PARTICIPANT}, fictional participant`}
             turnIndex={4}
             showCoordinate
             notes={(

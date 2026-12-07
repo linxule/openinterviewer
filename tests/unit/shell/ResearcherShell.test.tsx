@@ -31,7 +31,7 @@ describe('the researcher shell', () => {
     expect(within(main).getByText('the page')).toBeInTheDocument();
 
     // Night reaches the researcher's page and nothing outside it.
-    fireEvent.click(within(bar).getByRole('button', { name: 'Night' }));
+    fireEvent.click(within(bar).getByRole('radio', { name: 'Night' }));
     const scope = container.querySelector('[data-researcher-scope]') as HTMLElement;
     expect(scope).toHaveAttribute('data-theme', 'night');
     expect(scope).toContainElement(main);

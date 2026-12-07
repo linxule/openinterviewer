@@ -14,10 +14,9 @@ export interface ChoiceProps<T extends string> {
 }
 
 /**
- * One of two to six, drawn as segments: radio buttons underneath, so arrow
- * keys and screen readers work as they do for any radio group. The chosen
- * segment is inverted and its words underlined, and its edge is thicker, so
- * it is still the chosen one where the page's colours are the system's.
+ * One of two to six, drawn as segments (`segment`): radio buttons
+ * underneath, so arrow keys and screen readers work as they do for any radio
+ * group. The chosen one is bold over a bar; the others are quieter ink.
  */
 export function Choice<T extends string>({ legend, value, options, onChange, hideLegend = false, className }: ChoiceProps<T>) {
   const name = useId()
@@ -27,32 +26,26 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
         <Label>{legend}</Label>
       </legend>
       <div className="inline-flex flex-wrap gap-x-6 gap-y-1">
-        {options.map((option) => {
-          const checked = option.value === value
-          return (
+        {options.map((option) => (
             <label
               key={option.value}
               lang={option.lang}
               className={cn(
-                'flex min-h-11 cursor-pointer items-center border-b-[3px] px-0.5 font-sans text-body transition-colors md:min-h-10',
-                'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
-                checked
-                  ? 'border-ink-900 font-bold text-ink-900'
-                  : 'border-transparent font-medium text-ink-500 hover:border-ink-400 hover:text-ink-900'
+                'segment px-0.5 font-sans text-body font-medium text-ink-500 hover:text-ink-900 has-[:checked]:text-ink-900',
+                'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action'
               )}
             >
               <input
                 type="radio"
                 name={name}
                 value={option.value}
-                checked={checked}
+                checked={option.value === value}
                 onChange={() => onChange(option.value)}
                 className="sr-only"
               />
               {option.label}
             </label>
-          )
-        })}
+        ))}
       </div>
     </fieldset>
   )

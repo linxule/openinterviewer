@@ -8,7 +8,7 @@
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo } from 'react';
 import { OverviewPlace, type OverviewPlaceProps } from '@/components/study/OverviewPlace';
-import { Button, Empty, Memo, NightToggle, Page, ResearcherScope, Section, Wordmark } from '@/components/ui';
+import { Button, Empty, Memo, ThemeChoice, Page, ResearcherScope, Section, Wordmark } from '@/components/ui';
 import { FIXTURES, FRAME, PERSON, PROJECT_ROLE, ROLES, fixtureStudy, type Fixture, type FixtureRole, type StudyMemo } from './fixtures';
 import { memoryStudy, useShell, type MemoryStudy } from './memoryStudy';
 
@@ -60,7 +60,7 @@ function DevOverview() {
           <Wordmark />
           <span className="flex items-center gap-4">
             <span className="text-meta text-ink-500">{PERSON[as].name}</span>
-            <NightToggle />
+            <ThemeChoice />
           </span>
         </Page>
       </div>
