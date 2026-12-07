@@ -5,7 +5,7 @@ import {
 } from '@/components/ui';
 import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { DemoConsent } from './Consent';
-import { DEMO_STUDY_ID, LANGUAGE_CHOICES, type DemoProtocol } from './study';
+import { LANGUAGE_CHOICES, type DemoProtocol } from './study';
 import type { DemoBlockList, DemoSession } from './useDemo';
 
 export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
@@ -40,7 +40,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
     <div ref={scope}>
       <GroundChoice
         legend="Study color"
-        value={studyGround(DEMO_STUDY_ID, protocol.ground)}
+        value={studyGround(demo.script.id, protocol.ground)}
         onChange={(ground) => change({ ...protocol, ground })}
       />
       <Section id="demo-consent-editor" title="Consent page" aside={
@@ -75,7 +75,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
       <Section
         id="demo-guide"
         title="Interview guide"
-        intro="Edits change questions Maya has not heard yet. The original follow-ups adapt to the path you choose."
+        intro={`Edits change questions ${demo.script.participant.name} has not heard yet. The original follow-ups adapt to the path you choose.`}
       >
         <TextBlocks
           list="guide"

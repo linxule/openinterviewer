@@ -40,9 +40,12 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await page.goto('/demo');
   const studyNav = page.getByRole('navigation', { name: 'Study' });
   const place = (name: string) => studyNav.getByRole('button', { name, exact: true }).click();
-  await expect(page.getByRole('complementary', { name: 'Demo disclosure' })).toContainText('Maya is fictional');
-  await page.getByTestId('demo-start').click();
+  await expect(page.getByText('Scripted demo · nothing leaves this tab')).toBeVisible();
+  await expect(page.getByText(/No model runs here/)).toBeVisible();
+  await page.getByRole('button', { name: /Reading lists people actually return to/ }).click();
   await expect(page.getByRole('heading', { name: 'Reading lists people actually return to' })).toBeFocused();
+  const keeps = page.getByRole('region', { name: 'What the researcher keeps' });
+  await expect(keeps).toContainText('Nothing is kept yet.');
   await page.getByText('Español', { exact: true }).click();
   await expect(page.getByTestId('demo-consent-accept')).toHaveText('Acepto — iniciar la entrevista');
   await page.getByText('English', { exact: true }).click();
@@ -52,6 +55,8 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await expect(page.getByTestId('demo-progress')).toContainText('Question 1 of 3');
   await page.getByTestId('demo-choice-project').click();
   await expect(page.getByRole('log')).toContainText('You saved it for a specific future use');
+  await expect(keeps.getByTestId('demo-kept-turn-2')).toContainText('It looked useful for a work project');
+  await expect(keeps.getByTestId('demo-kept-turn-3')).toContainText('Guide question 2: When you came back, what got in the way?');
   await page.getByTestId('demo-side-researcher').click();
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeFocused();
   await expect(page.getByText(/3 complete/)).toBeVisible();
@@ -60,28 +65,42 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
 
   await page.getByTestId('demo-choice-project-context-lost').click();
   await expect(page.getByRole('log')).toContainText('The reason for saving had faded');
-  await page.getByTestId('demo-choice-project-own-note').click();
+  const ownWords = 'I would keep it if the list showed my own note about why.';
+  await page.getByRole('textbox', { name: /Or answer in your own words/ }).fill(ownWords);
+  await page.getByRole('button', { name: 'Send this answer' }).click();
   await expect(page.getByTestId('demo-message-ai')).toHaveCount(4);
   await expect(page.getByTestId('demo-progress')).toContainText('Interview complete');
-  await page.getByTestId('demo-view-insight').click();
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Interview 4' })).toBeFocused();
-  await expect(page.getByTestId('demo-insight-disclosure')).toContainText('No model analyzed Maya');
-  await expect(page.getByRole('heading', { name: 'Lost context creates re-entry work' })).toBeVisible();
-  const citation = page.getByRole('button', { name: 't.4', exact: true });
+  await expect(keeps.getByRole('heading', { name: 'Reading' })).toBeFocused();
+  await expect(keeps.getByRole('heading', { name: 'Reading' })).toBeInViewport();
+  await expect(keeps.getByTestId('demo-kept-turn-6')).toContainText(ownWords);
+  await expect(keeps.getByTestId('demo-own-words-note')).toContainText('in this demo no model reads what you type');
+  await expect(keeps).toContainText('Pre-written for this demo. No model wrote this reading.');
+  await expect(keeps.getByRole('heading', { name: 'Lost context creates re-entry work' })).toBeVisible();
+  const citation = keeps.getByRole('button', { name: 't.4', exact: true });
   await expect(citation).toHaveAttribute('aria-expanded', 'true');
   await citation.press('Escape');
   await expect(citation).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('button', { name: 'Trace in transcript' }).click();
+  await expect(keeps.getByRole('link', { name: 'Self-host OpenInterviewer' })).toHaveAttribute('href', '/self-host');
+
+  await page.getByTestId('demo-finish-complete').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Thank you' })).toBeFocused();
+  await page.getByRole('button', { name: 'Find Maya’s words in transcripts.md' }).click();
+  await expect(page.getByText('## Interview 4', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('transcripts.md preview')).toContainText(`> ${ownWords}`);
+
+  await page.getByTestId('demo-side-participant').click();
+  await page.getByRole('button', { name: 'Trace the quotation to turn 4' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Interview 4' })).toBeVisible();
   const traced = page.getByTestId('demo-evidence-turn');
   await expect(traced.locator('.trace-draw')).toBeInViewport();
   await expect(traced).toBeFocused();
-
-  await page.getByTestId('demo-side-participant').click();
-  await page.getByTestId('demo-finish-complete').click();
-  await expect(page.getByText('4f8a2c91')).toBeVisible();
-  await page.getByTestId('demo-thankyou-researcher').click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Interview 4' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Keep suggestion' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Replay another path' }).click();
+  await page.getByTestId('demo-choice-project').click();
+  await page.getByTestId('demo-choice-project-context-lost').click();
+  await page.getByTestId('demo-choice-project-own-note').click();
+  await page.getByRole('button', { name: 'Trace the quotation to turn 4' }).click();
   await page.getByRole('button', { name: 'Keep suggestion' }).click();
   await expect(page.getByRole('button', { name: 'Undo keep' })).toBeFocused();
 
@@ -128,9 +147,10 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   expect(await page.evaluate(() => (window as DemoWindow).demoStorageCalls)).toEqual([]);
 
   await page.reload();
-  await expect(page.getByTestId('demo-start')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'See an interview from both sides' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reset demo' })).toHaveCount(0);
-  await page.getByTestId('demo-open-researcher').click();
+  await page.getByRole('button', { name: /Teachers bringing generative AI/ }).click();
+  await page.getByTestId('demo-side-researcher').click();
   await expect(page.getByText('Version 1')).toBeVisible();
   await expect(page.getByText(/3 complete/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'false');

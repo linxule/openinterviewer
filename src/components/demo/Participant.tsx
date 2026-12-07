@@ -1,54 +1,70 @@
+import { useState } from 'react';
 import {
-  Button, Choice, Coordinate, ENDING_WORDS, Facts, Ground, Label, QuoteMark, Page, PageHeading, ParticipantPage,
-  Sheet, Transcript, Turn, Verbatim, studyGround,
+  Button, Choice, Coordinate, ENDING_WORDS, Facts, Field, Ground, Label, Page, PageHeading, ParticipantPage,
+  Sheet, Shelf, StudyRow, Transcript, Turn, Verbatim, studyGround,
 } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { DemoConsent } from './Consent';
-import { DemoDisclosure } from './DemoDisclosure';
-import { BRANCHES, mayaChoices, mayaTurns, QUESTION_COUNT } from './maya';
-import { DEMO_STUDY_ID, LANGUAGE_CHOICES, THANK_YOU_HEADINGS } from './study';
+import { DemoKept } from './Kept';
+import { runChoices, runTurns } from './run';
+import { QUESTION_COUNT } from './script';
+import { DEMO_SCRIPTS } from './scripts';
+import { LANGUAGE_CHOICES, THANK_YOU_HEADINGS } from './study';
 import type { DemoSession } from './useDemo';
 
 export function DemoParticipant({ demo }: { demo: DemoSession }) {
-  const { maya, study: { protocol } } = demo;
-  const { view, language } = demo.participant;
-  const ground = studyGround(DEMO_STUDY_ID, protocol.ground);
+  if (demo.participant.view === 'choose') return <DemoChooser demo={demo} />;
+  // Both sides at once: the participant's page, and beside it (under it on a narrow screen) what the researcher keeps.
+  return (
+    <div className="lg:grid lg:h-full lg:grid-cols-2 lg:gap-x-1.5">
+      {/* Each side scrolls on its own; `relative` keeps what a screen reader alone hears (sr-only, absolute) inside its side, not overflowing the page. */}
+      <div className="lg:relative lg:min-h-0 lg:overflow-y-auto">
+        <ParticipantSide demo={demo} />
+      </div>
+      <DemoKept demo={demo} />
+    </div>
+  );
+}
 
-  if (view === 'intro') {
-    return (
-      <Sheet ground={ground} className="min-h-full py-8 sm:py-12">
-          <Page className="space-y-6">
-            <PageHeading title="See an interview from both sides" />
-            <Ground className="flex max-w-xl flex-col gap-10 p-6 sm:p-8">
-              <QuoteMark size="block" className="text-[2.5rem] sm:text-[3rem]" />
-              <span>
-                <Label>The study in this demo</Label>
-                <Verbatim size="shelf" className="mt-1 max-w-[18ch] text-balance">{protocol.name}</Verbatim>
-              </span>
-            </Ground>
-            <p className="max-w-measure text-prose">
-              Read the consent page, choose Maya’s answers, and get an interview reference.
-              On the researcher side, open Overview, edit the Protocol, trace a reading in Interviews,
-              compare accounts in Analysis, and preview the Files.
-            </p>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <Button type="button" variant="primary" data-testid="demo-start" onClick={demo.openConsent}>
-                Begin participant walkthrough
-              </Button>
-              <Button type="button" variant="quiet" data-testid="demo-open-researcher" onClick={() => demo.selectPlace('overview')}>
-                Open researcher workspace
-              </Button>
-            </div>
-            <DemoDisclosure />
-          </Page>
-      </Sheet>
-    );
-  }
+function DemoChooser({ demo }: { demo: DemoSession }) {
+  return (
+    <Sheet className="min-h-full py-8 sm:py-12">
+      <Page className="space-y-8">
+        <div className="space-y-4">
+          <PageHeading title="See an interview from both sides" />
+          <p className="max-w-measure text-prose">
+            Pick a study and answer its interview as the participant. Beside the conversation you see what the researcher
+            keeps: each turn as it is saved, then the reading that cites it.
+          </p>
+        </div>
+        <Shelf label="Studies in this demo" className="max-w-4xl">
+          {DEMO_SCRIPTS.map((script) => (
+            <StudyRow
+              key={script.id}
+              name={script.protocol.name}
+              ground={studyGround(script.id, script.protocol.ground)}
+              facts={[`You answer as ${script.participant.name}`, `${script.interviews.length} interviews kept`]}
+              onSelect={() => demo.chooseStudy(script)}
+            />
+          ))}
+        </Shelf>
+        <p className="max-w-measure">
+          Both studies, their participants and their records are fictional. No model runs here: the questions, readings
+          and analysis were written in advance. Nothing you choose or type leaves this tab, and a refresh clears it.
+        </p>
+      </Page>
+    </Sheet>
+  );
+}
+
+function ParticipantSide({ demo }: { demo: DemoSession }) {
+  const { kept, script, study: { protocol } } = demo;
+  const { view, language } = demo.participant;
+  const ground = studyGround(script.id, protocol.ground);
 
   return (
     <ParticipantPage ground={ground} name={protocol.name} quote={view === 'thank-you' ? 'close' : 'open'} className="min-h-full">
       <div className="space-y-8">
-        <DemoDisclosure />
         {view === 'consent' ? (
           <>
             <div className="space-y-2">
@@ -58,30 +74,22 @@ export function DemoParticipant({ demo }: { demo: DemoSession }) {
             <DemoConsent protocol={protocol} language={language} onAccept={demo.startInterview} />
           </>
         ) : null}
-        {view === 'interview' || view === 'complete' ? <MayaConversation demo={demo} /> : null}
+        {view === 'interview' || view === 'complete' ? <Conversation demo={demo} /> : null}
         {view === 'deleted' ? (
           <>
             <PageHeading title="Answers deleted from this demo." />
             <Button type="button" variant="primary" onClick={demo.openConsent}>Start again</Button>
           </>
         ) : null}
-        {view === 'thank-you' && maya ? (
+        {view === 'thank-you' && kept ? (
           <>
-            <div lang={LANGUAGE_TAGS[maya.language]} className="space-y-4">
-              <h1 tabIndex={-1} className="text-title text-ink-900">{THANK_YOU_HEADINGS[maya.language]}</h1>
-              <Verbatim size="prose" className="whitespace-pre-wrap">{protocol.thankYou[maya.language]}</Verbatim>
+            <div lang={LANGUAGE_TAGS[kept.language]} className="space-y-4">
+              <h1 tabIndex={-1} className="text-title text-ink-900">{THANK_YOU_HEADINGS[kept.language]}</h1>
+              <Verbatim size="prose" className="whitespace-pre-wrap">{protocol.thankYou[kept.language]}</Verbatim>
             </div>
             <p>
-              <Facts items={['Interview reference', <Coordinate key="reference">{maya.reference}</Coordinate>, ENDING_WORDS[maya.ending]]} />
+              <Facts items={['Interview reference', <Coordinate key="reference">{kept.reference}</Coordinate>, ENDING_WORDS[kept.ending]]} />
             </p>
-            <Button
-              type="button"
-              variant="primary"
-              data-testid="demo-thankyou-researcher"
-              onClick={() => demo.openInterview(maya.number)}
-            >
-              Open Interview 4 on the researcher side
-            </Button>
           </>
         ) : null}
       </div>
@@ -89,12 +97,13 @@ export function DemoParticipant({ demo }: { demo: DemoSession }) {
   );
 }
 
-function MayaConversation({ demo }: { demo: DemoSession }) {
-  const { maya } = demo;
+function Conversation({ demo }: { demo: DemoSession }) {
+  const { kept, script } = demo;
   const { view, run } = demo.participant;
+  const name = script.participant.name;
   const complete = view === 'complete';
-  const turns = complete ? maya?.turns : run && mayaTurns(run);
-  const path = complete ? maya?.path : run?.path;
+  const turns = complete ? kept?.turns : run && runTurns(run);
+  const path = complete ? kept?.path : run?.path;
 
   return (
     <div className="space-y-8">
@@ -102,7 +111,7 @@ function MayaConversation({ demo }: { demo: DemoSession }) {
       <div role="status" data-testid="demo-progress">
         <Facts items={[
           complete ? 'Interview complete' : `Question ${(run?.exchanges.length ?? 0) + 1} of ${QUESTION_COUNT}`,
-          path && `Path: ${BRANCHES[path].label}`,
+          path && `Path: ${script.branches[path].label}`,
         ]} />
       </div>
       <div role="log" aria-label="Scripted interview transcript" aria-live="polite" aria-relevant="additions">
@@ -111,7 +120,7 @@ function MayaConversation({ demo }: { demo: DemoSession }) {
             <Turn
               key={index}
               speaker={turn.speaker}
-              speakerLabel={turn.speaker === 'interviewer' ? 'Scripted interviewer' : 'Maya, fictional participant'}
+              speakerLabel={turn.speaker === 'interviewer' ? 'Scripted interviewer' : `${name}, fictional participant`}
               data-testid={turn.speaker === 'interviewer' ? 'demo-message-ai' : undefined}
             >
               {turn.text}
@@ -119,22 +128,17 @@ function MayaConversation({ demo }: { demo: DemoSession }) {
           ))}
         </Transcript>
       </div>
-      {complete && maya ? (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <Button type="button" variant="primary" data-testid="demo-finish-complete" onClick={demo.showThankYou}>
-            Continue to thank-you page
-          </Button>
-          <Button type="button" variant="quiet" data-testid="demo-view-insight" onClick={() => demo.openInterview(maya.number)}>
-            See researcher reading
-          </Button>
-        </div>
+      {complete && kept ? (
+        <Button type="button" variant="primary" data-testid="demo-finish-complete" onClick={demo.showThankYou}>
+          Continue to thank-you page
+        </Button>
       ) : run ? (
         <div className="space-y-8">
           <Ground tone="wash" bleed className="py-6">
             <fieldset id="demo-answer-choices" tabIndex={-1} className="min-w-0 border-0 p-0">
-              <legend><Label>Choose Maya’s answer</Label></legend>
+              <legend><Label>Choose {name}’s answer</Label></legend>
               <div className="mt-3 flex flex-col items-start gap-y-3">
-                {mayaChoices(run).map((choice) => (
+                {runChoices(script, run).map((choice) => (
                   <Button
                     type="button"
                     variant="quiet"
@@ -148,6 +152,7 @@ function MayaConversation({ demo }: { demo: DemoSession }) {
                 ))}
               </div>
             </fieldset>
+            {run.exchanges.length === QUESTION_COUNT - 1 ? <OwnWords key={run.next.text} name={name} onAnswer={demo.answerInOwnWords} /> : null}
           </Ground>
           {run.exchanges.length > 0 ? (
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -162,5 +167,24 @@ function MayaConversation({ demo }: { demo: DemoSession }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The last answer, in the visitor's own words: kept exactly as written. */
+function OwnWords({ name, onAnswer }: { name: string; onAnswer: (text: string) => void }) {
+  const [text, setText] = useState('');
+  return (
+    <form
+      className="mt-8 space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (text.trim()) onAnswer(text);
+      }}
+    >
+      <Field label="Or answer in your own words" hint={`This is kept as ${name}’s answer, word for word.`} voice="words" opens>
+        <textarea data-testid="demo-own-words" value={text} onChange={(event) => setText(event.target.value)} />
+      </Field>
+      <Button type="submit" variant="quiet" disabled={!text.trim()} data-testid="demo-send-own-words">Send this answer</Button>
+    </form>
   );
 }

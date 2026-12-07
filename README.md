@@ -6,7 +6,7 @@ We built it for researchers who run adaptive interviews under their own ethics a
 
 ## Try the demo
 
-[Try the live scripted demo](https://open-interview.linxule.com/demo) in your browser with no sign-in and no AI requests. You walk through a participant's consent page, adaptive interview, and thank-you reference using pre-written data. You can also inspect all 5 study places (Overview, Protocol, Interviews, Analysis, and Files) in Paper and Night. Every installation serves this same walkthrough at `/demo`.
+[Try the live scripted demo](https://open-interview.linxule.com/demo) in your browser with no sign-in and no AI requests. You pick one of 2 fictional studies and answer its interview as the participant. Beside the conversation you see what the researcher keeps: each turn as it is saved, then a pre-written reading that cites your answer. You can write the last answer in your own words. It is kept word for word in the record and the exported files, and no model reads it. You can then open all 5 study places (Overview, Protocol, Interviews, Analysis, and Files) in Paper and Night. Every installation serves this same walkthrough at `/demo`.
 
 To test the full app on your computer without accounts or API keys, [run OpenInterviewer locally with simulated replies](docs/development.md#run-the-application-locally).
 
@@ -60,7 +60,7 @@ Follow the guide for your task:
 
 ## What changed
 
-Read the [release notes](docs/releases/), including [OpenInterviewer 6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md) and [6.0.0](docs/releases/v6.0.0.md).
+Read the [release notes](docs/releases/), including [OpenInterviewer 6.2.0](docs/releases/v6.2.0.md), [6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md) and [6.0.0](docs/releases/v6.0.0.md).
 
 ## Contribute
 

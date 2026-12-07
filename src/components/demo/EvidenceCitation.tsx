@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Button, Citation } from '@/components/ui';
-import { MAYA_NUMBER } from './maya';
 import type { DemoInterview } from './records';
 
-export function EvidenceCitation({ interview, turn, label, initiallyOpen = false, onTrace }: {
+export function EvidenceCitation({ interview, visitor, turn, label, initiallyOpen = false, onTrace }: {
   interview: DemoInterview;
+  /** The number of the interview the visitor gave, which is said as scripted rather than by number. */
+  visitor: number;
   turn: number;
   label: string;
   initiallyOpen?: boolean;
@@ -14,7 +15,7 @@ export function EvidenceCitation({ interview, turn, label, initiallyOpen = false
   const quote = interview.turns[turn - 1];
   if (!quote || quote.speaker !== 'participant') return null;
 
-  const where = interview.number === MAYA_NUMBER ? 'Scripted demo · Maya' : `Interview ${interview.number}`;
+  const where = interview.number === visitor ? `Scripted demo · ${interview.participant}` : `Interview ${interview.number}`;
   return (
     <Citation
       label={label}

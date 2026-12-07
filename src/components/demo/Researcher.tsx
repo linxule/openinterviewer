@@ -1,20 +1,18 @@
 import { Button, Page, PLACES, ResearcherScope, STUDY_STATE_WORDS, StudyFrame } from '@/components/ui';
 import { DemoAnalysis } from './Analysis';
-import { DemoDisclosure } from './DemoDisclosure';
 import { DemoFiles } from './Files';
 import { DemoInterviewDetail } from './Interview';
 import { DemoInterviewList } from './InterviewRegister';
-import { MAYA_NUMBER } from './maya';
 import { DemoOverview } from './Overview';
 import { DemoProtocolPlace } from './Protocol';
-import { DEMO_PROJECT, DEMO_STUDY_ID } from './study';
 import type { DemoSession } from './useDemo';
 
 export function DemoResearcher({ demo }: { demo: DemoSession }) {
+  const { script } = demo;
   const { place, number } = demo.researcher;
   const { interviews, protocol, collecting } = demo.study;
   const interview = place === 'interviews' ? interviews.find((entry) => entry.number === number) : undefined;
-  const mayaReading = interview?.number === MAYA_NUMBER;
+  const visitorReading = interview?.number === script.participant.number;
   const reading = interview?.reading;
 
   const actions = interview ? (
@@ -25,7 +23,7 @@ export function DemoResearcher({ demo }: { demo: DemoSession }) {
           Trace in transcript
         </Button>
       ) : null}
-      {mayaReading ? <Button type="button" variant="text" onClick={demo.replay}>Replay another path</Button> : null}
+      {visitorReading ? <Button type="button" variant="text" onClick={demo.replay}>Replay another path</Button> : null}
     </>
   ) : undefined;
 
@@ -33,10 +31,10 @@ export function DemoResearcher({ demo }: { demo: DemoSession }) {
     <ResearcherScope theme={demo.theme} className="min-h-full">
       <Page>
         <StudyFrame
-          studyId={DEMO_STUDY_ID}
+          studyId={script.id}
           studyName={protocol.name}
           ground={protocol.ground}
-          project={{ name: DEMO_PROJECT }}
+          project={{ name: script.project }}
           place={place}
           onSelectPlace={demo.selectPlace}
           heading={interview ? `Interview ${interview.number}` : PLACES.find((item) => item.id === place)!.label}
@@ -44,9 +42,6 @@ export function DemoResearcher({ demo }: { demo: DemoSession }) {
           state={collecting ? STUDY_STATE_WORDS.open : STUDY_STATE_WORDS.paused}
           actions={actions}
         >
-          <div className="mb-8">
-            <DemoDisclosure mayaReading={mayaReading} />
-          </div>
           {place === 'overview' ? <DemoOverview demo={demo} /> : null}
           {place === 'protocol' ? <DemoProtocolPlace demo={demo} /> : null}
           {place === 'interviews' ? (

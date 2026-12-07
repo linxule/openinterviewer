@@ -10,6 +10,10 @@ function place(name: string) {
   fireEvent.click(within(screen.getByRole('navigation', { name: 'Study' })).getByRole('button', { name }));
 }
 
+function pickReadingLists() {
+  click(/Reading lists people actually return to/);
+}
+
 function completeProjectPath() {
   fireEvent.click(screen.getByTestId('demo-choice-project'));
   fireEvent.click(screen.getByTestId('demo-choice-project-context-lost'));
@@ -17,20 +21,21 @@ function completeProjectPath() {
 }
 
 describe('DemoSimulation trace grammar', () => {
-  it('unfolds Maya’s exact turn 4 and its question, and returns focus to the citation on Escape', () => {
+  it('unfolds Maya’s exact turn 4 and its question beside the interview, and returns focus to the citation on Escape', () => {
     render(<DemoSimulation />);
-    click('Begin participant walkthrough');
+    pickReadingLists();
     click('I agree — start interview');
     completeProjectPath();
-    click('See researcher reading');
 
+    const kept = screen.getByRole('region', { name: 'What the researcher keeps' });
+    expect(within(kept).getByRole('heading', { name: 'Reading' })).toHaveFocus();
     const trigger = screen.getByRole('button', { name: 't.4' });
     const note = screen.getByRole('region', { name: 't.4' });
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(note).toHaveTextContent('I had forgotten which project it was for, so opening it felt like work before the reading even started.');
     expect(note).toHaveTextContent(/when you came back, what got in the way/i);
     expect(note).toHaveTextContent('Scripted demo · Maya · turn 4');
-    expect(screen.getByText(/^Reconstructing purpose becomes part of the cost of reading/)).toBeInTheDocument();
+    expect(screen.getByText(/^Reconstructing why the link was saved becomes part of the cost of reading it/)).toBeInTheDocument();
 
     fireEvent.keyDown(trigger, { key: 'Escape' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -44,7 +49,7 @@ describe('DemoSimulation trace grammar', () => {
 
   it('keeps status and log as siblings and never shows coordinates or marks during the participant interview', () => {
     const { container } = render(<DemoSimulation />);
-    click('Begin participant walkthrough');
+    pickReadingLists();
     click('I agree — start interview');
     fireEvent.click(screen.getByTestId('demo-choice-project'));
     fireEvent.click(screen.getByTestId('demo-choice-project-context-lost'));
@@ -61,7 +66,8 @@ describe('DemoSimulation trace grammar', () => {
 
   it('lands directly on the traced words from a reading or comparison and can replay Maya’s interview', () => {
     render(<DemoSimulation />);
-    click('Open researcher workspace');
+    pickReadingLists();
+    fireEvent.click(screen.getByTestId('demo-side-researcher'));
     click('Complete Interview 4 with sample answers');
     click(/Interview 4 · Maya/);
 
@@ -97,7 +103,7 @@ describe('DemoSimulation trace grammar', () => {
     const noIcons = () => expect(container.querySelectorAll('svg')).toHaveLength(0);
 
     noIcons();
-    click('Begin participant walkthrough');
+    pickReadingLists();
     noIcons();
     click('I agree — start interview');
     noIcons();
@@ -105,7 +111,7 @@ describe('DemoSimulation trace grammar', () => {
     noIcons();
     click('Continue to thank-you page');
     noIcons();
-    click('Open Interview 4 on the researcher side');
+    click('Trace the quotation to turn 4');
     noIcons();
     for (const name of ['Overview', 'Protocol', 'Interviews', 'Analysis', 'Files']) {
       place(name);

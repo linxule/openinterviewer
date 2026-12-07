@@ -138,8 +138,7 @@ export function RegisterRow({ href, title, facts = [], markedBy = [] }: Register
   )
 }
 
-export interface StudyRowProps {
-  href: string
+export type StudyRowProps = ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void }) & {
   /** The study's name, in the researcher's words. */
   name: string
   /** The study's colour, from `studyGround(studyId, protocol.ground)`. */
@@ -163,23 +162,27 @@ export function Shelf({ label, children, className }: { label: string; children:
 /**
  * One study on a shelf: a block of its colour, its quote at the head in the
  * colour's own deep tone, its name in the researcher's serif at the foot, and
- * its facts under the name. One block, one link.
+ * its facts under the name. One block, one link (or one button).
  */
-export function StudyRow({ href, name, ground, facts = [] }: StudyRowProps) {
+export function StudyRow({ href, onSelect, name, ground, facts = [] }: StudyRowProps) {
+  const className = 'group flex min-h-56 w-full flex-col justify-between gap-8 p-5 text-left font-sans outline-offset-[-3px] sm:min-h-64 sm:p-7'
+  const face = (
+    <>
+      <QuoteMark size="block" className="text-[2.75rem] sm:text-[3.5rem]" />
+      <span className="flex flex-col gap-3">
+        <Verbatim as="span" size="shelf" className="max-w-[18ch] text-balance text-study-name group-hover:underline group-hover:decoration-2 group-hover:underline-offset-[0.16em]">
+          {name}
+        </Verbatim>
+        <Facts items={facts} className="font-semibold" />
+      </span>
+    </>
+  )
+  // A study that opens in place (the demo's chooser) is a button; one that is somewhere else is a link.
   return (
     <Ground as="li" ground={ground} className="flex">
-      <Link
-        href={href}
-        className="group flex min-h-56 w-full flex-col justify-between gap-8 p-5 font-sans outline-offset-[-3px] sm:min-h-64 sm:p-7"
-      >
-        <QuoteMark size="block" className="text-[2.75rem] sm:text-[3.5rem]" />
-        <span className="flex flex-col gap-3">
-          <Verbatim as="span" size="shelf" className="max-w-[18ch] text-balance text-study-name group-hover:underline group-hover:decoration-2 group-hover:underline-offset-[0.16em]">
-            {name}
-          </Verbatim>
-          <Facts items={facts} className="font-semibold" />
-        </span>
-      </Link>
+      {href !== undefined
+        ? <Link href={href} className={className}>{face}</Link>
+        : <button type="button" onClick={onSelect} className={className}>{face}</button>}
     </Ground>
   )
 }

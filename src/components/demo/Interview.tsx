@@ -3,16 +3,17 @@ import {
   Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote,
   Memo, Section, Transcript, Turn, useFocusNext, type MarkedBy,
 } from '@/components/ui';
-import { EvidenceCitation } from './EvidenceCitation';
-import { BRANCHES, MAYA_NUMBER } from './maya';
+import { DemoReadingView } from './Reading';
 import type { DemoInterview, DemoPassage } from './records';
-import { DEMO_DATE, DEMO_RESEARCHER } from './study';
+import type { DemoScript } from './script';
 import type { DemoSession } from './useDemo';
 
 export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; interview: DemoInterview }) {
   const { number, participant, reference, ending, path, reading } = interview;
+  const { script } = demo;
   const { tracedTurn } = demo.researcher;
   const { codebook } = demo.study.protocol;
+  const visitor = script.participant.number;
 
   return (
     <>
@@ -22,36 +23,12 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
           participant,
           ENDING_WORDS[ending],
           <Coordinate key="reference">{reference}</Coordinate>,
-          path && `Path: ${BRANCHES[path].label}`,
+          path && `Path: ${script.branches[path].label}`,
         ]} />
       </p>
       <Section id="demo-reading" title="Reading and citation trace">
         {reading ? (
-          <div className="max-w-measure space-y-4">
-            <h3 className="text-heading text-ink-900">{reading.theme}</h3>
-            <p className="text-prose text-ink-900">{reading.summary}</p>
-            <p>
-              {reading.interpretation}{' '}
-              <EvidenceCitation
-                label={`t.${reading.evidenceTurn}`}
-                interview={interview}
-                turn={reading.evidenceTurn}
-                initiallyOpen={number === MAYA_NUMBER}
-              />
-            </p>
-            {reading.hypothesis ? (
-              <div>
-                <h3 className="text-body font-bold text-ink-900">Follow-up question to test</h3>
-                <p className="mt-1">{reading.hypothesis}</p>
-              </div>
-            ) : null}
-            {reading.nuance ? (
-              <div>
-                <h3 className="text-body font-bold text-ink-900">Nuance worth keeping</h3>
-                <p className="mt-1">{reading.nuance}</p>
-              </div>
-            ) : null}
-          </div>
+          <DemoReadingView interview={interview} reading={reading} visitor={visitor} initiallyOpen={number === visitor} heading="h3" />
         ) : <Empty>No reading yet.</Empty>}
       </Section>
       <Section id="demo-passages" title="Passages and transcript">
@@ -59,7 +36,7 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
           {interview.turns.map((turn, index) => {
             const turnNumber = index + 1;
             const passage = interview.passages.find((entry) => entry.turn === turnNumber);
-            const by = passage && markedBy(passage);
+            const by = passage && markedBy(passage, script.researcher);
             const traced = tracedTurn === turnNumber;
             return (
               <Turn
@@ -73,6 +50,7 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
                 className="outline-offset-4"
                 notes={passage && by ? (
                   <PassageNote
+                    script={script}
                     passage={passage}
                     by={by}
                     proposed={!codebook.includes(passage.code)}
@@ -87,6 +65,7 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
         </Transcript>
       </Section>
       <InterviewMemos
+        researcher={script.researcher}
         interview={interview}
         text={demo.workspace.memoDrafts[number] ?? ''}
         onDraft={(text) => demo.draftMemo(number, text)}
@@ -96,14 +75,15 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
   );
 }
 
-function markedBy(passage: DemoPassage): MarkedBy {
-  if (passage.source === 'person') return { kind: 'person', name: DEMO_RESEARCHER };
+function markedBy(passage: DemoPassage, researcher: string): MarkedBy {
+  if (passage.source === 'person') return { kind: 'person', name: researcher };
   return passage.kept
-    ? { kind: 'model', decision: { kind: 'kept', name: DEMO_RESEARCHER } }
+    ? { kind: 'model', decision: { kind: 'kept', name: researcher } }
     : { kind: 'model' };
 }
 
-function PassageNote({ passage, by, proposed, onToggle }: {
+function PassageNote({ script, passage, by, proposed, onToggle }: {
+  script: DemoScript;
   passage: DemoPassage;
   by: MarkedBy;
   proposed: boolean;
@@ -130,12 +110,13 @@ function PassageNote({ passage, by, proposed, onToggle }: {
         </Button>
       ) : undefined}
     >
-      {passage.source === 'person' ? <Memo author={DEMO_RESEARCHER} at={DEMO_DATE}>{passage.memo}</Memo> : null}
+      {passage.source === 'person' ? <Memo author={script.researcher} at={script.date}>{passage.memo}</Memo> : null}
     </MarkNote>
   );
 }
 
-function InterviewMemos({ interview, text, onDraft, onAdd }: {
+function InterviewMemos({ researcher, interview, text, onDraft, onAdd }: {
+  researcher: string;
   interview: DemoInterview;
   text: string;
   onDraft: (text: string) => void;
@@ -148,7 +129,7 @@ function InterviewMemos({ interview, text, onDraft, onAdd }: {
   return (
     <Section id="demo-memos" title="Interview memos">
       <div className="max-w-measure space-y-4">
-        {interview.memos.map((memo, index) => <Memo key={index} author={DEMO_RESEARCHER} at={memo.at}>{memo.text}</Memo>)}
+        {interview.memos.map((memo, index) => <Memo key={index} author={researcher} at={memo.at}>{memo.text}</Memo>)}
         <form className="space-y-2" onSubmit={(event) => {
           event.preventDefault();
           if (!text.trim()) return;

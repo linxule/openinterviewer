@@ -17,7 +17,7 @@ export function DemoConsent({ protocol, language, onAccept }: {
       <div className="space-y-2">
         <Label>{CONSENT_LABELS[language]}</Label>
         {/* On the participant's page the name stands on the column from 1024 px, as on the real consent page. */}
-        <Heading tabIndex={onAccept ? -1 : undefined} className={onAccept ? 'text-ink-900 lg:sr-only' : 'text-ink-900'}>
+        <Heading tabIndex={onAccept ? -1 : undefined} className={onAccept ? 'text-ink-900 @5xl:sr-only' : 'text-ink-900'}>
           <Verbatim as="span" size="display">{protocol.name}</Verbatim>
         </Heading>
       </div>

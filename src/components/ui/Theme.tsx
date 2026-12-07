@@ -164,21 +164,26 @@ export interface ParticipantPageProps {
  * column the height of the page that also carries the study's name at its
  * head, the same block the researcher finds the study by on their shelf. The
  * name scrolls with the page, so however long it is, all of it can be read.
- * Every other word is on the white sheet, at the reading measure.
+ * Every other word is on the white sheet, at the reading measure. "Wide" is the
+ * page's own width (a container query), so a page shown beside another is laid
+ * out for the room it has; anything inside that changes with the column uses
+ * the same `@5xl:` variant.
  */
 export function ParticipantPage({ ground, name, quote = 'open', children, className }: ParticipantPageProps) {
   return (
-    <div data-theme="paper" data-participant="" data-ground={ground} className={cn('min-h-dvh bg-paper-0 lg:grid lg:grid-cols-[minmax(18rem,5fr)_minmax(0,7fr)]', className)}>
-      <div data-surface="field" aria-hidden="true" className="flex h-24 flex-col justify-end gap-10 bg-paper-0 px-5 pb-5 text-ink-900 sm:h-32 sm:px-10 lg:h-auto lg:justify-start lg:px-12 lg:py-14">
-        <QuoteMark side={quote} size="block" className="text-[2.5rem] sm:text-[3rem] lg:text-[4rem]" />
-        {name ? (
-          <Verbatim size={name.length > LONG_NAME ? 'shelf' : 'cover'} className="hidden max-w-[16ch] text-balance lg:block">
-            {name}
-          </Verbatim>
-        ) : null}
-      </div>
-      <div data-surface="sheet" className="overflow-x-clip bg-paper-0 px-5 py-8 text-ink-700 sm:px-10 sm:py-12 lg:px-16 lg:py-16">
-        <div className="max-w-[40rem]">{children}</div>
+    <div data-theme="paper" data-participant="" data-ground={ground} className={cn('@container grid min-h-dvh bg-paper-0', className)}>
+      <div className="@5xl:grid @5xl:grid-cols-[minmax(18rem,5fr)_minmax(0,7fr)]">
+        <div data-surface="field" aria-hidden="true" className="flex h-24 flex-col justify-end gap-10 bg-paper-0 px-5 pb-5 text-ink-900 sm:h-32 sm:px-10 @5xl:h-auto @5xl:justify-start @5xl:px-12 @5xl:py-14">
+          <QuoteMark side={quote} size="block" className="text-[2.5rem] sm:text-[3rem] @5xl:text-[4rem]" />
+          {name ? (
+            <Verbatim size={name.length > LONG_NAME ? 'shelf' : 'cover'} className="hidden max-w-[16ch] text-balance @5xl:block">
+              {name}
+            </Verbatim>
+          ) : null}
+        </div>
+        <div data-surface="sheet" className="overflow-x-clip bg-paper-0 px-5 py-8 text-ink-700 sm:px-10 sm:py-12 @5xl:px-16 @5xl:py-16">
+          <div className="max-w-[40rem]">{children}</div>
+        </div>
       </div>
     </div>
   )
