@@ -146,7 +146,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       {links.length === 0 ? (
         form ? null : <Empty action={makeLink}>{S.links.none}</Empty>
       ) : (
-        <ul aria-label={S.links.title} className="border-t border-ink-300">
+        <ul aria-label={S.links.title}>
           {newestFirst.map((link) => (
             <LinkLine
               key={link.id}

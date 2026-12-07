@@ -3,7 +3,8 @@
 // Paper and Night and on every study colour, read from the tokens in
 // src/app/globals.css. It also checks that each study colour in the CSS is the
 // one src/lib/protocol/ground.ts hands out, in its order, with the value,
-// the type and the marking ink src/components/ui/grounds.ts derives, so the CSS cannot drift from the rule
+// the type, the marking ink and the family of tones (wash, deep, the quote on
+// the field) src/components/ui/grounds.ts derives, so the CSS cannot drift from the rule
 // a researcher's own colour goes through. Prints the Markdown tables that
 // docs/design/DIRECTION.md carries; exits 1 on any failure.
 //
@@ -12,7 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GROUNDS } from '../../src/lib/protocol/ground.ts';
-import { GROUND_COLOURS, MARK_LUMINANCE, NIGHT_FIELD_LUMINANCE, markOf, nightFieldOf, parseHex, typeOn } from '../../src/components/ui/grounds.ts';
+import { DEEP_LUMINANCE, GROUND_COLOURS, MARK_LUMINANCE, NIGHT_FIELD_LUMINANCE, WASH_LUMINANCE, deepOf, markOf, nightFieldOf, parseHex, quoteOn, typeOn, washOf } from '../../src/components/ui/grounds.ts';
 
 const css = readFileSync(fileURLToPath(new URL('../../src/app/globals.css', import.meta.url)), 'utf8');
 
@@ -55,17 +56,18 @@ const cell = (value, threshold) => {
 
 // The sheet and the tool's own surfaces, in each theme. [pairing, use, threshold, (theme) => ratio]
 const SHEET = [
-  ['`ink-900` on the sheet', 'Headings, a participant’s words, links, buttons, the line under a control', 4.5, (t) => ratio(t['sheet-ink-900'], t.sheet)],
+  ['`ink-900` on the sheet', 'Headings, a participant’s words, links, buttons', 4.5, (t) => ratio(t['sheet-ink-900'], t.sheet)],
   ['`ink-700` on the sheet', 'Body', 4.5, (t) => ratio(t['sheet-ink-700'], t.sheet)],
   ['`ink-500` on the sheet', 'Facts, the interviewer’s voice, placeholders', 4.5, (t) => ratio(t['sheet-ink-500'], t.sheet)],
   ['`ink-400` on the sheet', 'The edge of a control that is “not now”; a removed suggestion’s rule', 3, (t) => ratio(t['sheet-ink-400'], t.sheet)],
   ['`ink-900` on the grey field', 'What a person types; a row under the pointer', 4.5, (t) => ratio(t['sheet-ink-900'], t['sheet-grey'])],
   ['`ink-500` on the grey field', 'A placeholder', 4.5, (t) => ratio(t['sheet-ink-500'], t['sheet-grey'])],
+  ['`ink-400` on the grey field', 'The rule under a control, so it reads as a field (1.4.11)', 3, (t) => ratio(t['sheet-ink-400'], t['sheet-grey'])],
   ['the sheet on `ink-900`', 'The primary button, the chosen segment, the notice (Paper)', 4.5, (t) => ratio(t.sheet, t['sheet-ink-900'])],
   ['the sheet on `ink-700`', 'A button under the pointer inside the notice', 4.5, (t) => ratio(t.sheet, t['sheet-ink-700'])],
   ['`ink-900` on `notice-bg`', 'Notice body text (inverted in Paper, elevated obsidian in Night)', 4.5, (t) => ratio(t['notice-ink'], t['notice-bg'])],
   ['`error` on the sheet', 'What failed, in words; the button that deletes', 4.5, (t) => ratio(t['sheet-error'], t.sheet)],
-  ['`error` on the grey field', 'A field’s line when what was typed cannot be kept', 3, (t) => ratio(t['sheet-error'], t['sheet-grey'])],
+  ['`error` on the grey field', 'A field’s bar when what was typed cannot be kept', 3, (t) => ratio(t['sheet-error'], t['sheet-grey'])],
   ['the sheet on `error`', 'The button that deletes, under the pointer', 4.5, (t) => ratio(t.sheet, t['sheet-error'])],
   ['`error` on the notice', 'The bar of a notice that says what failed', 3, (t) => ratio(t['inverse-error'], t['notice-bg'])],
   ['the marker with no study, on the sheet', 'A mark on a screen outside a study (seen without colour)', 3, (t) => ratio(t['no-study-mark'], t.sheet)],
@@ -85,6 +87,10 @@ const studyRows = [
   '| Study | Field | Type on it (4.5) | Marking ink | Night cloth | Mark on Night cloth (4.5) | Ink on Night cloth (4.5) | Band on white (3) | Words on the band (4.5) | Band on Night (3) |',
   '|---|---|---|---|---|---|---|---|---|---|',
 ];
+const familyRows = [
+  '| Study | Wash | Deep | Quote on the field (4.5) | Ink on the wash (4.5) | Deep on the wash (4.5) |',
+  '|---|---|---|---|---|---|',
+];
 const order = [...GROUNDS];
 if (order.join() !== Object.keys(GROUND_COLOURS).join()) problems.push(`ui/grounds.ts lists ${Object.keys(GROUND_COLOURS).join(', ')}; lib/protocol/ground.ts hands out ${order.join(', ')}`);
 if (order.join() !== Object.keys(grounds).join()) problems.push(`globals.css lists ${Object.keys(grounds).join(', ')}; lib/protocol/ground.ts hands out ${order.join(', ')}`);
@@ -101,11 +107,19 @@ for (const [name, g] of Object.entries(grounds)) {
   if (!near(g.mark, rule)) problems.push(`${name}: its marking ink by the rule is ${hex(rule)}, globals.css has ${hex(g.mark)}`);
   const nightRule = parseHex(nightFieldOf(source));
   if (!g['night-field'] || !near(g['night-field'], nightRule)) problems.push(`${name}: its nocturnal cloth by the rule is ${hex(nightRule)}, globals.css has ${g['night-field'] ? hex(g['night-field']) : 'none'}`);
+  for (const [token, derived] of [['wash', washOf(source)], ['deep', deepOf(source)], ['quote-on-field', quoteOn(source)]]) {
+    if (!g[token] || !near(g[token], parseHex(derived))) problems.push(`${name}: its ${token} by the rule is ${derived}, globals.css has ${g[token] ? hex(g[token]) : 'none'}`);
+  }
+  if (g.wash && g.deep && g['quote-on-field']) {
+    familyRows.push(
+      `| \`${name}\` | \`${hex(g.wash)}\` | \`${hex(g.deep)}\` | ${cell(ratio(g['quote-on-field'], g.field), 4.5)} | ${cell(ratio(Paper['sheet-ink-900'], g.wash), 4.5)} | ${cell(ratio(g.deep, g.wash), 4.5)} |`
+    );
+  }
   studyRows.push(
     `| \`${name}\` | \`${hex(g.field)}\` | ${cell(ratio(g['on-field'], g.field), 4.5)} | \`${hex(g.mark)}\` | \`${hex(g['night-field'])}\` | ${cell(ratio(g.mark, g['night-field']), 4.5)} | ${cell(ratio(Night['sheet-ink-900'], g['night-field']), 4.5)} | ${cell(ratio(g.mark, Paper.sheet), 3)} | ${cell(ratio(g.mark, Paper['mark-ink']), 4.5)} | ${cell(ratio(g.mark, Night.sheet), 3)} |`
   );
 }
 
-console.log(`${sheetRows.join('\n')}\n\n${studyRows.join('\n')}\n\nEvery marking ink is its study's hue at luminance ${MARK_LUMINANCE}; every nocturnal cloth is at luminance ${NIGHT_FIELD_LUMINANCE}.`);
+console.log(`${sheetRows.join('\n')}\n\n${studyRows.join('\n')}\n\n${familyRows.join('\n')}\n\nEvery marking ink is its study's hue at luminance ${MARK_LUMINANCE}; every nocturnal cloth is at luminance ${NIGHT_FIELD_LUMINANCE}; every wash at ${WASH_LUMINANCE}; every deep tone at ${DEEP_LUMINANCE} or darker, as far as its quote on a light field needs.`);
 for (const problem of problems) console.error(`DRIFT ${problem}`);
 process.exit(failed || problems.length ? 1 : 0);

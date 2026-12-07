@@ -3,24 +3,6 @@ import type { InterviewLanguage } from '@/lib/i18n/languages';
 // OpenInterviewer domain types
 
 // ============================================
-// Interview Phase & Progress Tracking
-// ============================================
-
-export type InterviewPhase =
-  | 'background'      // AI gathers participant context
-  | 'core-questions'  // Working through core research questions
-  | 'exploration'     // Optional deeper exploration
-  | 'feedback'        // Final feedback for researchers
-  | 'wrap-up';        // AI concludes, interview complete
-
-export interface QuestionProgress {
-  questionsAsked: number[];  // Indices of completed questions
-  total: number;
-  currentPhase: InterviewPhase;
-  isComplete: boolean;
-}
-
-// ============================================
 // Profile Schema - Researcher-defined fields
 // ============================================
 
@@ -220,9 +202,10 @@ export interface BehaviorData {
  * came from. `turnIndex` is 1-based over the interview's `transcript` array —
  * the same number the researcher sees as `t. N` on the turn. `interviewId` is
  * omitted for citations inside a single interview's synthesis (the containing
- * record is the interview) and is set only on aggregate citations, where the
- * server resolves it. A ref is a claim, not a verified fact: see
- * src/lib/evidence.ts for how a claim is checked against the record.
+ * record is the interview) and set, by the server, on citations that span
+ * interviews: an answer about whole transcripts, or a 5.x aggregate. A ref is
+ * a claim, not a verified fact: see src/lib/evidence.ts for how a claim is
+ * checked against the record.
  */
 export interface EvidenceRef {
   quote: string;
@@ -250,35 +233,6 @@ export interface SynthesisResult {
   contradictions: string[];
   keyInsights: string[];
   bottomLine: string;
-}
-
-// ============================================
-// App State
-// ============================================
-
-export type AppStep =
-  | 'setup'        // Researcher configures study
-  | 'consent'      // Participant sees consent + foreshadowing
-  | 'interview'    // Main interview chat (includes background gathering)
-  | 'synthesis'    // Analysis results
-  | 'export';      // Export data
-
-export type ViewMode = 'researcher' | 'participant' | 'preview';
-
-// ============================================
-// AI Response Structure (for API routes)
-// ============================================
-
-export interface AIInterviewResponse {
-  message: string;
-  questionAddressed: number | null;     // Which core question was covered (0-indexed)
-  phaseTransition: InterviewPhase | null;  // If moving to new phase
-  profileUpdates: {
-    fieldId: string;
-    value: string | null;
-    status: 'extracted' | 'vague' | 'refused';
-  }[];
-  shouldConclude: boolean;              // AI signals interview should end
 }
 
 // ============================================
@@ -399,75 +353,21 @@ export interface StoredInterview {
 }
 
 // ============================================
-// Stored Study
-// ============================================
-
-export interface StoredStudy {
-  id: string;                    // Server-assigned UUID
-  config: StudyConfig;           // Full study configuration
-  createdAt: number;
-  updatedAt: number;
-  interviewCount: number;        // Cached count for dashboard display
-  isLocked: boolean;             // True after first interview collected
-  revision: number;              // Monotonic config/link-status revision
-}
-
-/**
- * A study as the study list (GET /api/studies) carries it: what the list
- * shows, never the whole configuration, so a full list stays small. Editing
- * reads the full study from GET /api/studies/[id].
- */
-export interface StudyListItem extends Omit<StoredStudy, 'config'> {
-  config: Pick<StudyConfig, 'name' | 'description'>;
-  coreQuestionCount: number;
-}
-
-export function toStudyListItem(study: StoredStudy): StudyListItem {
-  const { config, ...metadata } = study;
-  return {
-    ...metadata,
-    config: { name: config.name, description: config.description },
-    coreQuestionCount: Array.isArray(config.coreQuestions) ? config.coreQuestions.length : 0,
-  };
-}
-
-// ============================================
 // Aggregate Synthesis (Cross-Interview)
 // ============================================
-
-/**
- * An aggregate citation as the MODEL returns it. The interview is named by its
- * 1-based position in the prompt's interview list — never by id. The server
- * owns the position→id mapping; see src/app/api/synthesis/aggregate/route.ts.
- */
-export interface AggregateQuoteClaim {
-  quote: string;
-  turnIndex: number;
-  interviewIndex: number;
-}
-
-/** A common theme as the model returns it, before the server resolves ids. */
-export interface AggregateThemeClaim {
-  theme: string;
-  frequency: number;
-  /** Positions in the prompt catalogue. Empty is honest and expected. */
-  quoteRefs: AggregateQuoteClaim[];
-}
 
 export interface AggregateTheme {
   theme: string;
   frequency: number;
   /**
-   * Free-text quotes composed by the model from interview summaries. Written
-   * only by aggregates generated before citations existed. The aggregate is
-   * never persisted, so this shape survives only in a browser tab held open
-   * across a deploy (see generate-followup).
+   * Free-text quotes composed by the model from interview summaries, written
+   * only by 5.x aggregates made before citations existed. A stored aggregate
+   * leaves with the study's export as it was written.
    */
   representativeQuotes?: string[];
   /**
    * Structured citations, each carrying the interviewId the SERVER resolved
-   * from the model's catalogue position. A ref is a claim, not a verified
-   * fact: src/lib/evidence.ts checks it against the record at render time.
+   * from the model's catalogue position. A ref is a claim, not a verified fact.
    */
   quoteRefs?: EvidenceRef[];
 }
@@ -506,11 +406,3 @@ export interface AggregateSynthesisResult {
  */
 export type StoredAggregateSynthesis =
   AggregateSynthesisResult & { savedAt: number };
-
-/** What an AIProvider returns for an aggregate: ids are not resolved yet. */
-export type AggregateSynthesisProviderPayload = Omit<
-  AggregateSynthesisResult,
-  | 'studyId' | 'studyRevision' | 'interviewIds' | 'interviewCount' | 'scope'
-  | 'aiProvider' | 'aiModel' | 'requestedAiModel' | 'routedProvider' | 'aiTransport'
-  | 'generatedAt' | 'commonThemes'
-> & { commonThemes: AggregateThemeClaim[] };

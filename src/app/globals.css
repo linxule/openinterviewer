@@ -20,9 +20,6 @@
   /* A flat field one step from the surface: somewhere to write, a row under the pointer. */
   --color-paper-2: rgb(var(--paper-2));
 
-  /* Hairlines are not how this system separates things: inside a researcher's page they draw nothing. */
-  --color-ink-200: var(--hairline);
-  --color-ink-300: var(--hairline);
   --color-ink-400: rgb(var(--ink-400));
   --color-ink-500: rgb(var(--ink-500));
   --color-ink-700: rgb(var(--ink-700));
@@ -30,15 +27,11 @@
 
   --color-action: rgb(var(--action));
   --color-error: rgb(var(--error));
-  /* Lint keeps these inside their parts: evidence (the marker) in Mark; disclosure in Disclosure; the study's own in the frame. */
+  /* Lint keeps these inside their parts: evidence (the marker) in Mark; disclosure in Disclosure; the study's own in the frame parts. */
   --color-evidence: rgb(var(--evidence));
   --color-study: rgb(var(--study));
   --color-study-name: rgb(var(--study-name));
-  /* Words on a band of the study's colour: the bar that stays at the head of the sheet. */
-  --color-on-study: rgb(var(--on-study));
   --color-disclosure: rgb(var(--disclosure));
-  /* Retired: say success in words. Kept only for the screens eslint.config.mjs lists. */
-  --color-success: rgb(var(--ink-900));
 }
 
 @theme {
@@ -54,33 +47,33 @@
 
   /* Type: each size has one job. */
   /* The study's name on its colour: the largest thing on any screen. */
-  --text-cover: clamp(2.5rem, 1.45rem + 4.5vw, 5.5rem);
-  --text-cover--line-height: 0.98;
-  --text-cover--letter-spacing: -0.022em;
-  --text-cover--font-weight: 800;
+  --text-cover: clamp(2.375rem, 1.6rem + 3.2vw, 4.25rem);
+  --text-cover--line-height: 1.04;
+  --text-cover--letter-spacing: -0.018em;
+  --text-cover--font-weight: 500;
   /* A study's name in a list of studies. */
-  --text-shelf: clamp(1.875rem, 1.3rem + 2.6vw, 3.25rem);
-  --text-shelf--line-height: 1;
-  --text-shelf--letter-spacing: -0.02em;
-  --text-shelf--font-weight: 800;
+  --text-shelf: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+  --text-shelf--line-height: 1.1;
+  --text-shelf--letter-spacing: -0.012em;
+  --text-shelf--font-weight: 500;
   --text-display: 2.25rem;
   --text-display--line-height: 2.5rem;
-  --text-display--letter-spacing: -0.015em;
-  --text-display--font-weight: 700;
+  --text-display--letter-spacing: -0.012em;
+  --text-display--font-weight: 500;
   --text-title: clamp(2rem, 1.7rem + 1.3vw, 2.75rem);
   --text-title--line-height: 1.08;
-  --text-title--letter-spacing: -0.025em;
-  --text-title--font-weight: 800;
+  --text-title--letter-spacing: -0.022em;
+  --text-title--font-weight: 700;
   /* A place's heading inside a study's frame: stepped below the study's serif name. */
   --text-place-heading: clamp(1.625rem, 1.45rem + 0.7vw, 2rem);
   --text-place-heading--line-height: 1.12;
-  --text-place-heading--letter-spacing: -0.02em;
-  --text-place-heading--font-weight: 800;
+  --text-place-heading--letter-spacing: -0.018em;
+  --text-place-heading--font-weight: 700;
   /* A study's name over the places where people read and write. */
   --text-running: clamp(1.625rem, 1.3rem + 1.4vw, 2.375rem);
-  --text-running--line-height: 1.05;
-  --text-running--letter-spacing: -0.018em;
-  --text-running--font-weight: 800;
+  --text-running--line-height: 1.1;
+  --text-running--letter-spacing: -0.012em;
+  --text-running--font-weight: 500;
   --text-heading: 1.5rem;
   --text-heading--line-height: 1.875rem;
   --text-heading--letter-spacing: -0.015em;
@@ -92,9 +85,8 @@
   --text-body--line-height: 1.5rem;
   --text-meta: 0.8125rem;
   --text-meta--line-height: 1.25rem;
-  --text-label: 0.75rem;
-  --text-label--line-height: 1rem;
-  --text-label--letter-spacing: 0.05em;
+  --text-label: 0.8125rem;
+  --text-label--line-height: 1.25rem;
   --text-label--font-weight: 700;
   --text-coord: 0.75rem;
   --text-coord--line-height: 1rem;
@@ -110,9 +102,8 @@
   --container-measure: 34rem;
   /* The column a participant's words are read in: about 55 characters at their size. */
   --container-words: 38rem;
-
-  /* Flat: nothing casts a shadow. The name stays for the parts that used it. */
-  --shadow-note: 0 0 #0000;
+  /* A transcript's first column, where a turn's coordinate stands; what follows a transcript starts past it. */
+  --spacing-turn: 3.75rem;
 
   --animate-settle: settle 180ms ease-out;
 }
@@ -260,21 +251,25 @@
     --error: var(--sheet-error);
     --evidence: var(--mark, var(--no-study-mark));
     --evidence-ink: var(--mark-ink);
+    --evidence-wash: var(--wash, var(--sheet-grey));
     --disclosure: var(--sheet-ink-900);
-    --study: var(--field, var(--sheet-ink-900));
     --study-name: var(--sheet-ink-900);
-    --on-study: var(--on-field, var(--sheet));
+    --quote: var(--mark, var(--sheet-ink-900));
   }
 
-  /* Screens written before 6.0 still draw their edges with ink-300. */
-  :root {
-    --hairline: rgb(218 218 218);
-  }
-
-  [data-researcher-scope],
+  /* Wherever a study is named, its quote is in its ink (a block below says otherwise). */
   [data-ground],
-  [data-surface] {
-    --hairline: transparent;
+  [data-ground-host] {
+    --quote: var(--mark, var(--sheet-ink-900));
+    --evidence-wash: var(--wash, var(--sheet-grey));
+  }
+
+  /* In Night a marked passage lies on the study's nocturnal cloth. */
+  [data-theme='night']:not([data-participant]),
+  [data-theme='night'] [data-ground]:not([data-theme='paper'], [data-theme='paper'] *),
+  [data-theme='night'] [data-ground-host]:not([data-theme='paper'], [data-theme='paper'] *),
+  [data-theme='night'] [data-surface='sheet']:not([data-theme='paper'], [data-theme='paper'] *) {
+    --evidence-wash: var(--night-field, var(--sheet-grey));
   }
 
   /*
@@ -293,6 +288,9 @@
     --on-field: 17 17 17;
     --mark: 253 91 55; /* #FD5B37 */
     --night-field: 57 24 16; /* #391810 */
+    --wash: 255 235 229; /* #FFEBE5 */
+    --deep: 76 8 0; /* #4C0800 */
+    --quote-on-field: 76 8 0;
   }
   [data-ground='forest'],
   [data-ground-host]:has([data-study][data-ground='forest']):not(:has([data-ground-host])) {
@@ -300,6 +298,9 @@
     --on-field: 255 255 255;
     --mark: 79 161 120; /* #4FA178 */
     --night-field: 10 39 25; /* #0A2719 */
+    --wash: 215 247 228; /* #D7F7E4 */
+    --deep: 14 77 50; /* #0E4D32 */
+    --quote-on-field: 215 247 228;
   }
   [data-ground='marigold'],
   [data-ground-host]:has([data-study][data-ground='marigold']):not(:has([data-ground-host])) {
@@ -307,6 +308,9 @@
     --on-field: 17 17 17;
     --mark: 182 140 0; /* #B68C00 */
     --night-field: 45 32 0; /* #2D2000 */
+    --wash: 255 238 198; /* #FFEEC6 */
+    --deep: 85 64 0; /* #554000 */
+    --quote-on-field: 85 64 0;
   }
   [data-ground='cobalt'],
   [data-ground-host]:has([data-study][data-ground='cobalt']):not(:has([data-ground-host])) {
@@ -314,6 +318,9 @@
     --on-field: 255 255 255;
     --mark: 96 141 255; /* #608DFF */
     --night-field: 21 33 60; /* #15213C */
+    --wash: 232 239 255; /* #E8EFFF */
+    --deep: 33 60 142; /* #213C8E */
+    --quote-on-field: 232 239 255;
   }
   [data-ground='pink'],
   [data-ground-host]:has([data-study][data-ground='pink']):not(:has([data-ground-host])) {
@@ -321,6 +328,9 @@
     --on-field: 17 17 17;
     --mark: 224 106 157; /* #E06A9D */
     --night-field: 55 23 36; /* #371724 */
+    --wash: 255 234 241; /* #FFEAF1 */
+    --deep: 113 34 71; /* #712247 */
+    --quote-on-field: 113 34 71;
   }
   [data-ground='teal'],
   [data-ground-host]:has([data-study][data-ground='teal']):not(:has([data-ground-host])) {
@@ -328,6 +338,9 @@
     --on-field: 255 255 255;
     --mark: 72 159 156; /* #489F9C */
     --night-field: 7 38 37; /* #072625 */
+    --wash: 213 246 244; /* #D5F6F4 */
+    --deep: 3 75 73; /* #034B49 */
+    --quote-on-field: 213 246 244;
   }
   [data-ground='orange'],
   [data-ground-host]:has([data-study][data-ground='orange']):not(:has([data-ground-host])) {
@@ -335,6 +348,9 @@
     --on-field: 17 17 17;
     --mark: 236 108 0; /* #EC6C00 */
     --night-field: 55 26 8; /* #371A08 */
+    --wash: 255 235 224; /* #FFEBE0 */
+    --deep: 94 38 0; /* #5E2600 */
+    --quote-on-field: 94 38 0;
   }
   [data-ground='violet'],
   [data-ground-host]:has([data-study][data-ground='violet']):not(:has([data-ground-host])) {
@@ -342,6 +358,9 @@
     --on-field: 255 255 255;
     --mark: 153 125 255; /* #997DFF */
     --night-field: 35 29 59; /* #231D3B */
+    --wash: 239 237 255; /* #EFEDFF */
+    --deep: 73 50 138; /* #49328A */
+    --quote-on-field: 239 237 255;
   }
   [data-ground='mint'],
   [data-ground-host]:has([data-study][data-ground='mint']):not(:has([data-ground-host])) {
@@ -349,6 +368,9 @@
     --on-field: 17 17 17;
     --mark: 0 167 102; /* #00A766 */
     --night-field: 2 40 21; /* #022815 */
+    --wash: 204 250 221; /* #CCFADD */
+    --deep: 0 78 44; /* #004E2C */
+    --quote-on-field: 0 78 44;
   }
   [data-ground='plum'],
   [data-ground-host]:has([data-study][data-ground='plum']):not(:has([data-ground-host])) {
@@ -356,6 +378,9 @@
     --on-field: 255 255 255;
     --mark: 200 119 175; /* #C877AF */
     --night-field: 51 25 44; /* #33192C */
+    --wash: 255 233 247; /* #FFE9F7 */
+    --deep: 101 48 86; /* #653056 */
+    --quote-on-field: 255 233 247;
   }
   [data-ground='sky'],
   [data-ground-host]:has([data-study][data-ground='sky']):not(:has([data-ground-host])) {
@@ -363,6 +388,9 @@
     --on-field: 17 17 17;
     --mark: 16 157 205; /* #109DCD */
     --night-field: 0 37 52; /* #002534 */
+    --wash: 218 243 255; /* #DAF3FF */
+    --deep: 0 72 98; /* #004862 */
+    --quote-on-field: 0 72 98;
   }
   [data-ground='lime'],
   [data-ground-host]:has([data-study][data-ground='lime']):not(:has([data-ground-host])) {
@@ -370,14 +398,24 @@
     --on-field: 17 17 17;
     --mark: 131 156 0; /* #839C00 */
     --night-field: 30 37 2; /* #1E2502 */
+    --wash: 232 244 200; /* #E8F4C8 */
+    --deep: 59 72 0; /* #3B4800 */
+    --quote-on-field: 59 72 0;
   }
 
-  /* The field: the study's colour as the ground. In Paper the page that holds a study is one. */
-  [data-surface='field'],
-  [data-ground-host]:not([data-theme='night'], [data-theme='night'] *):has([data-study]):not(:has([data-ground-host])) {
+  /*
+    A study's family of tones, all from its one hue (src/components/ui/grounds.ts):
+      field  the colour itself, bold: blocks a person finds their way by
+             (the study's cover, its place on a shelf, the participant's page head);
+      wash   the hue, pale and calm: blocks people read and write on;
+      mark   the marking ink, on the white sheet: what a person did while reading;
+      deep   the hue near black: the quote on a light field or on the wash.
+    The quote takes whichever reads on the surface it is on (`--quote`).
+  */
+  [data-surface='field'] {
     --paper-0: var(--field, var(--sheet-ink-900));
     --paper-1: var(--field, var(--sheet-ink-900));
-    --paper-2: var(--field, var(--sheet-ink-900));
+    --paper-2: var(--wash, var(--sheet-grey));
     --ink-900: var(--on-field, var(--sheet));
     --ink-700: var(--on-field, var(--sheet));
     --ink-500: var(--on-field, var(--sheet));
@@ -386,21 +424,26 @@
     --error: var(--on-field, var(--sheet));
     --evidence: var(--on-field, var(--sheet));
     --evidence-ink: var(--field, var(--sheet-ink-900));
-    --study: var(--field, var(--sheet-ink-900));
+    --evidence-wash: var(--field, var(--sheet-ink-900));
+    --study: var(--on-field, var(--sheet));
     --study-name: var(--on-field, var(--sheet));
-    --on-study: var(--on-field, var(--sheet));
+    --quote: var(--quote-on-field, var(--sheet));
   }
 
-  /*
-    The field in Night: deep nocturnal study cloth (`--night-field`, L=0.0155)
-    wraps the obsidian reading sheet (`#0E0E0E`), so the folio figure-ground
-    architecture survives in the dark without glare while the study's name and
-    active place sit in the marking ink (>5:1 on every study cloth).
-    (A PaperFrame inside Night returns to Paper.)
-  */
-  [data-theme='night'][data-ground-host]:has([data-study]):not(:has([data-ground-host])),
-  [data-theme='night'] [data-ground-host]:has([data-study]):not(:has([data-ground-host])):not([data-theme='paper'], [data-theme='paper'] *),
-  [data-theme='night'] [data-surface='field']:not([data-theme='paper'], [data-theme='paper'] *) {
+  [data-surface='wash'] {
+    --paper-0: var(--wash, var(--sheet-grey));
+    --paper-1: var(--sheet);
+    --paper-2: var(--sheet);
+    --quote: var(--deep, var(--sheet-ink-900));
+    /* The marking ink is 2.7:1 on the wash; a mark here is ruled in the deep tone. */
+    --evidence: var(--deep, var(--sheet-ink-900));
+    --evidence-ink: var(--sheet);
+    --evidence-wash: var(--wash, var(--sheet-grey));
+  }
+
+  /* In Night a block is the study's nocturnal cloth, and its quote and name are in the marking ink. */
+  [data-theme='night'] [data-surface='field']:not([data-theme='paper'], [data-theme='paper'] *),
+  [data-theme='night'] [data-surface='wash']:not([data-theme='paper'], [data-theme='paper'] *) {
     --paper-0: var(--night-field, var(--sheet));
     --paper-1: var(--night-field, var(--sheet));
     --paper-2: var(--sheet-grey);
@@ -412,9 +455,10 @@
     --error: var(--sheet-error);
     --evidence: var(--mark, var(--no-study-mark));
     --evidence-ink: var(--mark-ink);
+    --evidence-wash: var(--night-field, var(--sheet-grey));
     --study: var(--mark, var(--sheet-ink-900));
     --study-name: var(--mark, var(--sheet-ink-900));
-    --on-study: var(--sheet);
+    --quote: var(--mark, var(--sheet-ink-900));
   }
 
   /* Ink: the tool raising its voice. Inverted dark ink in Paper; elevated bordered dark panel in Night (never a white glare). */
@@ -430,9 +474,19 @@
     --error: var(--inverse-error);
     --evidence: var(--notice-ink);
     --evidence-ink: var(--notice-bg);
-    --study: var(--notice-ink);
+    --evidence-wash: var(--notice-hover);
     --study-name: var(--notice-ink);
-    --on-study: var(--notice-bg);
+    --quote: var(--notice-ink);
+  }
+
+  /* Where the page's colours are not ours, a block keeps its edge: forced colours drop every fill. */
+  @media (forced-colors: active) {
+    [data-surface='field'],
+    [data-surface='wash'],
+    [data-surface='ink'] {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
   }
 
   *,
@@ -440,7 +494,8 @@
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--hairline);
+    /* Blocks and space separate things: a border with no colour of its own draws nothing. */
+    border-color: transparent;
   }
 
   input::placeholder,
@@ -497,6 +552,8 @@
 /*
   A surface that runs to both edges of the window from inside the page's
   column: the study's field behind the frame, the bar at the foot of a document.
+  A sheet that clips its sides (a participant's page, a PaperFrame) stops it
+  at the sheet's own edges instead.
 */
 @utility bleed {
   box-shadow: 0 0 0 100vmax rgb(var(--paper-0));
@@ -507,12 +564,6 @@
 @utility swatch {
   background-color: rgb(var(--field));
   color: rgb(var(--on-field));
-}
-
-/* The same, for the bar of the study's colour that stays at the head of the sheet. */
-@utility bleed-study {
-  box-shadow: 0 0 0 100vmax rgb(var(--study));
-  clip-path: inset(0 -100vmax);
 }
 
 /*
@@ -532,21 +583,24 @@ html:has([data-action-bar]) {
 /*
   The three inks on the sheet. Printed: solid ink, what the tool says and
   holds. Open: a dashed outline with nothing in it, a mark not yet made (a
-  model's suggestion, words that are missing, "Open" in the tool's name).
-  Marked: the study's marking ink, which only a person reading puts on a page.
+  model's suggestion, words that are missing).
+  Marked: the study's marking ink, which only a person reading puts on a page,
+  as a heavy rule under the passage, over the study's wash (its nocturnal
+  cloth in Night) so the passage still reads as a passage.
 
   Both marks are drawn as backgrounds on the same box, so no word moves when a
-  person keeps a suggestion. The band is the whole box, the font's own height
-  with accents and descenders in it, so no part of a letter is left off the
-  band (in Night the words on it are dark and the sheet is too). It stops
-  short of the line's height, so each line of a passage is its own stroke with
-  the sheet between, and the open mark's rails run through no letter.
+  person keeps a suggestion: the open mark's dashed rail sits where the marked
+  rule will. The wash is the whole box, the font's own height with accents and
+  descenders in it, and stops short of the line's height, so each line of a
+  passage is its own stroke with the sheet between.
 */
 @utility mark-made {
   margin-inline: -0.12em;
   padding: 0 0.12em 0.1em;
-  background: linear-gradient(rgb(var(--evidence)), rgb(var(--evidence))) no-repeat 0 100% / 100% 100%;
-  color: rgb(var(--evidence-ink));
+  background:
+    linear-gradient(rgb(var(--evidence)), rgb(var(--evidence))) no-repeat 0 100% / 100% 0.16em,
+    linear-gradient(rgb(var(--evidence-wash)), rgb(var(--evidence-wash))) no-repeat 0 100% / 100% 100%;
+  color: rgb(var(--ink-900));
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 
@@ -560,39 +614,6 @@ html:has([data-action-bar]) {
 
   @media print {
     print-color-adjust: exact;
-  }
-}
-
-/*
-  The open mark on "Open" in the wordmark: a single inset ring whose four
-  corners are structurally flush (zero subpixel corner protrusion at any DPR),
-  masked by intersecting horizontal (6 dashes + 5 gaps) and vertical (3 dashes
-  + 2 gaps) repeating gradients. Pure CSS, zero SVG nodes.
-*/
-@utility open-frame {
-  position: relative;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    box-shadow: inset 0 0 0 var(--wm-stroke, 1.5px) currentColor;
-    --wm-h: repeating-linear-gradient(90deg, #000 0 9.9%, transparent 9.9% 18.02%);
-    --wm-v: repeating-linear-gradient(180deg, #000 0 21.56%, transparent 21.56% 39.22%);
-    -webkit-mask-image: var(--wm-h), var(--wm-v);
-    -webkit-mask-composite: source-in;
-    mask-image: var(--wm-h), var(--wm-v);
-    mask-composite: intersect;
-  }
-
-  @media (forced-colors: active) {
-    &::after {
-      box-shadow: none;
-      -webkit-mask-image: none;
-      mask-image: none;
-      border: 1.5px dashed CanvasText;
-    }
   }
 }
 
@@ -659,6 +680,38 @@ html:has([data-action-bar]) {
 }
 
 /*
+  A participant's words open with the quote, hung in the margin in the
+  study's ink: colour belongs to people. The interviewer's words, the model's,
+  have none. Applied only by the parts: Turn, and Verbatim `hang` (which
+  Citation uses for the words it locates).
+*/
+@utility quote-hang {
+  position: relative;
+
+  &::before {
+    content: '\201C' / '';
+    position: absolute;
+    left: -0.6em;
+    top: 0;
+    font-size: 0.75em;
+    line-height: 1.65;
+    font-family: var(--font-serif);
+    font-weight: 800;
+    color: rgb(var(--quote));
+    pointer-events: none;
+    user-select: none;
+  }
+
+  @media (width >= 48rem) {
+    &::before {
+      left: -0.7em;
+      font-size: 1em;
+      line-height: inherit;
+    }
+  }
+}
+
+/*
   The trace, the one meaningful motion: an ink bar draws itself down the left
   of the turn a citation points to. The tool points in its own ink. Used only
   by Turn.
@@ -688,62 +741,6 @@ html:has([data-action-bar]) {
 @keyframes trace-draw {
   from {
     transform: scaleY(0);
-  }
-}
-
-/* The ring the 5.x interview page and the demo draw; eslint.config.mjs lists both. */
-@utility trace-ring {
-  --tw-ring-color: rgb(var(--ink-900));
-  --tw-ring-offset-color: rgb(var(--paper-0));
-}
-
-@utility input-verbatim {
-  /* Auto-growing response textarea — src/components/InterviewChat.tsx */
-  font-family: var(--font-serif);
-  field-sizing: content;
-  min-height: 7.5rem;
-  max-height: 40vh;
-  overflow-y: auto;
-}
-
-@utility prose-verbatim {
-  /* Transcript markdown — src/components/InterviewChat.tsx, src/components/InterviewDetail.tsx */
-  & strong {
-    font-weight: 600;
-  }
-
-  & ul {
-    list-style-type: disc;
-    padding-left: 1.5em;
-  }
-
-  & ol {
-    list-style-type: decimal;
-    padding-left: 1.5em;
-  }
-
-  & p {
-    margin-bottom: 0.5em;
-  }
-}
-
-@utility composing-bar {
-  /* Composing indicator — src/components/InterviewChat.tsx */
-  width: 0%;
-  animation: composing-grow 1.4s ease-out forwards;
-
-  @media (prefers-reduced-motion: reduce) {
-    width: 100%;
-    animation: none;
-  }
-}
-
-@keyframes composing-grow {
-  from {
-    width: 0%;
-  }
-  to {
-    width: 100%;
   }
 }
 

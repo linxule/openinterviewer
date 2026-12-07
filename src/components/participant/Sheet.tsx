@@ -7,10 +7,10 @@ import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, preferredStudyLanguage, type Interv
 
 /**
  * A participant's page: Paper, one column at the reading measure, in the
- * language the participant reads. Once the study is known the page stands on
- * the study's colour, and the document takes the study's name.
+ * language the participant reads. Once the study is known the page carries
+ * the study's colour and quote, and the document takes the study's name.
  */
-export function Sheet({ language, title, ground, children }: { language: InterviewLanguage; title?: string; ground?: Ground; children: ReactNode }) {
+export function Sheet({ language, title, ground, quote, children }: { language: InterviewLanguage; title?: string; ground?: Ground; quote?: 'open' | 'close'; children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = LANGUAGE_TAGS[language];
   }, [language]);
@@ -19,7 +19,7 @@ export function Sheet({ language, title, ground, children }: { language: Intervi
   }, [title]);
   if (ground) {
     return (
-      <ParticipantPage ground={ground}>
+      <ParticipantPage ground={ground} name={title} quote={quote}>
         <main lang={LANGUAGE_TAGS[language]} className="space-y-8">{children}</main>
       </ParticipantPage>
     );

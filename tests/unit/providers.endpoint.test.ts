@@ -10,7 +10,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AIProvider } from '@/lib/ai';
 import { ClaudeProvider } from '@/lib/providers/claude';
 import {
-  CF_AIG_HEADER_NAMES,
   cfAigRequestHeaders,
   GATEWAY_SLUG,
   providerEndpoint,
@@ -28,6 +27,7 @@ import { followupStudyResponseSchema } from '@/lib/providerSchemas';
 import { validateFollowupStudy } from '@/lib/providerValidation';
 import type { AIProviderType } from '@/types';
 import { CLOUDFLARE_SDK_OVERRIDE_NAMES } from '../../scripts/check-setup.mjs';
+import { CF_AIG_HEADERS } from '../fixtures/syntheticProvider';
 
 // What a stray Worker var or secret could set. The SDKs read these when
 // constructed without explicit options.
@@ -193,7 +193,6 @@ describe('provider endpoint seams', () => {
       'cf-aig-max-attempts': '1',
       'cf-aig-no-wholesale': 'true',
     });
-    expect(new Set(Object.keys(endpoint.headers))).toEqual(new Set(CF_AIG_HEADER_NAMES));
   });
 
   it('makes the cf-aig set exact whatever a request already carried', () => {
@@ -205,7 +204,7 @@ describe('provider endpoint seams', () => {
     });
     withExactGatewayHeaders(headers, cfAigRequestHeaders(RUN_TOKEN));
     const names = [...headers.keys()];
-    expect(new Set(names.filter((name) => name.startsWith('cf-aig-')))).toEqual(new Set(CF_AIG_HEADER_NAMES));
+    expect(names.filter((name) => name.startsWith('cf-aig-')).sort()).toEqual(CF_AIG_HEADERS);
     expect(headers.get('cf-aig-collect-log')).toBe('false');
     expect(headers.get('x-api-key')).toBe('kept');
   });
@@ -223,7 +222,7 @@ describe.each(Object.keys(ADAPTERS) as AIProviderType[])('%s adapter with an exp
     expect(request.headers).not.toHaveProperty('openai-organization');
     expect(request.headers).not.toHaveProperty('openai-project');
     if (type !== 'openai' && type !== 'openrouter') expect(request.headers).not.toHaveProperty('authorization');
-    expect(new Set(Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-')))).toEqual(new Set(CF_AIG_HEADER_NAMES));
+    expect(Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-')).sort()).toEqual(CF_AIG_HEADERS);
   });
 });
 

@@ -11,19 +11,3 @@ export function analysisStatus(
 ): InterviewAnalysisStatus {
   return interview.analysis ? interview.analysis.status : interview.synthesis ? 'complete' : 'pending';
 }
-
-/** True for pending, running and failed. */
-export function isAwaitingAnalysis(
-  interview: Pick<StoredInterview, 'analysis' | 'synthesis'>,
-): boolean {
-  return analysisStatus(interview) !== 'complete';
-}
-
-/**
- * A recorded failure whose paid provider outcome could not be confirmed.
- */
-export function needsAnalysisRecovery(
-  interview: Pick<StoredInterview, 'analysis' | 'synthesis'>,
-): boolean {
-  return analysisStatus(interview) === 'failed' && interview.analysis?.recoveryRequired === true;
-}

@@ -159,7 +159,7 @@ export function CodesSection({
       {codebook.length === 0 ? (
         <Empty>{S.codes.empty}</Empty>
       ) : (
-        <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
+        <ul className="font-sans">
           {codebook.map((code) => {
             const addedBy = personName(people, code.addedBy) ?? S.unknownPerson;
             const interviewsWithCode = countByCodeId.get(code.id) ?? 0;
@@ -192,7 +192,7 @@ export function CodesSection({
       {proposedRows.length > 0 ? (
         <div className="space-y-2 pt-2 font-sans">
           <Label>{S.codes.proposedHeading}</Label>
-          <ul className="divide-y divide-ink-300 border-y border-ink-300">
+          <ul>
             {proposedRows.map((entry) => (
               <li key={entry.key} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5">
                 <button

@@ -6,6 +6,7 @@ import {
   Button,
   ConfirmInPlace,
   ENDING_WORDS,
+  Ground,
   Notice,
   Register,
   RegisterRow,
@@ -160,10 +161,10 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
       <div className="max-w-[44rem] space-y-12">
         {notice}
 
-        <div className="space-y-2 font-sans">
+        <Ground tone="wash" className="space-y-3 p-6 font-sans sm:p-8">
           {collectingOutcome ? <p className={outcomeClass(collectingOutcome)}>{collectingOutcome.words}</p> : null}
-          <p className="text-body text-ink-900">{S.interviews(counts)}</p>
-          <p className="text-body text-ink-700">{S.inProgress(inProgress.open, inProgress.byRevision)}</p>
+          <p className="max-w-[24ch] text-balance text-heading text-ink-900 sm:text-title">{S.interviews(counts)}</p>
+          <p className="text-body font-medium text-ink-900 sm:text-heading">{S.inProgress(inProgress.open, inProgress.byRevision)}</p>
           <VersionLine version={current.revision} by={saver ? saver.name ?? saver.email : 'upgrade'} at={current.createdAt} />
           {canEdit && inProgress.open > 0 ? (
             <div className="pt-2">
@@ -187,7 +188,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
               {endOutcome.words}
             </p>
           ) : null}
-        </div>
+        </Ground>
 
         {latest.length > 0 ? (
           <Section

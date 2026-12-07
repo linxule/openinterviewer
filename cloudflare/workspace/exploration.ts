@@ -10,7 +10,7 @@ import {
 } from '../../src/lib/exploration/validation';
 import { bumpMutationSeq, gate, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
 import { CorruptRecordError } from './projection';
-import { isPlainObject, isSafeTime, logCorruptRecord, logStorageFailure, readStudyWithCurrent } from './studies';
+import { isPlainObject, isSafeTime, logCorruptRecord, logStorageFailure, MAX_COLLECTION_BYTES, readStudyWithCurrent } from './studies';
 
 export type ExplorationAnswerRow = {
   id: string; study_id: string; record_json: string; request_fingerprint: string;
@@ -168,7 +168,7 @@ export async function list(ws: WorkspaceContext, actor: Actor, input: { studyId:
         `SELECT COUNT(*) AS n, SUM(length(CAST(record_json AS BLOB))) AS bytes FROM exploration_answers WHERE study_id = ?`, input.studyId,
       ).one();
       // Refuse oversized RPC assemblies truthfully, never truncate the list.
-      if (size.n > input.maximum || (!paged && (size.bytes ?? 0) > 12 * 1024 * 1024)) return { status: 'too-large' };
+      if (size.n > input.maximum || (!paged && (size.bytes ?? 0) > MAX_COLLECTION_BYTES)) return { status: 'too-large' };
       const limit = paged ? input.pageSize! : input.maximum;
       const rows = ws.sql.exec<ExplorationAnswerRow>(`SELECT * FROM exploration_answers WHERE study_id = ?
         ${cursor ? 'AND (created_at < ? OR (created_at = ? AND id < ?))' : ''}

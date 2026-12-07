@@ -33,7 +33,8 @@ export default function DemoSimulation() {
   const demo = useDemo(focusNext);
 
   return (
-    <div ref={root} className="flex h-dvh flex-col bg-paper-0 text-ink-700">
+    // The demo's bar is in the researcher's Night when that side is shown; a participant's side is always Paper.
+    <div ref={root} data-theme={demo.side === 'researcher' ? demo.theme : 'paper'} className="flex h-dvh flex-col bg-paper-0 text-ink-700">
       <DemoBar demo={demo} />
       <main ref={main} className="min-h-0 flex-1 overflow-y-auto scroll-pt-12">
         {demo.side === 'researcher' ? <DemoResearcher demo={demo} /> : <DemoParticipant demo={demo} />}

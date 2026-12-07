@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
 import { studyGround, type Ground } from '@/lib/protocol/ground'
+import { QuoteMark } from './Quote'
 import { Verbatim } from './Verbatim'
 import { PLACES, STUDY_STATE_WORDS, type Place } from './words'
 
@@ -64,18 +65,16 @@ export interface StudyFrameProps<Project extends StudyProject = StudyProject & {
 }
 
 /**
- * The frame of a study's five places. The study stands on its own colour: the
- * project, the study's name (the researcher's words, so in serif), where it
- * stands, and the places as links (they wrap at 375 pixels; a study not saved
- * yet has only the Protocol), all on the field. On the Overview, the study's
- * front, the name is a cover and the largest thing on the screen; on the
- * places where people read and write it steps down to a running head, so that
- * nothing there is louder than the work. The place itself is written on a
- * white sheet below, which begins at a hard edge under a bar of the study's
- * colour. The bar stays at the top of the window while the sheet scrolls, and
- * once the head has gone it carries the study's name and the place, so a
- * phone and Night still say which study this is. In Paper the page round
- * the sheet is the field too. The browser title is
+ * The frame of a study's five places: the project, the study's name (the
+ * researcher's words, so in serif) opened by the quote in the study's ink,
+ * where it stands, and the places as links (they wrap at 375 pixels; a study
+ * not saved yet has only the Protocol), all on a block of the study's colour
+ * that runs to the window's edges, the current place underlined where the
+ * block meets the white sheet. On the Overview, the study's front, the name is
+ * a cover; on the places where people read and write it steps down to a
+ * running head, so that nothing there is louder than the work. Once the head
+ * has scrolled away, a band of the colour at the top of the window carries
+ * the study's name and the place. The browser title is
  * `placeTitle(heading, studyName)`, set by the shell (`components/shell/Study.tsx`).
  */
 export function StudyFrame({
@@ -114,7 +113,7 @@ export function StudyFrame({
   ) : null
   return (
     <div data-study="" data-ground={studyGround(studyId, ground)} className="font-sans">
-      <header ref={head} data-surface="field" className={cn('bleed bg-paper-0 pt-2 text-ink-900', cover ? 'pb-5 sm:pb-7' : 'pb-4')}>
+      <header ref={head} data-surface="field" className={cn('bleed bg-paper-0 text-ink-900', cover ? 'pt-8 sm:pt-12' : 'pt-5 sm:pt-7')}>
         {project.href !== undefined ? (
           <Link href={project.href} className={projectAction}>{project.name}</Link>
         ) : project.onSelect ? (
@@ -124,7 +123,8 @@ export function StudyFrame({
         )}
         {cover ? (
           <>
-            <Verbatim as="p" size="cover" className="mt-1 max-w-[18ch] text-balance text-study-name">
+            <Verbatim as="p" size="cover" className="mt-2 max-w-[20ch] text-balance text-study-name">
+              <QuoteMark size="hang" />
               {studyName}
             </Verbatim>
             {stands}
@@ -132,12 +132,13 @@ export function StudyFrame({
         ) : (
           <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-1">
             <Verbatim as="p" size="running" className="max-w-[28ch] text-balance text-study-name">
+              <QuoteMark size="hang" />
               {studyName}
             </Verbatim>
             {stands}
           </div>
         )}
-        <nav aria-label="Study" className={cover ? 'mt-6 sm:mt-8' : 'mt-3'}>
+        <nav aria-label="Study" className={cover ? 'mt-8 sm:mt-12' : 'mt-4 sm:mt-6'}>
           <ul className="flex flex-wrap gap-x-6 gap-y-1">
             {places.map((item) => {
               const current = item.id === place
@@ -146,7 +147,7 @@ export function StudyFrame({
                 className: cn(
                   'flex min-h-11 items-center border-b-[3px] pb-1 text-place transition-colors md:min-h-10',
                   current
-                    ? 'border-study-name font-bold text-study-name'
+                    ? 'border-study font-bold text-study-name'
                     : 'border-transparent font-medium text-ink-900 hover:border-current'
                 ),
               }
@@ -163,10 +164,11 @@ export function StudyFrame({
           </ul>
         </nav>
       </header>
-      <div data-surface="field" data-study-bar="" aria-hidden="true" className={cn('sticky top-0 z-20 h-1 bg-study', !away && 'bleed-study')}>
+      <div data-surface="field" data-study-bar="" aria-hidden="true" className="sticky top-0 z-20 h-0">
         {away ? (
-          <p className="bleed-study absolute inset-x-0 top-0 flex min-h-9 items-center gap-x-3 overflow-hidden bg-study font-sans text-meta text-on-study">
-            <Verbatim as="span" className="truncate font-extrabold">
+          <p className="bleed absolute inset-x-0 top-0 flex min-h-10 items-center gap-x-3 overflow-hidden bg-paper-0 font-sans text-meta text-ink-900">
+            <Verbatim as="span" className="truncate text-[0.9375rem] font-medium">
+              <QuoteMark />
               {studyName}
             </Verbatim>
             <span className="shrink-0 font-semibold">{PLACES.find((item) => item.id === place)?.label}</span>

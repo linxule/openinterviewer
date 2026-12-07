@@ -29,10 +29,10 @@ export function MatrixSection({
 
   return (
     <Section id="matrix" title={S.matrix.title} intro={S.matrix.intro}>
-      <div className="overflow-x-auto border-y border-ink-300">
+      <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left font-sans text-meta">
           <thead>
-            <tr className="border-b border-ink-300 text-ink-500">
+            <tr className="text-ink-500">
               <th scope="col" className="py-2.5 pr-4 font-semibold text-ink-900">
                 {S.matrix.codeColumn}
               </th>
@@ -51,7 +51,7 @@ export function MatrixSection({
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-ink-300">
+          <tbody>
             {matrix.map((row) => {
               const key = codeFilterKey(row.code);
               const rendered = row.code ? codeLabel(row.code, codebook) : null;

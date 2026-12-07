@@ -167,7 +167,10 @@ describe('the Protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
 
     expect(screen.getByText(/This is a practice interview\. It uses the study’s model and won’t appear in Interviews\./)).toBeInTheDocument();
-    expect(screen.getByText('A draft sentence nobody has saved.')).toBeInTheDocument();
+    // The practice is the participant's own page, Paper inside the researcher's screen in either theme.
+    const page = screen.getByRole('region', { name: 'What a participant sees' });
+    expect(page).toHaveAttribute('data-theme', 'paper');
+    expect(within(page).getByText('A draft sentence nobody has saved.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'I consent — begin the interview' }));
 
     expect(await screen.findByText('Tell me about the first lesson.')).toBeInTheDocument();

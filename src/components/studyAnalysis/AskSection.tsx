@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Section, TextLink, Time, useFocusNext } from '@/components/ui';
-import { resolveEvidenceRef } from '@/lib/evidence';
+import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Section, TextLink, Time, UnlocatedQuote, useFocusNext, type UnlocatedWhy } from '@/components/ui';
+import { quoteFromRecord, resolveEvidenceRef } from '@/lib/evidence';
 import { MAX_EXPLORATION_SELECTED_INTERVIEWS, type ExplorationAnswer } from '@/lib/exploration/types';
 import type { EvidenceRef, InterviewMessage } from '@/types';
 import type { AnalysisPlacePort } from './port';
@@ -123,13 +123,15 @@ export function AskSection({
       focusNext('answer');
       return;
     }
-    if (reply.status === 'too-large') {
+    if (reply.status === 'too-large' || reply.status === 'unreadable') {
       setPickerOpen(true);
       pendingAskRef.current = null;
     } else if (reply.status !== 'unavailable') {
       pendingAskRef.current = null;
     }
-    const errWords = reply.status === 'empty'
+    const errWords = reply.status === 'unreadable'
+      ? S.ask.unreadable(reply.interviews)
+      : reply.status === 'empty'
       ? S.ask.emptyCorpus
       : reply.status === 'too-large'
         ? S.ask.tooLarge
@@ -166,17 +168,15 @@ export function AskSection({
       questionText: string | null;
       quotedFromRecord: string;
     }> = [];
-    const unlocatedItems: Array<{ key: string; number: number | undefined; quote: string }> = [];
+    const unlocatedItems: Array<{ key: string; number: number | undefined; quote: string; why: UnlocatedWhy }> = [];
+    const held = new Set(interviews.map((item) => item.id));
 
     refs.forEach((ref, idx) => {
       const key = `${ref.interviewId ?? 'unknown'}-${ref.turnIndex}-${idx}`;
       const loaded = ref.interviewId ? transcriptsById.get(ref.interviewId) : undefined;
       const match = loaded ? resolveEvidenceRef(ref, loaded.messages) : { status: 'unverified' as const };
       if (loaded && match.status === 'verified') {
-        const turnMsg = loaded.messages[match.turnIndex - 1];
-        const quotedFromRecord = match.spans
-          .map((span) => turnMsg.content.slice(span.start, span.end))
-          .join(' … ');
+        const quotedFromRecord = quoteFromRecord(loaded.messages[match.turnIndex - 1].content, match.spans);
         verifiedItems.push({
           key,
           number: loaded.number,
@@ -185,7 +185,8 @@ export function AskSection({
           quotedFromRecord,
         });
       } else {
-        unlocatedItems.push({ key, number: loaded?.number, quote: ref.quote });
+        const why = ref.interviewId && !held.has(ref.interviewId) ? 'deleted' : 'not-found';
+        unlocatedItems.push({ key, number: loaded?.number, quote: ref.quote, why });
       }
     });
 
@@ -198,29 +199,17 @@ export function AskSection({
                 key={key}
                 label={S.turnLabel(number, turnIndex)}
                 question={questionText ?? undefined}
-              >
-                <span className="block space-y-1.5">
-                  <span className="flex flex-wrap items-baseline justify-between gap-2 font-sans text-meta text-ink-500">
-                    <Coordinate>{S.turnCoord(number, turnIndex)}</Coordinate>
-                    <TextLink href={`${interviewsHref}/${number}#turn-${turnIndex}`}>
-                      {S.openTranscript}
-                    </TextLink>
-                  </span>
-                  <span className="block text-prose text-ink-900">{quotedFromRecord}</span>
-                </span>
-              </Citation>
+                words={quotedFromRecord}
+                where={S.turnCoord(number, turnIndex)}
+                action={<TextLink href={`${interviewsHref}/${number}#turn-${turnIndex}`}>{S.openTranscript}</TextLink>}
+              />
             ))}
           </span>
         ) : null}
         {unlocatedItems.length > 0 ? (
           <div className="mt-2 space-y-2">
-            {unlocatedItems.map(({ key, number, quote }) => (
-              <div key={key} className="border-l-2 border-dashed border-ink-900 pl-3 font-sans">
-                <p className="text-meta text-ink-500">
-                  {number !== undefined ? `${S.interviewName(number)} · ${S.notFoundInTranscript}` : S.notFoundInTranscript}
-                </p>
-                <p className="mt-0.5 text-body text-ink-700">{`“${quote}”`}</p>
-              </div>
+            {unlocatedItems.map(({ key, number, quote, why }) => (
+              <UnlocatedQuote key={key} quote={quote} why={why} where={number !== undefined ? S.interviewName(number) : undefined} />
             ))}
           </div>
         ) : null}
@@ -256,7 +245,7 @@ export function AskSection({
                 </Button>
               </div>
               {pickerOpen ? (
-                <fieldset className="space-y-2 border-l-2 border-ink-300 pl-3">
+                <fieldset className="space-y-2 pl-3">
                   <legend className="sr-only">{S.ask.interviewsLegend}</legend>
                   {interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS ? (
                     <p className="text-meta text-ink-700">
@@ -343,7 +332,7 @@ export function AskSection({
       ) : null}
       {!loadFailed && answers.length === 0 ? <Empty>{S.ask.empty}</Empty> : null}
       {answers.length > 0 ? (
-        <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
+        <ul className="font-sans">
           {answers.map(({ answer: entry, saveReceipt }, idx) => {
             return (
               <li
@@ -387,7 +376,7 @@ export function AskSection({
                   {entry.result.findings.length > 0 ? (
                     <ul className="space-y-3">
                       {entry.result.findings.map((finding, fIdx) => (
-                        <li key={fIdx} className="space-y-1.5 border-l-2 border-ink-300 pl-4">
+                        <li key={fIdx} className="space-y-1.5 pl-4">
                           <p className="text-body font-semibold text-ink-900">{finding.heading}</p>
                           <p className="max-w-measure text-body text-ink-700">{finding.interpretation}</p>
                           <div className="space-y-1.5 text-meta text-ink-700">

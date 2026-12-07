@@ -15,6 +15,8 @@ export interface VerbatimProps {
   className?: string
   /** BCP 47 language of the text, when it differs from the page's. */
   lang?: string
+  /** A participant's words found in the record: the study's quote hangs in the margin before them. */
+  hang?: boolean
   children: ReactNode
 }
 
@@ -32,6 +34,6 @@ const sizeClassName = {
  * interface. A word too long for its line (a name, an address) breaks rather
  * than widening the page.
  */
-export function Verbatim({ as: Tag = 'p', size, className, lang, children }: VerbatimProps) {
-  return <Tag className={cn('font-serif wrap-anywhere', size && sizeClassName[size], className)} lang={lang}>{children}</Tag>
+export function Verbatim({ as: Tag = 'p', size, className, lang, hang, children }: VerbatimProps) {
+  return <Tag className={cn('font-serif wrap-anywhere', hang && 'quote-hang', size && sizeClassName[size], className)} lang={lang}>{children}</Tag>
 }

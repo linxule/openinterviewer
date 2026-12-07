@@ -1,9 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { ExplorationAnswer, ExplorationResponse } from '@/lib/exploration/types';
-import { isCompleteExplorationInput, isDatasetSelection, isExplorationAnswer, isExplorationProviderPayload,
-  isExplorationReservation, isExplorationResponse, isFailExplorationInput, isProviderExecution,
-  parseDatasetSelection } from '@/lib/exploration/validation';
+import { isCompleteExplorationInput, isDatasetSelection, isExplorationAnswer,
+  isExplorationReservation, isExplorationResponse, isFailExplorationInput, isProviderExecution } from '@/lib/exploration/validation';
 import { serializedBytes } from '@/lib/byteSize';
 
 const digest = 'a'.repeat(64);
@@ -24,9 +23,8 @@ describe('portable closed exploration validators', () => {
       { filters: [{ fieldId: 'age', operator: 'equals', value: '29', infer: true }] },
       { interviewIds: Array.from({ length: 101 }, (_, index) => `i-${index}`) }]) {
       expect(isDatasetSelection(value)).toBe(false);
-      expect(parseDatasetSelection(value)).toBeNull();
     }
-    expect(parseDatasetSelection({ interviewIds: [], revisions: [], filters: [] })).toEqual({ interviewIds: [], revisions: [], filters: [] });
+    expect(isDatasetSelection({ interviewIds: [], revisions: [], filters: [] })).toBe(true);
   });
 
   it('reads a stored answer that carries the retired promptVersion stamp as before', () => {
@@ -74,10 +72,6 @@ describe('portable closed exploration validators', () => {
 
   it('enforces UTF-8 serialized result cap and bounded position claims without trusting model IDs', () => {
     expect(isExplorationResponse(response)).toBe(true);
-    const payload = { ...response, findings: [{ ...response.findings[0], supporting: [{ interviewIndex: 1, turnIndex: 2, quote: 'A quote.' }] }] };
-    expect(isExplorationProviderPayload(payload)).toBe(true);
-    expect(isExplorationProviderPayload({ ...payload, findings: [{ ...payload.findings[0], supporting: [{ interviewIndex: 0, turnIndex: 2, quote: 'A quote.' }] }] })).toBe(false);
-    expect(isExplorationProviderPayload(response)).toBe(false);
     const oversized = { answer: 'A bounded narrative.', limitations: [], findings: Array.from({ length: 20 }, () => ({
       heading: 'Concern', interpretation: 'Recorded limitation.', supporting: Array.from({ length: 10 }, () => ({
         quote: '汉'.repeat(2000), turnIndex: 1, interviewId: 'interview-a',

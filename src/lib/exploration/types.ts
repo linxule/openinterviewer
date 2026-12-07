@@ -1,4 +1,4 @@
-import type { EvidenceRef, ProfileField, StoredInterview, StudyConfig } from '@/types';
+import type { EvidenceRef, StoredInterview, StudyConfig } from '@/types';
 import type { ProviderExecution } from '@/lib/ai';
 import type { Execution } from '@/lib/conversation/types';
 import type { Actor } from '../people/types';
@@ -35,15 +35,6 @@ export interface DatasetManifest {
   unknownProfileCount: number;
   pendingAnalysisCount: number;
   sourceFingerprint: string;
-}
-
-export interface DatasetDescription {
-  manifest: DatasetManifest;
-  revisions: Array<{ revision: number | null; count: number; analyzedCount: number }>;
-  profileFields: ProfileField[];
-  historicalProfileUnknownCount: number;
-  /** These IDs have conflicting original definitions; narrow revisions to filter safely. */
-  ambiguousProfileFieldIds?: string[];
 }
 
 /** Provider positions are resolved by the server; no model-supplied record ids. */

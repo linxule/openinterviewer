@@ -5,10 +5,8 @@ import {
   getParticipantSessionCookieName,
   getCookieValue,
   PARTICIPANT_SESSION_COOKIE_NAME,
-  PARTICIPANT_SESSION_HEADER_NAME,
 } from '@/lib/auth';
 import {
-  PARTICIPANT_SESSION_HANDLE_PATTERN,
   PARTICIPANT_SESSION_HEADER,
   PREVIEW_HEADER,
   buildParticipantOrPreviewHeaders,
@@ -69,9 +67,7 @@ describe('buildParticipantOrPreviewHeaders', () => {
     expect(getCookieValue(req, 'intact')).toBe('two words');
   });
 
-  it('agrees with auth.ts on header name and handle acceptance', () => {
-    expect(PARTICIPANT_SESSION_HEADER.toLowerCase()).toBe(PARTICIPANT_SESSION_HEADER_NAME);
-    expect(PARTICIPANT_SESSION_HANDLE_PATTERN.source).toBe('^[a-zA-Z0-9_-]{16,128}$');
+  it('names a session cookie by its handle, and a malformed handle by none', () => {
     expect(getParticipantSessionCookieName(sessionHandle)).toBe(`${PARTICIPANT_SESSION_COOKIE_NAME}-${sessionHandle}`);
     expect(getParticipantSessionCookieName('short')).toBe(PARTICIPANT_SESSION_COOKIE_NAME);
   });

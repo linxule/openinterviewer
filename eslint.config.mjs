@@ -20,7 +20,7 @@ const laws = [
   },
   {
     // The lookbehind lets the `--font-serif` custom property through.
-    regex: '(?<!-)font-serif|input-verbatim',
+    regex: '(?<!-)font-serif',
     only: ['Verbatim.tsx', 'Turn.tsx', 'Memo.tsx', 'Citation.tsx', 'Field.tsx'],
     message:
       'Serif is people writing for people, and it comes only through the voice parts: Verbatim, Turn, Memo, Citation, or Field voice="words" (docs/design/SYSTEM.md, Voices).',
@@ -28,7 +28,7 @@ const laws = [
   {
     // The marking ink is a person's, put on the sheet only by the reading parts.
     // `mark-choosing` is free: words being chosen take the marker wherever a place picks them.
-    regex: '(text|bg|border|decoration|outline|ring|fill|stroke|from|via|to|shadow)-evidence(-ink)?|var\\(--evidence|mark-(made|open|name)|trace-ring|trace-draw',
+    regex: '(text|bg|border|decoration|outline|ring|fill|stroke|from|via|to|shadow)-evidence(-ink)?|var\\(--evidence|mark-(made|open|name)|trace-draw',
     only: ['Mark.tsx', 'Turn.tsx'],
     message:
       'The marker is put on the sheet by a person reading, and it has one look. Use Mark, MarkNote, MarkedName, or Turn traced (docs/design/DIRECTION.md, Marks).',
@@ -39,21 +39,24 @@ const laws = [
     message: 'The dashed outline round what a participant is told (a preview, a practice, synthetic) has one look. Use Disclosure (docs/design/DIRECTION.md).',
   },
   {
-    // The classes that paint a study's colour, and the colour's own values.
-    regex: '(bg|text|border|decoration|outline|ring|fill|stroke)-(study|on-study|study-name)(?![\\w-])|bleed-study|(?<![\\w-])swatch(?![\\w-])|var\\(--(mark|field|on-field|study)(?![\\w-])',
-    only: ['StudyFrame.tsx', 'Lines.tsx', 'Ground.tsx', 'GroundChoice.tsx', 'Theme.tsx', 'Choice.tsx'],
+    // The classes that paint a study's colour, and the values of its family of tones.
+    regex: '(bg|text|border|decoration|outline|ring|fill|stroke)-(study|study-name)(?![\\w-])|(?<![\\w-])swatch(?![\\w-])|var\\(--(mark|field|on-field|study|wash|deep|night-field|quote|quote-on-field|evidence-wash)(?![\\w-])',
+    only: ['StudyFrame.tsx', 'Lines.tsx', 'Ground.tsx', 'GroundChoice.tsx', 'Theme.tsx', 'Choice.tsx', 'Quote.tsx'],
     message:
       'A study’s colour comes through the frame parts: StudyFrame, PaperFrame, ParticipantPage, Ground, StudyRow, GroundChoice or ActionBar (docs/design/DIRECTION.md).',
+  },
+  {
+    // The study's quote hung before a participant's words found in the record.
+    regex: '(?<![\\w-])quote-hang(?![\\w-])',
+    only: ['Turn.tsx', 'Verbatim.tsx'],
+    message:
+      'A participant’s located words hang the study’s quote through Turn, Verbatim hang or Citation; words the model claims but the record lacks are UnlocatedQuote (docs/design/DIRECTION.md).',
   },
   {
     // Tailwind 4's outline-none sets the outline style to none, and a later
     // focus-visible:outline-[3px] only sets the width: nothing draws.
     regex: 'outline-(none|hidden|0)(?![\\w-])',
     message: 'Nothing turns the focus outline off: the global :focus-visible rule draws it for every part and place (docs/design/SYSTEM.md, Laws).',
-  },
-  {
-    regex: '(text|bg|border|decoration|outline|ring|fill|stroke)-success|var\\(--success',
-    message: 'Success has no colour: say what happened in words (docs/design/SYSTEM.md, Kill list).',
   },
 ];
 

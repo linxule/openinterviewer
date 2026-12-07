@@ -21,22 +21,25 @@ feel they are reading and writing, not operating.
 The model never speaks in serif. A quotation the model could not find in the transcript is shown as
 the model's claim (sans, in quotation marks), not as someone's words.
 
-**The hand and the machine, side by side, legibly.** A passage a person marked is filled with the
-study's marker and their name is beside it. A passage the model suggested is left open: a crisp 2 px
+**The hand and the machine, side by side, legibly.** A passage a person marked carries a heavy rule of
+the study's marking ink over its wash, and their name is beside it. A passage the model suggested is left open: a crisp 2 px
 dashed rail under the exact words, a dashed margin bar beside its note, and the word "Suggested". When
 a person keeps or changes a suggestion it fills and carries their name, and no word moves. The person's
 mark is never the quieter one. This, with the trace from a claim to the exact words, is the system's
 signature.
 
-**Their study, their reading: the tool has no colour of its own.** A study's colour is the ground of
-its frame, so a researcher knows where they are before they read a word. The page where people read and
-write is printed in ink on white, and its only colour is what a person did while reading (a mark, a
-memo's author, a name beside an interview they marked), in the study's own hue. The model never gets
-colour. Red is only ever the words or the line of what failed or deletes. Success has no colour: say
-what happened.
+**Their study, their reading: the tool has no colour of its own, only its quote.** The open quote is
+the tool's one mark: it opens the tool's name, every study's name and every participant's words. Colour
+belongs to people. A study's colour is a family of tones from its one hue, and its bold colour is a
+block a researcher finds their way by (the study's cover, its tile on a shelf, the column beside a
+participant's page), so they know where they are before they read a word. The page where people read
+and write is printed in ink on white, and its only colour is what a person did while reading (a mark,
+a memo's author, a name beside an interview they marked) and the pale wash of what is being written.
+The model never gets colour. Red is only ever the words or the bar of what failed or deletes. Success
+has no colour: say what happened.
 
-**A block is a paragraph with a handle.** Space over rules; no boxes. What a researcher composes looks like what
-a participant reads, in the same face, beside the participant's own page.
+**Blocks and space, never lines between things.** No boxes, no dividing rules. What a researcher composes
+looks like what a participant reads, in the same face, beside the participant's own page.
 
 **Quiet.**
 - One notice on a screen.
@@ -47,10 +50,10 @@ a participant reads, in the same face, beside the participant's own page.
 **Say only what is known.** No promise before the write succeeded. No claim about intent ("stopped
 replying"), about what was sent, or about what a reader concluded.
 
-**The study's colour is the identity.** Night is a researcher's choice, remembered in their browser:
-the frame shifts to the study's nocturnal cloth wrapping an obsidian `#0E0E0E` reading sheet, and the
-study's marking ink carries its name, active place rule, shelf spine, and marks. A participant's page
-is always Paper on its study's colour, including the participant's page shown inside a researcher's screen.
+**The quote and the study's colour are the identity.** Night is a researcher's choice, remembered in
+their browser: every block becomes the study's nocturnal cloth on an obsidian `#0E0E0E` sheet, and the
+study's marking ink carries its name, quote, current place and marks. A participant's page is always
+Paper with its study's colour, including the participant's page shown inside a researcher's screen.
 
 ---
 
@@ -66,36 +69,38 @@ turn a citation points to, 400 ms); reduced motion makes both instant.
 
 ## The parts
 
-All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). Thirty parts in
-five families, on ten atoms. Before drawing anything inline, find it here; if it is not here, it is
+All from `@/components/ui` (`import { StudyFrame, Mark } from '@/components/ui'`). The parts come in
+five families, on the atoms below. Before drawing anything inline, find it here; if it is not here, it is
 added here, small, and the place uses it. A place may compose parts (a sentence, a `Verbatim`, a
 `Button`); it may not draw a new look.
 
 | Part | Use it for | Not for |
 |---|---|---|
 | **Frame** | | |
-| `StudyFrame` | Every place in a study, on the study's colour (`ground`, or `groundOf(studyId)`): the five place links (they wrap at 375 px), the study's name (a cover on the Overview, a running head elsewhere) and state, "You can read this project" for a reader, the place's `PageHeading` on the white sheet. A bar of the colour stays at the top of the window and, once the head has scrolled away, says the study's name and the place. `unsaved` for a new study not stored yet: the Protocol is its only place and the frame says "Not saved yet". `placeTitle()` gives the browser title. | Pages outside a study. |
-| `StudyRow`, `Ground` | A study in a list of studies: a band of its colour, its name large in serif (`StudyRow`). `Ground` is the bare field, for anything else that should say whose it is. | Colouring anything that is not a study's. |
+| `StudyFrame` | Every place in a study, its head a block of the study's colour (`ground`, or `groundOf(studyId)`): the five place links (they wrap at 375 px), the study's name with its quote hung in the margin (a cover on the Overview, a running head elsewhere) and state, "You can read this project" for a reader, the place's `PageHeading` on the white sheet. Once the head has scrolled away, a band at the top of the window says the study's name and the place. `unsaved` for a new study not stored yet: the Protocol is its only place and the frame says "Not saved yet". `placeTitle()` gives the browser title. | Pages outside a study. |
+| `Shelf`, `StudyRow` | A project's studies as tiles of their colours (`Shelf`, two to a row from 768 px), each a `StudyRow`: one link, its quote at the head, its name in serif at the foot, its facts under the name. | A list of anything else (`Register`). |
+| `Ground` | A block of a study's tones: `tone="field"` (the colour, for finding your way), `"wash"` (pale, for what people read and write on: an answer being written, a study's state, its archive), `"ink"` (the tool's own dark block). Inside a study's frame or page it takes that study's colour; `ground` names one only where no study surrounds it. `bleed` runs it to both sides of a participant's sheet or a `PaperFrame`, with its words at the measure. Everything inside is drawn for it. | Colouring anything that is not a study's; a frame (`StudyFrame`, `ParticipantPage`). |
 | `GroundChoice` | The study's colour, chosen from the palette: swatches as one radio group. Every colour offered has passed the rule. The Protocol place shows it under the study's name; a change saves as a new version. | Any other choice (`Choice`). |
-| `ParticipantPage` | A participant's own page: Paper, on the study's colour. | A researcher's screen (`PaperFrame`). |
+| `ParticipantPage` | A participant's own page: Paper, with a block of the study's colour holding its quote (a band on a phone; from 1024 px a column that also carries the study's name, and then the page's heading of the name is for screen readers). `quote="close"` once the participant's words are kept. | A researcher's screen (`PaperFrame`). |
 | `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
 | `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
-| `PaperFrame` | The participant's page inside a researcher's screen, always Paper, named for a screen reader. | Framing anything else: rules, not boxes. |
+| `PaperFrame` | The participant's page inside a researcher's screen, always Paper, held in a frame of the study's colour with its quote, named for a screen reader. | Framing anything else. |
 | `Section` | A section of a place: a region named by its `h2`, set apart by space above and its title's weight, actions beside the title, the participant's page as `aside`. `fold` for a section a person does not need on every visit: it says what it holds in one line and opens in place. | A page's title (`PageHeading`). |
 | **Writing** | | |
 | `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls. The place owns the behaviour and the `data-focus` hooks. | A list of records (`Register`). |
-| `Field` | A labelled control on a ruled sheet one step lighter than the page. `voice="words"` for text a participant will read: serif while edited; a textarea grows with its text. A `select` is as wide as its options. | Search (`SearchField`). |
-| `Choice` | One of two to six short options (one to three words each), as an unboxed typographic underline strip, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
+| `Field` | A labelled control: a light flat field with a 2 px `ink-400` rule under it (3:1, so it reads as a field), an error bar when what was typed cannot be kept. `voice="words"` for text a participant will read: serif while edited; a textarea grows with its text. `opens` for a participant's answer: the field opens with the quote. A `select` is as wide as its options. | Search (`SearchField`). |
+| `Choice` | One of two to six short options (one to three words each), as an unboxed strip with a rule under the chosen one, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
 | `ChoiceList` | One of many, or options that need a sentence: a vertical radio list, grouped, each option with a description. A model, a speech setting. | Two to six short options (`Choice`). |
 | `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
 | `Gap` | Words that are missing, set beside a left dashed margin bar: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
-| `ActionBar` | The bar at the bottom of a long document while there is something to save: one sentence of state (`status`, spoken as it changes), then the actions. After an action its `outcome` ("Saved as version 2.") takes focus (law 14). Render it straight in the document's column (`className` for its margin), never in a wrapper of its own, or it cannot stick; it keeps its own measured height clear of whatever takes focus. | A short page: its buttons sit after its last field. |
+| `ActionBar` | The wash bar at the bottom of a long document while there is something to save: one sentence of state (`status`, spoken as it changes), then the actions. After an action its `outcome` ("Saved as version 2.") takes focus (law 14). Render it straight in the document's column (`className` for its margin), never in a wrapper of its own, or it cannot stick; it keeps its own measured height clear of whatever takes focus. | A short page: its buttons sit after its last field. |
 | **Reading** | | |
-| `Transcript`, `Turn` | A conversation. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
-| `Mark` | A passage inside a turn: by a person (filled with the marker), suggested by the model (open: a 2 px dashed bottom rail), kept or changed by a person (filled), removed (no mark). | Emphasis of any other kind. |
+| `Transcript`, `Turn` | A conversation. A participant's words hang the study's quote in the margin. Inside a `Transcript` each turn says its speaker to a screen reader (`speakerLabel` in the page's language); notes go in the margin, or below the words on a narrow screen. | Quoting a few words elsewhere (`Verbatim`). |
+| `Mark` | A passage inside a turn: by a person (a heavy rule of the marking ink over the study's wash), suggested by the model (open: a 2 px dashed rail where the rule will be), kept or changed by a person (marked), removed (no mark). | Emphasis of any other kind. |
 | `MarkedName` | A person's name under the marker, where they marked or wrote while reading: a memo's author, `RegisterRow markedBy`. | A name in any other role (`PersonLine`). |
 | `MarkNote` | A mark's note: the code, the byline (a name, "Suggested", "Kept by Ben Okafor"), the model's reason, actions, memos. `unlocated` for a quote not found in the transcript. | A memo with no passage (`Memo`). |
-| `Citation` | From a claim to the exact words and the question that drew them out, opening in place. | A link to a whole interview (`RegisterRow`). |
+| `Citation` | From a claim to the exact words and the question that drew them out, opening in place. The caller passes only the words, where they are, and the way there; the part hangs the study's quote before the words. | A link to a whole interview (`RegisterRow`). |
+| `UnlocatedQuote` | A quotation the model claims but the transcript does not show: "Interview 3 · Not found in the transcript", or `why="deleted"`, "Its interview has been deleted", then the claim in typed quotation marks, in sans, beside a dashed line, because nobody can stand behind it. `MarkNote unlocated` draws the same lines inside its own edge. | Words the transcript holds (`Citation`, `Verbatim`). |
 | `Code` | A code's name. `proposed` when the model proposes one the study does not have yet. | A status or a category of a study. |
 | `Memo` | A person's note, with their name and when. | Anything the model wrote. |
 | `Changes` | Two versions of one text under their labels ("Saved version (4)", "My draft"), the differing words struck or underlined and said as "removed" and "added". `voice="words"` for participant text. | Showing one version (`Verbatim`, `BlockList`). |
@@ -114,9 +119,9 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `Disclosure` | What a participant is told about the interview itself (a practice, a preview, synthetic), set beside a 4 px left dashed margin bar on `paper-2`: nobody stands behind it yet. | Researcher-only warnings (`Notice`). |
 
 **Atoms**: `Button` (primary: the one thing the screen is for — the only solid button slab; quiet: bold underlined ink with no box; text: compact underlined control inside a row; destructive: bold underlined error ink with the alert sign; disabled controls drop fill and underline to quiet ink with no box and no dashes), `QUIET_LINK` (shared quiet-action look for navigation links), `TextLink`
-(where a heading or row leads, "All interviews", in the look of a text action), `Label`, `Rule`, `Coordinate`, `Verbatim`, `Time`
+(where a heading or row leads, "All interviews", in the look of a text action), `Label`, `Coordinate`, `Verbatim`, `Time`
 (a `<time>` in the reader's locale), `Icon` (Lucide, 16 to 18 px, for an action only, never decoration),
-`ExternalLink`, `Page`, `Measure`, `Wordmark` (the tool's name, "Open" inside a pure-CSS `open-frame`, in `bar`/`entry`/`hero` sizes). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
+`Page`, `Measure`, `QuoteMark` (the quote, drawn: inline in sans or serif, hung before a study's name, in a field, or alone heading a block; `side="close"` only for kept words), `Wordmark` (the tool's quote and name, in `bar` and `hero` sizes). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
 `ENDING_WORDS`, `READING_WORDS`, `STUDY_STATE_WORDS`.
 
 The specimen shows each part and three composed screens: run `npm run dev` and open `/dev/system`.
@@ -160,11 +165,12 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 - Serif only through `Verbatim`, `Turn`, `Memo`, `Citation` and `Field voice="words"`.
 - The marker only through `Mark`, `MarkNote` and `MarkedName` (the `mark-made`, `mark-open` and `mark-name`
   looks); words being chosen for a mark take `mark-choosing`, anywhere. The dashed disclosure only in
-  `Disclosure`. A study's colour and its surfaces (`data-ground`, `data-surface`, `bg-study`,
-  `text-on-study`, `bleed-study`, `swatch`, `var(--mark)` and the like) only inside the parts.
+  `Disclosure`. A study's colour and its surfaces (`data-ground`, `data-surface`, `border-study`,
+  `text-study-name`, `swatch`, `var(--mark)` and the like) only inside the parts; a screen asks for a
+  block with `Ground`. The study's quote hung before a participant's words (`quote-hang`) only through
+  `Turn` and `Verbatim hang`, which `Citation` uses.
 - A study's colour is decided by one function, `studyGround(studyId, protocol.ground)`
   (`src/lib/protocol/ground.ts`); `groundOf` is not called anywhere else.
-- No success colour.
 - Nothing turns the focus outline off (`outline-none`, `outline-hidden`, `outline-0`): the global
   `:focus-visible` rule draws it on every part and place. (In Tailwind 4 `outline-none` sets the style,
   and a later `focus-visible:outline-[3px]` only the width, so nothing drew.)
@@ -182,9 +188,10 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 7. Controls open on the active row only.
 8. Each place has its own title and `h1`, and focus lands on it.
 9. Mono only for machine facts.
-10. Space over rules; no boxes, no shadow, no radius; a line only where two things would read as one.
+10. Blocks and space separate; no boxes, no shadow, no radius, no line that only divides. A line says a
+    state: the current place, what needs you, what is open, what failed.
 11. Only say what is known.
-12. A participant's page is Paper, on its study's colour.
+12. A participant's page is Paper, with its study's colour as a block, never behind their words.
 13. A label names a field in one to four words ("Unfinished interviews"). A question or a sentence is the section's intro, not a label in capitals.
 14. After an action, focus lands on the sentence that says what happened, and that sentence is not also in a live region, so it is heard once. `ActionBar` (its `outcome`) and `ConfirmInPlace` (a sentence returned from `onConfirm`) do this; a place that says an outcome elsewhere moves focus to it the same way. When no sentence follows, focus returns to what was acted on; a place whose action removes it moves focus itself. Focus that follows a reply moves in the change that draws it (`useFocusNext`), never a moment later with focus left on the page.
 

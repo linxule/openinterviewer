@@ -1,14 +1,12 @@
 // Atoms
-export { Button, QUIET_LINK, TextLink, type ButtonProps } from './Button'
+export { Button, PRIMARY_LINK, PRIMARY_LOOK, QUIET_LINK, TextLink, type ButtonProps } from './Button'
 export { Label } from './Label'
-export { Rule, type RuleProps } from './Rule'
 export { Coordinate } from './Coordinate'
 export { Verbatim, type VerbatimProps } from './Verbatim'
 export { Time, type TimeProps } from './Time'
 export { Icon, type IconName, type IconProps } from './Icon'
-export { ExternalLink, type ExternalLinkProps } from './ExternalLink'
 export { Page, Measure } from './Page'
-export { Field, type FieldProps } from './Field'
+export { CONTROL, Field, type FieldProps } from './Field'
 
 // Frame
 export { StudyFrame, PageHeading, type StudyFrameProps, type PageHeadingProps } from './StudyFrame'
@@ -18,6 +16,7 @@ export { GROUNDS, groundOf, studyGround, nextGround, isGround, type Ground as Gr
 export { GROUND_COLOURS, GROUND_WORDS } from './grounds'
 export { GroundChoice, type GroundChoiceProps } from './GroundChoice'
 export { Wordmark } from './Wordmark'
+export { QuoteMark } from './Quote'
 
 // Writing
 export { BlockList, Block, type BlockListProps, type BlockProps } from './Block'
@@ -30,6 +29,7 @@ export { SearchField, type SearchFieldProps } from './Search'
 export { Transcript, Turn, type TurnProps } from './Turn'
 export { Mark, MarkNote, MarkedName, type MarkedBy, type MarkProps, type MarkNoteProps } from './Mark'
 export { Citation, type CitationProps } from './Citation'
+export { UnlocatedQuote, type UnlocatedWhy } from './Unlocated'
 export { Code, type CodeProps } from './Code'
 export { Memo, type MemoProps } from './Memo'
 
@@ -40,7 +40,7 @@ export {
   PersonLine,
   Register,
   RegisterRow,
-  StudyRow,
+  Shelf, StudyRow,
   Empty,
   LinkLine,
   LinkMade,
@@ -64,6 +64,3 @@ export { Disclosure, type DisclosureProps } from './Disclosure'
 
 // Words
 export { PLACES, ROLE_WORDS, ENDING_WORDS, READING_WORDS, STUDY_STATE_WORDS, placeTitle, type Place } from './words'
-
-// Retiring with the 5.x screens that use it (StudyDetail, InterviewDetail): places are links, not tabs.
-export { Tabs, type TabItem, type TabsProps } from './Tabs'

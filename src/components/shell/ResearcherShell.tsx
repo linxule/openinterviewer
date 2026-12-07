@@ -181,7 +181,7 @@ function AccountMenu({
   };
 
   return (
-    <Sheet id="researcher-account-menu" role="region" aria-label={PeopleStrings.account.menuLabel} className="border-t border-ink-300 py-4">
+    <Sheet id="researcher-account-menu" role="region" aria-label={PeopleStrings.account.menuLabel} className="py-4">
       <Page className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <p className="text-meta text-ink-700">{PeopleStrings.account.signedInAs(person.email)}</p>

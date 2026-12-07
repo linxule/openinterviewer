@@ -10,6 +10,7 @@ import { useTitle } from '@/components/shell/title';
 import {
   Button,
   Choice,
+  CONTROL,
   ConfirmInPlace,
   Empty,
   Facts,
@@ -22,12 +23,13 @@ import {
   Register,
   STUDY_STATE_WORDS,
   Section,
-  StudyRow,
+  Shelf, StudyRow,
   TextLink,
   placeTitle,
   useFocusNext,
   useRowName,
 } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import type { ProjectView, StudySummary } from '@/lib/storage/methods';
 import type { PeoplePort } from './port';
@@ -742,7 +744,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
           actions={studies.length > 0 ? newStudyAction : undefined}
         >
           {studies.length > 0 ? (
-            <Register label={S.studies.heading}>
+            <Shelf label={S.studies.heading}>
               {studies.map((study) => (
                 <StudyRow
                   key={study.id}
@@ -756,7 +758,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
                   ]}
                 />
               ))}
-            </Register>
+            </Shelf>
           ) : (
             <Empty action={newStudyAction}>{S.studies.empty}</Empty>
           )}
@@ -819,7 +821,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
 
       {isMember ? (
         <Section id="people" title={S.people.heading}>
-          <ul aria-label={S.people.listLabel} className="divide-y divide-ink-300">
+          <ul aria-label={S.people.listLabel}>
             {members.map((member) => (
               <PersonLine
                 key={member.person.id}
@@ -894,7 +896,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
                     readOnly
                     value={invited.url}
                     onFocus={(event) => event.currentTarget.select()}
-                    className="mt-3 w-full border-0 border-b-2 border-ink-900 bg-paper-2 px-3 py-2 font-mono text-coord text-ink-900"
+                    className={cn(CONTROL, 'mt-3 w-full font-mono text-coord')}
                   />
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <Button type="button" variant="primary" onClick={() => void copyInviteUrl(invited.url)}>

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button, Facts, LinkLine, LinkMade, Section, VersionLine, useFocusNext } from '@/components/ui';
+import { Button, Ground, LinkLine, LinkMade, Section, VersionLine, useFocusNext } from '@/components/ui';
 import { DemoInterviewRegister, MayaInvite } from './InterviewRegister';
 import { DEMO_RESEARCHER } from './study';
 import type { DemoSession } from './useDemo';
@@ -14,15 +14,12 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
 
   return (
     <>
-      <Section id="demo-research-question" title="Research question">
-        <p className="max-w-measure text-prose text-ink-900">{protocol.researchQuestion}</p>
+      <Ground tone="wash" className="max-w-[44rem] space-y-3 p-6 font-sans sm:p-8">
+        <p className="max-w-[24ch] text-balance text-heading text-ink-900 sm:text-title">
+          {`${interviews.length} interviews: ${complete} complete${finished > 0 ? `, ${finished} ended with Finish` : ''}.`}
+        </p>
         <VersionLine version={version.number} by={DEMO_RESEARCHER} at={version.at} />
-        <Facts items={[
-          `${interviews.length} interviews`,
-          `${complete} complete`,
-          finished > 0 && `${finished} ended with Finish`,
-        ]} />
-        <div className="flex flex-wrap items-baseline gap-x-5">
+        <div className="flex flex-wrap items-baseline gap-x-5 pt-2">
           <Button type="button" variant="quiet" onClick={() => {
             focusOutcome(null);
             setShowCollectionOutcome(true);
@@ -31,9 +28,12 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
             {collecting ? 'Pause collection' : 'Resume collection'}
           </Button>
           {showCollectionOutcome ? (
-            <p ref={outcome} tabIndex={-1}>{collecting ? 'Collection resumed.' : 'Collection paused.'}</p>
+            <p ref={outcome} tabIndex={-1} className="text-body text-ink-900">{collecting ? 'Collection resumed.' : 'Collection paused.'}</p>
           ) : null}
         </div>
+      </Ground>
+      <Section id="demo-research-question" title="Research question">
+        <p className="max-w-measure text-prose text-ink-900">{protocol.researchQuestion}</p>
       </Section>
       <DemoParticipantLinks demo={demo} />
       <Section id="demo-kept-interviews" title="Kept interviews">

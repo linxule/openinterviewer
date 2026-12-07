@@ -102,7 +102,7 @@ function ModelChooser({ legend, value, onChoose, onDone }: {
     onChoose({ provider, model });
   };
   return (
-    <div className="mt-2 space-y-3 border-l border-ink-300 pl-4">
+    <div className="mt-2 space-y-3 pl-4">
       <ChoiceList
         legend={legend}
         hideLegend

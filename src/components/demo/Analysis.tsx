@@ -91,7 +91,7 @@ function CodeMatrix({ interviews, codebook }: {
       <table className="w-full border-collapse text-meta">
         <caption className="sr-only">Code-by-interview matrix</caption>
         <thead>
-          <tr className="border-b border-ink-400 text-ink-900">
+          <tr className="text-ink-900">
             <th scope="col" className="py-2 pr-6 text-left">Code</th>
             {interviews.map(({ number }) => (
               <th key={number} scope="col" className="whitespace-nowrap px-4 py-2 text-right">Interview {number}</th>
@@ -100,7 +100,7 @@ function CodeMatrix({ interviews, codebook }: {
         </thead>
         <tbody>
           {Array.from(codes, (code) => (
-            <tr key={code} className="border-b border-ink-300">
+            <tr key={code}>
               <th scope="row" className="whitespace-nowrap py-3 pr-6 text-left"><Code label={code} proposed={!codebook.includes(code)} /></th>
               {passages.map((items, index) => (
                 <td key={interviews[index].number} className="px-4 py-3 text-right">

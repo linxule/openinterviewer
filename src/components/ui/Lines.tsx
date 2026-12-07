@@ -4,12 +4,14 @@ import Link from 'next/link'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProjectRole } from '@/lib/people/types'
 import { cn } from '@/lib/cn'
+import { CONTROL } from './Field'
 import { Button } from './Button'
 import { RowName } from './ConfirmInPlace'
 import { Ground } from './Ground'
 import type { Ground as GroundName } from '@/lib/protocol/ground'
 import { MarkedName } from './Mark'
 import { Time } from './Time'
+import { QuoteMark } from './Quote'
 import { Verbatim } from './Verbatim'
 import { ROLE_WORDS } from './words'
 
@@ -140,29 +142,43 @@ export interface StudyRowProps {
   href: string
   /** The study's name, in the researcher's words. */
   name: string
-  /** The study's colour: its stored choice, or `groundOf(studyId)`. */
+  /** The study's colour, from `studyGround(studyId, protocol.ground)`. */
   ground: GroundName
   /** Short facts, joined with " · ": "Taking participants", "41 interviews". */
   facts?: readonly ReactNode[]
 }
 
 /**
- * One study in a list of studies: a band of its own colour, its name large in
- * the researcher's serif, its facts beside it. One row, one link. Stacked,
- * the rows of a project are a shelf a researcher reads by colour. In Night
- * the band is the night sheet and the name is set in the study's ink.
+ * The studies of a project, as blocks of their colours: one column on a
+ * phone, two from 768 px, set close so the colours read as one shelf.
+ */
+export function Shelf({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <ul aria-label={label} className={cn('grid gap-1.5 md:grid-cols-2', className)}>
+      {children}
+    </ul>
+  )
+}
+
+/**
+ * One study on a shelf: a block of its colour, its quote at the head in the
+ * colour's own deep tone, its name in the researcher's serif at the foot, and
+ * its facts under the name. One block, one link.
  */
 export function StudyRow({ href, name, ground, facts = [] }: StudyRowProps) {
   return (
-    <Ground as="li" ground={ground} className="border-l-[6px] border-study">
+    <Ground as="li" ground={ground} className="flex">
       <Link
         href={href}
-        className="group flex flex-col gap-3 px-5 pb-5 pt-9 font-sans outline-offset-[-3px] sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:px-7 sm:pb-6 sm:pt-12"
+        className="group flex min-h-56 w-full flex-col justify-between gap-8 p-5 font-sans outline-offset-[-3px] sm:min-h-64 sm:p-7"
       >
-        <Verbatim as="span" size="shelf" className="max-w-[20ch] text-study-name group-hover:underline group-hover:decoration-[3px] group-hover:underline-offset-[0.14em]">
-          {name}
-        </Verbatim>
-        <Facts items={facts} className="shrink-0 font-semibold" />
+        <QuoteMark size="block" className="text-[2.75rem] sm:text-[3.5rem]" />
+        <span className="flex flex-col gap-3">
+          <Verbatim as="span" size="shelf" className="max-w-[18ch] text-balance text-study-name group-hover:underline group-hover:decoration-2 group-hover:underline-offset-[0.16em]">
+            {name}
+          </Verbatim>
+          <Facts items={facts} className="font-semibold" />
+        </span>
       </Link>
     </Ground>
   )
@@ -254,7 +270,7 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
         readOnly
         value={url}
         onFocus={(event) => event.currentTarget.select()}
-        className="mt-3 w-full border-0 border-b-2 border-ink-900 bg-paper-2 px-3 py-2 font-mono text-coord text-ink-900"
+        className={cn(CONTROL, 'mt-3 w-full font-mono text-coord')}
       />
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Button variant="primary" type="button" onClick={copy}>

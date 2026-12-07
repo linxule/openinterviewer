@@ -15,7 +15,6 @@ import {
 } from './context';
 
 export const STUDY_ID = /^[A-Za-z0-9-]{1,128}$/;
-export const INTERVIEW_ID = /^[A-Za-z0-9_-]{1,120}$/;
 /** Measured ceiling for one assembled SQLite row; the platform limit is 2 MB. */
 export const MAX_ROW_BYTES = 1_900_000;
 /**

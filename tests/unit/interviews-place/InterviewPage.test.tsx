@@ -233,7 +233,7 @@ describe('the interview page', () => {
     fireEvent.click(first);
     const cited = within(index).getByRole('region', { name: 't.4' });
     expect(within(cited).getByText('How did you first come to use an AI tool in a lesson?')).toBeInTheDocument();
-    expect(within(cited).getByText('“It was for marking essays, honestly. I hadn’t planned it at all.”')).toBeInTheDocument();
+    expect(within(cited).getByText('It was for marking essays, honestly. I hadn’t planned it at all.')).toBeInTheDocument();
     expect(within(cited).getByText('Interview 12 · turn 4')).toBeInTheDocument();
 
     fireEvent.click(within(cited).getByRole('button', { name: 'Show in the transcript' }));

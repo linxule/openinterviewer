@@ -1,7 +1,7 @@
 export const PREVIEW_HEADER = 'X-OpenInterviewer-Preview';
 export const PARTICIPANT_SESSION_HEADER = 'X-OpenInterviewer-Participant-Session';
-// Must stay equal to auth.ts PARTICIPANT_SESSION_HANDLE_PATTERN (do not import from auth
-// if that pulls server-only jose into a client bundle). Lock with a shared test.
+// The one definition of the header and the handle: the browser sends them and the
+// server reads them. This module imports nothing, so a client bundle may load it.
 export const PARTICIPANT_SESSION_HANDLE_PATTERN = /^[a-zA-Z0-9_-]{16,128}$/;
 
 export function buildParticipantOrPreviewHeaders(input: {

@@ -9,6 +9,9 @@
 import type { Actor } from '../people/types';
 import type { ExplorationStorePort, FollowupDraftStorePort } from '../exploration/types';
 
+/** An Idempotency-Key a client sends with a paid or mutating request: the one rule, on both sides of the RPC. */
+export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
+
 export const MAINTENANCE_STATES = ['open', 'draining', 'frozen', 'recovery'] as const;
 export type MaintenanceState = (typeof MAINTENANCE_STATES)[number];
 

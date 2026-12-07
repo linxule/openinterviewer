@@ -12,7 +12,6 @@ import {
   getParticipantSigningSecret,
   PARTICIPANT_AUDIENCE,
   PARTICIPANT_SESSION_COOKIE_NAME,
-  PARTICIPANT_SESSION_HEADER_NAME,
   PARTICIPANT_TOKEN_TYPE,
   TOKEN_ISSUER,
 } from '@/lib/auth';
@@ -28,7 +27,7 @@ import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import type { Budget, Held, WorkspaceMethods } from '@/lib/storage/methods';
 import { durableWorkspaceSettings, WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
 import { linkStorageFailureResponse } from '@/lib/storeResponses';
-import { PARTICIPANT_SESSION_HANDLE_PATTERN } from '@/services/participantHeaders';
+import { PARTICIPANT_SESSION_HANDLE_PATTERN, PARTICIPANT_SESSION_HEADER } from '@/services/participantHeaders';
 import type { ShownTurn } from '@/services/participantApi';
 
 const NO_STORE = { 'Cache-Control': 'no-store' } as const;
@@ -206,7 +205,7 @@ async function sessionFrom(token: string, handle: string): Promise<ParticipantSe
 
 /** The session the request's handle and cookie name together, or null. */
 export async function participantSession(request: Request): Promise<ParticipantSession | null> {
-  const handle = request.headers.get(PARTICIPANT_SESSION_HEADER_NAME);
+  const handle = request.headers.get(PARTICIPANT_SESSION_HEADER);
   if (handle === null || !PARTICIPANT_SESSION_HANDLE_PATTERN.test(handle)) return null;
   const token = getCookieValue(request, getParticipantSessionCookieName(handle));
   return token === null ? null : sessionFrom(token, handle);

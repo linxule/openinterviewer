@@ -32,11 +32,11 @@ import {
   getParticipantSessionCookieName,
   getParticipantSigningSecret,
   PARTICIPANT_AUDIENCE,
-  PARTICIPANT_SESSION_HEADER_NAME,
   PARTICIPANT_TOKEN_TYPE,
   TOKEN_ISSUER,
 } from '@/lib/auth';
 import type { Session, Turn } from '@/lib/conversation/types';
+import { PARTICIPANT_SESSION_HEADER } from '@/services/participantHeaders';
 import { hmacSha256Hex } from '@/lib/digest';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
 import { getParticipantRateLimitCounters } from '@/lib/rateLimit';
@@ -146,7 +146,7 @@ async function startedSession() {
   const { handle } = await response.json();
   const cookie = response.headers.get('set-cookie')!.split(';')[0];
   workspace.calls.length = 0;
-  return { handle: handle as string, cookie, headers: { Cookie: cookie, [PARTICIPANT_SESSION_HEADER_NAME]: handle as string } };
+  return { handle: handle as string, cookie, headers: { Cookie: cookie, [PARTICIPANT_SESSION_HEADER]: handle as string } };
 }
 
 describe('POST /p/api/enter', () => {
@@ -382,13 +382,13 @@ describe('POST /p/api/turn', () => {
   });
 
   it.each([
-    ['no cookie', (session: { handle: string }) => ({ [PARTICIPANT_SESSION_HEADER_NAME]: session.handle })],
+    ['no cookie', (session: { handle: string }) => ({ [PARTICIPANT_SESSION_HEADER]: session.handle })],
     ['no handle', (session: { cookie: string }) => ({ Cookie: session.cookie })],
     // The cookie is renamed with the handle: only the handle signed into the token tells them apart.
     ['another session\'s handle', (session: { cookie: string }) => {
       const other = '11111111-2222-4333-8444-555555555555';
       const token = session.cookie.slice(session.cookie.indexOf('=') + 1);
-      return { Cookie: `${getParticipantSessionCookieName(other)}=${token}`, [PARTICIPANT_SESSION_HEADER_NAME]: other };
+      return { Cookie: `${getParticipantSessionCookieName(other)}=${token}`, [PARTICIPANT_SESSION_HEADER]: other };
     }],
   ])('refuses a request with %s before the store is asked', async (_name, headersOf) => {
     const session = await startedSession();
@@ -406,7 +406,7 @@ describe('POST /p/api/turn', () => {
 
     const response = await turnPOST(post('/p/api/turn', { kind: 'opening' }, {
       Cookie: `${getParticipantSessionCookieName(handle)}=${token}`,
-      [PARTICIPANT_SESSION_HEADER_NAME]: handle,
+      [PARTICIPANT_SESSION_HEADER]: handle,
     }));
 
     expect(response.status).toBe(401);

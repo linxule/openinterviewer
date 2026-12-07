@@ -9,8 +9,6 @@ import {
   type DatasetManifest,
   type DatasetSelection,
   type ExplorationAnswer,
-  type ExplorationProviderPayload,
-  type ExplorationQuoteClaim,
   type ExplorationReservation,
   type ExplorationResponse,
   type FailExplorationInput,
@@ -93,12 +91,6 @@ export function isDatasetSelection(value: unknown): value is DatasetSelection {
   return true;
 }
 
-/** null signals invalid input; an empty selection intentionally selects all. */
-export function parseDatasetSelection(value: unknown): DatasetSelection | null {
-  if (!isDatasetSelection(value)) return null;
-  return structuredClone(value);
-}
-
 export function isDatasetManifest(value: unknown): value is DatasetManifest {
   if (!record(value) || !closed(value, [
     'studyId', 'selection', 'sources', 'totalSaved', 'selectedCount', 'excludedCount',
@@ -127,10 +119,6 @@ export function isDatasetManifest(value: unknown): value is DatasetManifest {
   return serializedBytes(value) <= 256 * 1024;
 }
 
-export function parseDatasetManifest(value: unknown): DatasetManifest | null {
-  return isDatasetManifest(value) ? structuredClone(value) : null;
-}
-
 /** The provenance rule of `validateProvenance`, on an exploration answer's field names. */
 export function isProviderExecution(value: unknown): value is RecordedExecution {
   return record(value) && closed(value, ['provider', 'requestedModel', 'model', 'routedProvider', 'aiTransport'])
@@ -142,12 +130,6 @@ function isEvidenceRef(value: unknown): value is EvidenceRef {
   return record(value) && closed(value, ['quote', 'turnIndex', 'interviewId'])
     && text(value.quote, 2_000) && integer(value.turnIndex, 1, 100_000)
     && (value.interviewId === undefined || isExplorationId(value.interviewId));
-}
-
-export function isExplorationQuoteClaim(value: unknown): value is ExplorationQuoteClaim {
-  return record(value) && closed(value, ['quote', 'turnIndex', 'interviewIndex'])
-    && text(value.quote, 2_000) && integer(value.turnIndex, 1, 100_000)
-    && integer(value.interviewIndex, 1, MAX_EXPLORATION_SELECTED_INTERVIEWS);
 }
 
 function response<Ref>(value: unknown, isRef: (input: unknown) => input is Ref): value is ExplorationResponse<Ref> {
@@ -165,10 +147,6 @@ function response<Ref>(value: unknown, isRef: (input: unknown) => input is Ref):
 
 export function isExplorationResponse(value: unknown): value is ExplorationResponse {
   return response(value, isEvidenceRef);
-}
-
-export function isExplorationProviderPayload(value: unknown): value is ExplorationProviderPayload {
-  return response(value, isExplorationQuoteClaim);
 }
 
 type AnswerIdentity = Pick<ExplorationAnswer, 'studyId' | 'id' | 'requestFingerprint' | 'createdAt' | 'updatedAt' | 'status'>;

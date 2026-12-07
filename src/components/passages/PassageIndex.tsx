@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Citation, Code as CodePart, Coordinate, Section } from '@/components/ui';
+import { Button, Citation, Code as CodePart, Section } from '@/components/ui';
 import { questionBefore } from '@/components/interviews/transcript';
 import type { TranscriptTurn } from '@/lib/reading/locate';
 import type { Code } from '@/lib/protocol/types';
@@ -46,7 +46,7 @@ export function PassageIndex({ shown, codebook, transcript, number, onShow, clas
     <Section id="passages" title={S.index.title} className={className}>
       <ul className="font-sans">
         {[...rows.entries()].map(([key, row]) => (
-          <li key={key} className="border-b border-ink-200 py-3 text-body first:border-t">
+          <li key={key} className="py-3 text-body">
             {row.code ? <CodePart label={row.code.label} proposed={row.code.proposed} /> : <span className="text-ink-500">{S.index.noCode}</span>}
             {row.passages.map(({ passage }) => {
               const turn = passage.span!.turn;
@@ -58,11 +58,10 @@ export function PassageIndex({ shown, codebook, transcript, number, onShow, clas
                   open={open === passage.id}
                   onOpenChange={(next) => setOpen(next ? passage.id : null)}
                   className="ml-2"
-                >
-                  <span className="block text-words text-ink-900">{`“${passage.text}”`}</span>
-                  <Coordinate className="mt-2 block">{S.index.coordinate(number, turn)}</Coordinate>
-                  <Button variant="text" className="-ml-1 mt-1" onClick={() => onShow(turn)}>{S.index.show}</Button>
-                </Citation>
+                  words={passage.text}
+                  where={S.index.coordinate(number, turn)}
+                  action={<Button variant="text" onClick={() => onShow(turn)}>{S.index.show}</Button>}
+                />
               );
             })}
           </li>

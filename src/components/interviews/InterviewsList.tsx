@@ -114,7 +114,7 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
             <>
               <Button variant="text" className="-ml-1" onClick={clear}>{S.list.clear}</Button>
               {matches.length > 0 ? (
-                <ul aria-label={S.list.matchesLabel} className="mt-2 border-t border-ink-300">
+                <ul aria-label={S.list.matchesLabel} className="mt-2">
                   {matches.map((match) => <MatchRow key={match.interview.id} match={match} href={`${href}/${match.interview.number}`} />)}
                 </ul>
               ) : null}
@@ -147,7 +147,7 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
 function MatchRow({ match, href }: { match: Match; href: string }) {
   const { interview } = match;
   return (
-    <li className="border-b border-ink-200 py-3 font-sans">
+    <li className="py-3 font-sans">
       <Link href={href} className="group flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
         <span className="text-body font-medium text-ink-900 group-hover:text-action">{S.interview(interview.number)}</span>
         <Facts

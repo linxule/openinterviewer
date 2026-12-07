@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { UnlocatedLines } from './Unlocated'
 
 /**
  * Who stands behind a marked passage. A person's mark is theirs. The model's
@@ -106,10 +107,9 @@ export function MarkNote({ by, code, reason, unlocated, actions, children }: Mar
         {byline(by)}
       </p>
       {unlocated !== undefined ? (
-        <>
-          <p className="mt-1 text-meta text-ink-500">Not found in the transcript</p>
-          <p className="mt-1 text-body text-ink-700">{`“${unlocated}”`}</p>
-        </>
+        <div className="mt-1">
+          <UnlocatedLines quote={unlocated} />
+        </div>
       ) : null}
       {reason ? <p className="mt-1 text-meta text-ink-500">{reason}</p> : null}
       {children ? <div className="mt-3 space-y-3">{children}</div> : null}
