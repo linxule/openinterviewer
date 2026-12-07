@@ -237,7 +237,7 @@ describe('a new study', () => {
     const taken = listed.studies.map((study) => study.ground);
     renderPage(<NewStudy projectId="teachers-and-ai" onSaved={() => {}} />, ports);
     await landedOn('New study');
-    const checked = screen.getAllByRole('radio').filter((radio) => (radio as HTMLInputElement).checked);
+    const checked = within(screen.getByRole('group', { name: 'Colour' })).getAllByRole('radio').filter((radio) => (radio as HTMLInputElement).checked);
     expect(checked.map((radio) => (radio as HTMLInputElement).value)).toEqual([nextGround(taken)]);
     expect(taken).not.toContain(nextGround(taken));
   });

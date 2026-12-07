@@ -34,11 +34,11 @@ describe('Night theme isolation from /p/* participant pages (Slice 25)', () => {
       </PortsProvider>,
     );
 
-    const toggle = screen.getByRole('button', { name: 'Night' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    const night = screen.getByRole('radio', { name: 'Night' });
+    expect(night).not.toBeChecked();
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(night);
+    expect(night).toBeChecked();
     expect(localStorage.getItem('oi-theme')).toBe('night');
 
     const scope = researcher.container.querySelector('[data-researcher-scope]');

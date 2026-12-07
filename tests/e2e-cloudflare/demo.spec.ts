@@ -114,7 +114,12 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await place('Protocol');
   const researcher = page.locator('[data-researcher-scope]');
   const preview = page.getByRole('region', { name: 'What a participant reads' });
-  await page.getByRole('button', { name: 'Night' }).click();
+  // One mark per meaning: the current place and the chosen colour are each a bar, never also underlined.
+  for (const chosen of [studyNav.getByRole('button', { name: 'Protocol', exact: true }), page.locator('label', { has: page.getByRole('radio', { name: 'Teal' }) })]) {
+    await expect(chosen).toHaveCSS('text-decoration-line', 'none');
+    await expect(chosen).toHaveCSS('border-bottom-width', '3px');
+  }
+  await page.getByText('Night', { exact: true }).click();
   await expect(researcher).toHaveAttribute('data-theme', 'night');
   await expect(researcher.locator('[data-surface="sheet"]').first()).toHaveCSS('background-color', 'rgb(14, 14, 14)');
   await expect(preview).toHaveAttribute('data-theme', 'paper');
@@ -153,7 +158,7 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await page.getByTestId('demo-side-researcher').click();
   await expect(page.getByText('Version 1')).toBeVisible();
   await expect(page.getByText(/3 complete/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('radio', { name: 'Paper' })).toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem('oi-theme'))).toBeNull();
 
   expect(apiRequests).toEqual([]);

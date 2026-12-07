@@ -83,13 +83,13 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `GroundChoice` | The study's colour, chosen from the palette: swatches as one radio group. Every colour offered has passed the rule. The Protocol place shows it under the study's name; a change saves as a new version. | Any other choice (`Choice`). |
 | `ParticipantPage` | A participant's own page: Paper, with a block of the study's colour holding its quote (a band on a phone; once the page itself is 1024 px wide, a column that also carries the study's name, and then the page's heading of the name is for screen readers: `@5xl:sr-only`, a container query, so a page shown beside another stays a band). `quote="close"` once the participant's words are kept. | A researcher's screen (`PaperFrame`). |
 | `PageHeading` | A page's one `h1`, focused when the page arrives, with the page's actions beside it. Studies, a project, Installation. | A section inside a page (an `h2` in `text-heading`). |
-| `ResearcherScope`, `NightToggle` | Once, in the researcher layout. Night reaches only inside the scope; the toggle is a pressed button, "Night". | Any participant page. |
+| `ResearcherScope`, `ThemeChoice` | Once, in the researcher layout. Night reaches only inside the scope; the choice is two segments, Paper and Night, one radio group. | Any participant page. |
 | `PaperFrame` | The participant's page inside a researcher's screen, always Paper, held in a frame of the study's colour with its quote, named for a screen reader. | Framing anything else. |
 | `Section` | A section of a place: a region named by its `h2`, set apart by space above and its title's weight, actions beside the title, the participant's page as `aside`. `fold` for a section a person does not need on every visit: it says what it holds in one line and opens in place. | A page's title (`PageHeading`). |
 | **Writing** | | |
 | `BlockList`, `Block` | An ordered document a researcher composes. Chrome only: the number, the closed row as one button, the open row as a named group with its controls. The place owns the behaviour and the `data-focus` hooks. | A list of records (`Register`). |
 | `Field` | A labelled control: a light flat field with a 2 px `ink-400` rule under it (3:1, so it reads as a field), an error bar when what was typed cannot be kept. `voice="words"` for text a participant will read: serif while edited; a textarea grows with its text. `opens` for a participant's answer: the field opens with the quote. A `select` is as wide as its options. | Search (`SearchField`). |
-| `Choice` | One of two to six short options (one to three words each), as an unboxed strip with a rule under the chosen one, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
+| `Choice` | One of two to six short options (one to three words each), as an unboxed strip of segments, radio buttons underneath. | Options that need a sentence, or more than six (`ChoiceList`). |
 | `ChoiceList` | One of many, or options that need a sentence: a vertical radio list, grouped, each option with a description. A model, a speech setting. | Two to six short options (`Choice`). |
 | `SearchField` | A search the person submits: a search landmark, the field, Search, and what matched in words. It never picks one match. | Filtering a short list as you type. |
 | `Gap` | Words that are missing, set beside a left dashed margin bar: "No French text for this block". Researcher screens, including the participant's page in a `PaperFrame`; never a live participant page. | A whole empty place (`Empty`). |
@@ -189,7 +189,9 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 8. Each place has its own title and `h1`, and focus lands on it.
 9. Mono only for machine facts.
 10. Blocks and space separate; no boxes, no shadow, no radius, no line that only divides. A line says a
-    state: the current place, what needs you, what is open, what failed.
+    state: the current place, what needs you, what is open, what failed. The current or chosen one of a set
+    is bold over a bar (`segment`, which `Choice`, `GroundChoice`, `ThemeChoice` and the places use) and
+    never also underlined, because an underline says "go here" and choosing it again does nothing.
 11. Only say what is known.
 12. A participant's page is Paper, with its study's colour as a block, never behind their words.
 13. A label names a field in one to four words ("Unfinished interviews"). A question or a sentence is the section's intro, not a label in capitals.

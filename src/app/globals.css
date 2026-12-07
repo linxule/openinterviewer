@@ -567,6 +567,59 @@
 }
 
 /*
+  One of a set: a place, an option, a side. The current or chosen one is bold
+  over a bar in its own ink; the others carry no mark until the pointer is on
+  them, when the bar shows in a lighter tone. A segment is never underlined:
+  a bar says "this one", an underline says "go here", and choosing the chosen
+  one again does nothing. The state is read from the markup (`aria-current`,
+  or a checked radio inside), so the look cannot disagree with what a screen
+  reader hears. Where the system's colours replace the page's, the bar is the
+  system's text colour and the other segments' bars stay clear.
+*/
+@utility segment {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  border-bottom: 3px solid transparent;
+  text-decoration-line: none;
+  cursor: pointer;
+  transition-property: color, border-color;
+  transition-duration: 150ms;
+
+  @media (width >= 48rem) {
+    min-height: 2.5rem;
+  }
+
+  &:hover {
+    border-bottom-color: color-mix(in srgb, currentColor 40%, transparent);
+  }
+
+  &:is([aria-current]:not([aria-current='false']), :has(> input:checked)) {
+    border-bottom-color: currentColor;
+    font-weight: 700;
+  }
+
+  /*
+    Forced colours paint a clear border in the text colour, so the others' bars
+    are set to the page's own. A swatch keeps its colours there (it is what is
+    being chosen), bar included.
+  */
+  @media (forced-colors: active) {
+    &:not(.swatch) {
+      border-bottom-color: Canvas;
+    }
+
+    &:not(.swatch):hover {
+      border-bottom-color: GrayText;
+    }
+
+    &:not(.swatch):is([aria-current]:not([aria-current='false']), :has(> input:checked)) {
+      border-bottom-color: CanvasText;
+    }
+  }
+}
+
+/*
   What a part needs from the page round it, said once here so no place has to
   know it. The bar at the head of a study's sheet stays in the window, so
   whatever takes focus scrolls to below it, and the bar at the foot of a

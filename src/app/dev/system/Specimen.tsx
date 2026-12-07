@@ -34,7 +34,7 @@ import {
   Mark,
   MarkNote,
   Memo,
-  NightToggle,
+  ThemeChoice,
   Notice,
   Page,
   PaperFrame,
@@ -79,7 +79,7 @@ export function Specimen() {
           <Wordmark />
           <span className="flex items-center gap-4 text-meta text-ink-500">
             <span>Ana Silva</span>
-            <NightToggle />
+            <ThemeChoice />
           </span>
         </Page>
       </div>

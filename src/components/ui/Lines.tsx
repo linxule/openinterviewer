@@ -97,8 +97,9 @@ export function Register({ label, children, className }: RegisterProps) {
   )
 }
 
-export interface RegisterRowProps {
-  href: string
+export type RegisterRowProps = ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void }) & {
+  /** For a place that moves focus to this row. */
+  id?: string
   title: ReactNode
   /** Short facts, joined with " · ". */
   facts?: readonly ReactNode[]
@@ -110,30 +111,37 @@ export interface RegisterRowProps {
   markedBy?: readonly string[]
 }
 
-/** One row, one link: its title, who has marked it, then its facts. Everything else is inside it. */
-export function RegisterRow({ href, title, facts = [], markedBy = [] }: RegisterRowProps) {
+/**
+ * One row, one link (or one button, for a row that opens in place): its
+ * title, underlined, who has marked it, then its facts. Everything else is
+ * inside it, and only the title carries the underline.
+ */
+export function RegisterRow({ href, onSelect, id, title, facts = [], markedBy = [] }: RegisterRowProps) {
+  const className = 'group -mx-3 flex w-[calc(100%+1.5rem)] flex-col items-start gap-0.5 px-3 py-3 text-left font-sans outline-offset-[-3px] hover:bg-paper-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6'
+  const face = (
+    <>
+      <span className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+        <span className="text-body font-bold text-ink-900 underline decoration-1 underline-offset-4 group-hover:decoration-2">{title}</span>
+        {markedBy.length > 0 ? (
+          <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
+            <span className="sr-only">Marked by </span>
+            {markedBy.map((name, index) => (
+              <span key={name}>
+                <MarkedName>{name}</MarkedName>
+                {index < markedBy.length - 1 ? <span className="sr-only">, </span> : null}
+              </span>
+            ))}
+          </span>
+        ) : null}
+      </span>
+      <Facts items={facts} />
+    </>
+  )
   return (
     <li>
-      <Link
-        href={href}
-        className="group -mx-3 flex flex-col gap-0.5 px-3 py-3 font-sans outline-offset-[-3px] hover:bg-paper-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6"
-      >
-        <span className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-          <span className="text-body font-bold text-ink-900 underline decoration-1 underline-offset-4 group-hover:decoration-2">{title}</span>
-          {markedBy.length > 0 ? (
-            <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
-              <span className="sr-only">Marked by </span>
-              {markedBy.map((name, index) => (
-                <span key={name}>
-                  <MarkedName>{name}</MarkedName>
-                  {index < markedBy.length - 1 ? <span className="sr-only">, </span> : null}
-                </span>
-              ))}
-            </span>
-          ) : null}
-        </span>
-        <Facts items={facts} />
-      </Link>
+      {href !== undefined
+        ? <Link id={id} href={href} className={className}>{face}</Link>
+        : <button id={id} type="button" onClick={onSelect} className={className}>{face}</button>}
     </li>
   )
 }

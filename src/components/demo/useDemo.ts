@@ -255,7 +255,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     toggleCollection,
     createLink,
     dismissLink,
-    toggleTheme: () => setTheme((current) => current === 'paper' ? 'night' : 'paper'),
+    setTheme,
     reset: () => restart(DEMO_SCRIPTS[0], 'choose'),
   };
 }

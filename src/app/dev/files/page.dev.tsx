@@ -6,7 +6,7 @@
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo } from 'react';
 import { FilesPlace } from '@/components/files';
-import { NightToggle, Page, ResearcherScope, Wordmark } from '@/components/ui';
+import { ThemeChoice, Page, ResearcherScope, Wordmark } from '@/components/ui';
 import {
   buildFilesFixture,
   FIXTURES,
@@ -35,7 +35,7 @@ function DevFiles() {
           <Wordmark />
           <span className="flex items-center gap-4">
             <span className="text-meta text-ink-500">{PERSON[as].name}</span>
-            <NightToggle />
+            <ThemeChoice />
           </span>
         </Page>
       </div>

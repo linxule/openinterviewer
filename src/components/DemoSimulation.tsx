@@ -2,17 +2,22 @@
 
 import { useRef } from 'react';
 import Link from 'next/link';
-import { Button, NightToggle, Page, TextLink, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, ThemeChoice, Page, TextLink, Wordmark, useFocusNext } from '@/components/ui';
 import { DemoParticipant } from './demo/Participant';
 import { DemoResearcher } from './demo/Researcher';
-import { useDemo, type DemoFocus, type DemoSession } from './demo/useDemo';
+import { useDemo, type DemoFocus, type DemoSession, type DemoSide } from './demo/useDemo';
+
+const SIDES = [
+  { side: 'participant', label: 'Participant side' },
+  { side: 'researcher', label: 'Researcher side' },
+] as const satisfies readonly { side: DemoSide; label: string }[];
 
 const FOCUS_TARGETS: Record<DemoFocus, string> = {
   heading: 'main h1',
   choices: '#demo-answer-choices',
   'kept-reading': '#demo-kept-reading-heading',
   'file-visitor': '#demo-file-visitor',
-  'participant-row': '[data-demo-visitor]',
+  'participant-row': '#demo-visitor-row',
   evidence: '[data-testid="demo-evidence-turn"]',
 };
 
@@ -65,31 +70,26 @@ function DemoBar({ demo }: { demo: DemoSession }) {
           </Link>
           <p className="text-meta text-ink-500">Scripted demo · nothing leaves this tab</p>
         </div>
-        {/* Until a study is picked there is no study to look at from either side. */}
-        {demo.participant.view === 'choose' && demo.side === 'participant' ? null : <div role="group" aria-label="Demo perspective" className="flex flex-wrap gap-x-4">
-          <Button
-            type="button"
-            variant="text"
-            data-testid="demo-side-participant"
-            aria-pressed={demo.side === 'participant'}
-            onClick={() => demo.selectSide('participant')}
-            className="aria-pressed:font-bold aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
-          >
-            Participant side
-          </Button>
-          <Button
-            type="button"
-            variant="text"
-            data-testid="demo-side-researcher"
-            aria-pressed={demo.side === 'researcher'}
-            onClick={() => demo.selectSide('researcher')}
-            className="aria-pressed:font-bold aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
-          >
-            Researcher side
-          </Button>
-        </div>}
+        {/* How the visitor is looking (which side, which theme) is drawn as segments; what they can do, as links. */}
+        <div className="flex flex-wrap items-center gap-x-6">
+          {/* Until a study is picked there is no study to look at from either side. Each side is a view switched in place, like a study's places. */}
+          {demo.participant.view === 'choose' && demo.side === 'participant' ? null : <div role="group" aria-label="Demo perspective" className="flex flex-wrap gap-x-4">
+            {SIDES.map(({ side, label }) => (
+              <button
+                key={side}
+                type="button"
+                data-testid={`demo-side-${side}`}
+                aria-current={demo.side === side ? 'true' : undefined}
+                onClick={() => demo.selectSide(side)}
+                className="segment px-0.5 font-sans text-meta font-semibold text-ink-900"
+              >
+                {label}
+              </button>
+            ))}
+          </div>}
+          {demo.side === 'researcher' ? <ThemeChoice theme={demo.theme} onChange={demo.setTheme} /> : null}
+        </div>
         <nav aria-label="Demo controls" className="flex flex-wrap items-center gap-x-4">
-          {demo.side === 'researcher' ? <NightToggle theme={demo.theme} onToggle={demo.toggleTheme} /> : null}
           {demo.canReset ? <Button type="button" variant="text" onClick={demo.reset}>Reset demo</Button> : null}
           <TextLink href="/studies" prefetch={false}>Researcher sign-in</TextLink>
           <TextLink href="/self-host" prefetch={false}>Self-host</TextLink>

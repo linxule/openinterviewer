@@ -65,7 +65,7 @@ describe('DemoSimulation', () => {
     expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('I agree — start interview');
     expect(kept()).toHaveTextContent(`Nothing is kept yet. The record starts when ${participant} agrees on the consent page.`);
     expect(screen.getByRole('group', { name: 'Demo perspective' })).toContainElement(
-      screen.getByRole('button', { name: 'Participant side', pressed: true }),
+      screen.getByRole('button', { name: 'Participant side', current: true }),
     );
 
     select('中文');
@@ -349,9 +349,9 @@ describe('DemoSimulation', () => {
     const preview = screen.getByRole('region', { name: 'What a participant reads' });
     expect(scope).toHaveAttribute('data-theme', 'paper');
     expect(scope?.querySelector('script')).toBeNull();
-    click('Night');
+    fireEvent.click(screen.getByRole('radio', { name: 'Night' }));
     expect(scope).toHaveAttribute('data-theme', 'night');
-    expect(screen.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('radio', { name: 'Night' })).toBeChecked();
     expect(preview).toHaveAttribute('data-theme', 'paper');
     // The demo's own bar is in the same Night as the researcher's pages under it.
     expect(screen.getByRole('link', { name: 'OpenInterviewer' }).closest('[data-theme]')).toHaveAttribute('data-theme', 'night');
@@ -360,7 +360,7 @@ describe('DemoSimulation', () => {
     expect(container.querySelector('[data-participant]')).toHaveAttribute('data-theme', 'paper');
     // What the researcher keeps, beside the participant's page, is in the researcher's Night.
     expect(kept().closest('[data-researcher-scope]')).toHaveAttribute('data-theme', 'night');
-    expect(screen.queryByRole('button', { name: 'Night' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Night' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'OpenInterviewer' }).closest('[data-theme]')).toHaveAttribute('data-theme', 'paper');
     switchSide('researcher');
     expect(container.querySelector('[data-researcher-scope]')).toHaveAttribute('data-theme', 'night');

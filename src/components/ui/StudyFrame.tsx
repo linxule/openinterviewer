@@ -69,7 +69,7 @@ export interface StudyFrameProps<Project extends StudyProject = StudyProject & {
  * researcher's words, so in serif) opened by the quote in the study's ink,
  * where it stands, and the places as links (they wrap at 375 pixels; a study
  * not saved yet has only the Protocol), all on a block of the study's colour
- * that runs to the window's edges, the current place underlined where the
+ * that runs to the window's edges, the current place a `segment` whose bar sits where the
  * block meets the white sheet. On the Overview, the study's front, the name is
  * a cover; on the places where people read and write it steps down to a
  * running head, so that nothing there is louder than the work. Once the head
@@ -144,12 +144,7 @@ export function StudyFrame({
               const current = item.id === place
               const itemProps = {
                 'aria-current': current ? 'page' as const : undefined,
-                className: cn(
-                  'flex min-h-11 items-center border-b-[3px] pb-1 text-place transition-colors md:min-h-10',
-                  current
-                    ? 'border-study font-bold text-study-name'
-                    : 'border-transparent font-medium text-ink-900 hover:border-current'
-                ),
+                className: 'segment pb-1 text-place font-medium text-ink-900 aria-[current=page]:text-study-name',
               }
               return (
                 <li key={item.id}>

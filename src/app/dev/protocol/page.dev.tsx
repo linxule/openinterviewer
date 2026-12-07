@@ -8,7 +8,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { NightToggle, Page, ResearcherScope, Wordmark, studyGround } from '@/components/ui';
+import { ThemeChoice, Page, ResearcherScope, Wordmark, studyGround } from '@/components/ui';
 import { ProtocolPlace, protocolHeading } from '@/components/protocol/ProtocolPlace';
 import { devStudy, FIXTURES, scriptedTurn, VIEWERS, type Fixture, type Viewer } from './fixtures';
 
@@ -67,7 +67,7 @@ function DevProtocol() {
           <Wordmark />
           <span className="flex items-center gap-4 text-meta text-ink-500">
             <span>{study.person.name}</span>
-            <NightToggle />
+            <ThemeChoice />
           </span>
         </Page>
       </div>

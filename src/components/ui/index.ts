@@ -10,7 +10,7 @@ export { CONTROL, Field, type FieldProps } from './Field'
 
 // Frame
 export { StudyFrame, PageHeading, type StudyFrameProps, type PageHeadingProps } from './StudyFrame'
-export { ResearcherScope, GroundHost, NightToggle, PaperFrame, ParticipantPage, Sheet, type PaperFrameProps, type ParticipantPageProps, type SheetProps } from './Theme'
+export { ResearcherScope, GroundHost, ThemeChoice, PaperFrame, ParticipantPage, Sheet, type PaperFrameProps, type ParticipantPageProps, type SheetProps } from './Theme'
 export { Ground, type GroundProps } from './Ground'
 export { GROUNDS, groundOf, studyGround, nextGround, isGround, type Ground as GroundName } from '@/lib/protocol/ground'
 export { GROUND_COLOURS, GROUND_WORDS } from './grounds'

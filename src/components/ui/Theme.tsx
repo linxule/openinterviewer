@@ -1,6 +1,6 @@
 'use client'
 
-import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode, type Ref } from 'react'
+import { useId, useLayoutEffect, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode, type Ref } from 'react'
 import { cn } from '@/lib/cn'
 import type { Ground } from '@/lib/protocol/ground'
 import { QuoteMark } from './Quote'
@@ -57,15 +57,22 @@ export function ResearcherScope({ children, className, theme }: { children: Reac
   )
 }
 
+const THEMES = [
+  { value: 'paper', label: 'Paper' },
+  { value: 'night', label: 'Night' },
+] as const satisfies readonly { value: Theme; label: string }[]
+
 /** Paper or Night: controlled by the caller when a theme is supplied, otherwise remembered in this browser. */
-export function NightToggle({ className, theme, onToggle }: { className?: string; theme?: Theme; onToggle?: () => void }) {
+export function ThemeChoice({ className, theme, onChange }: { className?: string } & (
+  { theme?: never; onChange?: never } | { theme: Theme; onChange: (theme: Theme) => void }
+)) {
   return theme === undefined
-    ? <StoredNightToggle className={className} />
-    : <NightButton className={className} theme={theme} onToggle={onToggle} />
+    ? <StoredThemeChoice className={className} />
+    : <ThemeSegments className={className} theme={theme} onChange={onChange} />
 }
 
-function StoredNightToggle({ className }: { className?: string }) {
-  const ref = useRef<HTMLButtonElement>(null)
+function StoredThemeChoice({ className }: { className?: string }) {
+  const ref = useRef<HTMLFieldSetElement>(null)
   const theme = useSyncExternalStore(subscribe, stored, () => 'paper' as const)
 
   // The stored choice, not the render's: during hydration `theme` is the
@@ -76,8 +83,7 @@ function StoredNightToggle({ className }: { className?: string }) {
     ref.current?.closest(SCOPE)?.setAttribute('data-theme', stored())
   }, [])
 
-  const toggle = () => {
-    const next = theme === 'night' ? 'paper' : 'night'
+  const choose = (next: Theme) => {
     try {
       localStorage.setItem(KEY, next)
     } catch {
@@ -87,31 +93,37 @@ function StoredNightToggle({ className }: { className?: string }) {
     window.dispatchEvent(new Event(CHANGED))
   }
 
-  return <NightButton buttonRef={ref} theme={theme} onToggle={toggle} className={className} />
+  return <ThemeSegments fieldRef={ref} theme={theme} onChange={choose} className={className} />
 }
 
-function NightButton({ buttonRef, theme, onToggle, className }: {
-  buttonRef?: Ref<HTMLButtonElement>
+/** The two themes as segments, one radio group, sized for a bar. */
+function ThemeSegments({ fieldRef, theme, onChange, className }: {
+  fieldRef?: Ref<HTMLFieldSetElement>
   theme: Theme
-  onToggle?: () => void
+  onChange: (theme: Theme) => void
   className?: string
 }) {
+  const name = useId()
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      aria-pressed={theme === 'night'}
-      onClick={onToggle}
-      className={cn(
-        'inline-flex min-h-11 items-center px-1 font-sans text-meta text-ink-900 transition-colors md:min-h-8',
-        theme === 'night'
-          ? 'font-bold underline decoration-2 underline-offset-4'
-          : 'font-semibold underline decoration-1 underline-offset-4 hover:decoration-2',
-        className
-      )}
-    >
-      Night
-    </button>
+    <fieldset ref={fieldRef} className={cn('flex gap-x-4 font-sans text-meta', className)}>
+      <legend className="sr-only">Theme</legend>
+      {THEMES.map((option) => (
+        <label
+          key={option.value}
+          className="segment px-0.5 font-semibold text-ink-900 has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action"
+        >
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={theme === option.value}
+            onChange={() => onChange(option.value)}
+            className="sr-only"
+          />
+          {option.label}
+        </label>
+      ))}
+    </fieldset>
   )
 }
 
