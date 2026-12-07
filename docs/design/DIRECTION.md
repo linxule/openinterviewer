@@ -120,7 +120,7 @@ heads a block, as tall as the block's font size, 1.3 times as wide as it is tall
 participant's words found in the record, in a transcript, a passage or a citation, it hangs as a glyph
 in the margin (`Turn`, `Verbatim hang`, `Citation`), in the study's marking ink; those words never carry
 typed quotation marks. The tool's own quote, in the wordmark, is ink. The favicon is the quote, white
-on ink (`src/app/icon.svg`). A quotation the model claims but the transcript does not hold keeps typed
+on ink (`src/app/mark.svg`, imported by the root layout so it is served from `/_next/static/`, which Cloudflare Access leaves public). A quotation the model claims but the transcript does not hold keeps typed
 quotation marks, in sans: it is a claim, not someone's words.
 
 ## Blocks and the sheet

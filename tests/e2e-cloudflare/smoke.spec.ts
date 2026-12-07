@@ -9,6 +9,12 @@ test.describe('Cloudflare artifact smoke (6.0)', () => {
     await page.goto('/self-host');
     await expect(page.locator('main')).toBeVisible();
 
+    // A visitor who is not signed in reaches only the paths Cloudflare Access
+    // leaves public (scripts/cloudflare/installer/access.mjs); the icon is one of them.
+    const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+    expect(icon).toMatch(/^\/_next\/static\//);
+    expect((await page.request.get(icon!)).status()).toBe(200);
+
     const dashboard = await page.goto('/dashboard');
     expect(dashboard?.status()).toBe(404);
 
