@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Choice, Field } from '@/components/ui';
-import type { InterviewLanguage } from '@/lib/i18n/languages';
+import { languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import { S } from './strings';
 
 /**
@@ -84,7 +84,7 @@ export function LanguageSwitch({ languages, value, onChange }: {
       legend={S.showing}
       value={value}
       onChange={onChange}
-      options={languages.map((language) => ({ value: language, label: S.languageName(language) }))}
+      options={languages.map((language) => ({ value: language, label: languageName(language) }))}
     />
   );
 }

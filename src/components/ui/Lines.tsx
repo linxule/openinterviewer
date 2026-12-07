@@ -13,6 +13,8 @@ import { MarkedName } from './Mark'
 import { Time } from './Time'
 import { QuoteMark } from './Quote'
 import { Verbatim } from './Verbatim'
+import type { Destination } from './Segment'
+import type { Turn } from '@/lib/conversation/types'
 import { ROLE_WORDS } from './words'
 
 export interface FactsProps {
@@ -97,7 +99,7 @@ export function Register({ label, children, className }: RegisterProps) {
   )
 }
 
-export type RegisterRowProps = ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void }) & {
+export type RegisterRowProps = Destination & {
   /** For a place that moves focus to this row. */
   id?: string
   title: ReactNode
@@ -109,6 +111,8 @@ export type RegisterRowProps = ({ href: string; onSelect?: never } | { href?: ne
    * how far a study has been read and by whom. Omit it and the row is as before.
    */
   markedBy?: readonly string[]
+  /** Under the row, outside its link: the places inside what it leads to, such as `SaidRow`s in a list. */
+  children?: ReactNode
 }
 
 /**
@@ -116,7 +120,7 @@ export type RegisterRowProps = ({ href: string; onSelect?: never } | { href?: ne
  * title, underlined, who has marked it, then its facts. Everything else is
  * inside it, and only the title carries the underline.
  */
-export function RegisterRow({ href, onSelect, id, title, facts = [], markedBy = [] }: RegisterRowProps) {
+export function RegisterRow({ href, onSelect, id, title, facts = [], markedBy = [], children }: RegisterRowProps) {
   const className = 'group -mx-3 flex w-[calc(100%+1.5rem)] flex-col items-start gap-0.5 px-3 py-3 text-left font-sans outline-offset-[-3px] hover:bg-paper-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6'
   const face = (
     <>
@@ -142,11 +146,41 @@ export function RegisterRow({ href, onSelect, id, title, facts = [], markedBy = 
       {href !== undefined
         ? <Link id={id} href={href} className={className}>{face}</Link>
         : <button id={id} type="button" onClick={onSelect} className={className}>{face}</button>}
+      {children}
     </li>
   )
 }
 
-export type StudyRowProps = ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void }) & {
+export interface SaidRowProps {
+  /** The turn's address: `<interview>#turn-4`. */
+  href: string
+  /** The turn's coordinate, "t. 4". */
+  turn: string
+  speaker: Turn['role']
+  /** The words found, cut where the line would run on. */
+  children: ReactNode
+}
+
+/**
+ * Where words were found in a transcript, as a link to that turn: its
+ * coordinate underlined, then the words. A participant's keep their voice,
+ * with the study's quote hung before them; an interviewer's are the
+ * interface's.
+ */
+export function SaidRow({ href, turn, speaker, children }: SaidRowProps) {
+  return (
+    <li>
+      <Link href={href} className="group -mx-3 grid grid-cols-[3rem_minmax(0,1fr)] items-baseline gap-x-3 px-3 py-1.5 outline-offset-[-3px] hover:bg-paper-2">
+        <span className="font-mono text-[12px] text-ink-900 underline decoration-1 underline-offset-4 [font-variant-numeric:tabular-nums] group-hover:decoration-2">{turn}</span>
+        {speaker === 'participant'
+          ? <Verbatim as="span" size="prose" hang className="max-w-measure text-ink-700">{children}</Verbatim>
+          : <span className="max-w-measure font-sans text-body text-ink-500">{children}</span>}
+      </Link>
+    </li>
+  )
+}
+
+export type StudyRowProps = Destination & {
   /** The study's name, in the researcher's words. */
   name: string
   /** The study's colour, from `studyGround(studyId, protocol.ground)`. */

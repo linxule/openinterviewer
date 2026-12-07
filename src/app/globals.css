@@ -539,13 +539,42 @@
 
 /*
   Ink that acts and has no box is underlined: there is no action hue to tell a
-  link from a sentence. Parts and places both write `text-action`.
+  link from a sentence, so a colour change is never the sign of one. Only the
+  parts write `text-action`.
 */
 @layer components {
   :where(a, button):where(.text-action) {
     text-decoration-line: underline;
     text-decoration-thickness: 0.09em;
     text-underline-offset: 0.22em;
+  }
+}
+
+/*
+  A text action that says which one is in view (`aria-pressed`, such as a
+  cell of the code matrix) is, pressed, the chosen one: bold over a bar, as a
+  `segment` is, and no longer underlined. Every such button keeps room for the
+  bar, so pressing moves nothing. Outside the layers, so the part's own weight
+  and underline give way. Forced colours paint a clear border in the text
+  colour, so the unpressed bars are set to the page's.
+*/
+:where(button.text-action)[aria-pressed] {
+  border-bottom: 3px solid transparent;
+}
+
+:where(button.text-action)[aria-pressed='true'] {
+  text-decoration-line: none;
+  border-bottom-color: currentColor;
+  font-weight: 700;
+}
+
+@media (forced-colors: active) {
+  :where(button.text-action)[aria-pressed='false'] {
+    border-bottom-color: Canvas;
+  }
+
+  :where(button.text-action)[aria-pressed='true'] {
+    border-bottom-color: CanvasText;
   }
 }
 
@@ -597,6 +626,12 @@
   &:is([aria-current]:not([aria-current='false']), :has(> input:checked)) {
     border-bottom-color: currentColor;
     font-weight: 700;
+  }
+
+  /* A segment that holds a radio takes the focus ring the radio, hidden, cannot show. */
+  &:has(> input:focus-visible) {
+    outline: 3px solid rgb(var(--action));
+    outline-offset: 2px;
   }
 
   /*

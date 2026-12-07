@@ -130,7 +130,7 @@ export function MarkingTurn({
               {chosenWords === null ? (
                 <p className="mt-1 text-body text-ink-500">{S.mark.none}</p>
               ) : (
-                <Verbatim size="prose" lang={lang} className="mt-1 text-ink-900">{S.mark.shown(chosenWords)}</Verbatim>
+                <Verbatim size="prose" lang={lang} hang className="mt-1 text-ink-900">{S.mark.shown(chosenWords)}</Verbatim>
               )}
               <Button variant="text" className="-ml-1" onClick={() => setChosen({ from: 0, to: words.length - 1 })}>{S.mark.whole}</Button>
             </div>

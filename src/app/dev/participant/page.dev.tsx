@@ -6,7 +6,7 @@
 // `walk` is the whole way through: the link, the consent page, an interview
 // of three answers and its ending. No model is called and nothing is stored.
 
-import Link from 'next/link';
+import { InlineLink } from '@/components/ui';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
 import { Entry } from '@/components/participant/Entry';
@@ -43,8 +43,8 @@ function DevParticipant() {
         {SCREENS.map((screen) => (
           <li key={screen}>
             {screen}{' · '}
-            <Link className="text-action underline-offset-4 hover:underline" href={`?screen=${screen}&lang=en`}>English</Link>{' · '}
-            <Link className="text-action underline-offset-4 hover:underline" href={`?screen=${screen}&lang=fr`}>Français</Link>
+            <InlineLink href={`?screen=${screen}&lang=en`}>English</InlineLink>{' · '}
+            <InlineLink href={`?screen=${screen}&lang=fr`}>Français</InlineLink>
           </li>
         ))}
       </ul>

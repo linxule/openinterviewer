@@ -1,4 +1,5 @@
 import { LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
+import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import type { Ground } from '@/lib/protocol/ground';
 
 export const LANGUAGES = ['en', 'es', 'zh'] as const;
@@ -6,7 +7,7 @@ export type DemoLanguage = (typeof LANGUAGES)[number];
 
 export const LANGUAGE_CHOICES = LANGUAGES.map((language) => ({
   value: language,
-  label: language === 'zh' ? '中文' : LANGUAGE_NATIVE_NAMES[language],
+  label: LANGUAGE_NATIVE_NAMES[language],
   lang: LANGUAGE_TAGS[language],
 }));
 
@@ -35,6 +36,12 @@ export interface DemoProtocol {
   codebook: readonly string[];
   models: { interview: ModelSetting; readingAndComparison: ModelSetting };
   voice: 'Off';
+}
+
+/** The consent page in a language, in the shape the product's consent page draws. */
+export function consentView(protocol: DemoProtocol, language: DemoLanguage): ConsentPageView {
+  const { clauses, acceptLabel } = protocol.consent[language];
+  return { language, label: CONSENT_LABELS[language], name: protocol.name, blocks: [...clauses], acceptLabel };
 }
 
 const MODEL = 'gemini-4-hydrogen';

@@ -4,7 +4,7 @@
 // moved and edited, shows as removed from one place and added at another.
 // Nothing here merges.
 
-import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
+import { languageName, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { JOBS, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
 import { modelName } from '../Models';
 import { S } from '../strings';
@@ -49,7 +49,7 @@ const unlisted = () => null;
 /** The protocol as named lists of text, in the order the place shows them. */
 function sections(protocol: Protocol, languages: Protocol['languages']): Listed[] {
   const consent = languages.map((language): Listed => ({
-    section: `${S.consent.title} (${LANGUAGE_ENGLISH_NAMES[language]})`,
+    section: `${S.consent.title} (${languageName(language)})`,
     language,
     noun: S.stale.noun.block,
     lines: [
@@ -61,7 +61,7 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
     position: (at: number) => (at === 0 || at === protocol.consent.blocks.length + 1 ? null : at),
   }));
   const thankYou = languages.map((language): Listed => ({
-    section: `${S.thankYou.title} (${LANGUAGE_ENGLISH_NAMES[language]})`,
+    section: `${S.thankYou.title} (${languageName(language)})`,
     language,
     lines: [words(protocol.thankYou, language)],
     position: unlisted,
@@ -91,14 +91,14 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
     {
       section: s.title,
       lines: [
-        `${s.languages}: ${protocol.languages.map((language) => LANGUAGE_ENGLISH_NAMES[language]).join(', ')}`,
+        `${s.languages}: ${protocol.languages.map(languageName).join(', ')}`,
         ...JOBS.map((job) => S.models.one[job](`${modelName(protocol.models[job])} (${protocol.models[job].model})`)),
         `${s.reasoning}: ${s.reasoningLevel[protocol.conversationReasoning]}`,
         `${s.voice}: ${s.voiceMode[protocol.voice]}`,
         `${s.unfinished}: ${s.unfinishedMode[protocol.unfinished]}`,
         `${S.thankYou.contact}: ${protocol.researcherContact ?? ''}`,
         `${s.focus}: ${protocol.reading.focus}`,
-        `${s.readingLanguage}: ${LANGUAGE_ENGLISH_NAMES[protocol.reading.language]}`,
+        `${s.readingLanguage}: ${languageName(protocol.reading.language)}`,
       ],
       position: unlisted,
     },

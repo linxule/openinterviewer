@@ -1,9 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Blocked, Loading } from '@/components/shell/notices';
-import { Button, Empty, Facts, Field, Notice, Register, STUDY_STATE_WORDS, Shelf, StudyRow } from '@/components/ui';
+import { Button, Empty, Facts, Field, InlineLink, Notice, Register, STUDY_STATE_WORDS, Shelf, StudyRow, TextLink } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { MethodReply, ProjectView, StudySummary } from '@/lib/storage/methods';
 import type { StudiesPort } from './port';
@@ -25,10 +24,6 @@ function projectStudies(reply: MethodReply<'listStudies'>): ProjectStudies {
   if (reply.status === 'studies') return reply;
   return { status: reply.status === 'forbidden' || reply.status === 'not-found' ? 'gone' : 'not-loaded' };
 }
-
-/** A link among a project's actions, in the face of a text button. */
-const ACTION_LINK =
-  'inline-flex min-h-11 items-center font-sans text-meta font-medium text-action underline-offset-4 hover:underline md:min-h-9';
 
 const projectHeadingId = (projectId: string) => `project-${projectId}`;
 
@@ -122,24 +117,22 @@ function ProjectSection({ project, studies, onRetry }: {
     project.role === null ? S.notMember : null,
   ];
   const newStudy = (
-    <Link href={`/studies/new?project=${encodeURIComponent(project.id)}`} aria-label={S.newStudyIn(project.name)} className={ACTION_LINK}>
+    <TextLink href={`/studies/new?project=${encodeURIComponent(project.id)}`} aria-label={S.newStudyIn(project.name)}>
       {S.newStudy}
-    </Link>
+    </TextLink>
   );
 
   return (
     <section aria-labelledby={headingId}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6">
         <h2 id={headingId} className="min-w-0 text-heading">
-          <Link href={`/projects/${project.id}`} className="text-ink-900 underline-offset-4 hover:text-action hover:underline">
-            {project.name}
-          </Link>
+          <InlineLink href={`/projects/${project.id}`}>{project.name}</InlineLink>
         </h2>
         {studies ? (
           <p className="flex items-baseline gap-x-5">
-            <Link href={`/projects/${project.id}#people`} aria-label={S.peopleIn(project.name)} className={ACTION_LINK}>
+            <TextLink href={`/projects/${project.id}#people`} aria-label={S.peopleIn(project.name)}>
               {S.people}
-            </Link>
+            </TextLink>
             {canEdit && studies.status === 'studies' && studies.studies.length > 0 ? newStudy : null}
           </p>
         ) : null}

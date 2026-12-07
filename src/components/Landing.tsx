@@ -39,7 +39,7 @@ const INKS = [
         <Verbatim className="mt-6 text-[1.625rem] leading-[1.25]">A paper on attention, for a talk I never gave.</Verbatim>
       </div>
     ),
-    body: 'Each answer is saved the moment it is sent, in the participant’s own words. They are the largest words on every page, and they stand in your study’s colour.',
+    body: 'Each answer is saved the moment it is sent, in the participant’s own words. They are the largest words on every page, and they stand in your study’s color.',
   },
   {
     title: 'What you make of it',

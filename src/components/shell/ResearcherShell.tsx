@@ -6,7 +6,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, ThemeChoice, Page, ResearcherScope, Sheet, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, Field, Page, ResearcherScope, Segment, Sheet, SkipLink, TEXT_LINK, TextLink, ThemeChoice, Wordmark, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -24,12 +24,7 @@ export default function ResearcherShell({ children }: { children: ReactNode }) {
   return (
     <ResearcherScope>
       <MeProvider>
-        <a
-          href="#researcher-main"
-          className="sr-only font-sans text-body text-action focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-sm focus:bg-paper-1 focus:px-3 focus:py-2"
-        >
-          {S.skip}
-        </a>
+        <SkipLink href="#researcher-main">{S.skip}</SkipLink>
         <TopBar />
         <main id="researcher-main">
           <Page className="py-7 lg:py-10">
@@ -56,16 +51,6 @@ function TopBar() {
 
   const person = me.status === 'person' ? me.person : null;
   const unknownEmail = me.status === 'unknown' ? me.email : null;
-  const place = (href: string, label: string, className: string) => (
-    <Link
-      href={href}
-      aria-current={pathname === href ? 'page' : undefined}
-      className={cn('flex min-h-11 items-center underline-offset-4 hover:underline md:min-h-10', className)}
-    >
-      {label}
-    </Link>
-  );
-
   return (
     <header className="font-sans">
       <Page className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 py-2">
@@ -78,7 +63,11 @@ function TopBar() {
           >
             <Wordmark />
           </Link>
-          {person?.installationOwner ? place('/installation', S.installation, 'text-meta font-semibold text-ink-500 hover:text-ink-900') : null}
+          {person?.installationOwner ? (
+            <Segment href="/installation" current={pathname === '/installation'} className="text-meta font-semibold text-ink-900">
+              {S.installation}
+            </Segment>
+          ) : null}
         </nav>
         <div className="ml-auto flex min-w-0 items-center gap-x-4 text-meta text-ink-500">
           {person ? (
@@ -101,10 +90,7 @@ function TopBar() {
             <span className="min-w-0 truncate">{unknownEmail}</span>
           ) : null}
           {me.status === 'signed-out' || !logoutUrl ? null : (
-            <a
-              href={logoutUrl}
-              className="inline-flex min-h-11 shrink-0 items-center px-1 font-sans text-meta font-semibold text-action underline-offset-4 hover:underline md:min-h-8"
-            >
+            <a href={logoutUrl} className={cn(TEXT_LINK, 'shrink-0')}>
               {S.signOut}
             </a>
           )}
@@ -187,19 +173,12 @@ function AccountMenu({
           <p className="text-meta text-ink-700">{PeopleStrings.account.signedInAs(person.email)}</p>
           <div className="flex flex-wrap items-center gap-4 text-meta">
             {person.installationOwner ? (
-              <Link
-                href="/installation"
-                onClick={onClose}
-                className="font-semibold text-action underline decoration-1 underline-offset-4 hover:decoration-2"
-              >
+              <TextLink href="/installation" onClick={onClose}>
                 {S.installation}
-              </Link>
+              </TextLink>
             ) : null}
             {logoutUrl ? (
-              <a
-                href={logoutUrl}
-                className="font-semibold text-action underline decoration-1 underline-offset-4 hover:decoration-2"
-              >
+              <a href={logoutUrl} className={TEXT_LINK}>
                 {S.signOut}
               </a>
             ) : null}

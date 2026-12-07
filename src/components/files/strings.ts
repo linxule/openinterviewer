@@ -1,18 +1,12 @@
 // All English screen copy for the Files place, gathered in one module.
 
-import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_NATIVE_NAMES, type InterviewLanguage } from '@/lib/i18n/languages';
+import { LANGUAGE_NATIVE_NAMES, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { MethodReply } from '@/lib/storage/methods';
 
 type RefusalStatus = Exclude<
   (MethodReply<'listRevisions'> | MethodReply<'readRevision'> | MethodReply<'deleteStudy'>)['status'],
   'revisions' | 'found' | 'deleted'
 >;
-
-export function languageDisplayName(language: InterviewLanguage): string {
-  const english = LANGUAGE_ENGLISH_NAMES[language];
-  const native = LANGUAGE_NATIVE_NAMES[language];
-  return native === english ? english : `${native} (${english})`;
-}
 
 export const S = {
   load: {
@@ -69,10 +63,6 @@ export const S = {
     download: (language: InterviewLanguage) => `Download ${LANGUAGE_NATIVE_NAMES[language]} (.md)`,
     previewFrameLabel: (version: number) => `What a participant reads · version ${version}`,
     hidePreview: 'Hide page',
-    gapLabel: (language: InterviewLanguage) => `No ${LANGUAGE_ENGLISH_NAMES[language]} page label in this version`,
-    gapBlock: (language: InterviewLanguage, index: number) =>
-      `No ${LANGUAGE_ENGLISH_NAMES[language]} text for block ${index}`,
-    gapAccept: (language: InterviewLanguage) => `No ${LANGUAGE_ENGLISH_NAMES[language]} accept button in this version`,
   },
   download: {
     preparing: (label: string) => `Preparing ${label}…`,

@@ -30,10 +30,7 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
             <label
               key={option.value}
               lang={option.lang}
-              className={cn(
-                'segment px-0.5 font-sans text-body font-medium text-ink-500 hover:text-ink-900 has-[:checked]:text-ink-900',
-                'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action'
-              )}
+              className="segment px-0.5 font-sans text-body font-medium text-ink-500 hover:text-ink-900 has-[:checked]:text-ink-900"
             >
               <input
                 type="radio"

@@ -97,7 +97,7 @@ export const QUESTION_WORDING = `- Ask ONE question per turn. Never stack two qu
 - Keep each turn short: at most one brief sentence before the question, then the question in a single sentence.
 - Ask open, non-leading questions. Do not suggest an answer, offer example answers, or embed your own interpretation in the question. Prefer "What was that like?" over "Was that frustrating?"
 - Do not evaluate answers. No "great point", "interesting", "that makes sense". A brief acknowledgement ("Thank you.") is enough.
-- Do not summarise or paraphrase what the participant said before the next question, except briefly to check your understanding at a natural transition. To anchor a follow-up, quote their own words exactly and briefly.
+- Do not summarize or paraphrase what the participant said before the next question, except briefly to check your understanding at a natural transition. To anchor a follow-up, quote their own words exactly and briefly.
 - Follow the participant's vocabulary. Use their terms for things, not yours.
 - Use plain language. No jargon from the research question or topic areas unless the participant used it first.
 - If the participant seems distressed or reluctant, say so plainly, remind them they may skip any question, and do not press.
@@ -146,7 +146,7 @@ If they seem distressed, offer this information exactly as written: "[Write the 
   },
   {
     title: 'Neutral stance',
-    text: 'Keep a strictly neutral, non-directive stance. Do not acknowledge, praise, or comment on answers; move straight to the next question. Never summarise what the participant said. Never suggest possible answers. If the participant asks what you think, say that your role is only to listen and ask.',
+    text: 'Keep a strictly neutral, non-directive stance. Do not acknowledge, praise, or comment on answers; move straight to the next question. Never summarize what the participant said. Never suggest possible answers. If the participant asks what you think, say that your role is only to listen and ask.',
   },
   {
     title: 'Concrete incidents',

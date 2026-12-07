@@ -49,9 +49,10 @@ const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
  * words sit inside rows; destructive confirmation is bold underlined error ink
  * with the warning sign before its words so it reads without colour too.
  * Disabled means "not now" (nothing to save, a request running): it drops its
- * fill and underline to quiet ink with no box and no dashes, reserving dashes
- * for the open mark and model suggestions. Something a person may never do is
- * not rendered.
+ * fill and underline to quiet ink with no box and no dashes, since a dash says
+ * nobody has stood behind something yet. Something a person may never do is
+ * not rendered. A text button with `aria-pressed` is, pressed, the chosen one:
+ * bold over a bar, not underlined (globals.css).
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'quiet', className, children, ...props },
@@ -74,12 +75,31 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 })
 
+/** Standalone class string for an anchor that is a text action, such as a sign-out address outside the app. */
+export const TEXT_LINK = cn('inline-flex min-h-11 items-center font-sans md:min-h-9', TEXT_ACTION)
+
 /** Where a row or a section heading leads ("All interviews"): a link that looks like a text action. */
 export function TextLink({ className, ...props }: ComponentProps<typeof Link>) {
+  return <Link className={cn(TEXT_LINK, className)} {...props} />
+}
+
+/**
+ * A link inside a sentence or a heading: the words keep the size and weight
+ * of what they sit in and carry the action's underline, thicker under the
+ * pointer. It takes no box of its own, so a line of prose keeps its height.
+ */
+export function InlineLink({ className, ...props }: ComponentProps<typeof Link>) {
+  return <Link className={cn('text-action hover:decoration-2', className)} {...props} />
+}
+
+/** The first thing a keyboard reaches: hidden until it has focus, then a link to the page's main region. */
+export function SkipLink({ href, children }: { href: `#${string}`; children: string }) {
   return (
-    <Link
-      className={cn('inline-flex min-h-11 items-center font-sans md:min-h-9', TEXT_ACTION, className)}
-      {...props}
-    />
+    <a
+      href={href}
+      className="sr-only font-sans text-body text-action focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:bg-paper-1 focus:px-3 focus:py-2"
+    >
+      {children}
+    </a>
   )
 }

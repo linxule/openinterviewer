@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Button,
@@ -13,6 +12,7 @@ import {
   Section,
   StudyFrame,
   Time,
+  TextLink,
   VersionLine,
   type StudyFrameProps,
 } from '@/components/ui';
@@ -195,9 +195,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
             id={latestId}
             title={S.latest.title}
             actions={(
-              <Link href={`/studies/${studyId}/interviews`} className="px-1 font-sans text-meta font-medium text-action underline-offset-4 hover:underline">
-                {S.latest.all}
-              </Link>
+              <TextLink href={`/studies/${studyId}/interviews`}>{S.latest.all}</TextLink>
             )}
           >
             <Register label={S.latest.title}>

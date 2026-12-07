@@ -1,9 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useAccessLogoutUrl, useSignIn } from '@/components/shell/session';
-import { Button, Field, Notice, PageHeading, QUIET_LINK, useFocusNext } from '@/components/ui';
+import { Button, Field, Notice, PageHeading, QUIET_LINK, TextLink, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { ProjectView } from '@/lib/storage/methods';
 import type { PeoplePort } from './port';
@@ -114,18 +113,8 @@ export function NotAMemberScreen({
             {S.createProject.created(createdProject.name)}
           </p>
           <p className="flex flex-wrap gap-4 text-meta font-semibold">
-            <Link
-              href={`/projects/${createdProject.id}`}
-              className="text-action underline decoration-1 underline-offset-4 hover:decoration-2"
-            >
-              {createdProject.name}
-            </Link>
-            <Link
-              href={`/studies/new?project=${encodeURIComponent(createdProject.id)}`}
-              className="text-action underline decoration-1 underline-offset-4 hover:decoration-2"
-            >
-              {S.studies.newStudy}
-            </Link>
+            <TextLink href={`/projects/${createdProject.id}`}>{createdProject.name}</TextLink>
+            <TextLink href={`/studies/new?project=${encodeURIComponent(createdProject.id)}`}>{S.studies.newStudy}</TextLink>
           </p>
         </div>
       ) : (

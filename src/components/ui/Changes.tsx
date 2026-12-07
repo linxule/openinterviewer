@@ -54,7 +54,8 @@ function Marked({ runs, kind }: { runs: Run[]; kind: 'removed' | 'added' }) {
         <Tag
           className={cn(
             'text-ink-900 decoration-ink-900 decoration-2',
-            kind === 'removed' ? 'line-through' : 'font-bold underline underline-offset-[0.25em]'
+            // Added words are underlined twice: one underline says "you can act here", and these words do not act.
+            kind === 'removed' ? 'line-through' : 'underline decoration-double underline-offset-[0.25em]'
           )}
         >
           <span className="sr-only">{kind}: </span>
@@ -76,8 +77,8 @@ export interface ChangesProps {
 
 /**
  * Two versions of one text, one after the other under their labels, with
- * the words that differ marked: struck through in the earlier text, heavier
- * and underlined in the later one, and said as "removed" and "added" to a
+ * the words that differ marked: struck through in the earlier text and
+ * underlined twice in the later one, and said as "removed" and "added" to a
  * screen reader. For display only; it changes nothing.
  */
 export function Changes({ before, after, voice = 'interface', lang }: ChangesProps) {

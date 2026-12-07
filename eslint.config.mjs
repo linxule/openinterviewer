@@ -3,7 +3,7 @@ import nextCoreWebVitals from 'eslint-config-next/core-web-vitals';
 
 // The mechanical laws of docs/design/SYSTEM.md. Each regex is matched against
 // plain string literals and template-literal chunks in every file under src/.
-// A law with `only` may be used in exactly those files: the parts that own it.
+// A law with `only` may be used in exactly those files: the parts that own it; one with `ui`, in any part.
 const UI = 'src/components/ui/';
 const laws = [
   {
@@ -53,6 +53,14 @@ const laws = [
       'A participant’s located words hang the study’s quote through Turn, Verbatim hang or Citation; words the model claims but the record lacks are UnlocatedQuote (docs/design/DIRECTION.md).',
   },
   {
+    // How a control looks (an underlined action, the primary slab, a segment) is drawn by the
+    // parts, so every link and button of a kind looks and behaves the same.
+    regex: '(?<![\\w-])(text-action|bg-action|border-action|segment)(?![\\w-])|(?<![\\w])underline(?!\\w)|(?<![\\w-])decoration-',
+    ui: true,
+    message:
+      'A link or a button takes its look from a part: TextLink, InlineLink, Button, RegisterRow, Choice, or QUIET_LINK and PRIMARY_LINK for a Link (docs/design/SYSTEM.md, Laws).',
+  },
+  {
     // Tailwind 4's outline-none sets the outline style to none, and a later
     // focus-visible:outline-[3px] only sets the width: nothing draws.
     regex: 'outline-(none|hidden|0)(?![\\w-])',
@@ -93,7 +101,7 @@ const dialogRules = {
 function syntaxRule(file) {
   const name = file.slice(file.lastIndexOf('/') + 1);
   const applicable = laws.filter(
-    (law) => !(law.only && file.startsWith(UI) && law.only.includes(name))
+    (law) => !(file.startsWith(UI) && (law.ui || law.only?.includes(name)))
   );
   return [
     'error',

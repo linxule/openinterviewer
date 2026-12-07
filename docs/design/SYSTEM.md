@@ -103,14 +103,15 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `UnlocatedQuote` | A quotation the model claims but the transcript does not show: "Interview 3 · Not found in the transcript", or `why="deleted"`, "Its interview has been deleted", then the claim in typed quotation marks, in sans, beside a dashed line, because nobody can stand behind it. `MarkNote unlocated` draws the same lines inside its own edge. | Words the transcript holds (`Citation`, `Verbatim`). |
 | `Code` | A code's name. `proposed` when the model proposes one the study does not have yet. | A status or a category of a study. |
 | `Memo` | A person's note, with their name and when. | Anything the model wrote. |
-| `Changes` | Two versions of one text under their labels ("Saved version (4)", "My draft"), the differing words struck or underlined and said as "removed" and "added". `voice="words"` for participant text. | Showing one version (`Verbatim`, `BlockList`). |
+| `Changes` | Two versions of one text under their labels ("Saved version (4)", "My draft"), the differing words struck through or underlined twice (a single underline is an action) and said as "removed" and "added". `voice="words"` for participant text. | Showing one version (`Verbatim`, `BlockList`). |
 | **Lines** | | |
 | `Facts` | Short facts joined by a middle dot, in meta type: "Complete · 2 Dec 2026 · 34 minutes". Every facts line, including the ones inside other parts. | A sentence (write it). |
 | `VersionLine` | "Version 5 · saved by Ana Silva, 2 Dec 2026, 16:20", or written by the upgrade. | |
 | `PersonLine` | A person, their address and role ("Owner", "Can edit", "Can read"), and the owner's controls. | |
 | `LinkLine` | A participant link by its name, its facts and Revoke. A `ConfirmInPlace` in its controls is named with the link for a screen reader ("Revoke Panel A"); so is one in a `PersonLine` ("Remove Ben Okafor"). A place's own row buttons use `useRowName()`. | Showing the address (`LinkMade`). |
 | `LinkMade` | The moment a link is made, said in place where it was asked for: its address shown once, Copy, "Copied." announced, and Done (`onDismiss`). It takes focus. It is never a `Notice`, so it never competes with the screen's one notice. | Any later view of the link. |
-| `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". `markedBy` names the people who have marked what the row leads to. Everything else is inside the row's page. | Rows with buttons in them (`PersonLine`, `LinkLine`). |
+| `Register`, `RegisterRow` | A list whose rows are links: "Interview 41 · 2 Dec 2026 · Complete". `markedBy` names the people who have marked what the row leads to. Everything else is inside the row's page, except the places a search found inside it, listed under the row as `SaidRow`s: each a link to its turn, a participant's words with the study's quote hung before them. | Rows with buttons in them (`PersonLine`, `LinkLine`). |
+| `Segment` | One of a few places or views, the current one bold over a bar: a study's places, the Installation place, the demo's two sides. A link to another page or a button that switches a view in place, with `aria-current` saying which is current. | A choice that is a form value (`Choice`). |
 | `Empty` | Nothing here yet, as one sentence and at most one action: "No participant link yet." Also a whole empty place, under its `PageHeading`. | Explaining the feature. |
 | **Speaking up** | | |
 | `Notice` | The one thing that stops the person, with what they can do about it: inverted dark ink in Paper, elevated dark `#1E1E1E` with a 6 px left ink/error bar in Night (never a white glare). One per screen. `tone="error"` only when something failed; what is missing or in conflict is neutral. | Success ("Saved" is a sentence in place), or a second notice. |
@@ -118,8 +119,8 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 | `Announcer`, `useAnnounce` | A place's one polite live region: wrap the place once; `useAnnounce()("Moved to position 2 of 6.")` speaks without moving focus. | What the person must see (a sentence in place). |
 | `Disclosure` | What a participant is told about the interview itself (a practice, a preview, synthetic), set beside a 4 px left dashed margin bar on `paper-2`: nobody stands behind it yet. | Researcher-only warnings (`Notice`). |
 
-**Atoms**: `Button` (primary: the one thing the screen is for — the only solid button slab; quiet: bold underlined ink with no box; text: compact underlined control inside a row; destructive: bold underlined error ink with the alert sign; disabled controls drop fill and underline to quiet ink with no box and no dashes), `QUIET_LINK` (shared quiet-action look for navigation links), `TextLink`
-(where a heading or row leads, "All interviews", in the look of a text action), `Label`, `Coordinate`, `Verbatim`, `Time`
+**Atoms**: `Button` (primary: the one thing the screen is for — the only solid button slab; quiet: bold underlined ink with no box; text: compact underlined control inside a row; destructive: bold underlined error ink with the alert sign; disabled controls drop fill and underline to quiet ink with no box and no dashes (law 5); a text button with `aria-pressed`, such as a cell of the code matrix, is the chosen one when pressed, bold over a bar and not underlined), `QUIET_LINK` and `PRIMARY_LINK` (the quiet and primary looks for a `Link`), `TextLink`
+(where a heading or row leads, "All interviews", in the look of a text action; `TEXT_LINK` for an `<a>` that leaves the app, such as Sign out), `InlineLink` (a link inside a sentence or a heading, in the size and weight of its words), `SkipLink` (the first thing a keyboard reaches), `Label`, `Coordinate`, `Verbatim`, `Time`
 (a `<time>` in the reader's locale), `Icon` (Lucide, 16 to 18 px, for an action only, never decoration),
 `Page`, `Measure`, `QuoteMark` (the quote, drawn: inline in sans or serif, hung before a study's name, in a field, or alone heading a block; `side="close"` only for kept words), `Wordmark` (the tool's quote and name, in `bar` and `hero` sizes). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
 `ENDING_WORDS`, `READING_WORDS`, `STUDY_STATE_WORDS`.
@@ -174,6 +175,11 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 - Nothing turns the focus outline off (`outline-none`, `outline-hidden`, `outline-0`): the global
   `:focus-visible` rule draws it on every part and place. (In Tailwind 4 `outline-none` sets the style,
   and a later `focus-visible:outline-[3px]` only the width, so nothing drew.)
+- How a link or a button looks (`text-action`, `underline`, `decoration-*`, `segment`, `bg-action`,
+  `border-action`) only inside the parts: a screen uses `TextLink`, `InlineLink`, `Button`,
+  `RegisterRow`, `Segment`, `Choice`, or `QUIET_LINK` and `PRIMARY_LINK` on a `Link`. So every link is
+  underlined at rest and every action of a kind looks and behaves the same; a colour change is never the
+  sign of one, since `action` is the ink.
 - No `framer-motion`.
 
 **Review enforces**:
@@ -183,15 +189,17 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
 3. One notice on a screen.
 4. A number is shown only if the researcher acts on it or reports it.
 5. What a person cannot do is absent. A disabled control means "not now": it drops its fill and underline
-   to quiet unboxed ink without dashes, reserving dashes for the open mark and model suggestions.
+   to quiet unboxed ink, without dashes. A dash means one thing: nobody has stood behind this yet (a
+   model's suggestion, a quotation not found, words missing from a translation, a disclosure).
 6. A role is shown by absence: a reader sees text where a writer sees controls.
 7. Controls open on the active row only.
 8. Each place has its own title and `h1`, and focus lands on it.
 9. Mono only for machine facts.
 10. Blocks and space separate; no boxes, no shadow, no radius, no line that only divides. A line says a
     state: the current place, what needs you, what is open, what failed. The current or chosen one of a set
-    is bold over a bar (`segment`, which `Choice`, `GroundChoice`, `ThemeChoice` and the places use) and
-    never also underlined, because an underline says "go here" and choosing it again does nothing.
+    is bold over a bar (`segment`, which `Segment`, `Choice`, `GroundChoice` and `ThemeChoice` use, and a
+    pressed text button) and never also underlined, because an underline says "go here" and choosing it
+    again does nothing.
 11. Only say what is known.
 12. A participant's page is Paper, with its study's colour as a block, never behind their words.
 13. A label names a field in one to four words ("Unfinished interviews"). A question or a sentence is the section's intro, not a label in capitals.

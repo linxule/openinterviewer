@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildFilesFixture, type FixtureRole } from '@/app/dev/files/fixtures';
+import { S as ProtocolS } from '@/components/protocol/strings';
 import {
   downloadExportFromApi,
   FilesPlace,
@@ -151,6 +152,18 @@ describe('the 6.0 Files place', () => {
       expect(screen.queryByRole('region', { name: 'What a participant reads · version 3' })).toBeNull();
     });
     expect(document.activeElement).toBe(viewLatestFr);
+  });
+
+  it('shows a version’s consent page as the protocol does, naming a missing translation in the same words', async () => {
+    const base = buildFilesFixture('day10', 'reader', NOW);
+    const current = base.found.current;
+    const [first, ...rest] = current.protocol.consent.blocks;
+    const untranslated = { ...current, revision: 2, protocol: { ...current.protocol, consent: { ...current.protocol.consent, blocks: [{ text: { en: first.text.en } }, ...rest] } } };
+    openFilesPlace('reader', { port: { readRevision: async () => ({ status: 'found', revision: untranslated, people: base.found.people }) } });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View Français, version 2' }));
+    const previewRegion = await screen.findByRole('region', { name: 'What a participant reads · version 2' });
+    expect(within(previewRegion).getByText(`${ProtocolS.consent.gap('fr')} (1)`)).toBeInTheDocument();
   });
 
   it('moves focus onto the first language button when "Load languages" unmounts on older versions (>10 versions)', async () => {

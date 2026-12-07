@@ -36,10 +36,7 @@ export function GroundChoice({ legend, hideLegend = false, value, onChange, clas
             <label
               key={ground}
               data-ground={ground}
-              className={cn(
-                'swatch segment justify-center px-3 font-sans text-meta font-bold forced-color-adjust-none',
-                'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action'
-              )}
+              className="swatch segment justify-center px-3 font-sans text-meta font-bold forced-color-adjust-none"
             >
               <input
                 type="radio"
