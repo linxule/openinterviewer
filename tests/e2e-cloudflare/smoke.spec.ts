@@ -4,8 +4,10 @@ test.describe('Cloudflare artifact smoke (6.0)', () => {
   test('public pages render, /login redirects to /studies, removed 5.x surfaces are absent, and unauthenticated requests are refused', async ({ page, browser, baseURL }) => {
     await page.goto('/');
     await expect(page).toHaveTitle(/OpenInterviewer/i);
-    await page.goto('/demo');
+    const demo = await page.goto('/demo');
     await expect(page.locator('main')).toBeVisible();
+    // Pages leave the Worker marked no-transform, so the edge adds no script to them.
+    expect((await demo!.allHeaders())['cache-control']).toMatch(/(?:^|,)\s*no-transform\s*(?:,|$)/);
     await page.goto('/self-host');
     await expect(page.locator('main')).toBeVisible();
 
