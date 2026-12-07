@@ -1,8 +1,14 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
-export interface NoticeProps extends HTMLAttributes<HTMLDivElement> {
+export interface NoticeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'role'> {
   tone?: 'neutral' | 'error'
+  /**
+   * Spoken as it appears, for a notice that arrives while the person is busy
+   * elsewhere (a participant writing): a status, or an alert when it failed.
+   * A notice that answers the person's own action takes focus instead.
+   */
+  live?: boolean
   /** The one or two things the person can do about it, set after the words. */
   actions?: ReactNode
   children: ReactNode
@@ -16,10 +22,11 @@ export interface NoticeProps extends HTMLAttributes<HTMLDivElement> {
  * and cannot be taken for a field to write in. What failed carries a bar of
  * the error ink at its edge and is set bold.
  */
-export function Notice({ tone = 'neutral', actions, children, className, ...props }: NoticeProps) {
+export function Notice({ tone = 'neutral', live = false, actions, children, className, ...props }: NoticeProps) {
   const failed = tone === 'error'
   return (
     <div
+      role={live ? (failed ? 'alert' : 'status') : undefined}
       data-surface="ink"
       data-tone={tone}
       className={cn(

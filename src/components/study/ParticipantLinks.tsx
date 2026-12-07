@@ -1,8 +1,7 @@
 'use client';
 
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Section, Time, useAnnounce, useFocusNext } from '@/components/ui';
-import { cn } from '@/lib/cn';
+import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Outcome, Section, Time, useFocusNext } from '@/components/ui';
 import type { LinkListItem } from '@/lib/storage/methods';
 import { MAX_LINK_LABEL_CHARS, defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';
 import type { OverviewPort } from './port';
@@ -31,7 +30,6 @@ export interface ParticipantLinksProps {
  * link and revokes one where it is listed; a reader sees the list.
  */
 export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade, reread }: ParticipantLinksProps) {
-  const announce = useAnnounce();
   const sectionId = useId();
   /** The open form; `fallback` is the name the link gets if the field is left empty. */
   const [form, setForm] = useState<{ fallback: string } | null>(null);
@@ -77,12 +75,9 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       : reply.status === 'ambiguous' ? S.links.lostReply(label)
       : S.refused[reply.status];
     setSaid({ words, failed: true });
-    announce(words);
+    focusNext('said');
     // The link may exist already: the list, read again, is where to look.
-    if (reply.status === 'ambiguous') {
-      focusNext('make');
-      setForm(null);
-    }
+    if (reply.status === 'ambiguous') setForm(null);
   };
 
   const revoke = async (link: ParticipantLink) => {
@@ -118,7 +113,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
           </Field>
           <Choice legend={S.links.expires} value={expiry} options={EXPIRY_OPTIONS} onChange={setExpiry} />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="primary" aria-disabled={busy}>{busy ? S.links.submitting : S.links.submit}</Button>
+            <Button type="submit" variant="primary" pending={busy && S.links.submitting}>{S.links.submit}</Button>
             <Button type="button" onClick={() => { setSaid(null); focusNext('make'); setForm(null); }}>{S.links.cancel}</Button>
           </div>
         </form>
@@ -131,16 +126,9 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       ) : null}
 
       {said ? (
-        <p
-          ref={saidRef}
-          tabIndex={-1}
-          className={cn(
-            'font-sans text-body motion-safe:animate-settle',
-            said.failed ? 'text-error' : 'text-ink-900',
-          )}
-        >
+        <Outcome ref={saidRef} failed={said.failed}>
           {said.words}
-        </p>
+        </Outcome>
       ) : null}
 
       {links.length === 0 ? (

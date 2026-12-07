@@ -3,6 +3,7 @@
 import { createContext, useContext, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from './Button'
 import { useFocusNext } from './focus'
+import { Outcome } from './Outcome'
 
 /** The name of the row a control sits in ("Panel A", "Ben Okafor"), so its action can be named with it. */
 export const RowName = createContext<string | null>(null)
@@ -112,9 +113,9 @@ export function ConfirmInPlace({
           {trigger}
         </Button>
         {outcome ? (
-          <p ref={outcomeRef} tabIndex={-1} className="mt-2 basis-full font-sans text-body text-ink-900 motion-safe:animate-settle">
+          <Outcome ref={outcomeRef} className="mt-2 basis-full">
             {outcome}
-          </p>
+          </Outcome>
         ) : null}
       </div>
     )
@@ -138,7 +139,7 @@ export function ConfirmInPlace({
       </p>
       <div className="mt-1 text-body text-ink-700">{children}</div>
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <Button type="button" variant={tone} disabled={busy} onClick={() => void act()}>
+        <Button type="button" variant={tone} pending={busy} onClick={() => void act()}>
           {confirm}
         </Button>
         <Button type="button" variant="quiet" disabled={busy} onClick={close}>

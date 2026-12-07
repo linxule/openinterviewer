@@ -36,6 +36,7 @@ import {
   Memo,
   ThemeChoice,
   Notice,
+  Outcome,
   Page,
   PaperFrame,
   ParticipantPage,
@@ -291,12 +292,13 @@ function Parts() {
           </div>
         </Part>
 
-        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; disabled drops emphasis without dashes.">
+        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; disabled (not now) and pending (its request is running, in the words that say so) drop emphasis without dashes; pending keeps focus.">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <Button variant="primary">Save</Button>
             <Button>Try it</Button>
             <Button variant="text">Move up</Button>
             <Button variant="primary" disabled>Save</Button>
+            <Button variant="primary" pending="Saving…">Save</Button>
             <Button variant="destructive">Delete interview 12</Button>
           </div>
         </Part>
@@ -473,6 +475,14 @@ function Parts() {
             <Notice tone="error" actions={<Button>Check</Button>}>
               We couldn’t confirm whether that was saved.
             </Notice>
+          </div>
+        </Part>
+
+        <Part name="Outcome" use="What happened after the person acted, said once where they acted. It takes focus and is never also spoken by a live region. A failure carries the alert sign in the error ink.">
+          <div className="space-y-3">
+            <Outcome>Created the project Teachers and AI.</Outcome>
+            <Outcome failed>Your role in this project no longer lets you change this study. Nothing was changed.</Outcome>
+            <Outcome size="meta" failed>The memo was not saved. <Button variant="text">Check</Button></Outcome>
           </div>
         </Part>
 

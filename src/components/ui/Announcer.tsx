@@ -5,8 +5,9 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 const AnnounceContext = createContext<(message: string) => void>(() => {});
 
 /**
- * A place's one polite live region: moves, removals and saves are spoken
- * without moving focus. Wrap the place once; `useAnnounce()` speaks.
+ * A place's one polite live region, for narration that is not the outcome of
+ * an action: a block moved, words being chosen. An outcome is an `Outcome`,
+ * which takes focus instead. Wrap the place once; `useAnnounce()` speaks.
  */
 export function Announcer({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState('');

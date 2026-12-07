@@ -1,9 +1,8 @@
 'use client';
 
 import { useRef, useState, type ReactNode } from 'react';
-import { Button, Coordinate, Empty, Facts, Field, Label, READING_WORDS, Section, Time } from '@/components/ui';
+import { Button, Coordinate, Empty, Facts, Field, Label, Outcome, READING_WORDS, Section, Time, useOutcome } from '@/components/ui';
 import type { PassagesPort } from '@/components/interviews/port';
-import { useAnnounce } from '@/components/ui';
 import type { MethodReply } from '@/lib/storage/methods';
 import { S } from './strings';
 
@@ -34,20 +33,15 @@ const DAY = { day: 'numeric', month: 'short', year: 'numeric' } as const;
  * earlier ones; nothing is replaced.
  */
 export function ReadingSection({ port, interviewId, readings, open, onOpen, unlocated, canWrite, onReload, className }: ReadingSectionProps) {
-  const announce = useAnnounce();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ words: string; check?: true } | null>(null);
+  // Said after the button that asked may be gone (a reading is waiting): the sentence holds focus.
+  const { said: message, say, clear, ref: saidRef } = useOutcome<{ words: string; failed?: true; check?: true }>();
   // One key for one ask: a repeat after an unconfirmed reply is the same request.
   const attempt = useRef<string | null>(null);
 
   const finished = readings.filter((reading) => reading.state === 'complete').sort((a, b) => a.generation - b.generation);
   const latest = readings.reduce<ShownReading | null>((found, reading) => (!found || reading.generation > found.generation ? reading : found), null);
   const waiting = latest !== null && (latest.state === 'pending' || latest.state === 'claimed' || latest.state === 'started');
-
-  const say = (next: { words: string; check?: true }) => {
-    setMessage(next);
-    announce(next.words);
-  };
 
   const ask = async () => {
     attempt.current ??= crypto.randomUUID();
@@ -62,17 +56,17 @@ export function ReadingSection({ port, interviewId, readings, open, onOpen, unlo
     } else if (reply.status === 'state-changed') {
       await onReload();
       say({ words: S.reading.stateChanged });
-    } else if (reply.status === 'limited') say({ words: S.reading.limited(reply.retryAfterSeconds) });
-    else say({ words: S.reply[reply.status] });
+    } else if (reply.status === 'limited') say({ words: S.reading.limited(reply.retryAfterSeconds), failed: true });
+    else say({ words: S.reply[reply.status], failed: true });
   };
 
   const check = async () => {
     await onReload();
-    setMessage(null);
+    clear();
   };
 
   const get = canWrite && !waiting
-    ? <Button variant="text" disabled={busy} onClick={() => void ask()}>{busy ? S.reading.asking : S.reading.get}</Button>
+    ? <Button variant="text" pending={busy && S.reading.asking} onClick={() => void ask()}>{S.reading.get}</Button>
     : null;
 
   return (
@@ -120,10 +114,10 @@ export function ReadingSection({ port, interviewId, readings, open, onOpen, unlo
         </p>
       ) : null}
       {message ? (
-        <p className="max-w-measure font-sans text-body text-ink-900">
+        <Outcome ref={saidRef} failed={message.failed} className="max-w-measure">
           {message.words}{' '}
           {message.check ? <Button variant="text" onClick={() => void check()}>{S.check}</Button> : null}
-        </p>
+        </Outcome>
       ) : null}
     </Section>
   );

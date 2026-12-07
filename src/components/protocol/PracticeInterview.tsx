@@ -139,7 +139,7 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
                 </Field>
                 <div className="flex flex-wrap justify-between gap-3">
                   <Button type="button" onClick={() => setStage('ended')}>{S.practice.finish}</Button>
-                  <Button type="submit" variant="primary" disabled={waiting || answer.trim() === ''}>{messages.interview.send}</Button>
+                  <Button type="submit" variant="primary" disabled={answer.trim() === ''} pending={waiting}>{messages.interview.send}</Button>
                 </div>
               </form>
             </Ground>

@@ -36,7 +36,7 @@ export function ConsentPage({ page, heading, onAccept, accepting = false }: {
       {page.acceptLabel === null ? (
         <Gap lang="en">{S.consent.gapPart('accept button', language)}</Gap>
       ) : onAccept ? (
-        <Button variant="primary" className="w-full whitespace-normal" onClick={onAccept} disabled={accepting} aria-busy={accepting}>
+        <Button variant="primary" className="w-full whitespace-normal" onClick={onAccept} pending={accepting}>
           {page.acceptLabel}
         </Button>
       ) : (

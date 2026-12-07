@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Code as CodePart, MarkNote } from '@/components/ui';
+import { Button, Code as CodePart, MarkNote, Outcome, useFocusNext } from '@/components/ui';
 import { personName, withPeople, type MemosPort, type PassagesPort } from '@/components/interviews/port';
 import { Memos, WHEN_ACTIVE, type MemosHandle } from '@/components/memos/Memos';
-import { useAnnounce } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
@@ -39,11 +38,12 @@ export interface PassageNoteProps {
  * else changed the passage first, the note says who and shows their change.
  */
 export function PassageNote({ port, studyId, person, people, memos, canWrite, shown, codebook, onCodeAdded, onDecision, onCheck }: PassageNoteProps) {
-  const announce = useAnnounce();
   const { passage } = shown;
   const [changing, setChanging] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ words: string; check?: true } | null>(null);
+  const [message, setMessage] = useState<{ words: string; failed?: true; check?: true } | null>(null);
+  const saidRef = useRef<HTMLParagraphElement>(null);
+  const focusSaid = useFocusNext((_: 'said') => saidRef.current);
   const rootRef = useRef<HTMLDivElement>(null);
   const memosRef = useRef<MemosHandle>(null);
   const memoRef = useRef<HTMLButtonElement>(null);
@@ -61,11 +61,10 @@ export function PassageNote({ port, studyId, person, people, memos, canWrite, sh
     memoRef.current?.focus();
   };
 
-  const say = (next: { words: string; check?: true }) => {
+  // Inside the note, so its controls stay out while the person reads it.
+  const say = (next: { words: string; failed?: true; check?: true }) => {
     setMessage(next);
-    announce(next.words);
-    // The control that was pressed may be gone: keep the person on this note.
-    rootRef.current?.focus();
+    focusSaid('said');
   };
 
   const decide = async (change: PassageChange | null, done: string) => {
@@ -81,7 +80,7 @@ export function PassageNote({ port, studyId, person, people, memos, canWrite, sh
       onDecision(current, reply.people);
       setChanging(null);
       say({ words: S.note.changedFirst(personName(withPeople(people, reply.people), current.by) ?? S.note.unknownPerson) });
-    } else say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: true as const } : {}) });
+    } else say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: true as const } : { failed: true as const }) });
   };
 
   /** Sets the passage's code to a label, adding the label to the codebook when it is new. */
@@ -92,7 +91,7 @@ export function PassageNote({ port, studyId, person, people, memos, canWrite, sh
       setBusy(true);
       const reply = await port.addCode({ studyId, label: wanted });
       setBusy(false);
-      if (reply.status !== 'added' && reply.status !== 'exists') return say({ words: S.reply[reply.status] });
+      if (reply.status !== 'added' && reply.status !== 'exists') return say({ words: S.reply[reply.status], failed: true });
       code = reply.code;
       onCodeAdded(reply.code);
     }
@@ -109,14 +108,14 @@ export function PassageNote({ port, studyId, person, people, memos, canWrite, sh
   const actions = !canWrite || changing !== null ? undefined : (
     <div className={cn('flex-wrap gap-x-3', suggestion ? 'flex' : WHEN_ACTIVE)}>
       {shown.removed ? (
-        <Button variant="text" disabled={busy} onClick={() => void decide(null, S.note.restored)}>{S.note.restore}</Button>
+        <Button variant="text" pending={busy} onClick={() => void decide(null, S.note.restored)}>{S.note.restore}</Button>
       ) : (
         <>
           {suggestion ? (
-            <Button variant="text" disabled={busy} onClick={() => void setCode(label?.label ?? '', () => S.note.kept)}>{S.note.keep}</Button>
+            <Button variant="text" pending={busy} onClick={() => void setCode(label?.label ?? '', () => S.note.kept)}>{S.note.keep}</Button>
           ) : null}
-          <Button variant="text" disabled={busy} onClick={() => { setMessage(null); setChanging(label?.label ?? ''); }}>{S.note.change}</Button>
-          <Button variant="text" disabled={busy} onClick={() => void decide({ kind: 'exclude' }, S.note.removed)}>{S.note.remove}</Button>
+          <Button variant="text" pending={busy} onClick={() => { setMessage(null); setChanging(label?.label ?? ''); }}>{S.note.change}</Button>
+          <Button variant="text" pending={busy} onClick={() => void decide({ kind: 'exclude' }, S.note.removed)}>{S.note.remove}</Button>
         </>
       )}
       {memo}
@@ -153,18 +152,18 @@ export function PassageNote({ port, studyId, person, people, memos, canWrite, sh
           >
             <CodeChoice codebook={codebook} value={changing} onChange={setChanging} onEnter={() => { if (!busy) saveChange(changing); }} />
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" disabled={busy} onClick={() => saveChange(changing)}>
-                {busy ? S.note.saving : S.note.save}
+              <Button variant="primary" pending={busy && S.note.saving} onClick={() => saveChange(changing)}>
+                {S.note.save}
               </Button>
               <Button disabled={busy} onClick={() => { setChanging(null); rootRef.current?.focus(); }}>{S.note.cancel}</Button>
             </div>
           </div>
         ) : null}
         {message ? (
-          <p className="text-meta text-ink-900">
+          <Outcome ref={saidRef} size="meta" failed={message.failed}>
             {message.words}{' '}
             {message.check ? <Button variant="text" onClick={() => void onCheck().then(() => setMessage(null))}>{S.check}</Button> : null}
-          </p>
+          </Outcome>
         ) : null}
         {memos ? (
           <Memos

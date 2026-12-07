@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { Label } from './Label'
+import { Outcome } from './Outcome'
 
 export interface ChoiceProps<T extends string> {
   legend: string
@@ -114,9 +115,9 @@ export function ActionBar({ status, outcome = null, children, className }: Actio
             {outcome ? null : status}
           </p>
           {outcome ? (
-            <p ref={outcomeRef} tabIndex={-1}>
+            <Outcome ref={outcomeRef}>
               {outcome}
-            </p>
+            </Outcome>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{children}</div>

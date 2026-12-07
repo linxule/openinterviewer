@@ -57,6 +57,7 @@ export {
 
 // Speaking up
 export { Notice, type NoticeProps } from './Notice'
+export { Outcome, useOutcome, type OutcomeProps } from './Outcome'
 export { ConfirmInPlace, RowName, useRowName, type ConfirmInPlaceProps } from './ConfirmInPlace'
 export { useFocusNext, type Focusable } from './focus'
 export { Announcer, useAnnounce } from './Announcer'

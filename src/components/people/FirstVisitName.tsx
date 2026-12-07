@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useMe } from '@/components/shell/me';
-import { Button, Field, Sheet, useFocusNext } from '@/components/ui';
+import { Button, Field, Outcome, Sheet, useFocusNext } from '@/components/ui';
 import { MAX_PERSON_NAME_CHARS } from '@/lib/people/types';
 import { usePeoplePort } from './port';
 import { S } from './strings';
@@ -39,8 +39,11 @@ export function FirstVisitNamePrompt() {
 
   const inputId = useId();
   const outcomeRef = useRef<HTMLParagraphElement>(null);
-  const focusNext = useFocusNext((to: 'outcome' | 'heading') => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  // A failure is read from the field it is about: the control is described by it.
+  const focusNext = useFocusNext((to: 'outcome' | 'input' | 'heading') => {
     if (to === 'outcome') return outcomeRef.current;
+    if (to === 'input') return inputRef.current;
     return document.querySelector<HTMLElement>('main h1');
   });
 
@@ -67,6 +70,7 @@ export function FirstVisitNamePrompt() {
     }
     if (reply.status !== 'saved') {
       setError(nameFailure(reply.status));
+      focusNext('input');
       return;
     }
     focusNext('outcome');
@@ -81,9 +85,9 @@ export function FirstVisitNamePrompt() {
           aria-label={S.firstVisit.heading}
           className="border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
         >
-          <p ref={outcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+          <Outcome ref={outcomeRef}>
             {savedOutcome}
-          </p>
+          </Outcome>
           <div className="mt-3">
             <Button
               type="button"
@@ -115,6 +119,7 @@ export function FirstVisitNamePrompt() {
         <form onSubmit={(event) => void submit(event)} className="mt-4 space-y-3">
           <Field label={S.firstVisit.nameLabel} htmlFor={inputId} error={error ?? undefined}>
             <input
+              ref={inputRef}
               type="text"
               value={name}
               maxLength={MAX_PERSON_NAME_CHARS}
@@ -126,8 +131,8 @@ export function FirstVisitNamePrompt() {
             />
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="primary" disabled={name.trim() === '' || busy}>
-              {busy ? S.firstVisit.saving : S.firstVisit.save}
+            <Button type="submit" variant="primary" disabled={name.trim() === ''} pending={busy && S.firstVisit.saving}>
+              {S.firstVisit.save}
             </Button>
             <Button
               type="button"

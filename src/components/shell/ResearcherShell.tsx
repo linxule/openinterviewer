@@ -6,7 +6,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, ThemeChoice, Page, ResearcherScope, Sheet, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, Field, Outcome, Page, ResearcherScope, Sheet, ThemeChoice, Wordmark, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -151,7 +151,8 @@ function AccountMenu({
 
   const nameFieldId = useId();
   const outcomeRef = useRef<HTMLParagraphElement>(null);
-  const focusNext = useFocusNext((to: 'outcome') => (to === 'outcome' ? outcomeRef.current : null));
+  // A failure is read from the field it is about: the control is described by it.
+  const focusNext = useFocusNext((to: 'outcome' | 'input') => (to === 'outcome' ? outcomeRef : inputRef).current);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -173,6 +174,7 @@ function AccountMenu({
             ? PeopleStrings.errors.held
             : PeopleStrings.errors.unavailable,
       );
+      focusNext('input');
       return;
     }
     focusNext('outcome');
@@ -223,14 +225,14 @@ function AccountMenu({
               }}
             />
           </Field>
-          <Button type="submit" variant="quiet" disabled={name.trim() === '' || busy}>
-            {busy ? PeopleStrings.account.savingName : PeopleStrings.account.saveName}
+          <Button type="submit" variant="quiet" disabled={name.trim() === ''} pending={busy && PeopleStrings.account.savingName}>
+            {PeopleStrings.account.saveName}
           </Button>
         </form>
         {outcome ? (
-          <p ref={outcomeRef} tabIndex={-1} className="text-meta font-semibold text-ink-900">
+          <Outcome ref={outcomeRef} size="meta">
             {outcome}
-          </p>
+          </Outcome>
         ) : null}
       </Page>
     </Sheet>

@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim } from '@/components/ui';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim, useFocusNext } from '@/components/ui';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { messagesFor, type Messages } from '@/lib/i18n/messages';
@@ -42,7 +42,7 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const { interviewer, notice, turns } = open;
   if (interviewer === 'full') {
     return (
-      <Notice role="status" actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
+      <Notice live actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
         {notice === 'finish-failed' ? m.finishFailed : m.full}
       </Notice>
     );
@@ -51,13 +51,13 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const wait = notice === 'limited' ? m.limited : notice === 'too-long' ? m.tooLong : null;
   if (interviewer === 'no-reply') {
     return (
-      <Notice tone="error" role="alert" actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
+      <Notice tone="error" live actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
         {failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}
       </Notice>
     );
   }
-  if (failed) return <Notice tone="error" role="alert">{failed}</Notice>;
-  return wait ? <Notice role="status">{wait}</Notice> : null;
+  if (failed) return <Notice tone="error" live>{failed}</Notice>;
+  return wait ? <Notice live>{wait}</Notice> : null;
 }
 
 function OpenInterview({ handle, open, conversation }: {
@@ -106,9 +106,25 @@ function OpenInterview({ handle, open, conversation }: {
 
   const tooLong = draft.length > MAX_ANSWER_CHARS;
   const canSend = interviewer === 'idle' && !outgoing && !voiceBusy && !tooLong && draft.trim() !== '';
+  const sending = interviewer === 'replying' || outgoing?.delivery === 'sending' || outgoing?.delivery === 'retrying';
+  // Sent from the button (or with focus nowhere), the reply takes focus, since Send is about to be "not now", and the log stays quiet
+  // so the question is heard once. Sent from the box (Enter), focus stays there and the log speaks it. Never the
+  // box itself: on a phone that opens the keyboard over the question.
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const [replyTakesFocus, setReplyTakesFocus] = useState(false);
+  const focusNext = useFocusNext((after: number) => {
+    const here = document.activeElement;
+    if (here !== sendRef.current && here !== document.body) return null;
+    const asked = [...(logRef.current?.querySelectorAll<HTMLElement>('[data-speaker="interviewer"][data-seq]') ?? [])];
+    return asked.findLast((turn) => Number(turn.dataset.seq) > after);
+  });
   const submit = () => {
     if (!canSend) return;
     atEnd.current = true;
+    const fromSend = document.activeElement === sendRef.current || document.activeElement === document.body;
+    setReplyTakesFocus(fromSend);
+    if (fromSend) focusNext(turns.at(-1)?.seq ?? -1);
     send();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -130,9 +146,9 @@ function OpenInterview({ handle, open, conversation }: {
         <Verbatim as="h1" size="display" className="mt-2 text-ink-900 @5xl:sr-only">{page.name}</Verbatim>
       </header>
 
-      <div role="log" aria-live="polite" className="relative space-y-7">
+      <div ref={logRef} role="log" aria-live={replyTakesFocus ? 'off' : 'polite'} className="relative space-y-7">
         {turns.map((turn) => (turn.role === 'interviewer' ? (
-          <Turn key={turn.seq} speaker="interviewer">
+          <Turn key={turn.seq} speaker="interviewer" data-seq={turn.seq} tabIndex={-1}>
             <span className="sr-only">{messages.interview.srInterviewer} </span>
             <span className="whitespace-pre-wrap">{turn.text}</span>
           </Turn>
@@ -187,7 +203,7 @@ function OpenInterview({ handle, open, conversation }: {
               <Button
                 type="button"
                 onClick={voice.toggle}
-                disabled={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
+                pending={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
                 aria-pressed={recording}
               >
                 {recording ? voiceWords.stop : voiceWords.start}
@@ -195,7 +211,7 @@ function OpenInterview({ handle, open, conversation }: {
             ) : null}
             <div className="ml-auto flex items-center gap-4">
               <p className="font-sans text-meta text-ink-500 pointer-coarse:hidden">{messages.interview.sendShortcut}</p>
-              <Button type="submit" variant="primary" disabled={!canSend}>{messages.interview.send}</Button>
+              <Button ref={sendRef} type="submit" variant="primary" disabled={!canSend && !sending} pending={sending}>{messages.interview.send}</Button>
             </div>
           </div>
           {voice.enabled && voice.state.kind !== 'idle' ? (
@@ -271,7 +287,7 @@ export function Interview({ api, handle }: { api: ParticipantApi; handle: string
       {conversation.phase === 'loading' ? (
         <p role="status" className="font-sans text-body text-ink-500">{words.entry.loading}</p>
       ) : conversation.phase === 'unavailable' ? (
-        <Notice role="alert" actions={<Button onClick={() => void reload()}>{words.entry.tryAgain}</Button>}>{m.loadFailed}</Notice>
+        <Notice live actions={<Button onClick={() => void reload()}>{words.entry.tryAgain}</Button>}>{m.loadFailed}</Notice>
       ) : (
         <>
           <h1 className="font-sans text-title text-ink-900">{m.notOpenTitle}</h1>

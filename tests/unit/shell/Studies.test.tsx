@@ -59,8 +59,10 @@ describe('the Studies list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
 
     const created = await project('Teachers and AI');
-    await vi.waitFor(() => expect(within(created).getByRole('link', { name: 'Teachers and AI' })).toHaveFocus());
-    expect(screen.getByRole('status')).toHaveTextContent('Created the project Teachers and AI.');
+    // Said once, where focus lands, and never also spoken by a live region.
+    expect(document.activeElement).toHaveTextContent('Created the project Teachers and AI.');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(within(created).getByRole('link', { name: 'Teachers and AI' })).toBeInTheDocument();
     expect(within(created).getByText('No study in this project yet.')).toBeInTheDocument();
     expect(within(created).getByRole('link', { name: 'New study in Teachers and AI' })).toHaveAttribute('href', '/studies/new?project=project-1');
     // A second project is one more action, not a form standing open.
