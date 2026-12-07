@@ -21,9 +21,12 @@ export class ClaudeProvider extends StructuredProvider<'claude'> {
   private readonly client: Anthropic;
 
   /**
-   * An explicit base URL and headers, and no bearer token, so no SDK
-   * environment default is ever read. Gateway headers are made exact on every
-   * request (gatewayFetch).
+   * An explicit key, base URL, headers and telemetry setting, so no SDK
+   * environment default or credential file is ever read. The key travels in
+   * `x-api-key` and the SDK's bearer header is removed: the gateway's Anthropic
+   * path recognizes only `x-api-key` as the provider key, and without one
+   * `cf-aig-no-wholesale` refuses the request. Gateway headers are made exact
+   * on every request (gatewayFetch).
    */
   constructor(model: string, apiKey: string, endpoint: ProviderEndpoint) {
     super('claude', model, 'claude');
@@ -31,10 +34,10 @@ export class ClaudeProvider extends StructuredProvider<'claude'> {
 
     this.client = new Anthropic({
       apiKey,
-      authToken: null,
       baseURL: endpoint.baseURL,
-      defaultHeaders: { ...endpoint.headers },
+      defaultHeaders: { ...endpoint.headers, 'x-api-key': apiKey, Authorization: null },
       fetch: gatewayFetch(endpoint.headers),
+      openTelemetry: { traces: false, propagation: false },
     });
   }
 
