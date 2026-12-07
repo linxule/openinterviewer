@@ -3,10 +3,15 @@ import type { Metadata, Viewport } from 'next'
 import '@/fonts/fonts.css'
 import '@/fonts/latin'
 import './globals.css'
+import mark from './mark.svg'
 
 export const metadata: Metadata = {
   title: 'OpenInterviewer',
   description: 'AI-assisted qualitative research interviews with evidence-linked synthesis',
+  // Imported, not the app/icon.svg file convention: the bundle serves it under
+  // /_next/static/, which every installation's Cloudflare Access lets through,
+  // so a participant's page and the public pages show it too.
+  icons: { icon: { url: mark.src, type: 'image/svg+xml' } },
 }
 
 // A bottom-pinned composer needs the software keyboard to shrink the layout
