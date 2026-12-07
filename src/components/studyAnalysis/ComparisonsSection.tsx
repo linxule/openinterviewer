@@ -11,11 +11,13 @@ import {
   Empty,
   Facts,
   Field,
+  Ground,
   Label,
   MarkedName,
   Section,
   TextLink,
   Time,
+  UnlocatedQuote,
   Verbatim,
   useFocusNext,
 } from '@/components/ui';
@@ -356,27 +358,21 @@ export function ComparisonsSection({
         {locatedItems.length > 0 ? (
           <span className="space-x-1.5">
             {locatedItems.map(({ snap, number, turn, questionText }) => (
-              <Citation key={snap.id} label={S.turnLabel(number, turn)} question={questionText ?? undefined}>
-                <span className="block space-y-1.5">
-                  <span className="flex flex-wrap items-baseline justify-between gap-2 font-sans text-meta text-ink-500">
-                    <Coordinate>{S.turnCoord(number, turn)}</Coordinate>
-                    <TextLink href={`${interviewsHref}/${number}#turn-${turn}`}>{S.openTranscript}</TextLink>
-                  </span>
-                  <span className="block text-prose text-ink-900">{snap.text}</span>
-                </span>
-              </Citation>
+              <Citation
+                key={snap.id}
+                label={S.turnLabel(number, turn)}
+                question={questionText ?? undefined}
+                words={snap.text}
+                where={S.turnCoord(number, turn)}
+                action={<TextLink href={`${interviewsHref}/${number}#turn-${turn}`}>{S.openTranscript}</TextLink>}
+              />
             ))}
           </span>
         ) : null}
         {unlocatedItems.length > 0 ? (
           <div className="mt-2 space-y-2">
             {unlocatedItems.map(({ snap, number }) => (
-              <div key={snap.id} className="border-l-2 border-dashed border-ink-900 pl-3 font-sans">
-                <p className="text-meta text-ink-500">
-                  {number !== undefined ? `${S.interviewName(number)} · ${S.notFoundInTranscript}` : S.notFoundInTranscript}
-                </p>
-                <p className="mt-0.5 text-body text-ink-700">{`“${snap.text}”`}</p>
-              </div>
+              <UnlocatedQuote key={snap.id} quote={snap.text} why={number === undefined ? 'deleted' : 'not-found'} where={number !== undefined ? S.interviewName(number) : undefined} />
             ))}
           </div>
         ) : null}
@@ -686,7 +682,7 @@ export function ComparisonsSection({
                   ) : null}
 
                   {followupDraft?.patternKey === followupKey && canWrite ? (
-                    <div className="mt-2 max-w-measure space-y-3 border-l-2 border-ink-900 bg-paper-2 p-4">
+                    <Ground tone="wash" className="mt-2 max-w-measure space-y-3 p-5 sm:p-6">
                       <Label>{S.comparisons.followupHeading}</Label>
                       <Field label={S.comparisons.followupName}>
                         <input
@@ -719,7 +715,7 @@ export function ComparisonsSection({
                           ))}
                         </ol>
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                         <Button
                           variant="primary"
                           disabled={creatingFollowup}
@@ -737,7 +733,7 @@ export function ComparisonsSection({
                           {S.comparisons.cancelFollowup}
                         </Button>
                       </div>
-                    </div>
+                    </Ground>
                   ) : null}
 
                   {createdFollowup?.patternKey === followupKey ? (
@@ -758,7 +754,7 @@ export function ComparisonsSection({
               <Label>{S.comparisons.divergencesHeading}</Label>
               <ul className="space-y-4">
                 {open.reading.divergences.map((divergence, idx) => (
-                  <li key={idx} className="space-y-2 border-l-2 border-ink-300 pl-4">
+                  <li key={idx} className="space-y-2 pl-4">
                     <p className="text-body font-semibold text-ink-900">{divergence.topic}</p>
                     <ul className="space-y-1.5 text-meta text-ink-700">
                       {divergence.positions.map((pos, pIdx) => (
@@ -794,7 +790,7 @@ export function ComparisonsSection({
               summary: S.comparisons.snapshotSummary(open.passages?.length ?? 0, open.sources.length),
             }}
           >
-            <ul className="divide-y divide-ink-300 border-y border-ink-300 font-sans">
+            <ul className="font-sans">
               {open.sources.map((source) => {
                 const number = interviewNumberById.get(source.interviewId);
                 const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
@@ -817,7 +813,7 @@ export function ComparisonsSection({
                           const ctx = passageContextById.get(snap.id);
                           const isLocated = ctx?.turn != null && number !== undefined;
                           return (
-                            <li key={snap.id} className="space-y-0.5 border-l-2 border-ink-300 pl-3">
+                            <li key={snap.id} className="space-y-0.5 pl-3">
                               <div className="text-meta">
                                 {rendered ? (
                                   <CodePart label={rendered.label} proposed={rendered.proposed} />
@@ -826,14 +822,11 @@ export function ComparisonsSection({
                                 )}
                               </div>
                               {isLocated ? (
-                                <Verbatim size="prose" className="text-ink-900">
-                                  {`“${snap.text}”`}
+                                <Verbatim size="prose" hang className="text-ink-900">
+                                  {snap.text}
                                 </Verbatim>
                               ) : (
-                                <>
-                                  <p className="text-meta text-ink-500">{S.notFoundInTranscript}</p>
-                                  <p className="text-body text-ink-700">{`“${snap.text}”`}</p>
-                                </>
+                                <UnlocatedQuote quote={snap.text} why={number === undefined ? 'deleted' : 'not-found'} />
                               )}
                             </li>
                           );

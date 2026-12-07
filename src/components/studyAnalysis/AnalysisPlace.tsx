@@ -176,10 +176,10 @@ export function AnalysisPlace({
           port.readInterview({ studyId: frame.studyId, number: item.number }),
           port.listMemos({ studyId: frame.studyId, target: { kind: 'interview', interviewId: item.id }, withPassages: true }),
         ]);
-        if (readingsReply.status !== 'readings') return null;
+        if (readingsReply.status !== 'readings' || detailReply.status !== 'found') return null;
         return {
           interview: item,
-          transcript: detailReply.status === 'found' ? detailReply.transcript : null,
+          transcript: detailReply.transcript,
           readings: readingsReply.readings,
           passages: readingsReply.passages,
           decisions: readingsReply.decisions,

@@ -55,7 +55,7 @@ function DevOverview() {
 
   return (
     <ResearcherScope>
-      <div className="border-b border-ink-300">
+      <div>
         <Page className="flex min-h-12 items-center justify-between gap-4 font-sans">
           <Wordmark />
           <span className="flex items-center gap-4">

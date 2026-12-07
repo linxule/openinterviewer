@@ -1,36 +1,32 @@
 import { cn } from '@/lib/cn'
+import { QuoteMark } from './Quote'
 
 export interface WordmarkProps {
-  /** bar: navigation bars (17px). entry: sign-in and standalone headers (20px). hero: public landing (24px). */
-  size?: 'bar' | 'entry' | 'hero'
+  /** bar: navigation bars (17px). hero: public landing (24px). */
+  size?: 'bar' | 'hero'
   className?: string
 }
 
 const SIZE_CLASS: Record<NonNullable<WordmarkProps['size']>, string> = {
-  bar: 'text-[1.0625rem] [--wm-stroke:1.5px]',
-  entry: 'text-[1.25rem] [--wm-stroke:1.75px]',
-  hero: 'text-[1.5rem] [--wm-stroke:2px]',
+  bar: 'text-[1.0625rem]',
+  hero: 'text-[1.5rem]',
 }
 
 /**
- * The tool's name. "Open" sits inside a precision open mark: an inset ring
- * masked into symmetrical dashed rails with structurally flush 90-degree
- * corner brackets (pure CSS, zero SVG), optically trimmed to Public Sans's
- * cap-height and descender with crisp breathing room before "Interviewer".
+ * The tool's name after its mark, the open quote: an interview is opened and
+ * what follows belongs to the person who speaks. The tool's quote is in ink.
  */
 export function Wordmark({ size = 'bar', className }: WordmarkProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-baseline font-sans font-bold leading-none tracking-[-0.018em] text-ink-900 select-none',
+        'inline-block whitespace-nowrap font-sans font-semibold leading-none tracking-[-0.02em] text-ink-900 select-none [--quote:var(--ink-900)]',
         SIZE_CLASS[size],
         className
       )}
     >
-      <span className="open-frame mr-[0.28em] inline-block px-[0.32em] pb-[0.2em] pt-[0.13em] leading-none">
-        Open
-      </span>
-      <span>Interviewer</span>
+      <QuoteMark size="sans" />
+      <span>OpenInterviewer</span>
     </span>
   )
 }

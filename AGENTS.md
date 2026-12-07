@@ -60,7 +60,7 @@ What reviews of this codebase keep finding. Check a change against it before han
 - Installer contract and operator runbook: `docs/operations/installer.md`, `docs/operations/runbook.md`
 - CI gates: `.github/workflows/ci.yml`
 - Shared domain shapes: `src/types.ts`
-- Design system, vocabulary and laws: `docs/design/SYSTEM.md`; the parts are in `src/components/ui/` and shown at `/dev/system` under `next dev`. The mechanical laws are lint-enforced in `eslint.config.mjs`: no browser dialogs, no Tailwind default palette, serif only through the voice parts, wine and ochre only inside their parts.
+- Design system, vocabulary and laws: `docs/design/SYSTEM.md`; the parts are in `src/components/ui/` and shown at `/dev/system` under `next dev`. The mechanical laws are lint-enforced in `eslint.config.mjs`; each law's message names the section of the design docs it keeps.
 
 Production is external state. Verify it through the deployment provider and public readiness endpoints; do not preserve a live snapshot in repository guidance.
 
@@ -134,7 +134,7 @@ The participant sequence is link entry (`/p/api/enter`) -> signed consent offer 
 - Project membership governs study access (`owner`, `write`, `read`) and never participant link authority. Moving a study between projects does not advance study revision. Project export requires its distinct final marker, not an inner study marker.
 - Saving a protocol change writes a new revision. Links keep working; open interviews keep the revision they consented under.
 - Each job (`interview`, `reading`, `crossCase`, `explore`) uses the revision's configured provider and model — never a fixed override — and records the served model when reported.
-- Transcript exploration ("Ask about whole transcripts") uses the exact selected raw corpus, never a sampled or summary-only substitute, reserving a durable attempt before provider execution. Located quotes are not semantic-entailment verdicts.
+- Transcript exploration ("Ask about whole transcripts") uses the exact selected raw corpus, never a sampled or summary-only substitute, reserving a durable attempt before provider execution. A selected interview that cannot be read stops the question before anything is reserved or charged, and is named. Located quotes are not semantic-entailment verdicts.
 - Pausing collection changes access, not protocol revision. Study deletion fences late content writes and removes live derived artifacts.
 
 ## Change map and focused gates

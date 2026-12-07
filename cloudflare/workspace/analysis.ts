@@ -64,6 +64,7 @@ import {
 } from './studies';
 import { transcriptOf } from './transcript';
 import type { OpenStep, ResearcherStep } from './access';
+import { IDEMPOTENCY_KEY } from '../../src/lib/storage/types';
 
 // ---------- Preserved 5.x job rows (operator & transcript projection) ----------
 
@@ -228,7 +229,6 @@ export const READING_RECEIPT_FAMILY = 'reading-request';
 export const CROSS_CASE_RECEIPT_FAMILY = 'crosscase-request';
 export const RUN_CANCELLED_FAMILY = 'run-cancelled';
 
-const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 const RUN_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const RUN_NONCE = /^[A-Za-z0-9_-]{8,128}$/;
 const RUN_FAILURE_KINDS = ['provider', 'invalid-response', 'too-large'] as const;

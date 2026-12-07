@@ -49,6 +49,10 @@ type Rgb = readonly [number, number, number]
 export const MARK_LUMINANCE = 0.285
 /** The luminance every study's nocturnal cloth has in Night: 5.1:1 under its marking ink and 14.6:1 under white ink. */
 export const NIGHT_FIELD_LUMINANCE = 0.0155
+/** The luminance of a study's wash: a calm surface of its hue that people read and write on, under ink words at 16:1. */
+export const WASH_LUMINANCE = 0.86
+/** The most a study's deep tone may be: its hue near black, the quote on a light field. */
+export const DEEP_LUMINANCE = 0.055
 /** Type on a ground must reach this against it (WCAG AA, body text). */
 export const TYPE_CONTRAST = 4.5
 /** Ink and paper, as type on a ground: the sheet's own two values. */
@@ -164,6 +168,46 @@ export function nightFieldOf(hex: string): string {
     else high = middle
   }
   return toHex(atLightness(high, c, hue))
+}
+
+/** The hue at `luminance` with its chroma held to `limit`: the calm and deep tones of a study's family. */
+function toneOf(hex: string, target: number, limit: (chroma: number) => number): string {
+  const [, chroma, hue] = toOklch(parseHex(hex))
+  const c = limit(chroma)
+  let low = 0
+  let high = 1
+  for (let step = 0; step < 32; step += 1) {
+    const middle = (low + high) / 2
+    if (luminance(atLightness(middle, c, hue)) < target) low = middle
+    else high = middle
+  }
+  return toHex(atLightness(high, c, hue))
+}
+
+/** A study colour's wash: its hue, pale and quiet, for the surfaces people read and write on. */
+export function washOf(hex: string): string {
+  return toneOf(hex, WASH_LUMINANCE, (chroma) => Math.min(chroma * 0.4, 0.06))
+}
+
+/**
+ * A study colour's deep tone: its hue near black, the quote's colour on a
+ * light field, dark enough for `TYPE_CONTRAST` against it. On a dark field
+ * the quote is the wash, and the deep tone is `DEEP_LUMINANCE`.
+ */
+export function deepOf(hex: string): string {
+  const reach = (luminance(parseHex(hex)) + 0.05) / (TYPE_CONTRAST + 0.1) - 0.05
+  const target = typeOn(hex) === 'ink' ? Math.min(DEEP_LUMINANCE, reach) : DEEP_LUMINANCE
+  return toneOf(hex, target, (chroma) => Math.min(chroma * 0.75, 0.14))
+}
+
+/**
+ * The quote's colour on a study's field: the deep tone on a light field; on a
+ * dark one the wash, lightened as far as `TYPE_CONTRAST` against the field needs.
+ */
+export function quoteOn(hex: string): string {
+  if (typeOn(hex) === 'ink') return deepOf(hex)
+  const reach = (TYPE_CONTRAST + 0.1) * (luminance(parseHex(hex)) + 0.05) - 0.05
+  return toneOf(hex, Math.min(1, Math.max(WASH_LUMINANCE, reach)), (chroma) => Math.min(chroma * 0.4, 0.06))
 }
 
 /** Ink or paper, whichever reads better as type on this colour. */

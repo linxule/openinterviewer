@@ -1,7 +1,8 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Button, Gap, Label, PaperFrame, Verbatim } from '@/components/ui';
+import { Button, Gap, Label, PaperFrame, PRIMARY_LOOK, Verbatim } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import { V5_CONSENT } from '@/lib/protocol/v5Words';
@@ -25,7 +26,7 @@ export function ConsentPage({ page, heading, onAccept, accepting = false }: {
     <div lang={LANGUAGE_TAGS[language]} className="space-y-6">
       <div className="space-y-2">
         {page.label !== null ? <Label>{page.label}</Label> : <Gap lang="en">{S.consent.gapPart('page label', language)}</Gap>}
-        <Verbatim as={heading} size="display" className="text-ink-900">{page.name}</Verbatim>
+        <Verbatim as={heading} size="display" className={cn('text-ink-900', heading === 'h1' && 'lg:sr-only')}>{page.name}</Verbatim>
       </div>
       {page.blocks.map((block, index) => block !== null ? (
         <Verbatim key={index} size="prose" className="whitespace-pre-wrap text-ink-700">{block}</Verbatim>
@@ -39,7 +40,7 @@ export function ConsentPage({ page, heading, onAccept, accepting = false }: {
           {page.acceptLabel}
         </Button>
       ) : (
-        <p className="flex min-h-11 items-center justify-center rounded-sm bg-action px-4 text-center font-sans text-body font-medium text-paper-1 md:min-h-9">
+        <p className={cn(PRIMARY_LOOK, 'flex w-full whitespace-normal text-center')}>
           {page.acceptLabel}
         </p>
       )}

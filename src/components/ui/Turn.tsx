@@ -43,11 +43,13 @@ export interface TurnProps extends HTMLAttributes<HTMLElement> {
   children: ReactNode
 }
 
-const SPEAKER = { interviewer: 'Interviewer: ', participant: 'Participant: ' } as const
+/** What a screen reader hears before a speaker's words, wherever they are shown. */
+export const SPEAKER = { interviewer: 'Interviewer: ', participant: 'Participant: ' } as const
 
 /**
  * One turn, in its voice and at its volume. What the participant said is the
- * largest text on the sheet, in serif and full ink; the interviewer, which is
+ * largest text on the sheet, in serif and full ink, opened by the quote in the
+ * study's ink hung in the margin; the interviewer, which is
  * the model, is set small in sans and a quieter ink, like everything else the
  * software says. Inside a Transcript each turn says its speaker to a screen
  * reader; a bare Turn leaves that to the screen around it.
@@ -72,7 +74,7 @@ export function Turn({
     <Tag
       data-speaker={speaker}
       className={cn(
-        laidOut && 'lg:grid lg:grid-cols-[3rem_minmax(0,var(--container-words))_2.5rem_minmax(0,1fr)]',
+        laidOut && 'lg:grid lg:grid-cols-[var(--spacing-turn)_minmax(0,var(--container-words))_2.5rem_minmax(0,1fr)]',
         className
       )}
       {...props}
@@ -85,7 +87,7 @@ export function Turn({
       <div
         className={cn(
           speaker === 'participant'
-            ? 'font-serif text-words text-ink-900'
+            ? 'quote-hang font-serif text-words text-ink-900'
             : 'font-sans text-question font-medium text-ink-500',
           laidOut && 'lg:col-start-2',
           traced && 'trace-draw'

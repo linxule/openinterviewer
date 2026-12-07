@@ -18,7 +18,7 @@ import {
   nextGround,
   studyGround,
 } from '@/components/ui';
-import { GROUND_COLOURS, MARK_LUMINANCE, NIGHT_FIELD_LUMINANCE, contrast, groundFrom, luminance, markOf, nightFieldOf, parseHex } from '@/components/ui/grounds';
+import { GROUND_COLOURS, MARK_LUMINANCE, NIGHT_FIELD_LUMINANCE, contrast, deepOf, groundFrom, luminance, markOf, nightFieldOf, parseHex, quoteOn, washOf } from '@/components/ui/grounds';
 
 function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
   return (
@@ -151,6 +151,10 @@ describe('the rule a study’s colour goes through', () => {
       expect(contrast(type === 'ink' ? INK : WHITE, parseHex(ground))).toBeGreaterThanOrEqual(4.5);
       expect(contrast(parseHex(mark), WHITE)).toBeGreaterThanOrEqual(3);
       expect(contrast(parseHex(mark), INK)).toBeGreaterThanOrEqual(4.5);
+      // Its family: the quote reads on the field, and ink words and the quote read on the wash.
+      expect(contrast(parseHex(quoteOn(ground)), parseHex(ground))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(INK, parseHex(washOf(ground)))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(parseHex(deepOf(ground)), parseHex(washOf(ground)))).toBeGreaterThanOrEqual(4.5);
     }
   });
 

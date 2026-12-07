@@ -286,6 +286,7 @@ describe('6.0 Analysis place UI', () => {
     fireEvent.click(within(comparisons).getByRole('button', { name: 'Show Passages this comparison read' }));
     const snapshot = screen.getByRole('region', { name: 'Passages this comparison read' });
     expect(within(snapshot).getByText('Deleted interview')).toBeTruthy();
+    expect(within(snapshot).getByText('Its interview has been deleted')).toBeTruthy();
     const deletedSnapQuote = within(snapshot).getByText('“Quote saved before Interview 999 was deleted.”');
     expect(deletedSnapQuote.closest('.font-serif')).toBeNull();
     expect(within(snapshot).queryByText(/Interview 1\b/)).toBeNull();
@@ -302,11 +303,11 @@ describe('6.0 Analysis place UI', () => {
       within(askRegion).getByText('If it sounds polished in a way that is not mine, my tutor hears it immediately.'),
     ).toBeTruthy();
 
-    // Hallucinated quote on Interview 3 and deleted-interview quote render sans-serif "Not found in the transcript", never <Citation> or Interview 1!
+    // A quote the transcript lacks says "Not found"; one whose interview is gone says so. Neither is a <Citation>.
     expect(within(askRegion).queryByRole('button', { name: '3.t2' })).toBeNull();
     expect(within(askRegion).queryByRole('button', { name: '1.t2' })).toBeNull();
     expect(within(askRegion).getByText('Interview 3 · Not found in the transcript')).toBeTruthy();
-    expect(within(askRegion).getByText('Not found in the transcript')).toBeTruthy();
+    expect(within(askRegion).getByText('Its interview has been deleted')).toBeTruthy();
     const hallucinatedNode = within(askRegion).getByText('“Hallucinated sentence absent from Interview 3.”');
     expect(hallucinatedNode.closest('.font-serif')).toBeNull();
     expect(hallucinatedNode.closest('button')).toBeNull();
@@ -596,6 +597,20 @@ describe('6.0 Analysis place UI', () => {
     expect(oversizedAskCalls).toHaveLength(1);
     expect(oversizedAskCalls[0]).toHaveLength(100);
   });
+
+  it('names the interviews an Ask could not read and opens the interviews to leave them out', async () => {
+    renderAnalysis('day60', 'editor', {
+      wrapPort: (base) => ({ ...base, askQuestion: async () => ({ status: 'unreadable', interviews: [3, 12] }) }),
+    });
+    await screen.findByRole('region', { name: 'Codes' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    const ask = await screen.findByRole('region', { name: 'Ask about whole transcripts' });
+    fireEvent.change(within(ask).getByLabelText('Question'), { target: { value: 'Why?' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Ask transcripts' }));
+    const said = await within(ask).findByText('Interview 3, Interview 12 can’t be read, so nothing was asked. Leave them out and ask again.');
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(within(ask).getByRole('button', { name: 'Hide interview selection' })).toBeTruthy();
+  });
 });
 
 describe('follow-up protocol and prompt helpers', () => {
@@ -623,5 +638,16 @@ describe('follow-up protocol and prompt helpers', () => {
     expect(next.models.crossCase).toEqual(parent.models.crossCase);
     expect(next.guide.map((g) => g.kind)).toEqual(['opening', 'question', 'question', 'closing']);
     expect(BEN.name).toBe('Ben Okafor');
+  });
+
+  it('fails to load rather than call a quote unfound when a transcript could not be read', async () => {
+    renderAnalysis('day60', 'editor', {
+      wrapPort: (base) => ({
+        ...base,
+        readInterview: async (input) => (input.number === 12 ? { status: 'unavailable' } : base.readInterview(input)),
+      }),
+    });
+    expect(await screen.findByText('This study’s analysis could not be loaded right now.')).toBeTruthy();
+    expect(screen.queryByText(/Not found in the transcript/)).toBeNull();
   });
 });

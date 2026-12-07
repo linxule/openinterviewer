@@ -36,6 +36,7 @@ export type ListQuestionsReply =
 export type AskQuestionReply =
   | { status: 'answered'; answer: ExplorationAnswer; unsaved?: false }
   | { status: 'answered'; answer: ExplorationAnswer; unsaved: true; saveReceipt: string }
+  | { status: 'unreadable'; interviews: number[] }
   | {
       status:
         | 'invalid'
@@ -165,6 +166,7 @@ export function createFollowupAndAskPort(options: {
           answer?: ExplorationAnswer;
           unsaved?: boolean;
           saveReceipt?: string;
+          unreadable?: number[];
         } | null;
         if (response.ok && body?.answer) {
           if (!body.unsaved) return { status: 'answered', answer: body.answer };
@@ -177,6 +179,7 @@ export function createFollowupAndAskPort(options: {
         if (response.status === 404) return { status: 'not-found' };
         if (response.status === 409) return { status: 'key-reuse' };
         if (response.status === 413) return { status: 'too-large' };
+        if (response.status === 422 && Array.isArray(body?.unreadable)) return { status: 'unreadable', interviews: body.unreadable };
         if (response.status === 429) return { status: 'quota' };
         if (response.status === 502) return { status: 'provider-unconfigured' };
         return { status: 'unavailable' };

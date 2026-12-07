@@ -139,6 +139,3 @@ export type OpenStep<M extends Exclude<MethodName, ResearcherMethod>, I = Method
   ws: WorkspaceContext,
   input: I,
 ) => Promise<ObjectReply<M>>;
-
-/** The body of a method whose owning slice has not landed. */
-export const notBuilt = async (): Promise<{ status: 'unavailable' }> => ({ status: 'unavailable' });

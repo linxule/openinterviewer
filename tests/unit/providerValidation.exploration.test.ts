@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateExplorationPayload } from '@/lib/providerValidation';
 import { MAX_EXPLORATION_PAYLOAD_BYTES, explorationResponseSchema } from '@/lib/providerSchemas';
-import { isExplorationProviderPayload } from '@/lib/exploration/validation';
 
 const claim = { interviewIndex: 1, turnIndex: 2, quote: 'Synthetic evidence.' };
 const finding = {
@@ -16,7 +15,6 @@ describe('exploration provider output boundary', () => {
   it('accepts an honest insufficient-evidence answer with no findings or citations', () => {
     const value = { answer: 'The profiles do not record age.', findings: [], limitations: ['Age is unknown.'] };
     expect(validateExplorationPayload(value)).toEqual(value);
-    expect(isExplorationProviderPayload(value)).toBe(true);
   });
 
   it.each([
@@ -36,7 +34,6 @@ describe('exploration provider output boundary', () => {
     ['too many limitations', () => ({ ...payload(), limitations: Array.from({ length: 21 }, () => 'Missing') })],
   ])('refuses %s', (_label, make) => {
     expect(() => validateExplorationPayload(make())).toThrow(/invalid exploration/);
-    expect(isExplorationProviderPayload(make())).toBe(false);
   });
 
   it('enforces a serialized UTF-8 byte cap even when each field is within its character bound', () => {
@@ -44,7 +41,6 @@ describe('exploration provider output boundary', () => {
     const value = { ...payload(), findings: Array.from({ length: 4 }, () => ({ ...finding, supporting: quotes, challenging: quotes, uncertain: quotes })) };
     expect(new TextEncoder().encode(JSON.stringify(value)).byteLength).toBeGreaterThan(MAX_EXPLORATION_PAYLOAD_BYTES);
     expect(() => validateExplorationPayload(value)).toThrow(/serialize to at most/);
-    expect(isExplorationProviderPayload(value)).toBe(false);
   });
 
   it('pins runtime list bounds to the strict schema', () => {

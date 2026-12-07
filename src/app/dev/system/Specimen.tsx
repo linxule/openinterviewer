@@ -48,12 +48,14 @@ import {
   Sheet,
   StudyFrame,
   STUDY_STATE_WORDS,
+  Shelf,
   StudyRow,
   Transcript,
   Turn,
   Verbatim,
   VersionLine,
   Wordmark,
+  QuoteMark,
   GroundChoice,
   studyGround,
   type GroundName,
@@ -118,11 +120,11 @@ function StudiesExample() {
     <div>
       <PageHeading title="Teachers and AI" actions={<Button variant="primary">New study</Button>} />
       <p className="mt-3"><Facts items={['5 studies', 'You own this project', '3 people']} /></p>
-      <Register label="Studies" className="mt-8">
+      <Shelf label="Studies" className="mt-8">
         {STUDIES.map((study) => (
           <StudyRow key={study.studyId} href="#" name={study.studyName} ground={studyGround(study.studyId, study.ground)} facts={study.facts} />
         ))}
-      </Register>
+      </Shelf>
     </div>
   )
 }
@@ -217,19 +219,26 @@ function Parts() {
       <Page>
       <h1 className="font-sans text-title text-ink-900">The design system</h1>
       <p className="mt-3 max-w-measure font-sans text-body text-ink-700">
-        Their study, their reading. The tool has no colour of its own. A study’s colour is the ground of its frame;
-        the page where people read and write is printed black on white, and the only colour on it is what a person
-        marked, in the same study’s hue. What the model suggests is open: a dashed outline, a mark not yet made.
+        Their study, their reading. The tool has no colour of its own, only its quote. A study’s colour is a family
+        of tones from one hue, and its bold colour is a block a person finds their way by; the page where people read
+        and write is printed black on white, and the only colour on it is what a person marked, in the same study’s
+        hue. What the model suggests is open: a dashed rail, a mark not yet made.
       </p>
 
       <div className="mt-6">
-        <Part wide name="A study’s colour" use="Twelve fields, handed out in this order so a project’s studies differ. Each is a ground with the type that reads on it, and below it the study’s marking ink: the same hue at one luminance, so every mark reads on white and in Night.">
+        <Part wide name="A study’s colour" use="Twelve colours, handed out in this order so a project’s studies differ. Each is a family from one hue: the field (a block to find your way by, with the quote in the colour’s deep tone or its wash), the wash (a block people write on), and on the white sheet the marking ink, so every mark reads on white and in Night.">
           <ul className="mt-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
             {GROUNDS.map((ground, index) => (
               <li key={ground} className="flex flex-col">
-                <Ground ground={ground} className="flex min-h-36 flex-1 flex-col justify-between p-4">
-                  <Verbatim as="span" className="text-heading font-extrabold">{SHELF[index]}</Verbatim>
-                  <span className="mt-4 font-sans text-meta font-semibold">{ground}</span>
+                <Ground ground={ground} className="flex min-h-40 flex-1 flex-col justify-between gap-6 p-4">
+                  <QuoteMark size="block" className="text-[2rem]" />
+                  <span>
+                    <Verbatim as="span" className="block text-heading">{SHELF[index]}</Verbatim>
+                    <span className="mt-2 block font-sans text-meta font-semibold">{ground}</span>
+                  </span>
+                </Ground>
+                <Ground ground={ground} tone="wash" className="px-4 py-3">
+                  <Verbatim as="span" size="prose"><QuoteMark />being written</Verbatim>
                 </Ground>
                 <Sheet ground={ground} className="px-4 py-3">
                   <Verbatim as="span" size="prose" className="text-ink-900">
@@ -350,10 +359,15 @@ function Parts() {
         <Part name="Citation" use="From a claim to the exact words, and the question that drew them out.">
           <p className="max-w-measure font-sans text-body text-ink-700">
             Several teachers came to the tools through a colleague rather than through training
-            <Citation label="t.4" question="How did you first come to use an AI tool in a lesson?" open onOpenChange={noop} className="ml-1">
-              <span className="block text-words text-ink-900">“My colleague showed me on a Friday.”</span>
-              <Coordinate className="mt-2 block">Interview 12 · turn 4</Coordinate>
-            </Citation>
+            <Citation
+              label="t.4"
+              question="How did you first come to use an AI tool in a lesson?"
+              words="My colleague showed me on a Friday."
+              where="Interview 12 · turn 4"
+              open
+              onOpenChange={noop}
+              className="ml-1"
+            />
           </p>
         </Part>
 

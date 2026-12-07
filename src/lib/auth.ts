@@ -3,13 +3,12 @@
 // (src/lib/accessAuth.ts); participant authority uses PARTICIPANT_TOKEN_SECRET.
 
 import { currentWorkerInvocation } from './runtime/workerInvocation';
+import { PARTICIPANT_SESSION_HANDLE_PATTERN } from '@/services/participantHeaders';
 
 export const TOKEN_ISSUER = 'openinterviewer';
 export const PARTICIPANT_AUDIENCE = 'openinterviewer:participant-session';
 export const PARTICIPANT_TOKEN_TYPE = 'participant-session';
 export const PARTICIPANT_SESSION_COOKIE_NAME = 'participant-session';
-export const PARTICIPANT_SESSION_HEADER_NAME = 'x-openinterviewer-participant-session';
-const PARTICIPANT_SESSION_HANDLE_PATTERN = /^[a-zA-Z0-9_-]{16,128}$/;
 
 export function getParticipantSessionCookieName(sessionHandle?: string | null): string {
   return sessionHandle && PARTICIPANT_SESSION_HANDLE_PATTERN.test(sessionHandle)

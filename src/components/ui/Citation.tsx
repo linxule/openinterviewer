@@ -2,14 +2,21 @@
 
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { Coordinate } from './Coordinate'
+import { SPEAKER } from './Turn'
+import { Verbatim } from './Verbatim'
 
 export interface CitationProps {
   /** e.g. "t.4" */
   label: string
   /** The question that drew the words out, in the interviewer's voice, above them. */
   question?: ReactNode
-  /** Note content: the located words and their coordinate. */
-  children: ReactNode
+  /** The participant's words as the record holds them: no quotation marks, the study's quote hangs before them. */
+  words: string
+  /** Where the words are: "Interview 12 · turn 4". */
+  where: string
+  /** The way to the words in their transcript, beside `where`. */
+  action?: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
   className?: string
@@ -21,7 +28,7 @@ export interface CitationProps {
  * placement, use the controlled open/onOpenChange mode and render the note
  * inside a WithMargin margin slot instead of relying on this in-flow layout.
  */
-export function Citation({ label, question, children, open, onOpenChange, className }: CitationProps) {
+export function Citation({ label, question, words, where, action, open, onOpenChange, className }: CitationProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const isControlled = open !== undefined
   const isOpen = isControlled ? open : uncontrolledOpen
@@ -63,9 +70,13 @@ export function Citation({ label, question, children, open, onOpenChange, classN
           className="citation-note mt-2 block border-l-[6px] border-ink-900 py-1 pl-4 font-serif"
         >
           {question ? (
-            <span className="mb-2 block font-sans text-question font-medium text-ink-500">{question}</span>
+            <span className="mb-2 block font-sans text-question font-medium text-ink-500"><span className="sr-only">{SPEAKER.interviewer}</span>{question}</span>
           ) : null}
-          {children}
+          <Verbatim as="span" size="prose" hang className="block text-ink-900"><span className="sr-only">{SPEAKER.participant}</span>{words}</Verbatim>
+          <span className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-sans">
+            <Coordinate>{where}</Coordinate>
+            {action}
+          </span>
         </span>
       ) : null}
     </span>

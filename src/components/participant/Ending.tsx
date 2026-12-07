@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef } from 'react';
-import { Coordinate, Label, Rule, Turn, Verbatim } from '@/components/ui';
+import { Coordinate, Label, Turn, Verbatim } from '@/components/ui';
 import { COMPLETE_ENDINGS, type SessionEnd } from '@/lib/conversation/types';
 import { messagesFor } from '@/lib/i18n/messages';
 import type { SessionPage } from '@/lib/storage/methods';
@@ -9,6 +9,7 @@ import { Sheet } from './Sheet';
 
 /**
  * How the interview ended, as the participant is told it. A kept interview
+ * closes its quote: the words the participant gave are complete and kept. It
  * shows the researcher's thank-you text and the reference to quote to the
  * researcher; one that was not kept shows neither.
  */
@@ -29,7 +30,7 @@ export function Ending({ page, how, reference, closing }: {
   useLayoutEffect(() => heading.current?.focus(), []);
 
   return (
-    <Sheet language={page.language} title={page.name} ground={page.ground}>
+    <Sheet language={page.language} title={page.name} ground={page.ground} quote={kept ? 'close' : 'open'}>
       <h1 ref={heading} tabIndex={-1} className="font-sans text-title text-ink-900">
         {how === 'withdrawn' ? m.deletedTitle : complete ? m.thankYou : m.endedTitle}
       </h1>
@@ -55,7 +56,6 @@ export function Ending({ page, how, reference, closing }: {
 
       {kept ? (
         <div>
-          <Rule className="mb-6" />
           <p className="flex flex-wrap items-baseline gap-x-3">
             <Label>{m.reference}</Label>
             <Coordinate className="select-all text-body text-ink-900">{reference}</Coordinate>

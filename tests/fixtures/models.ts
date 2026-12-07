@@ -1,4 +1,4 @@
-import { StudyConfig, StoredInterview, StoredStudy } from '@/types';
+import { StudyConfig, StoredInterview } from '@/types';
 import type { ParticipantLink } from '@/lib/storage/types';
 
 /**
@@ -25,20 +25,6 @@ export function makeStudyConfig(overrides: Partial<StudyConfig> = {}): StudyConf
     aiModel: 'gemini-3.8-flash',
     consentText: 'Fixture consent text.',
     createdAt: Date.now(),
-    ...overrides,
-  };
-}
-
-export function makeStoredStudy(overrides: Partial<StoredStudy> = {}): StoredStudy {
-  const config = makeStudyConfig();
-  return {
-    id: config.id,
-    config,
-    interviewCount: 0,
-    isLocked: false,
-    revision: 1,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
     ...overrides,
   };
 }

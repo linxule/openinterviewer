@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { Button, ConfirmInPlace, Field, Label, Notice, Rule, Turn, Verbatim } from '@/components/ui';
+import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim } from '@/components/ui';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { messagesFor, type Messages } from '@/lib/i18n/messages';
@@ -24,7 +24,7 @@ function Answer({ text, label, children }: { text: string; label: string; childr
         <span className="sr-only">{label} </span>
         <span className="whitespace-pre-wrap">{text}</span>
       </Turn>
-      {children ? <div className="mt-2 font-sans text-meta text-ink-500 md:pl-8">{children}</div> : null}
+      {children ? <div className="mt-2 font-sans text-meta text-ink-500">{children}</div> : null}
     </div>
   );
 }
@@ -127,7 +127,7 @@ function OpenInterview({ handle, open, conversation }: {
     <Sheet language={language} title={page.name} ground={page.ground}>
       <header>
         <Label>{m.heading}</Label>
-        <Verbatim as="h1" size="display" className="mt-2 text-ink-900">{page.name}</Verbatim>
+        <Verbatim as="h1" size="display" className="mt-2 text-ink-900 lg:sr-only">{page.name}</Verbatim>
       </header>
 
       <div role="log" aria-live="polite" className="relative space-y-7">
@@ -165,8 +165,9 @@ function OpenInterview({ handle, open, conversation }: {
       ) : null}
       {/* Before the first question, and when only the participant can move the interview on (Ask again, or Finish), there is nothing to answer. */}
       {turns.length === 0 || interviewer === 'full' || interviewer === 'no-reply' ? null : (
+        <Ground tone="wash" bleed className="py-6">
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-          <Field label={messages.interview.responseLabel} voice="words" error={tooLong ? m.tooLong : undefined}>
+          <Field label={messages.interview.responseLabel} voice="words" opens error={tooLong ? m.tooLong : undefined}>
             <textarea
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
@@ -216,9 +217,9 @@ function OpenInterview({ handle, open, conversation }: {
             <p className="font-sans text-meta text-ink-500">{voiceWords.review}</p>
           ) : null}
         </form>
+        </Ground>
       )}
 
-      <Rule />
       <div className="flex flex-wrap items-start justify-between gap-3">
         {/* Finish is on the page from the first turn; the notice of a full interview carries its own. */}
         {(interviewer === 'full' && !draft.length) || turns.length === 0 ? null : (

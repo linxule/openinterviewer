@@ -2,6 +2,7 @@ import { Coordinate, ENDING_WORDS, Facts, Time } from '@/components/ui';
 import type { GuideItem } from '@/lib/protocol/types';
 import type { InterviewListItem, Transcript } from '@/lib/storage/methods';
 import type { ProfileFieldStatus } from '@/types';
+import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
 import { S } from './strings';
 
 export interface InterviewFactsProps {
@@ -66,7 +67,7 @@ export function InterviewFacts({ interview, transcript, guide }: InterviewFactsP
         <p>
           <Facts
             items={[
-              S.v5.consentPage,
+              recordedConsentNotice(record) ?? S.v5.consentPage,
               record.consentAcceptedAt ? <>{S.v5.accepted} <Time at={record.consentAcceptedAt} format="datetime" /></> : S.v5.consentTime,
             ]}
           />

@@ -12,7 +12,7 @@ import { interviewerTurn, type AIProvider, type ProviderExecution } from '@/lib/
 import type { Execution } from '@/lib/conversation/types';
 import { providerFor } from '@/lib/providers';
 import { RELEASE } from '@/lib/release';
-import { CF_AIG_HEADER_NAMES, type ProviderRoute } from '@/lib/providers/endpoint';
+import type { ProviderRoute } from '@/lib/providers/endpoint';
 import { ProviderFailure } from '@/lib/providerErrors';
 import { followupStudyResponseSchema } from '@/lib/providerSchemas';
 import { validateFollowupStudy } from '@/lib/providerValidation';
@@ -22,7 +22,7 @@ import { crossCaseResponseSchema, readingResponseSchema } from '@/lib/reading/sc
 import type { AIProviderType } from '@/types';
 import { makeStudyConfig, makeStoredInterview } from '../fixtures/models';
 import { makeProtocol } from '../fixtures/protocol';
-import { gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtures/syntheticProvider';
+import { CF_AIG_HEADERS, gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtures/syntheticProvider';
 
 const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const GATEWAY_ID = 'oi-example';
@@ -187,8 +187,7 @@ function expectGatewayRequest(provider: AIProviderType, request: Captured): void
   expect(request.method).toBe('POST');
   expect(request.url.split('?')[0]).toBe(REQUEST_URL[provider]);
   const cfAig = Object.keys(request.headers).filter((name) => name.startsWith('cf-aig-'));
-  expect(new Set(cfAig)).toEqual(new Set(CF_AIG_HEADER_NAMES));
-  expect(cfAig).toHaveLength(CF_AIG_HEADER_NAMES.length);
+  expect(cfAig.sort()).toEqual(CF_AIG_HEADERS);
   expect(request.headers).toMatchObject({
     'cf-aig-authorization': `Bearer ${RUN_TOKEN}`,
     'cf-aig-collect-log': 'false',

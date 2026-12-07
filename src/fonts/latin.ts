@@ -7,7 +7,7 @@ import localFont from 'next/font/local'
 // unused), and the unicode-range is Google's latin subset. Font loader
 // arguments must be literals, so the range is repeated.
 
-export const sourceSerif4Latin = localFont({
+const sourceSerif4Latin = localFont({
   src: [
     { path: './source-serif-4/source-serif-4-italic-latin.woff2', weight: '400', style: 'italic' },
     { path: './source-serif-4/source-serif-4-italic-latin.woff2', weight: '600', style: 'italic' },
@@ -29,7 +29,7 @@ export const sourceSerif4Latin = localFont({
   ],
 })
 
-export const publicSansLatin = localFont({
+const publicSansLatin = localFont({
   src: [
     { path: './public-sans/public-sans-latin.woff2', weight: '400', style: 'normal' },
     { path: './public-sans/public-sans-latin.woff2', weight: '500', style: 'normal' },
@@ -48,7 +48,7 @@ export const publicSansLatin = localFont({
   ],
 })
 
-export const ibmPlexMonoLatin = localFont({
+const ibmPlexMonoLatin = localFont({
   src: [
     { path: './ibm-plex-mono/ibm-plex-mono-400-latin.woff2', weight: '400', style: 'normal' },
     { path: './ibm-plex-mono/ibm-plex-mono-500-latin.woff2', weight: '500', style: 'normal' },

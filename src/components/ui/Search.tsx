@@ -2,6 +2,7 @@
 
 import { useId, useState, type FormEvent } from 'react'
 import { cn } from '@/lib/cn'
+import { CONTROL } from './Field'
 import { Button } from './Button'
 import { Label } from './Label'
 
@@ -41,7 +42,7 @@ export function SearchField({ label, hint, defaultValue = '', onSearch, status, 
           value={words}
           onChange={(event) => setWords(event.target.value)}
           aria-describedby={hint ? `${id}-hint` : undefined}
-          className="min-h-11 w-full min-w-0 rounded-none border-0 border-b border-ink-900 bg-paper-2 px-3 text-body text-ink-900 focus:border-b-2 md:min-h-10"
+          className={cn(CONTROL, 'min-h-11 w-full min-w-0 py-0 text-body md:min-h-10')}
         />
         <Button type="submit">Search</Button>
       </div>

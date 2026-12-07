@@ -393,7 +393,8 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
             </Transcript>
             ) : null}
 
-            <div className="mt-14 space-y-10 lg:ml-12">
+            {/* On a wide screen the sections stand on the column of the words, past the turn coordinates. */}
+            <div className="mt-14 space-y-10 lg:ml-turn">
               <PassageIndex
                 shown={located.filter((entry) => !entry.removed)}
                 codebook={codebook}
@@ -432,7 +433,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                 />
               ) : null}
               {canWrite ? (
-                <div className={`border-t border-ink-300 pt-7 ${SECTION}`}>
+                <div className={`pt-7 ${SECTION}`}>
                   {message ? (
                     <p className="mb-3 max-w-measure font-sans text-body text-ink-900">
                       {message.words}{' '}

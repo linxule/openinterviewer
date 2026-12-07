@@ -73,6 +73,14 @@ export const POST = withResearcherRoute({
         return noStoreJson({ error: 'Enter a question and request key.' }, 400);
       case 'empty':
         return noStoreJson({ error: 'Choose at least one interview with answers.' }, 400);
+      case 'unreadable': {
+        const named = outcome.interviews.map((number) => `Interview ${number}`).join(', ');
+        const them = outcome.interviews.length === 1 ? 'it' : 'them';
+        return noStoreJson({
+          error: `${named} can’t be read, so nothing was asked. Leave ${them} out of the interviews and ask again.`,
+          unreadable: outcome.interviews,
+        }, 422);
+      }
       case 'too-large':
         return noStoreJson({ error: 'The transcripts exceed one question’s size limit. Narrow the interviews.' }, 413);
       case 'key-reuse':

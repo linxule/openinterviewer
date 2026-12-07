@@ -21,14 +21,21 @@ export const TEXT_ACTION = '-mx-1 px-1 text-meta font-semibold text-action hover
 export const QUIET_ACTION =
   '-mx-1 px-1 text-body font-bold text-ink-900 underline decoration-2 underline-offset-[0.3em] hover:decoration-[3px]'
 
+const BOX = 'inline-flex min-h-11 items-center justify-center gap-2 font-sans transition-colors md:min-h-10'
+const PRIMARY = 'border-2 border-action bg-action px-5 text-body font-bold text-paper-1'
+const PRIMARY_HOVER = 'hover:bg-paper-1 hover:text-action'
+
 /** Standalone class string for an anchor or Next Link styled as a quiet action (no box). */
-export const QUIET_LINK = cn(
-  'inline-flex min-h-11 items-center justify-center gap-2 font-sans transition-colors md:min-h-10',
-  QUIET_ACTION
-)
+export const QUIET_LINK = cn(BOX, QUIET_ACTION)
+
+/** Standalone class string for an anchor or Next Link that is the one thing its page is for. */
+export const PRIMARY_LINK = cn(BOX, PRIMARY, PRIMARY_HOVER)
+
+/** The primary button as a preview shows it: the same slab, on a page nobody can press. */
+export const PRIMARY_LOOK = cn(BOX, PRIMARY)
 
 const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
-  primary: 'border-2 border-action bg-action px-5 text-body font-bold text-paper-1 hover:bg-paper-1 hover:text-action',
+  primary: cn(PRIMARY, PRIMARY_HOVER),
   quiet: QUIET_ACTION,
   // The padding widens the target; the negative margin keeps the words on the column's edge.
   text: TEXT_ACTION,
@@ -54,9 +61,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       className={cn(
-        'inline-flex min-h-11 items-center justify-center gap-2 font-sans transition-colors md:min-h-10',
+        BOX,
         variantClassName[variant],
-        'disabled:cursor-not-allowed disabled:border-transparent disabled:bg-transparent disabled:px-0 disabled:font-medium disabled:text-ink-500 disabled:no-underline disabled:hover:bg-transparent disabled:hover:text-ink-500',
+        'disabled:cursor-not-allowed disabled:border-0 disabled:bg-transparent disabled:mx-0 disabled:px-0 disabled:font-medium disabled:text-ink-500 disabled:no-underline disabled:hover:bg-transparent disabled:hover:text-ink-500',
         className
       )}
       {...props}

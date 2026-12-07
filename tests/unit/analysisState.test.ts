@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  analysisStatus,
-  isAwaitingAnalysis,
-  needsAnalysisRecovery,
-} from '@/lib/analysisState';
+import { analysisStatus } from '@/lib/analysisState';
 import { makeStoredInterview } from '../fixtures/models';
 
 describe('analysisState', () => {
@@ -35,23 +31,5 @@ describe('analysisState', () => {
       synthesis: null,
     });
     expect(analysisStatus(interview)).toBe('failed');
-  });
-
-  it('reports awaiting analysis for pending, running, and failed, and false for complete', () => {
-    expect(isAwaitingAnalysis(makeStoredInterview({ analysis: { status: 'pending', attempts: 0, lastAttemptAt: 1 } }))).toBe(true);
-    expect(isAwaitingAnalysis(makeStoredInterview({ analysis: { status: 'running', attempts: 1, lastAttemptAt: 1 } }))).toBe(true);
-    expect(isAwaitingAnalysis(makeStoredInterview({ analysis: { status: 'failed', attempts: 1, lastAttemptAt: 1 } }))).toBe(true);
-    expect(isAwaitingAnalysis(makeStoredInterview({ analysis: { status: 'complete', attempts: 1, lastAttemptAt: 1 } }))).toBe(false);
-  });
-
-  it('distinguishes recovery-required failures from ordinary failures', () => {
-    const recovery = makeStoredInterview({
-      analysis: { status: 'failed', attempts: 1, lastAttemptAt: 1, generation: 3, failureKind: 'timeout', recoveryRequired: true },
-    });
-    const ordinary = makeStoredInterview({
-      analysis: { status: 'failed', attempts: 1, lastAttemptAt: 1, failureKind: 'provider' },
-    });
-    expect(needsAnalysisRecovery(recovery)).toBe(true);
-    expect(needsAnalysisRecovery(ordinary)).toBe(false);
   });
 });

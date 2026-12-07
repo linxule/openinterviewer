@@ -1,4 +1,5 @@
-import { Button, Label, Verbatim } from '@/components/ui';
+import { Button, Label, PRIMARY_LOOK, Verbatim } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { CONSENT_LABELS, type DemoLanguage, type DemoProtocol } from './study';
 
@@ -15,7 +16,8 @@ export function DemoConsent({ protocol, language, onAccept }: {
     <div lang={LANGUAGE_TAGS[language]} className="space-y-6">
       <div className="space-y-2">
         <Label>{CONSENT_LABELS[language]}</Label>
-        <Heading tabIndex={onAccept ? -1 : undefined} className="text-ink-900">
+        {/* On the participant's page the name stands on the column from 1024 px, as on the real consent page. */}
+        <Heading tabIndex={onAccept ? -1 : undefined} className={onAccept ? 'text-ink-900 lg:sr-only' : 'text-ink-900'}>
           <Verbatim as="span" size="display">{protocol.name}</Verbatim>
         </Heading>
       </div>
@@ -27,7 +29,7 @@ export function DemoConsent({ protocol, language, onAccept }: {
           {acceptLabel}
         </Button>
       ) : (
-        <p className="flex min-h-11 items-center justify-center bg-action px-5 text-center font-sans text-body font-bold text-paper-1">
+        <p className={cn(PRIMARY_LOOK, 'flex w-full whitespace-normal text-center')}>
           {acceptLabel}
         </p>
       )}

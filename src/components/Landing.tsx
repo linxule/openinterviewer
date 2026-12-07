@@ -1,143 +1,168 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { Citation, Coordinate, Disclosure, Label, Page, QUIET_LINK, Verbatim, Wordmark } from '@/components/ui';
+import {
+  Code, Disclosure, Ground, Mark, MarkNote, Page, PRIMARY_LINK, QUIET_LINK, QuoteMark, Sheet, Transcript, Turn, Verbatim, Wordmark, studyGround,
+} from '@/components/ui';
+import type { MarkedBy } from '@/components/ui/Mark';
+import { BRANCHES } from '@/components/demo/maya';
+import { DEMO_RESEARCHER, DEMO_STUDY_ID, INITIAL_PROTOCOL } from '@/components/demo/study';
 
-// Excerpt from the scripted demo's "project" branch (see DemoSimulation.tsx).
-// Kept in sync by hand.
-const SPECIMEN = {
-  quote:
-    'I had forgotten which project it was for, so opening it felt like work before the reading even started.',
-  coordinate: 'Scripted demo · Maya · turn 4',
-  interpretation:
-    'Reconstructing purpose becomes part of the cost of reading, so the saved item feels like unfinished administrative work.',
-} as const;
+// One exchange from the scripted demo, shown the way a researcher reads it:
+// the interviewer's follow-up, Maya's answer, a passage a person marked and a
+// passage the model suggested.
+const GROUND = studyGround(DEMO_STUDY_ID, INITIAL_PROTOCOL.ground);
+const QUESTION = BRANCHES.project.followUp;
+const MAYA = BRANCHES.project.secondChoices[0].text;
+const PERSON: MarkedBy = { kind: 'person', name: DEMO_RESEARCHER };
+const MODEL: MarkedBy = { kind: 'model' };
 
-const Landing: React.FC = () => {
-  const [specimenOpen, setSpecimenOpen] = useState(true);
+const TILE = 'flex min-h-[26rem] flex-col justify-between gap-12 p-6 sm:p-8';
 
-  return (
-    <main className="min-h-dvh bg-paper-0">
-      <Page className="py-12 md:py-20">
-        <div className="space-y-16">
-          <section aria-labelledby="landing-heading" className="space-y-8">
-            <div className="flex flex-wrap items-baseline justify-between gap-4">
-              <Wordmark size="hero" />
-              <span className="font-sans text-meta text-ink-500">Open source · MIT</span>
-            </div>
+// Each kind of words is shown on the surface it has everywhere in the app: the
+// tool's ink, the study's colour, and the wash people mark on.
+const INKS = [
+  {
+    title: 'What the study asks',
+    surface: (children: React.ReactNode) => <Ground ground={GROUND} tone="ink" className={TILE}>{children}</Ground>,
+    specimen: (
+      <p className="font-sans text-[1.375rem] font-medium leading-[1.3]">What was the last thing you saved to read later?</p>
+    ),
+    body: 'You write the consent page, the interview guide and the interviewer’s instructions as blocks you can read, change or remove. The interviewer asks from your guide and follows up on each answer.',
+  },
+  {
+    title: 'What people say',
+    surface: (children: React.ReactNode) => <Ground ground={GROUND} className={TILE}>{children}</Ground>,
+    specimen: (
+      <div>
+        <QuoteMark size="block" className="text-[2.5rem]" />
+        <Verbatim className="mt-6 text-[1.625rem] leading-[1.25]">A paper on attention, for a talk I never gave.</Verbatim>
+      </div>
+    ),
+    body: 'Each answer is saved the moment it is sent, in the participant’s own words. They are the largest words on every page, and they stand in your study’s colour.',
+  },
+  {
+    title: 'What you make of it',
+    surface: (children: React.ReactNode) => <Ground ground={GROUND} tone="wash" className={TILE}>{children}</Ground>,
+    specimen: (
+      <Verbatim className="text-[1.625rem] leading-[1.4]">
+        A paper on attention, <Mark by={PERSON}>for a talk</Mark> I <Mark by={MODEL}>never gave</Mark>.
+      </Verbatim>
+    ),
+    body: 'You mark passages by hand. The model’s suggestions stay an open outline until a person keeps them, and every reading cites the exact turn it came from.',
+  },
+] as const;
 
-            <div className="pt-2">
-              <Label>From the scripted demo</Label>
-              <Verbatim as="p" className="mt-2 max-w-[38rem] text-[19px] leading-[31px] text-ink-900">
-                {SPECIMEN.interpretation}{' '}
-                <Citation label="t.4" open={specimenOpen} onOpenChange={setSpecimenOpen}>
-                  <span className="block text-[22px] leading-[34px] text-ink-900 md:text-[26px] md:leading-[38px]">
-                    “{SPECIMEN.quote}”
-                  </span>
-                  <Coordinate className="mt-3 block">{SPECIMEN.coordinate}</Coordinate>
-                </Citation>
-              </Verbatim>
-            </div>
+const Landing: React.FC = () => (
+  <main className="min-h-dvh bg-paper-0">
+    <Ground as="section" ground={GROUND} aria-label="From the scripted demo">
+      <Page className="flex flex-col py-8 md:min-h-[88svh] md:py-10">
+        <header className="flex flex-wrap items-baseline justify-between gap-4">
+          <Wordmark size="hero" />
+          <span className="font-sans text-meta font-semibold">Open source · MIT</span>
+        </header>
+        <figure className="mt-auto pt-24">
+          <QuoteMark size="block" className="text-[4rem] sm:text-[6rem] lg:text-[7rem]" />
+          <blockquote className="mt-10 sm:mt-14">
+            <Verbatim as="p" className="max-w-[22ch] text-[2rem] font-medium leading-[1.15] tracking-[-0.012em] text-ink-900 sm:text-[3.25rem] lg:text-[4rem]">
+              {MAYA}
+            </Verbatim>
+          </blockquote>
+          <figcaption className="mt-8 font-sans text-meta font-semibold">Maya, a fictional participant in the scripted demo</figcaption>
+        </figure>
+      </Page>
+    </Ground>
 
-            <div id="landing-heading">
-              <Verbatim as="h1" className="max-w-[20ch] text-[40px] font-extrabold leading-[1.04] tracking-[-0.022em] text-ink-900 md:text-[60px] md:leading-[1.02]">
-                Follow the answer, not just the script.
-              </Verbatim>
-            </div>
-
-            <p className="max-w-measure font-sans text-[17px] leading-[28px] text-ink-700">
-              Turn an interview guide into an adaptive conversation. The interviewer follows up on answers, and every reading or comparison cites exact transcript passages.
-            </p>
-
-            <div className="flex flex-col items-start gap-x-6 gap-y-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <Link
-                href="/demo"
-                className="inline-flex min-h-11 items-center justify-center border-2 border-action bg-action px-5 font-sans text-body font-bold text-paper-1 transition-colors hover:bg-paper-1 hover:text-action"
-              >
-                Try the scripted demo
-              </Link>
-              <Link
-                href="/self-host"
-                className={QUIET_LINK}
-              >
-                Self-host your own
-              </Link>
-            </div>
-
-            <Disclosure title="Safe to try immediately">
-              Walk through the participant interview and all 5 study places (Overview, Protocol, Interviews, Analysis, and Files) in your browser. Fictional participant, fixed branches, no sign-in, no API key, no live AI requests, and no saved data.
-            </Disclosure>
-          </section>
-
-          <section aria-labelledby="workflow-heading" className="space-y-5">
-            <div>
-              <Label>The research loop</Label>
-              <h2 id="workflow-heading" className="mt-2 font-sans text-[24px] font-semibold leading-[32px] text-ink-900">
-                From a question to evidence you can inspect
-              </h2>
-            </div>
-            <ol>
-              {[
-                {
-                  step: '01',
-                  title: 'Compose the study',
-                  description: 'Write your consent page, interview guide, interviewer instructions, and codebook as editable blocks.',
-                },
-                {
-                  step: '02',
-                  title: 'Follow the thread',
-                  description: 'Share a participant link so the interviewer can follow up on each answer instead of reading a fixed script.',
-                },
-                {
-                  step: '03',
-                  title: 'Trace every claim',
-                  description: 'Mark passages by hand and check single-interview readings and cross-interview comparisons against the exact transcript turns.',
-                },
-              ].map(({ step, title, description }) => (
-                <li key={step} className="grid grid-cols-[3rem_1fr] gap-4 border-t border-ink-300 py-5">
-                  <Coordinate>{step}</Coordinate>
-                  <div>
-                    <h3 className="font-sans text-[15px] font-semibold text-ink-900">{title}</h3>
-                    <p className="mt-1 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">{description}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </section>
-
-          <section
-            aria-label="Ways to run OpenInterviewer"
-            className="divide-y divide-ink-300 border-t border-ink-300 md:grid md:grid-cols-2 md:gap-10 md:divide-y-0"
+    <Page className="py-10 md:py-14">
+      <section aria-labelledby="landing-heading" className="pt-24 md:pt-36">
+        <h1 id="landing-heading" className="max-w-[18ch] text-balance font-sans text-title text-ink-900">
+          Follow the answer, not just the script.
+        </h1>
+        <p className="mt-5 max-w-measure font-sans text-[17px] leading-[28px] text-ink-700">
+          OpenInterviewer turns your interview guide into a conversation that follows up on what people actually say. It keeps their words, your marks and the model&rsquo;s suggestions apart, so you can always see who said what.
+        </p>
+        <div className="mt-8 flex flex-col items-start gap-x-6 gap-y-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <Link
+            href="/demo"
+            className={PRIMARY_LINK}
           >
-            <Link href="/studies" className="group block py-6">
-              <h2 className="font-sans text-[15px] font-semibold text-ink-900 group-hover:text-action">
-                Configured researcher workspace
-              </h2>
-              <p className="mt-2 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">
-                Sign in with your email through Cloudflare Access to open your projects and studies on this installation.
-              </p>
-              <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
-                Open studies
-              </span>
-            </Link>
+            Try the scripted demo
+          </Link>
+          <Link href="/self-host" className={QUIET_LINK}>
+            Run your own
+          </Link>
+        </div>
+        <Disclosure title="Scripted demo" className="mt-8 max-w-[40rem]">
+          See both sides of one interview in your browser: what the participant reads and answers, and the researcher&rsquo;s study from its protocol to its files. The participant is fictional and the answers are written in advance. There is no sign-in, no AI request and nothing is saved.
+        </Disclosure>
+      </section>
 
-            <Link href="/self-host" className="group block py-6">
-              <h2 className="font-sans text-[15px] font-semibold text-ink-900 group-hover:text-action">
-                Self-host
-              </h2>
-              <p className="mt-2 max-w-measure font-sans text-[15px] leading-[24px] text-ink-700">
-                Install the MIT-licensed app on your own Cloudflare account with your own AI provider keys and Cloudflare AI Gateway.
-              </p>
-              <span className="mt-3 inline-block font-sans text-[13px] font-medium text-action">
-                See what you need
-              </span>
-            </Link>
-          </section>
+      <Sheet role="region" ground={GROUND} aria-labelledby="read-heading" className="pt-24 md:pt-36">
+        <h2 id="read-heading" className="max-w-[24ch] font-sans text-heading text-ink-900">The same words, as you read them</h2>
+        <Transcript className="mt-12 [--text-words:1.5rem] [--text-words--line-height:1.35] md:[--text-words:1.875rem]">
+          <Turn speaker="interviewer" speakerLabel="Interviewer" turnIndex={3} showCoordinate>{QUESTION}</Turn>
+          <Turn
+            speaker="participant"
+            speakerLabel="Maya, fictional participant"
+            turnIndex={4}
+            showCoordinate
+            notes={(
+              <>
+                <MarkNote by={PERSON} code={<Code label="Lost context" />} />
+                <MarkNote
+                  by={MODEL}
+                  reason="Reconstructing purpose becomes part of the cost of reading, so the saved item feels like unfinished work."
+                />
+              </>
+            )}
+          >
+            <Mark by={PERSON}>I had forgotten which project it was for</Mark>, so opening it{' '}
+            <Mark by={MODEL}>felt like work before the reading even started</Mark>.
+          </Turn>
+        </Transcript>
+      </Sheet>
+
+      <Sheet role="region" ground={GROUND} aria-labelledby="inks-heading" className="pt-24 md:pt-36">
+        <h2 id="inks-heading" className="max-w-[24ch] font-sans text-heading text-ink-900">
+          Three kinds of words, never mixed up
+        </h2>
+        <div className="mt-12 grid gap-1.5 md:grid-cols-3">
+          {INKS.map((ink) => (
+            <div key={ink.title} className="contents">
+              {ink.surface(
+                <>
+                  {ink.specimen}
+                  <div>
+                    <h3 className="font-sans text-body font-bold">{ink.title}</h3>
+                    <p className="mt-2 font-sans text-meta">{ink.body}</p>
+                  </div>
+                </>,
+              )}
+            </div>
+          ))}
+        </div>
+      </Sheet>
+    </Page>
+
+    <Ground as="section" ground={GROUND} tone="wash" aria-label="Ways to run OpenInterviewer" className="mt-24 md:mt-36">
+      <Page className="grid gap-12 py-16 md:grid-cols-2 md:py-24">
+        <div>
+          <h2 className="font-sans text-heading text-ink-900">Your workspace</h2>
+          <p className="mt-2 max-w-measure font-sans text-body text-ink-700">
+            Sign in with your email through Cloudflare Access to open your projects and studies on this installation.
+          </p>
+          <Link href="/studies" className={`${QUIET_LINK} mt-4`}>Open studies</Link>
+        </div>
+        <div>
+          <h2 className="font-sans text-heading text-ink-900">Your own installation</h2>
+          <p className="mt-2 max-w-measure font-sans text-body text-ink-700">
+            Install the MIT-licensed app on your own Cloudflare account, with your own AI provider keys and your own AI Gateway. What you collect stays there.
+          </p>
+          <Link href="/self-host" className={`${QUIET_LINK} mt-4`}>See what you need</Link>
         </div>
       </Page>
-    </main>
-  );
-};
+    </Ground>
+  </main>
+);
 
 export default Landing;

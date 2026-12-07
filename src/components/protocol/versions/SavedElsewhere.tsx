@@ -45,7 +45,7 @@ export function SavedElsewhere({ current, by, self, draft, onUseSaved, onSaveMin
         <div className="mt-3 space-y-4">
           <h3 className="sr-only">{S.stale.lists}</h3>
           {differences.map((difference) => (
-            <div key={difference.section} className="space-y-3 border-t border-ink-300 pt-3">
+            <div key={difference.section} className="space-y-3 pt-3">
               <Label className="block">{difference.section}</Label>
               {pairs(difference).map(([saved, mine], index) => (
                 <div key={index} className="whitespace-pre-wrap">

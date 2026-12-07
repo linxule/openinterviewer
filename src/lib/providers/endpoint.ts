@@ -62,8 +62,6 @@ export function cfAigRequestHeaders(token: string): Readonly<Record<string, stri
   };
 }
 
-export const CF_AIG_HEADER_NAMES = Object.keys(cfAigRequestHeaders('x')) as readonly string[];
-
 /**
  * Environment names the installed SDKs read when constructed or called:
  * base URLs, auth tokens, custom headers, request logging, Vertex or

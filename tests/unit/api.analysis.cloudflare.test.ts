@@ -523,6 +523,60 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(1);
   });
 
+  it('refuses POST /ask that names an interview it cannot read or cannot find, before any reservation, budget or provider call', async () => {
+    scriptStudyRole('write');
+    const calls: string[] = [];
+    workspace.handlers.admitResearcherAiRequest = () => { calls.push('budget'); return { status: 'admitted' }; };
+    workspace.handlers.lookupExploration = () => ({ status: 'not-found' });
+    workspace.handlers.reserveExploration = () => { calls.push('reserve'); return { status: 'unavailable' }; };
+    const item = (number: number) => ({
+      id: `interview-${number}`,
+      studyId: STUDY_ID,
+      number,
+      ended: { sessionDigest: String(number).repeat(64), how: 'finished' as const, at: 1_790_000_010_000 },
+      completedAt: 1_790_000_010_000,
+    });
+    scriptMethod(workspace, 'listInterviews', () => ({ status: 'interviews', interviews: [item(1), item(2), item(3)] }));
+    scriptMethod(workspace, 'readInterview', ({ number }) => ({
+      status: 'found',
+      interview: item(number as number),
+      transcript: number === 2
+        ? { kind: 'unreadable' }
+        : {
+            kind: 'turns',
+            revision: 2,
+            language: 'en',
+            turns: [{ seq: 1, at: 1_790_000_002_000, role: 'participant', text: 'I set it aside.', messageId: `msg-${number}` }],
+          },
+    }));
+
+    const res = await askPOST(
+      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_unreadable_0123456' },
+        body: JSON.stringify({ question: 'Why was it set aside?', interviewIds: ['interview-1', 'interview-2', 'interview-3'] }),
+      }),
+      params(),
+    );
+    expect(res.status).toBe(422);
+    const body = await res.json() as { error: string; unreadable: number[] };
+    expect(body.unreadable).toEqual([2]);
+    expect(body.error).toMatch(/Interview 2 can.t be read/);
+
+    // A chosen interview that does not exist is refused the same way, not dropped.
+    const missing = await askPOST(
+      new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_missing_0123456789' },
+        body: JSON.stringify({ question: 'Why was it set aside?', interviewIds: ['interview-1', 'interview-9'] }),
+      }),
+      params(),
+    );
+    expect(missing.status).toBe(404);
+    expect(calls).toEqual([]);
+    expect(providerBodies).toHaveLength(0);
+  });
+
   it('returns 429 with Retry-After when the person or workspace AI budget is exhausted, without calling the provider', async () => {
     scriptStudyRole('write');
     workspace.handlers.admitResearcherAiRequest = () => ({

@@ -102,19 +102,3 @@ export interface Execution {
   /** The provider OpenRouter routed the request to; null for every other provider. */
   routedProvider: string | null;
 }
-
-export const ATTEMPT_OUTCOMES = ['pending', 'replied', 'failed', 'uncertain'] as const;
-
-/** The claim on one paid interviewer call. A second tab or reconnect reads it instead of starting another. */
-export interface Attempt {
-  sessionDigest: string;
-  /** The participant turn this call answers, or 0 for the opening. */
-  forSeq: number;
-  /** 1, then 2 or more only by the participant's "Ask again". */
-  attempt: number;
-  /** A `pending` claim older than the provider deadline plus 30 seconds reads as `uncertain`. */
-  claimedAt: number;
-  outcome: (typeof ATTEMPT_OUTCOMES)[number];
-  /** The participant's "Ask again" request that made this attempt; a repeat of it is replayed, not re-sent. */
-  requestId: string | null;
-}

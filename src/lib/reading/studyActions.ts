@@ -40,9 +40,9 @@ import { collectPages } from '@/lib/storage/pages';
 import type { InterviewMessage, StoredInterview, StudyConfig } from '@/types';
 import type { PersonBudgetOutcome } from './routeActor';
 import { targetKey, type ResearcherDecision } from './types';
+import { IDEMPOTENCY_KEY } from '@/lib/storage/types';
 
 const FOLLOWUP_MAX_OUTPUT_TOKENS = 4096;
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 async function projectRoleOf(
   methods: Pick<WorkspaceMethods, 'whoAmI'>,
@@ -91,7 +91,7 @@ export async function generateFollowupFromComparison(input: {
   if (role === 'unavailable') return { status: 'unavailable' };
   if (!hasProjectRole(role, 'write')) return { status: 'forbidden' };
 
-  if (typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(input.idempotencyKey)) {
+  if (typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
     return { status: 'invalid' };
   }
 
@@ -321,6 +321,8 @@ export type AskWholeTranscriptsOutcome =
   | { status: 'answered'; answer: ExplorationAnswer; unsaved?: false }
   | { status: 'answered'; answer: ExplorationAnswer; unsaved: true; saveReceipt: string }
   | { status: 'limited'; retryAfterSeconds: number }
+  /** Chosen interviews whose stored words cannot be read, by number: nothing was asked. */
+  | { status: 'unreadable'; interviews: number[] }
   | {
       status:
         | 'invalid'
@@ -350,7 +352,7 @@ export async function askWholeTranscripts(input: {
   if (
     !isExplorationQuestion(input.question)
     || typeof input.idempotencyKey !== 'string'
-    || !/^[A-Za-z0-9_-]{16,128}$/.test(input.idempotencyKey)
+    || !IDEMPOTENCY_KEY.test(input.idempotencyKey)
     || (input.parentAnswerId !== undefined && !isExplorationId(input.parentAnswerId))
     || (input.interviewIds !== undefined && (!Array.isArray(input.interviewIds) || !input.interviewIds.every(isExplorationId)))
   ) {
@@ -407,12 +409,17 @@ export async function askWholeTranscripts(input: {
 
   const protocol = studyReply.current.protocol;
   const storedInterviews: StoredInterview[] = [];
+  const unreadable: number[] = [];
   for (const item of selectedSummaries) {
     const detail = await input.methods.readInterview({ actor: input.actor, studyId: input.studyId, number: item.number });
     if (detail.status !== 'found') return { status: 'unavailable' };
     const converted = readInterviewToStored(input.studyId, protocol.name, detail);
     if (converted) storedInterviews.push(converted);
+    else unreadable.push(item.number);
   }
+  // A question is asked of exactly the interviews chosen: one that cannot be read
+  // stops it before anything is reserved or charged, and is named.
+  if (unreadable.length > 0) return { status: 'unreadable', interviews: unreadable };
 
   const corpus = assertExplorationCorpus(storedInterviews);
   if (corpus.status === 'empty') return { status: 'empty' };

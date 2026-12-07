@@ -702,7 +702,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
       </Section>
 
       <Section id="installation-owners" title={S.owners.heading} intro={S.owners.intro}>
-        <ul aria-label={S.owners.listLabel} className="divide-y divide-ink-300">
+        <ul aria-label={S.owners.listLabel}>
           {owners.map((owner) => {
             const label = personLabel(owner);
             return (

@@ -62,7 +62,6 @@ export const REQUEST_LOG_REASON_ALLOWLIST = [
 ] as const;
 
 export type RequestLogField = (typeof REQUEST_LOG_ALLOWLIST)[number];
-export type RequestLogEventName = (typeof REQUEST_LOG_EVENT_ALLOWLIST)[number];
 export type RequestLogReason = (typeof REQUEST_LOG_REASON_ALLOWLIST)[number];
 export type RequestLogEvent = Partial<Record<RequestLogField, string | number | boolean>> & {
   event: string;

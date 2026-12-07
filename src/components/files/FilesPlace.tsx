@@ -8,11 +8,11 @@ import {
   Empty,
   Facts,
   Gap,
+  Ground,
   Label,
   Notice,
   PageHeading,
   PaperFrame,
-  Rule,
   Section,
   StudyFrame,
   TextLink,
@@ -292,10 +292,10 @@ function FilesPlaceBody({
 
         <Section id="study-files" title={S.studyFiles.title} intro={S.studyFiles.intro}>
           <div className="space-y-8">
-            <div className="space-y-3">
-              <p className="text-body font-bold text-ink-900">{S.studyFiles.archiveTitle}</p>
-              <p className="max-w-measure text-body text-ink-700">{S.studyFiles.archiveDetail}</p>
-              <div className="pt-1">
+            <Ground tone="wash" className="space-y-4 p-6 sm:p-8">
+              <p className="text-heading text-ink-900 sm:text-title">{S.studyFiles.archiveTitle}</p>
+              <p className="max-w-measure text-body text-ink-900">{S.studyFiles.archiveDetail}</p>
+              <div className="pt-2">
                 <Button
                   type="button"
                   variant="primary"
@@ -311,7 +311,7 @@ function FilesPlaceBody({
                   {S.studyFiles.archiveAction}
                 </Button>
               </div>
-            </div>
+            </Ground>
 
             {downloadOutcome ? (
               <p
@@ -326,7 +326,6 @@ function FilesPlaceBody({
               </p>
             ) : null}
 
-            <Rule />
 
             <div className="space-y-6">
               <Label>{S.studyFiles.formatsLabel}</Label>
@@ -684,7 +683,6 @@ function FilesPlaceBody({
 
         {isOwner ? (
           <>
-            <Rule />
             <Section
               id="delete-study"
               title={S.deleteStudy.title}

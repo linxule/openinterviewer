@@ -524,7 +524,7 @@ function SentenceOfferLine({ draft, setting, used, onUse, added }: {
   if (used.includes(offer.offer) || onPage(draft, offer.text)) return null;
   const first = draft.languages[0];
   return (
-    <div className="mt-3 space-y-2 border-l border-ink-300 pl-3">
+    <div className="mt-3 space-y-2 pl-3">
       <p className={muted}>{S.settings.sentence}</p>
       <Verbatim lang={LANGUAGE_TAGS[first]} size="prose" className="text-ink-700">{offer.text[first]}</Verbatim>
       <Button onClick={() => onUse(offer.offer, offer.text)}>

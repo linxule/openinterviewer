@@ -140,7 +140,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
       ) : filtered.length === 0 ? (
         <Empty>{S.passages.filteredEmpty}</Empty>
       ) : (
-        <ul className="divide-y divide-ink-300 border-y border-ink-300">
+        <ul>
           {filtered.map((item) => {
             const { passage } = item.shown;
             const span = passage.span;
@@ -165,21 +165,14 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
 
                   {span ? (
                     <div className="space-y-2">
-                      <Verbatim size="prose" className="text-ink-900">
-                        {`“${passage.text}”`}{' '}
+                      <Verbatim size="prose" hang className="text-ink-900">
+                        {passage.text}{' '}
                         <Citation
                           label={S.turnShort(span.turn)}
                           question={item.questionText ?? undefined}
-                        >
-                          <span className="block space-y-1">
-                            <span className="block font-sans text-meta text-ink-500">
-                              <Coordinate>{S.turnCoord(item.interviewNumber, span.turn)}</Coordinate>
-                            </span>
-                            <span className="block text-prose text-ink-900">
-                              {item.turnText ?? passage.text}
-                            </span>
-                          </span>
-                        </Citation>
+                          words={item.turnText ?? passage.text}
+                          where={S.turnCoord(item.interviewNumber, span.turn)}
+                        />
                       </Verbatim>
                     </div>
                   ) : null}

@@ -60,7 +60,7 @@ Follow the guide for your task:
 
 ## What changed
 
-Read the [release notes](docs/releases/), including [OpenInterviewer 6.0.1](docs/releases/v6.0.1.md) and [6.0.0](docs/releases/v6.0.0.md).
+Read the [release notes](docs/releases/), including [OpenInterviewer 6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md) and [6.0.0](docs/releases/v6.0.0.md).
 
 ## Contribute
 

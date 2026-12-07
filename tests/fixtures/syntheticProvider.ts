@@ -3,6 +3,16 @@
 
 import type { AIProviderType } from '@/types';
 
+/** The six cf-aig-* headers every gateway request carries and no other, written out so a seventh fails. */
+export const CF_AIG_HEADERS = [
+  'cf-aig-authorization',
+  'cf-aig-collect-log',
+  'cf-aig-collect-log-payload',
+  'cf-aig-max-attempts',
+  'cf-aig-no-wholesale',
+  'cf-aig-skip-cache',
+];
+
 export interface SyntheticServed {
   /** The model the response names; null leaves it out. */
   model: string | null;

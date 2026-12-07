@@ -3,6 +3,8 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode, type Ref } from 'react'
 import { cn } from '@/lib/cn'
 import type { Ground } from '@/lib/protocol/ground'
+import { QuoteMark } from './Quote'
+import { Verbatim } from './Verbatim'
 
 const KEY = 'oi-theme'
 const CHANGED = 'oi-theme-changed'
@@ -124,39 +126,59 @@ export interface PaperFrameProps {
 
 /**
  * The participant's page inside a researcher's screen: always Paper, held in
- * a frame of the study's colour, so what the researcher sees is what a
- * participant will see and whose page it is shows before a word is read.
+ * a frame of the study's colour with its quote at the head, as the
+ * participant sees their page, so whose page it is shows before a word is read.
  */
 export function PaperFrame({ label, aside, children, className }: PaperFrameProps) {
   return (
-    <section aria-label={label} data-theme="paper" data-participant="" data-surface="field" className={cn('bg-paper-0 p-1.5 text-ink-900', className)}>
-      <div className="flex items-baseline justify-between gap-4 px-2.5 pb-2 pt-1.5 font-sans text-meta font-semibold">
-        <span>{label}</span>
-        {aside ? <span>{aside}</span> : null}
+    <section aria-label={label} data-theme="paper" data-participant="" data-surface="field" className={cn('bg-paper-0 p-2 text-ink-900', className)}>
+      <div className="flex items-start justify-between gap-4 px-3 pb-3 pt-2 font-sans text-meta font-semibold">
+        <span className="flex items-start gap-3">
+          <QuoteMark size="block" className="mt-0.5 text-[1.25rem]" />
+          <span className="pt-0.5">{label}</span>
+        </span>
+        {aside ? <span className="pt-0.5">{aside}</span> : null}
       </div>
-      <div data-surface="sheet" className="bg-paper-0 px-5 py-7 text-ink-700">{children}</div>
+      <div data-surface="sheet" className="overflow-x-clip bg-paper-0 px-5 py-7 text-ink-700">{children}</div>
     </section>
   )
 }
 
+/** Past this many characters a study's name steps down from the cover's size to the shelf's. */
+const LONG_NAME = 48
+
 export interface ParticipantPageProps {
-  /** The study's colour: its stored choice, or `groundOf(studyId)`. */
+  /** The study's colour, from `studyGround(studyId, protocol.ground)`. */
   ground: Ground
+  /** The study's name: on a wide screen it stands on the block, and the page's own heading of it is for screen readers. */
+  name?: string
+  /** open while the interview is open; close once the participant's words are kept. */
+  quote?: 'open' | 'close'
   children: ReactNode
   className?: string
 }
 
 /**
- * A participant's own page: always Paper, standing on the study's colour. On
- * a phone the colour is a band at the head of a white sheet; on a wide screen
- * it is the ground on both sides of the reading column. Nothing is written on
- * the colour, so the page stays quiet: the sheet holds every word.
+ * A participant's own page: always Paper. The study's colour is a block with
+ * its quote: a band at the head of the page on a phone; on a wide screen a
+ * column the height of the page that also carries the study's name at its
+ * head, the same block the researcher finds the study by on their shelf. The
+ * name scrolls with the page, so however long it is, all of it can be read.
+ * Every other word is on the white sheet, at the reading measure.
  */
-export function ParticipantPage({ ground, children, className }: ParticipantPageProps) {
+export function ParticipantPage({ ground, name, quote = 'open', children, className }: ParticipantPageProps) {
   return (
-    <div data-theme="paper" data-participant="" data-ground={ground} data-surface="field" className={cn('flex min-h-dvh flex-col bg-paper-0 pt-6 sm:px-8 sm:pt-16', className)}>
-      <div data-surface="sheet" className="mx-auto w-full max-w-[40rem] flex-1 bg-paper-0 px-5 py-8 text-ink-700 sm:px-10 sm:py-12">
-        {children}
+    <div data-theme="paper" data-participant="" data-ground={ground} className={cn('min-h-dvh bg-paper-0 lg:grid lg:grid-cols-[minmax(18rem,5fr)_minmax(0,7fr)]', className)}>
+      <div data-surface="field" aria-hidden="true" className="flex h-24 flex-col justify-end gap-10 bg-paper-0 px-5 pb-5 text-ink-900 sm:h-32 sm:px-10 lg:h-auto lg:justify-start lg:px-12 lg:py-14">
+        <QuoteMark side={quote} size="block" className="text-[2.5rem] sm:text-[3rem] lg:text-[4rem]" />
+        {name ? (
+          <Verbatim size={name.length > LONG_NAME ? 'shelf' : 'cover'} className="hidden max-w-[16ch] text-balance lg:block">
+            {name}
+          </Verbatim>
+        ) : null}
+      </div>
+      <div data-surface="sheet" className="overflow-x-clip bg-paper-0 px-5 py-8 text-ink-700 sm:px-10 sm:py-12 lg:px-16 lg:py-16">
+        <div className="max-w-[40rem]">{children}</div>
       </div>
     </div>
   )

@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest';
-import { resolveEvidenceRef, resolveThemeEvidence } from '@/lib/evidence';
+import { quoteFromRecord, resolveEvidenceRef } from '@/lib/evidence';
 import { EvidenceRef, InterviewMessage } from '@/types';
 
 // All transcript and quote content below is invented for this test, in the
@@ -242,26 +242,22 @@ describe('resolveEvidenceRef', () => {
   });
 });
 
-describe('resolveThemeEvidence — span fidelity and joining', () => {
-  it('renders the note from the record\'s own characters — capital, curly marks and all', () => {
+/** The live path of a citation: locate the claim, then show the record's own characters. */
+function shown(quote: string, transcript: InterviewMessage[], turnIndex: number): string | null {
+  const match = resolveEvidenceRef(ref(quote, turnIndex), transcript);
+  return match.status === 'verified' ? quoteFromRecord(transcript[match.turnIndex - 1].content, match.spans) : null;
+}
+
+describe('quoteFromRecord — span fidelity and joining', () => {
+  it('shows the record\'s own characters — capital, curly marks and all', () => {
     const transcript = [
       turn('ai', 'How did that go?', 'm1'),
       turn('user', 'She said, “I can’t keep up” at review.', 'm2'),
     ];
-    const theme = { theme: 'Overload', frequency: 1, evidenceRefs: [ref("i can't keep up", 2)] };
-
-    const view = resolveThemeEvidence(theme, transcript);
-    expect(view.kind).toBe('refs');
-    if (view.kind === 'refs') {
-      const [entry] = view.entries;
-      expect(entry.match.status).toBe('verified');
-      expect(entry.quotedFromRecord).toBe('I can’t keep up');
-      expect(entry.quotedFromRecord).not.toBeNull();
-      expect(transcript[1].content).toContain(entry.quotedFromRecord as string);
-    }
+    expect(shown("i can't keep up", transcript, 2)).toBe('I can’t keep up');
   });
 
-  it('joins a multi-segment quotedFromRecord with a hair-spaced ellipsis, each piece a literal substring of the turn', () => {
+  it('joins a multi-segment quotation with a spaced ellipsis, each piece a literal substring of the turn', () => {
     const transcript = [
       turn('ai', 'Walk me through onboarding.', 'm1'),
       turn(
@@ -270,72 +266,14 @@ describe('resolveThemeEvidence — span fidelity and joining', () => {
         'm2'
       ),
     ];
-    const theme = {
-      theme: 'Onboarding friction',
-      frequency: 1,
-      evidenceRefs: [ref('I started the onboarding flow...gave up for the day', 2)],
-    };
-
-    const view = resolveThemeEvidence(theme, transcript);
-    expect(view.kind).toBe('refs');
-    if (view.kind === 'refs') {
-      const [entry] = view.entries;
-      expect(entry.match.status).toBe('verified');
-      const joined = entry.quotedFromRecord as string;
-      expect(joined).toContain(' … ');
-      for (const piece of joined.split(' … ')) {
-        expect(transcript[1].content).toContain(piece);
-      }
-    }
-  });
-
-  it('returns kind: none for a new-shape theme with an empty evidenceRefs array', () => {
-    const transcript = [turn('user', 'Anything at all.')];
-    const view = resolveThemeEvidence({ theme: 'Empty', frequency: 0, evidenceRefs: [] }, transcript);
-    expect(view).toEqual({ kind: 'none' });
-  });
-
-  it('returns kind: legacy for an old-shape theme carrying a free-text evidence string', () => {
-    const transcript = [turn('user', 'Anything at all.')];
-    const view = resolveThemeEvidence(
-      { theme: 'Legacy', frequency: 1, evidence: 'A free-text supporting passage.' },
-      transcript
-    );
-    expect(view).toEqual({ kind: 'legacy', text: 'A free-text supporting passage.' });
+    expect(shown('I started the onboarding flow...gave up for the day', transcript, 2))
+      .toBe('I started the onboarding flow … gave up for the day');
   });
 
   it('maps astral-plane surrogate pairs and case-folding expansions to exact UTF-16 slice offsets without shifting or throwing', () => {
-    const midTranscript = [turn('user', '👋 hello world')];
-    const midView = resolveThemeEvidence(
-      { theme: 'Emoji mid', frequency: 1, evidenceRefs: [ref('hello', 1)] },
-      midTranscript,
-    );
-    expect(midView.kind).toBe('refs');
-    if (midView.kind === 'refs') {
-      expect(midView.entries[0].match.status).toBe('verified');
-      expect(midView.entries[0].quotedFromRecord).toBe('hello');
-    }
-
-    const endTranscript = [turn('user', '👋 hello')];
-    const endView = resolveThemeEvidence(
-      { theme: 'Emoji end', frequency: 1, evidenceRefs: [ref('hello', 1)] },
-      endTranscript,
-    );
-    expect(endView.kind).toBe('refs');
-    if (endView.kind === 'refs') {
-      expect(endView.entries[0].match.status).toBe('verified');
-      expect(endView.entries[0].quotedFromRecord).toBe('hello');
-    }
-
-    const foldTranscript = [turn('user', 'İSTANBUL café 👋 right now')];
-    const foldView = resolveThemeEvidence(
-      { theme: 'Case fold expansion', frequency: 1, evidenceRefs: [ref('i\u0307stanbul café 👋 right', 1)] },
-      foldTranscript,
-    );
-    expect(foldView.kind).toBe('refs');
-    if (foldView.kind === 'refs') {
-      expect(foldView.entries[0].match.status).toBe('verified');
-      expect(foldView.entries[0].quotedFromRecord).toBe('İSTANBUL café 👋 right');
-    }
+    expect(shown('hello', [turn('user', '👋 hello world')], 1)).toBe('hello');
+    expect(shown('hello', [turn('user', '👋 hello')], 1)).toBe('hello');
+    expect(shown('i\u0307stanbul café 👋 right', [turn('user', 'İSTANBUL café 👋 right now')], 1))
+      .toBe('İSTANBUL café 👋 right');
   });
 });

@@ -320,11 +320,14 @@ describe('DemoSimulation', () => {
     expect(scope).toHaveAttribute('data-theme', 'night');
     expect(screen.getByRole('button', { name: 'Night' })).toHaveAttribute('aria-pressed', 'true');
     expect(preview).toHaveAttribute('data-theme', 'paper');
+    // The demo's own bar is in the same Night as the researcher's pages under it.
+    expect(screen.getByRole('link', { name: 'OpenInterviewer' }).closest('[data-theme]')).toHaveAttribute('data-theme', 'night');
 
     switchSide('participant');
     click('Begin participant walkthrough');
     expect(container.querySelector('[data-participant]')).toHaveAttribute('data-theme', 'paper');
     expect(screen.queryByRole('button', { name: 'Night' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'OpenInterviewer' }).closest('[data-theme]')).toHaveAttribute('data-theme', 'paper');
     switchSide('researcher');
     expect(container.querySelector('[data-researcher-scope]')).toHaveAttribute('data-theme', 'night');
     expect(read).not.toHaveBeenCalled();

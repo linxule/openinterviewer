@@ -22,9 +22,9 @@ import {
   readStudyWithCurrent,
   STUDY_ID,
 } from './studies';
+import { IDEMPOTENCY_KEY } from '../../src/lib/storage/types';
 
 const SAVE_FAMILY = 'revision-save';
-const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 
 const invalid = { status: 'invalid' } as const;
 const notFound = { status: 'not-found' } as const;

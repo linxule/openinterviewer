@@ -34,8 +34,6 @@ export type AnalysisJobState =
   | 'recovery-required'
   | 'cancelled';
 
-export const NONTERMINAL_JOB_STATES: ReadonlyArray<AnalysisJobState> = ['pending', 'claimed', 'started'];
-
 export function isNonterminalJobState(state: AnalysisJobState): boolean {
   return state === 'pending' || state === 'claimed' || state === 'started';
 }

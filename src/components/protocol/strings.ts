@@ -287,8 +287,7 @@ export const S = {
   practice: {
     band: 'This is a practice interview. It uses the study’s model and won’t appear in Interviews.',
     back: 'Back to the protocol',
-    answer: 'Your answer',
-    send: 'Send',
+    page: 'What a participant sees',
     finish: 'Finish',
     waiting: 'The interviewer is replying…',
     failed: 'The interviewer could not reply.',

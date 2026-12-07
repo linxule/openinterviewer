@@ -1,5 +1,5 @@
 import {
-  Button, Choice, Coordinate, ENDING_WORDS, Facts, Ground, Page, PageHeading, ParticipantPage,
+  Button, Choice, Coordinate, ENDING_WORDS, Facts, Ground, Label, QuoteMark, Page, PageHeading, ParticipantPage,
   Sheet, Transcript, Turn, Verbatim, studyGround,
 } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
@@ -16,13 +16,16 @@ export function DemoParticipant({ demo }: { demo: DemoSession }) {
 
   if (view === 'intro') {
     return (
-      <Ground ground={ground} className="flex min-h-full flex-col">
-        <Page className="w-full py-7 sm:py-10">
-          <Verbatim size="cover" className="max-w-[18ch] text-balance">{protocol.name}</Verbatim>
-        </Page>
-        <Sheet className="flex-1 py-8 sm:py-12">
+      <Sheet ground={ground} className="min-h-full py-8 sm:py-12">
           <Page className="space-y-6">
             <PageHeading title="See an interview from both sides" />
+            <Ground className="flex max-w-xl flex-col gap-10 p-6 sm:p-8">
+              <QuoteMark size="block" className="text-[2.5rem] sm:text-[3rem]" />
+              <span>
+                <Label>The study in this demo</Label>
+                <Verbatim size="shelf" className="mt-1 max-w-[18ch] text-balance">{protocol.name}</Verbatim>
+              </span>
+            </Ground>
             <p className="max-w-measure text-prose">
               Read the consent page, choose Maya’s answers, and get an interview reference.
               On the researcher side, open Overview, edit the Protocol, trace a reading in Interviews,
@@ -38,13 +41,12 @@ export function DemoParticipant({ demo }: { demo: DemoSession }) {
             </div>
             <DemoDisclosure />
           </Page>
-        </Sheet>
-      </Ground>
+      </Sheet>
     );
   }
 
   return (
-    <ParticipantPage ground={ground} className="min-h-full">
+    <ParticipantPage ground={ground} name={protocol.name} quote={view === 'thank-you' ? 'close' : 'open'} className="min-h-full">
       <div className="space-y-8">
         <DemoDisclosure />
         {view === 'consent' ? (
@@ -127,30 +129,32 @@ function MayaConversation({ demo }: { demo: DemoSession }) {
           </Button>
         </div>
       ) : run ? (
-        <div className="space-y-4">
-          <fieldset id="demo-answer-choices" tabIndex={-1} className="min-w-0 border-0 p-0">
-            <legend className="text-heading text-ink-900">Choose Maya’s answer</legend>
-            <div className="mt-2 flex flex-col items-start gap-y-2">
-              {mayaChoices(run).map((choice) => (
-                <Button
-                  type="button"
-                  variant="quiet"
-                  key={choice.id}
-                  data-testid={`demo-choice-${choice.id}`}
-                  onClick={() => demo.chooseAnswer(choice)}
-                  className="justify-start text-left"
-                >
-                  {choice.text}
-                </Button>
-              ))}
-            </div>
-          </fieldset>
+        <div className="space-y-8">
+          <Ground tone="wash" bleed className="py-6">
+            <fieldset id="demo-answer-choices" tabIndex={-1} className="min-w-0 border-0 p-0">
+              <legend><Label>Choose Maya’s answer</Label></legend>
+              <div className="mt-3 flex flex-col items-start gap-y-3">
+                {mayaChoices(run).map((choice) => (
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    key={choice.id}
+                    data-testid={`demo-choice-${choice.id}`}
+                    onClick={() => demo.chooseAnswer(choice)}
+                    className="justify-start text-left"
+                  >
+                    {choice.text}
+                  </Button>
+                ))}
+              </div>
+            </fieldset>
+          </Ground>
           {run.exchanges.length > 0 ? (
-            <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <Button type="button" variant="quiet" data-testid="demo-finish-early" onClick={demo.finishEarly}>
                 Finish
               </Button>
-              <Button type="button" variant="quiet" data-testid="demo-leave-delete" onClick={demo.deleteAnswers}>
+              <Button type="button" variant="text" data-testid="demo-leave-delete" onClick={demo.deleteAnswers}>
                 Leave and delete
               </Button>
             </div>

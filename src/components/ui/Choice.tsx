@@ -26,7 +26,7 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
       <legend className={hideLegend ? 'sr-only' : 'mb-1.5'}>
         <Label>{legend}</Label>
       </legend>
-      <div className="inline-flex flex-wrap gap-x-6 gap-y-1 border-b border-ink-400/40">
+      <div className="inline-flex flex-wrap gap-x-6 gap-y-1">
         {options.map((option) => {
           const checked = option.value === value
           return (
@@ -34,7 +34,7 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
               key={option.value}
               lang={option.lang}
               className={cn(
-                '-mb-px flex min-h-11 cursor-pointer items-center border-b-[3px] px-0.5 font-sans text-body transition-colors md:min-h-10',
+                'flex min-h-11 cursor-pointer items-center border-b-[3px] px-0.5 font-sans text-body transition-colors md:min-h-10',
                 'has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action',
                 checked
                   ? 'border-ink-900 font-bold text-ink-900'
@@ -114,8 +114,7 @@ export function ActionBar({ status, outcome = null, children, className }: Actio
     }
   }, [])
   return (
-    <div ref={barRef} data-surface="field" data-action-bar="" className={cn('bleed sticky bottom-0 z-10 bg-paper-0', className)}>
-      <div aria-hidden="true" className="bleed-study h-1 bg-study" />
+    <div ref={barRef} data-surface="wash" data-action-bar="" className={cn('bleed sticky bottom-0 z-10 bg-paper-0', className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
         <div className="font-sans text-body font-semibold text-ink-900">
           <p role="status" className={outcome ? 'sr-only' : undefined}>

@@ -1,5 +1,4 @@
 import type { AIProviderType } from '@/types';
-import type { ProviderExecution } from './ai';
 import { isProviderType, validBoundedText } from './providerRegistry';
 
 /**
@@ -46,16 +45,5 @@ export function validateProvenance(value: ProvenanceFields): SynthesisProvenance
     requestedAiModel: value.requestedAiModel,
     ...(typeof value.routedProvider === 'string' ? { routedProvider: value.routedProvider } : {}),
     ...(value.aiTransport === 'cloudflare-gateway' ? { aiTransport: 'cloudflare-gateway' as const } : {}),
-  };
-}
-
-/** A provider execution under the stored provenance names; `execution()` bounded it. */
-export function executionProvenance(execution: ProviderExecution): SynthesisProvenance {
-  return {
-    aiProvider: execution.provider,
-    aiModel: execution.model,
-    requestedAiModel: execution.requestedModel,
-    ...(execution.routedProvider ? { routedProvider: execution.routedProvider } : {}),
-    aiTransport: execution.aiTransport,
   };
 }

@@ -1,6 +1,7 @@
 import { cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { Label } from './Label'
+import { QuoteMark } from './Quote'
 
 export interface FieldProps {
   label: string
@@ -12,14 +13,17 @@ export interface FieldProps {
    * participant will read, so the text keeps its face when a row opens.
    */
   voice?: 'interface' | 'words'
+  /** A participant's answer: the field opens with the quote, in the study's ink, before their words. */
+  opens?: boolean
   children: ReactElement<{ className?: string; id?: string }>
   className?: string
 }
 
-// A control is a blank on a printed form: a light flat field on an ink line to
-// write on. The line is its edge; there is no box.
-const controlClassName =
-  'rounded-none border-0 border-b border-ink-900 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500 focus:border-b-2'
+// A control is a light flat field to write on, with a rule under it at 3:1 so
+// it reads as a field without its fill (WCAG 1.4.11). Focus draws the global
+// outline; a field in error carries a bar of the error ink.
+export const CONTROL =
+  'rounded-none border-0 border-b-2 border-ink-400 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500'
 
 // A select is as wide as its options; text controls take the width they are given.
 const widthClassName = (type: unknown) => (type === 'select' ? 'w-auto min-w-40 max-w-full' : 'w-full')
@@ -37,7 +41,7 @@ const growClassName = (type: unknown, voice: 'interface' | 'words') =>
  * A labelled control. The control sits inside the <label>, so the association
  * holds even without htmlFor; htmlFor also sets the control's id.
  */
-export function Field({ label, htmlFor, hint, error, voice = 'interface', children, className }: FieldProps) {
+export function Field({ label, htmlFor, hint, error, voice = 'interface', opens = false, children, className }: FieldProps) {
   let control: ReactNode = children
 
   if (isValidElement(children)) {
@@ -51,11 +55,12 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', childr
       control = cloneElement(children, {
         id: htmlFor ?? children.props.id,
         className: cn(
-          controlClassName,
+          CONTROL,
           widthClassName(children.type),
           voiceClassName[voice],
           growClassName(children.type, voice),
-          error ? 'border-error' : undefined,
+          opens && 'pl-11',
+          error ? 'border-l-4 border-error' : undefined,
           children.props.className
         ),
       })
@@ -66,7 +71,12 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', childr
     <div className={cn('flex flex-col gap-1.5', className)}>
       <label htmlFor={htmlFor} className="flex flex-col items-start gap-1.5">
         <Label>{label}</Label>
-        {control}
+        {opens ? (
+          <span className="relative block w-full">
+            <QuoteMark size="field" />
+            {control}
+          </span>
+        ) : control}
       </label>
       {error ? (
         <p className="font-sans text-meta font-bold text-error">

@@ -12,7 +12,6 @@ export const S = {
   turnLabel: (n: number, turn: number) => `${n}.t${turn}`,
   turnCoord: (n: number, turn: number) => `Interview ${n} · turn ${turn}`,
   openTranscript: READING_WORDS.openTranscript,
-  notFoundInTranscript: 'Not found in the transcript',
   unknownPerson: 'Someone on this project',
   noCode: 'No code',
   studyMemos: 'Study memos',
@@ -170,6 +169,8 @@ export const S = {
     savingAnswer: 'Saving…',
     emptyCorpus: 'Keep at least one interview before asking about transcripts.',
     tooLarge: 'The transcripts exceed one question’s size limit.',
+    unreadable: (numbers: readonly number[]) =>
+      `${numbers.map((n) => `Interview ${n}`).join(', ')} can’t be read, so nothing was asked. Leave ${numbers.length === 1 ? 'it' : 'them'} out and ask again.`,
     quotaLimited: 'Shared AI budget or saved-question limit reached.',
   },
 

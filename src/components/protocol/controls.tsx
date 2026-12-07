@@ -102,7 +102,7 @@ export function AddMenu({ label, options }: { label: string; options: readonly {
         + {label}
       </Button>
       {open ? (
-        <ul id={menu} className="mt-1 max-w-measure border-l border-ink-300 pl-3">
+        <ul id={menu} className="mt-1 max-w-measure pl-3">
           {options.map((option) => (
             <li key={option.label}>
               <Button variant="text" className="text-body text-ink-900" onClick={() => { setOpen(false); option.onSelect(); }}>
@@ -132,7 +132,7 @@ export function PasteTarget({ label, hint, split, onAdd, voice = 'interface', la
   if (!open) return <Button variant="text" onClick={() => setOpen(true)}>{label}</Button>;
   const pieces = split(text);
   return (
-    <div ref={box} className="w-full space-y-2 border-l border-ink-300 pl-3">
+    <div ref={box} className="w-full space-y-2 pl-3">
       <Field label={label} hint={hint} voice={voice}>
         <textarea lang={lang} value={text} rows={6} onChange={(event) => setText(event.target.value)} className="field-sizing-content max-h-[36rem] resize-y" />
       </Field>
