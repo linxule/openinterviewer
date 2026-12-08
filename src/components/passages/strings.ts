@@ -46,7 +46,7 @@ export const S = {
     whole: 'Whole answer',
     chosen: 'Chosen words',
     none: 'No words chosen yet.',
-    shown: (words: string) => quoted(spoken(words)),
+    shown: spoken,
     heard: (words: string) => `Chosen: ${quoted(spoken(words))}`,
     code: 'Code',
     noCode: 'No code',
@@ -113,7 +113,7 @@ export const S = {
       complete: '',
       failed: 'The last reading failed. Nothing was added.',
       'recovery-required': 'It is not known whether the last reading ran. Nothing was added.',
-      cancelled: 'The last reading was cancelled.',
+      cancelled: 'The last reading was canceled.',
     },
     stateChanged: 'Someone else asked for a reading first. It is shown here.',
     limited: (seconds: number) =>

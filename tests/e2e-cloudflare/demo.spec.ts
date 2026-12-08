@@ -47,9 +47,9 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   const keeps = page.getByRole('region', { name: 'What the researcher keeps' });
   await expect(keeps).toContainText('Nothing is kept yet.');
   await page.getByText('Español', { exact: true }).click();
-  await expect(page.getByTestId('demo-consent-accept')).toHaveText('Acepto — iniciar la entrevista');
+  await expect(page.getByRole('button', { name: 'Acepto — iniciar la entrevista' })).toBeVisible();
   await page.getByText('English', { exact: true }).click();
-  await page.getByTestId('demo-consent-accept').click();
+  await page.getByRole('button', { name: 'I agree — start interview' }).click();
   await expect(page.getByRole('group', { name: 'Choose Maya’s answer' })).toBeFocused();
 
   await expect(page.getByTestId('demo-progress')).toContainText('Question 1 of 3');
@@ -95,21 +95,21 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   const traced = page.getByTestId('demo-evidence-turn');
   await expect(traced.locator('.trace-draw')).toBeInViewport();
   await expect(traced).toBeFocused();
-  await expect(page.getByRole('button', { name: 'Keep suggestion' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Keep', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Replay another path' }).click();
   await page.getByTestId('demo-choice-project').click();
   await page.getByTestId('demo-choice-project-context-lost').click();
   await page.getByTestId('demo-choice-project-own-note').click();
   await page.getByRole('button', { name: 'Trace the quotation to turn 4' }).click();
-  await page.getByRole('button', { name: 'Keep suggestion' }).click();
+  await page.getByRole('button', { name: 'Keep', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Undo keep' })).toBeFocused();
 
   await place('Overview');
   await expect(page.getByText(/4 complete/)).toBeVisible();
-  await page.getByRole('button', { name: 'Create participant link' }).click();
+  await page.getByRole('button', { name: 'Make a link' }).click();
   await expect(page.getByLabel('Address of Reader panel 2')).toHaveValue(/^https:\/\/demo\.example\/p\//);
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('button', { name: 'Create participant link' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Make a link' })).toBeFocused();
 
   await place('Protocol');
   const researcher = page.locator('[data-researcher-scope]');
@@ -128,17 +128,17 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   const clause = 'We are studying how people find a saved article again.';
   await page.getByRole('textbox', { name: 'Consent clause 1' }).fill(clause);
   await expect(preview).toContainText(clause);
-  await page.getByRole('button', { name: 'Save version' }).click();
-  await expect(page.getByText('Saved as version 2.')).toBeFocused();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved as version 2. Anyone opening the participant link now will see this version.')).toBeFocused();
 
   await place('Interviews');
   await page.getByRole('searchbox', { name: 'Search interviews' }).fill('4f8a2c91');
-  const kept = page.getByRole('list', { name: 'Kept interviews' });
+  const kept = page.getByRole('list', { name: 'Interviews', exact: true });
   await expect(kept.getByRole('button')).toHaveCount(1);
 
   await place('Analysis');
   await expect(page.getByText('Supporting passages from 3 of 4 interviews')).toBeVisible();
-  const matrix = page.getByRole('table', { name: 'Code-by-interview matrix' });
+  const matrix = page.getByRole('table', { name: 'Codes across interviews' });
   await expect(matrix.getByRole('row', { name: /Intent at save time/ }).getByRole('cell').last()).toHaveText('1');
   expect(await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
 

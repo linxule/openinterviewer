@@ -1,11 +1,9 @@
 import { useRef, useState } from 'react';
-import {
-  Block, BlockList, Button, Choice, Code, Coordinate, Facts, Field, GroundChoice, PaperFrame,
-  Section, Verbatim, studyGround, useFocusNext,
-} from '@/components/ui';
-import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
-import { DemoConsent } from './Consent';
-import { LANGUAGE_CHOICES, type DemoProtocol } from './study';
+import { Block, BlockList, Button, Choice, Code, Coordinate, Facts, Field, GroundChoice, Outcome, Section, Verbatim, studyGround, useFocusNext } from '@/components/ui';
+import { LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
+import { ConsentPage, Preview } from '@/components/protocol/ParticipantPages';
+import { consentView, LANGUAGE_CHOICES, type DemoProtocol } from './study';
+import { S as PS } from '@/components/protocol/strings';
 import type { DemoBlockList, DemoSession } from './useDemo';
 
 export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
@@ -15,7 +13,6 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
   const scope = useRef<HTMLDivElement>(null);
   const focusNext = useFocusNext((selector: string) => scope.current?.querySelector<HTMLElement>(selector));
   const consent = protocol.consent[language];
-  const languageName = LANGUAGE_ENGLISH_NAMES[language].split(' (')[0];
 
   function change(updated: DemoProtocol) {
     setShowSaved(false);
@@ -39,14 +36,14 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
   return (
     <div ref={scope}>
       <GroundChoice
-        legend="Study color"
+        legend={PS.about.color}
         value={studyGround(demo.script.id, protocol.ground)}
         onChange={(ground) => change({ ...protocol, ground })}
       />
-      <Section id="demo-consent-editor" title="Consent page" aside={
-        <PaperFrame label="What a participant reads" aside={languageName}>
-          <DemoConsent protocol={protocol} language={language} />
-        </PaperFrame>
+      <Section id="demo-consent-editor" title={PS.consent.title} aside={
+        <Preview title={PS.consent.preview} language={language}>
+          <ConsentPage page={consentView(protocol, language)} heading="h2" />
+        </Preview>
       }>
         <Choice legend="Language" value={language} options={LANGUAGE_CHOICES} onChange={(value) => demo.changeWorkspace('protocolLanguage', value)} />
         <TextBlocks
@@ -68,13 +65,13 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
           })}
         />
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
-          <Button type="button" variant="primary" onClick={save}>Save version</Button>
-          {showSaved ? <p tabIndex={-1} id="demo-version-outcome">Saved as version {version.number}.</p> : null}
+          <Button type="button" variant="primary" onClick={save}>{PS.actions.save}</Button>
+          {showSaved ? <Outcome id="demo-version-outcome">{PS.save.saved(version.number)}</Outcome> : null}
         </div>
       </Section>
       <Section
         id="demo-guide"
-        title="Interview guide"
+        title={PS.guide.title}
         intro={`Edits change questions ${demo.script.participant.name} has not heard yet. The original follow-ups adapt to the path you choose.`}
       >
         <TextBlocks
@@ -88,13 +85,13 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
             topicGuide: protocol.topicGuide.map((question, position) => position === index ? text : question),
           })}
         />
-        <h3 className="text-body font-bold text-ink-900">Interviewer instructions</h3>
+        <h3 className="text-body font-bold text-ink-900">{PS.instructions.title}</h3>
         <p className="max-w-measure">{protocol.instructions}</p>
       </Section>
-      <Section id="demo-thank-you-editor" title="Thank-you page">
+      <Section id="demo-thank-you-editor" title={PS.thankYou.title}>
         <div className="max-w-measure space-y-3">
-          <p className="text-meta text-ink-500">Editing in {languageName}. Change the language under Consent page.</p>
-          <Field label="Thank-you text" voice="words">
+          <p className="text-meta text-ink-500">Editing in {languageName(language)}. Change the language under Consent page.</p>
+          <Field label={PS.thankYou.field} voice="words">
             <textarea
               lang={LANGUAGE_TAGS[language]}
               value={protocol.thankYou[language]}
@@ -103,7 +100,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
           </Field>
         </div>
       </Section>
-      <Section id="demo-codebook" title="Codebook">
+      <Section id="demo-codebook" title={PS.codebook.title}>
         <Codebook
           codes={protocol.codebook}
           value={codeDraft}
@@ -147,7 +144,7 @@ function TextBlocks({ list, label, editor, items, lang, onEdit, onChange }: {
               count={items.length}
               open={open}
               onOpen={() => onEdit(list, index, true)}
-              controls={<Button type="button" variant="text" onClick={() => onEdit(list, index, false)}>Done</Button>}
+              controls={<Button type="button" variant="text" onClick={() => onEdit(list, index, false)}>{PS.actions.done}</Button>}
             >
               {open ? (
                 <Field label={fieldLabel} voice={consent ? 'words' : 'interface'}>
@@ -197,7 +194,7 @@ function Codebook({ codes, value, onChange, onAdd }: {
         </Field>
         <div className="flex flex-wrap items-baseline gap-x-5">
           <Button type="submit" variant="quiet" disabled={!code}>Add code</Button>
-          {outcome ? <p ref={outcomeRef} tabIndex={-1}>{outcome}</p> : null}
+          {outcome ? <Outcome ref={outcomeRef}>{outcome}</Outcome> : null}
         </div>
       </form>
     </>

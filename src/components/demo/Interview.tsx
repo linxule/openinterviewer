@@ -1,11 +1,10 @@
 import { useRef, useState } from 'react';
-import {
-  Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote,
-  Memo, Section, Transcript, Turn, useFocusNext, type MarkedBy,
-} from '@/components/ui';
+import { Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote, Memo, Outcome, Section, Transcript, Turn, type MarkedBy, useFocusNext } from '@/components/ui';
 import { DemoReadingView } from './Reading';
 import type { DemoInterview, DemoPassage } from './records';
 import type { DemoScript } from './script';
+import { S as MS } from '@/components/memos/strings';
+import { S as PaS } from '@/components/passages/strings';
 import type { DemoSession } from './useDemo';
 
 export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; interview: DemoInterview }) {
@@ -106,7 +105,7 @@ function PassageNote({ script, passage, by, proposed, onToggle }: {
             onToggle();
           }}
         >
-          {passage.kept ? 'Undo keep' : 'Keep suggestion'}
+          {passage.kept ? 'Undo keep' : PaS.note.keep}
         </Button>
       ) : undefined}
     >
@@ -137,12 +136,12 @@ function InterviewMemos({ researcher, interview, text, onDraft, onAdd }: {
           onAdd(text);
           setShowAdded(true);
         }}>
-          <Field label="Memo" voice="words">
+          <Field label={MS.field} voice="words">
             <textarea value={text} onChange={(event) => { onDraft(event.target.value); setShowAdded(false); }} />
           </Field>
           <div className="flex flex-wrap items-baseline gap-x-5">
-            <Button type="submit" variant="quiet" disabled={!text.trim()}>Add memo</Button>
-            {showAdded ? <p ref={outcome} tabIndex={-1}>Memo added.</p> : null}
+            <Button type="submit" variant="quiet" disabled={!text.trim()}>{MS.add}</Button>
+            {showAdded ? <Outcome ref={outcome}>{MS.saved}</Outcome> : null}
           </div>
         </form>
       </div>

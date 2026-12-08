@@ -110,7 +110,7 @@ function ThemeSegments({ fieldRef, theme, onChange, className }: {
       {THEMES.map((option) => (
         <label
           key={option.value}
-          className="segment px-0.5 font-semibold text-ink-900 has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-action"
+          className="segment px-0.5 font-semibold text-ink-900"
         >
           <input
             type="radio"

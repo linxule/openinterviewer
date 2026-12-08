@@ -2,15 +2,12 @@
 // the interview page. English only in 6.0. A participant's and an
 // interviewer's words are never here: they are the transcript's own.
 
-import { LANGUAGE_ENGLISH_NAMES, type InterviewLanguage } from '@/lib/i18n/languages';
-
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export const S = {
   interview: (number: number) => `Interview ${number}`,
   /** A 5.x interview's record does not say how it ended. */
   endingUnknown: 'Ending unknown',
-  languageName: (language: InterviewLanguage) => LANGUAGE_ENGLISH_NAMES[language].replace(/ \(.*\)$/, ''),
 
   load: {
     forbidden: 'Your role in this project does not let you see its interviews.',

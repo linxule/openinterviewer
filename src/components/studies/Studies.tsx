@@ -1,9 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Blocked, Loading } from '@/components/shell/notices';
-import { Button, Empty, Facts, Field, Notice, Register, STUDY_STATE_WORDS, Shelf, StudyRow } from '@/components/ui';
+import { Button, Empty, Facts, Field, InlineLink, Notice, Outcome, Register, STUDY_STATE_WORDS, Shelf, StudyRow, TextLink, useFocusNext, useOutcome } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { MethodReply, ProjectView, StudySummary } from '@/lib/storage/methods';
 import type { StudiesPort } from './port';
@@ -26,10 +25,6 @@ function projectStudies(reply: MethodReply<'listStudies'>): ProjectStudies {
   return { status: reply.status === 'forbidden' || reply.status === 'not-found' ? 'gone' : 'not-loaded' };
 }
 
-/** A link among a project's actions, in the face of a text button. */
-const ACTION_LINK =
-  'inline-flex min-h-11 items-center font-sans text-meta font-medium text-action underline-offset-4 hover:underline md:min-h-9';
-
 const projectHeadingId = (projectId: string) => `project-${projectId}`;
 
 export interface StudiesProps {
@@ -47,8 +42,7 @@ export interface StudiesProps {
  */
 export function Studies({ port, person, onSignedOut }: StudiesProps) {
   const [listing, setListing] = useState<Listing>({ status: 'loading' });
-  const [said, setSaid] = useState('');
-  const [created, setCreated] = useState<string | null>(null);
+  const { said, say, ref: saidRef } = useOutcome<{ words: string }>();
 
   const load = useCallback(async () => {
     const listed = await port.listProjects();
@@ -68,11 +62,6 @@ export function Studies({ port, person, onSignedOut }: StudiesProps) {
     void load();
   }, [load]);
 
-  // A project just created is where the person is working: its name takes focus.
-  useEffect(() => {
-    if (created) document.getElementById(projectHeadingId(created))?.querySelector('a')?.focus();
-  }, [created]);
-
   const retry = () => {
     setListing({ status: 'loading' });
     void load();
@@ -91,8 +80,7 @@ export function Studies({ port, person, onSignedOut }: StudiesProps) {
       projects: [...listing.projects, project],
       studies: { ...listing.studies, [project.id]: { status: 'studies', studies: [] } },
     });
-    setCreated(project.id);
-    setSaid(S.create.created(project.name));
+    say({ words: S.create.created(project.name) });
   };
 
   return (
@@ -100,10 +88,10 @@ export function Studies({ port, person, onSignedOut }: StudiesProps) {
       {listing.projects.map((project) => (
         <ProjectSection key={project.id} project={project} studies={listing.studies[project.id]} onRetry={retry} />
       ))}
+      {said ? <Outcome ref={saidRef}>{said.words}</Outcome> : null}
       {person.installationOwner ? (
         <CreateProject key={mine.length} port={port} first={mine.length === 0} onCreated={onCreated} onSignedOut={onSignedOut} onCheck={retry} />
       ) : null}
-      <div role="status" aria-live="polite" className="sr-only">{said}</div>
     </div>
   );
 }
@@ -122,24 +110,22 @@ function ProjectSection({ project, studies, onRetry }: {
     project.role === null ? S.notMember : null,
   ];
   const newStudy = (
-    <Link href={`/studies/new?project=${encodeURIComponent(project.id)}`} aria-label={S.newStudyIn(project.name)} className={ACTION_LINK}>
+    <TextLink href={`/studies/new?project=${encodeURIComponent(project.id)}`} aria-label={S.newStudyIn(project.name)}>
       {S.newStudy}
-    </Link>
+    </TextLink>
   );
 
   return (
     <section aria-labelledby={headingId}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6">
         <h2 id={headingId} className="min-w-0 text-heading">
-          <Link href={`/projects/${project.id}`} className="text-ink-900 underline-offset-4 hover:text-action hover:underline">
-            {project.name}
-          </Link>
+          <InlineLink href={`/projects/${project.id}`}>{project.name}</InlineLink>
         </h2>
         {studies ? (
           <p className="flex items-baseline gap-x-5">
-            <Link href={`/projects/${project.id}#people`} aria-label={S.peopleIn(project.name)} className={ACTION_LINK}>
+            <TextLink href={`/projects/${project.id}#people`} aria-label={S.peopleIn(project.name)}>
               {S.people}
-            </Link>
+            </TextLink>
             {canEdit && studies.status === 'studies' && studies.studies.length > 0 ? newStudy : null}
           </p>
         ) : null}
@@ -193,6 +179,8 @@ function CreateProject({ port, first, onCreated, onSignedOut, onCheck }: {
   const field = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const focusNext = useRef<'field' | 'trigger' | null>(null);
+  const failureRef = useRef<HTMLDivElement>(null);
+  const focusFailure = useFocusNext((_: 'failure') => failureRef.current);
 
   useEffect(() => {
     if (focusNext.current === 'field') field.current?.focus();
@@ -234,6 +222,7 @@ function CreateProject({ port, first, onCreated, onSignedOut, onCheck }: {
     if (reply.status === 'created') return onCreated(reply.project);
     if (reply.status === 'signed-out') return onSignedOut();
     setFailure(reply.status === 'not-found' ? 'forbidden' : reply.status);
+    focusFailure('failure');
   };
 
   return (
@@ -253,17 +242,18 @@ function CreateProject({ port, first, onCreated, onSignedOut, onCheck }: {
         />
       </Field>
       {failure ? (
-        <Notice
-          tone="error"
-          role="alert"
-          actions={failure === 'ambiguous' ? <Button type="button" onClick={onCheck}>{S.create.check}</Button> : undefined}
-        >
-          {S.create[failure]}
-        </Notice>
+        <div ref={failureRef} tabIndex={-1}>
+          <Notice
+            tone="error"
+            actions={failure === 'ambiguous' ? <Button type="button" onClick={onCheck}>{S.create.check}</Button> : undefined}
+          >
+            {S.create[failure]}
+          </Notice>
+        </div>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" disabled={name.trim() === '' || busy || failure === 'ambiguous'}>
-          {busy ? S.create.creating : S.create.submit}
+        <Button type="submit" variant="primary" disabled={name.trim() === '' || failure === 'ambiguous'} pending={busy && S.create.creating}>
+          {S.create.submit}
         </Button>
         {first ? null : <Button type="button" onClick={close}>{S.create.cancel}</Button>}
       </div>

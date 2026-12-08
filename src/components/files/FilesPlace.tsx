@@ -2,27 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Announcer,
   Button,
   ConfirmInPlace,
   Empty,
   Facts,
-  Gap,
   Ground,
   Label,
   Notice,
+  Outcome,
   PageHeading,
-  PaperFrame,
   Section,
   StudyFrame,
   TextLink,
   useFocusNext,
-  Verbatim,
   VersionLine,
   type StudyFrameProps,
 } from '@/components/ui';
-import { cn } from '@/lib/cn';
-import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
+import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Person } from '@/lib/people/types';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
 import type { StudyRevision } from '@/lib/protocol/types';
@@ -34,7 +30,8 @@ import {
   type FilesPort,
   type StudyFound,
 } from './port';
-import { languageDisplayName, S } from './strings';
+import { ConsentPage, Preview } from '@/components/protocol/ParticipantPages';
+import { S } from './strings';
 
 /** Preload protocols for up to this many versions immediately; older ones load when asked. */
 const PRELOAD_VERSIONS_LIMIT = 10;
@@ -51,14 +48,6 @@ export interface FilesPlaceProps {
   download?: DownloadHandler;
 }
 
-export function FilesPlace(props: FilesPlaceProps) {
-  return (
-    <Announcer>
-      <FilesPlaceBody {...props} />
-    </Announcer>
-  );
-}
-
 type UnreadStatus = 'held' | 'unavailable' | 'forbidden' | 'not-found' | 'invalid';
 type DownloadNotice = { words: string; failed: boolean };
 type ViewedConsent = { revision: number; language: InterviewLanguage };
@@ -71,7 +60,7 @@ function mergePeople(lists: ReadonlyArray<readonly Person[]>): Map<string, Perso
   return map;
 }
 
-function FilesPlaceBody({
+export function FilesPlace({
   frame,
   found,
   project,
@@ -240,9 +229,9 @@ function FilesPlaceBody({
     return (
       <div className="max-w-measure space-y-6 py-8 font-sans">
         <PageHeading title={S.deleteStudy.deletedHeading} />
-        <p ref={deletedRef} tabIndex={-1} className="text-body text-ink-900 motion-safe:animate-settle">
+        <Outcome ref={deletedRef}>
           {S.deleteStudy.deletedMessage(frame.studyName)}
-        </p>
+        </Outcome>
         <div>
           <TextLink href={frame.project.href}>{S.deleteStudy.backToProject(project.name)}</TextLink>
         </div>
@@ -283,7 +272,8 @@ function FilesPlaceBody({
     ? renderConsentPage(viewedRevision.protocol, viewedConsent.language)
     : null;
 
-  const downloading = busyKey !== null;
+  // The pressed download runs; every other waits, not now, until it answers.
+  const downloadState = (key: string) => ({ pending: busyKey === key, disabled: busyKey !== null && busyKey !== key });
 
   return (
     <StudyFrame {...frame}>
@@ -299,7 +289,7 @@ function FilesPlaceBody({
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={downloading}
+                  {...downloadState('study-zip')}
                   onClick={() =>
                     void runDownload('study-zip', S.studyFiles.archiveAction, {
                       scope: 'study',
@@ -314,16 +304,9 @@ function FilesPlaceBody({
             </Ground>
 
             {downloadOutcome ? (
-              <p
-                ref={downloadOutcomeRef}
-                tabIndex={-1}
-                className={cn(
-                  'text-body motion-safe:animate-settle',
-                  downloadOutcome.failed ? 'text-error' : 'text-ink-900',
-                )}
-              >
+              <Outcome ref={downloadOutcomeRef} failed={downloadOutcome.failed}>
                 {downloadOutcome.words}
-              </p>
+              </Outcome>
             ) : null}
 
 
@@ -339,7 +322,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-transcripts')}
                     onClick={() =>
                       void runDownload('study-transcripts', S.studyFiles.transcriptsAction, {
                         scope: 'study',
@@ -362,7 +345,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-interviews-csv')}
                     onClick={() =>
                       void runDownload('study-interviews-csv', S.studyFiles.interviewsCsvAction, {
                         scope: 'study',
@@ -376,7 +359,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-turns-csv')}
                     onClick={() =>
                       void runDownload('study-turns-csv', S.studyFiles.turnsCsvAction, {
                         scope: 'study',
@@ -399,7 +382,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-readings-csv')}
                     onClick={() =>
                       void runDownload('study-readings-csv', S.studyFiles.readingsCsvAction, {
                         scope: 'study',
@@ -413,7 +396,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-passages-csv')}
                     onClick={() =>
                       void runDownload('study-passages-csv', S.studyFiles.passagesCsvAction, {
                         scope: 'study',
@@ -427,7 +410,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-codes-csv')}
                     onClick={() =>
                       void runDownload('study-codes-csv', S.studyFiles.codesCsvAction, {
                         scope: 'study',
@@ -441,7 +424,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-memos-csv')}
                     onClick={() =>
                       void runDownload('study-memos-csv', S.studyFiles.memosCsvAction, {
                         scope: 'study',
@@ -464,7 +447,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-jsonl')}
                     onClick={() =>
                       void runDownload('study-jsonl', S.studyFiles.jsonlAction, {
                         scope: 'study',
@@ -478,7 +461,7 @@ function FilesPlaceBody({
                   <Button
                     type="button"
                     variant="text"
-                    disabled={downloading}
+                    {...downloadState('study-json')}
                     onClick={() =>
                       void runDownload('study-json', S.studyFiles.jsonAction, {
                         scope: 'study',
@@ -505,7 +488,7 @@ function FilesPlaceBody({
             <Button
               type="button"
               variant="quiet"
-              disabled={downloading}
+              {...downloadState('project-zip')}
               onClick={() =>
                 void runDownload('project-zip', S.projectFiles.downloadZip, {
                   scope: 'project',
@@ -519,7 +502,7 @@ function FilesPlaceBody({
             <Button
               type="button"
               variant="text"
-              disabled={downloading}
+              {...downloadState('project-transcripts')}
               onClick={() =>
                 void runDownload('project-transcripts', S.projectFiles.downloadTranscripts, {
                   scope: 'project',
@@ -535,9 +518,9 @@ function FilesPlaceBody({
 
         <Section id="consent-pages" title={S.consent.title} intro={S.consent.intro}>
           {consentError ? (
-            <p ref={consentErrorRef} tabIndex={-1} className="text-body text-error motion-safe:animate-settle">
+            <Outcome ref={consentErrorRef} failed>
               {consentError}
-            </p>
+            </Outcome>
           ) : null}
 
           {shownRevisions.length === 0 ? (
@@ -580,15 +563,15 @@ function FilesPlaceBody({
                                 type="button"
                                 variant="text"
                                 aria-expanded={isViewing}
-                                aria-label={`${S.consent.view(language)}, version ${summary.revision}`}
+                                aria-label={`${(isViewing ? S.consent.viewing : S.consent.view)(language)}, version ${summary.revision}`}
                                 onClick={() => void openConsentPreview(summary.revision, language)}
                               >
-                                {isViewing ? S.consent.viewing(language) : S.consent.view(language)}
+                                {(isViewing ? S.consent.viewing : S.consent.view)(language)}
                               </Button>
                               <Button
                                 type="button"
                                 variant="text"
-                                disabled={downloading}
+                                {...downloadState(`consent-${summary.revision}-${language}`)}
                                 aria-label={`${S.consent.download(language)}, version ${summary.revision}`}
                                 onClick={() =>
                                   void runDownload(
@@ -637,41 +620,9 @@ function FilesPlaceBody({
                             {S.consent.hidePreview}
                           </Button>
                         </div>
-                        <PaperFrame
-                          label={S.consent.previewFrameLabel(viewedConsent.revision)}
-                          aside={languageDisplayName(viewedConsent.language)}
-                        >
-                          <div lang={LANGUAGE_TAGS[viewedPage.language]} className="space-y-6">
-                            <div className="space-y-2">
-                              {viewedPage.label !== null ? (
-                                <Label>{viewedPage.label}</Label>
-                              ) : (
-                                <Gap lang="en">{S.consent.gapLabel(viewedPage.language)}</Gap>
-                              )}
-                              <Verbatim as="h2" size="display" className="text-ink-900">
-                                {viewedPage.name}
-                              </Verbatim>
-                            </div>
-                            {viewedPage.blocks.map((block, idx) =>
-                              block !== null ? (
-                                <Verbatim key={idx} size="prose" className="whitespace-pre-wrap text-ink-700">
-                                  {block}
-                                </Verbatim>
-                              ) : (
-                                <Gap key={idx} lang="en">
-                                  {S.consent.gapBlock(viewedPage.language, idx + 1)}
-                                </Gap>
-                              ),
-                            )}
-                            {viewedPage.acceptLabel !== null ? (
-                              <p className="flex min-h-11 items-center justify-center bg-action px-4 text-center font-sans text-body font-bold text-paper-1 md:min-h-10">
-                                {viewedPage.acceptLabel}
-                              </p>
-                            ) : (
-                              <Gap lang="en">{S.consent.gapAccept(viewedPage.language)}</Gap>
-                            )}
-                          </div>
-                        </PaperFrame>
+                        <Preview title={S.consent.previewFrameLabel(viewedConsent.revision)} language={viewedConsent.language}>
+                          <ConsentPage page={viewedPage} heading="h2" />
+                        </Preview>
                       </div>
                     ) : null}
                   </li>

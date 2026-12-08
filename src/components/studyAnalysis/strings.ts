@@ -6,7 +6,6 @@ export const S = {
   retry: 'Try again',
   noInterviews: 'No kept interviews yet. Markings, codes and comparisons appear here as interviews finish.',
   interviewName: (n: number) => `Interview ${n}`,
-  interviewShort: (n: number) => `Int. ${n}`,
   deletedInterview: 'Deleted interview',
   turnShort: (turn: number) => `t.${turn}`,
   turnLabel: (n: number, turn: number) => `${n}.t${turn}`,

@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { Button, Choice, ChoiceList, Facts, GroundChoice, Label, Section, Verbatim, type SectionFold } from '@/components/ui';
-import { INTERVIEW_LANGUAGES, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
+import { INTERVIEW_LANGUAGES, type InterviewLanguage, LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { studyGround } from '@/lib/protocol/ground';
 import { splitConsent, splitGuide } from '@/lib/protocol/paste';
@@ -89,7 +89,7 @@ export function ColourField({ draft, change, canEdit, studyId }: Common & { stud
   if (!canEdit) return null;
   return (
     <GroundChoice
-      legend={S.about.colour}
+      legend={S.about.color}
       value={studyGround(studyId, draft.ground)}
       onChange={(ground) => change((d) => ({ ...d, ground }))}
     />
@@ -166,7 +166,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
         }}
         renderEditor={({ item, update }) => (
           <TextArea
-            label={`${S.consent.blockField} (${S.languageName(language)})`}
+            label={`${S.consent.blockField} (${languageName(language)})`}
             lang={tag}
             voice="words"
             rows={3}
@@ -385,7 +385,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
         <>
           <TextArea
             id="thank-you-text"
-            label={`${S.thankYou.field} (${S.languageName(language)})`}
+            label={`${S.thankYou.field} (${languageName(language)})`}
             lang={tag}
             voice="words"
             rows={3}
@@ -539,7 +539,7 @@ function SentenceOfferLine({ draft, setting, used, onUse, added }: {
 export function settingsSummary(draft: Protocol): ReactNode {
   const s = S.settings;
   return <Facts className="text-body" items={[
-    draft.languages.map(S.languageName).join(' and '),
+    draft.languages.map(languageName).join(' and '),
     oneModel(draft) ? modelName(draft.models.interview) : `${modelName(draft.models.interview)} for the interviewer`,
     s.voiceShort[draft.voice],
     s.unfinishedShort[draft.unfinished],
@@ -562,7 +562,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
     return (
       <Section id="settings" title={s.title} fold={fold}>
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
-          <dt><Label>{s.languages}</Label></dt><dd className={body}>{draft.languages.map(S.languageName).join(', ')}</dd>
+          <dt><Label>{s.languages}</Label></dt><dd className={body}>{draft.languages.map(languageName).join(', ')}</dd>
         </dl>
         <Models draft={draft} change={change} canEdit={false} />
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
@@ -570,7 +570,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
           <dt><Label>{s.voice}</Label></dt><dd className={body}>{s.voiceMode[draft.voice]}</dd>
           <dt><Label>{s.unfinished}</Label></dt><dd className={body}>{s.unfinishedMode[draft.unfinished]}</dd>
           <dt><Label>{s.focus}</Label></dt><dd className={`whitespace-pre-wrap ${body}`}>{draft.reading.focus}</dd>
-          <dt><Label>{s.readingLanguage}</Label></dt><dd className={body}>{S.languageName(draft.reading.language)}</dd>
+          <dt><Label>{s.readingLanguage}</Label></dt><dd className={body}>{languageName(draft.reading.language)}</dd>
         </dl>
       </Section>
     );
@@ -589,16 +589,16 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
           canEdit
           canRemove={draft.languages.length > 1}
           {...focus}
-          describe={(language) => S.languageName(language)}
-          renderView={(language) => <span className={body}>{S.languageName(language)}</span>}
-          renderEditor={({ item }) => <p className={body}>{S.languageName(item)}</p>}
+          describe={(language) => languageName(language)}
+          renderView={(language) => <span className={body}>{languageName(language)}</span>}
+          renderEditor={({ item }) => <p className={body}>{languageName(item)}</p>}
         />
         {notOffered.length > 0 ? (
           <div className="flex flex-wrap items-end gap-3 pt-2">
             <Select
               label={s.chooseLanguage}
               value={adding}
-              options={[{ value: '', label: '—' }, ...notOffered.map((language) => ({ value: language, label: S.languageName(language) }))]}
+              options={[{ value: '', label: '—' }, ...notOffered.map((language) => ({ value: language, label: languageName(language) }))]}
               onChange={(language) => setAdding(language)}
             />
             <Button
@@ -650,7 +650,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         <Select
           label={s.readingLanguage}
           value={draft.reading.language}
-          options={INTERVIEW_LANGUAGES.map((language) => ({ value: language, label: S.languageName(language) }))}
+          options={INTERVIEW_LANGUAGES.map((language) => ({ value: language, label: languageName(language) }))}
           onChange={(language) => change((d) => ({ ...d, reading: { ...d.reading, language } }))}
         />
       </div>

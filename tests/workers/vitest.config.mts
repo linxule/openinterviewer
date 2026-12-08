@@ -18,6 +18,10 @@ export default defineConfig({
     root: fileURLToPath(new URL('../..', import.meta.url)),
     include: ['tests/workers/**/*.test.ts'],
     testTimeout: 60_000,
+    // Off: with the module cache on disk, the Workers pool sends each later
+    // test file the whole cached import graph as one WebSocket message, which
+    // passes workerd's 32 MiB limit and ends the runner (close code 1009).
+    fsModuleCache: false,
   },
   resolve: {
     alias: {

@@ -2,7 +2,7 @@
 
 import { useRef } from 'react';
 import Link from 'next/link';
-import { Button, ThemeChoice, Page, TextLink, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, Page, Segment, TextLink, ThemeChoice, Wordmark, useFocusNext } from '@/components/ui';
 import { DemoParticipant } from './demo/Participant';
 import { DemoResearcher } from './demo/Researcher';
 import { useDemo, type DemoFocus, type DemoSession, type DemoSide } from './demo/useDemo';
@@ -75,16 +75,15 @@ function DemoBar({ demo }: { demo: DemoSession }) {
           {/* Until a study is picked there is no study to look at from either side. Each side is a view switched in place, like a study's places. */}
           {demo.participant.view === 'choose' && demo.side === 'participant' ? null : <div role="group" aria-label="Demo perspective" className="flex flex-wrap gap-x-4">
             {SIDES.map(({ side, label }) => (
-              <button
+              <Segment
                 key={side}
-                type="button"
                 data-testid={`demo-side-${side}`}
-                aria-current={demo.side === side ? 'true' : undefined}
-                onClick={() => demo.selectSide(side)}
-                className="segment px-0.5 font-sans text-meta font-semibold text-ink-900"
+                current={demo.side === side}
+                onSelect={() => demo.selectSide(side)}
+                className="px-0.5 font-sans text-meta font-semibold text-ink-900"
               >
                 {label}
-              </button>
+              </Segment>
             ))}
           </div>}
           {demo.side === 'researcher' ? <ThemeChoice theme={demo.theme} onChange={demo.setTheme} /> : null}

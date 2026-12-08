@@ -20,7 +20,7 @@ export const LANGUAGE_NATIVE_NAMES: Record<InterviewLanguage, string> = {
   es: 'Español',
 };
 
-/** English names, for researcher screens and model instructions. */
+/** English names, for model instructions and the files: they say which spoken form is meant. */
 export const LANGUAGE_ENGLISH_NAMES: Record<InterviewLanguage, string> = {
   en: 'English',
   zh: 'Simplified Chinese (Mandarin)',
@@ -29,6 +29,11 @@ export const LANGUAGE_ENGLISH_NAMES: Record<InterviewLanguage, string> = {
   ko: 'Korean',
   es: 'Spanish',
 };
+
+/** A language's English name on a researcher's screen: "Simplified Chinese", "French". */
+export function languageName(language: InterviewLanguage): string {
+  return LANGUAGE_ENGLISH_NAMES[language].replace(/ \(.*\)$/, '');
+}
 
 /** BCP 47 tags for `<html lang>` and speech recognition. */
 export const LANGUAGE_TAGS: Record<InterviewLanguage, string> = {

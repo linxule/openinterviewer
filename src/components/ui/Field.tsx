@@ -1,5 +1,6 @@
-import { cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { cloneElement, Fragment, isValidElement, useId, type ReactElement, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { Icon } from './Icon'
 import { Label } from './Label'
 import { QuoteMark } from './Quote'
 
@@ -15,13 +16,15 @@ export interface FieldProps {
   voice?: 'interface' | 'words'
   /** A participant's answer: the field opens with the quote, in the study's ink, before their words. */
   opens?: boolean
-  children: ReactElement<{ className?: string; id?: string }>
+  children: ReactElement<{ className?: string; id?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }>
   className?: string
 }
 
 // A control is a light flat field to write on, with a rule under it at 3:1 so
 // it reads as a field without its fill (WCAG 1.4.11). Focus draws the global
-// outline; a field in error carries a bar of the error ink.
+// outline; a field in error carries a bar of the error ink, and its words,
+// the alert sign: the control is invalid and described by them, so focusing it
+// reads them.
 export const CONTROL =
   'rounded-none border-0 border-b-2 border-ink-400 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500'
 
@@ -43,6 +46,7 @@ const growClassName = (type: unknown, voice: 'interface' | 'words') =>
  */
 export function Field({ label, htmlFor, hint, error, voice = 'interface', opens = false, children, className }: FieldProps) {
   let control: ReactNode = children
+  const errorId = useId()
 
   if (isValidElement(children)) {
     if (children.type === Fragment) {
@@ -54,6 +58,8 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', opens 
     } else {
       control = cloneElement(children, {
         id: htmlFor ?? children.props.id,
+        'aria-invalid': error ? true : children.props['aria-invalid'],
+        'aria-describedby': error ? errorId : children.props['aria-describedby'],
         className: cn(
           CONTROL,
           widthClassName(children.type),
@@ -79,7 +85,8 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', opens 
         ) : control}
       </label>
       {error ? (
-        <p className="font-sans text-meta font-bold text-error">
+        <p id={errorId} className="font-sans text-meta font-bold text-error">
+          <Icon name="alert" className="mr-1.5 inline-block align-[-0.15em]" />
           {error}
         </p>
       ) : hint ? (

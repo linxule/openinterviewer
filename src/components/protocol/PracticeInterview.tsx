@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Choice, Disclosure, Field, Ground, Notice, PaperFrame, Turn } from '@/components/ui';
 import { messagesFor } from '@/lib/i18n/messages';
-import { LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
+import { LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import type { Protocol } from '@/lib/protocol/types';
 import { ConsentPage, ThankYouPage } from './ParticipantPages';
@@ -78,12 +78,10 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
     <div>
       <Disclosure className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <p ref={heading} tabIndex={-1}>{S.practice.band}</p>
-        <button type="button" onClick={onBack} className="min-h-11 font-semibold underline underline-offset-2">
-          {S.practice.back}
-        </button>
+        <Button type="button" variant="text" onClick={onBack}>{S.practice.back}</Button>
       </Disclosure>
 
-      <PaperFrame label={S.practice.page} aside={S.languageName(language)} className="mt-8 max-w-[44rem]">
+      <PaperFrame label={S.practice.page} aside={languageName(language)} className="mt-8 max-w-[44rem]">
         <div lang={LANGUAGE_TAGS[language]} className="space-y-8">
           {stage === 'consent' ? (
             <>
@@ -139,7 +137,7 @@ export function PracticeInterview({ studyId, protocol, onBack, requestTurn }: {
                 </Field>
                 <div className="flex flex-wrap justify-between gap-3">
                   <Button type="button" onClick={() => setStage('ended')}>{S.practice.finish}</Button>
-                  <Button type="submit" variant="primary" disabled={waiting || answer.trim() === ''}>{messages.interview.send}</Button>
+                  <Button type="submit" variant="primary" disabled={answer.trim() === ''} pending={waiting}>{messages.interview.send}</Button>
                 </div>
               </form>
             </Ground>

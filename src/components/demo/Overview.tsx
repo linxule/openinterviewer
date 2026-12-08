@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { Button, Ground, LinkLine, LinkMade, Section, VersionLine, useFocusNext } from '@/components/ui';
+import { Button, Ground, LinkLine, LinkMade, Outcome, Section, VersionLine, useFocusNext } from '@/components/ui';
 import { DemoInterviewRegister, TakeInterviewInvite } from './InterviewRegister';
+import { S as SS } from '@/components/study/strings';
 import type { DemoSession } from './useDemo';
 
 export function DemoOverview({ demo }: { demo: DemoSession }) {
@@ -25,10 +26,10 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
             setShowCollectionOutcome(true);
             demo.toggleCollection();
           }}>
-            {collecting ? 'Pause collection' : 'Resume collection'}
+            {collecting ? SS.collecting.pause : SS.collecting.resume}
           </Button>
           {showCollectionOutcome ? (
-            <p ref={outcome} tabIndex={-1} className="text-body text-ink-900">{collecting ? 'Collection resumed.' : 'Collection paused.'}</p>
+            <Outcome ref={outcome}>{collecting ? SS.collecting.resumed : SS.collecting.paused(0)}</Outcome>
           ) : null}
         </div>
       </Ground>
@@ -36,8 +37,8 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
         <p className="max-w-measure text-prose text-ink-900">{protocol.researchQuestion}</p>
       </Section>
       <DemoParticipantLinks demo={demo} />
-      <Section id="demo-kept-interviews" title="Kept interviews">
-        <DemoInterviewRegister label="Kept interviews" researcher={script.researcher} visitor={script.participant.number} interviews={interviews} onOpen={demo.openInterview} />
+      <Section id="demo-kept-interviews" title={SS.latest.title}>
+        <DemoInterviewRegister label={SS.latest.title} researcher={script.researcher} visitor={script.participant.number} interviews={interviews} onOpen={demo.openInterview} />
       </Section>
       {!demo.kept ? <TakeInterviewInvite place="overview" participant={script.participant} onTake={demo.takeInterview} onSample={demo.loadSample} /> : null}
     </>
@@ -51,8 +52,8 @@ function DemoParticipantLinks({ demo }: { demo: DemoSession }) {
   const focusCreate = useFocusNext(() => button.current);
 
   return (
-    <Section id="demo-participant-links" title="Participant links" actions={
-      <Button ref={button} type="button" variant="text" onClick={demo.createLink}>Create participant link</Button>
+    <Section id="demo-participant-links" title={SS.links.title} actions={
+      <Button ref={button} type="button" variant="text" onClick={demo.createLink}>{SS.links.make}</Button>
     }>
       <ul>
         <LinkLine name={name} facts={['No expiry']} />

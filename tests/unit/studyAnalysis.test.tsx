@@ -66,10 +66,17 @@ describe('6.0 Analysis place UI', () => {
     expect(matrixRegion.querySelector('[data-matrix-interviews="proposed:Peer checking"]')?.textContent).toBe('1');
     const cellBtn = within(matrixRegion).getByRole('button', { name: 'Origin of use, Interview 3: 1 passage' });
     expect(cellBtn).toBeTruthy();
-    expect(within(matrixRegion).getByLabelText('Origin of use, Interview 41: 0 passages')).toBeTruthy();
+    expect(within(matrixRegion).getByText('Origin of use, Interview 41: 0 passages')).toBeTruthy();
+    const rowBtn = within(matrixRegion).getByRole('button', { name: 'Origin of use' });
+    expect(cellBtn).toHaveAttribute('aria-pressed', 'false');
 
+    // The passages in view are said by which button is pressed: one at a time, row or cell.
+    fireEvent.click(rowBtn);
+    expect(rowBtn).toHaveAttribute('aria-pressed', 'true');
     // Clicking a matrix cell moves focus to the visible Passages h2 (never sr-only) both on first selection and when already selected.
     fireEvent.click(cellBtn);
+    expect(cellBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(rowBtn).toHaveAttribute('aria-pressed', 'false');
     expect(document.activeElement?.tagName).toBe('H2');
     expect(document.activeElement?.classList.contains('sr-only')).toBe(false);
     expect(document.activeElement?.textContent).toBe('Passages across interviews');
@@ -393,7 +400,7 @@ describe('6.0 Analysis place UI', () => {
     const codesRegion = await screen.findByRole('region', { name: 'Codes' });
     expect(listCalls).toBe(2);
     const matrixRegion = screen.getByRole('region', { name: 'Codes across interviews' });
-    expect(within(matrixRegion).getByText('Int. 41')).toBeTruthy();
+    expect(within(matrixRegion).getByRole('columnheader', { name: 'Interview 41' })).toBeTruthy();
 
     // 1. Adding a brand-new code triggers onRefreshStudy() so Protocol sees the incremented revision.
     fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add a code' }));

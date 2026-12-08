@@ -26,42 +26,42 @@ export function SavedElsewhere({ current, by, self, draft, onUseSaved, onSaveMin
   const number = current.revision;
   const differences = protocolDifferences(current.protocol, draft);
   return (
-    <Notice
-      role="region"
-      aria-labelledby={heading}
-      actions={
-        <>
-          <Button onClick={onUseSaved}>{S.stale.useSaved}</Button>
-          <Button variant="primary" disabled={saving} onClick={onSaveMine}>{S.stale.saveMine}</Button>
-        </>
-      }
-    >
-      <h2 id={heading} className="font-sans text-body font-semibold text-ink-900">
-        {self ? S.stale.leadSelf(number) : S.stale.lead(by, number)}
-      </h2>
-      {differences.length === 0 ? (
-        <p className="mt-3 font-sans text-body text-ink-700">{S.stale.same}</p>
-      ) : (
-        <div className="mt-3 space-y-4">
-          <h3 className="sr-only">{S.stale.lists}</h3>
-          {differences.map((difference) => (
-            <div key={difference.section} className="space-y-3 pt-3">
-              <Label className="block">{difference.section}</Label>
-              {pairs(difference).map(([saved, mine], index) => (
-                <div key={index} className="whitespace-pre-wrap">
-                  <Changes
-                    voice={difference.voice}
-                    lang={difference.lang}
-                    before={{ label: side(S.stale.savedVersion(number), saved, mine, difference), text: saved?.text ?? '' }}
-                    after={{ label: side(S.stale.myDraft, mine, saved, difference), text: mine?.text ?? '' }}
-                  />
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-    </Notice>
+    <section aria-labelledby={heading}>
+      <Notice
+        actions={
+          <>
+            <Button onClick={onUseSaved}>{S.stale.useSaved}</Button>
+            <Button variant="primary" pending={saving && S.actions.saving} onClick={onSaveMine}>{S.stale.saveMine}</Button>
+          </>
+        }
+      >
+        <h2 id={heading} className="font-sans text-body font-semibold text-ink-900">
+          {self ? S.stale.leadSelf(number) : S.stale.lead(by, number)}
+        </h2>
+        {differences.length === 0 ? (
+          <p className="mt-3 font-sans text-body text-ink-700">{S.stale.same}</p>
+        ) : (
+          <div className="mt-3 space-y-4">
+            <h3 className="sr-only">{S.stale.lists}</h3>
+            {differences.map((difference) => (
+              <div key={difference.section} className="space-y-3 pt-3">
+                <Label className="block">{difference.section}</Label>
+                {pairs(difference).map(([saved, mine], index) => (
+                  <div key={index} className="whitespace-pre-wrap">
+                    <Changes
+                      voice={difference.voice}
+                      lang={difference.lang}
+                      before={{ label: side(S.stale.savedVersion(number), saved, mine, difference), text: saved?.text ?? '' }}
+                      after={{ label: side(S.stale.myDraft, mine, saved, difference), text: mine?.text ?? '' }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </Notice>
+    </section>
   );
 }
 

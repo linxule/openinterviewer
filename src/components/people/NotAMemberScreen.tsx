@@ -1,9 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useAccessLogoutUrl, useSignIn } from '@/components/shell/session';
-import { Button, Field, Notice, PageHeading, QUIET_LINK, useFocusNext } from '@/components/ui';
+import { Button, Field, Notice, Outcome, PageHeading, QUIET_LINK, TextLink, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { ProjectView } from '@/lib/storage/methods';
 import type { PeoplePort } from './port';
@@ -61,7 +60,8 @@ export function NotAMemberScreen({
 
   const fieldId = useId();
   const outcomeRef = useRef<HTMLParagraphElement>(null);
-  const focusNext = useFocusNext((to: 'outcome') => (to === 'outcome' ? outcomeRef.current : null));
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  const focusNext = useFocusNext((to: 'outcome' | 'failure') => (to === 'outcome' ? outcomeRef : failureRef).current);
 
   if (!installationOwner?.installationOwner || !port) {
     const action = logoutUrl ? (
@@ -98,6 +98,7 @@ export function NotAMemberScreen({
     }
     if (reply.status !== 'created') {
       setError(createFailure(reply.status));
+      focusNext('failure');
       return;
     }
     focusNext('outcome');
@@ -110,22 +111,12 @@ export function NotAMemberScreen({
       <PageHeading title={heading} />
       {createdProject ? (
         <div className="mt-7 max-w-measure space-y-3 border-l-[6px] border-ink-900 py-1 pl-4 motion-safe:animate-settle">
-          <p ref={outcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+          <Outcome ref={outcomeRef}>
             {S.createProject.created(createdProject.name)}
-          </p>
+          </Outcome>
           <p className="flex flex-wrap gap-4 text-meta font-semibold">
-            <Link
-              href={`/projects/${createdProject.id}`}
-              className="text-action underline decoration-1 underline-offset-4 hover:decoration-2"
-            >
-              {createdProject.name}
-            </Link>
-            <Link
-              href={`/studies/new?project=${encodeURIComponent(createdProject.id)}`}
-              className="text-action underline decoration-1 underline-offset-4 hover:decoration-2"
-            >
-              {S.studies.newStudy}
-            </Link>
+            <TextLink href={`/projects/${createdProject.id}`}>{createdProject.name}</TextLink>
+            <TextLink href={`/studies/new?project=${encodeURIComponent(createdProject.id)}`}>{S.studies.newStudy}</TextLink>
           </p>
         </div>
       ) : (
@@ -144,12 +135,12 @@ export function NotAMemberScreen({
             />
           </Field>
           {error ? (
-            <Notice tone="error" role="alert">
+            <Outcome ref={failureRef} failed>
               {error}
-            </Notice>
+            </Outcome>
           ) : null}
-          <Button type="submit" variant="primary" disabled={projectName.trim() === '' || busy}>
-            {busy ? S.createProject.creating : S.createProject.submit}
+          <Button type="submit" variant="primary" disabled={projectName.trim() === ''} pending={busy && S.createProject.creating}>
+            {S.createProject.submit}
           </Button>
         </form>
       )}

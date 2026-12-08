@@ -12,6 +12,7 @@ import {
   Facts,
   Field,
   Notice,
+  Outcome,
   PageHeading,
   RowName,
   Section,
@@ -535,7 +536,6 @@ export function InstallationPage({ port }: InstallationPageProps) {
         <div ref={errorRef} tabIndex={-1}>
           <Notice
             tone="error"
-            role="alert"
             actions={
               pageError.ambiguous ? (
                 <Button type="button" onClick={retry}>
@@ -604,10 +604,10 @@ export function InstallationPage({ port }: InstallationPageProps) {
               <Button
                 type="button"
                 variant="quiet"
-                disabled={sampleBusy}
+                pending={sampleBusy && S.sample.loading}
                 onClick={() => void handleSeedSample()}
               >
-                {sampleBusy ? S.sample.loading : S.sample.loadButton}
+                {S.sample.loadButton}
               </Button>
             }
           >
@@ -615,9 +615,9 @@ export function InstallationPage({ port }: InstallationPageProps) {
           </Empty>
         )}
         {sampleOutcome ? (
-          <p ref={sampleOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900 motion-safe:animate-settle">
+          <Outcome ref={sampleOutcomeRef}>
             {sampleOutcome}
-          </p>
+          </Outcome>
         ) : null}
       </Section>
 
@@ -680,18 +680,19 @@ export function InstallationPage({ port }: InstallationPageProps) {
             <Button
               type="submit"
               variant="primary"
-              disabled={copyName.trim() === '' || copying}
+              disabled={copyName.trim() === ''}
+              pending={copying && S.copy.copying}
             >
-              {copying ? S.copy.copying : S.copy.submit}
+              {S.copy.submit}
             </Button>
           </form>
         ) : null}
 
         {copiedStudy ? (
           <div className="max-w-measure space-y-2 border-l-[6px] border-ink-900 py-1 pl-4 motion-safe:animate-settle">
-            <p ref={copiedOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+            <Outcome ref={copiedOutcomeRef}>
               {copiedStudy.message}
-            </p>
+            </Outcome>
             <p>
               <TextLink href={`/studies/${encodeURIComponent(copiedStudy.studyId)}/protocol`}>
                 {S.copy.openCopiedProtocol}
@@ -742,9 +743,9 @@ export function InstallationPage({ port }: InstallationPageProps) {
         ) : null}
 
         {ownerOutcome ? (
-          <p ref={ownerOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900 motion-safe:animate-settle">
+          <Outcome ref={ownerOutcomeRef}>
             {ownerOutcome}
-          </p>
+          </Outcome>
         ) : null}
 
         <div className="max-w-measure pt-4">
@@ -762,8 +763,8 @@ export function InstallationPage({ port }: InstallationPageProps) {
                 }}
               />
             </Field>
-            <Button type="submit" variant="quiet" disabled={ownerEmail.trim() === '' || addingOwner}>
-              {addingOwner ? S.owners.adding : S.owners.addSubmit}
+            <Button type="submit" variant="quiet" disabled={ownerEmail.trim() === ''} pending={addingOwner && S.owners.adding}>
+              {S.owners.addSubmit}
             </Button>
           </form>
         </div>

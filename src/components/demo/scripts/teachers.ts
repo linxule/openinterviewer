@@ -29,7 +29,7 @@ const PROTOCOL: DemoProtocol = {
     },
     es: {
       clauses: [
-        'Este estudio pregunta cómo empezó el profesorado de secundaria a usar la IA generativa en sus clases y qué tiene en cuenta al decidir dónde encaja.',
+        'Este estudio analiza cómo empezaron los docentes de secundaria a usar la inteligencia artificial generativa en sus clases y qué aspectos tienen en cuenta al decidir dónde encaja.',
         'Participar es tu decisión. Puedes terminar en cualquier momento o salir y borrar tus respuestas.',
         'En esta demostración, tus elecciones se quedan en esta pestaña. No se envían y se borran al recargar la página.',
       ],
@@ -50,7 +50,7 @@ const PROTOCOL: DemoProtocol = {
   thankYou: {
     en: 'Thank you for sharing how generative AI came into your teaching and where you draw the line.',
     es: 'Gracias por contarnos cómo llegó la IA generativa a tus clases y dónde pones el límite.',
-    zh: '感谢你分享生成式人工智能如何进入你的教学，以及你在哪里划定界限。',
+    zh: '感谢你分享生成式人工智能如何走进你的教学，以及你如何划定它的使用界限。',
   },
   codebook: [
     'Verification labor',

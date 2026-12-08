@@ -1,8 +1,7 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, ConfirmInPlace, Mark, StudyFrame, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
+import { Button, ConfirmInPlace, InlineLink, Mark, Outcome, StudyFrame, TextLink, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
 import { Memos } from '@/components/memos/Memos';
 import { MarkingTurn } from '@/components/passages/MarkingTurn';
 import { PassageIndex } from '@/components/passages/PassageIndex';
@@ -111,7 +110,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   const [marking, setMarking] = useState<{ turn: number; preset: Chosen | null } | null>(null);
   const [picked, setPicked] = useState<{ turn: number; start: number; end: number } | null>(null);
   const [traced, setTraced] = useState<number | null>(null);
-  const [message, setMessage] = useState<{ words: string; check?: true } | null>(null);
+  const [message, setMessage] = useState<{ words: string; failed?: true; check?: true } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Where focus goes once the page has drawn what was just done.
   const focusNext = useFocusNext((selector: string) => rootRef.current?.querySelector<HTMLElement>(selector));
@@ -230,35 +229,33 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     setMarking(null);
   };
 
-  const say = (next: { words: string; check?: true }) => {
+  const say = (next: { words: string; failed?: true; check?: true }) => {
+    focusNext('[data-said]');
     setMessage(next);
-    announce(next.words);
   };
 
   const afterDelete = () => {
-    focusNext('[data-deleted]');
+    focusNext('[data-said]');
     setPage({ status: 'deleted' });
-    announce(S.page.delete.deleted(number));
   };
 
   const remove = async (id: string) => {
     const reply = await port.deleteInterview({ interviewId: id });
     if (reply.status === 'deleted') afterDelete();
     else if (reply.status === 'ambiguous') say({ words: S.page.delete.unconfirmed(number), check: true });
-    else say({ words: S.page.reply[reply.status] });
+    else say({ words: S.page.reply[reply.status], failed: true });
   };
 
   const checkDeleted = async () => {
     const reply = await port.readInterview({ studyId, number });
     if (reply.status === 'not-found') afterDelete();
-    else if (reply.status === 'found') say({ words: S.page.delete.notDeleted(number) });
+    else if (reply.status === 'found') say({ words: S.page.delete.notDeleted(number), failed: true });
     else say({ words: S.page.reply.unavailable, check: true });
   };
 
   const position = numbers.indexOf(number);
   const previous = position > 0 ? numbers[position - 1] : null;
   const next = position !== -1 && position < numbers.length - 1 ? numbers[position + 1] : null;
-  const neighbour = 'inline-flex min-h-11 items-center px-1 font-sans text-meta text-action underline-offset-4 hover:underline md:min-h-9';
 
   const stored = page.status === 'found' ? page.transcript : null;
   const language = stored?.kind === 'turns' ? stored.language : stored?.kind === 'v5' ? stored.record.interviewLanguage : undefined;
@@ -290,22 +287,22 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
       {...frame}
       actions={previous !== null || next !== null ? (
         <>
-          {previous !== null ? <Link href={`${href}/${previous}`} aria-label={S.page.previousLabel(previous)} className={neighbour}>{S.page.previous}</Link> : null}
-          {next !== null ? <Link href={`${href}/${next}`} aria-label={S.page.nextLabel(next)} className={neighbour}>{S.page.next}</Link> : null}
+          {previous !== null ? <TextLink href={`${href}/${previous}`} aria-label={S.page.previousLabel(previous)}>{S.page.previous}</TextLink> : null}
+          {next !== null ? <TextLink href={`${href}/${next}`} aria-label={S.page.nextLabel(next)}>{S.page.next}</TextLink> : null}
         </>
       ) : undefined}
     >
       <div ref={rootRef}>
         {page.status === 'loading' ? null : page.status === 'deleted' ? (
-          <p data-deleted="" tabIndex={-1} className="font-sans text-body text-ink-900">
+          <Outcome data-said="">
             {S.page.delete.deleted(number)}{' '}
-            <Link href={href} className="text-action underline-offset-4 hover:underline">{S.page.all}</Link>
-          </p>
+            <InlineLink href={href}>{S.page.all}</InlineLink>
+          </Outcome>
         ) : page.status !== 'found' ? (
           <p className="font-sans text-body text-ink-900">
             {page.status === 'not-found' ? S.page.notFound(number) : S.load[page.status]}{' '}
             {page.status === 'not-found'
-              ? <Link href={href} className="text-action underline-offset-4 hover:underline">{S.page.all}</Link>
+              ? <InlineLink href={href}>{S.page.all}</InlineLink>
               : <Button variant="text" onClick={() => void load()}>{S.tryAgain}</Button>}
           </p>
         ) : (
@@ -373,7 +370,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                             data-mark-turn={turn}
                             aria-label={selected ? P.mark.openSelectedIn(turn) : P.mark.openIn(turn)}
                             onClick={() => startMarking(turn, entry.text)}
-                            className="-ml-1 text-ink-500 hover:text-action focus-visible:text-action"
+                            className="-ml-1"
                           >
                             {selected ? P.mark.openSelected : P.mark.open}
                           </Button>
@@ -435,10 +432,10 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
               {canWrite ? (
                 <div className={`pt-7 ${SECTION}`}>
                   {message ? (
-                    <p className="mb-3 max-w-measure font-sans text-body text-ink-900">
+                    <Outcome data-said="" failed={message.failed} className="mb-3 max-w-measure">
                       {message.words}{' '}
                       {message.check ? <Button variant="text" onClick={() => void checkDeleted()}>{S.page.check}</Button> : null}
-                    </p>
+                    </Outcome>
                   ) : null}
                   <ConfirmInPlace
                     trigger={S.page.delete.trigger(number)}

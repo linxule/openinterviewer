@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { Button, Gap, Label, PaperFrame, PRIMARY_LOOK, Verbatim } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
+import { LANGUAGE_TAGS, languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import { V5_CONSENT } from '@/lib/protocol/v5Words';
 import { S } from './strings';
@@ -26,7 +26,8 @@ export function ConsentPage({ page, heading, onAccept, accepting = false }: {
     <div lang={LANGUAGE_TAGS[language]} className="space-y-6">
       <div className="space-y-2">
         {page.label !== null ? <Label>{page.label}</Label> : <Gap lang="en">{S.consent.gapPart('page label', language)}</Gap>}
-        <Verbatim as={heading} size="display" className={cn('text-ink-900', heading === 'h1' && '@5xl:sr-only')}>{page.name}</Verbatim>
+        {/* The page's own heading is where focus goes when the page opens. */}
+        <Verbatim as={heading} size="display" tabIndex={heading === 'h1' ? -1 : undefined} className={cn('text-ink-900', heading === 'h1' && '@5xl:sr-only')}>{page.name}</Verbatim>
       </div>
       {page.blocks.map((block, index) => block !== null ? (
         <Verbatim key={index} size="prose" className="whitespace-pre-wrap text-ink-700">{block}</Verbatim>
@@ -36,7 +37,7 @@ export function ConsentPage({ page, heading, onAccept, accepting = false }: {
       {page.acceptLabel === null ? (
         <Gap lang="en">{S.consent.gapPart('accept button', language)}</Gap>
       ) : onAccept ? (
-        <Button variant="primary" className="w-full whitespace-normal" onClick={onAccept} disabled={accepting} aria-busy={accepting}>
+        <Button variant="primary" className="w-full whitespace-normal" onClick={onAccept} pending={accepting}>
           {page.acceptLabel}
         </Button>
       ) : (
@@ -68,5 +69,5 @@ export function ThankYouPage({ text, contact, language }: { text: string | null;
 
 /** The participant's page beside the researcher's words: always Paper, named for a screen reader. */
 export function Preview({ title, language, children }: { title: string; language: InterviewLanguage; children: ReactNode }) {
-  return <PaperFrame label={title} aside={S.languageName(language)}>{children}</PaperFrame>;
+  return <PaperFrame label={title} aside={languageName(language)}>{children}</PaperFrame>;
 }

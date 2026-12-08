@@ -3,7 +3,7 @@
 // interview. The store's answers are scripted; the page and its hook are real.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import InterviewPage from '@/app/p/interview/page';
 import { Interview } from '@/components/participant/Interview';
 import { PARTICIPANT_SESSION_HEADER } from '@/services/participantHeaders';
@@ -108,6 +108,45 @@ describe('the interview page', () => {
     expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
     expect(screen.getAllByText('Saved')).toHaveLength(1);
     expect(screen.queryByText('The interviewer is replying…')).not.toBeInTheDocument();
+  });
+
+  it('keeps focus on Send through the reply, and the log speaks the next question', async () => {
+    const session = underway([], 1_000);
+    await open(session);
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    send().focus();
+    fireEvent.click(send());
+    await tick(1_000);
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(send()).toHaveFocus();
+    expect(send()).not.toBeDisabled();
+    expect(send()).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('keeps focus on Send when a delivery gives up, and the log speaks that it was not sent', async () => {
+    const session = underway(['offline', 'offline', 'offline', 'offline']);
+    await open(session);
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    send().focus();
+    fireEvent.click(send());
+    await tick(22_000);
+    expect(within(screen.getByRole('log')).getByText('Not sent yet.')).toBeInTheDocument();
+    expect(send()).toHaveFocus();
+    expect(send()).not.toBeDisabled();
+    expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('moves focus to Send when Send again is pressed, so it is not dropped with the button', async () => {
+    const session = underway(['offline', 'offline', 'offline', 'offline', 'offline']);
+    await open(session);
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    fireEvent.click(send());
+    await tick(22_000);
+    const again = screen.getByRole('button', { name: 'Send again' });
+    again.focus();
+    fireEvent.click(again);
+    expect(send()).toHaveFocus();
   });
 
   it('reads the state when a delivery gets no answer: the stored answer is Saved, the call is still running, and nothing is sent twice', async () => {
@@ -345,7 +384,7 @@ describe('the interview page', () => {
 
     expect(box()).toHaveValue(ANSWER);
     expect(screen.getByText('The interviewer is replying…')).toBeInTheDocument();
-    expect(send()).toBeDisabled();
+    expect(send()).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByText('Saved', { exact: true })).not.toBeInTheDocument();
   });
 
@@ -497,10 +536,12 @@ describe('the interview page', () => {
     expect(screen.queryByText(/of 20,000 characters/)).not.toBeInTheDocument();
     fireEvent.change(box(), { target: { value: 'a'.repeat(16_000) } });
     expect(screen.getByText('16,000 of 20,000 characters')).toBeInTheDocument();
-    expect(send()).toBeEnabled();
+    expect(send()).not.toHaveAttribute('aria-disabled');
 
     fireEvent.change(box(), { target: { value: 'a'.repeat(20_001) } });
-    expect(send()).toBeDisabled();
+    expect(send()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(send());
+    expect(deliveries(session)).toHaveLength(0);
     expect(screen.getByText('This answer is over the limit. Shorten it to send it.')).toBeInTheDocument();
     expect((box() as HTMLTextAreaElement).value).toHaveLength(20_001);
   });

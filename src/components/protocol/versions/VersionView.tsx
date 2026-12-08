@@ -1,8 +1,7 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Empty, VersionLine } from '@/components/ui';
+import { Empty, TextLink, VersionLine } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { StudyRevision } from '@/lib/protocol/types';
 import { ProtocolDocument, useDocumentState } from '../ProtocolDocument';
@@ -34,9 +33,7 @@ export function VersionView({ port, studyId, number, current, personId, versionH
   }, [port, studyId, number]);
 
   const back = (
-    <Link href={versionHref(null)} className="font-sans text-body text-action underline-offset-4 hover:underline">
-      {S.versions.back}
-    </Link>
+    <TextLink href={versionHref(null)}>{S.versions.back}</TextLink>
   );
   const shown = read?.for === number ? read : null;
   if (!shown) return null;

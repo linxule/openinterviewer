@@ -42,7 +42,7 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const { interviewer, notice, turns } = open;
   if (interviewer === 'full') {
     return (
-      <Notice role="status" actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
+      <Notice live actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
         {notice === 'finish-failed' ? m.finishFailed : m.full}
       </Notice>
     );
@@ -51,13 +51,13 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const wait = notice === 'limited' ? m.limited : notice === 'too-long' ? m.tooLong : null;
   if (interviewer === 'no-reply') {
     return (
-      <Notice tone="error" role="alert" actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
+      <Notice tone="error" live actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
         {failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}
       </Notice>
     );
   }
-  if (failed) return <Notice tone="error" role="alert">{failed}</Notice>;
-  return wait ? <Notice role="status">{wait}</Notice> : null;
+  if (failed) return <Notice tone="error" live>{failed}</Notice>;
+  return wait ? <Notice live>{wait}</Notice> : null;
 }
 
 function OpenInterview({ handle, open, conversation }: {
@@ -66,6 +66,13 @@ function OpenInterview({ handle, open, conversation }: {
   conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
 }) {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
+  // Send again is replaced by the running send, so focus moves to Send, which
+  // stays drawn and shows it.
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const resend = () => {
+    sendButton.current?.focus();
+    sendAgain();
+  };
   const { page, turns, outgoing, interviewer } = open;
   const { language } = page;
   const messages = messagesFor(language);
@@ -106,6 +113,7 @@ function OpenInterview({ handle, open, conversation }: {
 
   const tooLong = draft.length > MAX_ANSWER_CHARS;
   const canSend = interviewer === 'idle' && !outgoing && !voiceBusy && !tooLong && draft.trim() !== '';
+  const sending = interviewer === 'replying' || outgoing?.delivery === 'sending' || outgoing?.delivery === 'retrying';
   const submit = () => {
     if (!canSend) return;
     atEnd.current = true;
@@ -146,7 +154,7 @@ function OpenInterview({ handle, open, conversation }: {
             {outgoing.delivery === 'sending' ? m.sending : outgoing.delivery === 'retrying' ? m.retrying : (
               <span className="flex flex-wrap items-center gap-x-3">
                 {m.notSent}
-                <Button variant="text" onClick={sendAgain}>{m.sendAgain}</Button>
+                <Button variant="text" onClick={resend}>{m.sendAgain}</Button>
               </span>
             )}
           </Answer>
@@ -187,7 +195,7 @@ function OpenInterview({ handle, open, conversation }: {
               <Button
                 type="button"
                 onClick={voice.toggle}
-                disabled={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
+                pending={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
                 aria-pressed={recording}
               >
                 {recording ? voiceWords.stop : voiceWords.start}
@@ -195,7 +203,7 @@ function OpenInterview({ handle, open, conversation }: {
             ) : null}
             <div className="ml-auto flex items-center gap-4">
               <p className="font-sans text-meta text-ink-500 pointer-coarse:hidden">{messages.interview.sendShortcut}</p>
-              <Button type="submit" variant="primary" disabled={!canSend}>{messages.interview.send}</Button>
+              <Button ref={sendButton} type="submit" variant="primary" aria-disabled={!canSend} pending={sending}>{messages.interview.send}</Button>
             </div>
           </div>
           {voice.enabled && voice.state.kind !== 'idle' ? (
@@ -271,7 +279,7 @@ export function Interview({ api, handle }: { api: ParticipantApi; handle: string
       {conversation.phase === 'loading' ? (
         <p role="status" className="font-sans text-body text-ink-500">{words.entry.loading}</p>
       ) : conversation.phase === 'unavailable' ? (
-        <Notice role="alert" actions={<Button onClick={() => void reload()}>{words.entry.tryAgain}</Button>}>{m.loadFailed}</Notice>
+        <Notice live actions={<Button onClick={() => void reload()}>{words.entry.tryAgain}</Button>}>{m.loadFailed}</Notice>
       ) : (
         <>
           <h1 className="font-sans text-title text-ink-900">{m.notOpenTitle}</h1>

@@ -1,4 +1,5 @@
-import { Code, Coordinate, Facts, Section } from '@/components/ui';
+import { Code, Facts, Section } from '@/components/ui';
+import { S as AS } from '@/components/studyAnalysis/strings';
 import { EvidenceCitation } from './EvidenceCitation';
 import { keptPassages, type DemoInterview } from './records';
 import type { DemoSession } from './useDemo';
@@ -40,7 +41,7 @@ export function DemoAnalysis({ demo }: { demo: DemoSession }) {
           })}
         </ol>
       </Section>
-      <Section id="demo-matrix" title="Code-by-interview matrix" intro="Counts include passages marked by a person or kept from a suggestion.">
+      <Section id="demo-matrix" title={AS.matrix.title} intro="Counts include passages marked by a person or kept from a suggestion.">
         <CodeMatrix interviews={interviews} codebook={protocol.codebook} />
       </Section>
     </>
@@ -57,12 +58,12 @@ function CodeMatrix({ interviews, codebook }: {
   return (
     <div role="region" aria-label="Code counts by interview" tabIndex={0} className="overflow-x-auto">
       <table className="w-full border-collapse text-meta">
-        <caption className="sr-only">Code-by-interview matrix</caption>
+        <caption className="sr-only">{AS.matrix.title}</caption>
         <thead>
           <tr className="text-ink-900">
-            <th scope="col" className="py-2 pr-6 text-left">Code</th>
+            <th scope="col" className="py-2 pr-6 text-left">{AS.matrix.codeColumn}</th>
             {interviews.map(({ number }) => (
-              <th key={number} scope="col" className="whitespace-nowrap px-4 py-2 text-right">Interview {number}</th>
+              <th key={number} scope="col" className="whitespace-nowrap px-4 py-2 text-right">{AS.interviewName(number)}</th>
             ))}
           </tr>
         </thead>
@@ -71,8 +72,8 @@ function CodeMatrix({ interviews, codebook }: {
             <tr key={code}>
               <th scope="row" className="whitespace-nowrap py-3 pr-6 text-left"><Code label={code} proposed={!codebook.includes(code)} /></th>
               {passages.map((items, index) => (
-                <td key={interviews[index].number} className="px-4 py-3 text-right">
-                  <Coordinate>{items.filter((passage) => passage.code === code).length}</Coordinate>
+                <td key={interviews[index].number} className="px-4 py-3 text-right tabular-nums text-ink-700">
+                  {items.filter((passage) => passage.code === code).length}
                 </td>
               ))}
             </tr>

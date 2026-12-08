@@ -36,6 +36,7 @@ import {
   Memo,
   ThemeChoice,
   Notice,
+  Outcome,
   Page,
   PaperFrame,
   ParticipantPage,
@@ -210,7 +211,7 @@ const SHELF = [
 
 function GroundChoiceDemo() {
   const [ground, setGround] = useState<GroundName>(CLASSROOM)
-  return <GroundChoice legend="Colour" value={ground} onChange={setGround} className="mt-6" />
+  return <GroundChoice legend="Color" value={ground} onChange={setGround} className="mt-6" />
 }
 
 function Parts() {
@@ -291,12 +292,13 @@ function Parts() {
           </div>
         </Part>
 
-        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; disabled drops emphasis without dashes.">
+        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; disabled (not now) and pending (its request is running, in the words that say so) drop emphasis without dashes; pending keeps focus.">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <Button variant="primary">Save</Button>
             <Button>Try it</Button>
             <Button variant="text">Move up</Button>
             <Button variant="primary" disabled>Save</Button>
+            <Button variant="primary" pending="Saving…">Save</Button>
             <Button variant="destructive">Delete interview 12</Button>
           </div>
         </Part>
@@ -476,6 +478,14 @@ function Parts() {
           </div>
         </Part>
 
+        <Part name="Outcome" use="What happened after the person acted, said once where they acted. It takes focus and is never also spoken by a live region. A failure carries the alert sign in the error ink.">
+          <div className="space-y-3">
+            <Outcome>Created the project Teachers and AI.</Outcome>
+            <Outcome failed>Your role in this project no longer lets you change this study. Nothing was changed.</Outcome>
+            <Outcome size="meta" failed>The memo was not saved. <Button variant="text">Check</Button></Outcome>
+          </div>
+        </Part>
+
         <Part name="ConfirmInPlace" use="A consequential action, said where it was asked for. Never a browser dialog.">
           <ConfirmInPlace
             trigger="End all interviews now"
@@ -490,7 +500,7 @@ function Parts() {
           </ConfirmInPlace>
         </Part>
 
-        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said inside a heavy dashed outline: nobody stands behind it yet.">
+        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said beside a heavy dashed margin bar: nobody has stood behind it yet.">
           <Sheet ground={CLASSROOM} className="max-w-[28rem] space-y-4">
             <Disclosure>This is a practice interview. It uses the study’s model and won’t appear in Interviews.</Disclosure>
             <PaperFrame label="What a participant reads" aside="English">
