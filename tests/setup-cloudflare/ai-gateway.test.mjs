@@ -731,6 +731,20 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assertNoSecretLeak(sandbox, [run]);
   });
 
+  test('verify reports a Cloudflare API outage as the gateway not read, not as settings that break the policy', async (t) => {
+    const sandbox = await gatewayInstalled(t);
+    const outage = () => sandbox.update((state) => { state.gatewayApi.failures.push({ at: 'get', status: 503 }, { at: 'get', status: 503 }, { at: 'get', status: 503 }); });
+    outage();
+    const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
+    assert.equal(run.code, 1, run.output);
+    assert.equal(JSON.parse(run.stdout).status, 'gateway-unread');
+    outage();
+    const text = await sandbox.run('verify', ['--install', 'acme', '--env', 'production']);
+    assert.match(text.stdout, /AI GATEWAY NOT READ/);
+    assert.doesNotMatch(text.stdout, /settings break the policy/);
+    assert.equal((await sandbox.run('verify', ['--install', 'acme', '--env', 'production'])).code, 0, 'the next verify reads the gateway');
+  });
+
   test('plan lists the gateway, its vars and the Run token, and reads the gateway only with the management token', async (t) => {
     const sandbox = await gatewaySandbox(t);
     const planArgs = ['--install', 'acme', '--env', 'production', '--provider', 'gemini', '--json'];

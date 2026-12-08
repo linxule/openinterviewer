@@ -280,13 +280,14 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
   checks.push(...edge);
 
   const gatewayChecked = Boolean(gatewayApi);
-  const gateway = gatewayChecked ? await gatewayChecks({ receipt, api: gatewayApi }) : [];
-  checks.push(...gateway);
+  const gateway = gatewayChecked ? await gatewayChecks({ receipt, api: gatewayApi }) : { checks: [], read: true };
+  checks.push(...gateway.checks);
 
   let status;
   if (!config.ok) status = 'config-mismatch';
   else if ((!closed && !workerUrl) || !targets.length || edge.some((c) => !c.ok)) status = 'not-ready';
-  else if (gateway.some((check) => !check.ok)) status = 'gateway-mismatch';
+  else if (!gateway.read) status = 'gateway-unread';
+  else if (gateway.checks.some((check) => !check.ok)) status = 'gateway-mismatch';
   else status = targets.every((target) => target.status === targets[0].status) ? targets[0].status : 'not-ready';
   return {
     command: 'verify',

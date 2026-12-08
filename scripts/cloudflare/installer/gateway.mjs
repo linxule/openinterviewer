@@ -486,6 +486,8 @@ export async function ensureGateway({ receipt, api, runToken, save, out, fetchIm
 /**
  * verify / update: the gateway settings (policy) and the number of stored
  * logs (must be 0). Read-only; failures become failed checks, never writes.
+ * `read` is false when the Cloudflare API did not answer, so an outage is not
+ * reported as settings that break the policy.
  */
 export async function gatewayChecks({ receipt, api }) {
   const id = receipt.aiGateway?.id ?? receipt.names.worker;
@@ -495,11 +497,11 @@ export async function gatewayChecks({ receipt, api }) {
     gateway = await api.getGateway(id);
   } catch (error) {
     checks.push({ id: 'gateway.settings', ok: false, detail: error.message });
-    return checks;
+    return { checks, read: false };
   }
   if (!gateway) {
     checks.push({ id: 'gateway.settings', ok: false, detail: `AI Gateway ${id} not found in account ${receipt.accountId}` });
-    return checks;
+    return { checks, read: true };
   }
   const verdict = gatewayOwnership(gateway, receipt.aiGateway);
   const policy = gatewaySettingsPolicy(gateway, { id });
@@ -521,6 +523,7 @@ export async function gatewayChecks({ receipt, api }) {
     });
   } catch (error) {
     checks.push({ id: 'gateway.logs', ok: false, detail: error.message });
+    return { checks, read: false };
   }
-  return checks;
+  return { checks, read: true };
 }
