@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Button,
   ConfirmInPlace,
   ENDING_WORDS,
   Ground,
   Notice,
+  Outcome,
   Register,
   RegisterRow,
   Section,
@@ -14,10 +15,9 @@ import {
   Time,
   TextLink,
   VersionLine,
+  useFocusNext,
   type StudyFrameProps,
 } from '@/components/ui';
-import { Announcer, useAnnounce } from '@/components/ui';
-import { cn } from '@/lib/cn';
 import { COMPLETE_ENDINGS } from '@/lib/conversation/types';
 import { UNFINISHED_RETENTION } from '@/lib/protocol/types';
 import type { Collecting } from '@/lib/storage/methods';
@@ -46,17 +46,6 @@ export interface OverviewPlaceProps {
  * the study's memos. Every action answers in a sentence where it was taken.
  */
 export function OverviewPlace(props: OverviewPlaceProps) {
-  return (
-    <Announcer>
-      <Place {...props} />
-    </Announcer>
-  );
-}
-
-type Outcome = { words: string; failed: boolean };
-type Unread = Exclude<OverviewRead['status'], 'read'>;
-
-function Place(props: OverviewPlaceProps) {
   const { frame, port } = props;
   const { studyId } = frame;
   const [data, setData] = useState<OverviewData | null>(null);
@@ -81,6 +70,9 @@ function Place(props: OverviewPlaceProps) {
   return <Shown {...props} data={data} setData={setData} reread={read} notice={notice} />;
 }
 
+type Said = { words: string; failed: boolean };
+type Unread = Exclude<OverviewRead['status'], 'read'>;
+
 function Shown({ frame, found, refresh, port, memos, data, setData, reread, notice }: OverviewPlaceProps & {
   /** Null until the counts, the interviews and the links are read. */
   data: OverviewData | null;
@@ -88,12 +80,14 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
   reread: () => Promise<void>;
   notice: ReactNode;
 }) {
-  const announce = useAnnounce();
   const latestId = useId();
   const [changing, setChanging] = useState(false);
-  const [collectingOutcome, setCollectingOutcome] = useState<Outcome | null>(null);
-  const [endOutcome, setEndOutcome] = useState<Outcome | null>(null);
+  const [collectingOutcome, setCollectingOutcome] = useState<Said | null>(null);
+  const [endOutcome, setEndOutcome] = useState<Said | null>(null);
+  const collectingOutcomeRef = useRef<HTMLParagraphElement>(null);
   const endOutcomeRef = useRef<HTMLParagraphElement>(null);
+  // Ending the last interview takes away the control that had focus; the sentence takes it.
+  const focusNext = useFocusNext((to: 'collecting' | 'end') => (to === 'collecting' ? collectingOutcomeRef : endOutcomeRef).current);
 
   const { studyId } = frame;
   const canEdit = frame.role !== 'read';
@@ -101,11 +95,6 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
   /** What the store confirmed here, until the shell hands on a newer read of the study. */
   const [confirmed, setConfirmed] = useState<{ collecting: Collecting; since: StudyFound } | null>(null);
   const collecting = confirmed?.since === found ? confirmed.collecting : study.collecting;
-
-  // In the commit that draws it: ending the last interview takes away the control that had focus.
-  useLayoutEffect(() => {
-    if (endOutcome) endOutcomeRef.current?.focus();
-  }, [endOutcome]);
 
   // Until then the frame stands as the shell drew it; it is the same frame afterwards, so its heading keeps its place.
   if (!data) return <StudyFrame {...frame}>{notice}</StudyFrame>;
@@ -119,18 +108,18 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
     if (reply.status === 'set') {
       setConfirmed({ collecting: next, since: found });
       const words = next === 'paused' ? S.collecting.paused(inProgress.open) : S.collecting.resumed;
-      setCollectingOutcome(next === 'paused' ? { words, failed: false } : null);
-      announce(words);
+      setCollectingOutcome({ words, failed: false });
     } else {
       setCollectingOutcome({ words: S.refused[reply.status], failed: true });
-      announce(S.refused[reply.status]);
     }
+    focusNext('collecting');
     if (reply.status === 'set' || reply.status === 'ambiguous') refresh();
   };
 
   const endAll = async () => {
     const reply = await port.endInProgress({ studyId });
     if (reply.status === 'ended' || reply.status === 'ambiguous') await reread();
+    focusNext('end');
     setEndOutcome(reply.status === 'ended'
       ? { words: S.end.report(reply), failed: false }
       : { words: S.refused[reply.status], failed: true });
@@ -146,14 +135,13 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
   const { createdBy } = current;
   // The reply's people are exactly those its ids name.
   const saver = createdBy === 'upgrade' ? null : people.find((person) => person.id === createdBy.by)!;
-  const outcomeClass = (outcome: Outcome) => cn('text-body motion-safe:animate-settle', outcome.failed ? 'text-error' : 'text-ink-900');
 
   return (
     <StudyFrame
       {...frame}
       state={S.state[collecting]}
       actions={canEdit ? (
-        <Button type="button" aria-disabled={changing} onClick={() => void setCollecting(collecting === 'open' ? 'paused' : 'open')}>
+        <Button type="button" pending={changing} onClick={() => void setCollecting(collecting === 'open' ? 'paused' : 'open')}>
           {collecting === 'open' ? S.collecting.pause : S.collecting.resume}
         </Button>
       ) : undefined}
@@ -162,7 +150,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
         {notice}
 
         <Ground tone="wash" className="space-y-3 p-6 font-sans sm:p-8">
-          {collectingOutcome ? <p className={outcomeClass(collectingOutcome)}>{collectingOutcome.words}</p> : null}
+          {collectingOutcome ? <Outcome ref={collectingOutcomeRef} failed={collectingOutcome.failed}>{collectingOutcome.words}</Outcome> : null}
           <p className="max-w-[24ch] text-balance text-heading text-ink-900 sm:text-title">{S.interviews(counts)}</p>
           <p className="text-body font-medium text-ink-900 sm:text-heading">{S.inProgress(inProgress.open, inProgress.byRevision)}</p>
           <VersionLine version={current.revision} by={saver ? saver.name ?? saver.email : 'upgrade'} at={current.createdAt} />
@@ -184,9 +172,9 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
             </div>
           ) : null}
           {endOutcome ? (
-            <p ref={endOutcomeRef} tabIndex={-1} className={cn(outcomeClass(endOutcome), 'pt-2')}>
+            <Outcome ref={endOutcomeRef} failed={endOutcome.failed} className="pt-2">
               {endOutcome.words}
-            </p>
+            </Outcome>
           ) : null}
         </Ground>
 

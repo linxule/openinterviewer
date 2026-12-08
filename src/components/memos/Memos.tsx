@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { Button, ConfirmInPlace, Empty, Field, Memo as MemoPart, Section } from '@/components/ui';
+import { Button, ConfirmInPlace, Empty, Field, Memo as MemoPart, Outcome, Section } from '@/components/ui';
 import { personName, withPeople, type MemosPort } from '@/components/interviews/port';
-import { useAnnounce, useFocusNext } from '@/components/ui';
+import { useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import { MAX_MEMO_CHARS, targetKey, type Memo, type MemoTarget } from '@/lib/reading/types';
 import { S } from './strings';
@@ -45,7 +45,7 @@ export const WHEN_ACTIVE = 'hidden group-focus-within/own:flex';
 type Loaded = { status: 'loading' } | { status: 'memos'; memos: Memo[] } | { status: keyof typeof S.load };
 /** The box: closed, a new memo, or one of the person's own being edited. */
 type Box = { memoId: string | null; text: string } | null;
-type Message = { words: string; check?: 'saved' | 'deleted' };
+type Message = { words: string; failed?: boolean; check?: 'saved' | 'deleted' };
 
 const oldestFirst = (memos: readonly Memo[], key: string) => memos.filter((memo) => targetKey(memo.target) === key).sort((a, b) => a.at - b.at);
 
@@ -56,7 +56,6 @@ const oldestFirst = (memos: readonly Memo[], key: string) => memos.filter((memo)
  * memos on one thing are both kept.
  */
 export function Memos({ port, studyId, target, person, canWrite, layout, initial, ref }: MemosProps) {
-  const announce = useAnnounce();
   const key = targetKey(target);
   const [loaded, setLoaded] = useState<Loaded>(() => (initial ? { status: 'memos', memos: oldestFirst(initial.memos, key) } : { status: 'loading' }));
   // The target whose memos `initial` already gave: it is not read again.
@@ -66,6 +65,7 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const saidRef = useRef<HTMLParagraphElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   // The same target on every render that names the same thing, so it is read once.
   const [shownTarget, setShownTarget] = useState(target);
@@ -84,9 +84,10 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
 
   // Where focus goes once the change that asked for it is drawn: the box, or the control that opened it.
   // Nothing is drawn until the memos have loaded: the box takes focus when it is there.
-  const focusNext = useFocusNext((to: 'box' | 'add' | { edit: string } | { delete: string }) => {
+  const focusNext = useFocusNext((to: 'box' | 'said' | 'add' | { edit: string } | { delete: string }) => {
     if (loaded.status === 'loading') return null;
     if (to === 'box') return boxRef.current;
+    if (to === 'said') return saidRef.current;
     const control = to === 'add' ? '[data-memo-add]' : 'edit' in to ? `[data-memo-edit="${to.edit}"]` : `[data-memo-delete="${to.delete}"] button`;
     return rootRef.current?.querySelector<HTMLElement>(control) ?? rootRef.current?.querySelector<HTMLElement>('[data-memo-add]')
       ?? (layout.kind === 'note' ? { focus: layout.onClosed } : null);
@@ -94,7 +95,7 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
 
   const say = (next: Message) => {
     setMessage(next);
-    announce(next.words);
+    focusNext('said');
   };
 
   const open = (next: NonNullable<Box>) => {
@@ -121,9 +122,8 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
   ));
 
   const done = (words: string) => {
-    close();
-    setMessage(null);
-    announce(words);
+    setBox(null);
+    say({ words });
   };
 
   const save = async () => {
@@ -135,7 +135,7 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
       if (reply.status === 'added') {
         setLoaded((current) => (current.status === 'memos' ? { status: 'memos', memos: [...current.memos, reply.memo] } : current));
         done(S.saved);
-      } else say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'saved' as const } : {}) });
+      } else say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'saved' as const } : { failed: true }) });
     } else {
       const editing = loaded.status === 'memos' ? loaded.memos.find((memo) => memo.id === box.memoId) : undefined;
       if (!editing) return setBusy(false);
@@ -145,7 +145,7 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
         done(S.saved);
       } else {
         if (reply.status === 'conflict') replace(reply.current);
-        say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'saved' as const } : {}) });
+        say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'saved' as const } : { failed: true }) });
       }
     }
     setBusy(false);
@@ -154,13 +154,10 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
   const remove = async (memo: Memo) => {
     const reply = await port.deleteMemo({ memoId: memo.id });
     if (reply.status === 'deleted') {
-      focusNext('add');
       setLoaded((current) => (current.status === 'memos' ? { status: 'memos', memos: current.memos.filter((entry) => entry.id !== memo.id) } : current));
-      setMessage(null);
-      announce(S.deleted);
+      say({ words: S.deleted });
     } else {
-      focusNext({ delete: memo.id });
-      say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'deleted' as const } : {}) });
+      say({ words: S.reply[reply.status], ...(reply.status === 'ambiguous' ? { check: 'deleted' as const } : { failed: true }) });
     }
   };
 
@@ -171,13 +168,12 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
     if (reply.status !== 'memos') return;
     const now = oldestFirst(reply.memos, key);
     if (what === 'deleted') {
-      if (now.length >= before.length) return say({ words: S.notDeleted });
-      setMessage(null);
-      return announce(S.deleted);
+      if (now.length >= before.length) return say({ words: S.notDeleted, failed: true });
+      return say({ words: S.deleted });
     }
     const text = box?.text.trim();
     if (now.some((memo) => memo.by === person.id && memo.text === text)) done(S.saved);
-    else say({ words: S.notSaved });
+    else say({ words: S.notSaved, failed: true });
   };
 
   if (loaded.status === 'loading') return null;
@@ -212,17 +208,17 @@ export function Memos({ port, studyId, target, person, canWrite, layout, initial
         />
       </Field>
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy || box.text.trim() === ''} onClick={() => void save()}>{busy ? S.saving : S.save}</Button>
+        <Button variant="primary" disabled={box.text.trim() === ''} pending={busy && S.saving} onClick={() => void save()}>{S.save}</Button>
         <Button disabled={busy} onClick={close}>{S.cancel}</Button>
       </div>
     </div>
   ) : null;
 
   const said = message ? (
-    <p className="font-sans text-meta text-ink-900">
+    <Outcome ref={saidRef} size="meta" failed={message.failed}>
       {message.words}{' '}
       {message.check ? <Button variant="text" onClick={() => void check(message.check!)}>{S.check}</Button> : null}
-    </p>
+    </Outcome>
   ) : null;
 
   const list = memos.map((memo) => (

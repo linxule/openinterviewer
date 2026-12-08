@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, Label, Turn, Verbatim } from '@/components/ui';
+import { Button, Label, Outcome, Turn, Verbatim, useFocusNext } from '@/components/ui';
 import type { PassagesPort } from '@/components/interviews/port';
 import { useAnnounce } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
@@ -52,7 +52,9 @@ export function MarkingTurn({
   const [chosen, setChosen] = useState<Chosen | null>(preset);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ words: string; check?: true } | null>(null);
+  const [message, setMessage] = useState<{ words: string; failed?: true; check?: true } | null>(null);
+  const saidRef = useRef<HTMLParagraphElement>(null);
+  const focusSaid = useFocusNext((_: 'said') => saidRef.current);
   const pickerRef = useRef<HTMLDivElement>(null);
 
   const span = chosen ? { turn, ...chosenSpan(words, chosen) } : null;
@@ -68,9 +70,9 @@ export function MarkingTurn({
     return () => clearTimeout(timer);
   }, [announce, chosenWords]);
 
-  const say = (next: { words: string; check?: true }) => {
+  const say = (next: { words: string; failed?: true; check?: true }) => {
     setMessage(next);
-    announce(next.words);
+    focusSaid('said');
   };
 
   const submit = async () => {
@@ -86,15 +88,15 @@ export function MarkingTurn({
         onCodeAdded(reply.code);
       } else {
         setBusy(false);
-        return say({ words: reply.status === 'ambiguous' ? S.mark.codeUnconfirmed(label) : S.reply[reply.status] });
+        return say(reply.status === 'ambiguous' ? { words: S.mark.codeUnconfirmed(label) } : { words: S.reply[reply.status], failed: true });
       }
     }
     const reply = await port.addPassage({ interviewId, span, code: given ? { codeId: given.id } : null });
     setBusy(false);
     if (reply.status === 'added') onMarked(reply.passage, given);
-    else if (reply.status === 'bad-span') say({ words: S.mark.badSpan });
+    else if (reply.status === 'bad-span') say({ words: S.mark.badSpan, failed: true });
     else if (reply.status === 'ambiguous') say({ words: S.mark.unconfirmed, check: true });
-    else say({ words: S.reply[reply.status] });
+    else say({ words: S.reply[reply.status], failed: true });
   };
 
   /** After a reply that may or may not have been stored: look for this person's passage at these offsets. */
@@ -106,7 +108,7 @@ export function MarkingTurn({
       passage.source === 'person' && passage.by === person.id
       && passage.span.turn === span.turn && passage.span.start === span.start && passage.span.end === span.end
     ));
-    if (!stored) return say({ words: S.mark.notMarked });
+    if (!stored) return say({ words: S.mark.notMarked, failed: true });
     const codeId = stored.code?.codeId;
     onMarked(stored, codebook.find((entry) => entry.id === codeId) ?? null);
   };
@@ -136,14 +138,14 @@ export function MarkingTurn({
             </div>
             <CodeChoice codebook={codebook} value={code} onChange={setCode} onEnter={() => { if (!busy) void submit(); }} />
             {message ? (
-              <p className="text-meta text-ink-900">
+              <Outcome ref={saidRef} size="meta" failed={message.failed}>
                 {message.words}{' '}
                 {message.check ? <Button variant="text" onClick={() => void check()}>{S.check}</Button> : null}
-              </p>
+              </Outcome>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" disabled={busy || span === null} onClick={() => void submit()}>
-                {busy ? S.mark.marking : S.mark.submit}
+              <Button variant="primary" disabled={span === null} pending={busy && S.mark.marking} onClick={() => void submit()}>
+                {S.mark.submit}
               </Button>
               <Button disabled={busy} onClick={onCancel}>{S.mark.cancel}</Button>
             </div>

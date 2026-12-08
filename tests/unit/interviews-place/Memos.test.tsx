@@ -56,7 +56,7 @@ describe('memos', () => {
     expect(screen.queryByRole('region', { name: TITLE })).toBeNull();
   });
 
-  it('adds a memo, stops at the length a memo can have, and returns focus to where the person was', async () => {
+  it('adds a memo, stops at the length a memo can have, and says it was saved where focus lands, once', async () => {
     const study = open(BEN, 'write');
     const memos = await section();
     fireEvent.click(within(memos).getByRole('button', { name: 'Add a memo' }));
@@ -67,8 +67,8 @@ describe('memos', () => {
     fireEvent.change(box, { target: { value: '  Ask her about the rubric.  ' } });
     fireEvent.click(within(memos).getByRole('button', { name: 'Save memo' }));
     expect(await within(memos).findByText('Ask her about the rubric.', { selector: 'p' })).toBeInTheDocument();
-    expect(live()).toBe('Memo saved.');
-    expect(document.activeElement).toBe(within(memos).getByRole('button', { name: 'Add a memo' }));
+    expect(document.activeElement).toHaveTextContent('Memo saved.');
+    expect(live()).toBe('');
     expect(onPassage(study).map((memo) => memo.by)).toEqual([ANA.id, BEN.id, BEN.id]);
   });
 
@@ -89,7 +89,7 @@ describe('memos', () => {
     fireEvent.click(within(memos).getByRole('button', { name: 'Save memo' }));
     expect(await within(memos).findByText('She says it twice, and means it.', { selector: 'p' })).toBeInTheDocument();
     expect(within(memos).getByText(/edited/)).toBeInTheDocument();
-    expect(document.activeElement).toBe(within(memos).getByRole('button', { name: 'Edit' }));
+    expect(document.activeElement).toHaveTextContent('Memo saved.');
   });
 
   it('deletes a memo only after saying what that does, in place', async () => {
@@ -105,7 +105,8 @@ describe('memos', () => {
     fireEvent.click(within(memos).getByRole('button', { name: 'Delete' }));
     fireEvent.click(within(memos).getByRole('button', { name: 'Delete memo' }));
     await waitFor(() => expect(within(memos).queryByText('She says it twice, yes.')).toBeNull());
-    expect(live()).toBe('Memo deleted.');
+    expect(document.activeElement).toHaveTextContent('Memo deleted.');
+    expect(live()).toBe('');
     expect(onPassage(study).map((memo) => memo.by)).toEqual([ANA.id]);
   });
 

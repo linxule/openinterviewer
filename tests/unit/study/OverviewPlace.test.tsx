@@ -34,7 +34,6 @@ async function open(fixture: Fixture, as: FixtureRole = 'owner') {
 }
 
 const links = () => screen.getByRole('region', { name: 'Participant links' });
-const announced = () => screen.getAllByRole('status').map((node) => node.textContent?.replace(/​/g, '')).join(' ');
 
 beforeEach(() => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
@@ -95,13 +94,13 @@ describe('the Overview place', () => {
     await open('day10');
     fireEvent.click(screen.getByRole('button', { name: 'Pause new interviews' }));
     expect(await screen.findByText('Paused')).toBeInTheDocument();
-    expect(announced()).toBe('New interviews are paused; the 3 already in progress can finish.');
-    expect(screen.getAllByText('New interviews are paused; the 3 already in progress can finish.')).toHaveLength(2);
+    expect(screen.getByText('New interviews are paused; the 3 already in progress can finish.')).toHaveFocus();
     expect(shellRefreshed).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Take participants again' }));
     expect(await screen.findByText('Taking participants')).toBeInTheDocument();
-    expect(announced()).toBe('Taking participants again.');
+    expect(screen.getByText('Taking participants again.')).toHaveFocus();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pause new interviews' })).toBeInTheDocument();
   });
 
@@ -188,8 +187,8 @@ describe('the Overview place', () => {
       const study = await open('day10');
       study.refuseNext('setCollecting', 'forbidden');
       fireEvent.click(screen.getByRole('button', { name: 'Pause new interviews' }));
-      // Once on the page and once spoken.
-      expect(await screen.findAllByText('Your role in this project no longer lets you change this study. Nothing was changed.')).toHaveLength(2);
+      // Once, where focus lands.
+      expect(await screen.findByText('Your role in this project no longer lets you change this study. Nothing was changed.')).toHaveFocus();
       expect(screen.getByText('Taking participants')).toBeInTheDocument();
     });
 
@@ -200,7 +199,7 @@ describe('the Overview place', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Pause new interviews' }));
       expect(await screen.findByText('Paused')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Take participants again' })).toBeInTheDocument();
-      expect(screen.getAllByText(/We couldn’t confirm whether that went through/)).toHaveLength(2);
+      expect(screen.getByText(/We couldn’t confirm whether that went through/)).toHaveFocus();
     });
 
     it('lets a newer read by the shell stand over what this page confirmed earlier', async () => {

@@ -34,4 +34,16 @@ describe('Field', () => {
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  it('marks the control invalid and described by its error, which carries the alert sign', () => {
+    render(
+      <Field label="Your name" error="That name is too long.">
+        <input />
+      </Field>
+    );
+    const input = screen.getByLabelText('Your name');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription('That name is too long.');
+    expect(screen.getByText('That name is too long.').querySelector('svg')).not.toBeNull();
+  });
 });

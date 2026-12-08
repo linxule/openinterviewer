@@ -354,8 +354,8 @@ function Place({ frame, projectId, person, start, refresh, port, versionHref, vi
               <Button onClick={tryIt}>{S.actions.tryIt}</Button>
               {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
               {notice?.kind === 'stale' ? null : (
-                <Button variant="primary" disabled={!dirty || saving} onClick={() => void save(base.number)}>
-                  {saving ? S.actions.saving : S.actions.save}
+                <Button variant="primary" disabled={!dirty} pending={saving && S.actions.saving} onClick={() => void save(base.number)}>
+                  {S.actions.save}
                 </Button>
               )}
             </ActionBar>

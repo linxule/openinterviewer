@@ -73,7 +73,7 @@ describe('LinkMade', () => {
     const onDismiss = vi.fn();
     render(
       <>
-        <Notice role="status">Add French text for 2 blocks, or stop offering French.</Notice>
+        <Notice live>Add French text for 2 blocks, or stop offering French.</Notice>
         <LinkMade name="Panel B" url="https://interviews.example/p/abc123" onDismiss={onDismiss} />
       </>
     );

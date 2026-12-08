@@ -14,6 +14,7 @@ import {
   Ground,
   Label,
   MarkedName,
+  Outcome,
   Section,
   TextLink,
   Time,
@@ -88,7 +89,7 @@ export function ComparisonsSection({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [runBusy, setRunBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ words: string; failed: boolean } | null>(null);
   const runKeyRef = useRef<string | null>(null);
 
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -153,12 +154,12 @@ export function ComparisonsSection({
       ? latestNonComplete
       : null;
 
-  const say = (words: string) => {
-    if (message === words) {
+  const say = (words: string, failed = false) => {
+    if (message?.words === words) {
       messageRef.current?.focus();
       return;
     }
-    setMessage(words);
+    setMessage({ words, failed });
     focusNext('message');
   };
 
@@ -195,7 +196,7 @@ export function ComparisonsSection({
       say(S.comparisons.limited(reply.retryAfterSeconds));
       return;
     }
-    say(S.reply[reply.status]);
+    say(S.reply[reply.status], true);
   };
 
   const decidePattern = async (
@@ -270,7 +271,7 @@ export function ComparisonsSection({
       return;
     }
     if (reply.status === 'unavailable') {
-      say(S.reply.unavailable);
+      say(S.reply.unavailable, true);
       return;
     }
     draftKeyByPatternRef.current.delete(key);
@@ -282,7 +283,7 @@ export function ComparisonsSection({
       say(S.comparisons.followupLimited);
       return;
     }
-    say(S.comparisons.followupFailed);
+    say(S.comparisons.followupFailed, true);
   };
 
   const createFollowup = async () => {
@@ -323,11 +324,8 @@ export function ComparisonsSection({
       return;
     }
     if (reply.status === 'key-reused') pendingCreateRef.current = null;
-    say(
-      reply.status === 'ambiguous'
-        ? S.comparisons.unconfirmed
-        : S.reply[reply.status === 'stale' || reply.status === 'key-reused' ? 'invalid' : reply.status],
-    );
+    if (reply.status === 'ambiguous') say(S.comparisons.unconfirmed);
+    else say(S.reply[reply.status === 'stale' || reply.status === 'key-reused' ? 'invalid' : reply.status], true);
   };
 
   const snapshotMap = new Map<string, CrossCaseSourcePassage>(
@@ -381,8 +379,8 @@ export function ComparisonsSection({
   };
 
   const runAction = canWrite && !activeRun && hasPassages ? (
-    <Button variant="text" disabled={runBusy} onClick={() => void requestRun()}>
-      {runBusy ? S.comparisons.running : open ? S.comparisons.runAgain : S.comparisons.run}
+    <Button variant="text" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
+      {open ? S.comparisons.runAgain : S.comparisons.run}
     </Button>
   ) : undefined;
 
@@ -395,9 +393,9 @@ export function ComparisonsSection({
   return (
     <Section id="comparisons" title={S.comparisons.title} intro={S.comparisons.intro} actions={open ? runAction : undefined}>
       {message ? (
-        <p ref={messageRef} tabIndex={-1} className="max-w-measure font-sans text-body text-ink-900">
-          {message}
-        </p>
+        <Outcome ref={messageRef} failed={message.failed} className="max-w-measure">
+          {message.words}
+        </Outcome>
       ) : null}
 
       {activeRun ? (
@@ -408,7 +406,7 @@ export function ComparisonsSection({
           </Button>
         </p>
       ) : shownFailureRun?.state === 'failed' ? (
-        <p className="max-w-measure font-sans text-meta text-error">{S.comparisons.failed}</p>
+        <Outcome failed size="meta" className="max-w-measure">{S.comparisons.failed}</Outcome>
       ) : shownFailureRun?.state === 'recovery-required' ? (
         <p className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
       ) : null}
@@ -417,8 +415,8 @@ export function ComparisonsSection({
         <Empty
           action={
             canWrite && hasPassages ? (
-              <Button variant="primary" disabled={runBusy} onClick={() => void requestRun()}>
-                {runBusy ? S.comparisons.running : S.comparisons.run}
+              <Button variant="primary" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
+                {S.comparisons.run}
               </Button>
             ) : undefined
           }
@@ -586,9 +584,10 @@ export function ComparisonsSection({
                         <Button
                           type="submit"
                           variant="primary"
-                          disabled={isBusy || !editIdea.trim()}
+                          disabled={!editIdea.trim()}
+                          pending={isBusy && S.comparisons.savingEdit}
                         >
-                          {isBusy ? S.comparisons.savingEdit : S.comparisons.saveEdit}
+                          {S.comparisons.saveEdit}
                         </Button>
                         <Button disabled={isBusy} onClick={() => setEditingKey(null)}>
                           {S.comparisons.cancelEdit}
@@ -602,7 +601,7 @@ export function ComparisonsSection({
                       {isExcluded ? (
                         <Button
                           variant="text"
-                          disabled={isBusy}
+                          pending={isBusy}
                           onClick={() =>
                             void decidePattern(open.reading.id, pattern.id, pDecision?.version ?? 0, null, S.comparisons.findingRestored)
                           }
@@ -614,7 +613,7 @@ export function ComparisonsSection({
                           {change?.kind !== 'accept' ? (
                             <Button
                               variant="text"
-                              disabled={isBusy}
+                              pending={isBusy}
                               onClick={() =>
                                 void decidePattern(
                                   open.reading.id,
@@ -630,7 +629,7 @@ export function ComparisonsSection({
                           ) : null}
                           <Button
                             variant="text"
-                            disabled={isBusy}
+                            pending={isBusy}
                             onClick={() => {
                               setEditIdea(shownIdea);
                               setEditingKey(pKey);
@@ -641,7 +640,7 @@ export function ComparisonsSection({
                           </Button>
                           <Button
                             variant="text"
-                            disabled={isBusy}
+                            pending={isBusy}
                             onClick={() =>
                               void decidePattern(
                                 open.reading.id,
@@ -656,12 +655,10 @@ export function ComparisonsSection({
                           </Button>
                           <Button
                             variant="text"
-                            disabled={draftingPatternKey === followupKey}
+                            pending={draftingPatternKey === followupKey && S.comparisons.draftingFollowup}
                             onClick={() => void startFollowup(open.reading.id, pattern.id)}
                           >
-                            {draftingPatternKey === followupKey
-                              ? S.comparisons.draftingFollowup
-                              : S.comparisons.startFollowup}
+                            {S.comparisons.startFollowup}
                           </Button>
                         </>
                       )}
@@ -718,10 +715,10 @@ export function ComparisonsSection({
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                         <Button
                           variant="primary"
-                          disabled={creatingFollowup}
+                          pending={creatingFollowup && S.comparisons.creatingFollowup}
                           onClick={() => void createFollowup()}
                         >
-                          {creatingFollowup ? S.comparisons.creatingFollowup : S.comparisons.createFollowup}
+                          {S.comparisons.createFollowup}
                         </Button>
                         <Button
                           disabled={creatingFollowup}
@@ -737,12 +734,12 @@ export function ComparisonsSection({
                   ) : null}
 
                   {createdFollowup?.patternKey === followupKey ? (
-                    <p ref={createdRef} tabIndex={-1} className="text-body font-medium text-ink-900">
+                    <Outcome ref={createdRef}>
                       {S.comparisons.followupCreated(createdFollowup.name)}{' '}
                       <TextLink href={`${studyHrefPrefix}/${createdFollowup.studyId}/protocol`}>
                         {S.comparisons.openFollowup}
                       </TextLink>
-                    </p>
+                    </Outcome>
                   ) : null}
                 </li>
               );

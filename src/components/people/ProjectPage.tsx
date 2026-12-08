@@ -10,20 +10,22 @@ import { useTitle } from '@/components/shell/title';
 import {
   Button,
   Choice,
-  CONTROL,
   ConfirmInPlace,
+  CONTROL,
   Empty,
   Facts,
   Field,
   Notice,
+  Outcome,
   PageHeading,
   PersonLine,
   QUIET_LINK,
-  ROLE_WORDS,
   Register,
-  STUDY_STATE_WORDS,
+  ROLE_WORDS,
   Section,
-  Shelf, StudyRow,
+  Shelf,
+  STUDY_STATE_WORDS,
+  StudyRow,
   TextLink,
   placeTitle,
   useFocusNext,
@@ -117,7 +119,7 @@ function MemberRowControls({
       <Button
         type="button"
         variant="text"
-        disabled={busy}
+        pending={busy}
         aria-label={withRow(S.people.changeRoleAria(nextRole))}
         onClick={() => void onChangeRole(nextRole)}
       >
@@ -352,9 +354,9 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
       <>
         <PageHeading title={S.projectFallbackHeading} />
         <div className="mt-7 max-w-measure space-y-3 border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle">
-          <p ref={terminalRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+          <Outcome ref={terminalRef}>
             {terminal}
-          </p>
+          </Outcome>
           <p>
             <TextLink href="/studies">{S.leave.backToStudies}</TextLink>
           </p>
@@ -723,7 +725,6 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
         <div ref={errorNoticeRef} tabIndex={-1}>
           <Notice
             tone="error"
-            role="alert"
             actions={
               pageError.ambiguous ? (
                 <Button type="button" onClick={retry}>
@@ -763,9 +764,9 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
             <Empty action={newStudyAction}>{S.studies.empty}</Empty>
           )}
           {studiesOutcome ? (
-            <p ref={studiesOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900">
+            <Outcome ref={studiesOutcomeRef}>
               {studiesOutcome}
-            </p>
+            </Outcome>
           ) : null}
           {isOwner && studies.length > 0 && writableDestinations.length > 0 ? (() => {
             const selectedStudy = studies.find((candidate) => candidate.id === studyToMoveId) ?? studies[0];
@@ -844,9 +845,9 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
           </ul>
 
           {peopleOutcome ? (
-            <p ref={peopleOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900 motion-safe:animate-settle">
+            <Outcome ref={peopleOutcomeRef}>
               {peopleOutcome}
-            </p>
+            </Outcome>
           ) : null}
 
           {isOwner ? (
@@ -872,8 +873,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
                   options={ROLE_OPTIONS}
                   onChange={setInviteRole}
                 />
-                <Button type="submit" variant="primary" disabled={inviteEmail.trim() === '' || inviting}>
-                  {inviting ? S.people.adding : S.people.addSubmit}
+                <Button type="submit" variant="primary" disabled={inviteEmail.trim() === ''} pending={inviting && S.people.adding}>
+                  {S.people.addSubmit}
                 </Button>
               </form>
 
@@ -925,9 +926,9 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
           ) : null}
 
           {handoverOutcome ? (
-            <p ref={handoverOutcomeRef} tabIndex={-1} className="pt-2 text-body font-semibold text-ink-900 motion-safe:animate-settle">
+            <Outcome ref={handoverOutcomeRef} className="pt-2">
               {handoverOutcome}
-            </p>
+            </Outcome>
           ) : null}
 
           {isOwner && nonOwnerMembers.length > 0 && chosenSuccessor ? (
@@ -1011,13 +1012,9 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
       ) : null}
 
       {recoveryOutcome ? (
-        <p
-          ref={recoveryOutcomeRef}
-          tabIndex={-1}
-          className="max-w-measure text-body font-semibold text-ink-900 motion-safe:animate-settle"
-        >
+        <Outcome ref={recoveryOutcomeRef} className="max-w-measure">
           {recoveryOutcome}
-        </p>
+        </Outcome>
       ) : null}
 
       {isOwner ? (
@@ -1039,16 +1036,17 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
             <Button
               type="submit"
               variant="quiet"
-              disabled={renameDraft.trim() === '' || renameDraft.trim() === project.name || renaming}
+              disabled={renameDraft.trim() === '' || renameDraft.trim() === project.name}
+              pending={renaming && S.settings.renaming}
             >
-              {renaming ? S.settings.renaming : S.settings.renameSubmit}
+              {S.settings.renameSubmit}
             </Button>
           </form>
 
           {settingsOutcome ? (
-            <p ref={settingsOutcomeRef} tabIndex={-1} className="text-body font-semibold text-ink-900 motion-safe:animate-settle">
+            <Outcome ref={settingsOutcomeRef}>
               {settingsOutcome}
-            </p>
+            </Outcome>
           ) : null}
 
           <div className="pt-4">

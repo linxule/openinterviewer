@@ -110,6 +110,21 @@ describe('the interview page', () => {
     expect(screen.queryByText('The interviewer is replying…')).not.toBeInTheDocument();
   });
 
+  it('moves focus from Send to the interviewer\'s next question when it arrives, and the log does not also speak it', async () => {
+    const session = underway([], 1_000);
+    await open(session);
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    send().focus();
+    fireEvent.click(send());
+    await tick();
+    expect(send()).toHaveFocus();
+
+    await tick(1_000);
+    const question = screen.getByText(EN.interviewer[2]).closest('[data-speaker="interviewer"]');
+    expect(question).toHaveFocus();
+    expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'off');
+  });
+
   it('reads the state when a delivery gets no answer: the stored answer is Saved, the call is still running, and nothing is sent twice', async () => {
     const session = underway(['drop'], 10_000);
     await open(session);
@@ -345,7 +360,7 @@ describe('the interview page', () => {
 
     expect(box()).toHaveValue(ANSWER);
     expect(screen.getByText('The interviewer is replying…')).toBeInTheDocument();
-    expect(send()).toBeDisabled();
+    expect(send()).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByText('Saved', { exact: true })).not.toBeInTheDocument();
   });
 

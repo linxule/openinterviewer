@@ -90,11 +90,12 @@ describe('the interview page', () => {
     fireEvent.click(within(marked).getByRole('button', { name: 'Save memo' }));
     expect(await within(marked).findByText('Compare with interview 3.', { selector: 'p' })).toBeInTheDocument();
     expect(study.memos).toEqual([expect.objectContaining({ by: ANA.id, target: { kind: 'passage', passageId: study.passages[0].id } })]);
-    // Focus returns to the control that opened the box.
-    expect(document.activeElement).toBe(within(marked).getByRole('button', { name: 'Memo' }));
+    // Focus lands on the sentence that says so, inside the note.
+    expect(document.activeElement).toHaveTextContent('Memo saved.');
+    expect(marked.contains(document.activeElement)).toBe(true);
   });
 
-  it('moves focus to a new passage and back from a saved memo in the change that draws them, never leaving it on the page', async () => {
+  it('moves focus to a new passage and to what a saved memo says in the change that draws them, never leaving it on the page', async () => {
     await open('day10', 7);
     fireEvent.click(screen.getByRole('button', { name: 'Mark a passage in turn 4' }));
     press(4, ' ');
@@ -107,7 +108,7 @@ describe('the interview page', () => {
     fireEvent.change(await within(marked).findByRole('textbox', { name: 'Memo' }), { target: { value: 'Compare with interview 3.' } });
     const saved = () => within(marked).queryByText('Compare with interview 3.', { selector: 'p' }) !== null;
     expect(await focusWhenDrawn(saved, () => fireEvent.click(within(marked).getByRole('button', { name: 'Save memo' }))))
-      .toBe(within(marked).getByRole('button', { name: 'Memo' }));
+      .toHaveTextContent('Memo saved.');
   });
 
   it('takes words selected with a pointer in the transcript into the same action', async () => {
@@ -209,7 +210,8 @@ describe('the interview page', () => {
     expect(study.decisions).toContainEqual(expect.objectContaining({
       by: BEN.id, version: 1, target: { kind: 'passage', passageId: 'passage-m2-1' }, change: { kind: 'set-code', code: { codeId: code!.id } },
     }));
-    expect(document.activeElement).toBe(suggested);
+    expect(document.activeElement).toHaveTextContent('Kept');
+    expect(suggested.contains(document.activeElement)).toBe(true);
   });
 
   it('says who changed a passage first and shows it as they left it', async () => {

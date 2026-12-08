@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Section, TextLink, Time, UnlocatedQuote, useFocusNext, type UnlocatedWhy } from '@/components/ui';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Outcome, Section, TextLink, Time, UnlocatedQuote, useFocusNext, type UnlocatedWhy } from '@/components/ui';
 import { quoteFromRecord, resolveEvidenceRef } from '@/lib/evidence';
 import { MAX_EXPLORATION_SELECTED_INTERVIEWS, type ExplorationAnswer } from '@/lib/exploration/types';
 import type { EvidenceRef, InterviewMessage } from '@/types';
@@ -60,8 +60,9 @@ export function AskSection({
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ words: string; failed: boolean } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(() => interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS);
+  const pickerId = useId();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => defaultSelectedInterviewIds(interviews));
 
   useEffect(() => {
@@ -112,14 +113,14 @@ export function AskSection({
       const awaitingSave = answers.some(({ answer, saveReceipt }) => answer.id === reply.answer.id && saveReceipt);
       if (reply.unsaved || (awaitingSave && reply.answer.status !== 'complete')) {
         if (reply.unsaved) onAnswered(reply.answer, reply.saveReceipt);
-        setMessage(S.ask.unsaved);
+        setMessage({ words: S.ask.unsaved, failed: true });
         focusNext('outcome');
         return;
       }
       pendingAskRef.current = null;
       setQuestion('');
       onAnswered(reply.answer);
-      setMessage(S.ask.asked);
+      setMessage({ words: S.ask.asked, failed: false });
       focusNext('answer');
       return;
     }
@@ -138,7 +139,7 @@ export function AskSection({
         : reply.status === 'quota'
           ? S.ask.quotaLimited
           : S.reply.unavailable;
-    setMessage(errWords);
+    setMessage({ words: errWords, failed: true });
     focusNext('outcome');
   };
 
@@ -151,11 +152,11 @@ export function AskSection({
       pendingAskRef.current = null;
       if (question.trim() === entry.question) setQuestion('');
       onAnswered(reply.answer);
-      setMessage(S.ask.asked);
+      setMessage({ words: S.ask.asked, failed: false });
       focusNext('outcome');
       return;
     }
-    setMessage(S.ask.unsaved);
+    setMessage({ words: S.ask.unsaved, failed: true });
     focusNext('outcome');
   };
 
@@ -240,12 +241,12 @@ export function AskSection({
             <div className="space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-meta text-ink-700">
                 <span>{S.ask.interviewsScope(orderedSelectedIds.length, interviews.length)}</span>
-                <Button variant="text" onClick={() => setPickerOpen((prev) => !prev)}>
+                <Button variant="text" aria-expanded={pickerOpen} aria-controls={pickerId} onClick={() => setPickerOpen((prev) => !prev)}>
                   {pickerOpen ? S.ask.hideInterviews : S.ask.chooseInterviews}
                 </Button>
               </div>
               {pickerOpen ? (
-                <fieldset className="space-y-2 pl-3">
+                <fieldset id={pickerId} className="space-y-2 pl-3">
                   <legend className="sr-only">{S.ask.interviewsLegend}</legend>
                   {interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS ? (
                     <p className="text-meta text-ink-700">
@@ -305,14 +306,15 @@ export function AskSection({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || question.trim() === '' || orderedSelectedIds.length === 0 || overMax}
+              disabled={question.trim() === '' || orderedSelectedIds.length === 0 || overMax}
+              pending={busy && S.ask.submitting}
             >
-              {busy ? S.ask.submitting : S.ask.submit}
+              {S.ask.submit}
             </Button>
             {message ? (
-              <p ref={outcomeRef} tabIndex={-1} className="text-meta text-ink-900">
-                {message}
-              </p>
+              <Outcome ref={outcomeRef} size="meta" failed={message.failed}>
+                {message.words}
+              </Outcome>
             ) : null}
           </div>
         </form>
@@ -354,10 +356,10 @@ export function AskSection({
                   {saveReceipt && canWrite ? (
                     <div className="pt-1">
                       <Button
-                        disabled={savingId === entry.id}
+                        pending={savingId === entry.id && S.ask.savingAnswer}
                         onClick={() => void saveUnsaved(entry, saveReceipt)}
                       >
-                        {savingId === entry.id ? S.ask.savingAnswer : S.ask.saveAnswer}
+                        {S.ask.saveAnswer}
                       </Button>
                     </div>
                   ) : null}
@@ -366,7 +368,7 @@ export function AskSection({
               {entry.status === 'running' ? (
                 <p className="text-meta text-ink-500">{S.ask.running}</p>
               ) : entry.status === 'failed' ? (
-                <p className="text-meta text-error">{S.ask.failed}</p>
+                <Outcome failed size="meta">{S.ask.failed}</Outcome>
               ) : entry.status === 'recovery-required' ? (
                 <p className="text-meta text-ink-700">{S.ask.recoveryRequired}</p>
               ) : entry.result ? (

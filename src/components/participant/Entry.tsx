@@ -123,10 +123,10 @@ export function Entry({ api, code, open }: {
           <p className="font-sans text-meta text-ink-500">{messagesFor(language).language.hint}</p>
         </div>
       ) : null}
-      {trouble === 'read-again' ? <Notice role="status">{m.readAgain}</Notice> : null}
+      {trouble === 'read-again' ? <Notice live>{m.readAgain}</Notice> : null}
       <ConsentPage heading="h1" page={page.find((view) => view.language === language)!} onAccept={() => void accept()} accepting={accepting} />
       {trouble === 'failed' || trouble === 'limited' ? (
-        <Notice tone="error" role="alert">{trouble === 'limited' ? m.startLimited : m.startFailed}</Notice>
+        <Notice tone="error" live>{trouble === 'limited' ? m.startLimited : m.startFailed}</Notice>
       ) : null}
     </Sheet>
   );

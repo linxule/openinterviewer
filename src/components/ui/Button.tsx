@@ -12,6 +12,14 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
    * underlined in error ink with the warning sign before its words.
    */
   variant?: 'primary' | 'quiet' | 'text' | 'destructive'
+  /**
+   * Its request is running (with Keep, Change and Remove sharing one, each of
+   * them): it is busy, keeps focus, takes the not-now look and ignores presses
+   * until the reply. Words ("Saving…") stand in for its label while it runs;
+   * a place never swaps the label itself. `disabled` is for "not now" with
+   * nothing of its own running: an empty field, or Cancel beside a running Save.
+   */
+  pending?: boolean | string
 }
 
 /** The look of a text action, shared by a text Button and a TextLink. */
@@ -43,34 +51,39 @@ const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
     '-mx-1 px-1 text-body font-bold text-error underline decoration-error decoration-2 underline-offset-[0.3em] hover:decoration-[3px]',
 }
 
+/** Not now: no fill, no underline, no box, quiet ink; GrayText in forced colours, as a disabled control is. */
+const NOT_NOW =
+  'cursor-not-allowed border-0 bg-transparent mx-0 px-0 font-medium text-ink-500 no-underline hover:bg-transparent hover:text-ink-500 forced-colors:text-[GrayText]'
+
 /**
  * A button, printed without wireframe boxes: solid ink is the one thing the
  * screen is for; bold underlined ink is everything else; compact underlined
  * words sit inside rows; destructive confirmation is bold underlined error ink
  * with the warning sign before its words so it reads without colour too.
- * Disabled means "not now" (nothing to save, a request running): it drops its
- * fill and underline to quiet ink with no box and no dashes, since a dash says
- * nobody has stood behind something yet. Something a person may never do is
- * not rendered. A text button with `aria-pressed` is, pressed, the chosen one:
- * bold over a bar, not underlined (globals.css).
+ * Disabled means "not now" (nothing to save) and pending means its request is
+ * running; both drop its fill and underline to quiet ink with no box and no
+ * dashes, since a dash says nobody has stood behind something yet. Pending
+ * says what is running in its place and keeps focus where the person pressed.
+ * Something a person may never do is not rendered. A text button with
+ * `aria-pressed` is, pressed, the chosen one: bold over a bar, not underlined
+ * (globals.css).
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'quiet', className, children, ...props },
+  { variant = 'quiet', pending = false, className, children, onClick, ...props },
   ref
 ) {
   return (
     <button
       ref={ref}
-      className={cn(
-        BOX,
-        variantClassName[variant],
-        'disabled:cursor-not-allowed disabled:border-0 disabled:bg-transparent disabled:mx-0 disabled:px-0 disabled:font-medium disabled:text-ink-500 disabled:no-underline disabled:hover:bg-transparent disabled:hover:text-ink-500',
-        className
-      )}
+      className={cn(BOX, variantClassName[variant], className, (pending || props.disabled) && NOT_NOW)}
       {...props}
+      aria-disabled={pending ? true : undefined}
+      aria-busy={pending ? true : undefined}
+      // A press while pending, by pointer, key or a form's Enter, does nothing: no second request.
+      onClick={pending ? (event) => event.preventDefault() : onClick}
     >
       {variant === 'destructive' ? <Icon name="alert" size={18} /> : null}
-      {children}
+      {typeof pending === 'string' ? pending : children}
     </button>
   )
 })
