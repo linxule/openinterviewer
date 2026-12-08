@@ -280,6 +280,7 @@ describe('the interview page', () => {
     await open(session);
     const again = screen.getByRole('button', { name: 'Try again' });
     expect(again).toHaveFocus();
+    expect(again).toHaveAccessibleDescription(screen.getByRole('alert').textContent!.replace('Try again', '').trim());
     fireEvent.click(again);
     await tick();
     expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim } from '@/components/ui';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
@@ -29,6 +29,9 @@ function Answer({ text, label, children }: { text: string; label: string; childr
   );
 }
 
+/** Focus is on no control: the page holds it. */
+const onPage = () => document.activeElement === null || document.activeElement === document.body;
+
 /** One notice at most: what stopped the interview, and the one thing to do about it. */
 function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft, carryOn }: {
   open: Open;
@@ -42,10 +45,12 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft, carryOn }: {
   hasDraft: boolean;
 }) {
   const { interviewer, notice, turns } = open;
+  // The action is read with what it answers, also when it takes focus as the page opens.
+  const said = useId();
   if (interviewer === 'full') {
     return (
-      <Notice live actions={hasDraft ? undefined : <Button ref={carryOn} variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
-        {notice === 'finish-failed' ? m.finishFailed : m.full}
+      <Notice live actions={hasDraft ? undefined : <Button ref={carryOn} variant="primary" aria-describedby={said} onClick={() => void finish()}>{m.finish}</Button>}>
+        <span id={said}>{notice === 'finish-failed' ? m.finishFailed : m.full}</span>
       </Notice>
     );
   }
@@ -53,8 +58,8 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft, carryOn }: {
   const wait = notice === 'limited' ? m.limited : notice === 'too-long' ? m.tooLong : null;
   if (interviewer === 'no-reply') {
     return (
-      <Notice tone="error" live actions={<Button ref={carryOn} variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
-        {failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}
+      <Notice tone="error" live actions={<Button ref={carryOn} variant="primary" aria-describedby={said} onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
+        <span id={said}>{failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}</span>
       </Notice>
     );
   }
@@ -83,7 +88,6 @@ function OpenInterview({ handle, open, conversation }: {
   // A page that opens on a stopped interview hands focus to its action too.
   const wasStopped = useRef(false);
   const handBack = useRef(false);
-  const onPage = () => document.activeElement === null || document.activeElement === document.body;
   useLayoutEffect(() => {
     if (stopped && !wasStopped.current && onPage()) (carryOn.current ?? finishTrigger.current)?.focus();
     wasStopped.current = stopped;
