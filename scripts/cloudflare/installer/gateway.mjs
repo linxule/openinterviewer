@@ -486,41 +486,45 @@ export async function ensureGateway({ receipt, api, runToken, save, out, fetchIm
 /**
  * verify / update: the gateway settings (policy) and the number of stored
  * logs (must be 0). Read-only; failures become failed checks, never writes.
+ * The verdict is `mismatch` when something read breaks the policy, else
+ * `unread` when the Cloudflare API did not give the settings or the log
+ * count, so an outage is never reported as settings to put back.
  */
 export async function gatewayChecks({ receipt, api }) {
   const id = receipt.aiGateway?.id ?? receipt.names.worker;
-  const checks = [];
+  const unreadDetail = (error) => [error.message, ...(error.hints ?? [])].join(' ');
   let gateway;
   try {
     gateway = await api.getGateway(id);
   } catch (error) {
-    checks.push({ id: 'gateway.settings', ok: false, detail: error.message });
-    return checks;
+    return { checks: [{ id: 'gateway.settings', ok: false, detail: unreadDetail(error) }], verdict: 'unread' };
   }
   if (!gateway) {
-    checks.push({ id: 'gateway.settings', ok: false, detail: `AI Gateway ${id} not found in account ${receipt.accountId}` });
-    return checks;
+    return { checks: [{ id: 'gateway.settings', ok: false, detail: `AI Gateway ${id} not found in account ${receipt.accountId}` }], verdict: 'mismatch' };
   }
-  const verdict = gatewayOwnership(gateway, receipt.aiGateway);
+  const ownership = gatewayOwnership(gateway, receipt.aiGateway);
   const policy = gatewaySettingsPolicy(gateway, { id });
-  const problems = [...(verdict.owned ? [] : [`not this installation's gateway (${verdict.reason})`]), ...policy.refusals];
+  const problems = [...(ownership.owned ? [] : [`not this installation's gateway (${ownership.reason})`]), ...policy.refusals];
   const changed = receipt.aiGateway?.settingsDigest && settingsDigest(gateway) !== receipt.aiGateway.settingsDigest;
-  checks.push({
+  const settings = {
     id: 'gateway.settings',
     ok: problems.length === 0,
     detail: problems.length > 0
       ? problems.join('; ')
       : `matches the policy${policy.warnings.length ? `; warnings: ${policy.warnings.join('; ')}` : ''}${changed ? '; settings changed since they were recorded' : ''}`,
-  });
+  };
+  let logs;
+  let logsUnread = false;
   try {
     const count = await api.logCount(id);
-    checks.push({
-      id: 'gateway.logs',
-      ok: count === 0,
-      detail: count === null ? 'the API reported no log count' : `${count} stored log${count === 1 ? '' : 's'} (expected 0)`,
-    });
+    logsUnread = count === null;
+    logs = { id: 'gateway.logs', ok: count === 0, detail: logsUnread ? 'the API reported no log count' : `${count} stored log${count === 1 ? '' : 's'} (expected 0)` };
   } catch (error) {
-    checks.push({ id: 'gateway.logs', ok: false, detail: error.message });
+    logsUnread = true;
+    logs = { id: 'gateway.logs', ok: false, detail: unreadDetail(error) };
   }
-  return checks;
+  return {
+    checks: [settings, logs],
+    verdict: !settings.ok || (!logs.ok && !logsUnread) ? 'mismatch' : logsUnread ? 'unread' : 'ok',
+  };
 }

@@ -731,6 +731,56 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assertNoSecretLeak(sandbox, [run]);
   });
 
+  test('verify reports a Cloudflare API outage as the gateway not read, not as settings that break the policy', async (t) => {
+    const sandbox = await gatewayInstalled(t);
+    const outage = () => sandbox.update((state) => { state.gatewayApi.failures.push({ at: 'get', status: 503 }, { at: 'get', status: 503 }, { at: 'get', status: 503 }); });
+    outage();
+    const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
+    assert.equal(run.code, 1, run.output);
+    assert.equal(JSON.parse(run.stdout).status, 'gateway-unread');
+    outage();
+    const text = await sandbox.run('verify', ['--install', 'acme', '--env', 'production']);
+    assert.match(text.stdout, /AI GATEWAY NOT READ/);
+    assert.doesNotMatch(text.stdout, /settings break the policy/);
+    assert.equal((await sandbox.run('verify', ['--install', 'acme', '--env', 'production'])).code, 0, 'the next verify reads the gateway');
+  });
+
+  test('verify reports settings that break the policy as a mismatch even when the log count cannot be read', async (t) => {
+    const sandbox = await gatewayInstalled(t);
+    sandbox.update((state) => {
+      state.gateways[KEY] = { ...state.gateways[KEY], collect_logs: true };
+      state.gatewayApi.failures.push({ at: 'logs', status: 503 }, { at: 'logs', status: 503 }, { at: 'logs', status: 503 });
+    });
+    const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
+    assert.equal(run.code, 1, run.output);
+    assert.equal(JSON.parse(run.stdout).status, 'gateway-mismatch');
+  });
+
+  test('update that cannot read the gateway after deploying says the deploy stands, not to roll back', async (t) => {
+    const sandbox = await gatewayInstalled(t);
+    sandbox.newCommit('3'.repeat(40));
+    sandbox.update((state) => { state.gatewayApi.failures.push({ at: 'get', skip: 1, status: 503 }, { at: 'get', status: 503 }, { at: 'get', status: 503 }); });
+    const run = await sandbox.run('update', UPDATE);
+    assert.equal(run.code, 1, run.output);
+    assert.match(run.output, /verification failed \(gateway-unread\)/);
+    assert.match(run.output, /Do not roll back/);
+    assert.doesNotMatch(run.output, /roll back a release/);
+  });
+
+  test('update reports a Worker that is not ready as not ready, with the roll-back hint, also while the gateway cannot be read', async (t) => {
+    const sandbox = await gatewayInstalled(t);
+    sandbox.newCommit('3'.repeat(40));
+    sandbox.update((state) => {
+      state.http.forceNotReady = true;
+      state.gatewayApi.failures.push({ at: 'get', skip: 1, status: 503 }, { at: 'get', status: 503 }, { at: 'get', status: 503 });
+    });
+    const run = await sandbox.run('update', UPDATE);
+    assert.equal(run.code, 1, run.output);
+    assert.match(run.output, /verification failed \(not-ready\)/);
+    assert.match(run.output, /roll back a release/);
+    assert.doesNotMatch(run.output, /Do not roll back/);
+  });
+
   test('plan lists the gateway, its vars and the Run token, and reads the gateway only with the management token', async (t) => {
     const sandbox = await gatewaySandbox(t);
     const planArgs = ['--install', 'acme', '--env', 'production', '--provider', 'gemini', '--json'];
