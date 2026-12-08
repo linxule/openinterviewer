@@ -28,7 +28,7 @@ export function MatrixSection({
 
   return (
     <Section id="matrix" title={S.matrix.title} intro={S.matrix.intro}>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full border-collapse text-left font-sans text-meta">
           <thead>
             <tr className="text-ink-500">
