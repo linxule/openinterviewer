@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim } from '@/components/ui';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
@@ -30,9 +30,11 @@ function Answer({ text, label, children }: { text: string; label: string; childr
 }
 
 /** One notice at most: what stopped the interview, and the one thing to do about it. */
-function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
+function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft, carryOn }: {
   open: Open;
   m: Messages['conversation'];
+  /** The notice's one action, which takes focus when the answer form goes. */
+  carryOn: RefObject<HTMLButtonElement | null>;
   /** The words for asking for the opening once more: nothing has been asked yet. */
   tryAgain: string;
   askAgain: () => void;
@@ -42,7 +44,7 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const { interviewer, notice, turns } = open;
   if (interviewer === 'full') {
     return (
-      <Notice live actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
+      <Notice live actions={hasDraft ? undefined : <Button ref={carryOn} variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
         {notice === 'finish-failed' ? m.finishFailed : m.full}
       </Notice>
     );
@@ -51,7 +53,7 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const wait = notice === 'limited' ? m.limited : notice === 'too-long' ? m.tooLong : null;
   if (interviewer === 'no-reply') {
     return (
-      <Notice tone="error" live actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
+      <Notice tone="error" live actions={<Button ref={carryOn} variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
         {failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}
       </Notice>
     );
@@ -66,14 +68,36 @@ function OpenInterview({ handle, open, conversation }: {
   conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
 }) {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
-  // Send again is replaced by the running send, so focus moves to Send, which
-  // stays drawn and shows it.
+  const { page, turns, outgoing, interviewer } = open;
+
+  // Focus is never left on the page while the interview is open. A control
+  // that goes away hands it to the one that carries the interview on: Send
+  // again and Ask again to Send, which stays drawn and shows the running
+  // request; the answer form, when only the participant can move on, to the
+  // notice's one action. Someone reading elsewhere keeps their place.
   const sendButton = useRef<HTMLButtonElement>(null);
+  const carryOn = useRef<HTMLButtonElement>(null);
+  const formDrawn = turns.length > 0 && interviewer !== 'full' && interviewer !== 'no-reply';
+  const hadForm = useRef(formDrawn);
+  const handBack = useRef(false);
+  useLayoutEffect(() => {
+    const had = hadForm.current;
+    hadForm.current = formDrawn;
+    const onPage = document.activeElement === null || document.activeElement === document.body;
+    if (had && !formDrawn && onPage) carryOn.current?.focus();
+    if (!had && formDrawn && handBack.current) {
+      handBack.current = false;
+      if (onPage) sendButton.current?.focus();
+    }
+  }, [formDrawn]);
   const resend = () => {
     sendButton.current?.focus();
     sendAgain();
   };
-  const { page, turns, outgoing, interviewer } = open;
+  const askAgainHere = () => {
+    handBack.current = true;
+    askAgain();
+  };
   const { language } = page;
   const messages = messagesFor(language);
   const m = messages.conversation;
@@ -164,7 +188,7 @@ function OpenInterview({ handle, open, conversation }: {
         ) : null}
       </div>
 
-      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgain} finish={finish} hasDraft={draft.length > 0} />
+      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgainHere} finish={finish} hasDraft={draft.length > 0} carryOn={carryOn} />
 
       {interviewer === 'full' && draft.length > 0 ? (
         <Field label={messages.interview.responseLabel} voice="words">
@@ -172,7 +196,7 @@ function OpenInterview({ handle, open, conversation }: {
         </Field>
       ) : null}
       {/* Before the first question, and when only the participant can move the interview on (Ask again, or Finish), there is nothing to answer. */}
-      {turns.length === 0 || interviewer === 'full' || interviewer === 'no-reply' ? null : (
+      {!formDrawn ? null : (
         <Ground tone="wash" bleed className="py-6">
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <Field label={messages.interview.responseLabel} voice="words" opens error={tooLong ? m.tooLong : undefined}>

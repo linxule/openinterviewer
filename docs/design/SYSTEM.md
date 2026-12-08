@@ -123,7 +123,7 @@ added here, small, and the place uses it. A place may compose parts (a sentence,
 **Atoms**: `Button` (primary: the one thing the screen is for — the only solid button slab; quiet: bold underlined ink with no box; text: compact underlined control inside a row; destructive: bold underlined error ink with the alert sign; disabled controls drop fill and underline to quiet ink with no box and no dashes (law 5); `pending` takes the same look while its request runs, says what is running in place of its label ("Saving…"), is busy, ignores presses and keeps focus; a control that can turn not-now while it holds focus, such as a participant's Send, takes `aria-disabled` for the same look without native `disabled`, so focus stays on it; a text button with `aria-pressed`, such as a cell of the code matrix, is the chosen one when pressed, bold over a bar and not underlined), `QUIET_LINK` and `PRIMARY_LINK` (the quiet and primary looks for a `Link`), `TextLink`
 (where a heading or row leads, "All interviews", in the look of a text action; `TEXT_LINK` for an `<a>` that leaves the app, such as Sign out), `InlineLink` (a link inside a sentence or a heading, in the size and weight of its words), `SkipLink` (the first thing a keyboard reaches), `Label`, `Coordinate`, `Verbatim`, `Time`
 (a `<time>` in the reader's locale), `Icon` (Lucide, 16 to 18 px, for an action only, never decoration),
-`Page`, `Measure`, `QuoteMark` (the quote, drawn: inline in sans or serif, hung before a study's name, in a field, or alone heading a block; `side="close"` only for kept words), `Wordmark` (the tool's quote and name, in `bar` and `hero` sizes). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
+`Page`, `Measure`, `QuoteMark` (the quote, drawn: inline in sans or serif, hung before a study's name, in a field, or alone heading a block; `side="close"` only for kept words), `Wordmark` (the tool's quote and name, in `bar` and `hero` sizes), `WordmarkLink` (the mark as the way home, the one link with no action look, since the product's name is not an action). Words shared by places are in `words.ts`: `PLACES`, `ROLE_WORDS`,
 `ENDING_WORDS`, `READING_WORDS`, `STUDY_STATE_WORDS`.
 
 The specimen shows each part and three composed screens: run `npm run dev` and open `/dev/system`.
@@ -178,9 +178,11 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
   and a later `focus-visible:outline-[3px]` only the width, so nothing drew.)
 - How a link or a button looks (`text-action`, `underline`, `decoration-*`, `segment`, `bg-action`,
   `border-action`) only inside the parts: a screen uses `TextLink`, `InlineLink`, `Button`,
-  `RegisterRow`, `Segment`, `Choice`, or `QUIET_LINK` and `PRIMARY_LINK` on a `Link`. So every link is
-  underlined at rest and every action of a kind looks and behaves the same; a colour change is never the
+  `RegisterRow`, `Segment`, `Choice`, or `QUIET_LINK` and `PRIMARY_LINK` on a `Link`. So every link but the
+  wordmark is underlined at rest and every action of a kind looks and behaves the same; a colour change is never the
   sign of one, since `action` is the ink.
+- A link outside the parts takes a part's look: an `<a>` or `Link` in a screen carries `TEXT_LINK`,
+  `QUIET_LINK` or `PRIMARY_LINK`, or is a part (`TextLink`, `InlineLink`, `WordmarkLink`, `RegisterRow`).
 - No `framer-motion`.
 
 **Review enforces**:

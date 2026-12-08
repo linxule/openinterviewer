@@ -258,6 +258,34 @@ describe('the interview page', () => {
     expect(box()).toBeInTheDocument();
   });
 
+  it('hands focus to Ask again when the answer form goes, and back to Send when it returns, never leaving it on the page', async () => {
+    const session = underway(['fail']);
+    await open(session);
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    send().focus();
+    fireEvent.click(send());
+    await tick();
+
+    const again = screen.getByRole('button', { name: 'Ask again' });
+    expect(again).toHaveFocus();
+    fireEvent.click(again);
+    expect(send()).toHaveFocus();
+    await tick();
+    expect(screen.getByText(EN.interviewer[2])).toBeInTheDocument();
+    expect(send()).toHaveFocus();
+  });
+
+  it('hands focus to Send when the opening arrives after Try again, not before it is asked for', async () => {
+    const session = new ScriptedSession(sessionPage('en'), [], ['fail']);
+    await open(session);
+    const again = screen.getByRole('button', { name: 'Try again' });
+    again.focus();
+    fireEvent.click(again);
+    await tick();
+    expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+    expect(send()).toHaveFocus();
+  });
+
   it('shows a call that may have run, found on a reload, without calling anything', async () => {
     const session = new ScriptedSession(sessionPage('en'), conversation('en', 4));
     session.uncertain = { forSeq: 4 };
