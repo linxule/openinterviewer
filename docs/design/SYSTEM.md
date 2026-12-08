@@ -196,7 +196,7 @@ Never on screen: colophon, apparatus, marginalia, provenance, verbatim, phase.
    model's suggestion, a quotation not found, words missing from a translation, a disclosure).
 6. A role is shown by absence: a reader sees text where a writer sees controls.
 7. Controls open on the active row only.
-8. Each place has its own title and `h1`, and focus lands on it.
+8. Each place has its own title and `h1`, and focus lands on it. A participant's conversation is the one exception: focus goes to what carries it on (the answer box under a question, Send while a reply runs, the notice's action when only the participant can move it on), and moves only from the page while the reader is at its end, so someone reading elsewhere keeps their place.
 9. Mono only for machine facts.
 10. Blocks and space separate; no boxes, no shadow, no radius, no line that only divides. A line says a
     state: the current place, what needs you, what is open, what failed. The current or chosen one of a set
