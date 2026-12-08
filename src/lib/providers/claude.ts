@@ -38,6 +38,7 @@ export class ClaudeProvider extends StructuredProvider<'claude'> {
       defaultHeaders: { ...endpoint.headers, 'x-api-key': apiKey, Authorization: null },
       fetch: gatewayFetch(endpoint.headers),
       openTelemetry: { traces: false, propagation: false },
+      webhookKey: null,
     });
   }
 
