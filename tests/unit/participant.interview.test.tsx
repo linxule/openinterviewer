@@ -275,11 +275,11 @@ describe('the interview page', () => {
     expect(send()).toHaveFocus();
   });
 
-  it('hands focus to Send when the opening arrives after Try again, not before it is asked for', async () => {
+  it('gives Try again focus when the opening fails, and Send when the opening arrives', async () => {
     const session = new ScriptedSession(sessionPage('en'), [], ['fail']);
     await open(session);
     const again = screen.getByRole('button', { name: 'Try again' });
-    again.focus();
+    expect(again).toHaveFocus();
     fireEvent.click(again);
     await tick();
     expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();

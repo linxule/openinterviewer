@@ -70,25 +70,28 @@ function OpenInterview({ handle, open, conversation }: {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
   const { page, turns, outgoing, interviewer } = open;
 
-  // Focus is never left on the page while the interview is open. A control
-  // that goes away hands it to the one that carries the interview on: Send
-  // again and Ask again to Send, which stays drawn and shows the running
-  // request; the answer form, when only the participant can move on, to the
-  // notice's one action. Someone reading elsewhere keeps their place.
+  // Focus on the page while the interview is open goes to what carries it on.
+  // When only the participant can move it on (no reply, full), the notice's
+  // action (Ask again, Try again, Finish) takes it as it appears; after Ask
+  // again, Try again or Send again, Send takes it, as soon as it is drawn,
+  // showing the running request. Someone reading elsewhere keeps their place.
   const sendButton = useRef<HTMLButtonElement>(null);
   const carryOn = useRef<HTMLButtonElement>(null);
-  const formDrawn = turns.length > 0 && interviewer !== 'full' && interviewer !== 'no-reply';
-  const hadForm = useRef(formDrawn);
+  const finishTrigger = useRef<HTMLButtonElement>(null);
+  const stopped = interviewer === 'no-reply' || interviewer === 'full';
+  const formDrawn = turns.length > 0 && !stopped;
+  // A page that opens on a stopped interview hands focus to its action too.
+  const wasStopped = useRef(false);
   const handBack = useRef(false);
+  const onPage = () => document.activeElement === null || document.activeElement === document.body;
   useLayoutEffect(() => {
-    const had = hadForm.current;
-    hadForm.current = formDrawn;
-    const onPage = document.activeElement === null || document.activeElement === document.body;
-    if (had && !formDrawn && onPage) carryOn.current?.focus();
-    if (!had && formDrawn && handBack.current) {
-      handBack.current = false;
-      if (onPage) sendButton.current?.focus();
-    }
+    if (stopped && !wasStopped.current && onPage()) (carryOn.current ?? finishTrigger.current)?.focus();
+    wasStopped.current = stopped;
+  }, [stopped]);
+  useLayoutEffect(() => {
+    if (!formDrawn || !handBack.current) return;
+    handBack.current = false;
+    if (onPage()) sendButton.current?.focus();
   }, [formDrawn]);
   const resend = () => {
     sendButton.current?.focus();
@@ -256,6 +259,7 @@ function OpenInterview({ handle, open, conversation }: {
         {/* Finish is on the page from the first turn; the notice of a full interview carries its own. */}
         {(interviewer === 'full' && !draft.length) || turns.length === 0 ? null : (
           <ConfirmInPlace
+            triggerRef={interviewer === 'full' ? finishTrigger : undefined}
             trigger={m.finish}
             question={m.finishQuestion}
             confirm={m.finish}

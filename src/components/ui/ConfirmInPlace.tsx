@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Button } from './Button'
 import { useFocusNext } from './focus'
 import { Outcome } from './Outcome'
@@ -39,6 +39,8 @@ export interface ConfirmInPlaceProps {
   children: ReactNode
   /** `text` for a trigger inside a row (Revoke, Remove); quiet elsewhere. */
   triggerVariant?: 'quiet' | 'text'
+  /** For a place that hands focus to the trigger when what held it goes. */
+  triggerRef?: RefObject<HTMLButtonElement | null>
 }
 
 /**
@@ -57,6 +59,7 @@ export function ConfirmInPlace({
   onConfirm,
   defaultOpen = false,
   triggerVariant = 'quiet',
+  triggerRef: placeTrigger,
   children,
 }: ConfirmInPlaceProps) {
   const row = useContext(RowName)
@@ -66,7 +69,8 @@ export function ConfirmInPlace({
   const questionId = useId()
   const groupRef = useRef<HTMLDivElement>(null)
   const questionRef = useRef<HTMLParagraphElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+  const ownTrigger = useRef<HTMLButtonElement>(null)
+  const triggerRef = placeTrigger ?? ownTrigger
   const outcomeRef = useRef<HTMLParagraphElement>(null)
   const focusNext = useFocusNext((to: 'question' | 'trigger' | 'outcome') =>
     ({ question: questionRef, trigger: triggerRef, outcome: outcomeRef })[to].current)

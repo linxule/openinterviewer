@@ -89,6 +89,12 @@ const LINK_LAW = {
     'A link takes its look from a part: TextLink, InlineLink, WordmarkLink, RegisterRow, or TEXT_LINK, QUIET_LINK or PRIMARY_LINK on an <a> or Link (docs/design/SYSTEM.md, Laws).',
 };
 
+// The link law reads the name `Link`, so next/link is always imported by it.
+const LINK_NAME_LAW = {
+  selector: "ImportDeclaration[source.value='next/link'] > ImportDefaultSpecifier[local.name!='Link']",
+  message: 'Import next/link as Link, so the link law reads it (docs/design/SYSTEM.md, Laws).',
+};
+
 // A study is one colour everywhere because one function decides it. Calling
 // the id's colour directly skips the study's own choice.
 const STUDY_GROUND = 'src/lib/protocol/ground.ts';
@@ -120,7 +126,7 @@ function syntaxRule(file) {
       { selector: `Literal[value=/${regex}/]`, message },
       { selector: `TemplateElement[value.raw=/${regex}/]`, message },
     ]),
-    ...(file.startsWith(UI) ? [] : [GROUND_LAW, LINK_LAW]),
+    ...(file.startsWith(UI) ? [] : [GROUND_LAW, LINK_LAW, LINK_NAME_LAW]),
     ...(file === STUDY_GROUND ? [] : [STUDY_GROUND_LAW]),
   ];
 }
