@@ -76,6 +76,60 @@ describe('the interview page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Classroom AI, spring' })).toBeInTheDocument();
   });
 
+  it('gives the answer box focus when the first question arrives, and on a page that opens on a question to answer', async () => {
+    const first = await open(new ScriptedSession(sessionPage('en'), [], [], 1_000));
+    expect(document.body).toHaveFocus();
+    await tick(1_000);
+    expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+    expect(box()).toHaveFocus();
+    first.unmount();
+
+    await open(underway());
+    expect(box()).toHaveFocus();
+  });
+
+  it('leaves focus where the participant put it when the first question arrives', async () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    try {
+      await open(new ScriptedSession(sessionPage('en'), [], [], 1_000));
+      outside.focus();
+      await tick(1_000);
+      expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+      expect(outside).toHaveFocus();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('leaves a reader away from the end of the page where they are when the first question arrives or the interviewer cannot reply, until they press Ask again', async () => {
+    const readElsewhere = () => {
+      Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 5_000 });
+      fireEvent.scroll(window);
+    };
+    try {
+      const first = await open(new ScriptedSession(sessionPage('en'), [], [], 1_000));
+      readElsewhere();
+      await tick(1_000);
+      expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
+      first.unmount();
+
+      await open(underway(['fail'], 1_000));
+      fireEvent.change(box(), { target: { value: ANSWER } });
+      fireEvent.click(send());
+      readElsewhere();
+      await tick(1_000);
+      expect(screen.getByRole('button', { name: 'Ask again' })).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
+      // Pressing it is the participant's own move: Send takes focus.
+      fireEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+      expect(send()).toHaveFocus();
+    } finally {
+      delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
   it('says the interviewer could not start and asks for the opening again only when the participant says so; nothing to finish yet', async () => {
     const session = new ScriptedSession(sessionPage('en'), [], ['fail']);
     await open(session);
@@ -275,7 +329,7 @@ describe('the interview page', () => {
     expect(send()).toHaveFocus();
   });
 
-  it('gives Try again focus when the opening fails, and Send when the opening arrives', async () => {
+  it('gives Try again focus when the opening fails, and the answer box when the opening arrives', async () => {
     const session = new ScriptedSession(sessionPage('en'), [], ['fail']);
     await open(session);
     const again = screen.getByRole('button', { name: 'Try again' });
@@ -284,7 +338,7 @@ describe('the interview page', () => {
     fireEvent.click(again);
     await tick();
     expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
-    expect(send()).toHaveFocus();
+    expect(box()).toHaveFocus();
   });
 
   it('shows a call that may have run, found on a reload, without calling anything', async () => {

@@ -75,34 +75,38 @@ function OpenInterview({ handle, open, conversation }: {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
   const { page, turns, outgoing, interviewer } = open;
 
-  // Focus on the page while the interview is open goes to what carries it on.
-  // When only the participant can move it on (no reply, full), the notice's
-  // action (Ask again, Try again, Finish) takes it as it appears; after Ask
-  // again, Try again or Send again, Send takes it, as soon as it is drawn,
-  // showing the running request. Someone reading elsewhere keeps their place.
+  // Focus on the page while the interview is open goes to what carries it on,
+  // in the commit that draws it, also as the page opens. When only the
+  // participant can move it on (no reply, full), the notice's action (Ask
+  // again, Try again, Finish) takes it. When the answer form is drawn, the
+  // answer box takes it under the question to answer, or Send while the
+  // interviewer is replying (after Ask again), showing the running request.
+  // Someone reading elsewhere, on a control or away from the end of the page,
+  // keeps their place; Send keeps focus through a reply.
+  const atEnd = useRef(true);
+  const answerBox = useRef<HTMLTextAreaElement>(null);
   const sendButton = useRef<HTMLButtonElement>(null);
   const carryOn = useRef<HTMLButtonElement>(null);
   const finishTrigger = useRef<HTMLButtonElement>(null);
   const stopped = interviewer === 'no-reply' || interviewer === 'full';
   const formDrawn = turns.length > 0 && !stopped;
-  // A page that opens on a stopped interview hands focus to its action too.
   const wasStopped = useRef(false);
-  const handBack = useRef(false);
+  const wasDrawn = useRef(false);
   useLayoutEffect(() => {
-    if (stopped && !wasStopped.current && onPage()) (carryOn.current ?? finishTrigger.current)?.focus();
+    if (stopped && !wasStopped.current && onPage() && atEnd.current) (carryOn.current ?? finishTrigger.current)?.focus();
     wasStopped.current = stopped;
   }, [stopped]);
   useLayoutEffect(() => {
-    if (!formDrawn || !handBack.current) return;
-    handBack.current = false;
-    if (onPage()) sendButton.current?.focus();
-  }, [formDrawn]);
+    if (formDrawn && !wasDrawn.current && onPage() && atEnd.current) (interviewer === 'replying' ? sendButton : answerBox).current?.focus();
+    wasDrawn.current = formDrawn;
+  }, [formDrawn, interviewer]);
   const resend = () => {
     sendButton.current?.focus();
     sendAgain();
   };
+  // Like Send, pressing Ask again puts the participant at the end of the page.
   const askAgainHere = () => {
-    handBack.current = true;
+    atEnd.current = true;
     askAgain();
   };
   const { language } = page;
@@ -127,7 +131,6 @@ function OpenInterview({ handle, open, conversation }: {
 
   // New words are followed only by someone already reading the end of the page.
   const end = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
   useEffect(() => {
     const track = () => {
       atEnd.current = document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= 120;
@@ -208,6 +211,7 @@ function OpenInterview({ handle, open, conversation }: {
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <Field label={messages.interview.responseLabel} voice="words" opens error={tooLong ? m.tooLong : undefined}>
             <textarea
+              ref={answerBox}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={onKeyDown}
