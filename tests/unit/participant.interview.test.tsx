@@ -102,7 +102,7 @@ describe('the interview page', () => {
     }
   });
 
-  it('leaves a reader away from the end of the page where they are when the first question arrives or the interviewer cannot reply', async () => {
+  it('leaves a reader away from the end of the page where they are when the first question arrives or the interviewer cannot reply, until they press Ask again', async () => {
     const readElsewhere = () => {
       Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 5_000 });
       fireEvent.scroll(window);
@@ -122,6 +122,9 @@ describe('the interview page', () => {
       await tick(1_000);
       expect(screen.getByRole('button', { name: 'Ask again' })).toBeInTheDocument();
       expect(document.body).toHaveFocus();
+      // Pressing it is the participant's own move: Send takes focus.
+      fireEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+      expect(send()).toHaveFocus();
     } finally {
       delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
     }

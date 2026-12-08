@@ -104,6 +104,11 @@ function OpenInterview({ handle, open, conversation }: {
     sendButton.current?.focus();
     sendAgain();
   };
+  // Like Send, pressing Ask again puts the participant at the end of the page.
+  const askAgainHere = () => {
+    atEnd.current = true;
+    askAgain();
+  };
   const { language } = page;
   const messages = messagesFor(language);
   const m = messages.conversation;
@@ -193,7 +198,7 @@ function OpenInterview({ handle, open, conversation }: {
         ) : null}
       </div>
 
-      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgain} finish={finish} hasDraft={draft.length > 0} carryOn={carryOn} />
+      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgainHere} finish={finish} hasDraft={draft.length > 0} carryOn={carryOn} />
 
       {interviewer === 'full' && draft.length > 0 ? (
         <Field label={messages.interview.responseLabel} voice="words">
