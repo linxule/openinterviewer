@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button, Ground, LinkLine, LinkMade, Section, VersionLine, useFocusNext } from '@/components/ui';
+import { Button, Ground, LinkLine, LinkMade, Outcome, Section, VersionLine, useFocusNext } from '@/components/ui';
 import { DemoInterviewRegister, TakeInterviewInvite } from './InterviewRegister';
 import { S as SS } from '@/components/study/strings';
 import type { DemoSession } from './useDemo';
@@ -29,7 +29,7 @@ export function DemoOverview({ demo }: { demo: DemoSession }) {
             {collecting ? SS.collecting.pause : SS.collecting.resume}
           </Button>
           {showCollectionOutcome ? (
-            <p ref={outcome} tabIndex={-1} className="text-body text-ink-900">{collecting ? SS.collecting.resumed : SS.collecting.paused(0)}</p>
+            <Outcome ref={outcome}>{collecting ? SS.collecting.resumed : SS.collecting.paused(0)}</Outcome>
           ) : null}
         </div>
       </Ground>

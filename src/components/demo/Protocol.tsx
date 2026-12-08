@@ -1,8 +1,5 @@
 import { useRef, useState } from 'react';
-import {
-  Block, BlockList, Button, Choice, Code, Coordinate, Facts, Field, GroundChoice,
-  Section, Verbatim, studyGround, useFocusNext,
-} from '@/components/ui';
+import { Block, BlockList, Button, Choice, Code, Coordinate, Facts, Field, GroundChoice, Outcome, Section, Verbatim, studyGround, useFocusNext } from '@/components/ui';
 import { LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
 import { ConsentPage, Preview } from '@/components/protocol/ParticipantPages';
 import { consentView, LANGUAGE_CHOICES, type DemoProtocol } from './study';
@@ -69,7 +66,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
         />
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
           <Button type="button" variant="primary" onClick={save}>{PS.actions.save}</Button>
-          {showSaved ? <p tabIndex={-1} id="demo-version-outcome">{PS.save.saved(version.number)}</p> : null}
+          {showSaved ? <Outcome id="demo-version-outcome">{PS.save.saved(version.number)}</Outcome> : null}
         </div>
       </Section>
       <Section
@@ -197,7 +194,7 @@ function Codebook({ codes, value, onChange, onAdd }: {
         </Field>
         <div className="flex flex-wrap items-baseline gap-x-5">
           <Button type="submit" variant="quiet" disabled={!code}>Add code</Button>
-          {outcome ? <p ref={outcomeRef} tabIndex={-1}>{outcome}</p> : null}
+          {outcome ? <Outcome ref={outcomeRef}>{outcome}</Outcome> : null}
         </div>
       </form>
     </>

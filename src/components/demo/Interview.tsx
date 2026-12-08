@@ -1,8 +1,5 @@
 import { useRef, useState } from 'react';
-import {
-  Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote,
-  Memo, Section, Transcript, Turn, useFocusNext, type MarkedBy,
-} from '@/components/ui';
+import { Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote, Memo, Outcome, Section, Transcript, Turn, type MarkedBy, useFocusNext } from '@/components/ui';
 import { DemoReadingView } from './Reading';
 import type { DemoInterview, DemoPassage } from './records';
 import type { DemoScript } from './script';
@@ -144,7 +141,7 @@ function InterviewMemos({ researcher, interview, text, onDraft, onAdd }: {
           </Field>
           <div className="flex flex-wrap items-baseline gap-x-5">
             <Button type="submit" variant="quiet" disabled={!text.trim()}>{MS.add}</Button>
-            {showAdded ? <p ref={outcome} tabIndex={-1}>{MS.saved}</p> : null}
+            {showAdded ? <Outcome ref={outcome}>{MS.saved}</Outcome> : null}
           </div>
         </form>
       </div>
