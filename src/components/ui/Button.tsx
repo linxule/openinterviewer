@@ -18,6 +18,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
    * until the reply. Words ("Saving…") stand in for its label while it runs;
    * a place never swaps the label itself. `disabled` is for "not now" with
    * nothing of its own running: an empty field, or Cancel beside a running Save.
+   * A control that can turn not-now while it holds focus takes `aria-disabled`
+   * instead: the same look, ignoring presses, keeping focus, not busy.
    */
   pending?: boolean | string
 }
@@ -70,15 +72,16 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   { variant = 'quiet', pending = false, className, children, onClick, ...props },
   ref
 ) {
+  const held = Boolean(pending) || props['aria-disabled'] === true || props['aria-disabled'] === 'true'
   return (
     <button
       ref={ref}
-      className={cn(BOX, variantClassName[variant], className, (pending || props.disabled) && NOT_NOW)}
+      className={cn(BOX, variantClassName[variant], className, (held || props.disabled) && NOT_NOW)}
       {...props}
-      aria-disabled={pending ? true : undefined}
+      aria-disabled={held ? true : undefined}
       aria-busy={pending ? true : undefined}
-      // A press while pending, by pointer, key or a form's Enter, does nothing: no second request.
-      onClick={pending ? (event) => event.preventDefault() : onClick}
+      // A press while held, by pointer, key or a form's Enter, does nothing: no second request.
+      onClick={held ? (event) => event.preventDefault() : onClick}
     >
       {variant === 'destructive' ? <Icon name="alert" size={18} /> : null}
       {typeof pending === 'string' ? pending : children}
