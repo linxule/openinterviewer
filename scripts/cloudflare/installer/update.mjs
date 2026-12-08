@@ -280,7 +280,10 @@ async function finishWithVerification(ctx, receipt, { operation, version, onHeld
     return HELD;
   }
   if (!verification.ok) {
-    throw new InstallerError(`${failure} but verification failed (${verification.status})`, { hints: onFailureHints });
+    const hints = verification.status === 'gateway-unread'
+      ? ['The change is in place and the Worker answered; only the AI Gateway could not be read. Do not roll back: run verify again once the Cloudflare API answers.']
+      : onFailureHints;
+    throw new InstallerError(`${failure} but verification failed (${verification.status})`, { hints });
   }
   ctx.out.line(doneLine);
   return 0;

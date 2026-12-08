@@ -569,7 +569,7 @@ Without the management token, `verify` says it did not read the gateway.
 | `UNREACHABLE` | 1 | Neither endpoint answered. |
 | `CONFIG MISMATCH` | 1 | The local installation config does not match the receipt. |
 | `AI GATEWAY MISMATCH (settings break the policy, or logs are stored)` | 1 | The gateway was read, and its settings break the policy, it is not this installation's, or it stored logs. |
-| `AI GATEWAY NOT READ (the Cloudflare API did not answer; run verify again)` | 1 | The Cloudflare API failed while reading the gateway or its log count, after the installer's retries. Nothing is known about the gateway; `update` has already deployed when it reports this. |
+| `AI GATEWAY NOT READ (the Cloudflare API did not give its settings or log count; see the gateway check)` | 1 | Nothing read breaks the policy, but the gateway's settings or its log count could not be read: an outage after the installer's retries, or a management token without AI Gateway Read (the check says which). An `update` that reports this has made its change; run `verify` again rather than rolling back. |
 
 For older custom-domain receipts created with workers.dev still enabled, run `resume --yes` with the installation identity to deploy the cutover once. A closed workers.dev address is not required in the receipt. Without a recorded address on an installation that still enables workers.dev, `verify` reports not ready.
 

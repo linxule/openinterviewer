@@ -7,7 +7,7 @@ const LABELS = {
   unreachable: 'UNREACHABLE',
   'config-mismatch': 'CONFIG MISMATCH',
   'gateway-mismatch': 'AI GATEWAY MISMATCH (settings break the policy, or logs are stored)',
-  'gateway-unread': 'AI GATEWAY NOT READ (the Cloudflare API did not answer; run verify again)',
+  'gateway-unread': 'AI GATEWAY NOT READ (the Cloudflare API did not give its settings or log count; see the gateway check)',
 };
 
 export function summarizeVerification(result) {
