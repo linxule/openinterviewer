@@ -102,6 +102,31 @@ describe('the interview page', () => {
     }
   });
 
+  it('leaves a reader away from the end of the page where they are when the first question arrives or the interviewer cannot reply', async () => {
+    const readElsewhere = () => {
+      Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 5_000 });
+      fireEvent.scroll(window);
+    };
+    try {
+      const first = await open(new ScriptedSession(sessionPage('en'), [], [], 1_000));
+      readElsewhere();
+      await tick(1_000);
+      expect(screen.getByText(EN.interviewer[0])).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
+      first.unmount();
+
+      await open(underway(['fail'], 1_000));
+      fireEvent.change(box(), { target: { value: ANSWER } });
+      fireEvent.click(send());
+      readElsewhere();
+      await tick(1_000);
+      expect(screen.getByRole('button', { name: 'Ask again' })).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
+    } finally {
+      delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
   it('says the interviewer could not start and asks for the opening again only when the participant says so; nothing to finish yet', async () => {
     const session = new ScriptedSession(sessionPage('en'), [], ['fail']);
     await open(session);

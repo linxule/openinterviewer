@@ -81,7 +81,9 @@ function OpenInterview({ handle, open, conversation }: {
   // again, Try again, Finish) takes it. When the answer form is drawn, the
   // answer box takes it under the question to answer, or Send while the
   // interviewer is replying (after Ask again), showing the running request.
-  // Someone reading elsewhere keeps their place; Send keeps focus through a reply.
+  // Someone reading elsewhere, on a control or away from the end of the page,
+  // keeps their place; Send keeps focus through a reply.
+  const atEnd = useRef(true);
   const answerBox = useRef<HTMLTextAreaElement>(null);
   const sendButton = useRef<HTMLButtonElement>(null);
   const carryOn = useRef<HTMLButtonElement>(null);
@@ -91,11 +93,11 @@ function OpenInterview({ handle, open, conversation }: {
   const wasStopped = useRef(false);
   const wasDrawn = useRef(false);
   useLayoutEffect(() => {
-    if (stopped && !wasStopped.current && onPage()) (carryOn.current ?? finishTrigger.current)?.focus();
+    if (stopped && !wasStopped.current && onPage() && atEnd.current) (carryOn.current ?? finishTrigger.current)?.focus();
     wasStopped.current = stopped;
   }, [stopped]);
   useLayoutEffect(() => {
-    if (formDrawn && !wasDrawn.current && onPage()) (interviewer === 'replying' ? sendButton : answerBox).current?.focus();
+    if (formDrawn && !wasDrawn.current && onPage() && atEnd.current) (interviewer === 'replying' ? sendButton : answerBox).current?.focus();
     wasDrawn.current = formDrawn;
   }, [formDrawn, interviewer]);
   const resend = () => {
@@ -124,7 +126,6 @@ function OpenInterview({ handle, open, conversation }: {
 
   // New words are followed only by someone already reading the end of the page.
   const end = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
   useEffect(() => {
     const track = () => {
       atEnd.current = document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= 120;
