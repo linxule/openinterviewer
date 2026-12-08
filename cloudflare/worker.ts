@@ -39,7 +39,7 @@ const worker = {
     const response = await invocations.run(invocation, () =>
       (openNext as OpenNextHandler).fetch(withoutInternalHeaders(request), env, ctx),
     );
-    return untransformed(request, response);
+    return untransformed(response);
   },
 
   async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext): Promise<void> {

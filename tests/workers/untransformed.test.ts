@@ -7,20 +7,17 @@ import { untransformed } from '../../cloudflare/untransformed';
 
 const PAGE = '<!DOCTYPE html><html><body><h1>Consent to take part</h1></body></html>';
 
-function page(acceptEncoding: string | null, headers: Record<string, string> = {}) {
-  const request = new Request('https://interviews.example.org/p/consent', {
-    headers: acceptEncoding === null ? {} : { 'Accept-Encoding': acceptEncoding },
-  });
+function page(headers: Record<string, string> = {}) {
   const response = new Response(PAGE, {
     status: 200,
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(PAGE.length), ...headers },
   });
-  return untransformed(request, response);
+  return untransformed(response);
 }
 
 describe('untransformed pages', () => {
-  it('marks a page no-transform beside its own caching, gzips it for a browser that accepts gzip, and keeps the words', async () => {
-    const response = page('gzip, deflate, br', { 'Cache-Control': 'private, no-cache, no-store, max-age=0, must-revalidate' });
+  it('marks a page no-transform beside its own caching, gzips it, and keeps the words', async () => {
+    const response = page({ 'Cache-Control': 'private, no-cache, no-store, max-age=0, must-revalidate' });
 
     expect(response.headers.get('cache-control')).toBe('private, no-cache, no-store, max-age=0, must-revalidate, no-transform');
     expect(response.headers.get('content-encoding')).toBe('gzip');
@@ -29,17 +26,12 @@ describe('untransformed pages', () => {
     expect(await response.text()).toBe(PAGE);
   });
 
-  it('still marks a page no-transform, uncompressed, for a browser that refuses gzip or names no encoding', () => {
-    for (const accept of ['gzip;q=0, br', 'identity', null]) {
-      const response = page(accept);
-      expect(response.headers.get('cache-control')).toBe('no-transform');
-      expect(response.headers.get('content-encoding')).toBeNull();
-    }
+  it('marks a page without its own caching no-transform alone', () => {
+    expect(page().headers.get('cache-control')).toBe('no-transform');
   });
 
   it('leaves anything that is not a page as it was', () => {
-    const request = new Request('https://interviews.example.org/api/health/ready', { headers: { 'Accept-Encoding': 'gzip' } });
     const json = new Response('{"ready":true}', { headers: { 'Content-Type': 'application/json' } });
-    expect(untransformed(request, json)).toBe(json);
+    expect(untransformed(json)).toBe(json);
   });
 });
