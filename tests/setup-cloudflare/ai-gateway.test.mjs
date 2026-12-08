@@ -767,6 +767,20 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
     assert.doesNotMatch(run.output, /roll back a release/);
   });
 
+  test('update reports a Worker that is not ready as not ready, with the roll-back hint, also while the gateway cannot be read', async (t) => {
+    const sandbox = await gatewayInstalled(t);
+    sandbox.newCommit('3'.repeat(40));
+    sandbox.update((state) => {
+      state.http.forceNotReady = true;
+      state.gatewayApi.failures.push({ at: 'get', skip: 1, status: 503 }, { at: 'get', status: 503 }, { at: 'get', status: 503 });
+    });
+    const run = await sandbox.run('update', UPDATE);
+    assert.equal(run.code, 1, run.output);
+    assert.match(run.output, /verification failed \(not-ready\)/);
+    assert.match(run.output, /roll back a release/);
+    assert.doesNotMatch(run.output, /Do not roll back/);
+  });
+
   test('plan lists the gateway, its vars and the Run token, and reads the gateway only with the management token', async (t) => {
     const sandbox = await gatewaySandbox(t);
     const planArgs = ['--install', 'acme', '--env', 'production', '--provider', 'gemini', '--json'];

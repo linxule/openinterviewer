@@ -283,12 +283,16 @@ export async function verifyInstallation({ template, receipt, configPath, waitSe
   const gateway = gatewayChecked ? await gatewayChecks({ receipt, api: gatewayApi }) : { checks: [], verdict: 'ok' };
   checks.push(...gateway.checks);
 
+  // A Worker that did not answer ready or held is decided before the
+  // gateway, so a gateway verdict always means every Worker answered.
+  const answered = targets.length > 0 && targets.every((target) => target.status === targets[0].status) ? targets[0].status : 'not-ready';
   let status;
   if (!config.ok) status = 'config-mismatch';
-  else if ((!closed && !workerUrl) || !targets.length || edge.some((c) => !c.ok)) status = 'not-ready';
+  else if ((!closed && !workerUrl) || edge.some((c) => !c.ok)) status = 'not-ready';
+  else if (answered !== 'ready' && answered !== 'held-maintenance') status = answered;
   else if (gateway.verdict === 'mismatch') status = 'gateway-mismatch';
   else if (gateway.verdict === 'unread') status = 'gateway-unread';
-  else status = targets.every((target) => target.status === targets[0].status) ? targets[0].status : 'not-ready';
+  else status = answered;
   return {
     command: 'verify',
     install: receipt.install,
