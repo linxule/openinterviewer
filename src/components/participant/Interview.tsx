@@ -66,6 +66,13 @@ function OpenInterview({ handle, open, conversation }: {
   conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
 }) {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
+  // Send again is replaced by the running send, so focus moves to Send, which
+  // stays drawn and shows it.
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const resend = () => {
+    sendButton.current?.focus();
+    sendAgain();
+  };
   const { page, turns, outgoing, interviewer } = open;
   const { language } = page;
   const messages = messagesFor(language);
@@ -147,7 +154,7 @@ function OpenInterview({ handle, open, conversation }: {
             {outgoing.delivery === 'sending' ? m.sending : outgoing.delivery === 'retrying' ? m.retrying : (
               <span className="flex flex-wrap items-center gap-x-3">
                 {m.notSent}
-                <Button variant="text" onClick={sendAgain}>{m.sendAgain}</Button>
+                <Button variant="text" onClick={resend}>{m.sendAgain}</Button>
               </span>
             )}
           </Answer>
@@ -196,7 +203,7 @@ function OpenInterview({ handle, open, conversation }: {
             ) : null}
             <div className="ml-auto flex items-center gap-4">
               <p className="font-sans text-meta text-ink-500 pointer-coarse:hidden">{messages.interview.sendShortcut}</p>
-              <Button type="submit" variant="primary" aria-disabled={!canSend} pending={sending}>{messages.interview.send}</Button>
+              <Button ref={sendButton} type="submit" variant="primary" aria-disabled={!canSend} pending={sending}>{messages.interview.send}</Button>
             </div>
           </div>
           {voice.enabled && voice.state.kind !== 'idle' ? (

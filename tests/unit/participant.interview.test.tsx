@@ -137,6 +137,18 @@ describe('the interview page', () => {
     expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'polite');
   });
 
+  it('moves focus to Send when Send again is pressed, so it is not dropped with the button', async () => {
+    const session = underway(['offline', 'offline', 'offline', 'offline', 'offline']);
+    await open(session);
+    fireEvent.change(box(), { target: { value: ANSWER } });
+    fireEvent.click(send());
+    await tick(22_000);
+    const again = screen.getByRole('button', { name: 'Send again' });
+    again.focus();
+    fireEvent.click(again);
+    expect(send()).toHaveFocus();
+  });
+
   it('reads the state when a delivery gets no answer: the stored answer is Saved, the call is still running, and nothing is sent twice', async () => {
     const session = underway(['drop'], 10_000);
     await open(session);

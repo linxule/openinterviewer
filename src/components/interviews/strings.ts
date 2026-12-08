@@ -2,8 +2,6 @@
 // the interview page. English only in 6.0. A participant's and an
 // interviewer's words are never here: they are the transcript's own.
 
-import { languageName } from '@/lib/i18n/languages';
-
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export const S = {
