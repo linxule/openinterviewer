@@ -1,12 +1,11 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, Outcome, Page, ResearcherScope, Segment, Sheet, SkipLink, TEXT_LINK, TextLink, ThemeChoice, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, Field, Outcome, Page, ResearcherScope, Segment, Sheet, SkipLink, TEXT_LINK, TextLink, ThemeChoice, WordmarkLink, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -55,14 +54,7 @@ function TopBar() {
     <header className="font-sans">
       <Page className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 py-2">
         <nav aria-label={S.places} className="flex items-center gap-x-6">
-          <Link
-            href="/studies"
-            aria-label={S.product}
-            aria-current={pathname === '/studies' ? 'page' : undefined}
-            className="flex min-h-11 items-center md:min-h-10"
-          >
-            <Wordmark />
-          </Link>
+          <WordmarkLink href="/studies" current={pathname === '/studies'} />
           {person?.installationOwner ? (
             <Segment href="/installation" current={pathname === '/installation'} className="text-meta font-semibold text-ink-900">
               {S.installation}

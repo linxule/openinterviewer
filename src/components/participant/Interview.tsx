@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim } from '@/components/ui';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
@@ -29,10 +29,15 @@ function Answer({ text, label, children }: { text: string; label: string; childr
   );
 }
 
+/** Focus is on no control: the page holds it. */
+const onPage = () => document.activeElement === null || document.activeElement === document.body;
+
 /** One notice at most: what stopped the interview, and the one thing to do about it. */
-function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
+function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft, carryOn }: {
   open: Open;
   m: Messages['conversation'];
+  /** The notice's one action, which takes focus when the answer form goes. */
+  carryOn: RefObject<HTMLButtonElement | null>;
   /** The words for asking for the opening once more: nothing has been asked yet. */
   tryAgain: string;
   askAgain: () => void;
@@ -40,10 +45,12 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   hasDraft: boolean;
 }) {
   const { interviewer, notice, turns } = open;
+  // The action is read with what it answers, also when it takes focus as the page opens.
+  const said = useId();
   if (interviewer === 'full') {
     return (
-      <Notice live actions={hasDraft ? undefined : <Button variant="primary" onClick={() => void finish()}>{m.finish}</Button>}>
-        {notice === 'finish-failed' ? m.finishFailed : m.full}
+      <Notice live actions={hasDraft ? undefined : <Button ref={carryOn} variant="primary" aria-describedby={said} onClick={() => void finish()}>{m.finish}</Button>}>
+        <span id={said}>{notice === 'finish-failed' ? m.finishFailed : m.full}</span>
       </Notice>
     );
   }
@@ -51,8 +58,8 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft }: {
   const wait = notice === 'limited' ? m.limited : notice === 'too-long' ? m.tooLong : null;
   if (interviewer === 'no-reply') {
     return (
-      <Notice tone="error" live actions={<Button variant="primary" onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
-        {failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}
+      <Notice tone="error" live actions={<Button ref={carryOn} variant="primary" aria-describedby={said} onClick={askAgain}>{turns.length === 0 ? tryAgain : m.askAgain}</Button>}>
+        <span id={said}>{failed ?? wait ?? (turns.length === 0 ? m.noOpening : m.noReply)}</span>
       </Notice>
     );
   }
@@ -66,14 +73,38 @@ function OpenInterview({ handle, open, conversation }: {
   conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
 }) {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
-  // Send again is replaced by the running send, so focus moves to Send, which
-  // stays drawn and shows it.
+  const { page, turns, outgoing, interviewer } = open;
+
+  // Focus on the page while the interview is open goes to what carries it on.
+  // When only the participant can move it on (no reply, full), the notice's
+  // action (Ask again, Try again, Finish) takes it as it appears; after Ask
+  // again, Try again or Send again, Send takes it, as soon as it is drawn,
+  // showing the running request. Someone reading elsewhere keeps their place.
   const sendButton = useRef<HTMLButtonElement>(null);
+  const carryOn = useRef<HTMLButtonElement>(null);
+  const finishTrigger = useRef<HTMLButtonElement>(null);
+  const stopped = interviewer === 'no-reply' || interviewer === 'full';
+  const formDrawn = turns.length > 0 && !stopped;
+  // A page that opens on a stopped interview hands focus to its action too.
+  const wasStopped = useRef(false);
+  const handBack = useRef(false);
+  useLayoutEffect(() => {
+    if (stopped && !wasStopped.current && onPage()) (carryOn.current ?? finishTrigger.current)?.focus();
+    wasStopped.current = stopped;
+  }, [stopped]);
+  useLayoutEffect(() => {
+    if (!formDrawn || !handBack.current) return;
+    handBack.current = false;
+    if (onPage()) sendButton.current?.focus();
+  }, [formDrawn]);
   const resend = () => {
     sendButton.current?.focus();
     sendAgain();
   };
-  const { page, turns, outgoing, interviewer } = open;
+  const askAgainHere = () => {
+    handBack.current = true;
+    askAgain();
+  };
   const { language } = page;
   const messages = messagesFor(language);
   const m = messages.conversation;
@@ -164,7 +195,7 @@ function OpenInterview({ handle, open, conversation }: {
         ) : null}
       </div>
 
-      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgain} finish={finish} hasDraft={draft.length > 0} />
+      <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgainHere} finish={finish} hasDraft={draft.length > 0} carryOn={carryOn} />
 
       {interviewer === 'full' && draft.length > 0 ? (
         <Field label={messages.interview.responseLabel} voice="words">
@@ -172,7 +203,7 @@ function OpenInterview({ handle, open, conversation }: {
         </Field>
       ) : null}
       {/* Before the first question, and when only the participant can move the interview on (Ask again, or Finish), there is nothing to answer. */}
-      {turns.length === 0 || interviewer === 'full' || interviewer === 'no-reply' ? null : (
+      {!formDrawn ? null : (
         <Ground tone="wash" bleed className="py-6">
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <Field label={messages.interview.responseLabel} voice="words" opens error={tooLong ? m.tooLong : undefined}>
@@ -232,6 +263,7 @@ function OpenInterview({ handle, open, conversation }: {
         {/* Finish is on the page from the first turn; the notice of a full interview carries its own. */}
         {(interviewer === 'full' && !draft.length) || turns.length === 0 ? null : (
           <ConfirmInPlace
+            triggerRef={interviewer === 'full' ? finishTrigger : undefined}
             trigger={m.finish}
             question={m.finishQuestion}
             confirm={m.finish}

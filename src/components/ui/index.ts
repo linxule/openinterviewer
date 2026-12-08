@@ -15,7 +15,7 @@ export { Ground, type GroundProps } from './Ground'
 export { GROUNDS, groundOf, studyGround, nextGround, isGround, type Ground as GroundName } from '@/lib/protocol/ground'
 export { GROUND_COLOURS, GROUND_WORDS } from './grounds'
 export { GroundChoice, type GroundChoiceProps } from './GroundChoice'
-export { Wordmark } from './Wordmark'
+export { Wordmark, WordmarkLink } from './Wordmark'
 export { Segment, type Destination, type SegmentProps } from './Segment'
 export { QuoteMark } from './Quote'
 

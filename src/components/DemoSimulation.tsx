@@ -1,8 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import Link from 'next/link';
-import { Button, Page, Segment, TextLink, ThemeChoice, Wordmark, useFocusNext } from '@/components/ui';
+import { Button, Page, Segment, TextLink, ThemeChoice, WordmarkLink, useFocusNext } from '@/components/ui';
 import { DemoParticipant } from './demo/Participant';
 import { DemoResearcher } from './demo/Researcher';
 import { useDemo, type DemoFocus, type DemoSession, type DemoSide } from './demo/useDemo';
@@ -65,9 +64,7 @@ function DemoBar({ demo }: { demo: DemoSession }) {
     <header className="shrink-0 font-sans">
       <Page className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-0 py-1.5">
         <div className="flex flex-wrap items-center gap-x-4">
-          <Link href="/" prefetch={false} aria-label="OpenInterviewer" className="flex min-h-11 items-center md:min-h-10">
-            <Wordmark />
-          </Link>
+          <WordmarkLink href="/" prefetch={false} />
           <p className="text-meta text-ink-500">Scripted demo · nothing leaves this tab</p>
         </div>
         {/* How the visitor is looking (which side, which theme) is drawn as segments; what they can do, as links. */}

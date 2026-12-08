@@ -78,6 +78,24 @@ const GROUND_LAW = {
     'A study’s colour comes through the frame parts: StudyFrame, PaperFrame, ParticipantPage, Ground or StudyRow (docs/design/DIRECTION.md).',
 };
 
+// A link outside the parts takes a part's look: an `<a>` or a `<Link>` in a
+// screen carries TEXT_LINK, QUIET_LINK or PRIMARY_LINK, or is a part (TextLink,
+// InlineLink, WordmarkLink, RegisterRow...). Without it a bare link would pass
+// the look law above while looking like nothing.
+const LINK_LAW = {
+  selector:
+    "JSXOpeningElement[name.name=/^(a|Link)$/]:not(:has(JSXAttribute[name.name='className'] Identifier[name=/^(TEXT_LINK|QUIET_LINK|PRIMARY_LINK)$/]))",
+  message:
+    'A link takes its look from a part: TextLink, InlineLink, WordmarkLink, RegisterRow, or TEXT_LINK, QUIET_LINK or PRIMARY_LINK on an <a> or Link (docs/design/SYSTEM.md, Laws).',
+};
+
+// The link law reads the name `Link`, so next/link is always imported by it.
+const LINK_NAME_LAW = {
+  selector:
+    "ImportDeclaration[source.value='next/link'] > :matches(ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier[imported.name='default'])[local.name!='Link']",
+  message: 'Import next/link as Link, so the link law reads it (docs/design/SYSTEM.md, Laws).',
+};
+
 // A study is one colour everywhere because one function decides it. Calling
 // the id's colour directly skips the study's own choice.
 const STUDY_GROUND = 'src/lib/protocol/ground.ts';
@@ -109,7 +127,7 @@ function syntaxRule(file) {
       { selector: `Literal[value=/${regex}/]`, message },
       { selector: `TemplateElement[value.raw=/${regex}/]`, message },
     ]),
-    ...(file.startsWith(UI) ? [] : [GROUND_LAW]),
+    ...(file.startsWith(UI) ? [] : [GROUND_LAW, LINK_LAW, LINK_NAME_LAW]),
     ...(file === STUDY_GROUND ? [] : [STUDY_GROUND_LAW]),
   ];
 }

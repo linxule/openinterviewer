@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { cn } from '@/lib/cn'
 import { QuoteMark } from './Quote'
 
@@ -28,5 +29,30 @@ export function Wordmark({ size = 'bar', className }: WordmarkProps) {
       <QuoteMark size="sans" />
       <span>OpenInterviewer</span>
     </span>
+  )
+}
+
+export interface WordmarkLinkProps {
+  href: string
+  /** This is the page the mark leads to. */
+  current?: boolean
+  prefetch?: boolean
+}
+
+/**
+ * The mark as the way home: the one link that takes no action look, since the
+ * product's name is not an action. Named for a screen reader by the name it shows.
+ */
+export function WordmarkLink({ href, current = false, prefetch }: WordmarkLinkProps) {
+  return (
+    <Link
+      href={href}
+      prefetch={prefetch}
+      aria-label="OpenInterviewer"
+      aria-current={current ? 'page' : undefined}
+      className="inline-flex min-h-11 items-center md:min-h-10"
+    >
+      <Wordmark />
+    </Link>
   )
 }

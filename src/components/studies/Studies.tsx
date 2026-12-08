@@ -178,15 +178,10 @@ function CreateProject({ port, first, onCreated, onSignedOut, onCheck }: {
   const fieldId = useId();
   const field = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const focusNext = useRef<'field' | 'trigger' | null>(null);
   const failureRef = useRef<HTMLDivElement>(null);
   const focusFailure = useFocusNext((_: 'failure') => failureRef.current);
 
-  useEffect(() => {
-    if (focusNext.current === 'field') field.current?.focus();
-    if (focusNext.current === 'trigger') trigger.current?.focus();
-    focusNext.current = null;
-  }, [open]);
+  const focusOpening = useFocusNext((which: 'field' | 'trigger') => (which === 'field' ? field.current : trigger.current));
 
   if (!open) {
     return (
@@ -196,7 +191,7 @@ function CreateProject({ port, first, onCreated, onSignedOut, onCheck }: {
         variant="text"
         className="-ml-1"
         onClick={() => {
-          focusNext.current = 'field';
+          focusOpening('field');
           setOpen(true);
         }}
       >
@@ -206,7 +201,7 @@ function CreateProject({ port, first, onCreated, onSignedOut, onCheck }: {
   }
 
   const close = () => {
-    focusNext.current = 'trigger';
+    focusOpening('trigger');
     setOpen(false);
     setName('');
     setFailure(null);
