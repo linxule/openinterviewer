@@ -27,7 +27,7 @@ const PROTOCOL: DemoProtocol = {
     },
     es: {
       clauses: [
-        'Este estudio pregunta por qué guardamos artículos y qué ocurre cuando volvemos a ellos.',
+        'Este estudio analiza por qué las personas guardan artículos y qué ocurre cuando vuelven a ellos.',
         'Participar es tu decisión. Puedes terminar en cualquier momento o salir y borrar tus respuestas.',
         'En esta demostración, tus elecciones se quedan en esta pestaña. No se envían y se borran al recargar la página.',
       ],
@@ -46,8 +46,8 @@ const PROTOCOL: DemoProtocol = {
   instructions: 'Ask about one saved article. Follow what the participant says before moving on. Ask one question at a time.',
   thankYou: {
     en: 'Thank you for sharing how you decide what to read and what to leave behind.',
-    es: 'Gracias por contarnos cómo decides qué leer y qué dejar para otro momento.',
-    zh: '感谢你分享自己如何决定读哪些文章、放下哪些文章。',
+    es: 'Gracias por contarnos cómo decides qué leer y qué dejar de lado.',
+    zh: '感谢你分享自己如何决定读哪些文章、不读哪些文章。',
   },
   codebook: [
     'Re-entry cost',

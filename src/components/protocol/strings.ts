@@ -3,17 +3,15 @@
 // Participant words are never here: they are the study's own, or come from
 // the protocol's starting texts.
 
-import { LANGUAGE_ENGLISH_NAMES, type InterviewLanguage } from '@/lib/i18n/languages';
+import { languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { Job } from '@/lib/protocol/types';
 import type { GuideItem } from '@/lib/protocol/types';
 import type { VoiceInputMode } from '@/types';
 
-const languageName = (language: InterviewLanguage) => LANGUAGE_ENGLISH_NAMES[language].replace(/ \(.*\)$/, '');
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export const S = {
   heading: 'Protocol',
-  languageName,
 
   version: {
     notSaved: 'Not saved yet',
@@ -162,7 +160,7 @@ export const S = {
     title: 'About this study',
     intro: 'Given to the interviewer and to readings. Participants see only the name, as the consent page heading.',
     name: 'Study name',
-    colour: 'Colour',
+    color: 'Color',
     researchQuestion: 'Research question',
     description: 'Description',
     topics: 'Topics',

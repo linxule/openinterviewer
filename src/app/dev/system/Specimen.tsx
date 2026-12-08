@@ -210,7 +210,7 @@ const SHELF = [
 
 function GroundChoiceDemo() {
   const [ground, setGround] = useState<GroundName>(CLASSROOM)
-  return <GroundChoice legend="Colour" value={ground} onChange={setGround} className="mt-6" />
+  return <GroundChoice legend="Color" value={ground} onChange={setGround} className="mt-6" />
 }
 
 function Parts() {
@@ -490,7 +490,7 @@ function Parts() {
           </ConfirmInPlace>
         </Part>
 
-        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said inside a heavy dashed outline: nobody stands behind it yet.">
+        <Part name="Disclosure and PaperFrame" use="The participant’s page inside a researcher’s screen stays Paper, in a frame of the study’s colour. What a participant is told about the interview is said beside a heavy dashed margin bar: nobody has stood behind it yet.">
           <Sheet ground={CLASSROOM} className="max-w-[28rem] space-y-4">
             <Disclosure>This is a practice interview. It uses the study’s model and won’t appear in Interviews.</Disclosure>
             <PaperFrame label="What a participant reads" aside="English">

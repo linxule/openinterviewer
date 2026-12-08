@@ -1,8 +1,7 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Coordinate, Empty, ENDING_WORDS, Facts, Register, RegisterRow, SearchField, StudyFrame, Time, Verbatim, type StudyFrameProps } from '@/components/ui';
+import { Button, Empty, ENDING_WORDS, Register, RegisterRow, SaidRow, SearchField, StudyFrame, Time, type StudyFrameProps } from '@/components/ui';
 import type { InterviewListItem, SearchMatch } from '@/lib/storage/methods';
 import { MAX_SEARCH_CHARS } from '@/lib/reading/locate';
 import { listAllInterviews, type InterviewsPort } from './port';
@@ -114,9 +113,9 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
             <>
               <Button variant="text" className="-ml-1" onClick={clear}>{S.list.clear}</Button>
               {matches.length > 0 ? (
-                <ul aria-label={S.list.matchesLabel} className="mt-2">
+                <Register label={S.list.matchesLabel} className="mt-2">
                   {matches.map((match) => <MatchRow key={match.interview.id} match={match} href={`${href}/${match.interview.number}`} />)}
-                </ul>
+                </Register>
               ) : null}
             </>
           ) : (
@@ -147,48 +146,30 @@ export function InterviewsList({ frame, port, href }: InterviewsListProps) {
 function MatchRow({ match, href }: { match: Match; href: string }) {
   const { interview } = match;
   return (
-    <li className="py-3 font-sans">
-      <Link href={href} className="group flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-        <span className="text-body font-medium text-ink-900 group-hover:text-action">{S.interview(interview.number)}</span>
-        <Facts
-          items={[
-            <Time key="at" at={interview.completedAt} />,
-            endingWords(interview),
-            match.byNumber ? S.list.byNumber : null,
-            match.reference ? S.list.byReference(match.reference) : null,
-          ]}
-        />
-      </Link>
+    <RegisterRow
+      href={href}
+      title={S.interview(interview.number)}
+      facts={[
+        <Time key="at" at={interview.completedAt} />,
+        endingWords(interview),
+        match.byNumber ? S.list.byNumber : null,
+        match.reference ? S.list.byReference(match.reference) : null,
+      ]}
+    >
       {match.said.length > 0 ? (
-        <ul className="mt-2 space-y-2">
-          {match.said.map((found, index) => {
-            const { excerpt } = found;
-            const words = (
-              <>
-                {excerpt.cutBefore ? `${S.list.cut} ` : null}{excerpt.before}
-                <strong className="font-semibold text-ink-900 group-hover/said:text-action">{excerpt.found}</strong>
-                {excerpt.after}{excerpt.cutAfter ? ` ${S.list.cut}` : null}
-              </>
-            );
-            return (
-              <li key={index}>
-                <Link href={`${href}#turn-${found.turn}`} className="group/said grid grid-cols-[3rem_minmax(0,1fr)] items-baseline">
-                  <Coordinate>{S.list.said(found.turn)}</Coordinate>
-                  {/* A participant's words keep their voice; an interviewer's are the interface's. */}
-                  {found.role === 'participant' ? (
-                    <Verbatim as="span" size="prose" className="max-w-measure text-ink-700 group-hover/said:text-action">{words}</Verbatim>
-                  ) : (
-                    <span className="max-w-measure text-body text-ink-500 group-hover/said:text-action">{words}</span>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
+        <ul className="mb-3 space-y-1">
+          {match.said.map(({ excerpt, turn, role }, index) => (
+            <SaidRow key={index} href={`${href}#turn-${turn}`} turn={S.list.said(turn)} speaker={role}>
+              {excerpt.cutBefore ? `${S.list.cut} ` : null}{excerpt.before}
+              <strong className="font-semibold text-ink-900">{excerpt.found}</strong>
+              {excerpt.after}{excerpt.cutAfter ? ` ${S.list.cut}` : null}
+            </SaidRow>
+          ))}
           {match.timesSaid > match.said.length ? (
-            <li className="pl-12 text-meta text-ink-500">{S.list.more(match.timesSaid - match.said.length)}</li>
+            <li className="pl-15 font-sans text-meta text-ink-500">{S.list.more(match.timesSaid - match.said.length)}</li>
           ) : null}
         </ul>
       ) : null}
-    </li>
+    </RegisterRow>
   );
 }

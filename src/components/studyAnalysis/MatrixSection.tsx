@@ -1,8 +1,7 @@
 'use client';
 
 import { codeLabel } from '@/components/passages/shown';
-import { Code as CodePart, Section } from '@/components/ui';
-import { cn } from '@/lib/cn';
+import { Button, Code as CodePart, Section } from '@/components/ui';
 import type { Code } from '@/lib/protocol/types';
 import type { CodeRow, InterviewPassages } from '@/lib/reading/passages';
 import { codeFilterKey } from './CodesSection';
@@ -29,7 +28,7 @@ export function MatrixSection({
 
   return (
     <Section id="matrix" title={S.matrix.title} intro={S.matrix.intro}>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full border-collapse text-left font-sans text-meta">
           <thead>
             <tr className="text-ink-500">
@@ -40,13 +39,8 @@ export function MatrixSection({
                 {S.matrix.interviewsColumn}
               </th>
               {interviews.map((interview) => (
-                <th
-                  key={interview.interviewId}
-                  scope="col"
-                  aria-label={S.interviewName(interview.number)}
-                  className="whitespace-nowrap px-2.5 py-2.5 text-right font-mono text-[12px] font-medium text-ink-700"
-                >
-                  {S.interviewShort(interview.number)}
+                <th key={interview.interviewId} scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold text-ink-900">
+                  {S.interviewName(interview.number)}
                 </th>
               ))}
             </tr>
@@ -60,22 +54,15 @@ export function MatrixSection({
               return (
                 <tr key={key} className="align-middle">
                   <th scope="row" className="py-2.5 pr-4 font-normal">
-                    <button
-                      type="button"
-                      onClick={() => onSelectCell(key, null)}
-                      className={cn(
-                        'min-h-11 text-left underline-offset-4 hover:underline md:min-h-8',
-                        isRowSelected && 'underline decoration-2',
-                      )}
-                    >
+                    <Button variant="text" aria-pressed={isRowSelected} onClick={() => onSelectCell(key, null)} className="justify-start text-left md:min-h-8">
                       {rendered ? (
                         <CodePart label={rendered.label} proposed={rendered.proposed} />
                       ) : (
                         <span className="text-ink-500">{S.noCode}</span>
                       )}
-                    </button>
+                    </Button>
                   </th>
-                  <td className="px-3 py-2.5 text-right font-mono text-ink-700" data-matrix-interviews={key}>
+                  <td className="px-3 py-2.5 text-right tabular-nums text-ink-700" data-matrix-interviews={key}>
                     {row.interviews}
                   </td>
                   {row.cells.map((cell, columnIndex) => {
@@ -85,23 +72,19 @@ export function MatrixSection({
                     return (
                       <td key={interview.interviewId} className="px-1.5 py-1.5 text-right">
                         {count > 0 ? (
-                          <button
-                            type="button"
+                          <Button
+                            variant="text"
                             aria-label={S.matrix.cellLabel(plainName, interview.number, count)}
+                            aria-pressed={isCellSelected}
                             onClick={() => onSelectCell(key, interview.interviewId)}
-                            className={cn(
-                              'inline-flex min-h-11 min-w-11 items-center justify-end px-1.5 font-mono font-semibold text-ink-900 underline decoration-1 underline-offset-4 md:min-h-8 md:min-w-8',
-                              isCellSelected && 'bg-ink-900 text-paper-0 no-underline',
-                            )}
+                            className="min-w-11 justify-end tabular-nums md:min-h-8 md:min-w-8"
                           >
                             {count}
-                          </button>
+                          </Button>
                         ) : (
-                          <span
-                            aria-label={S.matrix.cellLabel(plainName, interview.number, 0)}
-                            className="inline-block px-1.5 font-mono text-ink-400"
-                          >
-                            ·
+                          <span className="inline-block px-1 text-ink-400">
+                            <span aria-hidden="true">·</span>
+                            <span className="sr-only">{S.matrix.cellLabel(plainName, interview.number, 0)}</span>
                           </span>
                         )}
                       </td>

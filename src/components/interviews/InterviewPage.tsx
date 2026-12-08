@@ -1,8 +1,7 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, ConfirmInPlace, Mark, StudyFrame, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
+import { Button, ConfirmInPlace, InlineLink, Mark, StudyFrame, TextLink, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
 import { Memos } from '@/components/memos/Memos';
 import { MarkingTurn } from '@/components/passages/MarkingTurn';
 import { PassageIndex } from '@/components/passages/PassageIndex';
@@ -258,7 +257,6 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   const position = numbers.indexOf(number);
   const previous = position > 0 ? numbers[position - 1] : null;
   const next = position !== -1 && position < numbers.length - 1 ? numbers[position + 1] : null;
-  const neighbour = 'inline-flex min-h-11 items-center px-1 font-sans text-meta text-action underline-offset-4 hover:underline md:min-h-9';
 
   const stored = page.status === 'found' ? page.transcript : null;
   const language = stored?.kind === 'turns' ? stored.language : stored?.kind === 'v5' ? stored.record.interviewLanguage : undefined;
@@ -290,8 +288,8 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
       {...frame}
       actions={previous !== null || next !== null ? (
         <>
-          {previous !== null ? <Link href={`${href}/${previous}`} aria-label={S.page.previousLabel(previous)} className={neighbour}>{S.page.previous}</Link> : null}
-          {next !== null ? <Link href={`${href}/${next}`} aria-label={S.page.nextLabel(next)} className={neighbour}>{S.page.next}</Link> : null}
+          {previous !== null ? <TextLink href={`${href}/${previous}`} aria-label={S.page.previousLabel(previous)}>{S.page.previous}</TextLink> : null}
+          {next !== null ? <TextLink href={`${href}/${next}`} aria-label={S.page.nextLabel(next)}>{S.page.next}</TextLink> : null}
         </>
       ) : undefined}
     >
@@ -299,13 +297,13 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
         {page.status === 'loading' ? null : page.status === 'deleted' ? (
           <p data-deleted="" tabIndex={-1} className="font-sans text-body text-ink-900">
             {S.page.delete.deleted(number)}{' '}
-            <Link href={href} className="text-action underline-offset-4 hover:underline">{S.page.all}</Link>
+            <InlineLink href={href}>{S.page.all}</InlineLink>
           </p>
         ) : page.status !== 'found' ? (
           <p className="font-sans text-body text-ink-900">
             {page.status === 'not-found' ? S.page.notFound(number) : S.load[page.status]}{' '}
             {page.status === 'not-found'
-              ? <Link href={href} className="text-action underline-offset-4 hover:underline">{S.page.all}</Link>
+              ? <InlineLink href={href}>{S.page.all}</InlineLink>
               : <Button variant="text" onClick={() => void load()}>{S.tryAgain}</Button>}
           </p>
         ) : (
@@ -373,7 +371,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                             data-mark-turn={turn}
                             aria-label={selected ? P.mark.openSelectedIn(turn) : P.mark.openIn(turn)}
                             onClick={() => startMarking(turn, entry.text)}
-                            className="-ml-1 text-ink-500 hover:text-action focus-visible:text-action"
+                            className="-ml-1"
                           >
                             {selected ? P.mark.openSelected : P.mark.open}
                           </Button>

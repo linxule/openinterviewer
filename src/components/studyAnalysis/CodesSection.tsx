@@ -167,13 +167,9 @@ export function CodesSection({
               <li key={code.id} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onSelectCode(`codeId:${code.id}`)}
-                      className="text-left underline-offset-4 hover:underline"
-                    >
+                    <Button variant="text" onClick={() => onSelectCode(`codeId:${code.id}`)} className="justify-start text-left">
                       <CodePart label={code.label} />
-                    </button>
+                    </Button>
                     <Facts items={[S.codes.addedBy(addedBy)]} />
                   </div>
                   {code.definition ? (
@@ -195,13 +191,9 @@ export function CodesSection({
           <ul>
             {proposedRows.map((entry) => (
               <li key={entry.key} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5">
-                <button
-                  type="button"
-                  onClick={() => onSelectCode(entry.key)}
-                  className="text-left underline-offset-4 hover:underline"
-                >
+                <Button variant="text" onClick={() => onSelectCode(entry.key)} className="justify-start text-left">
                   <CodePart label={entry.label} proposed />
-                </button>
+                </Button>
                 <div className="flex flex-wrap items-baseline gap-x-4">
                   <span className="text-meta text-ink-500">
                     {S.codes.interviewsCount(entry.interviews, totalInterviews)}

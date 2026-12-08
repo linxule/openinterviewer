@@ -3,6 +3,7 @@ import type { GuideItem } from '@/lib/protocol/types';
 import type { InterviewListItem, Transcript } from '@/lib/storage/methods';
 import type { ProfileFieldStatus } from '@/types';
 import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
+import { languageName } from '@/lib/i18n/languages';
 import { S } from './strings';
 
 export interface InterviewFactsProps {
@@ -51,7 +52,7 @@ export function InterviewFacts({ interview, transcript, guide }: InterviewFactsP
             items={[
               S.v5.kept,
               <>{S.v5.saved} <Time at={record.completedAt} /></>,
-              record.interviewLanguage ? S.languageName(record.interviewLanguage) : null,
+              record.interviewLanguage ? languageName(record.interviewLanguage) : null,
             ]}
           />
         </p>
@@ -94,7 +95,7 @@ export function InterviewFacts({ interview, transcript, guide }: InterviewFactsP
             interview.ended ? ENDING_WORDS[interview.ended.how] : S.endingUnknown,
             <Time key="at" at={interview.completedAt} />,
             minutes > 0 ? S.page.minutes(minutes) : null,
-            S.languageName(transcript.language),
+            languageName(transcript.language),
             S.page.version(transcript.revision),
           ]}
         />

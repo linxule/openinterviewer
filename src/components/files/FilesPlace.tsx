@@ -7,22 +7,19 @@ import {
   ConfirmInPlace,
   Empty,
   Facts,
-  Gap,
   Ground,
   Label,
   Notice,
   PageHeading,
-  PaperFrame,
   Section,
   StudyFrame,
   TextLink,
   useFocusNext,
-  Verbatim,
   VersionLine,
   type StudyFrameProps,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
+import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Person } from '@/lib/people/types';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
 import type { StudyRevision } from '@/lib/protocol/types';
@@ -34,7 +31,8 @@ import {
   type FilesPort,
   type StudyFound,
 } from './port';
-import { languageDisplayName, S } from './strings';
+import { ConsentPage, Preview } from '@/components/protocol/ParticipantPages';
+import { S } from './strings';
 
 /** Preload protocols for up to this many versions immediately; older ones load when asked. */
 const PRELOAD_VERSIONS_LIMIT = 10;
@@ -637,41 +635,9 @@ function FilesPlaceBody({
                             {S.consent.hidePreview}
                           </Button>
                         </div>
-                        <PaperFrame
-                          label={S.consent.previewFrameLabel(viewedConsent.revision)}
-                          aside={languageDisplayName(viewedConsent.language)}
-                        >
-                          <div lang={LANGUAGE_TAGS[viewedPage.language]} className="space-y-6">
-                            <div className="space-y-2">
-                              {viewedPage.label !== null ? (
-                                <Label>{viewedPage.label}</Label>
-                              ) : (
-                                <Gap lang="en">{S.consent.gapLabel(viewedPage.language)}</Gap>
-                              )}
-                              <Verbatim as="h2" size="display" className="text-ink-900">
-                                {viewedPage.name}
-                              </Verbatim>
-                            </div>
-                            {viewedPage.blocks.map((block, idx) =>
-                              block !== null ? (
-                                <Verbatim key={idx} size="prose" className="whitespace-pre-wrap text-ink-700">
-                                  {block}
-                                </Verbatim>
-                              ) : (
-                                <Gap key={idx} lang="en">
-                                  {S.consent.gapBlock(viewedPage.language, idx + 1)}
-                                </Gap>
-                              ),
-                            )}
-                            {viewedPage.acceptLabel !== null ? (
-                              <p className="flex min-h-11 items-center justify-center bg-action px-4 text-center font-sans text-body font-bold text-paper-1 md:min-h-10">
-                                {viewedPage.acceptLabel}
-                              </p>
-                            ) : (
-                              <Gap lang="en">{S.consent.gapAccept(viewedPage.language)}</Gap>
-                            )}
-                          </div>
-                        </PaperFrame>
+                        <Preview title={S.consent.previewFrameLabel(viewedConsent.revision)} language={viewedConsent.language}>
+                          <ConsentPage page={viewedPage} heading="h2" />
+                        </Preview>
                       </div>
                     ) : null}
                   </li>

@@ -1,5 +1,5 @@
 // Atoms
-export { Button, PRIMARY_LINK, PRIMARY_LOOK, QUIET_LINK, TextLink, type ButtonProps } from './Button'
+export { Button, InlineLink, PRIMARY_LINK, PRIMARY_LOOK, QUIET_LINK, SkipLink, TEXT_LINK, TextLink, type ButtonProps } from './Button'
 export { Label } from './Label'
 export { Coordinate } from './Coordinate'
 export { Verbatim, type VerbatimProps } from './Verbatim'
@@ -16,6 +16,7 @@ export { GROUNDS, groundOf, studyGround, nextGround, isGround, type Ground as Gr
 export { GROUND_COLOURS, GROUND_WORDS } from './grounds'
 export { GroundChoice, type GroundChoiceProps } from './GroundChoice'
 export { Wordmark } from './Wordmark'
+export { Segment, type Destination, type SegmentProps } from './Segment'
 export { QuoteMark } from './Quote'
 
 // Writing
@@ -40,6 +41,7 @@ export {
   PersonLine,
   Register,
   RegisterRow,
+  SaidRow,
   Shelf, StudyRow,
   Empty,
   LinkLine,
@@ -49,6 +51,7 @@ export {
   type PersonLineProps,
   type RegisterProps,
   type RegisterRowProps,
+  type SaidRowProps,
   type StudyRowProps,
   type EmptyProps,
   type LinkLineProps,

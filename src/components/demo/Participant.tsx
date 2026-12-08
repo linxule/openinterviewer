@@ -4,12 +4,12 @@ import {
   Sheet, Shelf, StudyRow, Transcript, Turn, Verbatim, studyGround,
 } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
-import { DemoConsent } from './Consent';
+import { ConsentPage } from '@/components/protocol/ParticipantPages';
 import { DemoKept } from './Kept';
 import { runChoices, runTurns } from './run';
 import { QUESTION_COUNT } from './script';
 import { DEMO_SCRIPTS } from './scripts';
-import { LANGUAGE_CHOICES, THANK_YOU_HEADINGS } from './study';
+import { consentView, LANGUAGE_CHOICES, THANK_YOU_HEADINGS } from './study';
 import type { DemoSession } from './useDemo';
 
 export function DemoParticipant({ demo }: { demo: DemoSession }) {
@@ -71,7 +71,7 @@ function ParticipantSide({ demo }: { demo: DemoSession }) {
               <Choice legend="Language" value={language} options={LANGUAGE_CHOICES} onChange={demo.setLanguage} />
               <p className="text-meta text-ink-500">The scripted conversation is in English.</p>
             </div>
-            <DemoConsent protocol={protocol} language={language} onAccept={demo.startInterview} />
+            <ConsentPage page={consentView(protocol, language)} heading="h1" onAccept={demo.startInterview} />
           </>
         ) : null}
         {view === 'interview' || view === 'complete' ? <Conversation demo={demo} /> : null}

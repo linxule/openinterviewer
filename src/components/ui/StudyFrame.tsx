@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn'
 import { studyGround, type Ground } from '@/lib/protocol/ground'
 import { QuoteMark } from './Quote'
 import { Verbatim } from './Verbatim'
+import { Segment } from './Segment'
 import { PLACES, STUDY_STATE_WORDS, type Place } from './words'
 
 export interface PageHeadingProps {
@@ -140,22 +141,17 @@ export function StudyFrame({
         )}
         <nav aria-label="Study" className={cover ? 'mt-8 sm:mt-12' : 'mt-4 sm:mt-6'}>
           <ul className="flex flex-wrap gap-x-6 gap-y-1">
-            {places.map((item) => {
-              const current = item.id === place
-              const itemProps = {
-                'aria-current': current ? 'page' as const : undefined,
-                className: 'segment pb-1 text-place font-medium text-ink-900 aria-[current=page]:text-study-name',
-              }
-              return (
-                <li key={item.id}>
-                  {onSelectPlace ? (
-                    <button type="button" onClick={() => onSelectPlace(item.id)} {...itemProps}>{item.label}</button>
-                  ) : (
-                    <Link href={`/studies/${studyId}${item.segment}`} {...itemProps}>{item.label}</Link>
-                  )}
-                </li>
-              )
-            })}
+            {places.map((item) => (
+              <li key={item.id}>
+                <Segment
+                  {...(onSelectPlace ? { onSelect: () => onSelectPlace(item.id) } : { href: `/studies/${studyId}${item.segment}` })}
+                  current={item.id === place}
+                  className="pb-1 text-place font-medium text-ink-900 aria-[current=page]:text-study-name"
+                >
+                  {item.label}
+                </Segment>
+              </li>
+            ))}
           </ul>
         </nav>
       </header>

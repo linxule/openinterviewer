@@ -62,22 +62,22 @@ describe('DemoSimulation', () => {
     pick(study);
     expect(screen.getByRole('heading', { level: 1, name })).toHaveFocus();
     expect(container.querySelector('[data-participant]')).toHaveAttribute('data-ground', ground);
-    expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('I agree — start interview');
+    expect(screen.getByRole('button', { name: 'I agree — start interview' })).toBeInTheDocument();
     expect(kept()).toHaveTextContent(`Nothing is kept yet. The record starts when ${participant} agrees on the consent page.`);
     expect(screen.getByRole('group', { name: 'Demo perspective' })).toContainElement(
-      screen.getByRole('button', { name: 'Participant side', current: true }),
+      screen.getByRole('button', { name: 'Participant side', current: 'page' }),
     );
 
-    select('中文');
+    select('简体中文');
     expect(screen.getByText(clause)).toBeInTheDocument();
-    expect(screen.getByTestId('demo-consent-accept')).toHaveTextContent('我同意，开始访谈');
+    expect(screen.getByRole('button', { name: '我同意，开始访谈' })).toBeInTheDocument();
     select('Español');
     expect(screen.getByText(/Participar es tu decisión/)).toBeInTheDocument();
     click('Acepto — iniciar la entrevista');
 
     expect(screen.getByRole('status')).toHaveTextContent('Question 1 of 3');
     expect(screen.getByRole('group', { name: `Choose ${participant}’s answer` })).toHaveFocus();
-    expect(kept()).toHaveTextContent('Consent in Español');
+    expect(kept()).toHaveTextContent('Consent in Spanish');
     expect(screen.queryByTestId('demo-finish-early')).not.toBeInTheDocument();
 
     click('Reset demo');
@@ -168,7 +168,7 @@ describe('DemoSimulation', () => {
     expect(kept()).toHaveTextContent('Maya’s answers were deleted. The study keeps nothing from this interview.');
     switchSide('researcher');
     place('Interviews');
-    expect(within(screen.getByRole('list', { name: 'Kept interviews' })).getAllByRole('button')).toHaveLength(3);
+    expect(within(screen.getByRole('list', { name: 'Interviews' })).getAllByRole('button')).toHaveLength(3);
     place('Files');
     expect(screen.getByLabelText('transcripts.md preview')).not.toHaveTextContent('4f8a2c91');
 
@@ -191,25 +191,25 @@ describe('DemoSimulation', () => {
     expect(screen.getByText(/3 complete/)).toBeInTheDocument();
     expect(screen.getByText('Taking participants')).toBeInTheDocument();
 
-    click('Pause collection');
+    click('Pause new interviews');
     expect(screen.getByText('Paused')).toBeInTheDocument();
-    expect(screen.getByText('Collection paused.')).toHaveFocus();
-    click('Resume collection');
-    expect(screen.getByText('Collection resumed.')).toHaveFocus();
+    expect(screen.getByText('New interviews are paused.')).toHaveFocus();
+    click('Take participants again');
+    expect(screen.getByText('Taking participants again.')).toHaveFocus();
 
     click('Take Interview 4 as participant');
-    expect(screen.getByTestId('demo-consent-accept')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I agree — start interview' })).toBeInTheDocument();
     switchSide('researcher');
     expect(screen.getByText('Reader panel')).toBeInTheDocument();
-    click('Create participant link');
+    click('Make a link');
     expect(screen.getByDisplayValue('https://demo.example/p/reader-panel-2')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: /copy this participant link now/i })).toHaveFocus();
     click('Open as participant');
-    expect(screen.getByTestId('demo-consent-accept')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I agree — start interview' })).toBeInTheDocument();
     switchSide('researcher');
     click('Done');
     expect(screen.queryByDisplayValue('https://demo.example/p/reader-panel-2')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create participant link' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Make a link' })).toHaveFocus();
     expect(screen.getByText('Reader panel 2')).toBeInTheDocument();
   });
 
@@ -220,7 +220,7 @@ describe('DemoSimulation', () => {
     place('Protocol');
     expect(screen.getByRole('heading', { level: 1, name: 'Protocol' })).toHaveFocus();
     const preview = screen.getByRole('region', { name: 'What a participant reads' });
-    select('中文');
+    select('简体中文');
     expect(preview).toHaveTextContent('我同意，开始访谈');
     select('English');
 
@@ -232,8 +232,8 @@ describe('DemoSimulation', () => {
     expect(preview).toHaveTextContent(newClause);
     select('Cobalt');
     expect(container.querySelector('[data-study]')).toHaveAttribute('data-ground', 'cobalt');
-    click('Save version');
-    expect(screen.getByText('Saved as version 2.')).toHaveFocus();
+    click('Save');
+    expect(screen.getByText('Saved as version 2. Anyone opening the participant link now will see this version.')).toHaveFocus();
 
     switchSide('participant');
     expect(screen.getByText(newClause)).toBeInTheDocument();
@@ -281,14 +281,14 @@ describe('DemoSimulation', () => {
     const search = screen.getByRole('searchbox', { name: 'Search interviews' });
     for (const query of ['4', 'Interview 4', 'Maya', '4f8a2c91', 'which project it was for']) {
       fireEvent.change(search, { target: { value: query } });
-      const matches = within(screen.getByRole('list', { name: 'Kept interviews' })).getAllByRole('button');
+      const matches = within(screen.getByRole('list', { name: 'Interviews' })).getAllByRole('button');
       expect(matches).toHaveLength(1);
       expect(matches[0]).toHaveTextContent('Interview 4 · Maya');
     }
     click(/Interview 4 · Maya/);
     expect(screen.getByText('Marked by Ana Silva:')).toBeInTheDocument();
     expect(screen.getByText('Suggested passage:')).toBeInTheDocument();
-    click('Keep suggestion');
+    click('Keep');
     expect(screen.getByText('Kept by Ana Silva:')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo keep' })).toHaveFocus();
     const text = 'Compare this note with the engineer’s incident cue.';
@@ -297,14 +297,14 @@ describe('DemoSimulation', () => {
     expect(screen.getByTestId('demo-progress')).toHaveTextContent('Interview complete');
     switchSide('researcher');
     expect(screen.getByRole('textbox', { name: 'Memo' })).toHaveValue(text);
-    click('Add memo');
-    expect(screen.getByText('Memo added.')).toHaveFocus();
+    click('Add a memo');
+    expect(screen.getByText('Memo saved.')).toHaveFocus();
     expect(screen.getByText(text)).toBeInTheDocument();
 
     place('Analysis');
     expect(screen.getByText('Supporting passages from 3 of 4 interviews')).toBeInTheDocument();
     expect(screen.getAllByText('Supporting passages from 2 of 4 interviews')).toHaveLength(2);
-    const matrix = screen.getByRole('table', { name: 'Code-by-interview matrix' });
+    const matrix = screen.getByRole('table', { name: 'Codes across interviews' });
     expect(within(matrix).getByRole('rowheader', { name: 'Reading cue' })).toBeInTheDocument();
     const proposed = within(matrix).getByRole('row', { name: /Intent at save time/ });
     expect(within(proposed).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['0', '0', '0', '1']);
@@ -327,7 +327,7 @@ describe('DemoSimulation', () => {
     place('Interviews');
     click(/Interview 4 · Maya/);
     click('Undo keep');
-    expect(screen.getByRole('button', { name: 'Keep suggestion' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Keep' })).toHaveFocus();
     expect(screen.getByText('Suggested passage:')).toBeInTheDocument();
     place('Analysis');
     expect(screen.queryByRole('rowheader', { name: /Intent at save time/ })).not.toBeInTheDocument();
@@ -468,20 +468,20 @@ describe('DemoSimulation', () => {
     beginInterview();
     choose('project');
     switchSide('researcher');
-    click('Create participant link');
+    click('Make a link');
     click('Open as participant');
     expect(kept()).toHaveTextContent('Nothing is kept yet.');
     select('Español');
     click('Acepto — iniciar la entrevista');
     expect(screen.getByRole('status')).toHaveTextContent('Question 1 of 3');
     expect(screen.getByRole('status')).not.toHaveTextContent('Path:');
-    expect(kept()).toHaveTextContent('Consent in Español · 1 turn saved');
+    expect(kept()).toHaveTextContent('Consent in Spanish · 1 turn saved');
 
     choose('recommendation');
     choose('recommendation-why');
     choose('recommendation-dismiss');
     switchSide('researcher');
-    click('Create participant link');
+    click('Make a link');
     click('Open as participant');
     expect(within(kept()).queryByRole('listitem')).not.toBeInTheDocument();
     expect(kept()).not.toHaveTextContent('Complete');

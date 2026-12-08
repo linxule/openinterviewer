@@ -9,4 +9,4 @@ export {
   type FilesPort,
   type StudyFound,
 } from './port';
-export { languageDisplayName, S } from './strings';
+export { S } from './strings';

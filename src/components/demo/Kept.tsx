@@ -6,7 +6,7 @@ import { InstallRequirements, REPOSITORY } from '@/components/InstallRequirement
 import { DemoReadingView } from './Reading';
 import type { DemoTurn } from './records';
 import { inOwnWords, runTurns } from './run';
-import { LANGUAGE_CHOICES } from './study';
+import { languageName } from '@/lib/i18n/languages';
 import type { DemoSession } from './useDemo';
 
 /**
@@ -25,7 +25,7 @@ export function DemoKept({ demo }: { demo: DemoSession }) {
   // On the consent page nothing is kept yet: agreeing replaces any earlier interview, so its record is not shown.
   const turns = view === 'consent' ? undefined : view === 'interview' ? run && runTurns(run) : kept?.turns;
   const recordLanguage = view === 'interview' ? language : kept?.language;
-  const languageLabel = LANGUAGE_CHOICES.find((choice) => choice.value === recordLanguage)?.label;
+  const languageLabel = recordLanguage && languageName(recordLanguage);
 
   return (
     <ResearcherScope theme={demo.theme} className="min-h-0 lg:relative lg:overflow-y-auto">

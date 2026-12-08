@@ -1,6 +1,7 @@
 import { Button, Empty, ENDING_WORDS, Field, Register, RegisterRow, Section } from '@/components/ui';
 import { keptPassages, type DemoInterview } from './records';
 import type { DemoScript } from './script';
+import { S as IS } from '@/components/interviews/strings';
 import type { DemoSession } from './useDemo';
 
 export function DemoInterviewRegister({ label, researcher, visitor, interviews, onOpen }: {
@@ -59,11 +60,11 @@ export function DemoInterviewList({ demo }: { demo: DemoSession }) {
 
   return (
     <>
-      <Field label="Search interviews" hint="Search by number, participant, reference, or words." className="mb-5 max-w-measure">
+      <Field label={IS.list.search} hint="Search by number, participant, reference, or words." className="mb-5 max-w-measure">
         <input type="search" value={query} onChange={(event) => demo.changeWorkspace('search', event.target.value)} />
       </Field>
       {matches.length > 0 ? (
-        <DemoInterviewRegister label="Kept interviews" researcher={demo.script.researcher} visitor={demo.script.participant.number} interviews={matches} onOpen={demo.openInterview} />
+        <DemoInterviewRegister label={IS.list.label} researcher={demo.script.researcher} visitor={demo.script.participant.number} interviews={matches} onOpen={demo.openInterview} />
       ) : <Empty>No interviews match.</Empty>}
       {!demo.kept ? <TakeInterviewInvite place="interviews" participant={demo.script.participant} onTake={demo.takeInterview} onSample={demo.loadSample} /> : null}
     </>
