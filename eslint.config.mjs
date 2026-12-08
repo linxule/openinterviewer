@@ -92,7 +92,7 @@ const LINK_LAW = {
 // The link law reads the name `Link`, so next/link is always imported by it.
 const LINK_NAME_LAW = {
   selector:
-    "ImportDeclaration[source.value='next/link'] > :matches(ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier)[local.name!='Link']",
+    "ImportDeclaration[source.value='next/link'] > :matches(ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier[imported.name='default'])[local.name!='Link']",
   message: 'Import next/link as Link, so the link law reads it (docs/design/SYSTEM.md, Laws).',
 };
 
