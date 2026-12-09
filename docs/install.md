@@ -12,7 +12,7 @@ For every installer option and every refusal, see the [installer reference](oper
 - Cloudflare Zero Trust (Access) on that account, so researchers sign in with their email address while `/p/*` participant links bypass Access, and a custom domain routed to the installation's Worker (`workers.dev` is disabled so Access cannot be bypassed).
 - An API key from at least one AI provider: Google Gemini, Anthropic Claude, OpenAI or OpenRouter. Create it on the provider's own website. The provider bills this key for every interview and analysis.
 - 2 Cloudflare API tokens for AI Gateway, both created for the account you install into. Every AI request your installation makes goes through your own Cloudflare AI Gateway.
-- A computer with git, Node.js 24.19 or newer, and a terminal.
+- A computer with git, Node.js 24.22+ (24.x) or 26.12+ (26.x), and a terminal.
 - The email address of the first installation owner, who can create projects and invite collaborators.
 
 ### The 2 AI Gateway tokens
@@ -56,7 +56,7 @@ The first command installs OpenInterviewer's dependencies. The second installs t
 ### 3. Connect to your Cloudflare account
 
 ```bash
-node_modules/.bin/wrangler login
+node_modules/.bin/cf auth login
 ```
 
 Your web browser opens and asks you to allow Wrangler, Cloudflare's command-line tool, to use your account. Allow it, then return to the terminal.

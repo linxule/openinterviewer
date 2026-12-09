@@ -73,7 +73,7 @@ function validWranglerConfig() {
 function setupReport({ env = validEnv(), config = validWranglerConfig(), wrangler, ...rest } = {}) {
   return validateSetup({
     env,
-    nodeVersion: '24.19.0',
+    nodeVersion: '24.22.0',
     wrangler: wrangler === undefined ? { config } : wrangler,
     ...rest,
   });
@@ -119,7 +119,7 @@ test('signing and rate-limit secrets must be independent', () => {
   assert.deepEqual(errorCodes(setupReport({ env })), ['env.secrets.duplicate.PARTICIPANT_TOKEN_SECRET.RATE_LIMIT_SALT']);
 });
 
-test('Node.js older than 24.19.0 is unsupported', () => {
+test('Node.js older than 24.22.0 is unsupported', () => {
   assert.deepEqual(errorCodes(setupReport({ nodeVersion: '24.15.0' })), ['node.unsupported']);
 });
 

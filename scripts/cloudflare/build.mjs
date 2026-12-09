@@ -131,6 +131,7 @@ async function main(argv) {
       next: installedVersion('next'),
       opennext: installedVersion('@opennextjs/cloudflare'),
       wrangler: installedVersion('wrangler'),
+      cf: installedVersion('cf'),
       workerd: installedVersion('workerd'),
     },
     testReceipt: null,

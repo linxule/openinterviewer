@@ -76,7 +76,7 @@ const DIRECT_VARS = { AI_TRANSPORT: 'direct', CF_AI_GATEWAY_ACCOUNT_ID: '', CF_A
 function deployedDirect(sandbox) {
   const config = sandbox.config();
   Object.assign(config.vars, DIRECT_VARS);
-  writeFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), `${JSON.stringify(config, null, 2)}\n`);
+  writeFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), `${JSON.stringify(config, null, 2)}\n`);
   sandbox.update((state) => { Object.assign(state.workers['oi-acme'].vars, DIRECT_VARS); });
 }
 
@@ -493,7 +493,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
 
   test('verify --config on a gateway config states that the gateway was neither exercised nor read, and reads nothing', async (t) => {
     const sandbox = await gatewayInstalled(t);
-    const file = path.join(sandbox.dir, 'promoted gateway wrangler.json');
+    const file = path.join(sandbox.dir, 'promoted gateway cf.json');
     writeFileSync(file, JSON.stringify(sandbox.config()));
     // A drifted, logging gateway: verify --config cannot see it, so it must say so.
     sandbox.update((state) => { state.gateways[KEY] = { ...state.gateways[KEY], collect_logs: true }; state.gatewayApi.logCounts[KEY] = 5; });
@@ -625,7 +625,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
       const sandbox = await prepare(t);
       const file = sandbox.receiptPath();
       const receiptText = readFileSync(file, 'utf8');
-      const configText = readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8');
+      const configText = readFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), 'utf8');
       const before = sandbox.state();
       sandbox.newCommit('3'.repeat(40));
       const runs = [];
@@ -649,7 +649,7 @@ describe('setup:cloudflare AI Gateway (simulated account)', { concurrency: 6 }, 
       assert.equal(after.gatewayApi.calls.length, before.gatewayApi.calls.length, 'no Cloudflare API call');
       assert.equal(after.http.requests.length, before.http.requests.length, 'no probe');
       assert.equal(readFileSync(file, 'utf8'), receiptText, 'the receipt is unchanged');
-      assert.equal(readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8'), configText, 'the config is unchanged');
+      assert.equal(readFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), 'utf8'), configText, 'the config is unchanged');
 
       // plan only shows it, with the same next step.
       const plan = await sandbox.run('plan', ['--install', 'acme', '--env', 'production', '--json']);

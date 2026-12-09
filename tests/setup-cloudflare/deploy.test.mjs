@@ -2,7 +2,7 @@
 // preconditions against synthetic manifests and receipts, the bootstrap
 // guard and the config-only mode. The installer tests use a fake deploy
 // script, so these are the direct tests of the real one. Nothing here runs
-// wrangler: every CLI case is refused (or is --check-config) before upload.
+// cf: every CLI case is refused (or is --check-config) before upload.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -292,7 +292,7 @@ test('a full deploy lists the bootstrap refusal with the artifact problems and u
   const result = await runDeploy(['--install', bootstrap, '--artifact', fixture.artifactDir, '--confirm']);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /✗ installation var WORKSPACE_BOOTSTRAP is "recovery": only the installer's bootstrap deploys/);
-  // The fixture's commit is not this checkout's, so this never reaches wrangler.
+  // The fixture's commit is not this checkout's, so this never reaches cf.
   assert.match(result.stderr, /✗ artifact was built from a different commit/);
   assert.match(result.stderr, /deploy preconditions failed; nothing was uploaded/);
   assert.doesNotMatch(result.stdout, /Deploying|Validating/);

@@ -76,7 +76,7 @@ export function studyProtocol(provider: AIProviderType, overrides: Partial<Proto
   });
 }
 
-/** The test Worker's gateway settings (cloudflare/test/wrangler.test.jsonc); fake ids and token. */
+/** The test Worker's gateway settings (cloudflare/test/cloudflare.config.ts); fake ids and token. */
 export const GATEWAY_ENV = {
   CF_AI_GATEWAY_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
   CF_AI_GATEWAY_ID: 'oi-workers-test',

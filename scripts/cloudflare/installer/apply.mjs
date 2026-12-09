@@ -17,7 +17,7 @@ import {
   gatewayApiFor,
   resolveAccount,
   saveReceipt,
-  wranglerFor,
+  cliFor,
   writeConfig,
 } from './context.mjs';
 import {
@@ -211,18 +211,18 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
   let receipt = initialReceipt;
   const fresh = !receipt;
   let generatedOperatorToken = null;
-  const wrangler = wranglerFor(ctx);
+  const cf = cliFor(ctx);
   const pending = (phase) => !receipt?.phases[phase];
 
   // ---------- preflight ----------
   out.step(`Preflight for ${ctx.install} (${ctx.environment})`);
   checkToolEnvironment(ctx);
-  const account = resolveAccount(await wrangler.whoami(), {
+  const account = resolveAccount(await cf.whoami(), {
     requested: options['account-id'],
     receiptAccount: receipt?.accountId,
     envAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
   });
-  wrangler.useAccount(account.id);
+  cf.useAccount(account.id);
   const names = receipt?.names ?? deriveNames(ctx.install, ctx.environment);
   const provider = receipt?.provider ?? options.provider;
   const providerKeys = requestedProviderKeys(options, receipt);
@@ -250,9 +250,9 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
   }
 
   if (fresh) {
-    const queues = await wrangler.listQueues();
+    const queues = await cf.listQueues();
     const taken = [names.queue, names.deadLetterQueue].filter((name) => queues.has(name));
-    if ((await wrangler.deployments(names.worker)) !== null) taken.unshift(names.worker);
+    if ((await cf.deployments(names.worker)) !== null) taken.unshift(names.worker);
     if ((await gatewayApi.getGateway(names.worker)) !== null) taken.push(`AI Gateway ${names.worker}`);
     if (taken.length > 0) {
       throw refuse(`collision: ${taken.join(', ')} already exist in account ${account.id} and no receipt claims them`, [
@@ -270,7 +270,7 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
     let alreadyBound = false;
     if (receipt?.secrets?.attemptedAt && receipt.phases['deploy-initial']) {
       ensureConfigFile(ctx, receipt);
-      const bound = await wrangler.secretNames(names.worker, ctx.paths.config);
+      const bound = await cf.secretNames(names.worker);
       alreadyBound = Boolean(bound) && requiredSecretNames(providerKeys).every((name) => bound.has(name));
     }
     if (!alreadyBound) secretInput = await collectSecretInput(ctx, receipt, providerKeys);
@@ -330,7 +330,7 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
         ]);
       }
     };
-    let rows = await wrangler.listQueues();
+    let rows = await cf.listQueues();
     // Refuse every detectable collision before creating anything.
     for (const name of queueNames) if (rows.has(name)) assertOwnedQueue(name, rows.get(name));
     for (const name of queueNames) {
@@ -339,14 +339,14 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
         out.step(`Creating queue ${name}`);
         const attempt = recordAttempt(receipt, name, kind);
         saveReceipt(ctx, receipt);
-        const created = await wrangler.createQueue(name);
+        const created = await cf.createQueue(name);
         if (created.nameTaken) {
           // This call created nothing: the name belongs to a queue that was
           // not listed a moment ago. Never let this attempt vouch for it.
           dropAttempt(receipt, name, attempt);
           saveReceipt(ctx, receipt);
         }
-        rows = await wrangler.listQueues();
+        rows = await cf.listQueues();
         if (created.ok && rows.has(name)) {
           // Created by this call: Cloudflare refuses a create for a taken name.
           const record = receipt.resources[name];
@@ -407,7 +407,7 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
 
   // ---------- deploy-initial ----------
   if (pending('deploy-initial')) {
-    const existing = await wrangler.deployments(names.worker);
+    const existing = await cf.deployments(names.worker);
     if (existing !== null) {
       const verdict = workerOwnership(existing, receipt.resources[names.worker]);
       if (!verdict.owned) {
@@ -427,7 +427,7 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
       }
       throw error;
     }
-    if (!(await wrangler.workerExists(names.worker))) {
+    if (!(await cf.workerExists(names.worker))) {
       throw new InstallerError(`deploy reported success but Worker ${names.worker} is not observable yet; run resume`);
     }
     receipt.resources[names.worker].observedAt ??= now();
@@ -439,7 +439,7 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
   if (pending('secrets')) {
     ensureConfigFile(ctx, receipt);
     const required = requiredSecretNames(providerKeys);
-    const present = await wrangler.secretNames(names.worker, ctx.paths.config);
+    const present = await cf.secretNames(names.worker);
     if (present === null) throw new InstallerError(`Worker ${names.worker} was not found while setting secrets; run resume`);
     const have = required.filter((name) => present.has(name));
     if (have.length === required.length) {
@@ -450,11 +450,11 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
       // keep what is bound; never regenerate or rotate.
       out.step('Secrets from the interrupted attempt are bound; keeping them (not regenerated)');
       if (receipt.operatorToken?.destination === 'terminal') {
-        out.line(`  The OPERATOR_TOKEN from that attempt was never shown. Rotate it with wrangler secret put OPERATOR_TOKEN --name ${names.worker} if you need operator access.`);
+        out.line(`  The OPERATOR_TOKEN from that attempt was never shown. Rotate it with cf workers secrets update OPERATOR_TOKEN --worker ${names.worker} if you need operator access.`);
       }
     } else if (have.length > 0) {
       throw refuse(`only some installation secrets are bound to ${names.worker} (${have.join(', ')}); refusing to overwrite them`, [
-        `Inspect with wrangler secret list --name ${names.worker}. Remove the partial set deliberately, then run resume.`,
+        `Inspect with cf workers secrets list --worker ${names.worker}. Remove the partial set deliberately, then run resume.`,
       ]);
     } else {
       if (!secretInput) throw new InstallerError('bound secrets changed during this run; run resume again');
@@ -478,8 +478,8 @@ async function runPhases(ctx, { receipt: initialReceipt, explicitOrigin, access,
         saveReceipt(ctx, receipt);
       }
       out.step(`Setting ${Object.keys(values).length} secrets on ${names.worker} in one bulk upload (names: ${Object.keys(values).sort().join(', ')})`);
-      await wrangler.putSecrets(names.worker, ctx.paths.config, values);
-      const after = await wrangler.secretNames(names.worker, ctx.paths.config);
+      await cf.putSecrets(names.worker, values);
+      const after = await cf.secretNames(names.worker);
       const missing = required.filter((name) => !after?.has(name));
       if (missing.length > 0) throw new InstallerError(`secrets not observed after upload: ${missing.join(', ')}; run resume`);
       if (options['reveal-operator-token']) {

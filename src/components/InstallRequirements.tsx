@@ -16,7 +16,7 @@ export function InstallRequirements({ className }: { className?: string }) {
         <TextLink href={`${INSTALL_GUIDE}#the-2-ai-gateway-tokens`}>the install guide describes</TextLink>
       </li>
       <li>the email address of the first installation owner</li>
-      <li>git and Node.js 24.19 or newer on your computer</li>
+      <li>git and Node.js 24.22+ (24.x) or 26.12+ (26.x) on your computer</li>
     </ul>
   );
 }

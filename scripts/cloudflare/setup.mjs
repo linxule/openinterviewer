@@ -3,7 +3,7 @@
 // installations on Cloudflare.
 //
 //   npm run setup:cloudflare -- <plan|apply|resume|verify|update|config> --install <name> --env <production|staging> [options]
-//   npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
+//   npm run setup:cloudflare -- verify --config <installation cloudflare.config.ts> [--wait-seconds <n>] [--verify-access-edge] [--json]
 //
 // Worker secrets reach Wrangler through stdin. The Access and AI Gateway
 // admin tokens stay in the installer environment and authorize their own
@@ -25,7 +25,7 @@ import { updateCommand } from './installer/update.mjs';
 import { verifyConfiguredOrigin, verifyInstallation } from './installer/verify.mjs';
 
 const USAGE = `Usage: npm run setup:cloudflare -- <command> --install <name> --env <production|staging> [options]
-       npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
+       npm run setup:cloudflare -- verify --config <installation cloudflare.config.ts> [--wait-seconds <n>] [--verify-access-edge] [--json]
 
 Commands
   plan      read-only: resources, vars, secret names, billing, jurisdiction, artifact readiness
@@ -39,7 +39,7 @@ Commands
   update    deploy the current checked artifact to an existing installation (--yes), or run one
             provider-key operation (--add-provider-key, --rotate-provider-key, --forget-provider-key)
             or --rotate-ai-gateway-token without deploying, or switch --change-provider / --change-access
-  config    local only: (re)write cloudflare/installations/<install>-<env>/wrangler.jsonc from
+  config    local only: (re)write cloudflare/installations/<install>-<env>/cloudflare.config.ts from
             the receipt and print its path; refused until the bootstrap was cleared. This is the
             file to store as CLOUDFLARE_INSTALL_CONFIG for the CI promotion job
 
@@ -62,7 +62,7 @@ Options
                                 (automatic on a custom origin with Access)
   --jurisdiction <eu|fedramp|none>  Durable Object storage jurisdiction (explicit on first apply; recommended eu)
   --origin <https://host>       final origin; otherwise the workers.dev URL is discovered from the first deploy
-  --account-id <id>             Cloudflare account (must be accessible to wrangler)
+  --account-id <id>             Cloudflare account (must be accessible to cf)
   --import-target               initialize the fresh workspace in 'recovery' for an operational import
   --secrets-stdin               read {"<PROVIDER>_API_KEY": ..., "CF_AI_GATEWAY_TOKEN": ...} as JSON
                                 from stdin (update operations: only the named keys)
@@ -73,7 +73,7 @@ Options
   --add-provider-key <p[,p]>    update only: bind the named provider keys; one secret upload, no deploy
   --rotate-provider-key <p>     update only: replace one bound provider key; one secret upload, no deploy
   --rotate-ai-gateway-token     update only: replace the bound Run token after probing it; no deploy
-  --forget-provider-key <p[,p]> update only: after a manual wrangler secret delete, drop those non-default
+  --forget-provider-key <p[,p]> update only: after a manual cf workers secrets delete, drop those non-default
                                 providers from the receipt once their keys are observed gone; no upload, no deploy
   --yes                         confirm the reviewed plan (apply, resume, update)
   --json                        machine-readable result on stdout (progress goes to stderr)
@@ -81,7 +81,7 @@ Options
   --config <path>               verify only: an installation config to check without a receipt
   --state-dir <dir>             installation state (default cloudflare/installations, gitignored)
   --artifact-dir <dir>          release artifact (default dist/cloudflare/artifact)
-  --wrangler <path>             wrangler executable (default node_modules/.bin/wrangler)
+  --cf <path>                   cf executable (default node_modules/.bin/cf)
   --deploy-script <path>        deploy script (default scripts/cloudflare/deploy.mjs)
   --git <path>                  git executable (default git)
 `;
@@ -118,7 +118,7 @@ const OPTIONS = {
   config: { type: 'string' },
   'state-dir': { type: 'string' },
   'artifact-dir': { type: 'string' },
-  wrangler: { type: 'string' },
+  cf: { type: 'string' },
   'deploy-script': { type: 'string' },
   git: { type: 'string' },
   help: { type: 'boolean', short: 'h' },

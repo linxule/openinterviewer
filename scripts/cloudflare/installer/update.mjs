@@ -14,7 +14,7 @@
 //   --rotate-ai-gateway-token   replace the bound Run token (probed first); no deploy
 //   --forget-provider-key <p[,p]> drop non-default providers from providerKeys
 //                               once their keys are observed deleted by hand
-//                               (wrangler secret delete); no upload, no deploy
+//                               (cf workers secrets delete); no upload, no deploy
 // Each operation that writes remote state records a pendingChange in the
 // receipt before its first remote write and clears it once its effect is
 // observed, so rerunning the same update finishes it. --forget-provider-key
@@ -22,7 +22,7 @@
 
 import { accessInvitations, assertAccessOwnership, inspectAccess, provisionAccess, serviceTokenDestination } from './access.mjs';
 import { artifactStatus } from './artifact.mjs';
-import { checkToolEnvironment, deployInstallation, ensureConfigFile, gatewayApiFor, resolveAccount, saveReceipt, wranglerFor } from './context.mjs';
+import { checkToolEnvironment, deployInstallation, ensureConfigFile, gatewayApiFor, resolveAccount, saveReceipt, cliFor } from './context.mjs';
 import {
   GATEWAY_TOKEN_SECRET,
   HELD,
@@ -119,16 +119,16 @@ function finishes(operation, options) {
  * be missing.
  * Returns the bound secret names.
  */
-async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi, forgetting = [], changingAccess = false }) {
+async function checkDrift(ctx, receipt, cf, account, pending, { gatewayApi, forgetting = [], changingAccess = false }) {
   const { names } = receipt;
   ctx.out.step(`Checking ${names.worker} for drift`);
-  if (!(await wrangler.workerExists(names.worker))) {
+  if (!(await cf.workerExists(names.worker))) {
     throw refuse(`Worker ${names.worker} recorded in the receipt was not found in account ${account.id}`, [
       'update never recreates an installation. Investigate before continuing.',
     ]);
   }
   const drift = [];
-  const queues = await wrangler.listQueues();
+  const queues = await cf.listQueues();
   for (const name of [names.queue, names.deadLetterQueue]) {
     const recordedId = receipt.resources?.[name]?.id;
     if (!queues.has(name)) drift.push(`queue ${name}: recorded in the receipt, missing in the account (not recreated automatically)`);
@@ -136,11 +136,10 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
       drift.push(`queue ${name}: id ${queues.get(name).id} differs from the recorded ${recordedId} (deleted and recreated?)`);
     }
   }
-  // Compared against the regenerated config below; wrangler's --config
-  // must name an existing file.
+  // Compared against the regenerated config below; the old profile may still be in Wrangler format.
   const onDisk = readInstallationConfig(ctx.paths.config);
   ensureConfigFile(ctx, receipt);
-  const bound = await wrangler.secretNames(names.worker, ctx.paths.config);
+  const bound = await cf.secretNames(names.worker);
   for (const name of requiredSecretNames(receipt.providerKeys)) {
     if (!bound?.has(name) && !forgetting.includes(name)) drift.push(`secret ${name}: missing on ${names.worker}`);
   }
@@ -185,7 +184,7 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
     const deleted = forget.some((provider) => !forgetting.includes(PROVIDER_KEYS[provider]));
     throw refuse(`drift detected; nothing was changed:\n  - ${drift.join('\n  - ')}`, [
       'Restore the recorded state (or the receipt) deliberately, then rerun update.',
-      ...(deleted ? [`If a provider key was deleted on purpose (wrangler secret delete), record that with update --forget-provider-key ${forget.join(',')} --yes.`] : []),
+      ...(deleted ? [`If a provider key was deleted on purpose (cf workers secrets delete), record that with update --forget-provider-key ${forget.join(',')} --yes.`] : []),
     ]);
   }
   // A provider key bound outside the installer's records is reported, never
@@ -215,8 +214,8 @@ async function checkDrift(ctx, receipt, wrangler, account, pending, { gatewayApi
  * lost). It must also serve a single version. Returns the newest
  * deployment's id.
  */
-async function assertLatestDeploymentRecorded(receipt, wrangler, pending) {
-  const deployments = await wrangler.deployments(receipt.names.worker);
+async function assertLatestDeploymentRecorded(receipt, cf, pending) {
+  const deployments = await cf.deployments(receipt.names.worker);
   const latest = Array.isArray(deployments) ? deployments.at(-1) : null;
   const lastDeploy = receipt.deployments.at(-1);
   const hints = [
@@ -244,8 +243,8 @@ async function assertLatestDeploymentRecorded(receipt, wrangler, pending) {
   return latest.id ?? null;
 }
 
-async function newestDeploymentId(receipt, wrangler) {
-  const deployments = await wrangler.deployments(receipt.names.worker);
+async function newestDeploymentId(receipt, cf) {
+  const deployments = await cf.deployments(receipt.names.worker);
   return Array.isArray(deployments) ? deployments.at(-1)?.id ?? null : null;
 }
 
@@ -294,7 +293,7 @@ async function finishWithVerification(ctx, receipt, { operation, version, onHeld
  * one secret upload, no deploy. A new Run token is probed against the gateway
  * before anything is recorded or uploaded.
  */
-async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, { gatewayApi = null } = {}) {
+async function keyOperation(ctx, receipt, cf, bound, operation, pending, { gatewayApi = null } = {}) {
   const { names } = receipt;
   const token = operation.kind === 'rotate-ai-gateway-token';
   const providers = token ? [] : operation.kind === 'add-provider-key' ? operation.providers : [operation.provider];
@@ -306,7 +305,7 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
       const taken = keyNames.filter((name) => bound.has(name));
       if (taken.length > 0) {
         throw refuse(`${taken.join(', ')} ${taken.length === 1 ? 'is' : 'are'} already bound to ${names.worker} without an installer record; refusing to overwrite`, [
-          'Inspect with wrangler secret list. Delete it deliberately (wrangler secret delete) and add it again, so the receipt vouches for its value.',
+          'Inspect with cf workers secrets list. Delete it deliberately (cf workers secrets delete) and add it again, so the receipt vouches for its value.',
         ]);
       }
     }
@@ -318,7 +317,7 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
 
   // Nothing to upload (a pending add whose upload landed) needs no version check.
   const deploymentBefore = upload.length > 0
-    ? await assertLatestDeploymentRecorded(receipt, wrangler, pending)
+    ? await assertLatestDeploymentRecorded(receipt, cf, pending)
     : pending?.deploymentBefore ?? null;
   let supplied = {};
   if (upload.length > 0) {
@@ -349,8 +348,8 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
       : `The rotation is recorded as pending in the receipt; rerun update --rotate-provider-key ${operation.provider} with the new key to finish it.`;
   try {
     if (upload.length > 0) {
-      await wrangler.putSecrets(names.worker, ctx.paths.config, supplied);
-      const after = await wrangler.secretNames(names.worker, ctx.paths.config);
+      await cf.putSecrets(names.worker, supplied);
+      const after = await cf.secretNames(names.worker);
       const missing = keyNames.filter((name) => !after?.has(name));
       if (missing.length > 0) throw new InstallerError(`${missing.join(', ')} not observed after upload`);
     }
@@ -358,7 +357,7 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
     if (error instanceof InstallerError) error.hints = [...error.hints, retryHint];
     throw error;
   }
-  const deploymentAfter = await newestDeploymentId(receipt, wrangler);
+  const deploymentAfter = await newestDeploymentId(receipt, cf);
   if (operation.kind === 'add-provider-key') {
     receipt.providerKeys = Object.keys(PROVIDER_KEYS).filter((provider) => receipt.providerKeys.includes(provider) || providers.includes(provider));
   }
@@ -393,7 +392,7 @@ async function keyOperation(ctx, receipt, wrangler, bound, operation, pending, {
 
 /**
  * --forget-provider-key <p[,p]>: after the operator deleted the keys by hand
- * (`wrangler secret delete`), drop the providers from providerKeys once every
+ * (`cf workers secrets delete`), drop the providers from providerKeys once every
  * name is observed gone. The installer never deletes a secret itself; while
  * any of them is bound nothing changes. No upload, no deploy, no
  * pendingChange: the one atomic receipt write (providerKeys and the event
@@ -407,7 +406,7 @@ async function forgetOperation(ctx, receipt, bound, operation, { gatewayApi = nu
   if (stillBound.length > 0) {
     throw refuse(`${stillBound.join(', ')} ${stillBound.length === 1 ? 'is' : 'are'} still bound to ${names.worker}; the installer never deletes a secret, so nothing was changed`, [
       'Delete deliberately first:',
-      ...stillBound.map((name) => `  wrangler secret delete ${name} --name ${names.worker}`),
+      ...stillBound.map((name) => `  cf workers secrets delete ${name} --worker ${names.worker}`),
       `Then rerun update --forget-provider-key ${providers.join(',')} --yes.`,
     ]);
   }
@@ -536,16 +535,16 @@ export async function updateCommand(ctx) {
     const gatewayApi = gatewayApiFor(ctx, receipt.accountId);
 
     checkToolEnvironment(ctx);
-    const wrangler = wranglerFor(ctx);
-    const account = resolveAccount(await wrangler.whoami(), {
+    const cf = cliFor(ctx);
+    const account = resolveAccount(await cf.whoami(), {
       requested: options['account-id'],
       receiptAccount: receipt.accountId,
       envAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
     });
-    wrangler.useAccount(account.id);
+    cf.useAccount(account.id);
     const { names } = receipt;
     const forgetting = operation.kind === 'forget-provider-key' ? operation.providers.map((entry) => PROVIDER_KEYS[entry]) : [];
-    const bound = await checkDrift(ctx, receipt, wrangler, account, pending, {
+    const bound = await checkDrift(ctx, receipt, cf, account, pending, {
       gatewayApi,
       forgetting,
       changingAccess: operation.kind === 'change-access',
@@ -555,7 +554,7 @@ export async function updateCommand(ctx) {
       return await forgetOperation(ctx, receipt, bound, operation, { gatewayApi });
     }
     if (KEY_OPERATIONS.includes(operation.kind)) {
-      return await keyOperation(ctx, receipt, wrangler, bound, operation, pending, { gatewayApi });
+      return await keyOperation(ctx, receipt, cf, bound, operation, pending, { gatewayApi });
     }
 
     const artifact = await artifactStatus({ root: ctx.root, artifactDir: ctx.artifactDir, git: ctx.gitPath });
@@ -599,8 +598,8 @@ export async function updateCommand(ctx) {
     }
     try {
       if (supplied) {
-        await wrangler.putSecrets(names.worker, ctx.paths.config, supplied);
-        const after = await wrangler.secretNames(names.worker, ctx.paths.config);
+        await cf.putSecrets(names.worker, supplied);
+        const after = await cf.secretNames(names.worker);
         if (!after?.has(newKey)) throw new InstallerError(`${newKey} not observed after upload`);
       }
       await deployInstallation(ctx, receipt, { purpose: 'update', artifact, provider });

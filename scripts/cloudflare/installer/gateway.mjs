@@ -94,7 +94,7 @@ export function readAdminToken(registry, env = process.env) {
 export function adminTokenRequired(why) {
   return refuse(`${why} needs ${GATEWAY_ADMIN_TOKEN_ENV}: a Cloudflare API token with AI Gateway Read and Edit on the installation's account`, [
     `Provide it in this process's environment only, for example: op run --env-file <file with ${GATEWAY_ADMIN_TOKEN_ENV}=op://…> -- npm run setup:cloudflare -- …`,
-    'It is never bound to the Worker, passed to wrangler or deploy.mjs, written or printed.',
+    'It is never bound to the Worker, passed to cf or deploy.mjs, written or printed.',
   ]);
 }
 

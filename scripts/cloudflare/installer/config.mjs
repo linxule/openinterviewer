@@ -1,4 +1,4 @@
-// config: (re)write an installation's wrangler config from its receipt and
+// config: (re)write an installation's cf config from its receipt and
 // the current wrangler.jsonc, with no remote call. This is the file a deploy
 // owner outside the installer (the CI promotion job's
 // CLOUDFLARE_INSTALL_CONFIG) must deploy, so it is written only for a

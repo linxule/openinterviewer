@@ -16,11 +16,13 @@ An installation is one Cloudflare Worker with these parts:
 - one analysis Queue and its dead-letter queue
 - the installation's own Cloudflare AI Gateway, which every AI provider request goes through
 
+OpenNext and the local workerd harness still use the locked Wrangler build tools and the generic `wrangler.jsonc`. The installer writes an installation-specific `cloudflare.config.ts` (a JSON literal, never executed by the installer or CI). Release tooling packages the checked modules and static assets as Cloudflare Build Output and runs `cf deploy --prebuilt --no-provision`. Do not run `cf build` at the Next.js project root: cf 1.0 does not build OpenNext projects. On the first update, the installer also reads the previous Wrangler profile when checking installation identity.
+
 ## Commands
 
 ```bash
 npm run setup:cloudflare -- <command> --install <name> --env <production|staging> [options]
-npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
+npm run setup:cloudflare -- verify --config <installation cloudflare.config.ts> [--wait-seconds <n>] [--verify-access-edge] [--json]
 ```
 
 | Command | What it does |
@@ -68,7 +70,7 @@ npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wai
 | `--json` | all | Print one JSON result on standard output. Progress goes to standard error. |
 | `--state-dir <dir>` | all | Where the installer records live. The default is `cloudflare/installations` in the checkout, which git ignores. |
 | `--artifact-dir <dir>` | all | Where the release artifact is. The default is `dist/cloudflare/artifact`. |
-| `--wrangler`, `--deploy-script`, `--git` | all | Replacement executables. The tests use them. Keep the defaults. |
+| `--cf`, `--deploy-script`, `--git` | all | Replacement executables. The tests use them. Keep the defaults. |
 
 ## Exit codes
 
@@ -85,7 +87,7 @@ A refusal or failure prints `error: <message>` on standard error, followed by in
 
 ### A clean checkout and a checked release
 
-Run the installer from a clean checkout of the commit you deploy, after `npm ci`, with Node 24.19 or later. Clean means no uncommitted changes and no untracked files that `.gitignore` does not cover. Keep files you add for the installation outside the checkout.
+Run the installer from a clean checkout of the commit you deploy, after `npm ci`, with Node 24.22+ (24.x) or 26.12+ (26.x). Clean means no uncommitted changes and no untracked files that `.gitignore` does not cover. Keep files you add for the installation outside the checkout.
 
 `apply`, `resume` and `update` deploy only a checked release artifact for the current commit. Build and check it first:
 
@@ -105,9 +107,9 @@ In a dirty checkout:
 
 ### Cloudflare credentials
 
-The installer runs `node_modules/.bin/wrangler`, signed in with `node_modules/.bin/wrangler login`, or with `CLOUDFLARE_API_TOKEN` in the environment. The smallest set of API token permissions has not been worked out.
+The installer runs `node_modules/.bin/cf`, signed in with `node_modules/.bin/cf auth login`, or with `CLOUDFLARE_API_TOKEN` in the environment. The smallest set of API token permissions has not been worked out.
 
-Every `wrangler` the installer starts gets a minimal environment plus `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The installer ignores these variables and says so: `XDG_CONFIG_HOME`, the proxy variables and `NODE_EXTRA_CA_CERTS`. It refuses a non-public `CLOUDFLARE_COMPLIANCE_REGION`.
+Every `cf` the installer starts gets a minimal environment plus `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The installer ignores these variables and says so: `XDG_CONFIG_HOME`, the proxy variables and `NODE_EXTRA_CA_CERTS`. It refuses a non-public `CLOUDFLARE_COMPLIANCE_REGION`.
 
 ### Provisioned Access
 
@@ -151,7 +153,7 @@ The JSON object for `apply` holds the provider key(s) and the AI Gateway Run tok
 
 Put one key for each provider in `--provider-keys`: `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. An `update` operation reads only the names it changes.
 
-The AI Gateway management token, `CF_AI_GATEWAY_ADMIN_TOKEN`, is read from the installer's environment only. It is never sent to the Worker, `wrangler` or the deploy script, written to a file or printed. To set it without leaving it in your shell history:
+The AI Gateway management token, `CF_AI_GATEWAY_ADMIN_TOKEN`, is read from the installer's environment only. It is never sent to the Worker, `cf` or the deploy script, written to a file or printed. To set it without leaving it in your shell history:
 
 ```bash
 read -rs CF_AI_GATEWAY_ADMIN_TOKEN   # paste the token, then press Enter
@@ -209,13 +211,13 @@ Each phase is recorded in the receipt only after its effect is observed, and eve
 
 | Phase | What it does |
 | --- | --- |
-| 1. `preflight` | Checks the environment, `wrangler whoami`, the account, provider, jurisdiction and web address, the release artifact, collisions on a new installation, and the credentials and operator token destination. Writes nothing remote. |
+| 1. `preflight` | Checks the environment, `cf auth whoami`, the account, provider, jurisdiction and web address, the release artifact, collisions on a new installation, and the credentials and operator token destination. Writes nothing remote. |
 | 2. `identity` | Derives the names and generates `WORKSPACE_ID` (`ws_` and 32 hex characters) and the recovery epoch (`ep_` and 32 hex characters). Writes the receipt before any remote write. In provisioned mode it then creates the Access service token, apps and policies, recording their IDs. |
 | 3. `resources` | Creates each absent queue with `wrangler queues create`, recording the attempt first and the queue id after. Refuses an existing queue it cannot show it created. |
 | 4. `ai-gateway` | Creates the gateway, or adopts it only on evidence ([what resume reuses](#resume)). Checks it against the [AI Gateway policy](#ai-gateway-policy) and records a digest of its settings. Tests it twice without a provider call: with no token it must answer 401 `AiGatewayError` 2009, and with the Run token 400 `AiGatewayError`. Any other answer, including any 2xx, stops the installer. |
 | 5. `config` | Writes the installation config, with `CF_AI_GATEWAY_ACCOUNT_ID` set to the account and `CF_AI_GATEWAY_ID` to the gateway. |
 | 6. `deploy-initial` | Deploys with `WORKSPACE_BOOTSTRAP=open` (`recovery` for `--import-target`) and records the `workers.dev` address from the deploy output. Refuses an existing Worker it cannot show it deployed. |
-| 7. `secrets` | Generates `PARTICIPANT_TOKEN_SECRET`, `RATE_LIMIT_SALT` and `OPERATOR_TOKEN`, writes the operator token destination, and uploads them with every provider key, the Run token and the epoch in one `wrangler secret bulk` call on standard input. |
+| 7. `secrets` | Generates `PARTICIPANT_TOKEN_SECRET`, `RATE_LIMIT_SALT` and `OPERATOR_TOKEN`, writes the operator token destination, and uploads them with every provider key, the Run token and the epoch in one `cf workers secrets bulk-edit` call on standard input. |
 | 8. `origin` | Sets `APP_BASE_URL` and deploys again if it changed. Without `--origin`, uses the `https://<worker>.<subdomain>.workers.dev` address of the first deploy. |
 | 9. `workspace-init` | Waits at the Worker's own `workers.dev` address, never the custom domain, until the new workspace store has started in its bootstrap state. Stops at once on `workspace_identity_mismatch`, `workspace_recovery_epoch_mismatch` or `workspace_schema_unsupported`. |
 | 10. `bootstrap-clear` | Waits for the custom domain to answer if supplied, then clears `WORKSPACE_BOOTSTRAP`. For a custom origin the same deploy sets `workers_dev: false`; Wrangler disables the script subdomain through its Workers API using the existing Wrangler login. Preview URLs remain disabled. |
@@ -257,7 +259,7 @@ The installer never deletes anything and adopts an existing resource only on evi
 `resume` refuses, with exit 2:
 
 - a queue, Worker or gateway it cannot show it created. Someone else creating a resource with the same name within those minutes looks the same as a lost reply. If a refused resource is yours, delete it deliberately and run `resume`
-- a partly bound set of secrets. Inspect it with `wrangler secret list` and decide what to do
+- a partly bound set of secrets. Inspect it with `cf workers secrets list` and decide what to do
 - a Run token the gateway rejects, before any upload
 - a jurisdiction, provider key list or Access invitation list different from the receipt's
 
@@ -317,9 +319,9 @@ A format-1 receipt is read and upgraded in memory, and written as format 2 by th
 
 A receipt written before 6.0 may also carry `epochFingerprint`. Nothing reads it. The installer never reads or changes the recovery epoch.
 
-### wrangler.jsonc
+### cloudflare.config.ts
 
-The installation config: the current template with the installation's own values for `name`, `account_id`, the vars, the queue names and `workers_dev`. Do not edit it.
+The native installation config names the Worker, account, bindings, custom routes, queue consumer and SQLite Durable Object export. Do not edit it.
 
 On `update`, a changed installation name, account or queue is refused as drift. Access settings change through `--change-access`, not by editing the config. A var the template does not define is removed when `update` rewrites the file. `config` rewrites it without deploying.
 
@@ -415,14 +417,14 @@ Both operations upload only the named keys and never deploy. The Worker reads ke
 `--add-provider-key` refuses:
 
 - a provider already recorded: use `--rotate-provider-key`
-- a key already bound on the Worker without a record. The receipt cannot vouch for its value: delete it deliberately with `wrangler secret delete` and add it again
+- a key already bound on the Worker without a record. The receipt cannot vouch for its value: delete it deliberately with `cf workers secrets delete` and add it again
 
 `--rotate-provider-key` refuses a provider that is not recorded.
 
 To remove a key, delete it on Cloudflare by hand, then record that:
 
 ```bash
-node_modules/.bin/wrangler secret delete OPENAI_API_KEY --name oi-acme
+node_modules/.bin/cf workers secrets delete OPENAI_API_KEY --worker oi-acme
 npm run setup:cloudflare -- update --install acme --env production --forget-provider-key openai --yes
 ```
 
@@ -433,7 +435,7 @@ Until you run `--forget-provider-key`, `update` reports the missing key as drift
 - a list that would leave no key, or `all`
 - any other operation in the same run, or a pending change
 
-If a named key is still bound, it prints the exact `wrangler secret delete` command for each and changes nothing. Forget every key you deleted in one run, for example `--forget-provider-key claude,openai`.
+If a named key is still bound, it prints the exact `cf workers secrets delete` command for each and changes nothing. Forget every key you deleted in one run, for example `--forget-provider-key claude,openai`.
 
 Studies that use a forgotten provider fail at their next request to it.
 
@@ -457,7 +459,7 @@ These rules apply to `--add-provider-key`, `--rotate-provider-key` and `--rotate
 - A failed upload or lost reply leaves the change pending. Run the same command again. A pending rotation asks for the new value again.
 - While it is pending, every other `update`, and `resume`, `apply` and `config`, refuse with the command that finishes it.
 
-`--forget-provider-key` is not blocked by the newest-deployment rule. A manual `wrangler secret delete` is expected to deploy a new version, so run a plain `update` before the next key operation.
+`--forget-provider-key` is not blocked by the newest-deployment rule. A manual `cf workers secrets delete` is expected to deploy a new version, so run a plain `update` before the next key operation.
 
 ### Before you upgrade from 5.4.x
 
@@ -516,7 +518,7 @@ AI Gateway is not covered by `--jurisdiction`: Cloudflare may process gateway re
 npm run setup:cloudflare -- config --install acme --env production [--json]
 ```
 
-`config` writes `<state-dir>/<install>-<env>/wrangler.jsonc` from the receipt and the current template, with an empty `WORKSPACE_BOOTSTRAP`. It is the same file `update` writes. `config` refuses to write a file that fails the local check `verify --config` applies.
+`config` writes `<state-dir>/<install>-<env>/cloudflare.config.ts` from the receipt and the current template, with an empty `WORKSPACE_BOOTSTRAP`. It is the same file `update` writes. `config` refuses to write a file that fails the local check `verify --config` applies.
 
 For a receipt that predates Access, pass `--access-team-domain`, `--access-aud` and `--access-operator-aud` to `config` and to `verify --install`. Neither command writes those settings to the receipt.
 
@@ -576,7 +578,7 @@ For older custom-domain receipts created with workers.dev still enabled, run `re
 ### verify --config
 
 ```bash
-npm run setup:cloudflare -- verify --config <installation wrangler.jsonc> [--wait-seconds <n>] [--verify-access-edge] [--json]
+npm run setup:cloudflare -- verify --config <installation cloudflare.config.ts> [--wait-seconds <n>] [--verify-access-edge] [--json]
 ```
 
 This form checks a deploy made outside the installer, such as from GitHub Actions. It reads no receipt and writes nothing.

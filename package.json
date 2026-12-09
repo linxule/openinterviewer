@@ -1,6 +1,6 @@
 {
   "name": "openinterviewer",
-  "version": "6.3.2",
+  "version": "6.3.3",
   "description": "Open-source platform for adaptive, AI-assisted qualitative interviews.",
   "private": true,
   "license": "MIT",
@@ -13,7 +13,7 @@
     "url": "https://github.com/linxule/openinterviewer/issues"
   },
   "engines": {
-    "node": ">=24.19.0"
+    "node": "^24.22.0 || ^26.12.0"
   },
   "postcss": {
     "plugins": {
@@ -71,6 +71,8 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@cloudflare/build-output-utils": "1.0.0",
+    "@cloudflare/config": "1.0.0",
     "@cloudflare/vitest-plugin": "1.10.1",
     "@opennextjs/cloudflare": "1.20.19",
     "@playwright/test": "^1.65.1",
@@ -82,6 +84,7 @@
     "@types/react-dom": "^19.3.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitejs/plugin-react": "^6.3.0",
+    "cf": "1.0.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.6",
     "jsdom": "^31.0.1",

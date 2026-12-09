@@ -1,6 +1,6 @@
-// Simulated Cloudflare account shared by the fake wrangler, the fake deploy
+// Simulated Cloudflare account shared by the fake cf, the fake deploy
 // script, the fake git and the fake HTTP origin. Persisted as JSON at
-// FAKE_WRANGLER_STATE. Secret VALUES are never stored here: only names and
+// FAKE_CF_STATE. Secret VALUES are never stored here: only names and
 // sha256 digests (plaintext capture for leak tests goes to a separate file
 // outside every directory the installer writes).
 
@@ -44,8 +44,8 @@ export function initialState(overrides = {}) {
 }
 
 export function statePath() {
-  const file = process.env.FAKE_WRANGLER_STATE;
-  if (!file) throw new Error('FAKE_WRANGLER_STATE is not set');
+  const file = process.env.FAKE_CF_STATE;
+  if (!file) throw new Error('FAKE_CF_STATE is not set');
   return file;
 }
 
@@ -63,14 +63,14 @@ export const digest = (value) => createHash('sha256').update(value).digest('hex'
 
 /**
  * One invocation record: argv and environment variable names. The values go
- * to FAKE_WRANGLER_ENV_CAPTURE (outside every directory the installer
+ * to FAKE_CF_ENV_CAPTURE (outside every directory the installer
  * writes), so leak tests can prove that no secret value reached a child
  * process through any environment variable, whatever its name, even as a
  * substring.
  */
 export function invocation(tool, argv, env = process.env) {
-  if (process.env.FAKE_WRANGLER_ENV_CAPTURE) {
-    appendFileSync(process.env.FAKE_WRANGLER_ENV_CAPTURE, `${JSON.stringify({ tool, argv: argv.slice(0, 2), values: Object.values(env) })}\n`);
+  if (process.env.FAKE_CF_ENV_CAPTURE) {
+    appendFileSync(process.env.FAKE_CF_ENV_CAPTURE, `${JSON.stringify({ tool, argv: argv.slice(0, 2), values: Object.values(env) })}\n`);
   }
   return { tool, argv, env: Object.keys(env).sort() };
 }
@@ -81,10 +81,10 @@ export function invocation(tool, argv, env = process.env) {
  * happens), 'after' (the effect lands, then the tool fails: a lost reply) or,
  * for 'queues create', 'race' (another party creates the queue first). An
  * entry with `skip: n` lets n matching calls pass before it fires.
- * FAKE_WRANGLER_FAIL_AT=[after:]<command>[:<target>] is honoured as well.
+ * FAKE_CF_FAIL_AT=[after:]<command>[:<target>] is honoured as well.
  */
 export function takeFailure(state, command, target) {
-  const fromEnv = process.env.FAKE_WRANGLER_FAIL_AT;
+  const fromEnv = process.env.FAKE_CF_FAIL_AT;
   if (fromEnv) {
     const after = fromEnv.startsWith('after:');
     const [at, envTarget] = (after ? fromEnv.slice(6) : fromEnv).split(':');

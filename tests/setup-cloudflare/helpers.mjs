@@ -1,16 +1,17 @@
 // Test sandbox for scripts/cloudflare/setup.mjs: a temporary directory with
-// a simulated Cloudflare account (fake wrangler/deploy/git sharing one JSON
+// a simulated Cloudflare account (fake cf/deploy/git sharing one JSON
 // state file), a fixture release artifact and a socket-free fetch fixture that
 // also answers the Cloudflare API's AI Gateway routes and the gateway
 // endpoint. No credentials or network.
 
+import { readProfile } from '../../scripts/cloudflare/output.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ROOT, parseJsonc, sha256File, sha256Tree } from '../../scripts/cloudflare/lib.mjs';
+import { ROOT, sha256File, sha256Tree } from '../../scripts/cloudflare/lib.mjs';
 import { accessApi } from './fixtures/access-api.mjs';
 import { digest, initialState, readState, writeState } from './fixtures/fake-state.mjs';
 
@@ -275,9 +276,9 @@ function wrapper(file, target, stateFile, capture) {
   writeFileSync(
     file,
     [
-      `process.env.FAKE_WRANGLER_STATE = ${JSON.stringify(stateFile)};`,
-      `process.env.FAKE_WRANGLER_CAPTURE = ${JSON.stringify(capture)};`,
-      `process.env.FAKE_WRANGLER_ENV_CAPTURE = ${JSON.stringify(path.join(path.dirname(capture), ENV_CAPTURE))};`,
+      `process.env.FAKE_CF_STATE = ${JSON.stringify(stateFile)};`,
+      `process.env.FAKE_CF_CAPTURE = ${JSON.stringify(capture)};`,
+      `process.env.FAKE_CF_ENV_CAPTURE = ${JSON.stringify(path.join(path.dirname(capture), ENV_CAPTURE))};`,
       `await import(${JSON.stringify(pathToFileURL(target).href)});`,
       '',
     ].join('\n'),
@@ -297,7 +298,7 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
   initial.gatewayApi.adminTokenDigest ??= digest(ADMIN_TOKEN);
   if (initial.gatewayApi.runTokenDigests.length === 0) initial.gatewayApi.runTokenDigests = [digest(RUN_TOKEN)];
   writeState(initial, stateFile);
-  wrapper(path.join(bin, 'wrangler.mjs'), path.join(FIXTURES, 'fake-wrangler.mjs'), stateFile, capture);
+  wrapper(path.join(bin, 'cf.mjs'), path.join(FIXTURES, 'fake-cf.mjs'), stateFile, capture);
   wrapper(path.join(bin, 'deploy.mjs'), path.join(FIXTURES, 'fake-deploy.mjs'), stateFile, capture);
   wrapper(path.join(bin, 'git.mjs'), path.join(FIXTURES, 'fake-git.mjs'), stateFile, capture);
   buildArtifact(artifactDir, readState(stateFile).git.commit);
@@ -326,7 +327,7 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
       writeFileSync(sandbox.receiptPath(install, env), `${JSON.stringify(edit(receipt) ?? receipt, null, 2)}\n`);
     },
     config(install = 'acme', env = 'production') {
-      return parseJsonc(readFileSync(path.join(sandbox.installDir(install, env), 'wrangler.jsonc'), 'utf8'));
+      return readProfile(path.join(sandbox.installDir(install, env), 'cloudflare.config.ts'));
     },
     capturedEnv() {
       try {
@@ -350,7 +351,7 @@ export async function createSandbox(t, { state: overrides = {} } = {}) {
       const defaults = extraArgs
         ? [
           '--state-dir', stateDir,
-          '--wrangler', path.join(bin, 'wrangler.mjs'),
+          '--cf', path.join(bin, 'cf.mjs'),
           '--deploy-script', path.join(bin, 'deploy.mjs'),
           '--git', path.join(bin, 'git.mjs'),
           '--artifact-dir', artifactDir,
@@ -489,7 +490,7 @@ export function resumeArgs(sandbox, extra = []) {
 export function mutations(state) {
   return [
     ...state.invocations.filter((entry) => entry.tool === 'deploy'
-      || (entry.tool === 'wrangler' && ((entry.argv[0] === 'queues' && entry.argv[1] === 'create') || (entry.argv[0] === 'secret' && entry.argv[1] === 'bulk')))),
+      || (entry.tool === 'cf' && ((entry.argv[0] === 'queues' && entry.argv[1] === 'create') || (entry.argv.slice(0, 3).join(' ') === 'workers secrets bulk-edit')))),
     ...(state.gatewayApi?.calls ?? []).filter((call) => call.method !== 'GET'),
   ];
 }

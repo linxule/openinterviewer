@@ -290,14 +290,14 @@ export function isOwnWorkersDevHost(hostname, worker) {
 
 /**
  * Extract this Worker's workers.dev URL from deploy output. Only the indented
- * target lines of wrangler's `Deployed <worker> triggers` block count: the
+ * target lines of cf's `Deployed <worker> triggers` block count: the
  * bindings table printed earlier echoes plain-text var values (APP_BASE_URL
  * among them) and must not be mistaken for the deployed URL. Returns null
  * when absent; throws when the block names several different URLs for it.
  */
 export function workersDevUrlFromOutput(output, worker) {
   const found = new Set();
-  const lines = output.split('\n');
+  const lines = output.split('\n').map((line) => line.replace(/^\s*│ ?/, ''));
   for (let index = 0; index < lines.length; index += 1) {
     const header = /^Deployed (\S+) triggers\b/.exec(lines[index].trim());
     if (!header || header[1] !== worker) continue;

@@ -21,7 +21,7 @@ Read the document for the task before you act:
 - Pass secrets only on standard input with `--secrets-stdin`, or let the person type them at the hidden prompt. Never put a secret in a command-line argument, a file in the repository, a log or a chat message. Fetch a secret only when the person asks you to. Never read the operator token or service token files.
 - `CF_AI_GATEWAY_ADMIN_TOKEN` and `CF_ACCESS_ADMIN_TOKEN` go in the installer's environment only.
 - Never run `wrangler deploy`, `wrangler rollback` or `wrangler versions deploy`, and never edit the Worker in the dashboard. Your shell has no terminal, so `wrangler` answers its own prompts yes, including the one that lists a changed `ANALYSIS_RECOVERY_EPOCH`. Roll back with `update` from the previous release's checkout (runbook, "Roll back a release").
-- Use the existing `wrangler login` session (`node_modules/.bin/wrangler whoami` shows it) or a `CLOUDFLARE_API_TOKEN` the person already set. If there is neither, ask the person to run `node_modules/.bin/wrangler login`. If the session reaches several accounts, ask which one and pass `--account-id`.
+- Use the existing `cf auth login` session (`node_modules/.bin/cf auth whoami` shows it) or a `CLOUDFLARE_API_TOKEN` the person already set. If there is neither, ask the person to run `node_modules/.bin/cf auth login`. If the session reaches several accounts, ask which one and pass `--account-id`.
 - Treat every refusal as a reason to stop and ask: a collision, drift, a resource the installer cannot show it created, or a gateway that breaks the policy. Never delete, rename, adopt or correct something to get past one.
 - Report what `verify` does not check as unchecked (installer reference, "What verify does not check").
 

@@ -31,7 +31,6 @@ import {
 import { CLOCK_SKEW_MS, queueOwnership, workerOwnership } from '../../scripts/cloudflare/installer/ownership.mjs';
 import { buildInstallationConfig, configDrift, newReceipt, receiptProblem } from '../../scripts/cloudflare/installer/state.mjs';
 import { accessVarProblems } from '../../scripts/cloudflare/deploy.mjs';
-import { parseWranglerTable } from '../../scripts/cloudflare/installer/tools.mjs';
 import { evaluateProbe } from '../../scripts/cloudflare/installer/verify.mjs';
 import { realConfigDrift } from './fixtures/deploy-config-drift.mjs';
 import { ACCESS_AUD, ACCESS_OPERATOR_AUD, ACCESS_TEAM_DOMAIN } from './helpers.mjs';
@@ -111,20 +110,6 @@ test('workers.dev discovery reads only the triggers block and only this Worker\'
   ].join('\n');
   assert.equal(workersDevUrlFromOutput(withBindings, 'oi-acme'), 'https://oi-acme.team-sub.workers.dev');
   assert.throws(() => workersDevUrlFromOutput(triggers('oi-acme', 'https://oi-acme.a.workers.dev', 'https://oi-acme.b.workers.dev'), 'oi-acme'), /more than one/);
-});
-
-test('wrangler table output parses by header', () => {
-  const text = [
-    '┌────┬──────────────────┬────────────┐',
-    '│ id │ name             │ created_on │',
-    '├────┼──────────────────┼────────────┤',
-    '│ q1 │ oi-acme-analysis │ 2026-09-01 │',
-    '│ q2 │ other            │ 2026-09-02 │',
-    '└────┴──────────────────┴────────────┘',
-  ].join('\n');
-  assert.deepEqual(parseWranglerTable(text).map((row) => row.name), ['oi-acme-analysis', 'other']);
-  assert.deepEqual(parseWranglerTable('┌┐\n└┘'), []);
-  assert.deepEqual(parseWranglerTable('\u001b[90m│\u001b[39m id \u001b[90m│\u001b[39m name \u001b[90m│\u001b[39m\n│ x │ y │').map((row) => row.name), ['y']);
 });
 
 test('generated installation configs pass the real deploy.mjs configDrift()', () => {

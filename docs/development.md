@@ -91,7 +91,7 @@ No secret value may appear in argv, a child environment, the receipt, the config
 Only a real account can show:
 
 - real `wrangler` output and error codes, including the deployment annotations the ownership checks read
-- that `wrangler secret bulk` deploys a new version without a `workers/message` annotation
+- that `cf workers secrets bulk-edit` deploys a new version without a `workers/message` annotation
 - real uploads, the deploy output URL format, Durable Object initialization under a real bootstrap, custom-domain routing and token permissions
 - every Cloudflare AI Gateway API response and probe answer
 - a real GitHub Actions dispatch of the CI deployment
