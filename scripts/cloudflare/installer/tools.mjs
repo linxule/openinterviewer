@@ -172,7 +172,7 @@ export class CloudflareCli {
     };
   }
 
-  /** The Worker's deployments (oldest first), or null when the Worker does not exist. */
+  /** The Worker's deployments, or null when the Worker does not exist. */
   async deployments(worker) {
     const result = await this.run(['workers', 'deployments', 'list', '--worker', worker]);
     if (result.code !== 0) {
