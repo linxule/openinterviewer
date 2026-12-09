@@ -167,12 +167,13 @@ test('the release check lists exactly the lanes of the one deployment shape', ()
   }
 });
 
-test('every local Worker runtime uses the production compatibility date and flags', () => {
+test('every local Worker runtime uses the production compatibility date and flags', async () => {
   const production = readJsonc(path.join(ROOT, 'wrangler.jsonc'));
   assert.ok(production.compatibility_flags.includes('global_fetch_strictly_public'));
-  for (const file of ['cloudflare/test/wrangler.test.jsonc', 'cloudflare/test/wrangler.artifact.jsonc']) {
-    const config = readJsonc(path.join(ROOT, file));
-    assert.equal(config.compatibility_date, production.compatibility_date, file);
-    assert.deepEqual([...config.compatibility_flags].sort(), [...production.compatibility_flags].sort(), file);
-  }
+  const { default: runtime } = await import('../../cloudflare/test/cloudflare.config.ts');
+  assert.equal(runtime.worker.compatibilityDate, production.compatibility_date);
+  assert.deepEqual(runtime.worker.compatibilityFlags, production.compatibility_flags);
+  const artifact = readJsonc(path.join(ROOT, 'cloudflare/test/wrangler.artifact.jsonc'));
+  assert.equal(artifact.compatibility_date, production.compatibility_date);
+  assert.deepEqual(artifact.compatibility_flags, production.compatibility_flags);
 });

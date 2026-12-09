@@ -265,7 +265,7 @@ A time is approximate. Cloudflare resolves it to a nearby point, which can be be
 2. Record, with the installer records:
    - the `status` output
    - the time or bookmark you will restore to
-   - the Worker's current deployment, from `node_modules/.bin/wrangler deployments list --name oi-acme`
+   - the Worker's current deployment, from `node_modules/.bin/cf workers deployments list --worker oi-acme`
 3. Change the recovery epoch before you touch the data. Generate a new value, record it, then bind it:
 
    ```bash
@@ -362,7 +362,7 @@ To remove a key that is not the default provider's:
 1. Delete it on Cloudflare. The installer never deletes a secret:
 
    ```bash
-   node_modules/.bin/wrangler secret delete OPENAI_API_KEY --name oi-acme
+   node_modules/.bin/cf workers secrets delete OPENAI_API_KEY --worker oi-acme
    ```
 
 2. Record that it is gone:
@@ -476,7 +476,7 @@ To bind a missing generated secret, make a value of at least 32 characters with 
 | --- | --- | --- |
 | `invalid_ai_provider` | `AI_PROVIDER` is not `gemini`, `claude`, `openai` or `openrouter`. | Run `update`. |
 | `missing_ai_provider_key` | The default provider's key is not bound. | `update` reports it as drift. Bind it with `wrangler secret put <NAME> --name oi-acme`, run `update`, then [replace it](#add-replace-or-remove-provider-keys) so the installer records it. |
-| `provider_sdk_env_override` | A var or secret has a name a provider library would read instead of the installation's own settings, such as `OPENAI_BASE_URL` or `ANTHROPIC_LOG`. | Find it with `wrangler secret list --name oi-acme` and in the installation config. Delete the secret, or run `update` to remove the var. |
+| `provider_sdk_env_override` | A var or secret has a name a provider library would read instead of the installation's own settings, such as `OPENAI_BASE_URL` or `ANTHROPIC_LOG`. | Find it with `cf workers secrets list --worker oi-acme` and in the installation config. Delete the secret, or run `update` to remove the var. |
 | `invalid_cf_ai_gateway_account_id` | `CF_AI_GATEWAY_ACCOUNT_ID` is missing or not 32 lowercase hex characters. | Run `update`. |
 | `invalid_cf_ai_gateway_id` | `CF_AI_GATEWAY_ID` is missing, malformed or `default`. | Run `update`. |
 | `missing_cf_ai_gateway_token`, `weak_cf_ai_gateway_token` | The Run token is not bound, shorter than 32 characters or contains whitespace. | Bind a token with `wrangler secret put CF_AI_GATEWAY_TOKEN --name oi-acme`, run `update`, then [replace it](#replace-the-ai-gateway-run-token) so the installer tests it. |
@@ -491,7 +491,7 @@ To bind a missing generated secret, make a value of at least 32 characters with 
 | `workspace_maintenance` | The workspace store is `draining`, `frozen` or `recovery`. | [Reopen it](#pause-and-reopen-collection) when you are ready. |
 | `workspace_unavailable` | The workspace store did not answer in time. | Run `verify` again. If it persists, check Cloudflare's status. |
 | `workspace_uninitialized` | A new workspace store has not started yet. | During `apply`, wait. On a finished installation, see [re-bootstrapping a workspace](installer.md#re-bootstrapping-a-workspace). |
-| `workspace_unconfigured` | The running version has no valid `WORKSPACE_ID` or recovery epoch yet. It can appear briefly after the secrets upload. | Wait. If it persists, check `wrangler secret list --name oi-acme` for `ANALYSIS_RECOVERY_EPOCH` and the installation config for `WORKSPACE_ID`. |
+| `workspace_unconfigured` | The running version has no valid `WORKSPACE_ID` or recovery epoch yet. It can appear briefly after the secrets upload. | Wait. If it persists, check `cf workers secrets list --worker oi-acme` for `ANALYSIS_RECOVERY_EPOCH` and the installation config for `WORKSPACE_ID`. |
 | `workspace_identity_mismatch` | The workspace store was opened under another name, or `WORKSPACE_ID` changed. | Compare the installation config with the receipt. Never re-bootstrap. |
 | `workspace_recovery_epoch_mismatch` | The bound epoch differs from the activated one. | Follow [point-in-time restore](#undo-recent-changes-with-a-point-in-time-restore) from step 5. |
 | `workspace_schema_unsupported` | The workspace store's schema is newer than this release reads. | Deploy a release that reads it. |
@@ -556,7 +556,7 @@ To deploy a release:
 
 When the live version is unknown:
 
-1. See which version serves: `node_modules/.bin/wrangler deployments list --name oi-acme`. A deploy by the job carries the message `openinterviewer <first 12 characters of the commit>`.
+1. See which version serves: `node_modules/.bin/cf workers deployments list --worker oi-acme`. A deploy by the job carries the message `openinterviewer <first 12 characters of the commit>`.
 2. Check readiness: `npm run setup:cloudflare -- verify --config <file> --wait-seconds 180`.
 3. If the new version is live and ready, you are done. If the previous version is live, fix the cause and start the workflow again. If it is not ready, revert on `main` and start the workflow again.
 

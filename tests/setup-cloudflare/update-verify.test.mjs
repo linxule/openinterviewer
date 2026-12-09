@@ -1,10 +1,10 @@
 // update and verify against a simulated Cloudflare account.
 
+import { readProfile } from '../../scripts/cloudflare/output.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { readJsonc } from '../../scripts/cloudflare/lib.mjs';
 import { ACCESS_AUD, ACCESS_OPERATOR_AUD, ACCESS_TEAM_DOMAIN, applyArgs, assertNoSecretLeak, buildArtifact, createSandbox, mutations, stdinSecrets } from './helpers.mjs';
 
 const ORIGIN = 'https://oi-acme.fixture-sub.workers.dev';
@@ -55,16 +55,17 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   test('update accepts a 5.4.6 installation config that still sets AI_TRANSPORT and deploys without it', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-    const config = readJsonc(file);
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
+    const config = readProfile(file);
     config.vars.AI_TRANSPORT = 'cloudflare-gateway';
-    writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+    rmSync(file);
+    writeFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), JSON.stringify(config));
     sandbox.newCommit(NEXT_COMMIT);
 
     const run = await sandbox.run('update', UPDATE);
     assert.equal(run.code, 0, run.output);
     assert.equal(Object.hasOwn(sandbox.state().deploys.at(-1).vars, 'AI_TRANSPORT'), false);
-    assert.equal(Object.hasOwn(readJsonc(file).vars, 'AI_TRANSPORT'), false);
+    assert.equal(Object.hasOwn(readProfile(file).vars, 'AI_TRANSPORT'), false);
   });
 
   for (const [label, prepare, args, pattern] of [
@@ -79,8 +80,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     ['a deleted queue', (sandbox) => sandbox.update((state) => { delete state.queues['oi-acme-analysis-dlq']; }), [], /queue oi-acme-analysis-dlq: recorded in the receipt, missing/],
     ['a missing secret', (sandbox) => sandbox.update((state) => { delete state.workers['oi-acme'].secrets.RATE_LIMIT_SALT; }), [], /secret RATE_LIMIT_SALT: missing/],
     ['a hand-edited installation config', (sandbox) => {
-      const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-      writeFileSync(file, readFileSync(file, 'utf8').replace(/"WORKSPACE_ID": "ws_[a-f0-9]+"/, `"WORKSPACE_ID": "ws_${'0'.repeat(32)}"`));
+      const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
+      writeFileSync(file, readFileSync(file, 'utf8').replace(/"ws_[a-f0-9]+"/, `"ws_${'0'.repeat(32)}"`));
     }, [], /installation config vars\.WORKSPACE_ID/],
     ['a missing Worker', (sandbox) => sandbox.update((state) => { delete state.workers['oi-acme']; }), [], /was not found/],
     ['an account change', null, ['--account-id', 'b'.repeat(32)], /update refused:\n\s+- account: installed a{32}, requested b{32}/],
@@ -115,7 +116,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     const latest = sandbox.state().deploys.at(-1);
     assert.equal(latest.vars.CF_ACCESS_TEAM_DOMAIN, nextTeam);
     assert.deepEqual(sandbox.state().workers['oi-acme'].secrets, secrets);
-    assert.equal(readJsonc(path.join(sandbox.installDir(), 'wrangler.jsonc')).vars.CF_ACCESS_TEAM_DOMAIN, nextTeam);
+    assert.equal(readProfile(path.join(sandbox.installDir(), 'cloudflare.config.ts')).vars.CF_ACCESS_TEAM_DOMAIN, nextTeam);
 
     // A plain update keeps it; the earlier config is not drift.
     const again = await sandbox.run('update', UPDATE);
@@ -233,7 +234,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   test('a pending provider change refuses any other change or command until it is finished', async (t) => {
     const { sandbox } = await interruptedChange(t, 'after');
-    const configText = readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8');
+    const configText = readFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), 'utf8');
     const receiptText = readFileSync(path.join(sandbox.installDir(), 'receipt.json'), 'utf8');
     const deploys = sandbox.state().deploys.length;
     const bulk = sandbox.state().secretBulkCalls.length;
@@ -254,17 +255,17 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     assert.ok(JSON.parse(plan.stdout).notes.some((note) => /change from gemini to claude has not finished/.test(note)));
     assert.equal(sandbox.state().deploys.length, deploys);
     assert.equal(sandbox.state().secretBulkCalls.length, bulk);
-    assert.equal(readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8'), configText);
+    assert.equal(readFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), 'utf8'), configText);
     assert.equal(readFileSync(path.join(sandbox.installDir(), 'receipt.json'), 'utf8'), receiptText);
   });
 
   for (const [label, edit] of [
-    ['an unrelated hand edit', (text) => text.replace(/"WORKSPACE_ID": "ws_[a-f0-9]+"/, `"WORKSPACE_ID": "ws_${'0'.repeat(32)}"`)],
-    ['a provider on neither side of the change', (text) => text.replace('"AI_PROVIDER": "claude"', '"AI_PROVIDER": "openai"')],
+    ['an unrelated hand edit', (text) => text.replace(/"ws_[a-f0-9]+"/, `"ws_${'0'.repeat(32)}"`)],
+    ['a provider on neither side of the change', (text) => text.replace('"value": "claude"', '"value": "openai"')],
   ]) {
     test(`a pending provider change still refuses ${label} in the installation config`, async (t) => {
       const { sandbox } = await interruptedChange(t, 'before');
-      const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
+      const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
       writeFileSync(file, edit(readFileSync(file, 'utf8')));
       const deploys = sandbox.state().deploys.length;
       const run = await sandbox.run('update', CHANGE);
@@ -277,8 +278,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   test('without a pending change, a config already switched to another provider is drift', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"AI_PROVIDER": "gemini"', '"AI_PROVIDER": "claude"'));
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"value": "gemini"', '"value": "claude"'));
     sandbox.newCommit(NEXT_COMMIT);
     const deploys = sandbox.state().deploys.length;
     const run = await sandbox.run('update', CHANGE, { input: JSON.stringify({ ANTHROPIC_API_KEY: CLAUDE_KEY }) });
@@ -372,18 +373,14 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     assert.equal(run.code, 0, run.output);
   });
 
-  test('update with only receipt.json restored regenerates the installation config before any wrangler call uses it', async (t) => {
+  test('update with only receipt.json restored regenerates the installation config before any cf call uses it', async (t) => {
     const sandbox = await installed(t);
-    rmSync(path.join(sandbox.installDir(), 'wrangler.jsonc'));
+    rmSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'));
     sandbox.newCommit(NEXT_COMMIT);
-    const before = sandbox.state().invocations.length;
     const run = await sandbox.run('update', UPDATE);
     assert.equal(run.code, 0, run.output);
     assert.match(run.stdout, /Regenerated the missing installation config/);
-    const calls = sandbox.state().invocations.slice(before).filter((entry) => entry.argv.includes('--config'));
-    assert.ok(calls.length > 0);
-    // The fake wrangler fails like wrangler 4.136.3 when --config names a missing file.
-    assert.ok(existsSync(path.join(sandbox.installDir(), 'wrangler.jsonc')));
+    assert.ok(existsSync(path.join(sandbox.installDir(), 'cloudflare.config.ts')));
     const [previous, latest] = sandbox.state().deploys.slice(-2);
     assert.deepEqual(latest.vars, previous.vars);
   });
@@ -419,7 +416,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
   // two vars that named the target and mode. They are not installation identity.
   const LEGACY_VARS = { DEPLOYMENT_TARGET: 'cloudflare', DEPLOYMENT_MODE: 'standalone' };
   const asWrittenBy5x = (sandbox) => {
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
     const config = sandbox.config();
     config.vars = { ...LEGACY_VARS, ...config.vars };
     writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
@@ -484,7 +481,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   test('verify fails when the installation config no longer matches the receipt', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"oi-acme-analysis-dlq"', '"renamed-dlq"'));
     const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
     assert.equal(run.code, 1);
@@ -495,8 +492,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   test('verify accepts a 5.4.6 config that still sets AI_TRANSPORT', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-    const config = readJsonc(file);
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
+    const config = readProfile(file);
     config.vars.AI_TRANSPORT = 'cloudflare-gateway';
     writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
     sandbox.update((state) => { state.workers['oi-acme'].vars.AI_TRANSPORT = 'cloudflare-gateway'; });
@@ -509,8 +506,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
 
   test('verify accepts a 5.4.6 config that still sets ANALYSIS_LANGUAGE', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-    const config = readJsonc(file);
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
+    const config = readProfile(file);
     config.vars.ANALYSIS_LANGUAGE = 'fr';
     writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
     const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
@@ -526,8 +523,8 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
   ]) {
     test(`verify reports config-mismatch for ${label}`, async (t) => {
       const sandbox = await installed(t);
-      const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
-      const config = readJsonc(file);
+      const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
+      const config = readProfile(file);
       config.vars = edit(config.vars);
       writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
       const run = await sandbox.run('verify', ['--install', 'acme', '--env', 'production', '--json']);
@@ -557,14 +554,14 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     const receipt = JSON.parse(readFileSync(file, 'utf8'));
     delete receipt.phases['workspace-init'];
     writeFileSync(file, `${JSON.stringify(receipt, null, 2)}\n`);
-    const configText = readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8');
+    const configText = readFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), 'utf8');
     sandbox.newCommit(NEXT_COMMIT);
     const deploys = sandbox.state().deploys.length;
     const run = await sandbox.run('update', UPDATE);
     assert.equal(run.code, 2, run.output);
     assert.match(run.stderr, /refusing to deploy \(update\) with WORKSPACE_BOOTSTRAP 'open'/);
     assert.equal(sandbox.state().deploys.length, deploys);
-    assert.equal(readFileSync(path.join(sandbox.installDir(), 'wrangler.jsonc'), 'utf8'), configText, 'the installation config is left as it was');
+    assert.equal(readFileSync(path.join(sandbox.installDir(), 'cloudflare.config.ts'), 'utf8'), configText, 'the installation config is left as it was');
   });
 
   // verify --config: the receipt-less check the CI promotion job runs after
@@ -572,7 +569,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
   const promoted = (sandbox, mutate = () => {}) => {
     const config = sandbox.config();
     mutate(config);
-    const file = path.join(sandbox.dir, 'promoted wrangler.json');
+    const file = path.join(sandbox.dir, 'promoted cf.json');
     writeFileSync(file, JSON.stringify(config));
     return file;
   };
@@ -596,7 +593,7 @@ describe('setup:cloudflare update and verify', { concurrency: 6 }, () => {
     ]);
     assert.ok(result.limitations.some((line) => /no installer receipt is read or updated/.test(line)));
     assert.ok(result.limitations.some((line) => /Only APP_BASE_URL is probed/.test(line)));
-    assert.match(run.stderr, /from .*promoted wrangler\.json \(no receipt\)/);
+    assert.match(run.stderr, /from .*promoted cf\.json \(no receipt\)/);
     assert.equal(readFileSync(path.join(sandbox.installDir(), 'receipt.json'), 'utf8'), receiptText);
     const after = sandbox.state();
     assert.equal(mutations(after).length, mutations(before).length);

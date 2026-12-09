@@ -1,4 +1,4 @@
-// setup:cloudflare config: rewrites an installation's wrangler config from its
+// setup:cloudflare config: rewrites an installation's cf config from its
 // receipt (the file CI promotion deploys as CLOUDFLARE_INSTALL_CONFIG) with no
 // remote call, and only for an installation whose bootstrap was cleared.
 
@@ -21,7 +21,7 @@ async function installed(t, options) {
   return sandbox;
 }
 
-/** Remote activity: every wrangler/deploy/git invocation and every request to the fake origin. */
+/** Remote activity: every cf/deploy/git invocation and every request to the fake origin. */
 const remote = (sandbox) => {
   const state = sandbox.state();
   return { invocations: state.invocations.length, requests: state.http.requests.length, deploys: state.deploys.length };
@@ -30,7 +30,7 @@ const remote = (sandbox) => {
 describe('setup:cloudflare config', { concurrency: 4 }, () => {
   test('regenerates the installation config from the receipt: no remote call, no bootstrap, drift-free, accepted by deploy --check-config', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
     const deployed = sandbox.config();
     const receiptText = readFileSync(path.join(sandbox.installDir(), 'receipt.json'), 'utf8');
     rmSync(file);
@@ -39,7 +39,7 @@ describe('setup:cloudflare config', { concurrency: 4 }, () => {
     const run = await sandbox.run('config', CONFIG);
     assert.equal(run.code, 0, run.output);
     assert.equal(run.stdout.trim().split('\n').at(-1), file, 'the last line is the config path');
-    assert.deepEqual(remote(sandbox), before, 'config makes no wrangler, deploy, git or HTTP call');
+    assert.deepEqual(remote(sandbox), before, 'config makes no cf, deploy, git or HTTP call');
     assert.equal(readFileSync(path.join(sandbox.installDir(), 'receipt.json'), 'utf8'), receiptText, 'the receipt is unchanged');
 
     const config = sandbox.config();
@@ -79,7 +79,7 @@ describe('setup:cloudflare config', { concurrency: 4 }, () => {
 
   test('rewrites a hand-edited config and reports its path as JSON', async (t) => {
     const sandbox = await installed(t);
-    const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
+    const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
     const deployed = sandbox.config();
     writeFileSync(file, readFileSync(file, 'utf8').replace(/"WORKSPACE_ID": "ws_[a-f0-9]+"/, `"WORKSPACE_ID": "ws_${'0'.repeat(32)}"`));
     const before = remote(sandbox);
@@ -111,7 +111,7 @@ describe('setup:cloudflare config', { concurrency: 4 }, () => {
       const receipt = sandbox.receipt();
       edit(receipt);
       writeFileSync(receiptFile, JSON.stringify(receipt, null, 2));
-      const file = path.join(sandbox.installDir(), 'wrangler.jsonc');
+      const file = path.join(sandbox.installDir(), 'cloudflare.config.ts');
       rmSync(file);
       const before = remote(sandbox);
 

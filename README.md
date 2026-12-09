@@ -45,7 +45,7 @@ To install OpenInterviewer, you need:
 - an API key from Google Gemini, Anthropic Claude, OpenAI, or OpenRouter
 - 2 Cloudflare AI Gateway tokens (see [the 2 AI Gateway tokens in the install guide](docs/install.md#the-2-ai-gateway-tokens))
 - the email address of the first installation owner
-- git and Node.js 24.19 or newer on your computer
+- git and Node.js 24.22+ (24.x) or 26.12+ (26.x) on your computer
 
 ## Guides
 

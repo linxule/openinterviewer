@@ -26,9 +26,10 @@
 // required vars, gateway identifiers, bootstrap) and needs no artifact; nothing is
 // uploaded.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { readProfile, writeDeploymentOutput } from './output.mjs';
 import {
   ROOT,
   binPath,
@@ -90,10 +91,10 @@ export function configDrift(template, install) {
   for (const key of keys) {
     if (key === '$schema') continue;
     if (INSTALLATION_OWNED.has(key)) continue;
-    if (JSON.stringify(template[key]) !== JSON.stringify(install[key])) diffs.push(key);
+    if (!isDeepStrictEqual(template[key], install[key])) diffs.push(key);
   }
-  const stripNames = (queues) => JSON.stringify(queues, (k, v) => (QUEUE_NAME_FIELDS.has(k) ? '<name>' : v));
-  if (stripNames(template.queues) !== stripNames(install.queues)) diffs.push('queues (settings other than names)');
+  const stripNames = (queues) => JSON.parse(JSON.stringify(queues ?? null, (k, v) => (QUEUE_NAME_FIELDS.has(k) ? '<name>' : v)));
+  if (!isDeepStrictEqual(stripNames(template.queues), stripNames(install.queues))) diffs.push('queues (settings other than names)');
   const templateVars = Object.keys(template.vars ?? {}).sort().join(',');
   const installVars = Object.keys(install.vars ?? {}).sort().join(',');
   if (templateVars !== installVars) diffs.push('vars (names)');
@@ -276,7 +277,7 @@ async function main(argv) {
   const installFile = path.resolve(ROOT, options.installPath);
   let install;
   try {
-    install = readJsonc(installFile);
+    install = readProfile(installFile);
   } catch (error) {
     fail(`installation config ${installFile} is not readable JSONC (${error.code ?? error.name})`);
   }
@@ -299,41 +300,22 @@ async function main(argv) {
     refuse(problems);
   }
 
-  // Deploy exactly the prebuilt bundle (same derivation as createTestHarness's
-  // prebuiltWorkerDir): no bundling, additional modules found in the bundle dir.
   const { artifactDir, dryRun } = options;
   const deployDir = path.join(ROOT, 'dist', 'cloudflare', 'deploy');
   mkdirSync(deployDir, { recursive: true });
-  const derived = {
-    ...install,
-    main: path.join(artifactDir, 'worker', manifest.artifact.main),
-    base_dir: path.join(artifactDir, 'worker'),
-    no_bundle: true,
-    find_additional_modules: true,
-    rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: true }],
-    assets: { ...install.assets, directory: path.join(artifactDir, 'assets') },
-  };
-  delete derived.$schema;
-  const derivedPath = path.join(deployDir, `${install.name}.deploy.json`);
-  writeFileSync(derivedPath, `${JSON.stringify(derived, null, 2)}\n`);
-
-  const wranglerArgs = [
-    'deploy',
-    '--config', derivedPath,
-    // Deploy never provisions: resources are created by setup:cloudflare apply.
-    '--experimental-provision=false',
-    '--experimental-auto-create=false',
-    '--strict',
-    '--message', `openinterviewer ${manifest.source.commit.slice(0, 12)}`,
-  ];
-  if (dryRun) wranglerArgs.push('--dry-run');
-
-  console.log(`• ${dryRun ? 'Validating (dry run)' : 'Deploying'} ${install.name} from artifact ${manifest.artifact.workerSha256.slice(0, 12)}`);
-  const env = minimalEnv({ OPEN_NEXT_DEPLOY: 'true' });
-  for (const name of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']) {
-    if (!dryRun && process.env[name]) env[name] = process.env[name];
+  const root = mkdtempSync(path.join(deployDir, 'release-'));
+  try {
+    await writeDeploymentOutput(root, install, artifactDir, manifest.artifact.main);
+    const args = ['deploy', '--prebuilt', '--no-provision', '--message', `openinterviewer ${manifest.source.commit.slice(0, 12)}`];
+    if (dryRun) args.push('--dry-run');
+    const env = minimalEnv();
+    for (const name of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']) {
+      if (!dryRun && process.env[name]) env[name] = process.env[name];
+    }
+    await run(binPath('cf'), args, { cwd: root, env });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
-  await run(binPath('wrangler'), wranglerArgs, { env });
   console.log(dryRun ? '• Dry run complete; nothing was uploaded.' : '• Deploy complete. Run setup:cloudflare verify next.');
 }
 

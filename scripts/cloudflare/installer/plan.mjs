@@ -4,7 +4,7 @@
 
 import { ACCESS_ADMIN_ENV, accessInvitations, inspectAccess, serviceTokenDestination } from './access.mjs';
 import { artifactStatus } from './artifact.mjs';
-import { assertOwnWorkersDevOrigin, checkToolEnvironment, gatewayApiFor, resolveAccount, wranglerFor } from './context.mjs';
+import { assertOwnWorkersDevOrigin, checkToolEnvironment, gatewayApiFor, resolveAccount, cliFor } from './context.mjs';
 import {
   EPOCH_SECRET,
   GATEWAY_ADMIN_TOKEN_ENV,
@@ -68,13 +68,13 @@ export async function planCommand(ctx) {
     : null;
   const { receipt, refusal: missingGateway } = loadReceipt(ctx.paths.receipt);
   checkToolEnvironment(ctx);
-  const wrangler = wranglerFor(ctx);
-  const account = resolveAccount(await wrangler.whoami(), {
+  const cf = cliFor(ctx);
+  const account = resolveAccount(await cf.whoami(), {
     requested: options['account-id'],
     receiptAccount: receipt?.accountId,
     envAccount: process.env.CLOUDFLARE_ACCOUNT_ID,
   });
-  wrangler.useAccount(account.id);
+  cf.useAccount(account.id);
   const names = receipt?.names ?? deriveNames(ctx.install, ctx.environment);
   const requestedOrigin = options.origin !== undefined ? validateOrigin(options.origin) : null;
   const origin = receipt?.phases?.origin ? receipt.origin : requestedOrigin ?? (receipt?.origin || null);
@@ -117,8 +117,8 @@ export async function planCommand(ctx) {
 
   // Same ownership evidence resume applies (ownership.mjs): a receipt
   // attempt marker alone never makes an existing resource this installation's.
-  const queues = await wrangler.listQueues();
-  const deployments = await wrangler.deployments(names.worker);
+  const queues = await cf.listQueues();
+  const deployments = await cf.deployments(names.worker);
   const record = (name) => receipt?.resources?.[name];
   const queueResource = (kind, name) => {
     const row = queues.get(name);

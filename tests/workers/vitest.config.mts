@@ -10,7 +10,7 @@ export default defineConfig({
   define: { OPENINTERVIEWER_RELEASE: JSON.stringify(release()) },
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: fileURLToPath(new URL('../../cloudflare/test/wrangler.test.jsonc', import.meta.url)) },
+      config: fileURLToPath(new URL('../../cloudflare/test/cloudflare.config.ts', import.meta.url)),
       remoteBindings: false,
     }),
   ],

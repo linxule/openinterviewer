@@ -1,4 +1,4 @@
-// update --forget-provider-key: after a manual `wrangler secret delete`, drop
+// update --forget-provider-key: after a manual `cf workers secrets delete`, drop
 // non-default providers from the receipt once their keys are observed gone. The
 // installer never deletes a secret, uploads nothing and deploys nothing.
 // Against the simulated account only.
@@ -25,7 +25,7 @@ async function installed(t, keys = 'gemini,openai') {
   return sandbox;
 }
 
-/** The operator's `wrangler secret delete`: the name goes and, as for a put, a secret-triggered deployment appears. */
+/** The operator's `cf workers secrets delete`: the name goes and, as for a put, a secret-triggered deployment appears. */
 function deleteByHand(sandbox, name, { deploys = true } = {}) {
   sandbox.update((state) => {
     const worker = state.workers['oi-acme'];
@@ -35,7 +35,7 @@ function deleteByHand(sandbox, name, { deploys = true } = {}) {
 }
 
 const receiptText = (sandbox) => readFileSync(path.join(sandbox.installDir(), 'receipt.json'), 'utf8');
-const secretCommands = (sandbox, verb) => sandbox.state().invocations.filter((entry) => entry.tool === 'wrangler' && entry.argv[0] === 'secret' && entry.argv[1] === verb);
+const secretCommands = (sandbox, verb) => sandbox.state().invocations.filter((entry) => entry.tool === 'cf' && entry.argv.slice(0, 3).join(' ') === 'workers secrets ' + verb);
 
 describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, () => {
   test('after a manual delete, drops the provider and records the event; no upload, no deploy, drift clears', async (t) => {
@@ -46,7 +46,7 @@ describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, ()
     const drift = await sandbox.run('update', UPDATE);
     assert.equal(drift.code, 2, drift.output);
     assert.match(drift.stderr, /secret OPENAI_API_KEY: missing on oi-acme/);
-    assert.match(drift.stderr, /If a provider key was deleted on purpose \(wrangler secret delete\), record that with update --forget-provider-key openai --yes/);
+    assert.match(drift.stderr, /If a provider key was deleted on purpose \(cf workers secrets delete\), record that with update --forget-provider-key openai --yes/);
 
     const before = sandbox.state();
     const run = await sandbox.run('update', [...FORGET('openai'), '--json']);
@@ -94,7 +94,7 @@ describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, ()
     assert.equal(again.code, 2, again.output);
     assert.match(again.stderr, /openai is not recorded \(gemini\); it was forgotten at \S+, nothing to do/);
     assert.equal(receiptText(sandbox), text, 'receipt untouched');
-    assert.equal(sandbox.state().invocations.length, invocations, 'refused before any wrangler call');
+    assert.equal(sandbox.state().invocations.length, invocations, 'refused before any cf call');
   });
 
   test('refuses while the key is still bound, with the delete command, and changes nothing', async (t) => {
@@ -104,7 +104,7 @@ describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, ()
     const run = await sandbox.run('update', FORGET('openai'));
     assert.equal(run.code, 2, run.output);
     assert.match(run.stderr, /OPENAI_API_KEY is still bound to oi-acme; the installer never deletes a secret, so nothing was changed/);
-    assert.match(run.stderr, /wrangler secret delete OPENAI_API_KEY --name oi-acme/);
+    assert.match(run.stderr, /cf workers secrets delete OPENAI_API_KEY --worker oi-acme/);
     assert.match(run.stderr, /rerun update --forget-provider-key openai --yes/);
     assert.equal(receiptText(sandbox), text, 'receipt untouched');
     assert.equal(mutations(sandbox.state()).length, before);
@@ -140,8 +140,8 @@ describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, ()
     const run = await sandbox.run('update', FORGET('claude,openai'));
     assert.equal(run.code, 2, run.output);
     assert.match(run.stderr, /ANTHROPIC_API_KEY is still bound to oi-acme/);
-    assert.match(run.stderr, /wrangler secret delete ANTHROPIC_API_KEY --name oi-acme/);
-    assert.doesNotMatch(run.stderr, /wrangler secret delete OPENAI_API_KEY/);
+    assert.match(run.stderr, /cf workers secrets delete ANTHROPIC_API_KEY --worker oi-acme/);
+    assert.doesNotMatch(run.stderr, /cf workers secrets delete OPENAI_API_KEY/);
     assert.match(run.stderr, /rerun update --forget-provider-key claude,openai --yes/);
     assert.equal(receiptText(sandbox), text);
   });
@@ -187,7 +187,7 @@ describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, ()
     ['a provider change at once', 'gemini,openai', [...FORGET('openai'), '--provider', 'openai', '--change-provider'], /update runs one operation at a time; got --change-provider and --forget-provider-key/],
     ['no --yes', 'gemini,openai', ['--install', 'acme', '--env', 'production', '--forget-provider-key', 'openai'], /--yes is required/],
   ]) {
-    test(`refuses ${label} before any wrangler call`, async (t) => {
+    test(`refuses ${label} before any cf call`, async (t) => {
       const sandbox = await installed(t, keys);
       if (keys.includes('openai')) deleteByHand(sandbox, 'OPENAI_API_KEY');
       const invocations = sandbox.state().invocations.length;
@@ -195,7 +195,7 @@ describe('setup:cloudflare update --forget-provider-key', { concurrency: 6 }, ()
       const run = await sandbox.run('update', args);
       assert.equal(run.code, 2, run.output);
       assert.match(run.stderr, pattern);
-      assert.equal(sandbox.state().invocations.length, invocations, 'no wrangler, deploy or git call');
+      assert.equal(sandbox.state().invocations.length, invocations, 'no cf, deploy or git call');
       assert.equal(receiptText(sandbox), text, 'receipt untouched');
     });
   }

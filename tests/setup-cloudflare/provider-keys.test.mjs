@@ -296,7 +296,7 @@ describe('setup:cloudflare provider keys', { concurrency: 6 }, () => {
     assert.equal(afterPromotion.code, 0, afterPromotion.output);
   });
 
-  test('after a manual wrangler secret put (the restore\'s epoch rotation) key operations refuse until update redeploys', async (t) => {
+  test('after a manual cf workers secrets update (the restore\'s epoch rotation) key operations refuse until update redeploys', async (t) => {
     const sandbox = await installed(t);
     // As observed on Cloudflare: workers/triggered_by "secret", no workers/message (docs/operations/runbook.md, point-in-time restore step 9).
     sandbox.update((state) => {

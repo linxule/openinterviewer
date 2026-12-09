@@ -10,8 +10,8 @@
 
 /** Tolerated difference between this machine's clock and Cloudflare's. */
 export const CLOCK_SKEW_MS = 5 * 60_000;
-/** Upper bound of one wrangler call (tools.mjs execTool default). */
-export const WRANGLER_CALL_MS = 120_000;
+/** Upper bound of one cf call (tools.mjs execTool default). */
+export const CLI_CALL_MS = 120_000;
 /** Upper bound of one deploy.mjs run (tools.mjs runDeploy). */
 export const DEPLOY_CALL_MS = 15 * 60_000;
 /** Upper bound of one Cloudflare API call (gateway.mjs GATEWAY_API_TIMEOUT_MS). */
@@ -46,7 +46,7 @@ function withinAttempt(createdOn, attempts, callMs) {
 }
 
 /**
- * @param {{ id?: string, created_on?: string }} row from `wrangler queues list`
+ * @param {{ id?: string, created_on?: string }} row from `cf queues list`
  * @param {object | undefined} record receipt.resources[name]
  * @returns {{ owned: boolean, reason: string }}
  */
@@ -59,7 +59,7 @@ export function queueOwnership(row, record) {
   }
   const attempts = record.attempts ?? [];
   if (attempts.length === 0) return { owned: false, reason: 'no recorded create attempt' };
-  if (withinAttempt(row.created_on, attempts, WRANGLER_CALL_MS)) {
+  if (withinAttempt(row.created_on, attempts, CLI_CALL_MS)) {
     return { owned: true, reason: `created ${row.created_on}, during a recorded create attempt` };
   }
   return {
@@ -70,7 +70,7 @@ export function queueOwnership(row, record) {
 
 /**
  * @param {Array<{ created_on?: string, annotations?: Record<string, string> }>} deployments
- *   from `wrangler deployments list --name <worker> --json`
+ *   from `cf workers deployments list --name <worker> --json`
  * @param {object | undefined} record receipt.resources[worker]
  * @returns {{ owned: boolean, reason: string }}
  */

@@ -17,7 +17,7 @@ import { parseJsonc, isMain } from './cloudflare/lib.mjs';
 // wrangler.jsonc identically.
 export { parseJsonc };
 
-const MIN_NODE = [24, 19, 0];
+const MIN_NODE = [24, 22, 0];
 const WORKSPACE_JURISDICTIONS = new Set(['', 'eu', 'fedramp']);
 // Non-empty only while the installer initializes a fresh workspace object.
 const WORKSPACE_BOOTSTRAP_STATES = new Set(['', 'open', 'recovery']);
@@ -490,8 +490,8 @@ export function validateSetup({
 } = {}) {
   const checks = [];
   const parsedNode = parseVersion(nodeVersion);
-  if (!parsedNode || !versionAtLeast(parsedNode, MIN_NODE)) {
-    checks.push(check('error', 'node.unsupported', 'Node.js 24.19.0 or newer is required.'));
+  if (!parsedNode || !(parsedNode[0] === 24 && versionAtLeast(parsedNode, MIN_NODE) || parsedNode[0] === 26 && versionAtLeast(parsedNode, [26, 12, 0]))) {
+    checks.push(check('error', 'node.unsupported', 'Use Node.js 24.22+ (24.x) or 26.12+ (26.x).'));
   } else {
     checks.push(check('pass', 'node.supported', 'The Node.js version is supported.'));
   }

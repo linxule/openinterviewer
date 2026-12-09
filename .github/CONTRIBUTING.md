@@ -6,7 +6,7 @@ Read [`AGENTS.md`](../AGENTS.md) first for the architecture map, security invari
 
 ## Local development
 
-Use Node 24.19 or newer and npm.
+Use Node 24.22+ (24.x) or 26.12+ (26.x) and npm.
 
 Typechecking uses TypeScript 7 through the `@typescript/native` npm alias. The
 `typescript` alias supplies the TypeScript 6 API needed by ESLint and Next.js

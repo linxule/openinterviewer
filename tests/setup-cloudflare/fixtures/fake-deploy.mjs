@@ -4,7 +4,7 @@
 // bootstrapProblems(), so a set WORKSPACE_BOOTSTRAP needs --bootstrap),
 // records what it was given, marks the Worker deployed in the fake
 // account (with deploy.mjs's `openinterviewer <commit12>` message) and prints
-// wrangler 4.136.3-shaped output: the bindings table, which echoes var
+// cf 4.136.3-shaped output: the bindings table, which echoes var
 // values truncated at 40 characters (printBindings), then the
 // `Deployed <name> triggers` block with a deterministic workers.dev URL.
 //
@@ -12,6 +12,7 @@
 // empty APP_BASE_URL even in a bootstrap config (the installer must then stop
 // cleanly and ask for --origin). The default matches deploy.mjs.
 
+import { readProfile } from '../../../scripts/cloudflare/output.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT, parseJsonc } from '../../../scripts/cloudflare/lib.mjs';
@@ -31,8 +32,8 @@ function finish(code, stdout = '', stderr = '') {
 }
 
 const installPath = flag('--install');
-if (!installPath) finish(1, '', 'error: --install <installation wrangler config> is required');
-const install = parseJsonc(readFileSync(path.resolve(ROOT, installPath), 'utf8'));
+if (!installPath) finish(1, '', 'error: --install <installation cf config> is required');
+const install = readProfile(path.resolve(ROOT, installPath));
 const template = parseJsonc(readFileSync(path.join(ROOT, 'wrangler.jsonc'), 'utf8'));
 
 const problems = [];
@@ -78,9 +79,9 @@ const lines = [
   ...Object.entries(install.vars).map(([name, value]) => `env.${name} ("${truncate(String(value))}")   Environment Variable`),
   '',
   `Uploaded ${install.name} (1.00 sec)`,
-  `Deployed ${install.name} triggers (0.50 sec)`,
+  `│  Deployed ${install.name} triggers (0.50 sec)`,
 ];
-if (install.workers_dev !== false) lines.push(`  https://${install.name}.${state.subdomain}.workers.dev`);
+if (install.workers_dev !== false) lines.push(`│    https://${install.name}.${state.subdomain}.workers.dev`);
 lines.push(`  Producer for ${install.queues.producers[0].queue}`, `  Consumer for ${install.queues.consumers[0].queue}`);
 lines.push(`Current Version ID: ${String(state.deploys.length).padStart(8, '0')}-0000-4000-8000-000000000000`);
 if (when === 'after') finish(1, lines.join('\n'), '✘ [ERROR] injected lost reply after upload');

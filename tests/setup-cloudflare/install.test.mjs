@@ -65,9 +65,9 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.deepEqual(state.queueCreates, ['oi-acme-analysis', 'oi-acme-analysis-dlq']);
     assert.equal(state.secretBulkCalls.length, 1);
     assert.deepEqual(state.secretBulkCalls[0].names, ALL_SECRET_NAMES);
-    const bulk = state.invocations.filter((entry) => entry.argv[0] === 'secret' && entry.argv[1] === 'bulk');
+    const bulk = state.invocations.filter((entry) => entry.argv.slice(0, 3).join(' ') === 'workers secrets bulk-edit');
     assert.equal(bulk.length, 1);
-    assert.deepEqual(bulk[0].argv.slice(0, 4), ['secret', 'bulk', '--name', 'oi-acme']);
+    assert.deepEqual(bulk[0].argv, ['workers', 'secrets', 'bulk-edit', '--worker', 'oi-acme', '--file', '/dev/stdin']);
 
     // Initial deploy without origin, origin redeploy, bootstrap-clear redeploy.
     assert.deepEqual(state.deploys.map((deploy) => [deploy.vars.APP_BASE_URL, deploy.vars.WORKSPACE_BOOTSTRAP]), [
@@ -409,8 +409,8 @@ describe('setup:cloudflare plan, apply and resume', { concurrency: 6 }, () => {
     assert.equal(run.code, 0, run.output);
     assert.equal(sandbox.receipt().accountId, second.id);
     assert.equal(sandbox.config().account_id, second.id);
-    const wrangler = sandbox.state().invocations.filter((entry) => entry.tool === 'wrangler' && entry.argv[0] !== 'whoami');
-    assert.ok(wrangler.every((entry) => entry.env.includes('CLOUDFLARE_ACCOUNT_ID')));
+    const cf = sandbox.state().invocations.filter((entry) => entry.tool === 'cf' && entry.argv[0] !== 'auth');
+    assert.ok(cf.every((entry) => entry.env.includes('CLOUDFLARE_ACCOUNT_ID')));
   });
 });
 
@@ -441,7 +441,7 @@ describe('setup:cloudflare resume never adopts unrelated resources', { concurren
     assertUntouchedForeign(sandbox, before);
   });
 
-  test('a Worker upload that failed in wrangler keeps its attempt, but an older foreign Worker is still refused', async (t) => {
+  test('a Worker upload that failed in cf keeps its attempt, but an older foreign Worker is still refused', async (t) => {
     const sandbox = await createSandbox(t, { state: { failures: [{ at: 'deploy', when: 'before' }] } });
     const first = await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets() });
     assert.equal(first.code, 1, first.output);
@@ -573,7 +573,7 @@ describe('setup:cloudflare origin binding and tool environment', { concurrency: 
       '--install', 'acme', '--env', 'staging', '--provider', 'gemini', '--jurisdiction', 'eu', '--origin', origin,
       '--access-team-domain', ACCESS_TEAM_DOMAIN, '--access-aud', ACCESS_AUD, '--access-operator-aud', ACCESS_OPERATOR_AUD,
       '--operator-token-file', path.join(sandbox.dir, 'staging-token'), '--secrets-stdin', '--yes',
-      '--state-dir', path.join(sandbox.dir, 'other-state'), '--wrangler', path.join(bin, 'wrangler.mjs'),
+      '--state-dir', path.join(sandbox.dir, 'other-state'), '--cf', path.join(bin, 'cf.mjs'),
       '--deploy-script', path.join(bin, 'deploy.mjs'), '--git', path.join(bin, 'git.mjs'),
       '--artifact-dir', sandbox.artifactDir, '--wait-seconds', '1',
     ], { input: stdinSecrets(), extraArgs: false });
@@ -665,18 +665,18 @@ describe('setup:cloudflare origin binding and tool environment', { concurrency: 
     assertNoSecretLeak(sandbox, [verify, resumed]);
   });
 
-  test('deploy.mjs and every wrangler call receive the same environment allowlist', async (t) => {
+  test('deploy.mjs and every cf call receive the same environment allowlist', async (t) => {
     const sandbox = await createSandbox(t);
     const env = { HTTPS_PROXY: 'http://127.0.0.1:9', XDG_CONFIG_HOME: path.join(sandbox.dir, 'xdg'), NODE_EXTRA_CA_CERTS: '/nonexistent.pem', CLOUDFLARE_API_TOKEN: 'fixture-api-token' };
     const run = await sandbox.run('apply', applyArgs(sandbox), { input: stdinSecrets(), env });
     assert.equal(run.code, 0, run.output);
     assert.match(run.stdout, /ignoring XDG_CONFIG_HOME, HTTPS_PROXY, NODE_EXTRA_CA_CERTS/);
     const invocations = sandbox.state().invocations;
-    const envOf = (entry) => entry.env.join(',');
+    const envOf = (entry) => entry.env.filter((name) => !['PWD', 'SHLVL', '_'].includes(name)).join(',');
     const deploys = invocations.filter((entry) => entry.tool === 'deploy');
-    const wrangler = invocations.filter((entry) => entry.tool === 'wrangler' && entry.argv[0] !== 'whoami');
-    assert.ok(deploys.length > 0 && wrangler.length > 0);
-    for (const entry of [...deploys, ...wrangler]) assert.equal(envOf(entry), envOf(deploys[0]), `${entry.tool} ${entry.argv.slice(0, 2).join(' ')}`);
+    const cf = invocations.filter((entry) => entry.tool === 'cf' && entry.argv[0] !== 'auth');
+    assert.ok(deploys.length > 0 && cf.length > 0);
+    for (const entry of [...deploys, ...cf]) assert.equal(envOf(entry), envOf(deploys[0]), `${entry.tool} ${entry.argv.slice(0, 2).join(' ')}`);
     for (const name of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']) assert.ok(deploys[0].env.includes(name));
     for (const name of Object.keys(env).filter((key) => key !== 'CLOUDFLARE_API_TOKEN')) {
       assert.ok(invocations.every((entry) => !entry.env.includes(name)), `${name} reached a child`);

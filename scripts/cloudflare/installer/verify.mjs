@@ -64,7 +64,7 @@ export function limitationsFor(receipt, { gatewayChecked }) {
 // Readiness codes that end a wait at once: configuration or restore problems
 // that no amount of waiting clears. Every other code keeps a wait going until
 // its budget runs out, notably workspace_uninitialized and
-// workspace_unconfigured: right after `wrangler secret bulk` the object can
+// workspace_unconfigured: right after `cf workers secrets bulk-edit` the object can
 // briefly run the version whose env lacks the epoch (staging, 2026-09-24).
 export const TERMINAL_WORKSPACE_ERRORS = [
   'workspace_identity_mismatch',

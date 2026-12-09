@@ -1,7 +1,6 @@
 // Shared command context: resolved paths and tools, account resolution,
 // receipt persistence and the deploy step used by apply/resume/update.
 
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT, readJsonc } from '../lib.mjs';
 import {
@@ -19,11 +18,12 @@ import {
   buildInstallationConfig,
   installPaths,
   listReceipts,
+  readInstallationConfig,
   needsCustomCutover,
   writeInstallationConfig,
   writeReceipt,
 } from './state.mjs';
-import { FORWARDED_ENV, Wrangler, runDeploy, unforwardedEnvironment } from './tools.mjs';
+import { FORWARDED_ENV, CloudflareCli, runDeploy, unforwardedEnvironment } from './tools.mjs';
 import { GatewayApi, adminTokenRequired, readAdminToken } from './gateway.mjs';
 import { pollDeployment } from './verify.mjs';
 
@@ -72,19 +72,19 @@ export function createContext(command, options) {
     root: ROOT,
     template: readJsonc(templatePath),
     waitSeconds,
-    wranglerPath: path.resolve(options.wrangler ?? path.join(ROOT, 'node_modules', '.bin', 'wrangler')),
+    cliPath: path.resolve(options.cf ?? path.join(ROOT, 'node_modules', '.bin', 'cf')),
     gitPath: options.git ? path.resolve(options.git) : 'git',
     deployScript: path.resolve(options['deploy-script'] ?? path.join(ROOT, 'scripts', 'cloudflare', 'deploy.mjs')),
     artifactDir: path.resolve(options['artifact-dir'] ?? path.join(ROOT, 'dist', 'cloudflare', 'artifact')),
     registry: new SecretRegistry(),
     out: new Reporter({ json: Boolean(options.json) }),
-    _wrangler: null,
+    _cli: null,
   };
 }
 
-export function wranglerFor(ctx) {
-  ctx._wrangler ??= new Wrangler({ executable: ctx.wranglerPath, cwd: ctx.root });
-  return ctx._wrangler;
+export function cliFor(ctx) {
+  ctx._cli ??= new CloudflareCli({ executable: ctx.cliPath, cwd: ctx.root });
+  return ctx._cli;
 }
 
 /**
@@ -102,7 +102,7 @@ export function gatewayApiFor(ctx, accountId, { requiredFor = null } = {}) {
 }
 
 /**
- * Every wrangler the installer starts, including the one inside deploy.mjs,
+ * Every cf the installer starts, including the one inside deploy.mjs,
  * gets the same environment allowlist (tools.mjs FORWARDED_ENV). Settings
  * outside it are reported as ignored; a non-public compliance region is
  * refused because ignoring it would silently target the public API.
@@ -111,7 +111,7 @@ export function checkToolEnvironment(ctx) {
   const ignored = unforwardedEnvironment();
   const region = process.env.CLOUDFLARE_COMPLIANCE_REGION;
   if (region && region !== 'public') {
-    throw new InstallerError(`CLOUDFLARE_COMPLIANCE_REGION=${region} is not supported: scripts/cloudflare/deploy.mjs does not forward it to wrangler`, {
+    throw new InstallerError(`CLOUDFLARE_COMPLIANCE_REGION=${region} is not supported: scripts/cloudflare/deploy.mjs does not forward it to cf`, {
       exitCode: REFUSED,
       hints: [
         'The installer refuses rather than create queues and secrets in one API region and deploy through another.',
@@ -121,12 +121,12 @@ export function checkToolEnvironment(ctx) {
   }
   const dropped = ignored.filter((name) => name !== 'CLOUDFLARE_COMPLIANCE_REGION');
   if (dropped.length > 0) {
-    ctx.out.line(`Note: ignoring ${dropped.join(', ')}: deploy.mjs does not forward them to wrangler, so no installer wrangler call uses them either.`);
+    ctx.out.line(`Note: ignoring ${dropped.join(', ')}: deploy.mjs does not forward them to cf, so no installer cf call uses them either.`);
   }
 }
 
 /**
- * Pick the target account from `wrangler whoami`. An explicit --account-id,
+ * Pick the target account from `cf auth whoami`. An explicit --account-id,
  * the receipt and CLOUDFLARE_ACCOUNT_ID must all agree; with several
  * accessible accounts and no explicit choice the installer refuses.
  */
@@ -136,7 +136,7 @@ export function resolveAccount(whoami, { requested, receiptAccount, envAccount }
   }
   const chosen = requested ?? receiptAccount ?? envAccount ?? (whoami.accounts.length === 1 ? whoami.accounts[0].id : null);
   if (!chosen) {
-    throw new InstallerError(`wrangler can access ${whoami.accounts.length} accounts; choose one with --account-id`, {
+    throw new InstallerError(`cf can access ${whoami.accounts.length} accounts; choose one with --account-id`, {
       exitCode: REFUSED,
       hints: whoami.accounts.map((account) => `${account.id}  ${account.name}`),
     });
@@ -146,7 +146,7 @@ export function resolveAccount(whoami, { requested, receiptAccount, envAccount }
   }
   const account = whoami.accounts.find((entry) => entry.id === chosen);
   if (!account) {
-    throw new InstallerError(`account ${chosen} is not accessible with the current wrangler credentials`, { exitCode: REFUSED });
+    throw new InstallerError(`account ${chosen} is not accessible with the current cf credentials`, { exitCode: REFUSED });
   }
   return account;
 }
@@ -184,12 +184,12 @@ export function writeConfig(ctx, receipt, { provider = receipt.provider } = {}) 
 }
 
 /**
- * wrangler calls that pass --config need the installation config on disk
- * (real wrangler fails on a missing file). When only receipt.json was
+ * cf calls that pass --config need the installation config on disk
+ * (real cf fails on a missing file). When only receipt.json was
  * restored, regenerate it from the receipt and the current template.
  */
 export function ensureConfigFile(ctx, receipt) {
-  if (existsSync(ctx.paths.config)) return false;
+  if (readInstallationConfig(ctx.paths.config)) return false;
   writeConfig(ctx, receipt);
   ctx.out.step(`Regenerated the missing installation config ${ctx.paths.config} from the receipt`);
   return true;
@@ -207,7 +207,7 @@ export const BOOTSTRAP_PURPOSES = ['initial', 'origin', 'workspace-init'];
  * and accepts a set WORKSPACE_BOOTSTRAP only with --bootstrap, which is
  * passed exactly when this config carries one.
  * A failure carries `nothingUploaded` when deploy.mjs refused locally,
- * before wrangler ran.
+ * before cf ran.
  */
 export async function deployInstallation(ctx, receipt, { purpose, artifact, provider = receipt.provider }) {
   // Checked before the config is rewritten, so a refusal leaves it untouched.
