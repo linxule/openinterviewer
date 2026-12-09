@@ -16,7 +16,7 @@ The other lanes need no Cloudflare account or credentials. Everything runs in lo
 ```bash
 npx playwright install chromium
 npm run test:cloudflare             # real local Durable Object SQLite, alarms and Queue batches
-npm run test:setup:cloudflare       # installer against a fake wrangler
+npm run test:setup:cloudflare       # installer against a fake cf CLI
 npm run build:cloudflare
 npm run test:cloudflare:artifact    # the built Worker artifact in local workerd
 npm run test:cloudflare:restart     # the built artifact across process restarts
@@ -77,7 +77,7 @@ Release notes are in [`docs/releases/`](releases/). The [operator runbook](opera
 
 ## What the tests cover and what needs a real account
 
-`npm run test:setup:cloudflare` runs the installer against a fake `wrangler`, a fake Cloudflare API and a fake AI Gateway endpoint. It covers:
+`npm run test:setup:cloudflare` runs the installer against a fake `cf`, a fake Cloudflare API and a fake AI Gateway endpoint. It covers:
 
 - `plan` writing nothing, a fresh `apply`, and `resume` after an interruption at every phase, without duplicates or rotated secrets
 - every refusal before a remote write: collisions, drift, jurisdiction, provider, origin and account changes, invalid credentials
@@ -90,7 +90,7 @@ No secret value may appear in argv, a child environment, the receipt, the config
 
 Only a real account can show:
 
-- real `wrangler` output and error codes, including the deployment annotations the ownership checks read
+- real `cf` output and error codes, including the deployment annotations the ownership checks read
 - that `cf workers secrets bulk-edit` deploys a new version without a `workers/message` annotation
 - real uploads, the deploy output URL format, Durable Object initialization under a real bootstrap, custom-domain routing and token permissions
 - every Cloudflare AI Gateway API response and probe answer
@@ -107,12 +107,12 @@ The gateway path and a point-in-time restore were exercised on a real account in
 
 This proves the workspace redispatches a pending analysis job from its alarm after a quiet period, without any provider call. Use a synthetic installation, never production.
 
-1. Pause delivery on that installation's analysis queue only: `node_modules/.bin/wrangler queues pause-delivery <queue>`. Confirm it is paused through the Cloudflare API.
+1. Pause delivery on that installation's analysis queue only: `node_modules/.bin/cf queues edit <queue-id> --settings-delivery-paused=true`. Confirm it is paused through the Cloudflare API.
 2. Create a small synthetic study, link and consent, and save a short transcript. Do not call greeting, interview, preview, analysis, Explore or retry endpoints. Keep the study ID and the interview ID the server returned.
 3. Read the operator status: one pending job, none claimed or started, and the next alarm time.
 4. Send no request to the workspace, including browser polling and sign-in, until the platform log shows the alarm at that time. Polling analysis status can repair a missing alarm and spoils the test.
 5. Move the workspace from `open` to `draining` to `frozen`, export an operational backup, and check the drill job: pending, at least 2 dispatch attempts, not started.
-6. Reopen, delete only the drill study, and check its interview and job are gone. Return to the held state, then `node_modules/.bin/wrangler queues resume-delivery <queue>`. Never resume delivery while an executable pending job remains.
+6. Reopen, delete only the drill study, and check its interview and job are gone. Return to the held state, then `node_modules/.bin/cf queues edit <queue-id> --settings-delivery-paused=false`. Never resume delivery while an executable pending job remains.
 
 ## Provider API and model contract
 

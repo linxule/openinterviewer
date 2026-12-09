@@ -265,7 +265,7 @@ The installer never deletes anything and adopts an existing resource only on evi
 
 Other rules:
 
-- If the secrets upload landed but its reply was lost, `resume` keeps the bound secrets. An operator token that was to be printed was then never shown: replace it with `wrangler secret put OPERATOR_TOKEN --name <worker>`.
+- If the secrets upload landed but its reply was lost, `resume` keeps the bound secrets. An operator token that was to be printed was then never shown: replace it with `cf workers secrets update OPERATOR_TOKEN --worker <worker> --type secret_text`.
 - The operator token file is rewritten only if this installation wrote it and it is still the same private file. A file that appeared at the path later is never written: choose another path.
 - In manual mode, `--origin` may be given or corrected until the `origin` phase is done. A provisioned host is fixed once its Access resources are recorded.
 - If the installation config was lost, `resume` and `update` write it again from the receipt.
@@ -454,7 +454,7 @@ These rules apply to `--add-provider-key`, `--rotate-provider-key` and `--rotate
 
 - They run the drift checks, need no release artifact and never deploy.
 - Cloudflare applies a secret by deploying a new version built from the Worker's latest version. So the newest deployment must be a checked release: one with the deploy script's `openinterviewer <commit>` message, or the one recorded after the previous key operation.
-- A dashboard deploy, `wrangler rollback`, a gradual deployment or a manual `wrangler secret put` is refused with exit 2 and `the newest deployment of <worker> (…) is neither a deploy.mjs release nor one this installer recorded`. Deploy a checked release first with a plain `update`.
+- A dashboard deploy, `wrangler rollback`, a gradual deployment or a manual secret update is refused with exit 2 and `the newest deployment of <worker> (…) is neither a deploy.mjs release nor one this installer recorded`. Deploy a checked release first with a plain `update`.
 - Each records a `pendingChange` before the upload, reads the secret names back, records the event and runs `verify`.
 - A failed upload or lost reply leaves the change pending. Run the same command again. A pending rotation asks for the new value again.
 - While it is pending, every other `update`, and `resume`, `apply` and `config`, refuse with the command that finishes it.
@@ -524,7 +524,7 @@ For a receipt that predates Access, pass `--access-team-domain`, `--access-aud` 
 
 It prints the file's path as the last line. With `--json`, it prints one JSON result with `path`, `worker`, `appBaseUrl`, `provider`, `providerKeys` and `aiGateway`.
 
-`config` makes no `wrangler`, deploy, git or network call, and does not change the receipt.
+`config` makes no Cloudflare CLI, deploy, git or network call, and does not change the receipt.
 
 It refuses with exit 2, and writes nothing:
 
