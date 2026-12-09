@@ -638,7 +638,7 @@ Run `config` again and replace `CLOUDFLARE_INSTALL_CONFIG` with the new file:
 ### What the job checks
 
 1. The other required jobs pass for the dispatched `main` commit.
-2. `node scripts/cloudflare/deploy.mjs --install <config> --check-config` checks the config before anything is installed. It checks the template, the required vars (`APP_BASE_URL`, `WORKSPACE_ID` and `AI_PROVIDER`), the gateway vars and an empty `WORKSPACE_BOOTSTRAP`.
+2. `node scripts/cloudflare/deploy.mjs --install <config> --check-config` checks the config after npm installs the locked CLI dependencies and before the release build. It checks the template, the required vars (`APP_BASE_URL`, `WORKSPACE_ID` and `AI_PROVIDER`), the gateway vars and an empty `WORKSPACE_BOOTSTRAP`.
 3. `npm run check:cloudflare` builds and checks the release.
 4. `npm run deploy:cloudflare -- --install <config> --confirm` checks the config, the release check and the artifact against the checkout again, then deploys.
 5. `node scripts/cloudflare/setup.mjs verify --config <config> --wait-seconds 180` checks readiness at `APP_BASE_URL`. A held workspace store gives a warning. Any other failure fails the job.
