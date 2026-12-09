@@ -270,7 +270,7 @@ A time is approximate. Cloudflare resolves it to a nearby point, which can be be
 
    ```bash
    node -e "console.log('ep_' + require('node:crypto').randomBytes(16).toString('hex'))"
-   node_modules/.bin/wrangler secret put ANALYSIS_RECOVERY_EPOCH --name oi-acme   # paste the value at the hidden prompt
+   node_modules/.bin/cf workers secrets update ANALYSIS_RECOVERY_EPOCH --worker oi-acme --type secret_text   # paste the value at the hidden prompt
    ```
 
    The value is not sensitive. `status` must now report `epoch.configuredMatches: false`. From this point every write, alarm and analysis is held. From this step until activation in step 7, never roll the Worker back: an earlier version binds the old epoch, which the restored data also carries, and it would restart that data without the checks in step 7.
@@ -290,7 +290,7 @@ A time is approximate. Cloudflare resolves it to a nearby point, which can be be
    - Cloudflare refuses the time or bookmark: `BOOKMARK_REFUSED`
 
    If the reply is lost, the CLI exits 1 with `restore outcome unknown`. Read `status`. A different state or version means the restore ran. If both are unchanged and the counts match step 2, run the same command again.
-5. Run `status`. It must report the restored state and version with `epoch.configuredMatches: false`. If it reports `true`, a deploy or rollback brought the old epoch back. Run nothing else, bind the step 3 value again with `wrangler secret put`, and repeat this check.
+5. Run `status`. It must report the restored state and version with `epoch.configuredMatches: false`. If it reports `true`, a deploy or rollback brought the old epoch back. Run nothing else, bind the step 3 value again using the command in step 3, and repeat this check.
 6. Move to recovery:
 
    ```bash
@@ -305,7 +305,7 @@ A time is approximate. Cloudflare resolves it to a nearby point, which can be be
 
    Activation marks every restored unfinished analysis as needs recovery, because provider requests and queue deliveries were not rewound. Old queue messages and late results are then refused.
 8. Run `status` and check `epoch.configuredMatches: true`. Then reopen with `maintenance open --expected-state recovery`.
-9. Deploy a checked release before any key or token operation. The `wrangler secret put` in step 3 made a deployment the installer did not record, so those operations refuse until a checked release is the newest deployment again. Run a plain `update` from a checkout of the deployed release. Do this only after step 7.
+9. Deploy a checked release before any key or token operation. The secret update in step 3 made a deployment the installer did not record, so those operations refuse until a checked release is the newest deployment again. Run a plain `update` from a checkout of the deployed release. Do this only after step 7.
 
 What participants see after a restore: consents, links and sessions created after the restore point are gone. Those participants have to consent again or need a new link. Researchers may need to run analyses marked as needs recovery again.
 
@@ -330,7 +330,7 @@ If you changed the epoch in step 3 but cannot restore, do not put the old epoch 
 
 Every pending, claimed or started analysis becomes needs recovery.
 
-If a deploy or rollback later binds an older epoch, the workspace store holds every write and refuses to activate it. Bind the activated epoch again with `wrangler secret put ANALYSIS_RECOVERY_EPOCH`, or change to a new epoch and follow steps 6 to 8.
+If a deploy or rollback later binds an older epoch, the workspace store holds every write and refuses to activate it. Bind the activated epoch again with the hidden prompt from step 3, or change to a new epoch and follow steps 6 to 8.
 
 ## Add, replace or remove provider keys
 
@@ -418,7 +418,7 @@ The Cloudflare Access service token:
 
 1. Revoke it in Cloudflare Zero Trust (**Access** -> **Service Auth** -> **Service Tokens**), and create a replacement service token attached to the operator Access application.
 
-The operator token: generate a new value of at least 32 characters, bind it with `wrangler secret put OPERATOR_TOKEN --name oi-acme`, then run a plain `update`.
+The operator token: generate a new value of at least 32 characters, bind it with `cf workers secrets update OPERATOR_TOKEN --worker oi-acme --type secret_text`, then run a plain `update`.
 
 ## If researchers cannot sign in
 
@@ -456,7 +456,7 @@ Changed settings (`update` refuses, or `verify` reports `AI GATEWAY MISMATCH`): 
 
 `/api/config/readiness`, `verify` and `update` report these codes when an installation is not ready. Most are fixed by deploying a checked release with a plain `update`, which writes the config again from the receipt.
 
-To bind a missing generated secret, make a value of at least 32 characters with `openssl rand -base64 32`, bind it with `node_modules/.bin/wrangler secret put <NAME> --name oi-acme`, then run a plain `update`.
+To bind a missing generated secret, make a value of at least 32 characters with `openssl rand -base64 32`, bind it with `node_modules/.bin/cf workers secrets update <NAME> --worker oi-acme --type secret_text`, then run a plain `update`.
 
 ### Web address and secrets
 
@@ -475,11 +475,11 @@ To bind a missing generated secret, make a value of at least 32 characters with 
 | Code | What it means | What to do |
 | --- | --- | --- |
 | `invalid_ai_provider` | `AI_PROVIDER` is not `gemini`, `claude`, `openai` or `openrouter`. | Run `update`. |
-| `missing_ai_provider_key` | The default provider's key is not bound. | `update` reports it as drift. Bind it with `wrangler secret put <NAME> --name oi-acme`, run `update`, then [replace it](#add-replace-or-remove-provider-keys) so the installer records it. |
+| `missing_ai_provider_key` | The default provider's key is not bound. | `update` reports it as drift. Bind it with `cf workers secrets update <NAME> --worker oi-acme --type secret_text`, run `update`, then [replace it](#add-replace-or-remove-provider-keys) so the installer records it. |
 | `provider_sdk_env_override` | A var or secret has a name a provider library would read instead of the installation's own settings, such as `OPENAI_BASE_URL` or `ANTHROPIC_LOG`. | Find it with `cf workers secrets list --worker oi-acme` and in the installation config. Delete the secret, or run `update` to remove the var. |
 | `invalid_cf_ai_gateway_account_id` | `CF_AI_GATEWAY_ACCOUNT_ID` is missing or not 32 lowercase hex characters. | Run `update`. |
 | `invalid_cf_ai_gateway_id` | `CF_AI_GATEWAY_ID` is missing, malformed or `default`. | Run `update`. |
-| `missing_cf_ai_gateway_token`, `weak_cf_ai_gateway_token` | The Run token is not bound, shorter than 32 characters or contains whitespace. | Bind a token with `wrangler secret put CF_AI_GATEWAY_TOKEN --name oi-acme`, run `update`, then [replace it](#replace-the-ai-gateway-run-token) so the installer tests it. |
+| `missing_cf_ai_gateway_token`, `weak_cf_ai_gateway_token` | The Run token is not bound, shorter than 32 characters or contains whitespace. | Bind a token with `cf workers secrets update CF_AI_GATEWAY_TOKEN --worker oi-acme --type secret_text`, run `update`, then [replace it](#replace-the-ai-gateway-run-token) so the installer tests it. |
 
 ### Workspace store
 
@@ -503,17 +503,17 @@ The installer keeps waiting through `workspace_uninitialized` and `workspace_unc
 The installer never deletes anything. Delete an installation by hand, in this order.
 
 1. If you need the data, [back it up](#back-up-an-installation) and check the backup.
-2. Delete the Worker. `wrangler` asks `Are you sure you want to delete oi-acme? This action cannot be undone.`
+2. Delete the Worker by name.
 
    ```bash
-   node_modules/.bin/wrangler delete --name oi-acme
+   node_modules/.bin/cf workers delete oi-acme
    ```
 
-3. Delete the 2 queues:
+3. Use `node_modules/.bin/cf queues list` to match the installation’s analysis queue and dead-letter queue to their IDs, then delete those two IDs:
 
    ```bash
-   node_modules/.bin/wrangler queues delete oi-acme-analysis
-   node_modules/.bin/wrangler queues delete oi-acme-analysis-dlq
+   node_modules/.bin/cf queues delete <analysis-queue-id>
+   node_modules/.bin/cf queues delete <dead-letter-queue-id>
    ```
 
 4. In the Cloudflare dashboard, delete the AI Gateway named `oi-acme`, the Run token and the management token, unless another installation uses them.
