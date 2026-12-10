@@ -183,6 +183,8 @@ npm run setup:cloudflare -- verify --install acme --env production
 
 The [operator runbook](operations/runbook.md#check-that-an-installation-is-working) explains what each result means.
 
+Cloudflare Security Insights may report a critical **Overprovisioned Access Policies** finding for your host's `/p` path. This is expected. The installer gives participant routes a Bypass policy for Everyone, so participants can join without signing in or using a Zero Trust seat, and the installation checks each participant link's own random code. Do not change this policy to Allow or limit it to researchers: every participant link would then open a Cloudflare sign-in page, and no interview could start. To confirm that only the intended routes are public, run the check above. With Access on your own web address, it tries the landing page, participant routes and researcher routes without signing in. Then, in Security Insights, select **Details** on the finding, select **Archive insight**, choose **Accept Risk** and give your reason, for example "Participant routes are public by design; each link is protected by its own code."
+
 ## Use your own web address
 
 Attach the host you passed with `--origin` to this installation's Worker in Cloudflare: open the Worker, then **Settings → Domains & Routes → Add → Custom Domain**. The first deploy temporarily enables the Worker's own `workers.dev` address to initialize its workspace. Once the custom host answers, the installer clears bootstrap and disables that alternate address. If setup timed out waiting for routing, attach the domain and rerun the same command. Subsequent deploys keep `workers_dev: false`.
