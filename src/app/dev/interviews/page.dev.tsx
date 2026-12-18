@@ -1,7 +1,7 @@
 'use client';
 
 // Development only: a named screen of the Interviews place, for people to look
-// at and for the screenshot script. `?fixture=empty|early|list|no-reading|marked|v5|unreadable`
+// at and for the screenshot script. `?fixture=empty|early|list|no-reading|marked|timed|v5|unreadable`
 // and `&as=owner|editor|reader`. `next build` never sees this file (next.config.js).
 
 import { useSearchParams } from 'next/navigation';

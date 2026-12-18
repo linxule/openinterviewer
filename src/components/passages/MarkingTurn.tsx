@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, Label, Outcome, Turn, Verbatim, useFocusNext } from '@/components/ui';
+import { Button, Label, Outcome, Turn, Verbatim, useFocusNext, type TurnProps } from '@/components/ui';
 import type { PassagesPort } from '@/components/interviews/port';
 import { useAnnounce } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
@@ -14,7 +14,8 @@ import { S } from './strings';
 import { WordPicker } from './WordPicker';
 import { chosenSpan, units, type Chosen } from './words';
 
-export interface MarkingTurnProps {
+/** Where the turn is in the recording stays under its coordinate while a passage is marked. */
+export interface MarkingTurnProps extends Pick<TurnProps, 'timestamp' | 'onSeekTimestamp' | 'seekLabel' | 'seeking'> {
   port: Pick<PassagesPort, 'addPassage' | 'addCode' | 'listReadings'>;
   studyId: string;
   interviewId: string;
@@ -46,6 +47,7 @@ const HEARD_AFTER_MS = 350;
  */
 export function MarkingTurn({
   port, studyId, interviewId, person, turn, text, lang, codebook, marks, preset, notes, onCodeAdded, onMarked, onCancel,
+  timestamp, onSeekTimestamp, seekLabel, seeking,
 }: MarkingTurnProps) {
   const announce = useAnnounce();
   const words = useMemo(() => units(text), [text]);
@@ -118,6 +120,10 @@ export function MarkingTurn({
       speaker="participant"
       turnIndex={turn}
       showCoordinate
+      timestamp={timestamp}
+      onSeekTimestamp={onSeekTimestamp}
+      seekLabel={seekLabel}
+      seeking={seeking}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !busy) {
           event.stopPropagation();

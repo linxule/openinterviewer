@@ -10,7 +10,8 @@ import { isInterviewLanguage } from '@/lib/i18n/languages';
 import { MAX_SEARCH_CHARS, phrasePattern } from '@/lib/reading/locate';
 import { positionsOf } from '@/lib/reading/positions';
 import type { Person, ProjectRole } from '@/lib/people/types';
-import type { Code } from '@/lib/protocol/types';
+import { isValidRecordingOffsetMs } from '@/lib/import/timestamps';
+import type { Code, ModelChoice } from '@/lib/protocol/types';
 import { MAX_MEMO_CHARS, targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
 import type { InterviewListItem, MethodReply, SearchMatch, Transcript } from '@/lib/storage/methods';
 
@@ -22,6 +23,8 @@ export interface MemoryStudy {
   /** Everyone the installation knows, former members included. */
   people: Person[];
   revision: number;
+  /** The model the study's protocol names for readings: a reading asked for without one is made by it. */
+  readingModel: ModelChoice;
   codebook: Code[];
   interviews: { item: InterviewListItem; transcript: Transcript }[];
   readings: MemoryReading[];
@@ -29,10 +32,12 @@ export interface MemoryStudy {
   decisions: ResearcherDecision[];
   memos: Memo[];
   /** What a requested reading finds when it finishes: the next read of the interview's readings shows it. */
-  nextReading?: { summary: string; model: string; passages: Omit<Extract<Passage, { source: 'reading' }>, 'id' | 'interviewId' | 'readingId'>[] };
+  nextReading?: { summary: string; passages: Omit<Extract<Passage, { source: 'reading' }>, 'id' | 'interviewId' | 'readingId'>[] };
   /** Monotonic interview numbering and idempotency records shared across ports on this study. */
   nextInterviewNumber?: number;
   importedKeys?: Map<string, { payloadKey: string; interviewId: string }>;
+  /** What each reading request asked for, by interview and key: the same key with other terms is not the same request. */
+  readingKeys?: Map<string, { fingerprint: string; runId: string; generation: number }>;
 }
 
 const MAX_IMPORT_KEY_CHARS = 256;
@@ -84,7 +89,7 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
       }
       reading.state = 'complete';
       reading.summary = study.nextReading.summary;
-      reading.execution = { release: 'dev', model: study.nextReading.model, routedProvider: null };
+      reading.execution = { release: 'dev', model: reading.model?.model ?? study.readingModel.model, routedProvider: null };
       reading.completedAt = now();
       study.passages.push(...study.nextReading.passages.map((passage) => ({ ...passage, id: id('passage'), interviewId, readingId: reading.id })));
     }
@@ -130,7 +135,7 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
       const normalizedSourceLabel = trimmedSource.length > 0 ? trimmedSource : null;
 
       if (!Array.isArray(turns) || turns.length === 0) return { status: 'invalid' };
-      const normalizedTurns: Array<{ role: 'interviewer' | 'participant'; speaker: string | null; text: string }> = [];
+      const normalizedTurns: Array<{ role: 'interviewer' | 'participant'; speaker: string | null; text: string; offsetMs?: number }> = [];
       let totalChars = 0;
       let hasParticipant = false;
       for (const turn of turns) {
@@ -145,11 +150,12 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
         ) {
           return { status: 'invalid' };
         }
+        if (turn.offsetMs !== undefined && turn.offsetMs !== null && !isValidRecordingOffsetMs(turn.offsetMs)) return { status: 'invalid' };
         totalChars += turn.text.length;
         if (totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) return { status: 'invalid' };
         if (turn.role === 'participant') hasParticipant = true;
         const speaker = typeof turn.speaker === 'string' && turn.speaker.trim() !== '' ? turn.speaker.trim() : null;
-        normalizedTurns.push({ role: turn.role, speaker, text: turn.text });
+        normalizedTurns.push({ role: turn.role, speaker, text: turn.text, ...(typeof turn.offsetMs === 'number' ? { offsetMs: turn.offsetMs } : {}) });
       }
       if (!hasParticipant) return { status: 'invalid' };
 
@@ -240,16 +246,21 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
       return { status: 'readings', readings, passages, decisions, people };
     },
 
-    async requestReading({ interviewId, expectedGeneration }) {
+    async requestReading({ interviewId, expectedGeneration, idempotencyKey, model }) {
       if (reader) return { status: 'forbidden' };
       if (!interview(interviewId)) return { status: 'not-found' };
+      const fingerprint = JSON.stringify([expectedGeneration, model ?? null]);
+      const keys = (study.readingKeys ??= new Map());
+      const held = keys.get(`${interviewId}:${idempotencyKey}`);
+      if (held) return held.fingerprint === fingerprint ? { status: 'existing', runId: held.runId, generation: held.generation } : { status: 'invalid' };
       const generation = Math.max(0, ...onInterview(interviewId).readings.map((reading) => reading.generation));
       if (generation !== expectedGeneration) return { status: 'state-changed' };
       const reading: MemoryReading = {
         id: id('reading'), interviewId, runId: id('run'), summary: null,
-        generation: generation + 1, specRevision: study.revision, state: 'pending', execution: null, completedAt: null,
+        generation: generation + 1, specRevision: study.revision, state: 'pending', model: model ?? study.readingModel, execution: null, completedAt: null,
       };
       study.readings.push(reading);
+      keys.set(`${interviewId}:${idempotencyKey}`, { fingerprint, runId: reading.runId, generation: reading.generation });
       return { status: 'accepted', runId: reading.runId, generation: reading.generation };
     },
 

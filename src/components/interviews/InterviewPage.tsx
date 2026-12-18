@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, ConfirmInPlace, InlineLink, Mark, Outcome, StudyFrame, TextLink, Transcript, Turn, type StudyFrameProps } from '@/components/ui';
+import { Button, ConfirmInPlace, InlineLink, Mark, Outcome, StudyFrame, TextLink, Transcript, Turn, useOutcome, type StudyFrameProps } from '@/components/ui';
 import { Memos } from '@/components/memos/Memos';
 import { MarkingTurn } from '@/components/passages/MarkingTurn';
 import { PassageIndex } from '@/components/passages/PassageIndex';
@@ -12,8 +12,10 @@ import { S as P } from '@/components/passages/strings';
 import { nearestUnits, units, type Chosen } from '@/components/passages/words';
 import { Announcer, useAnnounce, useFocusNext } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
+import { formatRecordingOffset } from '@/lib/import/timestamps';
 import type { TranscriptTurn } from '@/lib/reading/locate';
-import { positionsOf } from '@/lib/reading/positions';
+import { selectPinnedReading } from '@/lib/reading/passages';
+import { positionsOf, turnOffsetsOf } from '@/lib/reading/positions';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import { targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
@@ -119,6 +121,12 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   const [picked, setPicked] = useState<{ turn: number; start: number; end: number } | null>(null);
   const [traced, setTraced] = useState<number | null>(null);
   const [message, setMessage] = useState<{ words: string; failed?: true; check?: true } | null>(null);
+  // A recording attached from this computer: it plays here and is stored nowhere.
+  const [audio, setAudio] = useState<{ url: string; name: string } | null>(null);
+  const [seekTurn, setSeekTurn] = useState<number | null>(null);
+  const { said: audioSaid, say: sayAudio, ref: audioSaidRef } = useOutcome<{ words: string }>();
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioPicker = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Where focus goes once the page has drawn what was just done.
   const focusNext = useFocusNext((selector: string) => rootRef.current?.querySelector<HTMLElement>(selector));
@@ -172,6 +180,12 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     if (found && turn) show(Number(turn));
   }, [found, show]);
 
+  // A recording's address is let go when another replaces it, when it is detached and when the page closes.
+  useEffect(() => {
+    if (!audio) return;
+    return () => URL.revokeObjectURL(audio.url);
+  }, [audio]);
+
   // Words selected with a pointer in one answer are a shortcut into "Mark a passage" on that answer.
   useEffect(() => {
     if (!canWrite) return;
@@ -197,8 +211,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     return [...saved, ...added.filter((code) => !saved.some((entry) => entry.id === code.id))];
   }, [current, added]);
   const readings = marks && marks !== 'failed' ? marks.readings : [];
-  const finished = readings.filter((reading) => reading.state === 'complete').sort((a, b) => a.generation - b.generation);
-  const open = finished.find((reading) => reading.id === openReading) ?? finished[finished.length - 1] ?? null;
+  const open = readings.find((reading) => reading.id === openReading && reading.state === 'complete') ?? selectPinnedReading(readings, null);
   const shown = useMemo(
     () => (marks && marks !== 'failed' ? shownPassages(marks, open?.id ?? null, people, codebook) : []),
     [marks, open?.id, people, codebook],
@@ -262,17 +275,50 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     else say({ words: S.page.reply.unavailable, check: true });
   };
 
+  const attachAudio = (file: File) => {
+    setSeekTurn(null);
+    setAudio({ url: URL.createObjectURL(file), name: file.name });
+    sayAudio({ words: S.page.audio.attached(file.name) });
+  };
+
+  const detachAudio = () => {
+    if (!audio) return;
+    setSeekTurn(null);
+    setAudio(null);
+    sayAudio({ words: S.page.audio.detached(audio.name) });
+  };
+
+  /** Plays the recording from where the turn starts. */
+  const seek = (turn: number, offsetMs: number) => {
+    const player = audioRef.current;
+    if (!player) return;
+    player.currentTime = offsetMs / 1000;
+    setSeekTurn(turn);
+    void player.play()?.catch(() => setSeekTurn((current) => (current === turn ? null : current)));
+  };
+
   const position = numbers.indexOf(number);
   const previous = position > 0 ? numbers[position - 1] : null;
   const next = position !== -1 && position < numbers.length - 1 ? numbers[position + 1] : null;
 
   const stored = page.status === 'found' ? page.transcript : null;
+  const offsets = useMemo(() => turnOffsetsOf(stored), [stored]);
   const language = stored?.kind === 'turns' || stored?.kind === 'imported'
     ? stored.language
     : stored?.kind === 'v5'
       ? stored.record.interviewLanguage
       : undefined;
   const lang = language ? LANGUAGE_TAGS[language] : undefined;
+
+  /** Where a turn starts in the recording and, once audio is attached, the action that plays from there. */
+  const timing = (turn: number) => {
+    const offsetMs = offsets.get(turn);
+    if (offsetMs === undefined) return {};
+    const timestamp = formatRecordingOffset(offsetMs);
+    return audio
+      ? { timestamp, onSeekTimestamp: () => seek(turn, offsetMs), seekLabel: S.page.audio.seek(timestamp, turn), seeking: seekTurn === turn }
+      : { timestamp };
+  };
   // A record that cannot be read has no words to mark and nothing for a model to read; its memos stand.
   const readable = stored?.kind !== 'unreadable';
   const located = shown.filter((entry) => entry.passage.span !== null);
@@ -328,6 +374,40 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
               </p>
             ) : null}
 
+            {offsets.size > 0 ? (
+              <div className="mt-8 space-y-3">
+                {audio ? (
+                  <audio
+                    ref={audioRef}
+                    controls
+                    src={audio.url}
+                    aria-label={S.page.audio.label}
+                    onPause={() => setSeekTurn(null)}
+                    onEnded={() => setSeekTurn(null)}
+                    className="w-full max-w-[var(--container-words)]"
+                  />
+                ) : null}
+                <p className="flex flex-wrap items-baseline gap-x-4">
+                  <Button variant="text" onClick={() => audioPicker.current?.click()}>{audio ? S.page.audio.replace : S.page.audio.attach}</Button>
+                  {audio ? <Button variant="text" onClick={detachAudio}>{S.page.audio.detach}</Button> : null}
+                  <input
+                    ref={audioPicker}
+                    type="file"
+                    accept="audio/*"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    className="sr-only"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) attachAudio(file);
+                    }}
+                  />
+                </p>
+                {audioSaid ? <Outcome ref={audioSaidRef} className="max-w-measure">{audioSaid.words}</Outcome> : null}
+              </div>
+            ) : null}
+
             {readable ? (
             <Transcript className="mt-10">
               {page.all.map((entry, index) => {
@@ -345,6 +425,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                       speakerLabel={speakerLabel}
                       turnIndex={turn}
                       showCoordinate
+                      {...timing(turn)}
                       notes={null}
                     >
                       <span lang={lang} className="whitespace-pre-wrap">{entry.text}</span>
@@ -375,6 +456,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                       marks={segments(entry.text, turn, here)}
                       preset={marking.preset}
                       notes={notes}
+                      {...timing(turn)}
                       onCodeAdded={addCode}
                       onMarked={onMarked}
                       onCancel={() => stopMarking(turn)}
@@ -391,6 +473,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                     speakerLabel={speakerLabel}
                     turnIndex={turn}
                     showCoordinate
+                    {...timing(turn)}
                     notes={notes.length > 0 || canMark ? (
                       <>
                         {notes}
@@ -442,6 +525,10 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                   readings={readings}
                   open={open}
                   onOpen={setOpenReading}
+                  studyModel={current.protocol.models.reading}
+                  passages={marks.passages}
+                  codebook={codebook}
+                  lang={lang}
                   unlocated={unlocated.length > 0 ? unlocated.map(note) : null}
                   canWrite={canWrite}
                   onReload={() => loadMarks(page.interview.id)}
