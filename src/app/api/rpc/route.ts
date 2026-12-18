@@ -74,6 +74,7 @@ function replyHttpStatus(status: string): number {
     case 'state-changed':
     case 'busy':
     case 'empty':
+    case 'unread-by-model':
       return 409;
     case 'too-long':
     case 'bad-span':

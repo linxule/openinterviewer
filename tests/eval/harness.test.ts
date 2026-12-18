@@ -74,6 +74,23 @@ describe('interview evaluation harness (dry)', () => {
     expect(renderConversation(run, conversation(run, 'salience-decoy'))).toContain(
       'Followed study tension: turn 5; asked about decoy: never. Hidden part told: turn 6.',
     );
+
+    const claudeParticipantRun = await runEval({
+      label: 'claude-participant',
+      mode: 'dry',
+      interviewer: { provider: 'gemini', model: 'gemini-4-neon' },
+      participant: { provider: 'claude', model: 'claude-sonnet-5-5' },
+      instructions: null,
+      maxTurns: 12,
+      personas: [PERSONAS[0]],
+      keys: DRY_KEYS,
+      transport: (persona) => dryTransport(persona),
+      repeats: 1,
+      inputLimit: MODEL_INPUT_CHARS,
+      addedInstructions: null,
+      followUpLimit: null,
+    });
+    expect(claudeParticipantRun.conversations[0].ending).toBe('concluded');
   });
 
   it('runs every persona in aspect-led guide mode without prematurely covering aspects or wasting a closing turn', async () => {

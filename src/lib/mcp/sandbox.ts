@@ -5,7 +5,7 @@ import { parseProgram, type Expr, type Stmt } from './syntax';
 import { Callable, caughtValue, copyData, elements, type Fields, invoke, isRecord, json, keyOf, MAX_WORK_BYTES, Meter, Pattern, primitive, record, settle, Thrown } from './values';
 
 export { LIMITS, SandboxLimitError, SandboxSecurityError } from './limits';
-export type OperationCallOptions = { signal?: AbortSignal; deadlineMs?: number };
+export type OperationCallOptions = { signal?: AbortSignal; deadlineAt?: number; deadlineMs?: number };
 export type OperationCall = (operation: string, input: Fields, options?: OperationCallOptions) => Promise<unknown>;
 
 class Scope {
@@ -31,10 +31,17 @@ const SHORT = Symbol('optional chain short circuit');
 const normal = (v: unknown) => v === SHORT ? undefined : v;
 
 class Interpreter {
-  readonly meter = new Meter();
-  readonly native = new Intrinsics(this.meter);
+  readonly meter: Meter;
+  readonly native: Intrinsics;
   readonly root = new Scope();
-  constructor(args: Fields, call: OperationCall, private readonly signal?: AbortSignal, private readonly deadlineAt?: number) {
+  constructor(
+    args: Fields,
+    call: OperationCall,
+    private readonly signal?: AbortSignal,
+    private readonly deadlineAt?: number,
+  ) {
+    this.meter = new Meter(deadlineAt);
+    this.native = new Intrinsics(this.meter);
     const oi = record();
     const operation = ([name, input = {}]: unknown[]) => {
       const spec = operationByName(name);
@@ -49,7 +56,12 @@ class Interpreter {
         if (remaining !== undefined && remaining <= 0) throw new SandboxLimitError('maxWallMs exceeded');
         // The only host I/O capability. No thrown host error or method receiver enters guest scope.
         let reply;
-        try { reply = await call(spec.name, JSON.parse(wire), { signal: this.signal, deadlineMs: remaining }); }
+        try {
+          reply = await call(spec.name, JSON.parse(wire), {
+            signal: this.signal,
+            ...(this.deadlineAt !== undefined ? { deadlineAt: this.deadlineAt } : {}),
+          });
+        }
         catch { throw new Error('Research operation unavailable'); }
         m.tick();
         return copyData(reply, m);
@@ -378,9 +390,10 @@ class Interpreter {
 export async function executeSandbox(source: string, args: Fields, call: OperationCall, deadlineAt?: number) {
   const ast = parseProgram(source);
   const controller = new AbortController();
-  const interpreter = new Interpreter(args, call, controller.signal, deadlineAt);
   const start = Date.now();
-  const budget = Math.max(0, Math.min(interpreter.meter.start + LIMITS.maxWallMs, deadlineAt ?? Infinity) - start);
+  const sandboxDeadlineAt = Math.min(start + LIMITS.maxWallMs, deadlineAt ?? Infinity);
+  const interpreter = new Interpreter(args, call, controller.signal, sandboxDeadlineAt);
+  const budget = Math.max(0, sandboxDeadlineAt - start);
   try {
     return await withWallDeadline(() => interpreter.run(ast), start, budget, controller);
   } catch (error) {

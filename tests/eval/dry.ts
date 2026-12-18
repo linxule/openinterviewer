@@ -222,7 +222,7 @@ export interface DryOptions {
   failInterviewerCall?: number;
 }
 
-/** One persona's fake models: the interviewer on each provider's native wire, the participant on chat completions. */
+/** One persona's fake models: the interviewer on each provider's native wire, the participant on Anthropic messages or OpenAI chat completions. */
 export function dryTransport(persona: Persona, options: DryOptions = {}): Record<Role, typeof fetch> {
   let interviewerCalls = 0;
   let answers = 0;
@@ -240,18 +240,37 @@ export function dryTransport(persona: Persona, options: DryOptions = {}): Record
     return providerWireResponse(providerFromUrl(url), parsed.model, JSON.stringify(interviewerReply(parsed)), raw);
   }) as typeof fetch;
 
-  const participant = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+  const participant = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const scripted = persona.dryAnswers[answers] ?? { text: 'That is everything from me.' };
     answers += 1;
     const content = `${scripted.text}\n${SIDE_CHANNEL} ${scripted.planted?.join(', ') || 'none'}`;
-    const raw = String(init?.body ?? '');
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const raw = typeof init?.body === 'string'
+      ? init.body
+      : input instanceof Request ? await input.clone().text() : '';
+    const body = raw ? JSON.parse(raw) as Record<string, unknown> : {};
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model : DRY_PARTICIPANT.model;
+    const inTokens = tokens(raw);
+    const outTokens = tokens(content);
+    if (url.includes('/v1/messages') || providerFromUrl(url) === 'claude') {
+      return json({
+        id: 'msg_dry_participant',
+        type: 'message',
+        role: 'assistant',
+        model,
+        content: [{ type: 'text', text: content }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: inTokens, output_tokens: outTokens },
+      });
+    }
     return json({
       id: 'chatcmpl-dry',
       object: 'chat.completion',
       created: 0,
-      model: DRY_PARTICIPANT.model,
+      model,
       choices: [{ index: 0, message: { role: 'assistant', content, refusal: null }, finish_reason: 'stop', logprobs: null }],
-      usage: { prompt_tokens: tokens(raw), completion_tokens: tokens(content), total_tokens: tokens(raw) + tokens(content) },
+      usage: { prompt_tokens: inTokens, completion_tokens: outTokens, total_tokens: inTokens + outTokens },
     });
   }) as typeof fetch;
 

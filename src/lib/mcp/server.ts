@@ -66,9 +66,10 @@ async function callTool(params: Fields, call: OperationCall, batchDeadlineAt: nu
         // Direct tryStudy turns run the full 60s interview deadline; batches still share one deadline.
         const toolMax = operation === 'tryStudy' ? INTERVIEW_DEADLINE_MS : MAX_WALL_MS;
         const start = Date.now();
-        const budget = Math.min(toolMax, Math.max(0, batchDeadlineAt - start));
+        const deadlineAt = Math.min(batchDeadlineAt, start + toolMax);
+        const budget = deadlineAt - start;
         if (budget <= 0) return toolError(WALL_EXCEEDED);
-        return toolResult(await withWallDeadline(signal => call(operation, args.input as Fields ?? {}, { signal, deadlineMs: budget }), start, budget));
+        return toolResult(await withWallDeadline(signal => call(operation, args.input as Fields ?? {}, { signal, deadlineAt }), start, budget));
       }
       case 'list_skills': return toolResult({ skills });
       case 'read_skill': {

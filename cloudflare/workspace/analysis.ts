@@ -307,6 +307,19 @@ function parseRunModel(modelJson: string): ModelChoice {
   return { provider: parsed.provider, model: parsed.model };
 }
 
+function readStoredRunModel(modelJson: string | null): ModelChoice | undefined {
+  if (!modelJson) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(modelJson);
+    if (isPlainObject(parsed) && isProviderType(parsed.provider) && validBoundedText(parsed.model)) {
+      return { provider: parsed.provider, model: parsed.model };
+    }
+  } catch {
+    // Unrecognized historical/retired provider omits model rather than crashing read/list paths.
+  }
+  return undefined;
+}
+
 function isModelChoiceInput(value: unknown): value is ModelChoice {
   return isPlainObject(value) && isProviderType(value.provider) && isWellFormedModelId(value.provider, value.model);
 }
@@ -606,8 +619,8 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   const active = runs.find((run) => isNonterminalJobState(run.state));
   if (active) {
     if (input.expectedGeneration === active.generation || input.expectedGeneration === active.generation - 1) {
-      const activeModel = parseRunModel(active.model_json);
-      if (!sameModelChoice(activeModel, chosenModel)) return { status: 'state-changed' };
+      const activeModel = readStoredRunModel(active.model_json);
+      if (!activeModel || !sameModelChoice(activeModel, chosenModel)) return { status: 'state-changed' };
       storeRunReceipt(sql, READING_RECEIPT_FAMILY, keyDigest, fingerprint, interview.id, 'existing', { runId: active.id, generation: active.generation }, input.now);
       await restoreLostWakeUp(ws);
       return { status: 'existing', runId: active.id, generation: active.generation };
@@ -739,12 +752,15 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
         interview.id,
       )
       .toArray()
-      .map((row) => ({
-        id: row.id,
-        ...(row.generation !== null ? { generation: row.generation } : {}),
-        state: 'complete',
-        model: parseRunModel(row.model_json),
-      }));
+      .map((row) => {
+        const model = readStoredRunModel(row.model_json);
+        return {
+          id: row.id,
+          ...(row.generation !== null ? { generation: row.generation } : {}),
+          state: 'complete',
+          ...(model ? { model } : {}),
+        };
+      });
     const pinnedReading = selectPinnedReading(completedReadings, input.readingModel ?? null);
     const rawPassages = sql
       .exec<PassageRow>(
@@ -845,12 +861,7 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
         active.id,
       )
       .toArray();
-    let activeModel: ModelChoice | null = null;
-    try {
-      activeModel = parseRunModel(active.model_json);
-    } catch {
-      activeModel = null;
-    }
+    const activeModel = readStoredRunModel(active.model_json) ?? null;
     const activeGroups = runStoredGroups(active.model_json);
     const activeReadingModel = runReadingModel(active.model_json);
     const sameInput =
@@ -954,18 +965,21 @@ export const listReadings: ResearcherStep<'listReadings'> = (ws, _grant, input) 
       interview.id,
     )
     .toArray()
-    .map((row) => ({
-      id: row.reading_id ?? row.run_id,
-      interviewId: interview.id,
-      runId: row.run_id,
-      summary: row.summary ?? null,
-      generation: row.generation,
-      specRevision: row.spec_revision,
-      state: row.state,
-      model: parseRunModel(row.model_json),
-      execution: row.state === 'complete' ? receiptExecution(row.terminal_receipt_json) : null,
-      completedAt: row.state === 'complete' ? row.terminal_at : null,
-    }));
+    .map((row) => {
+      const model = readStoredRunModel(row.model_json);
+      return {
+        id: row.reading_id ?? row.run_id,
+        interviewId: interview.id,
+        runId: row.run_id,
+        summary: row.summary ?? null,
+        generation: row.generation,
+        specRevision: row.spec_revision,
+        state: row.state,
+        ...(model ? { model } : {}),
+        execution: row.state === 'complete' ? receiptExecution(row.terminal_receipt_json) : null,
+        completedAt: row.state === 'complete' ? row.terminal_at : null,
+      };
+    });
 
   const passages = sql
     .exec<PassageRow>(
@@ -1084,7 +1098,7 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
         })),
       })),
     };
-    const model = row.model_json !== null ? parseRunModel(row.model_json) : undefined;
+    const model = readStoredRunModel(row.model_json);
     const readingModel = runReadingModel(row.model_json);
     const storedGroups = runStoredGroups(row.model_json);
     const groupedIds = storedGroups ? groupedInterviewIds(storedGroups, sourceRows) : undefined;
@@ -1126,6 +1140,7 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
     )
     .toArray()
     .map((row) => {
+      const model = readStoredRunModel(row.model_json);
       const readingModel = runReadingModel(row.model_json);
       const storedGroups = runStoredGroups(row.model_json);
       return {
@@ -1133,7 +1148,7 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
         specRevision: row.spec_revision,
         state: row.state,
         allocatedAt: row.allocated_at,
-        model: parseRunModel(row.model_json),
+        ...(model ? { model } : {}),
         ...(readingModel ? { readingModel } : {}),
         ...(storedGroups
           ? { groups: storedGroups.map(({ id, label, originalCount }) => ({ id, label, originalCount })) }

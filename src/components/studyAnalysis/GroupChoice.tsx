@@ -47,7 +47,7 @@ export function GroupChoice({ interviews, value, onChange }: GroupChoiceProps) {
         options={ways.map((way) => ({ value: way, label: S.groups[way] }))}
         onChange={choose}
       />
-      {chosen?.kind === 'version' && cuts.length > 1 ? (
+      {chosen?.kind === 'version' && cuts.length > 1 && cuts.includes(chosen.from) ? (
         <Field label={S.groups.cutField}>
           <select value={chosen.from} onChange={(event) => onChange({ kind: 'version', from: Number(event.target.value) })}>
             {cuts.map((version) => (

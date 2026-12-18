@@ -1441,4 +1441,78 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     expect(followupProvider.requests).toHaveLength(1);
     await assertCleanReferences();
   });
+
+  it('tolerates an unrecognized historical provider string in model_json on read/list/filter paths while keeping claimRun strict', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-hist-1', [{ i: 'Q?' }, { p: 'Historical provider words here.' }], { number: 1 });
+    await stub.addPassage({
+      actor: OWNER,
+      interviewId: 'int-hist-1',
+      span: { turn: 2, start: 0, end: 24 },
+      code: { codeId: CODE.id },
+      now: T0,
+    });
+
+    const retiredModelJson = JSON.stringify({ provider: 'retired-vendor', model: 'legacy-1.0' });
+    await sql(
+      `INSERT INTO analysis_runs (
+         id, kind, study_id, interview_id, generation, spec_revision, collection_revision, model_json,
+         recovery_epoch, state, allocated_at, updated_at, dispatch_state, dispatch_attempts
+       ) VALUES
+         ('run-hist-read', 'reading', ?, 'int-hist-1', 1, 1, 1, ?, ?, 'complete', ?, ?, 'none', 0),
+         ('run-hist-pending', 'reading', ?, 'int-hist-1', 2, 1, 1, ?, ?, 'pending', ?, ?, 'none', 0),
+         ('run-hist-cc', 'crossCase', ?, NULL, NULL, 1, NULL, ?, ?, 'complete', ?, ?, 'none', 0),
+         ('run-hist-cc-pending', 'crossCase', ?, NULL, NULL, 1, NULL, ?, ?, 'pending', ?, ?, 'none', 0)`,
+      STUDY, retiredModelJson, testEnv.ANALYSIS_RECOVERY_EPOCH, T0 + 1, T0 + 1,
+      STUDY, retiredModelJson, testEnv.ANALYSIS_RECOVERY_EPOCH, T0 + 2, T0 + 2,
+      STUDY, retiredModelJson, testEnv.ANALYSIS_RECOVERY_EPOCH, T0 + 3, T0 + 3,
+      STUDY, retiredModelJson, testEnv.ANALYSIS_RECOVERY_EPOCH, T0 + 4, T0 + 4,
+    );
+    await sql(`INSERT INTO readings (id, interview_id, run_id, summary) VALUES ('rd-hist-1', 'int-hist-1', 'run-hist-read', 'Historical summary.')`);
+    await sql(`INSERT INTO cross_case_readings (id, study_id, run_id, reading_json) VALUES ('cc-hist-1', ?, 'run-hist-cc', '{"patterns":[],"divergences":[],"limitations":[]}')`, STUDY);
+
+    // Read/list paths succeed without crashing, omitting the unrecognized model field.
+    const listedReadings = await stub.listReadings({ actor: READER, interviewId: 'int-hist-1' });
+    expect(listedReadings.status).toBe('readings');
+    if (listedReadings.status !== 'readings') throw new Error('expected readings');
+    expect(listedReadings.readings).toHaveLength(2);
+    expect(listedReadings.readings[0].model).toBeUndefined();
+    expect(listedReadings.readings[1].model).toBeUndefined();
+
+    const listedCross = await stub.listCrossCaseReadings({ actor: READER, studyId: STUDY });
+    expect(listedCross.status).toBe('cross-case-readings');
+    if (listedCross.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    expect(listedCross.readings).toHaveLength(1);
+    expect(listedCross.readings[0].model).toBeUndefined();
+    expect(listedCross.runs).toHaveLength(1);
+    expect(listedCross.runs?.[0].model).toBeUndefined();
+
+    // Active check in requestReading sees the active run with unrecognized model as state-changed (does not throw).
+    expect(await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-hist-1',
+      expectedGeneration: 2,
+      idempotencyKey: 'hist_active_check_key_001',
+      budget: BUDGET,
+      now: T0 + 10,
+    })).toEqual({ status: 'state-changed' });
+
+    // requestCrossCase reading lookup tolerates retired provider in completed reading rows (hits busy due to pending cc run, does not throw).
+    expect(await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-hist-1'],
+      idempotencyKey: 'hist_cc_lookup_key_00001',
+      budget: BUDGET,
+      now: T0 + 11,
+    })).toEqual({ status: 'busy' });
+
+    // Strict claimRun / buildRunInput still rejects the corrupt/unrecognized provider on execution paths.
+    expect(await stub.claimRun({
+      runId: 'run-hist-pending',
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_hist_strict_0001',
+      now: Date.now(),
+    })).toEqual({ status: 'corrupt' });
+  });
 });

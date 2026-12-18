@@ -1081,4 +1081,91 @@ describe('Schema 8 and Backup Format 8 recording offsets and reference checks', 
     });
     expect((await metaRow()).maintenance_state).toBe('recovery');
   });
+
+  it('importBackupChunk rejects exploration_answers with partial/non-covering or untrimmed selection.groups', async () => {
+    await withSql(seedSource);
+    const watermark = { maintenanceVersion: 5, mutationSeq: 12 };
+    const writer = new BackupWriter({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      sourceWorkspaceId: testEnv.WORKSPACE_ID,
+      exportedAt: NOW,
+      watermark,
+    });
+    const metaChunk = await writer.chunk('workspace_meta', [{
+      singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
+      maintenance_state: 'frozen', maintenance_version: 5, mutation_seq: 12, created_at: NOW, updated_at: NOW,
+    }], watermark);
+    const baseAnswer = {
+      id: 'answer-bad-groups-backup',
+      studyId: 's-1',
+      question: 'Compare these two interviews in groups?',
+      scope: {
+        studyId: 's-1',
+        selection: {
+          groups: [
+            { id: 'bg-1', label: 'First group', interviewIds: ['iv-1'] },
+            { id: 'bg-2', label: 'Second group', interviewIds: ['iv-2'] },
+          ],
+        },
+        sources: [
+          { interviewId: 'iv-1', studyRevision: 2, contentHash: '4'.repeat(64) },
+          { interviewId: 'iv-2', studyRevision: 2, contentHash: '5'.repeat(64) },
+        ],
+        totalSaved: 2, selectedCount: 2, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 0,
+        sourceFingerprint: '6'.repeat(64),
+      },
+      status: 'running',
+      createdAt: NOW,
+      updatedAt: NOW,
+      requestFingerprint: '7'.repeat(64),
+    };
+    await writer.chunk('exploration_answers', [{
+      id: baseAnswer.id, study_id: baseAnswer.studyId, record_json: JSON.stringify(baseAnswer),
+      request_fingerprint: baseAnswer.requestFingerprint, created_at: NOW, updated_at: NOW, status: 'running',
+    }], watermark);
+    const baseManifest = (await writer.finish()).manifest.manifest;
+
+    const sendAnswerRow = async (answerObj: Record<string, unknown>) => {
+      await reset();
+      expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+      const rows = [{
+        id: baseAnswer.id, study_id: baseAnswer.studyId, record_json: JSON.stringify(answerObj),
+        request_fingerprint: baseAnswer.requestFingerprint, created_at: NOW, updated_at: NOW, status: 'running',
+      }];
+      const sha256 = await chunkChecksum(rows);
+      const manifest = structuredClone(baseManifest);
+      const desc = manifest.families.find((family) => family.name === 'exploration_answers')!;
+      desc.count = 1;
+      desc.chunks = [{ index: 0, rows: 1, sha256 }];
+      expect(await importChunk(manifest, metaChunk)).toMatchObject({ status: 'accepted' });
+      return workspaceStub().importBackupChunk({
+        manifest: importManifestOf(manifest),
+        chunk: { family: 'exploration_answers', index: 0, sha256, rows },
+        now: Date.now(),
+      });
+    };
+
+    const partial = structuredClone(baseAnswer);
+    partial.scope.selection.groups = [
+      { id: 'bg-1', label: 'First group', interviewIds: ['iv-1'] },
+      { id: 'bg-2', label: 'Second group', interviewIds: ['iv-1'] },
+    ];
+    expect(await sendAnswerRow(partial)).toEqual({
+      status: 'rejected', errorClass: 'row-invalid', counts: { rows: 1, invalid: 1 },
+    });
+
+    const nonCovering = structuredClone(baseAnswer);
+    nonCovering.scope.sources.push({ interviewId: 'iv-3', studyRevision: 2, contentHash: '8'.repeat(64) });
+    nonCovering.scope.totalSaved = 3;
+    nonCovering.scope.selectedCount = 3;
+    expect(await sendAnswerRow(nonCovering)).toEqual({
+      status: 'rejected', errorClass: 'row-invalid', counts: { rows: 1, invalid: 1 },
+    });
+
+    const untrimmed = structuredClone(baseAnswer);
+    untrimmed.scope.selection.groups[0].label = ' First group ';
+    expect(await sendAnswerRow(untrimmed)).toEqual({
+      status: 'rejected', errorClass: 'row-invalid', counts: { rows: 1, invalid: 1 },
+    });
+  });
 });

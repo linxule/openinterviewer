@@ -167,4 +167,21 @@ describe('execution limits', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(call).toHaveBeenCalledTimes(1);
   });
+
+  it('stops a microtask loop at an outer batch deadlineAt through Meter', async () => {
+    vi.useFakeTimers();
+    const batchDeadlineAt = Date.now() + 100;
+    const call = vi.fn<OperationCall>(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { status: 'ok' };
+    });
+    const pending = expect(executeSandbox(
+      'await oi.people.me(); while (true) { await Promise.resolve(); }',
+      {},
+      call,
+      batchDeadlineAt,
+    )).rejects.toThrow('maxWallMs');
+    await vi.advanceTimersByTimeAsync(100);
+    await pending;
+  });
 });

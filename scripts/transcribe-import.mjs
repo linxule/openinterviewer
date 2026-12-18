@@ -21,7 +21,6 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-transcribe-diarize';
 export const OPENAI_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
-export const MAX_RECORDING_OFFSET_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_ANSWER_CHARS = 20_000;
 export const MAX_IMPORTED_TRANSCRIPT_CHARS = 400_000;
 export const MAX_SOURCE_LABEL_CHARS = 500;
@@ -43,8 +42,6 @@ export const SUPPORTED_AUDIO_MIME_TYPES = Object.freeze({
 });
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
-const HMS_TIMESTAMP_RE = /^(\d{1,3}):(\d{2}):(\d{2})(?:[.,](\d{1,3}))?$/;
-const MS_TIMESTAMP_RE = /^(\d{1,3}):(\d{2})(?:[.,](\d{1,3}))?$/;
 const CUE_TIMING_RE =
   /^((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})[ \t]*-->[ \t]*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})(?:[ \t]+.*)?$/;
 const VOICE_OPEN_TAG_RE = /<v(?:\.[^ \t>]+)*[ \t]+([^>]+)>/gi;
@@ -106,72 +103,33 @@ Privacy & Data Flow
   block immediately after transcription finishes or fails.
 `;
 
-// ---------- Recording offset timestamps (mirrors src/lib/import/timestamps.ts) ----------
+// ---------- Recording offset timestamps (from src/lib/import/timestamps.ts) ----------
 
-export function isValidRecordingOffsetMs(value) {
-  return (
-    typeof value === 'number' &&
-    Number.isSafeInteger(value) &&
-    value >= 0 &&
-    value <= MAX_RECORDING_OFFSET_MS
-  );
-}
-
-export function secondsToRecordingOffsetMs(seconds) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
-  const ms = Math.round(seconds * 1000) + 0;
-  return isValidRecordingOffsetMs(ms) ? ms : null;
-}
-
-export function millisToRecordingOffsetMs(ms) {
-  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null;
-  const rounded = Math.round(ms) + 0;
-  return isValidRecordingOffsetMs(rounded) ? rounded : null;
-}
-
-export function parseRecordingTimestampMs(raw) {
-  if (typeof raw !== 'string') return null;
-  let trimmed = raw.trim();
-  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    trimmed = trimmed.slice(1, -1).trim();
+async function loadTimestamps() {
+  const listeners = process.listeners('warning');
+  process.removeAllListeners('warning');
+  process.on('warning', (warning) => {
+    if (warning?.code === 'MODULE_TYPELESS_PACKAGE_JSON') return;
+    if (warning?.name === 'ExperimentalWarning' && /type stripping/i.test(String(warning.message))) return;
+    for (const listener of listeners) listener(warning);
+  });
+  try {
+    return await import('../src/lib/import/timestamps.ts');
+  } finally {
+    await new Promise((resolve) => process.nextTick(resolve));
+    process.removeAllListeners('warning');
+    for (const listener of listeners) process.on('warning', listener);
   }
-  if (!trimmed) return null;
-
-  const hms = HMS_TIMESTAMP_RE.exec(trimmed);
-  if (hms) {
-    const hours = Number(hms[1]);
-    const minutes = Number(hms[2]);
-    const seconds = Number(hms[3]);
-    if (minutes > 59 || seconds > 59) return null;
-    const millis = hms[4] ? Number(hms[4].padEnd(3, '0')) : 0;
-    const totalMs = ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis;
-    return isValidRecordingOffsetMs(totalMs) ? totalMs : null;
-  }
-
-  const ms = MS_TIMESTAMP_RE.exec(trimmed);
-  if (ms) {
-    const minutes = Number(ms[1]);
-    const seconds = Number(ms[2]);
-    if (seconds > 59) return null;
-    const millis = ms[3] ? Number(ms[3].padEnd(3, '0')) : 0;
-    const totalMs = (minutes * 60 + seconds) * 1000 + millis;
-    return isValidRecordingOffsetMs(totalMs) ? totalMs : null;
-  }
-
-  return null;
 }
 
-export function formatRecordingOffset(offsetMs) {
-  const safeMs = Number.isFinite(offsetMs) ? offsetMs : 0;
-  const totalSeconds = Math.max(0, Math.floor(safeMs / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours === 0) {
-    return `${minutes}:${String(seconds).padStart(2, '0')}`;
-  }
-  return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
+export const {
+  MAX_RECORDING_OFFSET_MS,
+  formatRecordingOffset,
+  isValidRecordingOffsetMs,
+  millisToRecordingOffsetMs,
+  parseRecordingTimestampMs,
+  secondsToRecordingOffsetMs,
+} = await loadTimestamps();
 
 // ---------- Helpers & Validation ----------
 
@@ -921,7 +879,7 @@ export async function transcribeWithGemini({
     const servedModel =
       typeof response?.modelVersion === 'string' && response.modelVersion.trim().length > 0
         ? response.modelVersion.trim()
-        : model;
+        : null;
 
     return {
       provider: 'gemini',
@@ -1056,11 +1014,15 @@ export async function transcribeWithOpenAI({
   const request = buildOpenAIDiarizationRequest({ file: uploadFile, model, language });
   const response = await openaiClient.audio.transcriptions.create(request);
   const segments = parseOpenAIDiarizationResponse(response);
+  const servedModel =
+    typeof response?.model === 'string' && response.model.trim().length > 0
+      ? response.model.trim()
+      : null;
 
   return {
     provider: 'openai',
     requestedModel: model,
-    servedModel: model,
+    servedModel,
     segments,
   };
 }
@@ -1072,7 +1034,7 @@ export async function transcribeWithOpenAI({
  *   customSource?: string | null;
  *   inputPath?: string | null;
  *   fileSourceLabel?: string | null;
- *   transcription?: { provider: string; servedModel: string } | null;
+ *   transcription?: { provider: string; requestedModel?: string | null; servedModel?: string | null } | null;
  * }} options
  */
 export function buildSourceLabel({ customSource, inputPath, fileSourceLabel, transcription }) {
@@ -1085,8 +1047,14 @@ export function buildSourceLabel({ customSource, inputPath, fileSourceLabel, tra
     return base || null;
   }
 
+  const requested = cleanSingleLine(transcription.requestedModel ?? '', MAX_SOURCE_LABEL_CHARS);
+  const served = cleanSingleLine(transcription.servedModel ?? '', MAX_SOURCE_LABEL_CHARS);
+  const modelLabel =
+    requested && served && served !== requested
+      ? `${requested}, served ${served}`
+      : requested || served;
   const attribution = cleanSingleLine(
-    `transcribed by ${transcription.provider}:${transcription.servedModel}`,
+    `transcribed by ${transcription.provider}:${modelLabel}`,
     MAX_SOURCE_LABEL_CHARS,
   );
   if (!base) return attribution;
@@ -1168,7 +1136,7 @@ export function mapAndMergeSegments(segments, mapping, options = {}) {
         role,
         speaker,
         text: `${previous.text}${separator}${text}`,
-        offsetMs: previous.offsetMs ?? offsetMs ?? null,
+        offsetMs: previous.offsetMs ?? null,
       };
     } else {
       turns.push({ role, speaker, text, offsetMs });
@@ -1216,7 +1184,7 @@ export function computeImportIdempotencyKey({ audioSha256, speakerMapping, langu
  *   sourceLabel?: string | null;
  *   segments: Array<{ speaker: string; text: string; timestamp?: string | null; offsetMs?: number | null }>;
  *   mapping?: Record<string, string> | null;
- *   transcription?: { provider: string; servedModel: string } | null;
+ *   transcription?: { provider: string; requestedModel?: string | null; servedModel?: string | null } | null;
  * }} options
  */
 export function formatDryRunSummary({ sourceLabel, segments, mapping, transcription }) {
@@ -1224,7 +1192,11 @@ export function formatDryRunSummary({ sourceLabel, segments, mapping, transcript
   lines.push('Dry-run transcript summary');
   if (sourceLabel) lines.push(`  Source: ${sourceLabel}`);
   if (transcription) {
-    lines.push(`  Transcriber: ${transcription.provider}:${transcription.servedModel}`);
+    const modelDesc =
+      transcription.servedModel && transcription.requestedModel && transcription.servedModel !== transcription.requestedModel
+        ? `${transcription.requestedModel} (served ${transcription.servedModel})`
+        : transcription.requestedModel || transcription.servedModel;
+    lines.push(`  Transcriber: ${transcription.provider}:${modelDesc}`);
   }
 
   const timedOffsets = segments
@@ -1657,7 +1629,11 @@ export async function runCli(argv, deps = {}) {
         language: opts.language ?? undefined,
         stderr,
       });
-      transcription = { provider: result.provider, servedModel: result.servedModel };
+      transcription = {
+        provider: result.provider,
+        requestedModel: result.requestedModel,
+        servedModel: result.servedModel,
+      };
       segments = result.segments;
     } else {
       const result = await (deps.transcribeWithOpenAI ?? transcribeWithOpenAI)({
@@ -1669,7 +1645,11 @@ export async function runCli(argv, deps = {}) {
         model: opts.model,
         language: opts.language ?? undefined,
       });
-      transcription = { provider: result.provider, servedModel: result.servedModel };
+      transcription = {
+        provider: result.provider,
+        requestedModel: result.requestedModel,
+        servedModel: result.servedModel,
+      };
       segments = result.segments;
     }
   } else {

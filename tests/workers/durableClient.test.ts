@@ -485,7 +485,8 @@ describe('v6.5 V8 RPC routing and deploy skew', () => {
       scope, createdAt: T0 + 20, updatedAt: T0 + 20, status: 'running',
       requestFingerprint: '4'.repeat(64),
     };
-    // Invalid groups (an interview outside scope.sources) are refused without a receipt.
+    // Invalid groups (an interview outside scope.sources, partial non-covering groups, or untrimmed labels)
+    // are refused without a receipt.
     const badGroupAnswer: ExplorationAnswer = {
       ...answer,
       id: 'answer-v8-bad-groups',
@@ -497,9 +498,50 @@ describe('v6.5 V8 RPC routing and deploy skew', () => {
         ] },
       },
     };
-    expect(await store.exploration(ACTOR).reserve({
-      answer: badGroupAnswer, keyDigest: '6'.repeat(64), expectedStudyRevision: 1,
-    })).toEqual({ status: 'unavailable' });
+    const partialGroupAnswer: ExplorationAnswer = {
+      ...answer,
+      id: 'answer-v8-partial-groups',
+      scope: {
+        ...scope,
+        selection: { groups: [
+          { id: 'exp-g1', label: 'Exp G1', interviewIds: [iv1] },
+          { id: 'exp-g2', label: 'Exp G2', interviewIds: [iv1] },
+        ] },
+      },
+    };
+    const nonCoveringGroupAnswer: ExplorationAnswer = {
+      ...answer,
+      id: 'answer-v8-noncovering-groups',
+      scope: {
+        ...scope,
+        sources: [
+          ...scope.sources,
+          { interviewId: 'iv3-extra', studyRevision: null, contentHash: '9'.repeat(64) },
+        ],
+        totalSaved: 3,
+        selectedCount: 3,
+        selection: { groups: [
+          { id: 'exp-g1', label: 'Exp G1', interviewIds: [iv1] },
+          { id: 'exp-g2', label: 'Exp G2', interviewIds: [iv2] },
+        ] },
+      },
+    };
+    const untrimmedGroupAnswer: ExplorationAnswer = {
+      ...answer,
+      id: 'answer-v8-untrimmed-groups',
+      scope: {
+        ...scope,
+        selection: { groups: [
+          { id: 'exp-g1', label: ' Exp G1 ', interviewIds: [iv1] },
+          { id: 'exp-g2', label: 'Exp G2', interviewIds: [iv2] },
+        ] },
+      },
+    };
+    for (const bad of [badGroupAnswer, partialGroupAnswer, nonCoveringGroupAnswer, untrimmedGroupAnswer]) {
+      expect(await store.exploration(ACTOR).reserve({
+        answer: bad, keyDigest: '6'.repeat(64), expectedStudyRevision: 1,
+      })).toEqual({ status: 'unavailable' });
+    }
 
     const reserved = await store.exploration(ACTOR).reserve({
       answer, keyDigest: '5'.repeat(64), expectedStudyRevision: 1,
@@ -528,6 +570,29 @@ describe('v6.5 V8 RPC routing and deploy skew', () => {
     expect(exportedInterviews.items[0].transcript.kind).toBe('imported');
     if (exportedInterviews.items[0].transcript.kind === 'imported') {
       expect(exportedInterviews.items[0].transcript.turns[0].offsetMs).toBe(872_000);
+    }
+  });
+
+  it('returns invalid without throwing on non-array or null-element importInterview turns', async () => {
+    const methods = realMethods();
+    expect(await methods.bootstrapOwner({ email: ACTOR.email, now: T0 })).toMatchObject({ status: 'created' });
+    const project = await methods.createProject({ actor: ACTOR, name: 'Malformed import', now: T0 });
+    if (project.status !== 'created') throw new Error(project.status);
+    const studyId = crypto.randomUUID();
+    expect(await methods.saveRevision({
+      actor: ACTOR, projectId: project.project.id, studyId, expectedRevision: 0, protocol: makeProtocol(),
+      idempotencyKey: 'malformed-import-study-01', now: T0,
+    })).toMatchObject({ status: 'saved', revision: 1 });
+
+    for (const badTurns of ['not-an-array', null, [null]]) {
+      expect(await methods.importInterview({
+        actor: ACTOR,
+        studyId,
+        idempotencyKey: `malformed-import-turns-${String(badTurns)}`,
+        language: 'en',
+        turns: badTurns as never,
+        now: T0 + 1,
+      })).toEqual({ status: 'invalid' });
     }
   });
 });

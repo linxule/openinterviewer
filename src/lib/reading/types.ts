@@ -188,6 +188,7 @@ export function normalizeComparisonGroups(
   }
 
   const seenGroupIds = new Set<string>();
+  const seenGroupLabels = new Set<string>();
   const seenInterviewIds = new Set<string>();
   const normalized: ComparisonGroup[] = [];
 
@@ -202,7 +203,8 @@ export function normalizeComparisonGroups(
 
     if (typeof candidate.label !== 'string' || hasInvalidGroupText(candidate.label)) return null;
     const label = candidate.label.trim();
-    if (label.length === 0 || label.length > MAX_COMPARISON_GROUP_LABEL_CHARS) return null;
+    if (label.length === 0 || label.length > MAX_COMPARISON_GROUP_LABEL_CHARS || seenGroupLabels.has(label)) return null;
+    seenGroupLabels.add(label);
 
     if (!Array.isArray(candidate.interviewIds) || candidate.interviewIds.length === 0) return null;
     const interviewIds: string[] = [];

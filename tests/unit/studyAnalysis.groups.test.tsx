@@ -15,6 +15,7 @@ import {
 import { createMemoryAnalysisPort } from '@/app/dev/analysis/memoryPort';
 import { AnalysisPlace, type AnalysisPlacePort } from '@/components/studyAnalysis';
 import { groupedSelection, groupsOf, versionCuts, type GroupableInterview } from '@/components/studyAnalysis/groups';
+import { normalizeComparisonGroups } from '@/lib/reading/types';
 import { PROVIDER_MODELS } from '@/lib/providerRegistry';
 
 type CrossCaseRequest = Parameters<AnalysisPlacePort['requestCrossCase']>[0];
@@ -81,10 +82,28 @@ describe('the ways a study’s interviews divide into groups', () => {
       interviewIds: ['int-1', 'int-2', 'int-3', 'int-4'],
       leftOut: 1,
     });
-    // A cut with nothing before it is no comparison: the request reads every interview, ungrouped.
+    // A cut with nothing before it or one absent from versionCuts is stale: the request reads ungrouped.
     expect(groupedSelection({ kind: 'version', from: 2 }, held)).toEqual({
       groups: null, interviewIds: held.map((entry) => entry.id), leftOut: 0,
     });
+    expect(groupsOf({ kind: 'version', from: 3 }, held)).toBeNull();
+    expect(groupedSelection({ kind: 'version', from: 3 }, held)).toEqual({
+      groups: null, interviewIds: held.map((entry) => entry.id), leftOut: 0,
+    });
+  });
+
+  it('disambiguates duplicate participant link labels across distinct links', () => {
+    const sameLabel = [
+      interview(1, { version: 1, link: { id: 'a'.repeat(64), label: 'Link made 19 Dec 2026' } }),
+      interview(2, { version: 1, link: { id: 'b'.repeat(64), label: 'Link made 19 Dec 2026' } }),
+      interview(3, { version: 1, link: { id: 'a'.repeat(64), label: 'Link made 19 Dec 2026' } }),
+    ];
+    const groups = groupsOf({ kind: 'link' }, sameLabel);
+    expect(groups).toEqual([
+      { id: 'a'.repeat(64), label: 'Link made 19 Dec 2026 (1)', interviewIds: ['int-1', 'int-3'] },
+      { id: 'b'.repeat(64), label: 'Link made 19 Dec 2026 (2)', interviewIds: ['int-2'] },
+    ]);
+    expect(normalizeComparisonGroups(groups)).toEqual(groups);
   });
 
   it('makes one group per participant link, for two to eight links', () => {
@@ -451,5 +470,39 @@ describe('a question about whole transcripts across groups', () => {
     expect(within(ask).queryByRole('radio', { name: 'Origin' })).toBeNull();
     expect(within(ask).getByRole('radio', { name: 'No groups' })).toBeChecked();
     expect(within(ask).getByText('4 of 6 interviews')).toBeTruthy();
+  });
+
+  it('clears a stale version cut cleanly when the interview carrying that version is unchecked', async () => {
+    const calls: AskRequest[] = [];
+    renderAnalysis('mixed', 'owner', {
+      mutate: (dataset) => {
+        // Versions present: 1 (int-3), 2 (int-12), 3 (int-28), 4 (int-41) -> cuts [2, 3, 4].
+        dataset.interviews.find((entry) => entry.item.id === 'int-3')!.item.revision = 1;
+        dataset.interviews.find((entry) => entry.item.id === 'int-12')!.item.revision = 2;
+        dataset.interviews.find((entry) => entry.item.id === 'int-28')!.item.revision = 3;
+        dataset.interviews.find((entry) => entry.item.id === 'int-41')!.item.revision = 4;
+      },
+      wrapPort: (base) => ({
+        ...base,
+        askQuestion: (input) => { calls.push(input); return base.askQuestion(input); },
+      }),
+    });
+    await region('Codes');
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    const ask = await region('Ask about whole transcripts');
+    fireEvent.click(within(ask).getByRole('radio', { name: 'Version' }));
+    const cut = within(ask).getByLabelText('From version') as HTMLSelectElement;
+    fireEvent.change(cut, { target: { value: '3' } });
+    expect(cut.value).toBe('3');
+
+    // Deselect Interview 28 (the only version-3 interview): cut 3 disappears, resets to No groups, and submits ungrouped.
+    fireEvent.click(within(ask).getByRole('button', { name: 'Choose interviews' }));
+    fireEvent.click(within(ask).getByRole('checkbox', { name: 'Interview 28' }));
+    expect(within(ask).queryByLabelText('From version')).toBeNull();
+    expect(within(ask).getByRole('radio', { name: 'No groups' })).toBeChecked();
+    askIt(ask, 'How do remaining interviews compare?');
+    await within(ask).findByText('Answer saved.');
+    expect(calls[0]).not.toHaveProperty('groups');
+    expect(calls[0].interviewIds).toEqual(['int-3', 'int-12', 'int-41', 'int-44', 'int-45']);
   });
 });

@@ -1,6 +1,5 @@
 import { utf8Bytes } from '@/lib/byteSize';
 import { getAppBaseUrl } from '@/lib/appBaseUrl';
-import { sha256Hex } from '@/lib/digest';
 import { recoverInterruptedAnswer } from '@/lib/exploration/server';
 import { PROVIDER_KEY_NAMES } from '@/lib/providerRegistry';
 import type { AIProviderKeys } from '@/lib/providers';
@@ -17,7 +16,7 @@ import { createDurableWorkspaceMethods, createDurableWorkspaceStore } from '@/li
 import { METHODS, RESEARCHER_RPC_METHODS, type MethodInput, type ResearcherRpcMethod, type WorkspaceMethods } from '@/lib/storage/methods';
 import { durableWorkspaceSettings, WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
 import { OPERATION_STATES, type WorkspaceStorePort } from '@/lib/storage/types';
-import { hasLoneSurrogate, STIMULUS_ID } from '@/lib/stimulus/bridge';
+import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
 import { maintenanceClass, operationByName, type Operation } from './catalog';
 import type { Composed } from './contracts';
 import { readStimulusSlice, readStudyExport, type ArtifactInput } from './export';
@@ -94,6 +93,7 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
           keys: providerKeysFromEnv(env),
           chargeBudget: operation => chargePersonAiBudget(store, operation, actor),
           draft: parsed.value,
+          ...(options?.deadlineAt !== undefined ? { deadlineAt: options.deadlineAt } : {}),
           ...(options?.deadlineMs !== undefined ? { deadlineMs: options.deadlineMs } : {}),
           ...(options?.signal !== undefined ? { signal: options.signal } : {}),
         });
@@ -123,19 +123,12 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
         }
         case 'saveAskReceipt': return await saveTranscriptQuestion({ ...ctx, answer: fields.answer, saveReceipt: fields.saveReceipt });
         case 'putStudyStimulus': {
-          const { html, stimulusId } = fields;
+          const { html } = fields;
           if (typeof html !== 'string' || html.trim() === '' || html.includes('\0') || hasLoneSurrogate(html)) {
             return { status: 'invalid' };
           }
-          if (stimulusId !== undefined && (typeof stimulusId !== 'string' || !STIMULUS_ID.test(stimulusId))) {
-            return { status: 'invalid' };
-          }
           if (utf8Bytes(html) > MAX_STIMULUS_HTML_BYTES) return { status: 'too-large' };
-          const sha256 = await sha256Hex(html);
-          // The store mints content-addressed `stim-<sha256 prefix>` IDs (or deduplicates)
-          // and returns the canonical stimulusId; input stimulusId is validated above.
-          const stored = await methods.putStudyStimulus({ actor, studyId, html, now: Date.now() });
-          return stored.status === 'stored' && stored.sha256 !== sha256 ? { status: 'unavailable' } : stored;
+          return await methods.putStudyStimulus({ actor, studyId, html, now: Date.now() });
         }
         case 'askStudy':
           return await askWholeTranscripts({

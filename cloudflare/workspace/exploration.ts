@@ -5,12 +5,9 @@ import type { Actor } from '../../src/lib/people/types';
 import type * as E from '../../src/lib/exploration/types';
 import { MAX_EXPLORATION_ANSWERS, MAX_EXPLORATION_PAGE_SIZE } from '../../src/lib/exploration/types';
 import {
-  MAX_EXPLORATION_ARTIFACT_BYTES,
   hasExplorationIdentity, isCompleteExplorationInput, isExplorationAnswer, isExplorationId, isExplorationDigest,
   isExplorationReservation, isFailExplorationInput, projectStoredAnswer,
 } from '../../src/lib/exploration/validation';
-import { normalizeComparisonGroups } from '../../src/lib/reading/types';
-import { serializedBytes } from '../../src/lib/byteSize';
 import { bumpMutationSeq, gate, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
 import { CorruptRecordError } from './projection';
 import { isPlainObject, isSafeTime, logCorruptRecord, logStorageFailure, MAX_COLLECTION_BYTES, readStudyWithCurrent } from './studies';
@@ -55,7 +52,7 @@ function sourcesLive(ws: WorkspaceContext, answer: E.ExplorationAnswer): boolean
 }
 
 function save(ws: WorkspaceContext, answer: E.ExplorationAnswer): E.ExplorationWriteOutcome {
-  if (!isStorableExplorationAnswer(answer)) return { status: 'unavailable' };
+  if (!isExplorationAnswer(answer)) return { status: 'unavailable' };
   ws.sql.exec(`UPDATE exploration_answers SET record_json = ?, updated_at = ?, status = ? WHERE id = ? AND study_id = ?`,
     JSON.stringify(answer), answer.updatedAt, answer.status, answer.id, answer.studyId);
   bumpMutationSeq(ws.sql, answer.updatedAt);
@@ -66,50 +63,6 @@ function sameJson(left: unknown, right: unknown): boolean {
   const canonical = (value: unknown) => JSON.stringify(value, (_key, member: unknown) => isPlainObject(member)
     ? Object.fromEntries(Object.keys(member).sort().map(key => [key, member[key]])) : member);
   return canonical(left) === canonical(right);
-}
-
-function validSelectionGroups(selection: Record<string, unknown>, sources: unknown): boolean {
-  if (!Object.keys(selection).every(key => key === 'interviewIds' || key === 'revisions' || key === 'filters' || key === 'groups')) return false;
-  const groups = normalizeComparisonGroups(selection.groups);
-  if (!groups || !Array.isArray(sources)) return false;
-  const sourceIds = new Set<string>();
-  for (const source of sources) {
-    if (!isPlainObject(source) || typeof source.interviewId !== 'string') return false;
-    sourceIds.add(source.interviewId);
-  }
-  const selectedIds = selection.interviewIds === undefined
-    ? null
-    : new Set(Array.isArray(selection.interviewIds) ? selection.interviewIds.filter((id): id is string => typeof id === 'string') : []);
-  for (const group of groups) {
-    for (const id of group.interviewIds) {
-      if (!sourceIds.has(id)) return false;
-      if (selectedIds !== null && !selectedIds.has(id)) return false;
-    }
-  }
-  return true;
-}
-
-/** Accepts `selection.groups` even before the shared closed validators carry it; all other fields keep `isExplorationAnswer`. */
-export function isStorableExplorationAnswer(value: unknown): value is E.ExplorationAnswer & Record<string, unknown> {
-  if (isExplorationAnswer(value)) return true;
-  if (!isPlainObject(value) || !isPlainObject(value.scope) || !isPlainObject(value.scope.selection)) return false;
-  const selection = value.scope.selection;
-  if (selection.groups === undefined || !validSelectionGroups(selection, value.scope.sources)) return false;
-  const { groups: _groups, ...selectionWithout } = selection;
-  const stripped = { ...value, scope: { ...value.scope, selection: selectionWithout } };
-  return isExplorationAnswer(stripped) && serializedBytes(value) <= MAX_EXPLORATION_ARTIFACT_BYTES;
-}
-
-function isStorableExplorationReservation(value: unknown): value is E.ExplorationReservation {
-  if (isExplorationReservation(value)) return true;
-  if (!isPlainObject(value) || Object.keys(value).length !== 3
-    || !Object.keys(value).every(key => key === 'answer' || key === 'keyDigest' || key === 'expectedStudyRevision')) return false;
-  return isStorableExplorationAnswer(value.answer)
-    && value.answer.status === 'running'
-    && isExplorationDigest(value.keyDigest)
-    && typeof value.expectedStudyRevision === 'number'
-    && Number.isSafeInteger(value.expectedStudyRevision)
-    && value.expectedStudyRevision >= 1;
 }
 
 /** The project membership and the data it grants are read in the very same SQLite transaction. */
@@ -143,7 +96,7 @@ export async function lookup(ws: WorkspaceContext, actor: Actor, input: { studyI
 
 export async function reserve(ws: WorkspaceContext, actor: Actor, input: E.ExplorationReservation): Promise<E.ExplorationReserveOutcome> {
   try {
-    if (!isStorableExplorationReservation(input)) return { status: 'unavailable' };
+    if (!isExplorationReservation(input)) return { status: 'unavailable' };
     return inNotebook(ws, actor, input.answer.studyId, 'analyze', () => {
       if (!gate(ws, 'researcher-mutation').ok) return { status: 'held' };
       const { answer } = input;

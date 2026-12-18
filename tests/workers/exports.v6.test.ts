@@ -1414,4 +1414,74 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     expect(exportedIv.stimulusEvents).toHaveLength(turnCount * eventsPerTurn);
     expect(await restoreRefuses()).toEqual({});
   });
+
+  it('requires v8 export readers when a set-code decision targets a model passage outside its interview’s highest-generation completed reading', async () => {
+    await seedWorkspace();
+    const stub = workspaceStub();
+    await sql(
+      `INSERT INTO participant_links (id, study_id, label, created_at) VALUES ('link-v8-setcode', ?, 'Link', ?)`,
+      STUDY, T0,
+    );
+    const digest = 'b'.repeat(64);
+    await sql(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES (?, ?, 'link-v8-setcode', 1, 'en', ?, ?, ?, ?, 'concluded')`,
+      digest, STUDY, T0, T0 + 10, T0 + 1000, T0 + 10,
+    );
+    await sql(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+       VALUES ('iv-setcode-1', ?, ?, ?, 1, ?, 'concluded')`,
+      STUDY, T0, T0 + 10, digest,
+    );
+    await sql(`UPDATE studies SET next_interview_number = 2 WHERE id = ?`, STUDY);
+    await sql(
+      `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+       VALUES (?, 1, ?, 'participant', 'First reading quote and second reading quote.', 'm-sc-1', null)`,
+      digest, T0 + 1,
+    );
+    const modelJson = JSON.stringify({ provider: 'gemini', model: 'gemini-4-carbon' });
+    await sql(
+      `INSERT INTO analysis_runs (id, kind, study_id, interview_id, generation, spec_revision, collection_revision, model_json, recovery_epoch, state, allocated_at, updated_at, dispatch_state, dispatch_attempts)
+       VALUES ('run-sc-1', 'reading', ?, 'iv-setcode-1', 1, 1, 1, ?, ?, 'complete', ?, ?, 'none', 0),
+              ('run-sc-2', 'reading', ?, 'iv-setcode-1', 2, 1, 1, ?, ?, 'complete', ?, ?, 'none', 0)`,
+      STUDY, modelJson, testEnv.ANALYSIS_RECOVERY_EPOCH, T0 + 2, T0 + 2,
+      STUDY, modelJson, testEnv.ANALYSIS_RECOVERY_EPOCH, T0 + 3, T0 + 3,
+    );
+    await sql(
+      `INSERT INTO readings (id, interview_id, run_id, summary)
+       VALUES ('rd-sc-1', 'iv-setcode-1', 'run-sc-1', 'First'),
+              ('rd-sc-2', 'iv-setcode-1', 'run-sc-2', 'Second')`,
+    );
+    await sql(
+      `INSERT INTO passages (id, interview_id, reading_id, added_by, span_turn, span_start, span_end, text, code_id, code_proposed, model_reason)
+       VALUES ('p-sc-1', 'iv-setcode-1', 'rd-sc-1', NULL, 1, 0, 19, 'First reading quote', ?, NULL, 'Reason 1.'),
+              ('p-sc-2', 'iv-setcode-1', 'rd-sc-2', NULL, 1, 24, 44, 'second reading quote', ?, NULL, 'Reason 2.')`,
+      CODE.id, CODE.id,
+    );
+
+    // Decision on the highest-generation reading (rd-sc-2) does NOT require v8 export reader.
+    expect(await stub.setDecision({
+      actor: EDITOR,
+      target: { kind: 'passage', passageId: 'p-sc-2' },
+      change: { kind: 'set-code', code: { codeId: CODE.id } },
+      expectedVersion: 0,
+      now: T0 + 4,
+    })).toEqual({ status: 'saved', version: 1 });
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true, v7: true })).toMatchObject({ status: 'found' });
+    expect(await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true, v7: true })).toMatchObject({ status: 'page' });
+
+    // Decision (set-code) on an earlier reading (rd-sc-1 while rd-sc-2 is complete) DOES require v8 export reader.
+    expect(await stub.setDecision({
+      actor: EDITOR,
+      target: { kind: 'passage', passageId: 'p-sc-1' },
+      change: { kind: 'set-code', code: { codeId: CODE.id } },
+      expectedVersion: 0,
+      now: T0 + 5,
+    })).toEqual({ status: 'saved', version: 1 });
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true, v7: true })).toEqual({ status: 'unavailable' });
+    expect(await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true, v7: true })).toEqual({ status: 'unavailable' });
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true, v7: true, v8: true })).toMatchObject({ status: 'found' });
+    expect(await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true, v7: true, v8: true })).toMatchObject({ status: 'page' });
+    expect(await restoreRefuses()).toEqual({});
+  });
 });

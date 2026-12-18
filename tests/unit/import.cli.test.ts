@@ -317,6 +317,7 @@ describe('OpenAI BYOK transcription constraints', () => {
       response_format: 'diarized_json',
       chunking_strategy: 'auto',
     });
+    expect(result.servedModel).toBeNull();
     expect(result.segments).toEqual([
       { speaker: 'A', text: 'Hello.', timestamp: '0:00', offsetMs: 0 },
       { speaker: 'Unknown', text: 'Hi.', timestamp: '0:02', offsetMs: 2_500 },
@@ -325,7 +326,7 @@ describe('OpenAI BYOK transcription constraints', () => {
 });
 
 describe('speaker mapping, merging, provenance, diarized JSON round-trip, and idempotency', () => {
-  it('parses speaker mappings, merges adjacent turns preserving first offsetMs, and validates bounds', () => {
+  it('parses speaker mappings, merges adjacent turns preserving opening offsetMs (and null when untimed), and validates bounds', () => {
     const mapping = parseSpeakerMapSpec([
       'Speaker 1=interviewer,Observer=omit',
       'Speaker 2=participant',
@@ -363,7 +364,7 @@ describe('speaker mapping, merging, provenance, diarized JSON round-trip, and id
         role: 'participant',
         speaker: 'Speaker 2',
         text: 'Untimed start.\n\nTimed follow-up.',
-        offsetMs: 15_000,
+        offsetMs: null,
       },
     ]);
 
@@ -375,12 +376,20 @@ describe('speaker mapping, merging, provenance, diarized JSON round-trip, and id
     ).toThrow(/at least one participant turn/);
   });
 
-  it('appends transcriber attribution to sourceLabel and produces --out JSON compatible with parseTranscriptSource', () => {
+  it('appends transcriber attribution without claiming a served slug unless distinct, and produces --out JSON compatible with parseTranscriptSource', () => {
     expect(
       buildSourceLabel({
         customSource: 'Field audio',
         inputPath: '/recordings/site-a.m4a',
-        transcription: { provider: 'gemini', servedModel: 'gemini-4-neon' },
+        transcription: { provider: 'gemini', requestedModel: 'gemini-4-neon', servedModel: 'gemini-4-neon-001' },
+      }),
+    ).toBe('Field audio · transcribed by gemini:gemini-4-neon, served gemini-4-neon-001');
+
+    expect(
+      buildSourceLabel({
+        customSource: 'Field audio',
+        inputPath: '/recordings/site-a.m4a',
+        transcription: { provider: 'gemini', requestedModel: 'gemini-4-neon', servedModel: 'gemini-4-neon' },
       }),
     ).toBe('Field audio · transcribed by gemini:gemini-4-neon');
 
@@ -388,7 +397,7 @@ describe('speaker mapping, merging, provenance, diarized JSON round-trip, and id
       buildSourceLabel({
         customSource: null,
         inputPath: '/recordings/site-a.m4a',
-        transcription: { provider: 'openai', servedModel: 'gpt-4o-transcribe-diarize' },
+        transcription: { provider: 'openai', requestedModel: 'gpt-4o-transcribe-diarize', servedModel: null },
       }),
     ).toBe('site-a.m4a (transcribed by openai:gpt-4o-transcribe-diarize)');
 
@@ -437,13 +446,15 @@ describe('speaker mapping, merging, provenance, diarized JSON round-trip, and id
   it('formats a readable dry-run summary including speaker counts, offsets, and sample turns', () => {
     const summary = formatDryRunSummary({
       sourceLabel: 'field.m4a (transcribed by gemini:gemini-4-neon)',
-      transcription: { provider: 'gemini', servedModel: 'gemini-4-neon' },
+      transcription: { provider: 'gemini', requestedModel: 'gemini-4-neon', servedModel: null },
       segments: [
         { speaker: 'Speaker 1', timestamp: '0:00', offsetMs: 0, text: 'First question?' },
         { speaker: 'Speaker 2', timestamp: '1:15', offsetMs: 75_000, text: 'Detailed answer.' },
       ],
     });
     expect(summary).toContain('0:00 – 1:15');
+    expect(summary).toContain('Transcriber: gemini:gemini-4-neon');
+    expect(summary).not.toContain('served');
     expect(summary).toContain('Speaker 1 (1 turn)');
     expect(summary).toContain('Speaker 2 (1 turn)');
     expect(summary).toContain('[1:15] Speaker 2: Detailed answer.');

@@ -1190,7 +1190,7 @@ export function applySpeakerMapping(
       turns[turns.length - 1] = {
         role,
         text: `${previous.text}${separator}${text}`,
-        offsetMs: previous.offsetMs ?? offsetMs ?? null,
+        offsetMs: previous.offsetMs ?? null,
       };
     } else {
       turns.push({ role, text, offsetMs });
@@ -1264,7 +1264,7 @@ export function mergeImportedSegments(
         role,
         speaker,
         text: `${previous.text}${separator}${text}`,
-        offsetMs: previous.offsetMs ?? offsetMs ?? null,
+        offsetMs: previous.offsetMs ?? null,
       };
     } else {
       turns.push({ role, speaker, text, offsetMs });

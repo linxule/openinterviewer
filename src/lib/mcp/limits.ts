@@ -1,5 +1,7 @@
 export const MAX_WALL_MS = 25_000;
 export const WALL_EXCEEDED_MESSAGE = 'maxWallMs exceeded; an operation already sent may have committed';
+/** Margin before an outer wall deadline so provider abort settles `{ status: 'timeout' }` first. */
+export const PROVIDER_DEADLINE_HEADROOM_MS = 250;
 export const MAX_RESULT_BYTES = 262_144;
 export const MAX_INTERVIEW_EXPORT_BYTES = 16 * 1024 * 1024;
 
@@ -20,13 +22,14 @@ export async function withWallDeadline<T>(
   maxWallMs = MAX_WALL_MS,
   controller = new AbortController(),
 ): Promise<T> {
+  const remaining = Math.max(0, start + maxWallMs - Date.now());
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
         reject(new SandboxLimitError(WALL_EXCEEDED_MESSAGE));
-      }, Math.max(0, start + maxWallMs - Date.now()));
+      }, remaining);
     });
     return await Promise.race([run(controller.signal), deadline]);
   } finally { clearTimeout(timer); }

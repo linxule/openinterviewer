@@ -5,7 +5,7 @@ import { ANA, BEN, CODEBOOK, PEOPLE } from '@/app/dev/interviews/fixtures';
 
 const TEXT = 'My colleague showed me on a Friday afternoon.';
 const span = (words: string) => ({ turn: 2, start: TEXT.indexOf(words), end: TEXT.indexOf(words) + words.length });
-const model = (id: string, words: string): Passage => ({
+const model = (id: string, words: string): Extract<Passage, { source: 'reading' }> => ({
   id, interviewId: 'i', text: words, source: 'reading', readingId: 'reading-2', span: span(words), code: { proposed: 'Collegial route' }, modelReason: '',
 });
 const person = (id: string, words: string): Passage => ({
@@ -34,6 +34,28 @@ describe('the marks drawn under one answer', () => {
     const shown = shownPassages({ passages: [model('m', 'colleague'), other, person('p', 'showed')], decisions: [] }, 'reading-2', PEOPLE, CODEBOOK);
     expect(shown.map((entry) => entry.passage.id)).toEqual(['m', 'p']);
     expect(shown[1].by).toEqual({ kind: 'person', name: 'Ana Silva' });
+  });
+
+  it('keeps a kept or recoded passage from an earlier reading visible when another reading is open', () => {
+    const keptFromR1: Passage = { ...model('kept-r1', 'My'), readingId: 'reading-1', code: { proposed: 'Collegial route' } };
+    const excludedFromR1: Passage = { ...model('excl-r1', 'colleague'), readingId: 'reading-1' };
+    const undecidedFromR1: Passage = { ...model('plain-r1', 'afternoon'), readingId: 'reading-1' };
+    const setCode: ResearcherDecision = {
+      version: 1, by: BEN.id, at: 1, target: { kind: 'passage', passageId: 'kept-r1' }, change: { kind: 'set-code', code: { codeId: 'code-trust' } },
+    };
+    const excluded: ResearcherDecision = {
+      version: 1, by: ANA.id, at: 2, target: { kind: 'passage', passageId: 'excl-r1' }, change: { kind: 'exclude' },
+    };
+
+    const shown = shownPassages(
+      { passages: [keptFromR1, excludedFromR1, undecidedFromR1, model('m2', 'showed')], decisions: [setCode, excluded] },
+      'reading-2',
+      PEOPLE,
+      CODEBOOK,
+    );
+    expect(shown.map((entry) => entry.passage.id)).toEqual(['kept-r1', 'm2']);
+    expect(shown[0].by).toEqual({ kind: 'model', decision: { kind: 'changed', name: 'Ben Okafor' } });
+    expect(shown[0].code).toEqual({ codeId: 'code-trust' });
   });
 
   it('say who changed or removed someone else’s mark, and who had marked it', () => {

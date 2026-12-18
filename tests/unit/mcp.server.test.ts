@@ -8,7 +8,6 @@ import { utf8Bytes } from '@/lib/byteSize';
 import { sha256Hex } from '@/lib/digest';
 import { MAX_BODY_BYTES } from '@/lib/mcp/server';
 import { LIMITS } from '@/lib/mcp/limits';
-import { packedSkills } from '@/lib/mcp/packedSkills.generated';
 import { resolveResearcherActor } from '@/lib/researcherActor';
 import { RESEARCHER_RPC_METHODS } from '@/lib/storage/methods';
 import { INTERVIEW_DEADLINE_MS } from '@/lib/providers/shared';
@@ -198,8 +197,7 @@ it('reads each packed Markdown byte-for-byte, through either skills or resources
   const list = await (await POST(req(rpc('resources/list')))).json();
   expect(skills).toHaveLength(4);
   for (const { slug, uri } of skills) {
-    // Skills are re-packed once in Stage 3 after all lanes merge.
-    const expected = packedSkills.find(s => s.slug === slug)!.markdown;
+    const expected = readFileSync(new URL(`../../skills/${slug}/SKILL.md`, import.meta.url), 'utf8');
     expect(await tool('read_skill', { slug })).toBe(expected);
     expect(list.result.resources).toContainEqual(expect.objectContaining({ uri, mimeType: 'text/markdown' }));
     const got = await (await POST(req(rpc('resources/read', { uri })))).json();
@@ -272,14 +270,13 @@ it('puts and slices stimuli through bridge authority and stays under MAX_RESULT_
     { ...forged, studyId: 's', html: '   ' },
     { ...forged, studyId: 's', html: '<p>a\0b</p>' },
     { ...forged, studyId: 's', html: '<p>\ud800</p>' },
-    { ...forged, studyId: 's', html: '<p>ok</p>', stimulusId: 'bad id!' },
   ];
   for (const input of invalidInputs) expect(await call('putStudyStimulus', input)).toEqual({ status: 'invalid' });
   expect(await call('putStudyStimulus', { ...forged, studyId: 's', html: '猫'.repeat(350_000) })).toEqual({ status: 'too-large' });
   expect(ws.methods()).not.toContain('putStudyStimulus');
 
   const stored = await tool('execute', {
-    code: 'return await oi.stimuli.put(args);', args: { ...forged, studyId: 's', stimulusId: 'stim_custom-1', html: putHtml },
+    code: 'return await oi.stimuli.put(args);', args: { ...forged, studyId: 's', html: putHtml },
   });
   expect(JSON.parse(stored).result).toMatchObject({ status: 'stored', stimulusId: 'stim-abc' });
   expect(ws.inputs('putStudyStimulus')[0]).toMatchObject({ actor: ADA, studyId: 's', html: putHtml, now: expect.any(Number) });
@@ -393,9 +390,8 @@ it('gives direct call_operation tryStudy the 60s deadline and aborts its provide
     expect(fetchSignals[0].aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(INTERVIEW_DEADLINE_MS - LIMITS.maxWallMs);
     const directBody = await directPending;
-    const content = directBody.result.content[0].text as string;
-    if (directBody.result.isError) expect(content).toMatch(/maxWallMs exceeded/);
-    else expect(JSON.parse(content)).toEqual({ status: 'timeout' });
+    expect(directBody.result.isError).toBeUndefined();
+    expect(JSON.parse(directBody.result.content[0].text)).toEqual({ status: 'timeout' });
     expect(fetchSignals[0].aborted).toBe(true);
   } finally {
     vi.useRealTimers();
@@ -415,7 +411,88 @@ it('gives direct call_operation tryStudy the 60s deadline and aborts its provide
     const execBody = await execPending;
     expect(execSettled).toBe(true);
     expect(fetchSignals[0].aborted).toBe(true);
-    if (!execBody.result.isError) expect(JSON.parse(execBody.result.content[0].text).result).toMatchObject({ status: 'timeout' });
+    expect(execBody.result.isError).toBeUndefined();
+    expect(JSON.parse(execBody.result.content[0].text).result).toEqual({ status: 'timeout' });
+  } finally {
+    vi.useRealTimers();
+  }
+
+  // Storage delay before provider start is deducted from the true outer deadlineAt, and
+  // a batch containing direct tryStudy still caps execute's oi.studies.try to 25s.
+  fetchSignals.length = 0;
+  fetchStarted = Promise.withResolvers<void>();
+  const listProjectsStarted = Promise.withResolvers<void>();
+  ws.reset({
+    readiness: () => ({ status: 'ready', maintenance: 'open' }),
+    admitResearcherAiRequest: () => ({ status: 'admitted' }),
+    listProjects: () => {
+      listProjectsStarted.resolve();
+      return new Promise(resolve => setTimeout(() => resolve(PROJECTS_WRITE), 5_000));
+    },
+  });
+  vi.useFakeTimers();
+  try {
+    const delayedPending = POST(req(rpc('tools/call', {
+      name: 'call_operation',
+      arguments: { operation: 'tryStudy', input: { protocol, language: 'en', turns: [], minutesSinceStart: 0 } },
+    }))).then(r => r.json());
+    await listProjectsStarted.promise;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await fetchStarted.promise;
+    // Only 55s remains after the 5s listProjects RPC, so advancing 55s reaches the 60s outer deadline.
+    await vi.advanceTimersByTimeAsync(INTERVIEW_DEADLINE_MS - 5_000);
+    const delayedBody = await delayedPending;
+    expect(delayedBody.result.isError).toBeUndefined();
+    expect(JSON.parse(delayedBody.result.content[0].text)).toEqual({ status: 'timeout' });
+    expect(fetchSignals[0].aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  fetchSignals.length = 0;
+  fetchStarted = Promise.withResolvers<void>();
+  ws.reset({
+    readiness: () => ({ status: 'ready', maintenance: 'open' }),
+    admitResearcherAiRequest: () => ({ status: 'admitted' }),
+  });
+  scriptMethod(ws, 'listProjects', () => PROJECTS_WRITE);
+  vi.useFakeTimers();
+  try {
+    let mixedExecSettled = false;
+    const mixedBatch = [
+      rpc('tools/call', { name: 'call_operation', arguments: { operation: 'whoAmI', input: {} } }, 1),
+      rpc('tools/call', {
+        name: 'execute',
+        arguments: { code: 'return await oi.studies.try(args);', args: { protocol, language: 'en', turns: [], minutesSinceStart: 0 } },
+      }, 2),
+      rpc('tools/call', {
+        name: 'call_operation',
+        arguments: { operation: 'tryStudy', input: { protocol, language: 'en', turns: [], minutesSinceStart: 0 } },
+      }, 3),
+    ];
+    // Replace fetch for the 3rd call (call_operation tryStudy) with a quick valid reply after the 2nd (execute) times out at 25s.
+    let callIndex = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      callIndex += 1;
+      if (callIndex === 1) {
+        fetchSignals.push(request.signal);
+        fetchStarted.resolve();
+        return new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+        });
+      }
+      return Promise.resolve(Response.json(syntheticBody(gatewayProviderOf(request.url), interviewerReplyText('Quick reply.'), { model: 'gemini-4-carbon-001' })));
+    }));
+    const mixedPending = POST(req(mixedBatch)).then(r => r.json()).then(body => { mixedExecSettled = true; return body; });
+    await fetchStarted.promise;
+    await vi.advanceTimersByTimeAsync(LIMITS.maxWallMs + 100);
+    const mixedResults = await mixedPending;
+    expect(mixedExecSettled).toBe(true);
+    expect(fetchSignals[0].aborted).toBe(true);
+    expect(mixedResults[1].result.isError).toBeUndefined();
+    expect(JSON.parse(mixedResults[1].result.content[0].text).result).toEqual({ status: 'timeout' });
+    expect(JSON.parse(mixedResults[2].result.content[0].text)).toMatchObject({ status: 'reply' });
   } finally {
     vi.useRealTimers();
   }

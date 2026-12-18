@@ -68,8 +68,9 @@ export function shownPassage(
 }
 
 /**
- * The passages one interview page shows: every person's passage once, and the
- * model's passages of the reading that is open.
+ * The passages one interview page shows: every person's passage once, any model
+ * passage a person kept or recoded (`set-code`), and the open reading's
+ * suggestions.
  */
 export function shownPassages(
   marks: { passages: readonly Passage[]; decisions: readonly ResearcherDecision[] },
@@ -81,7 +82,11 @@ export function shownPassages(
     decision.target.kind === 'passage' ? [[targetKey(decision.target), decision as PassageDecision] as const] : []
   )));
   return marks.passages
-    .filter((passage) => passage.source === 'person' || passage.readingId === openReadingId)
+    .filter((passage) =>
+      passage.source === 'person'
+      || passage.readingId === openReadingId
+      || decisions.get(targetKey({ kind: 'passage', passageId: passage.id }))?.change?.kind === 'set-code',
+    )
     .map((passage) => shownPassage(passage, decisions.get(targetKey({ kind: 'passage', passageId: passage.id })), people, codebook));
 }
 

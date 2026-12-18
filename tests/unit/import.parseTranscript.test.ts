@@ -707,7 +707,7 @@ describe('applySpeakerMapping', () => {
     });
   });
 
-  it('preserves offsetMs === 0 and falls back to the first available offset when merging untimed + timed adjacent cues', () => {
+  it('preserves offsetMs === 0 and keeps null when the opening cue is untimed', () => {
     const segments = [
       { speaker: 'Host', text: 'Welcome.', timestamp: '0:00', offsetMs: 0 },
       { speaker: 'Host', text: 'Let us start.', timestamp: '0:04', offsetMs: 4_000 },
@@ -721,7 +721,7 @@ describe('applySpeakerMapping', () => {
       ok: true,
       turns: [
         { role: 'interviewer', text: 'Welcome.\n\nLet us start.', offsetMs: 0 },
-        { role: 'participant', text: 'Untimed opener.\n\nTimed continuation.', offsetMs: 12_000 },
+        { role: 'participant', text: 'Untimed opener.\n\nTimed continuation.', offsetMs: null },
         { role: 'interviewer', text: 'Untimed closing.', offsetMs: null },
       ],
     });
@@ -735,7 +735,7 @@ describe('applySpeakerMapping', () => {
         'Untimed closing.'.length,
       turns: [
         { role: 'interviewer', speaker: 'Host', text: 'Welcome.\n\nLet us start.', offsetMs: 0 },
-        { role: 'participant', speaker: 'Guest', text: 'Untimed opener.\n\nTimed continuation.', offsetMs: 12_000 },
+        { role: 'participant', speaker: 'Guest', text: 'Untimed opener.\n\nTimed continuation.', offsetMs: null },
         { role: 'interviewer', speaker: 'Host', text: 'Untimed closing.', offsetMs: null },
       ],
     });

@@ -23,7 +23,7 @@ export type Composed = {
     { status: 'found'; answer: ExplorationAnswer } | { status: 'not-found' | 'forbidden' | 'unavailable' } | Held | Invalid>;
   draftFollowupStudy: ApplicationAction<typeof generateFollowupFromComparison, 'studyId' | 'crossCaseId' | 'patternId' | 'idempotencyKey'>;
   readStudyExport: Contract<ArtifactInput, Awaited<ReturnType<typeof readStudyExport>>>;
-  putStudyStimulus: Contract<{ studyId: string; stimulusId?: string; html: string }, PutStudyStimulusReply | WriteFailure>;
+  putStudyStimulus: Contract<{ studyId: string; html: string }, PutStudyStimulusReply | WriteFailure>;
   readStudyStimulus: Contract<{ studyId: string; stimulusId: string; offset?: number; limit?: number }, Awaited<ReturnType<typeof readStimulusSlice>>>;
   tryStudy: Contract<TryDraftRequest, TryDraftOutcome | WriteFailure>;
 };

@@ -345,6 +345,24 @@ describe('POST /api/rpc and researcherRpc', () => {
       interviewIds: ['i-1', 'i-2'],
       idempotencyKey: 'idem_0123456789abcdef',
     })).toEqual({ status: 'accepted', runId: 'run-cc-1' });
+
+    scriptMethod(workspace, 'requestCrossCase', () => ({ status: 'unread-by-model', interviewIds: ['i-1'] }));
+    const unread = await rpcPOST(rpcRequest({
+      method: 'requestCrossCase',
+      input: { studyId: 'study-1', interviewIds: ['i-1'], idempotencyKey: 'idem_unread_01234567' },
+    }));
+    expect(unread.status).toBe(409);
+    expect(await unread.json()).toEqual({ status: 'unread-by-model', interviewIds: ['i-1'] });
+
+    scriptMethod(workspace, 'importInterview', () => ({ status: 'invalid' }));
+    for (const turns of ['not-an-array', [null]]) {
+      const badImport = await rpcPOST(rpcRequest({
+        method: 'importInterview',
+        input: { studyId: 'study-1', idempotencyKey: 'idem_import_bad_0123', language: 'en', turns },
+      }));
+      expect(badImport.status).toBe(400);
+      expect(await badImport.json()).toEqual({ status: 'invalid' });
+    }
   });
 
   it('sanitizes internal hold reasons on 503, maps network drops to ambiguous/unavailable, and pages lists over /api/rpc', async () => {

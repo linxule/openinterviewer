@@ -464,7 +464,9 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     },
 
     async importInterview(input) {
-      const hasOffsets = input.turns.some((turn) => turn.offsetMs !== undefined && turn.offsetMs !== null);
+      const hasOffsets =
+        Array.isArray(input?.turns)
+        && input.turns.some((turn) => turn !== null && typeof turn === 'object' && turn.offsetMs !== undefined && turn.offsetMs !== null);
       return hasOffsets ? sendV8('importInterview', 'importInterviewV8', input) : send('importInterview', input);
     },
 

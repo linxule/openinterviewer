@@ -135,7 +135,6 @@ it('stores, slices and exports a revision-referenced stimulus on the real object
   expect(await editor('putStudyStimulus', { studyId: STUDY, html: '<p>a\0b</p>' })).toEqual({ status: 'invalid' });
   expect(await editor('putStudyStimulus', { studyId: STUDY, html: '<p>\udc00</p>' })).toEqual({ status: 'invalid' });
   expect(await editor('putStudyStimulus', { studyId: STUDY, html: 'x'.repeat(1_048_577) })).toEqual({ status: 'too-large' });
-  expect(await editor('putStudyStimulus', { studyId: STUDY, stimulusId: 'bad id!', html: '<p>ok</p>' })).toEqual({ status: 'invalid' });
 
   const orphanHtml = '<p>uploaded but never referenced 🧪</p>';
   const orphanPut = await editor('putStudyStimulus', { studyId: STUDY, html: orphanHtml }) as { status: string; stimulusId: string };

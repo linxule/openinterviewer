@@ -50,6 +50,7 @@ function slices(grouping: Grouping, interviews: readonly GroupableInterview[]): 
   }
   if (grouping.kind === 'version') {
     const { from } = grouping;
+    if (!versionCuts(interviews).includes(from)) return [];
     const versioned = interviews.filter((interview): interview is GroupableInterview & { version: number } => interview.version !== null);
     return [
       { id: `before-${from}`, label: S.groups.beforeVersion(from), interviewIds: ids(versioned.filter((interview) => interview.version < from)) },
@@ -61,9 +62,22 @@ function slices(grouping: Grouping, interviews: readonly GroupableInterview[]): 
     if (!link) continue;
     const group = byLink.get(link.id);
     if (group) group.interviewIds.push(id);
-    else byLink.set(link.id, { id: link.id, label: link.label, interviewIds: [id] });
+    else byLink.set(link.id, { id: link.id, label: link.label.trim(), interviewIds: [id] });
   }
-  return [...byLink.values()];
+  const list = [...byLink.values()];
+  const counts = new Map<string, number>();
+  for (const group of list) counts.set(group.label, (counts.get(group.label) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const used = new Set(list.filter((group) => (counts.get(group.label) ?? 0) === 1).map((group) => group.label));
+  return list.map((group) => {
+    if ((counts.get(group.label) ?? 0) <= 1) return group;
+    let index = (seen.get(group.label) ?? 0) + 1;
+    while (used.has(`${group.label} (${index})`)) index += 1;
+    seen.set(group.label, index);
+    const label = `${group.label} (${index})`;
+    used.add(label);
+    return { ...group, label };
+  });
 }
 
 /**

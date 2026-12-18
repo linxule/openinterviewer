@@ -576,8 +576,10 @@ function requiresV7ExportReader(sql: SqlStorage, studyId: string): boolean {
 }
 
 /**
- * Whether `studyId` holds Schema 8 fields (`imported_turns.offset_ms` or a cross-case run's
- * `groups` / `readingModel`) that a caller without `v8: true` would omit from the export.
+ * Whether `studyId` holds Schema 8 data (`imported_turns.offset_ms`, a cross-case
+ * run's `groups` / `readingModel`, or a `set-code` decision on a model passage
+ * outside its interview's highest-generation completed reading) that a caller
+ * without `v8: true` would omit or misclassify in the export.
  */
 function requiresV8ExportReader(sql: SqlStorage, studyId: string): boolean {
   if (
@@ -593,13 +595,40 @@ function requiresV8ExportReader(sql: SqlStorage, studyId: string): boolean {
   ) {
     return true;
   }
-  return (
+  if (
     sql
       .exec(
         `SELECT 1 FROM analysis_runs
           WHERE study_id = ?
             AND json_valid(model_json)
             AND (json_extract(model_json, '$.groups') IS NOT NULL OR json_extract(model_json, '$.readingModel') IS NOT NULL)
+          LIMIT 1`,
+        studyId,
+      )
+      .toArray().length > 0
+  ) {
+    return true;
+  }
+  return (
+    sql
+      .exec(
+        `SELECT 1
+           FROM researcher_decisions d
+           JOIN passages p ON p.id = json_extract(d.target_json, '$.passageId')
+           JOIN interviews i ON i.id = p.interview_id
+          WHERE i.study_id = ?
+            AND json_extract(d.target_json, '$.kind') = 'passage'
+            AND json_extract(d.change_json, '$.kind') = 'set-code'
+            AND p.reading_id IS NOT NULL
+            AND p.reading_id <> COALESCE((
+              SELECT rd2.id
+                FROM readings rd2
+                LEFT JOIN analysis_runs ar2 ON ar2.id = rd2.run_id
+               WHERE rd2.interview_id = p.interview_id
+                 AND (ar2.state IS NULL OR ar2.state = 'complete')
+               ORDER BY COALESCE(ar2.generation, 0) DESC, rd2.id DESC
+               LIMIT 1
+            ), '')
           LIMIT 1`,
         studyId,
       )

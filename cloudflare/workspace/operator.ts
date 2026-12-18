@@ -62,7 +62,8 @@ import {
   type WorkspaceMeta,
 } from './context';
 import { CorruptRecordError, parseRecord } from './projection';
-import { decodeAnswerRow, isStorableExplorationAnswer, type ExplorationAnswerRow } from './exploration';
+import { decodeAnswerRow, type ExplorationAnswerRow } from './exploration';
+import { isExplorationAnswer } from '../../src/lib/exploration/validation';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { projectProtocol } from '../../src/lib/protocol/project';
 import { storedModelOf } from '../../src/lib/protocol/upgrade';
@@ -251,7 +252,7 @@ function classifyExplorations(sql: SqlStorage, now: number, failureKind: string)
   for (const row of sql.exec<ExplorationAnswerRow>(
     `SELECT * FROM exploration_answers WHERE status = 'running'`,
   )) {
-    if (!decodeAnswerRow(row, isStorableExplorationAnswer)) throw new CorruptRecordError('record');
+    if (!decodeAnswerRow(row, isExplorationAnswer)) throw new CorruptRecordError('record');
   }
   sql.exec(`UPDATE exploration_answers SET status = 'recovery-required', updated_at = MAX(updated_at, ?),
     record_json = json_set(record_json, '$.status', 'recovery-required', '$.failureKind', ?, '$.updatedAt', MAX(updated_at, ?))
@@ -650,7 +651,7 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
       return !!aggregate && aggregate.studyId === row.study_id;
     }
     if (family.name === 'exploration_answers') {
-      return decodeAnswerRow(row as ExplorationAnswerRow, isStorableExplorationAnswer) !== null;
+      return decodeAnswerRow(row as ExplorationAnswerRow, isExplorationAnswer) !== null;
     }
     if (family.name === 'imported_interviews') {
       return isStudyId(row.study_id)

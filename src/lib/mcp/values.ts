@@ -34,12 +34,16 @@ const encoder = new TextEncoder();
 export const bytes = (s: string) => encoder.encode(s).length;
 export class Meter {
   readonly start = Date.now();
+  readonly deadlineAt: number;
   steps = 0;
   oiCalls = 0;
   paidCalls = 0;
   private allocated = 0;
   private stopped?: SandboxStop;
   private pending = new Set<Promise<void>>();
+  constructor(deadlineAt?: number) {
+    this.deadlineAt = Math.min(this.start + LIMITS.maxWallMs, deadlineAt ?? Infinity);
+  }
   task(work: () => Promise<unknown>) {
     this.tick();
     const promise = work();
@@ -56,7 +60,7 @@ export class Meter {
   stop(error: SandboxStop): never { this.stopped = error; throw error; }
   tick(n = 1) {
     if (this.stopped) throw this.stopped;
-    if (Date.now() - this.start >= LIMITS.maxWallMs) this.stop(new SandboxLimitError('maxWallMs exceeded'));
+    if (Date.now() >= this.deadlineAt) this.stop(new SandboxLimitError('maxWallMs exceeded'));
     this.steps += n;
     if (this.steps > LIMITS.maxSteps) this.stop(new SandboxLimitError('maxSteps exceeded'));
   }

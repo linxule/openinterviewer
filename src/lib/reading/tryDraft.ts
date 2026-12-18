@@ -6,6 +6,7 @@
 import { interviewerTurn, type AIProvider, type InterviewerReply } from '@/lib/ai';
 import type { Execution } from '@/lib/conversation/types';
 import { isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
+import { PROVIDER_DEADLINE_HEADROOM_MS } from '@/lib/mcp/limits';
 import { hasProjectRole } from '@/lib/people/actions';
 import { MODEL_INPUT_CHARS, renderTurns, type PromptTurn } from '@/lib/prompts/interview';
 import type { Protocol } from '@/lib/protocol/types';
@@ -100,6 +101,8 @@ export async function tryDraft(input: {
   keys: AIProviderKeys;
   chargeBudget: (operation: 'greeting' | 'interview') => Promise<PersonBudgetOutcome>;
   draft: ValidatedTryDraft;
+  /** Absolute timestamp after which an outer wall deadline fires. */
+  deadlineAt?: number;
   /** Provider budget in milliseconds; never longer than INTERVIEW_DEADLINE_MS. */
   deadlineMs?: number;
   signal?: AbortSignal;
@@ -107,6 +110,8 @@ export async function tryDraft(input: {
   const { actor, methods, keys, chargeBudget, draft } = input;
   const { protocol, language, turns, minutes, stimulusEvents } = draft;
   const studyId = typeof input.studyId === 'string' && input.studyId.length > 0 ? input.studyId : undefined;
+  const expired = () => (input.deadlineAt !== undefined && Date.now() >= input.deadlineAt) || Boolean(input.signal?.aborted);
+  if (expired()) return { status: 'timeout' };
 
   const [studyReply, projectsReply] = await Promise.all([
     studyId !== undefined ? methods.readStudy({ actor, studyId }) : Promise.resolve({ status: 'not-found' } as const),
@@ -124,6 +129,7 @@ export async function tryDraft(input: {
   } else if (!projectsReply.projects.some((entry) => hasProjectRole(entry.role, 'write'))) {
     return { status: 'forbidden', error: 'You cannot start a study in this workspace.' };
   }
+  if (expired()) return { status: 'timeout' };
 
   // An opening is a restart: it is charged as a preview greeting, which allows more.
   const budget = await chargeBudget(turns.length === 0 ? 'greeting' : 'interview');
@@ -138,11 +144,17 @@ export async function tryDraft(input: {
     return { status: 'provider-unconfigured' };
   }
 
-  const budgetMs = input.deadlineMs === undefined ? INTERVIEW_DEADLINE_MS : Math.min(INTERVIEW_DEADLINE_MS, input.deadlineMs);
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0 || input.signal?.aborted) return { status: 'timeout' };
-  const deadlineAt = Date.now() + budgetMs;
-  // Capping request.deadlineMs makes the adapter's own withProviderDeadline abort
-  // the in-flight provider request no later than the caller's deadline.
+  const remainingFromAt = input.deadlineAt === undefined ? INTERVIEW_DEADLINE_MS : input.deadlineAt - Date.now();
+  const remainingFromMs = input.deadlineMs === undefined ? INTERVIEW_DEADLINE_MS : input.deadlineMs;
+  const remaining = Math.min(INTERVIEW_DEADLINE_MS, remainingFromAt, remainingFromMs);
+  if (!Number.isFinite(remaining) || remaining <= 0 || input.signal?.aborted) return { status: 'timeout' };
+  if (input.deadlineAt !== undefined && remaining <= 1) return { status: 'timeout' };
+  // Cap inside any outer wall deadline so withProviderDeadline aborts the in-flight request
+  // and resolves `{ status: 'timeout' }` before the outer safety net triggers WALL_EXCEEDED_MESSAGE.
+  const headroom = input.deadlineAt === undefined
+    ? 0
+    : Math.min(PROVIDER_DEADLINE_HEADROOM_MS, Math.max(1, Math.floor(remaining / 4)));
+  const deadlineAt = Date.now() + Math.max(1, remaining - headroom);
   const boundedAdapter: AIProvider = {
     structured: (request, validate) => adapter.structured({
       ...request,

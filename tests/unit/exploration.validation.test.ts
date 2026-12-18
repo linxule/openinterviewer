@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExplorationAnswer, ExplorationResponse } from '@/lib/exploration/types';
 import { isCompleteExplorationInput, isDatasetManifest, isDatasetSelection, isExplorationAnswer,
   isExplorationReservation, isExplorationResponse, isFailExplorationInput, isProviderExecution } from '@/lib/exploration/validation';
+import { normalizeComparisonGroups } from '@/lib/reading/types';
 import { serializedBytes } from '@/lib/byteSize';
 
 const digest = 'a'.repeat(64);
@@ -43,6 +44,7 @@ describe('portable closed exploration validators', () => {
       [groups[0], { ...groups[1], interviewIds: ['interview-b', 'interview-c', 'interview-d'] }],
       [groups[0], { ...groups[1], interviewIds: ['interview-a', 'interview-b', 'interview-c'] }],
       [groups[0], { ...groups[1], id: 'conducted' }],
+      [groups[0], { ...groups[1], label: 'Conducted here' }],
       [groups[0], { ...groups[1], label: ' Imported ' }],
       [groups[0], { ...groups[1], label: 'Imported\u0007' }],
       [groups[0], { ...groups[1], note: 'unchecked' }],
@@ -52,6 +54,10 @@ describe('portable closed exploration validators', () => {
       expect(isDatasetSelection({ interviewIds, groups: bad })).toBe(false);
     }
     expect(isDatasetSelection({ groups: [groups[0], { ...groups[1], interviewIds: ['../b'] }] })).toBe(false);
+    expect(normalizeComparisonGroups([
+      { id: ' g1 ', label: ' Same Label ', interviewIds: ['interview-a'] },
+      { id: ' g2 ', label: 'Same Label', interviewIds: ['interview-b'] },
+    ])).toBeNull();
 
     const sources = interviewIds.map((interviewId) => ({ interviewId, studyRevision: 1, contentHash: digest }));
     const manifest = { ...answer.scope, selection: { groups }, sources, totalSaved: 3, selectedCount: 3, pendingAnalysisCount: 0 };
