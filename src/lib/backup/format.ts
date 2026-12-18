@@ -1,7 +1,8 @@
-// Operational backup format v6. Released formats 1..5 remain importable and
-// convert legacy 5.x rows into Schema 6 on finalize. Separate from the
-// researcher ZIP export: it carries every authoritative WorkspaceStore record
-// family so a quiesced workspace can be imported into a fresh isolated object.
+// Operational backup format v7. Released formats 1..6 remain importable (formats
+// 1..5 convert legacy 5.x rows into Schema 6+ on finalize; format 6 imports
+// directly with empty v7 tables). Separate from the researcher ZIP export: it
+// carries every authoritative WorkspaceStore record family so a quiesced
+// workspace can be imported into a fresh isolated object.
 //
 // A backup is a sequence of JSON records, one per line:
 //   {"kind":"chunk", family, index, watermark, sha256, rows}   (repeated)
@@ -17,7 +18,7 @@
 // Self-contained (no imports, erasable TypeScript only) so a Node operator
 // script can load it with type stripping, and the Durable Object can share it.
 
-export const BACKUP_FORMAT_VERSION = 6;
+export const BACKUP_FORMAT_VERSION = 7;
 /** Rows per chunk the writer and importer accept. */
 export const BACKUP_MAX_CHUNK_ROWS = 500;
 
@@ -66,7 +67,7 @@ function droppedAfter(base: BackupColumn, version: number): BackupColumn {
 }
 
 /**
- * Every released table across formats 1..6, in historical export/import order
+ * Every released table across formats 1..7, in historical export/import order
  * (parents before children). `schema_migrations` and `schema_migration_progress`
  * travel as the manifest's schemaVersion; `operator_audit` belongs to each object.
  */
@@ -259,9 +260,39 @@ const ALL_BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze([
       integer('edited_at', true), text('text'),
     ],
   },
+  {
+    name: 'imported_interviews',
+    key: ['interview_id'],
+    columns: [
+      text('interview_id'), text('study_id'), text('idempotency_key'), text('request_sha256'),
+      text('language'), integer('imported_at'), text('imported_by'), integer('conducted_at', true),
+      text('source_label', true),
+    ],
+  },
+  {
+    name: 'imported_turns',
+    key: ['interview_id', 'seq'],
+    columns: [text('interview_id'), integer('seq'), text('role'), text('speaker', true), text('text')],
+  },
+  {
+    name: 'study_stimuli',
+    key: ['study_id', 'id'],
+    columns: [
+      text('study_id'), text('id'), text('sha256'), text('html'), integer('byte_length'),
+      integer('created_at'), text('created_by'),
+    ],
+  },
+  {
+    name: 'session_stimulus_events',
+    key: ['session_digest', 'for_seq', 'ord'],
+    columns: [
+      text('session_digest'), integer('for_seq'), integer('ord'), integer('at_ms'),
+      text('kind'), text('label'), text('detail', true),
+    ],
+  },
 ]);
 
-/** Every authoritative table of WorkspaceStore schema v6, in export/import order. */
+/** Every authoritative table of WorkspaceStore schema v7, in export/import order. */
 export const BACKUP_FAMILIES: ReadonlyArray<BackupFamily> = Object.freeze(
   ALL_BACKUP_FAMILIES
     .filter((family) => (family.until ?? BACKUP_FORMAT_VERSION) >= BACKUP_FORMAT_VERSION)
@@ -282,15 +313,17 @@ const V5_FAMILIES = [...V3_FAMILIES, 'people', 'project_members', 'study_revisio
   'turn_attempts', 'analysis_runs', 'run_sources', 'readings', 'cross_case_readings', 'passages',
   'researcher_decisions', 'memos'];
 const V6_FAMILIES = V5_FAMILIES.filter((name) => name !== 'consents' && name !== 'study_projects');
-const RELEASED_FORMATS = [1, 2, 3, 4, 5, 6] as const;
+const V7_FAMILIES = [...V6_FAMILIES, 'imported_interviews', 'imported_turns', 'study_stimuli', 'session_stimulus_events'];
+const RELEASED_FORMATS = [1, 2, 3, 4, 5, 6, 7] as const;
 
-/** Format 4 changed stored data (schema migration 4), not the family set; format 6 drops 5.x-only tables. */
+/** Format 4 changed stored data (schema migration 4), not the family set; format 6 drops 5.x-only tables; format 7 adds imported interviews and stimuli. */
 export function backupFamiliesForVersion(version: unknown): readonly string[] | null {
   if (version === 1) return V1_FAMILIES;
   if (version === 2) return V2_FAMILIES;
   if (version === 3 || version === 4) return V3_FAMILIES;
   if (version === 5) return V5_FAMILIES;
   if (version === 6) return V6_FAMILIES;
+  if (version === 7) return V7_FAMILIES;
   return null;
 }
 
@@ -391,7 +424,7 @@ export type BackupWatermark = { maintenanceVersion: number; mutationSeq: number 
 export type BackupChunkDescriptor = { index: number; rows: number; sha256: string };
 
 export type BackupManifest = {
-  formatVersion: 1 | 2 | 3 | 4 | 5 | typeof BACKUP_FORMAT_VERSION;
+  formatVersion: 1 | 2 | 3 | 4 | 5 | 6 | typeof BACKUP_FORMAT_VERSION;
   schemaVersion: number;
   sourceWorkspaceId: string;
   exportedAt: number;

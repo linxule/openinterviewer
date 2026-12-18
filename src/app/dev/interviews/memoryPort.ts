@@ -4,7 +4,9 @@
 // changes it, a passage's words are the transcript's own at the chosen offsets,
 // a reply that carries a person's id carries that person.
 
-import type { InterviewsPort } from '@/components/interviews/port';
+import { withPeople, type InterviewsPort } from '@/components/interviews/port';
+import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
+import { isInterviewLanguage } from '@/lib/i18n/languages';
 import { MAX_SEARCH_CHARS, phrasePattern } from '@/lib/reading/locate';
 import { positionsOf } from '@/lib/reading/positions';
 import type { Person, ProjectRole } from '@/lib/people/types';
@@ -28,7 +30,15 @@ export interface MemoryStudy {
   memos: Memo[];
   /** What a requested reading finds when it finishes: the next read of the interview's readings shows it. */
   nextReading?: { summary: string; model: string; passages: Omit<Extract<Passage, { source: 'reading' }>, 'id' | 'interviewId' | 'readingId'>[] };
+  /** Monotonic interview numbering and idempotency records shared across ports on this study. */
+  nextInterviewNumber?: number;
+  importedKeys?: Map<string, { payloadKey: string; interviewId: string }>;
 }
+
+const MAX_IMPORT_KEY_CHARS = 256;
+const MAX_SOURCE_LABEL_CHARS = 500;
+const MAX_SPEAKER_LABEL_CHARS = 200;
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 
 /** Interviews read by one search call, and how much of a turn is kept on each side of the found words. */
 const SEARCHED_PER_CALL = 50;
@@ -49,7 +59,7 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
   const reader = as.role === 'read';
   const named = (ids: Iterable<string>) => {
     const wanted = new Set(ids);
-    return study.people.filter((person) => wanted.has(person.id));
+    return withPeople(study.people, [as.person]).filter((person) => wanted.has(person.id));
   };
   const interview = (interviewId: string) => study.interviews.find((entry) => entry.item.id === interviewId);
   const onInterview = (interviewId: string) => {
@@ -87,7 +97,109 @@ export function memoryPort(study: MemoryStudy, as: { person: Person; role: Proje
 
     async readInterview({ number }) {
       const found = study.interviews.find((entry) => entry.item.number === number);
-      return found ? { status: 'found', interview: found.item, transcript: found.transcript } : { status: 'not-found' };
+      return found
+        ? {
+            status: 'found',
+            interview: found.item,
+            transcript: found.transcript,
+            people: found.transcript.kind === 'imported' ? named([found.transcript.importedBy]) : [],
+          }
+        : { status: 'not-found' };
+    },
+
+    async importInterview({ studyId, idempotencyKey, language, turns, conductedAt, sourceLabel }) {
+      if (reader) return { status: 'forbidden' };
+      if (studyId !== study.studyId) return { status: 'not-found' };
+      if (typeof idempotencyKey !== 'string' || !isInterviewLanguage(language)) return { status: 'invalid' };
+      const trimmedKey = idempotencyKey.trim();
+      if (trimmedKey.length === 0 || idempotencyKey.length > MAX_IMPORT_KEY_CHARS || CONTROL_CHAR_RE.test(idempotencyKey)) {
+        return { status: 'invalid' };
+      }
+      if (conductedAt !== undefined && conductedAt !== null && (!Number.isSafeInteger(conductedAt) || conductedAt < 0)) {
+        return { status: 'invalid' };
+      }
+      const normalizedConductedAt = conductedAt ?? null;
+      if (
+        sourceLabel !== undefined
+        && sourceLabel !== null
+        && (typeof sourceLabel !== 'string' || sourceLabel.length > MAX_SOURCE_LABEL_CHARS || CONTROL_CHAR_RE.test(sourceLabel))
+      ) {
+        return { status: 'invalid' };
+      }
+      const trimmedSource = typeof sourceLabel === 'string' ? sourceLabel.trim() : '';
+      const normalizedSourceLabel = trimmedSource.length > 0 ? trimmedSource : null;
+
+      if (!Array.isArray(turns) || turns.length === 0) return { status: 'invalid' };
+      const normalizedTurns: Array<{ role: 'interviewer' | 'participant'; speaker: string | null; text: string }> = [];
+      let totalChars = 0;
+      let hasParticipant = false;
+      for (const turn of turns) {
+        if (!turn || (turn.role !== 'interviewer' && turn.role !== 'participant')) return { status: 'invalid' };
+        if (typeof turn.text !== 'string' || turn.text.trim() === '' || turn.text.length > MAX_ANSWER_CHARS) {
+          return { status: 'invalid' };
+        }
+        if (
+          turn.speaker !== undefined
+          && turn.speaker !== null
+          && (typeof turn.speaker !== 'string' || turn.speaker.length > MAX_SPEAKER_LABEL_CHARS || CONTROL_CHAR_RE.test(turn.speaker))
+        ) {
+          return { status: 'invalid' };
+        }
+        totalChars += turn.text.length;
+        if (totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) return { status: 'invalid' };
+        if (turn.role === 'participant') hasParticipant = true;
+        const speaker = typeof turn.speaker === 'string' && turn.speaker.trim() !== '' ? turn.speaker.trim() : null;
+        normalizedTurns.push({ role: turn.role, speaker, text: turn.text });
+      }
+      if (!hasParticipant) return { status: 'invalid' };
+
+      const payloadKey = JSON.stringify({
+        language,
+        conductedAt: normalizedConductedAt,
+        sourceLabel: normalizedSourceLabel,
+        turns: normalizedTurns,
+      });
+      const keys = (study.importedKeys ??= new Map());
+      const existing = keys.get(trimmedKey);
+      if (existing) {
+        if (existing.payloadKey !== payloadKey) return { status: 'key-reused' };
+        const kept = study.interviews.find((entry) => entry.item.id === existing.interviewId);
+        return kept ? { status: 'imported', interview: kept.item, replayed: true } : { status: 'unavailable' };
+      }
+
+      const floor = Math.max(0, ...study.interviews.map((entry) => entry.item.number)) + 1;
+      const number = Math.max(study.nextInterviewNumber ?? floor, floor);
+      study.nextInterviewNumber = number + 1;
+
+      const importedAt = now();
+      const completedAt = normalizedConductedAt ?? importedAt;
+      const interviewId = id('interview');
+      const item: InterviewListItem = {
+        id: interviewId,
+        studyId: study.studyId,
+        number,
+        ended: null,
+        imported: {
+          at: importedAt,
+          by: as.person.id,
+          conductedAt: normalizedConductedAt,
+          sourceLabel: normalizedSourceLabel,
+        },
+        completedAt,
+      };
+      const transcript: Transcript = {
+        kind: 'imported',
+        language,
+        turns: normalizedTurns.map((turn, index) => ({ seq: index + 1, ...turn })),
+        importedAt,
+        importedBy: as.person.id,
+        conductedAt: normalizedConductedAt,
+        sourceLabel: normalizedSourceLabel,
+      };
+      study.people = withPeople(study.people, [as.person]);
+      study.interviews.push({ item, transcript });
+      keys.set(trimmedKey, { payloadKey, interviewId });
+      return { status: 'imported', interview: item, replayed: false };
     },
 
     async searchInterviews({ words, afterNumber = 0 }) {

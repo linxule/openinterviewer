@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionEnd } from '@/lib/conversation/types';
+import { appendBoundedStimulusEvent, type StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
 import type { SessionPage } from '@/lib/storage/methods';
 import type { ParticipantApi, ShownTurn, StateBody, TurnBody, Unreachable } from '@/services/participantApi';
 import { keepDraft, keepOutgoing, readUnsent, type Answer } from './unsent';
@@ -64,7 +65,12 @@ export function useConversation(api: ParticipantApi, handle: string) {
   const openingAsked = useRef(false);
   const closing = useRef<string | undefined>(undefined);
   const redelivery = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingStimulus = useRef<StimulusMilestoneEvent[]>([]);
   const alive = useRef(true);
+
+  const recordStimulusEvent = useCallback((event: StimulusMilestoneEvent) => {
+    pendingStimulus.current = appendBoundedStimulusEvent(pendingStimulus.current, event);
+  }, []);
 
   const show = useCallback((next: Conversation) => {
     current.current = next;
@@ -84,6 +90,13 @@ export function useConversation(api: ParticipantApi, handle: string) {
 
   /** The store did not take the answer: it goes back in the box, above anything typed since. */
   const handBack = useCallback((answer: Answer) => {
+    if (answer.stimulusEvents?.length) {
+      let restored: StimulusMilestoneEvent[] = [];
+      for (const event of [...answer.stimulusEvents, ...pendingStimulus.current]) {
+        restored = appendBoundedStimulusEvent(restored, event);
+      }
+      pendingStimulus.current = restored;
+    }
     setDraft((now) => (now.trim() === '' ? answer.text : `${answer.text}\n\n${now}`));
     keepOutgoing(handle, null);
     patch({ outgoing: null });
@@ -104,6 +117,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
     if (state.status === 'ended') {
       // The session is over: nothing of it stays in the browser.
       if (redelivery.current) clearTimeout(redelivery.current);
+      pendingStimulus.current = [];
       keepOutgoing(handle, null);
       keepDraft(handle, '');
       return show({ phase: 'ended', page: state.page, how: state.how, reference: state.reference, closing: state.closing ?? closing.current });
@@ -225,7 +239,13 @@ export function useConversation(api: ParticipantApi, handle: string) {
     const open = current.current;
     const text = typed.current;
     if (open.phase !== 'open' || open.interviewer !== 'idle' || open.outgoing || text.trim() === '') return;
-    const answer = { messageId: crypto.randomUUID(), text };
+    const stimulusEvents = pendingStimulus.current;
+    pendingStimulus.current = [];
+    const answer: Answer = {
+      messageId: crypto.randomUUID(),
+      text,
+      ...(stimulusEvents.length > 0 ? { stimulusEvents } : {}),
+    };
     keepOutgoing(handle, answer);
     setDraft('');
     void deliver(answer, 0);
@@ -235,8 +255,8 @@ export function useConversation(api: ParticipantApi, handle: string) {
   const sendAgain = useCallback(() => {
     const open = current.current;
     if (open.phase === 'open' && open.outgoing && open.outgoing.delivery !== 'sending') {
-      const { messageId, text } = open.outgoing;
-      void deliver({ messageId, text }, 0);
+      const { delivery: _delivery, ...answer } = open.outgoing;
+      void deliver(answer, 0);
     }
   }, [deliver]);
 
@@ -316,5 +336,5 @@ export function useConversation(api: ParticipantApi, handle: string) {
     };
   }, [sendAgain, sync]);
 
-  return { conversation, draft, setDraft, send, sendAgain, askAgain, finish, leave, reload: load };
+  return { conversation, draft, setDraft, send, sendAgain, askAgain, finish, leave, recordStimulusEvent, reload: load };
 }

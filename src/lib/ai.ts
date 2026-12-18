@@ -6,6 +6,7 @@ import type { AIProviderType } from '@/types';
 import { validateInterviewerReply, type InterviewerModelReply } from './providerValidation';
 import type { ExplorationProviderInput, ExplorationProviderPayload } from './exploration/types';
 import type { Execution, Turn } from './conversation/types';
+import type { GuideItem } from './protocol/types';
 import type { ReasoningEffort } from './providers/effort';
 import { interviewerReplySchema, type ProviderJsonSchema } from './providerSchemas';
 import { buildInterviewerPrompt, type InterviewerInput } from './prompts/interview';
@@ -42,8 +43,9 @@ const INTERVIEWER_MAX_OUTPUT_TOKENS = 4096;
  * One interviewer turn, the opening included: the prompt built from the
  * revision, the turns so far and the guide state, sent once with no retry.
  * `adapter` is built for the revision's `models.interview` (providerFor).
- * `asks` is the guide item the reply's message asks, as the model said; the
- * stored turn carries it inside `covered`.
+ * `asks` is the guide item the reply's message asks or explores, as the model
+ * said; non-aspect items are recorded inside `covered`, whereas an `'aspect'`
+ * item stays open until listed in `reply.covered`.
  */
 export async function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply> & { asks: string | null }> {
   const { value, execution } = await adapter.structured({
@@ -55,7 +57,7 @@ export async function interviewerTurn(adapter: AIProvider, input: InterviewerInp
     deadlineMs: INTERVIEW_DEADLINE_MS,
     operation: 'interviewer-turn',
   }, validateInterviewerReply);
-  return { value: settleInterviewerReply(value), execution, asks: value.ends ? null : value.asks };
+  return { value: settleInterviewerReply(value, input.protocol.guide), execution, asks: value.ends ? null : value.asks };
 }
 
 /**
@@ -63,11 +65,13 @@ export async function interviewerTurn(adapter: AIProvider, input: InterviewerInp
  * or ends before it writes the words, and only that decision ends an
  * interview: no code reads the text. The item a continuing message asks is
  * recorded in the turn's `covered` with what the participant explained
- * unasked, so either way it is not asked again.
+ * unasked, unless that item is an `'aspect'`, which stays open across
+ * follow-up turns until the model lists its id in `covered`.
  */
-export function settleInterviewerReply({ ends, asks, ...reply }: InterviewerModelReply): InterviewerReply {
+export function settleInterviewerReply({ ends, asks, ...reply }: InterviewerModelReply, guide: readonly GuideItem[]): InterviewerReply {
   if (ends) return { ...reply, concludes: true };
-  return { ...reply, covered: [...new Set([...reply.covered, ...(asks === null ? [] : [asks])])], concludes: false };
+  const askedAspect = asks !== null && guide.some((item) => item.id === asks && item.kind === 'aspect');
+  return { ...reply, covered: [...new Set([...reply.covered, ...(asks === null || askedAspect ? [] : [asks])])], concludes: false };
 }
 
 export interface AIProvider {

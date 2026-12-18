@@ -39,6 +39,7 @@ const rpc = {
   revokeLink: ['links.revoke', 'Revoke a participant link and end its open sessions.'],
   listInterviews: ['interviews.list', 'Page through kept interviews; pass nextCursor as cursor.'],
   readInterview: ['interviews.read', 'Read the full transcript using the study ID and interview number.'],
+  importInterview: ['interviews.import', 'Import a human-conducted or field interview transcript; replay-safe by idempotencyKey.'],
   searchInterviews: ['interviews.search', 'Find a phrase in interview transcripts; pass next as afterNumber.'],
   deleteInterview: ['interviews.delete', 'Delete the interview and its derived records.'],
   listReadings: ['readings.list', 'Read an interview’s reading generations, passages and decisions.'],

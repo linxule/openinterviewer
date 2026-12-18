@@ -94,6 +94,15 @@ function turnContextOf(transcript: Transcript | null, turnNumber: number): { que
 function transcriptMessagesOf(transcript: Transcript | null): InterviewMessage[] | null {
   if (!transcript || transcript.kind === 'unreadable') return null;
   if (transcript.kind === 'v5') return transcript.record.transcript;
+  if (transcript.kind === 'imported') {
+    const timestamp = transcript.conductedAt ?? transcript.importedAt;
+    return transcript.turns.map((turn) => ({
+      id: `turn-${turn.seq}`,
+      role: turn.role === 'interviewer' ? 'ai' : 'user',
+      content: turn.text,
+      timestamp,
+    }));
+  }
   return transcript.turns.map((turn) => ({
     id: `turn-${turn.seq}`,
     role: turn.role === 'interviewer' ? 'ai' : 'user',
@@ -177,6 +186,7 @@ export function AnalysisPlace({
           port.listMemos({ studyId: frame.studyId, target: { kind: 'interview', interviewId: item.id }, withPassages: true }),
         ]);
         if (readingsReply.status !== 'readings' || detailReply.status !== 'found') return null;
+        const basePeople = withPeople(readingsReply.people, detailReply.people);
         return {
           interview: item,
           transcript: detailReply.transcript,
@@ -184,8 +194,8 @@ export function AnalysisPlace({
           passages: readingsReply.passages,
           decisions: readingsReply.decisions,
           namedPeople: intMemosReply.status === 'memos'
-            ? withPeople(readingsReply.people, intMemosReply.people)
-            : readingsReply.people,
+            ? withPeople(basePeople, intMemosReply.people)
+            : basePeople,
           memos: intMemosReply.status === 'memos' ? intMemosReply.memos : null,
         };
       }),

@@ -29,10 +29,24 @@ describe('validateProtocol refuses', () => {
       { kind: 'too-long', path: ['consent', 'blocks', 0, 'text', 'en'], max: PROTOCOL_LIMITS.consentBlock }],
     ['two guide items with one id', (p: Protocol) => { p.guide[1].id = p.guide[0].id; },
       { kind: 'duplicate-id', path: ['guide', 1, 'id'] }],
+    ['an unknown guide item kind', (p: Protocol) => { (p.guide[0] as { kind: string }).kind = 'section'; },
+      { kind: 'invalid', path: ['guide', 0, 'kind'] }],
     ['a provider the app cannot call', (p: Protocol) => { (p.models.reading as { provider: string }).provider = 'mistral'; },
       { kind: 'invalid', path: ['models', 'reading', 'provider'] }],
     ['a colour that is not one of the palette\'s', (p: Protocol) => { (p as { ground: string }).ground = '#FF00FF'; },
       { kind: 'invalid', path: ['ground'] }],
+    ['an unsafe non-HTTPS stimulus URL', (p: Protocol) => {
+      p.stimulus = { title: 'Checkout', task: 'Try buying an item', source: { kind: 'url', url: 'http://example.com/proto' } };
+    }, { kind: 'invalid', path: ['stimulus', 'source', 'url'] }],
+    ['a javascript: stimulus URL', (p: Protocol) => {
+      p.stimulus = { title: 'Checkout', task: 'Try buying an item', source: { kind: 'url', url: 'javascript:alert(1)' } };
+    }, { kind: 'invalid', path: ['stimulus', 'source', 'url'] }],
+    ['an HTML stimulus without a 64-hex sha256', (p: Protocol) => {
+      p.stimulus = { title: 'Prototype', task: 'Click through', source: { kind: 'html', stimulusId: 'stim-1', sha256: 'not-hex' } };
+    }, { kind: 'invalid', path: ['stimulus', 'source', 'sha256'] }],
+    ['an HTML stimulus with an invalid stimulusId', (p: Protocol) => {
+      p.stimulus = { title: 'Prototype', task: 'Click through', source: { kind: 'html', stimulusId: '../escape', sha256: 'a'.repeat(64) } };
+    }, { kind: 'invalid', path: ['stimulus', 'source', 'stimulusId'] }],
   ])('%s', (_name, change, problem) => {
     const result = validateProtocol(draft(change));
     expect(result.ok).toBe(false);
@@ -60,6 +74,15 @@ describe('validateProtocol accepts what the researcher decides', () => {
     ['readings in a language participants are not offered', (p: Protocol) => { p.reading.language = 'ko'; }],
     ['keeping unfinished interviews without saying so on the consent page', (p: Protocol) => { p.unfinished = 'keep'; }],
     ['a colour of its own', (p: Protocol) => { p.ground = 'plum'; }],
+    ['aspect guide items with probes', (p: Protocol) => {
+      p.guide.splice(1, 0, { id: 'aspect-handover', kind: 'aspect', text: 'What gets left unsaid during shift handover', probes: ['Ask about a recent night shift'] });
+    }],
+    ['an external HTTPS prototype stimulus', (p: Protocol) => {
+      p.stimulus = { title: 'Shift board prototype', task: 'Walk through handing over two open tasks.', source: { kind: 'url', url: 'https://proto.example.edu/board' } };
+    }],
+    ['an uploaded HTML prototype stimulus reference', (p: Protocol) => {
+      p.stimulus = { title: 'Interactive mock', task: 'Complete step 1 and step 2.', source: { kind: 'html', stimulusId: 'stim_01', sha256: 'b'.repeat(64) } };
+    }],
   ])('%s', (_name, change) => {
     expect(validateProtocol(draft(change))).toMatchObject({ ok: true });
   });

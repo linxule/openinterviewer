@@ -1,13 +1,19 @@
 import { DEFAULT_INSTRUCTIONS } from '@/lib/protocol/startingTexts';
 import type { Protocol } from '@/lib/protocol/types';
-import type { ModelChoice, RunRecord } from './types';
+import type { EvalGuideMode, ModelChoice, RunRecord } from './types';
 
 /**
  * The one synthetic study every persona is interviewed for. The run's
  * instructions are its one instruction block; with none, it has a new study's
  * default block. An added block (a pace, for example) follows it.
  */
-export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['instructions'], added: RunRecord['addedInstructions'] = null): Protocol {
+export function evalStudy(
+  interviewer: ModelChoice,
+  instructions: RunRecord['instructions'],
+  added: RunRecord['addedInstructions'] = null,
+  guideMode: EvalGuideMode = 'questions',
+): Protocol {
+  const mainKind = guideMode === 'aspects' ? 'aspect' : 'question';
   return {
     name: 'Keeping up with work',
     description: 'A synthetic study for the interview evaluation. No real participant takes part.',
@@ -18,9 +24,9 @@ export function evalStudy(interviewer: ModelChoice, instructions: RunRecord['ins
     guide: [
       { id: 'opening', kind: 'opening', text: 'Invite them to describe their own situation', probes: [] },
       { id: 'role', kind: 'profile', field: { label: 'Role', extractionHint: 'Their job or role and the size of their team', required: true } },
-      { id: 'workload', kind: 'question', text: 'How has your workload changed over the past year?', probes: [] },
-      { id: 'set-aside', kind: 'question', text: 'When there is more to do than time allows, how do you decide what to set aside?', probes: [] },
-      { id: 'afterwards', kind: 'question', text: 'What happens to the things you set aside?', probes: [] },
+      { id: 'workload', kind: mainKind, text: 'How has your workload changed over the past year?', probes: [] },
+      { id: 'set-aside', kind: mainKind, text: 'When there is more to do than time allows, how do you decide what to set aside?', probes: [] },
+      { id: 'afterwards', kind: mainKind, text: 'What happens to the things you set aside?', probes: [] },
       { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add', probes: [] },
     ],
     instructions: [

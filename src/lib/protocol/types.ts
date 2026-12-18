@@ -32,6 +32,19 @@ export interface StudyRevision {
 
 export const UNFINISHED_RETENTION = ['discard', 'keep'] as const;
 
+/** Largest HTML prototype document a study can attach (1 MiB UTF-8). */
+export const MAX_STIMULUS_HTML_BYTES = 1_048_576;
+
+export type ProtocolStimulusSource =
+  | { kind: 'url'; url: string }
+  | { kind: 'html'; stimulusId: string; sha256: string };
+
+export interface ProtocolStimulus {
+  title: string;
+  task: string;
+  source: ProtocolStimulusSource;
+}
+
 export interface Protocol {
   /** The consent page heading and the researcher's study list. */
   name: string;
@@ -82,11 +95,13 @@ export interface Protocol {
     /** The language readings are written in; quotations stay in the participant's language. */
     language: InterviewLanguage;
   };
+  /** Optional interactive prototype or artifact shown alongside the conversation. */
+  stimulus?: ProtocolStimulus | null;
   /** The study this one follows up. */
   parentStudyId?: string;
 }
 
-export const GUIDE_PROMPT_KINDS = ['opening', 'question', 'closing'] as const;
+export const GUIDE_PROMPT_KINDS = ['opening', 'question', 'aspect', 'closing'] as const;
 
 /**
  * One item of the guide. `id` is unique within the guide: the interviewer

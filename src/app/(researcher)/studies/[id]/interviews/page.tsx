@@ -8,7 +8,14 @@ export default function InterviewsPage() {
   const { interviews } = usePorts();
   return (
     <StudyPlace place="interviews">
-      {({ frame }) => <InterviewsList frame={frame} port={interviews} href={`/studies/${frame.studyId}/interviews`} />}
+      {({ frame, found }) => (
+        <InterviewsList
+          frame={frame}
+          defaultLanguage={found.current.protocol.languages[0]}
+          port={interviews}
+          href={`/studies/${frame.studyId}/interviews`}
+        />
+      )}
     </StudyPlace>
   );
 }

@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { testEnv, workspaceStub } from './helpers';
-import { CONVERSION_SCHEMA_VERSION, MIGRATIONS } from '../../cloudflare/workspace/schema';
+import { CONVERSION_SCHEMA_VERSION, MIGRATIONS, POST_CONVERSION_MIGRATIONS } from '../../cloudflare/workspace/schema';
 import {
   captureQueue,
   currentAlarm,
@@ -82,6 +82,7 @@ describe('bootstrap metadata after the migrations', () => {
     expect(after.ledger).toEqual([
       ...MIGRATIONS.map((migration) => ({ version: migration.version })),
       { version: CONVERSION_SCHEMA_VERSION },
+      ...POST_CONVERSION_MIGRATIONS.map((migration) => ({ version: migration.version })),
     ]);
   });
 });

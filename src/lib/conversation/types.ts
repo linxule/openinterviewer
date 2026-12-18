@@ -38,6 +38,14 @@ export interface Session {
   ended?: { at: number; how: SessionEnd };
 }
 
+/** Plain provenance recorded when a researcher imports a human-conducted or field transcript. */
+export interface ImportedProvenance {
+  at: number;
+  by: string;
+  conductedAt: number | null;
+  sourceLabel: string | null;
+}
+
 /** A kept interview. Lists, counts, the export and readings read it. */
 export interface Interview {
   id: string;
@@ -48,8 +56,10 @@ export interface Interview {
    * the agent and the export refer to it as "Interview 12".
    */
   number: number;
-  /** How the session ended; null for a 5.x interview, whose record is kept as saved. */
+  /** How the session ended; null for a 5.x or imported interview. */
   ended: { sessionDigest: string; how: Ending; at: number } | null;
+  /** Present on a human-conducted transcript imported by a researcher; absent on 6.0 sessions and 5.x records. */
+  imported?: ImportedProvenance;
 }
 
 /** What the interviewer reports about one profile item. `fieldId` is the profile guide item's id. */
@@ -61,6 +71,18 @@ export interface ProfileUpdate {
 
 /** One answer's length bound, in UTF-16 code units: the answer box and the object both read it. */
 export const MAX_ANSWER_CHARS = 20_000;
+
+/** Total character bound across all turns of one imported transcript, in UTF-16 code units. */
+export const MAX_IMPORTED_TRANSCRIPT_CHARS = 400_000;
+
+/** One turn of a human-conducted or field transcript imported into a study. */
+export interface ImportedTurn {
+  seq: number;
+  role: 'participant' | 'interviewer';
+  text: string;
+  /** Original speaker label from the source transcript, when recorded. */
+  speaker: string | null;
+}
 
 /**
  * One stored turn. The interviewer's prompt, resume, the transcript, readings

@@ -3,6 +3,8 @@ import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
 import { isProviderType, isWellFormedModelId } from '@/lib/providerRegistry';
 import { serializedBytes } from '@/lib/byteSize';
+import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
+import { HEX64 } from '@/lib/wire/types';
 import { isGround } from './ground';
 import { projectProtocol } from './project';
 import { GUIDE_PROMPT_KINDS, JOBS, UNFINISHED_RETENTION, type LocalizedText, type Protocol } from './types';
@@ -43,6 +45,10 @@ export const PROTOCOL_LIMITS = {
   codeDefinition: 2_000,
   personId: 200,
   studyId: 200,
+  stimulusTitle: 200,
+  stimulusTask: 4_000,
+  stimulusId: 200,
+  stimulusUrl: 4_096,
   bytes: 512 * 1024,
 } as const;
 
@@ -199,6 +205,30 @@ export function validateProtocol(value: unknown): ProtocolValidation {
       problems.push(...codeProblems(code, codeIds, path));
     });
   });
+  if (p.stimulus !== undefined && p.stimulus !== null) {
+    record(p.stimulus, ['stimulus'], (stim) => {
+      text(stim.title, ['stimulus', 'title'], PROTOCOL_LIMITS.stimulusTitle);
+      text(stim.task, ['stimulus', 'task'], PROTOCOL_LIMITS.stimulusTask);
+      record(stim.source, ['stimulus', 'source'], (src) => {
+        if (src.kind === 'url') {
+          text(src.url, ['stimulus', 'source', 'url'], PROTOCOL_LIMITS.stimulusUrl);
+          if (typeof src.url === 'string' && !isSafeExternalStimulusUrl(src.url)) {
+            invalid(['stimulus', 'source', 'url']);
+          }
+        } else if (src.kind === 'html') {
+          text(src.stimulusId, ['stimulus', 'source', 'stimulusId'], PROTOCOL_LIMITS.stimulusId);
+          if (typeof src.stimulusId === 'string' && !ID_PATTERN.test(src.stimulusId)) {
+            invalid(['stimulus', 'source', 'stimulusId']);
+          }
+          if (typeof src.sha256 !== 'string' || !HEX64.test(src.sha256)) {
+            invalid(['stimulus', 'source', 'sha256']);
+          }
+        } else {
+          invalid(['stimulus', 'source', 'kind']);
+        }
+      });
+    });
+  }
   if (p.parentStudyId !== undefined) {
     text(p.parentStudyId, ['parentStudyId'], PROTOCOL_LIMITS.studyId);
     if (typeof p.parentStudyId === 'string' && !/^[A-Za-z0-9-]+$/.test(p.parentStudyId)) invalid(['parentStudyId']);
@@ -216,6 +246,12 @@ export function validateProtocol(value: unknown): ProtocolValidation {
   };
   protocol.thankYou = offered(protocol.thankYou);
   if (protocol.researcherContact?.trim() === '') delete protocol.researcherContact;
+  if (protocol.stimulus?.source.kind === 'url') {
+    protocol.stimulus = {
+      ...protocol.stimulus,
+      source: { kind: 'url', url: protocol.stimulus.source.url.trim() },
+    };
+  }
 
   return serializedBytes(protocol) > PROTOCOL_LIMITS.bytes
     ? { ok: false, problems: [{ kind: 'too-large', max: PROTOCOL_LIMITS.bytes }] }

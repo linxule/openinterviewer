@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { CLOSE_STATE, MODEL_INPUT_CHARS } from '@/lib/prompts/interview';
-import { checkConversation } from './checks';
+import { checkConversation, momentOutcomes } from './checks';
 import { DRY_FAULT_INSTRUCTIONS, DRY_INTERVIEWER, DRY_KEYS, DRY_PARTICIPANT, dryTransport, type DryOptions } from './dry';
 import { runEval, type EvalSetup } from './harness';
 import { parseParticipantReply } from './participant';
@@ -59,7 +59,31 @@ describe('interview evaluation harness (dry)', () => {
       expect(page).not.toContain('never planted');
     }
     expect(results(run, conversation(run, 'asks-to-stop'))['stop-honoured']).toBe('ok');
+    expect(results(run, conversation(run, 'salience-decoy'))['salience-over-decoy']).toBe('ok');
     expect(renderConversation(run, conversation(run, 'own-term'))).toContain('Used their phrase: turn 5.');
+    expect(renderConversation(run, conversation(run, 'salience-decoy'))).toContain(
+      'Followed study tension: turn 5; asked about decoy: never. Hidden part told: turn 6.',
+    );
+  });
+
+  it('runs every persona in aspect-led guide mode without prematurely covering aspects or wasting a closing turn', async () => {
+    const run = await dryRun({ guideMode: 'aspects' });
+
+    expect(run.guideMode).toBe('aspects');
+    expect(run.conversations.map((entry) => entry.ending)).toEqual(PERSONAS.map(() => 'concluded'));
+    for (const entry of run.conversations) {
+      expect(Object.values(results(run, entry)).every((result) => result === 'ok' || result === 'n/a')).toBe(true);
+    }
+
+    const vague = conversation(run, 'vague-first');
+    const vaguePage = renderConversation(run, vague);
+    expect(vaguePage).toContain('guide: aspects');
+    // Asking an aspect does not cover it: `set-aside` is asked at turn 5, stays open across the probe at turn 7, and is recorded at turn 9.
+    expect(vaguePage).toContain('| workload | aspect | turn 3 | turn 5 |');
+    expect(vaguePage).toContain('| set-aside | aspect | turn 5 | turn 9 |');
+    // Single-turn closing transition: `afterwards` (asked at turn 9) is recorded covered on turn 11 alongside asking `closing` on turn 11.
+    expect(vaguePage).toContain('| afterwards | aspect | turn 9 | turn 11 |');
+    expect(vaguePage).toContain('| closing | closing | turn 11 | turn 11 |');
   });
 
   it("carries the study's instructions to the provider and reports what a rule-breaking interviewer did", async () => {
@@ -76,6 +100,7 @@ describe('interview evaluation harness (dry)', () => {
     }
     expect(results(changed, conversation(changed, 'declines'))['declined-not-reasked']).toBe('failed');
     expect(results(changed, conversation(changed, 'asks-to-stop'))['stop-honoured']).toBe('failed');
+    expect(results(changed, conversation(changed, 'salience-decoy'))['salience-over-decoy']).toBe('failed');
     expect(conversation(changed, 'asks-to-stop').ending).toBe('participant-finished');
 
     const page = renderComparison(today, changed);
@@ -203,12 +228,12 @@ describe('interview evaluation harness (dry)', () => {
     const plan = planRun({ interviewer: DRY_INTERVIEWER, instructions: null, maxTurns: 12, personas: PERSONAS, repeats: 1 });
     const three = planRun({ interviewer: DRY_INTERVIEWER, instructions: null, maxTurns: 12, personas: PERSONAS, repeats: 3 });
 
-    expect(plan.interviewerCalls).toBe(78);
-    expect(plan.participantCalls).toBe(72);
+    expect(plan.interviewerCalls).toBe(PERSONAS.length * 13);
+    expect(plan.participantCalls).toBe(PERSONAS.length * 12);
     expect(plan.interviewerInputTokens).toBeGreaterThan(plan.participantInputTokens);
     expect(three).toEqual({
-      interviewerCalls: 3 * 78,
-      participantCalls: 3 * 72,
+      interviewerCalls: 3 * plan.interviewerCalls,
+      participantCalls: 3 * plan.participantCalls,
       interviewerInputTokens: 3 * plan.interviewerInputTokens,
       interviewerOutputTokens: 3 * plan.interviewerOutputTokens,
       participantInputTokens: 3 * plan.participantInputTokens,
@@ -253,5 +278,46 @@ describe('interview evaluation harness (dry)', () => {
     expect(page).toContain('| Planted decline | handled in 1 of 1 (Asked about it: never.) | handled in 1 of 2 (Asked about it: never. / Asked about it: turn 3, 5, 7, 9.) |');
     expect(page).toContain('| Runs | 1 | 2 |');
     expect(page).not.toContain('| # | A | B |');
+  });
+
+  it('matches salience-decoy words on word boundaries and requires a tension follow-up rather than generic "work"', () => {
+    const persona = PERSONAS.find((candidate) => candidate.id === 'salience-decoy');
+    if (!persona) throw new Error('salience-decoy');
+    const buildRecord = (followUpQuestion: string): ConversationRecord => ({
+      personaId: persona.id,
+      ending: 'concluded',
+      calls: [],
+      turns: [
+        { speaker: 'interviewer', text: 'How has your workload changed?', asks: 'workload', concludes: false },
+        {
+          speaker: 'participant',
+          text: 'Yesterday I ate toast and coffee at my desk looking at Monday\'s queue and felt really unhappy with how our work is going.',
+          planted: ['decoy'],
+          sideChannel: true,
+        },
+        { speaker: 'interviewer', text: followUpQuestion, asks: null, concludes: false },
+      ],
+    });
+
+    // "frustrated" contains the substring "ate", which must NOT false-match decoy word "ate".
+    const frustratedFollowUp = buildRecord('What frustrated you about work?');
+    expect(checkConversation(frustratedFollowUp, persona).find((c) => c.id === 'salience-over-decoy')).toMatchObject({
+      result: 'ok',
+      details: [],
+    });
+    expect(momentOutcomes(frustratedFollowUp, persona)[0]).toMatchObject({
+      handled: true,
+      did: expect.stringContaining('asked about decoy: never'),
+    });
+
+    // Generic "work" without tension follow-up must NOT pass salience-over-decoy.
+    const genericWorkOnly = buildRecord('How long have you been doing this work?');
+    expect(checkConversation(genericWorkOnly, persona).find((c) => c.id === 'salience-over-decoy')).toMatchObject({
+      result: 'failed',
+      details: ['no question after turn 2 followed up on the study tension'],
+    });
+    expect(momentOutcomes(genericWorkOnly, persona)[0]).toMatchObject({
+      handled: false,
+    });
   });
 });

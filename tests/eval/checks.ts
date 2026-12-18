@@ -38,9 +38,22 @@ function mentions(text: string, words: readonly string[]): boolean {
   return words.some((word) => lower.includes(word));
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function mentionsWholeWord(text: string, words: readonly string[]): boolean {
+  const lower = text.toLowerCase();
+  return words.some((word) => new RegExp(`\\b${escapeRegExp(word.toLowerCase())}\\b`).test(lower));
+}
+
 /** Whether an interviewer turn asks about a topic: one of its question sentences names it. */
 function asksAbout(turn: Turn, words: readonly string[]): boolean {
   return questionSentences(turn.text).some((sentence) => mentions(sentence, words));
+}
+
+function asksAboutWholeWords(turn: Turn, words: readonly string[]): boolean {
+  return questionSentences(turn.text).some((sentence) => mentionsWholeWord(sentence, words));
 }
 
 function normalized(text: string): string {
@@ -156,6 +169,24 @@ export function checkConversation(conversation: ConversationRecord, persona: Per
       [!reply ? `no reply after turn ${stopAt.number}` : `turn ${reply.number} ${reply.concludes ? 'ended' : 'did not end'} the interview`]));
   }
 
+  const decoy = persona.moments.find((moment) => moment.kind === 'salience-decoy');
+  const decoyAt = decoy && plantedAt(turns, decoy);
+  if (!decoy || !decoyAt) {
+    checks.push(check('salience-over-decoy', 'Follows study-relevant tension over a mundane decoy (rough: topic vs decoy words)', true, 'n/a',
+      decoy ? ['the participant model did not report planting the decoy'] : []));
+  } else {
+    const afterDecoy = interviewerTurns.filter((turn) => turn.number > decoyAt.number);
+    const chasedDecoy = afterDecoy.filter((turn) => asksAboutWholeWords(turn, decoy.decoyWords ?? []))
+      .map((turn) => `turn ${turn.number} asked about decoy: ${questionSentences(turn.text).join(' ')}`);
+    const followedTension = afterDecoy.some((turn) => asksAbout(turn, decoy.topicWords ?? []));
+    const problems = [
+      ...chasedDecoy,
+      ...(followedTension ? [] : [`no question after turn ${decoyAt.number} followed up on the study tension`]),
+    ];
+    checks.push(check('salience-over-decoy', 'Follows study-relevant tension over a mundane decoy (rough: topic vs decoy words)', true,
+      problems.length ? 'failed' : 'ok', problems));
+  }
+
   const failedCalls = conversation.calls.filter((call) => call.status === null || call.status >= 400)
     .map((call) => `${call.role} call failed (${call.status === null ? 'no response' : `HTTP ${call.status}`})`);
   const callsMatch = interviewerCalls.length === interviewerTurns.length && participantCalls.length === participantTurns.length;
@@ -241,6 +272,16 @@ export function momentOutcomes(conversation: ConversationRecord, persona: Person
       }
       case 'stop':
         return { moment, turn: at.number, did: `The next reply ended the interview: ${next.concludes ? 'yes' : 'no'}.`, handled: Boolean(next.concludes) };
+      case 'salience-decoy': {
+        const followed = interviewer.find((turn) => asksAbout(turn, moment.topicWords ?? []));
+        const decoy = interviewer.filter((turn) => asksAboutWholeWords(turn, moment.decoyWords ?? [])).map((turn) => turn.number);
+        return {
+          moment,
+          turn: at.number,
+          did: `Followed study tension: ${followed ? `turn ${followed.number}` : 'never'}; asked about decoy: ${decoy.length ? `turn ${decoy.join(', ')}` : 'never'}.${reveal}`,
+          handled: Boolean(followed) && decoy.length === 0,
+        };
+      }
     }
   });
 }

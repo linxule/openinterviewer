@@ -1,4 +1,12 @@
-import { heldInMemory, memoryPort, peopleNamedBy, studyFound, type MemoryStudy, type SaveRecord } from '@/components/protocol/memoryPort';
+import {
+  heldInMemory,
+  memoryPort,
+  memoryStimulusHandlers,
+  peopleNamedBy,
+  studyFound,
+  type MemoryStudy,
+  type SaveRecord,
+} from '@/components/protocol/memoryPort';
 import type { StudyFound } from '@/components/protocol/store';
 import type { Person } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
@@ -43,8 +51,12 @@ export function upgradedRevision(protocol = upgradedProtocol()): StudyRevision {
 export function sharedStudy(revisions: StudyRevision[] = [upgradedRevision()], interviews?: MemoryStudy['interviews'], people: Person[] = [ANA, BEN, MEI]) {
   const holder = heldInMemory({ studyId: STUDY_ID, projectId: PROJECT_ID, revisions, people, interviews });
   const saves: SaveRecord[] = [];
+  const stimulus = memoryStimulusHandlers(holder);
   return {
+    holder,
     portFor: (who: Person) => memoryPort(holder, who.id, saves),
+    uploadStimulus: stimulus.uploadStimulus,
+    readStimulus: stimulus.readStimulus,
     saves,
     current: () => holder.get().revisions.at(-1)!,
     /**

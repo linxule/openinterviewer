@@ -21,10 +21,12 @@ import {
   type Change,
   type ListFocus,
 } from './sections';
+import type { UploadStudyStimulus } from './stimulusApi';
+import { StimulusSection, stimulusSummary } from './StimulusSection';
 import { S } from './strings';
 
 /** The sections a researcher does not need on every visit: closed until opened, each with one line of what it holds. */
-export const FOLDED = ['about', 'codebook', 'settings'] as const;
+export const FOLDED = ['about', 'stimulus', 'codebook', 'settings'] as const;
 export type Folded = (typeof FOLDED)[number];
 
 export interface DocumentState {
@@ -53,8 +55,20 @@ export function useDocumentState(languages: readonly InterviewLanguage[]): Docum
  * same sections show the current draft to an editor, and a version as it
  * was saved (or the current one) to a reader, without controls.
  */
-export function ProtocolDocument({ studyId, draft, change, canEdit, personId, state, offers }: {
+export function ProtocolDocument({
+  studyId,
+  studyStored = true,
+  draft,
+  change,
+  canEdit,
+  personId,
+  state,
+  offers,
+  uploadStimulus,
+  onInlineHtml,
+}: {
   studyId: string;
+  studyStored?: boolean;
   draft: Protocol;
   change: Change;
   canEdit: boolean;
@@ -65,6 +79,8 @@ export function ProtocolDocument({ studyId, draft, change, canEdit, personId, st
     used: readonly SentenceOffer[];
     onUsed: (offer: SentenceOffer) => void;
   };
+  uploadStimulus?: UploadStudyStimulus;
+  onInlineHtml?: (stimulusId: string, html: string) => void;
 }) {
   const announce = useAnnounce();
   const [addedOffer, setAddedOffer] = useState<{ offer: SentenceOffer; index: number; blocks: Protocol['consent']['blocks'] } | null>(null);
@@ -91,6 +107,16 @@ export function ProtocolDocument({ studyId, draft, change, canEdit, personId, st
   const consentLanguage = draft.languages.includes(state.consentLanguage) ? state.consentLanguage : draft.languages[0];
   const thankYouLanguage = draft.languages.includes(state.thankYouLanguage) ? state.thankYouLanguage : draft.languages[0];
 
+  const activeAddedOffer = addedOffer && addedOffer.blocks === draft.consent.blocks ? addedOffer : null;
+  const handleUseOffer = (offer: SentenceOffer, text: Parameters<typeof inLanguages>[0]) => {
+    const blocks = [...draft.consent.blocks, { text: inLanguages(text, draft.languages) }];
+    change((d) => ({ ...d, consent: { ...d.consent, blocks } }));
+    offers?.onUsed(offer);
+    // "Added as block n" holds until the consent page next changes.
+    setAddedOffer({ offer, index: blocks.length - 1, blocks });
+    announce(S.settings.addedSentence(blocks.length - 1));
+  };
+
   return (
     <div className="space-y-10">
       <NameField {...common} />
@@ -100,20 +126,26 @@ export function ProtocolDocument({ studyId, draft, change, canEdit, personId, st
       <InstructionsSection {...common} />
       <ThankYouSection {...common} language={thankYouLanguage} setLanguage={state.setThankYouLanguage} />
       <AboutSection {...common} fold={fold('about', S.about.summary(draft.researchQuestion))} />
+      <StimulusSection
+        studyId={studyId}
+        studyStored={studyStored}
+        draft={draft}
+        change={change}
+        canEdit={canEdit}
+        fold={fold('stimulus', stimulusSummary(draft))}
+        uploadStimulus={uploadStimulus ?? (async () => ({ status: 'unavailable' }))}
+        onInlineHtml={onInlineHtml ?? (() => undefined)}
+        usedOffers={offers?.used ?? []}
+        addedOffer={activeAddedOffer}
+        onUseOffer={handleUseOffer}
+      />
       <CodebookSection {...common} personId={personId} fold={fold('codebook', S.codebook.summary(draft.reading.codebook.map((code) => code.label)))} />
       <SettingsSection
         {...common}
         fold={fold('settings', settingsSummary(draft))}
         usedOffers={offers?.used ?? []}
-        addedOffer={addedOffer && addedOffer.blocks === draft.consent.blocks ? addedOffer : null}
-        onUseOffer={(offer, text) => {
-          const blocks = [...draft.consent.blocks, { text: inLanguages(text, draft.languages) }];
-          change((d) => ({ ...d, consent: { ...d.consent, blocks } }));
-          offers?.onUsed(offer);
-          // "Added as block n" holds until the consent page next changes.
-          setAddedOffer({ offer, index: blocks.length - 1, blocks });
-          announce(S.settings.addedSentence(blocks.length - 1));
-        }}
+        addedOffer={activeAddedOffer}
+        onUseOffer={handleUseOffer}
       />
     </div>
   );

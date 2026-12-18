@@ -4,7 +4,16 @@
 // stored revision unreadable. The compiler ties each list to its type.
 import type { ProfileField } from '@/types';
 import { isGround } from './ground';
-import { JOBS, type Code, type GuideItem, type ModelChoice, type Protocol, type StudyRevision } from './types';
+import {
+  JOBS,
+  type Code,
+  type GuideItem,
+  type ModelChoice,
+  type Protocol,
+  type ProtocolStimulus,
+  type ProtocolStimulusSource,
+  type StudyRevision,
+} from './types';
 
 const REVISION_KEYS = { studyId: true, revision: true, createdAt: true, createdBy: true, protocol: true } as const satisfies Record<keyof StudyRevision, true>;
 const PROTOCOL_KEYS = {
@@ -24,6 +33,7 @@ const PROTOCOL_KEYS = {
   models: true,
   conversationReasoning: true,
   reading: true,
+  stimulus: true,
   parentStudyId: true,
 } as const satisfies Record<keyof Protocol, true>;
 const CONSENT_KEYS = { label: true, blocks: true, acceptLabel: true } as const satisfies Record<keyof Protocol['consent'], true>;
@@ -35,6 +45,9 @@ const INSTRUCTION_KEYS = { title: true, text: true } as const satisfies Record<k
 const MODEL_KEYS = { provider: true, model: true } as const satisfies Record<keyof ModelChoice, true>;
 const READING_KEYS = { focus: true, codebook: true, language: true } as const satisfies Record<keyof Protocol['reading'], true>;
 const CODE_KEYS = { id: true, label: true, definition: true, addedBy: true } as const satisfies Record<keyof Code, true>;
+const STIMULUS_KEYS = { title: true, task: true, source: true } as const satisfies Record<keyof ProtocolStimulus, true>;
+const STIMULUS_URL_KEYS = { kind: true, url: true } as const satisfies Record<keyof Extract<ProtocolStimulusSource, { kind: 'url' }>, true>;
+const STIMULUS_HTML_KEYS = { kind: true, stimulusId: true, sha256: true } as const satisfies Record<keyof Extract<ProtocolStimulusSource, { kind: 'html' }>, true>;
 
 type Stored = Record<string, unknown>;
 
@@ -46,6 +59,23 @@ function projectGuideItem(item: unknown): Stored {
   const picked = pick(item, (item as Stored).kind === 'profile' ? PROFILE_ITEM_KEYS : PROMPT_ITEM_KEYS);
   if (picked.kind === 'profile') picked.field = pick(picked.field, PROFILE_FIELD_KEYS);
   return picked;
+}
+
+function projectStimulus(raw: unknown): Stored | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const stim = pick(raw, STIMULUS_KEYS);
+  const src = stim.source;
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
+  const kind = (src as Stored).kind;
+  if (kind === 'url') {
+    stim.source = pick(src, STIMULUS_URL_KEYS);
+    return stim;
+  }
+  if (kind === 'html') {
+    stim.source = pick(src, STIMULUS_HTML_KEYS);
+    return stim;
+  }
+  return null;
 }
 
 /** Called only on a value with the protocol's shape: a stored revision's, or one validateProtocol has checked. */
@@ -62,6 +92,9 @@ export function projectProtocol(stored: object): Protocol {
   const reading = pick(protocol.reading, READING_KEYS);
   reading.codebook = (reading.codebook as unknown[]).map((code) => pick(code, CODE_KEYS));
   protocol.reading = reading;
+  const projectedStimulus = projectStimulus(protocol.stimulus);
+  if (projectedStimulus) protocol.stimulus = projectedStimulus;
+  else delete protocol.stimulus;
   return protocol as unknown as Protocol;
 }
 

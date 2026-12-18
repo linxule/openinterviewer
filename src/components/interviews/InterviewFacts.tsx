@@ -1,9 +1,11 @@
 import { Coordinate, ENDING_WORDS, Facts, Time } from '@/components/ui';
+import type { Person } from '@/lib/people/types';
 import type { GuideItem } from '@/lib/protocol/types';
 import type { InterviewListItem, Transcript } from '@/lib/storage/methods';
 import type { ProfileFieldStatus } from '@/types';
 import { recordedConsentNotice } from '@/lib/consentNoticeRecord';
 import { languageName } from '@/lib/i18n/languages';
+import { personName } from './port';
 import { S } from './strings';
 
 export interface InterviewFactsProps {
@@ -11,6 +13,7 @@ export interface InterviewFactsProps {
   transcript: Transcript;
   /** The current version's guide: its profile items name what the interviewer noted. */
   guide: readonly GuideItem[];
+  people?: readonly Person[];
 }
 
 interface Noted {
@@ -30,11 +33,30 @@ function notedWords(noted: Noted): string {
  * the interviewer, what the interviewer noted about the participant. A 5.x
  * interview shows what its record holds and says "unknown" for the rest.
  */
-export function InterviewFacts({ interview, transcript, guide }: InterviewFactsProps) {
+export function InterviewFacts({ interview, transcript, guide, people }: InterviewFactsProps) {
   if (transcript.kind === 'unreadable') {
     return (
       <div className="space-y-1">
         <p><Facts items={[interview.ended ? ENDING_WORDS[interview.ended.how] : S.endingUnknown, <Time key="at" at={interview.completedAt} />]} /></p>
+      </div>
+    );
+  }
+
+  if (transcript.kind === 'imported') {
+    const importerLabel = personName(people ?? [], transcript.importedBy);
+    return (
+      <div className="space-y-1">
+        <p>
+          <Facts
+            items={[
+              importerLabel ? S.importedRecord.importedBy(importerLabel) : S.importedRecord.origin,
+              <Time key="at" at={transcript.importedAt} />,
+              transcript.conductedAt !== null ? <>{S.importedRecord.conducted} <Time at={transcript.conductedAt} /></> : null,
+              languageName(transcript.language),
+              transcript.sourceLabel,
+            ]}
+          />
+        </p>
       </div>
     );
   }

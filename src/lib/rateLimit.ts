@@ -9,36 +9,37 @@ export type ParticipantOperation = 'greeting' | 'interview' | 'transcribe' | 'sa
 type ParticipantAuthority = { sessionId?: string; linkId?: string };
 
 type Limit = {
-  scope: 'client' | 'session' | 'link' | 'study' | 'researcher';
+  scope: 'client' | 'session' | 'link' | 'study';
   maximum: number;
   windowSeconds: number;
 };
 
+// Sized so 100–150+ concurrent participants sharing one NAT address succeed
+// while per-session, per-link and per-study caps bound spend and abuse.
 const LIMITS: Record<ParticipantOperation, Limit[]> = {
   greeting: [
     { scope: 'session', maximum: 3, windowSeconds: 600 },
-    { scope: 'client', maximum: 20, windowSeconds: 60 },
-    { scope: 'study', maximum: 2_000, windowSeconds: 86_400 },
+    { scope: 'client', maximum: 200, windowSeconds: 60 },
+    { scope: 'study', maximum: 3_000, windowSeconds: 86_400 },
   ],
   interview: [
     { scope: 'session', maximum: 60, windowSeconds: 3_600 },
-    { scope: 'client', maximum: 60, windowSeconds: 3_600 },
-    { scope: 'link', maximum: 2_000, windowSeconds: 86_400 },
-    { scope: 'study', maximum: 5_000, windowSeconds: 86_400 },
-    { scope: 'researcher', maximum: 10_000, windowSeconds: 86_400 },
+    { scope: 'client', maximum: 3_000, windowSeconds: 3_600 },
+    { scope: 'link', maximum: 5_000, windowSeconds: 86_400 },
+    { scope: 'study', maximum: 10_000, windowSeconds: 86_400 },
   ],
   // One voice clip (at most 60 seconds) per request, transcribed by Workers AI.
   transcribe: [
     { scope: 'session', maximum: 40, windowSeconds: 3_600 },
-    { scope: 'client', maximum: 80, windowSeconds: 3_600 },
-    { scope: 'link', maximum: 1_000, windowSeconds: 86_400 },
-    { scope: 'study', maximum: 1_500, windowSeconds: 86_400 },
+    { scope: 'client', maximum: 2_000, windowSeconds: 3_600 },
+    { scope: 'link', maximum: 3_000, windowSeconds: 86_400 },
+    { scope: 'study', maximum: 5_000, windowSeconds: 86_400 },
   ],
   save: [
     { scope: 'session', maximum: 2, windowSeconds: 86_400 },
-    { scope: 'client', maximum: 20, windowSeconds: 3_600 },
-    { scope: 'link', maximum: 1_000, windowSeconds: 86_400 },
-    { scope: 'study', maximum: 2_000, windowSeconds: 86_400 },
+    { scope: 'client', maximum: 200, windowSeconds: 3_600 },
+    { scope: 'link', maximum: 1_500, windowSeconds: 86_400 },
+    { scope: 'study', maximum: 3_000, windowSeconds: 86_400 },
   ],
 };
 

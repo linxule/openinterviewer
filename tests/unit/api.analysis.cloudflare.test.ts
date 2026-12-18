@@ -437,6 +437,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
           },
         ],
       },
+      people: [],
     }));
 
     const storedAnswers = new Map<string, ExplorationAnswer>();
@@ -548,6 +549,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
             language: 'en',
             turns: [{ seq: 1, at: 1_790_000_002_000, role: 'participant', text: 'I set it aside.', messageId: `msg-${number}` }],
           },
+      people: [],
     }));
 
     const res = await askPOST(
@@ -653,6 +655,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
           { seq: 2, at: 1_790_000_002_000, role: 'participant', text: 'I set it aside.', messageId: 'msg-1' },
         ],
       },
+      people: [],
     }));
     const storedAnswers = new Map<string, ExplorationAnswer>();
     let failedInput: FailExplorationInput | null = null;

@@ -556,11 +556,13 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   if (!meta) return { status: 'unavailable' };
   const collectionRevision = transcript.kind === 'turns'
     ? transcript.revision
-    : isRevision(interview.study_revision)
-      ? interview.study_revision
-      : isRevision(transcript.record.studyRevision)
-        ? transcript.record.studyRevision
-        : null;
+    : transcript.kind === 'imported'
+      ? null
+      : isRevision(interview.study_revision)
+        ? interview.study_revision
+        : isRevision(transcript.record.studyRevision)
+          ? transcript.record.studyRevision
+          : null;
   const runId = crypto.randomUUID();
   sql.exec(
     `INSERT INTO analysis_runs (

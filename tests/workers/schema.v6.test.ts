@@ -6,7 +6,19 @@ import { describe, expect, it } from 'vitest';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
 import { danglingReferences, transitionMaintenance } from '../../cloudflare/workspace/operator';
-import { COPY_UNIT_ROWS, CopyCountMismatch, LINK_LABEL_SQL, MIGRATIONS, UNDATED_LINK_LABEL, copyStep, migrationChecksum, type Migration, type MigrationStep } from '../../cloudflare/workspace/schema';
+import {
+  COPY_UNIT_ROWS,
+  CopyCountMismatch,
+  CURRENT_SCHEMA_VERSION,
+  LINK_LABEL_SQL,
+  MIGRATIONS,
+  POST_CONVERSION_MIGRATIONS,
+  UNDATED_LINK_LABEL,
+  copyStep,
+  migrationChecksum,
+  type Migration,
+  type MigrationStep,
+} from '../../cloudflare/workspace/schema';
 import {
   CONVERSION_VERSION,
   ConversionRefused,
@@ -339,8 +351,8 @@ describe('the conversion of a 5.4 installation (migration 6 & format 4 import)',
     });
     await runInDurableObject(scratch('empty-6'), (_instance, state) => {
       rewindTo(state, 5);
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading())], NOW))
-        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading()), ...POST_CONVERSION_MIGRATIONS], NOW))
+        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION, CURRENT_SCHEMA_VERSION] });
       expect(danglingReferences(state.storage.sql)).toEqual({});
     });
   });
@@ -419,8 +431,8 @@ describe('the conversion of a 5.4 installation (migration 6 & format 4 import)',
         .toMatchObject({ status: 'schema-unsupported', reason: 'checksum-mismatch' });
 
       const rest = upgrading();
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(rest)], NOW))
-        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(rest), ...POST_CONVERSION_MIGRATIONS], NOW))
+        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION, CURRENT_SCHEMA_VERSION] });
       expect(rest.calls).toHaveLength(total - STUDIES_PER_UNIT);
       expect(sql.exec('SELECT COUNT(*) AS n, MIN(revision) AS low, MAX(revision) AS high FROM study_revisions').one())
         .toEqual({ n: total, low: 2, high: 2 });
@@ -500,8 +512,8 @@ describe('a released 5.4.x installation (schema and format 3)', () => {
       const sql = state.storage.sql;
       rewindTo(state, 3);
       for (const [table, rows] of Object.entries(releasedRows())) for (const row of rows) insertRow(sql, table, row);
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading())], NOW))
-        .toMatchObject({ status: 'ready', applied: [4, 5, CONVERSION_VERSION] });
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading()), ...POST_CONVERSION_MIGRATIONS], NOW))
+        .toMatchObject({ status: 'ready', applied: [4, 5, CONVERSION_VERSION, CURRENT_SCHEMA_VERSION] });
       expect(danglingReferences(sql)).toEqual({});
 
       const ws = { sql, storage: state.storage, env: { ...testEnv, ANALYSIS_RECOVERY_EPOCH: OLD_EPOCH }, objectName: testEnv.WORKSPACE_ID };
@@ -548,8 +560,8 @@ describe('a 5.x study holding only an id and a name', () => {
       sql.exec(`INSERT INTO studies (id, config_json, revision, created_at, updated_at) VALUES
         ('s-bare', '{"id":"s-bare","name":"Bare"}', 1, 1, 1), ('s-full', ?, 1, 1, 1), ('s-unknown', ?, 1, 1, 1)`,
         config('s-full'), JSON.stringify({ ...JSON.parse(config('s-unknown')), aiProvider: 'acme', aiModel: 'acme-1' }));
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading())], NOW))
-        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION] });
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversionMigration(upgrading()), ...POST_CONVERSION_MIGRATIONS], NOW))
+        .toMatchObject({ status: 'ready', applied: [CONVERSION_VERSION, CURRENT_SCHEMA_VERSION] });
       expect(sql.exec('SELECT id, collecting FROM studies ORDER BY id').toArray()).toEqual([
         { id: 's-bare', collecting: 'paused' }, { id: 's-full', collecting: 'open' }, { id: 's-unknown', collecting: 'paused' },
       ]);

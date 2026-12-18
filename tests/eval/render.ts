@@ -34,7 +34,7 @@ function checksOf(run: RunRecord, conversation: ConversationRecord): Check[] {
 }
 
 function coverageOf(run: RunRecord, conversation: ConversationRecord): GuideCoverage[] {
-  return guideCoverage(conversation, evalStudy(run.interviewer, run.instructions, run.addedInstructions ?? null).guide);
+  return guideCoverage(conversation, evalStudy(run.interviewer, run.instructions, run.addedInstructions ?? null, run.guideMode ?? 'questions').guide);
 }
 
 /** Whether every closing item was asked, by what the messages said they asked, or by the record in runs that did not keep that. */
@@ -48,6 +48,7 @@ function describeRun(run: RunRecord): string {
   return `${run.label} (${run.mode}; interviewer ${model(run.interviewer)}; participant ${model(run.participant)}; `
     + `instructions: ${run.instructions ? run.instructions.source : `a new study's default ("${DEFAULT_INSTRUCTIONS.title}")`}; turn cap ${run.maxTurns}`
     + `${run.addedInstructions ? `; added instructions: ${run.addedInstructions.source}` : ''}`
+    + `${run.guideMode === 'aspects' ? '; guide: aspects' : ''}`
     + `${run.inputLimit === undefined ? '' : `; length limit ${run.inputLimit.toLocaleString('en-GB')} characters`}`
     + `${repeats > 1 ? `; ${repeats} conversations per persona` : ''})`;
 }

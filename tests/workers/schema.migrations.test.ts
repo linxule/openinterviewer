@@ -5,7 +5,14 @@
 // N is a synthetic migration 7 applied with the production runner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
-import { CURRENT_SCHEMA_VERSION, LINK_REVOCATION_SCHEMA, MIGRATIONS, migrationChecksum, type Migration } from '../../cloudflare/workspace/schema';
+import {
+  CURRENT_SCHEMA_VERSION,
+  LINK_REVOCATION_SCHEMA,
+  MIGRATIONS,
+  migrationChecksum,
+  POST_CONVERSION_MIGRATIONS,
+  type Migration,
+} from '../../cloudflare/workspace/schema';
 import { conversionInputsFromEnv, conversionMigration } from '../../cloudflare/workspace/conversion';
 import { applyMigrations } from '../../cloudflare/workspace/migrate';
 import { makeProtocol } from '../fixtures/protocol';
@@ -29,7 +36,7 @@ import {
 const N = CURRENT_SCHEMA_VERSION + 1;
 
 function fullMigrations(): Migration[] {
-  return [...MIGRATIONS, conversionMigration(conversionInputsFromEnv(testEnv as never))];
+  return [...MIGRATIONS, conversionMigration(conversionInputsFromEnv(testEnv as never)), ...POST_CONVERSION_MIGRATIONS];
 }
 
 const ADDITIVE_N: Migration = {
@@ -295,6 +302,101 @@ describe('migration 4: links an edit had replaced', () => {
       }
       expect(revokedAt(revokedBehind)).toBe(T0 - 5_000);
       expect(revokedAt(orphan)).toBeNull();
+    });
+  });
+});
+
+describe('migration 7: imported interviews and prototype stimuli', () => {
+  it('upgrades a Schema 6 workspace via POST_CONVERSION_MIGRATIONS, preserving 5.x and 6.0 interviews, indexes, and enforcing 3-way origin exclusivity', async () => {
+    await runInDurableObject(scratchObject('migration-7'), (_instance, state) => {
+      const sql = state.storage.sql;
+      rewindTo(state, 5);
+      const conversion = conversionMigration(conversionInputsFromEnv(testEnv as never));
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversion])).toMatchObject({
+        status: 'ready',
+        storedVersion: 6,
+        applied: [6],
+      });
+
+      // Seed one 5.x record_json interview and one 6.0 session_digest interview at Schema 6.
+      sql.exec(
+        `INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'Field project', ?, ?)`,
+        DEFAULT_PROJECT_ID, T0, T0,
+      );
+      sql.exec(
+        `INSERT INTO studies (id, revision, created_at, updated_at, project_id, collecting, next_interview_number)
+         VALUES ('study-m7', 1, ?, ?, ?, 'open', 3)`,
+        T0, T0, DEFAULT_PROJECT_ID,
+      );
+      sql.exec(
+        `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number)
+         VALUES ('iv-v5', 'study-m7', '{"id":"iv-v5"}', ?, ?, ?, 1)`,
+        'a'.repeat(64), T0, T0,
+      );
+      sql.exec(
+        `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+         VALUES (?, 'study-m7', 'link-1', 1, 'en', ?, ?, ?, ?, 'concluded')`,
+        'b'.repeat(64), T0, T0, T0 + 1000, T0,
+      );
+      sql.exec(
+        `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+         VALUES ('iv-v6', 'study-m7', ?, ?, 2, ?, 'concluded')`,
+        T0, T0, 'b'.repeat(64),
+      );
+
+      // Schema 6 rejected the 3rd origin (record_json IS NULL AND session_digest IS NULL).
+      expect(() =>
+        sql.exec(
+          `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+           VALUES ('iv-imp', 'study-m7', ?, ?, 3, NULL, NULL)`,
+          T0, T0,
+        ),
+      ).toThrow();
+
+      // Apply Migration 7 through POST_CONVERSION_MIGRATIONS.
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversion, ...POST_CONVERSION_MIGRATIONS])).toEqual({
+        status: 'ready',
+        storedVersion: 7,
+        applied: [7],
+      });
+
+      // Preserves both existing rows and all 4 indexes on interviews.
+      expect(sql.exec('SELECT id, number, ending FROM interviews ORDER BY number').toArray()).toEqual([
+        { id: 'iv-v5', number: 1, ending: null },
+        { id: 'iv-v6', number: 2, ending: 'concluded' },
+      ]);
+      const indexes = sql
+        .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'interviews' AND name LIKE 'interviews_by_%' ORDER BY name`)
+        .toArray()
+        .map((r) => r.name);
+      expect(indexes).toEqual(['interviews_by_created', 'interviews_by_number', 'interviews_by_session', 'interviews_by_study']);
+
+      // Creates all 4 Schema 7 tables.
+      for (const table of ['imported_interviews', 'imported_turns', 'study_stimuli', 'session_stimulus_events']) {
+        expect(tableExists(state, table)).toBe(true);
+      }
+
+      // Allows the 3rd origin (imported: record_json IS NULL AND session_digest IS NULL AND ending IS NULL AND number IS NOT NULL)
+      // while still rejecting hybrid or malformed combinations.
+      sql.exec(
+        `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+         VALUES ('iv-imp', 'study-m7', ?, ?, 3, NULL, NULL)`,
+        T0, T0,
+      );
+      expect(() =>
+        sql.exec(
+          `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number, session_digest, ending)
+           VALUES ('iv-hybrid', 'study-m7', '{}', ?, ?, ?, 4, ?, 'concluded')`,
+          'c'.repeat(64), T0, T0, 'd'.repeat(64),
+        ),
+      ).toThrow();
+      expect(() =>
+        sql.exec(
+          `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+           VALUES ('iv-bad-ending', 'study-m7', ?, ?, 5, NULL, 'concluded')`,
+          T0, T0,
+        ),
+      ).toThrow();
     });
   });
 });

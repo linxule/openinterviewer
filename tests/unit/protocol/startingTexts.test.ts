@@ -24,6 +24,9 @@ describe('a new study', () => {
     expect(new Set(Object.values(protocol.models).map((choice) => JSON.stringify(choice))).size).toBe(1);
     expect(protocol.instructions).toHaveLength(1);
     expect(protocol.instructions[0].text).toMatch(/^Ask one short question at a time /);
+    expect(protocol.instructions[0].text).toContain('bridge a shift in thread with a few of their own words');
+    expect(protocol.instructions[0].text).toContain('Follow what bears on the study — often a feeling, frustration, or tension — rather than an incidental detail');
+    expect(protocol.instructions[0].text).toContain('Leave off-topic personal grief, health, or private hardship alone');
     expect(protocol.guide.map((item) => item.kind)).toEqual(['opening', 'closing']);
   });
 
@@ -36,6 +39,13 @@ describe('a new study', () => {
 describe('starting texts', () => {
   it('offer the sentence about keeping unfinished interviews in all six languages', () => {
     expect(Object.keys(STARTING_CONSENT_BLOCKS.keepUnfinished.text).sort()).toEqual([...INTERVIEW_LANGUAGES].sort());
+  });
+
+  it('offer the optional prototype-stimulus consent block in all six languages', () => {
+    expect(Object.keys(STARTING_CONSENT_BLOCKS.aboutStimulus.text).sort()).toEqual([...INTERVIEW_LANGUAGES].sort());
+    for (const lang of INTERVIEW_LANGUAGES) {
+      expect(STARTING_CONSENT_BLOCKS.aboutStimulus.text[lang]?.trim().length).toBeGreaterThan(10);
+    }
   });
 
   it('offer every technique the "Add instructions" list names, each with words', () => {

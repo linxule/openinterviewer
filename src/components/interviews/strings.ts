@@ -1,6 +1,7 @@
-// Every word the Interviews place shows a researcher: the list, its search and
-// the interview page. English only in 6.0. A participant's and an
-// interviewer's words are never here: they are the transcript's own.
+// Every word the Interviews place shows a researcher: the list, its search,
+// transcript import and the interview page. English only in 6.0. A
+// participant's and an interviewer's words are never here: they are the
+// transcript's own.
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -38,6 +39,60 @@ export const S = {
     wordsFailed: 'What was said could not be searched. Matches by number and reference are shown.',
     wordsTooLong: (most: number) => `Words to search for can be at most ${most} characters. Matches by number and reference are shown.`,
     clear: 'Show all interviews',
+  },
+
+  import: {
+    open: 'Import transcript',
+    title: 'Import a transcript',
+    intro: 'Add an interview conducted in person, on a call or in the field. Map each speaker so participant answers can be marked, read and exported alongside other interviews.',
+    file: 'Transcript file',
+    fileHint: 'Optional. Supports .vtt, .srt, .md, .txt, .json and .jsonl.',
+    fileUnreadable: 'This file could not be read as text.',
+    text: 'Transcript text',
+    textHint: 'Paste speaker-labeled lines (such as “Interviewer: …” and “Participant: …”), subtitles or JSON turns.',
+    textPlaceholder: 'Interviewer: Walk me through what happened.\nParticipant: Around midnight we switched to paper charts.',
+    speakersHeading: 'Speakers found',
+    roleFor: (speaker: string) => `Role for ${speaker}`,
+    roles: {
+      interviewer: 'Interviewer',
+      participant: 'Participant',
+      omit: 'Leave out',
+    },
+    turns: (count: number) => plural(count, 'turn', 'turns'),
+    summary: (turns: number, participantTurns: number) =>
+      `${plural(turns, 'turn', 'turns')} to import · ${plural(participantTurns, 'participant turn', 'participant turns')}`,
+    language: 'Interview language',
+    sourceLabel: 'Source note',
+    sourceHint: 'Optional, such as a file name or field recording note.',
+    conductedAt: 'Date conducted',
+    conductedHint: 'Leave blank if unknown. The import date is always recorded.',
+    conductedInvalid: 'Enter a valid calendar date (YYYY-MM-DD), or leave it blank.',
+    afterImport: 'First reading',
+    afterImportOptions: {
+      none: 'Import only',
+      reading: 'Get a reading after importing',
+    },
+    submit: 'Import transcript',
+    submitting: 'Importing…',
+    cancel: 'Cancel',
+    transcriptTooLong: (maxChars: number, actualChars: number) =>
+      `Transcript exceeds the ${maxChars.toLocaleString('en-US')}-character limit (${actualChars.toLocaleString('en-US')} characters).`,
+    imported: (number: number) => `Imported Interview ${number}.`,
+    importedWithReading: (number: number) => `Imported Interview ${number} and asked for a reading.`,
+    importedReadingLimited: (number: number, seconds: number) =>
+      `Imported Interview ${number}. The installation’s limit on AI requests is reached, so no reading was started — try again on its page in ${plural(Math.max(1, Math.ceil(seconds / 60)), 'minute', 'minutes')}.`,
+    importedReadingFailed: (number: number) =>
+      `Imported Interview ${number}. A reading could not be started yet — you can ask for one on its page.`,
+    openInterview: (number: number) => `Open Interview ${number}`,
+    unconfirmed: 'We couldn’t confirm whether the transcript was imported. Check the list below, or press Import transcript again to retry safely.',
+    keyReused: 'This import conflicted with an earlier attempt. Press Import transcript again.',
+    reply: {
+      forbidden: 'Your role in this project does not let you import transcripts. Nothing was saved.',
+      'not-found': 'There is no study at this address. Nothing was saved.',
+      held: 'The installation is not taking changes at the moment. Nothing was saved. Try again in a few minutes.',
+      unavailable: 'That didn’t go through. Nothing was saved.',
+      invalid: 'That transcript could not be imported as given. Nothing was saved.',
+    },
   },
 
   page: {
@@ -91,5 +146,13 @@ export const S = {
     stated: 'Stated',
     revealed: 'Revealed',
     contradictions: 'Contradictions',
+  },
+
+  importedRecord: {
+    origin: 'Imported',
+    importedBy: (name: string) => `Imported by ${name}`,
+    conducted: 'conducted',
+    speakerLabel: (role: 'interviewer' | 'participant', speaker: string) =>
+      `${role === 'interviewer' ? 'Interviewer' : 'Participant'} (${speaker})`,
   },
 };

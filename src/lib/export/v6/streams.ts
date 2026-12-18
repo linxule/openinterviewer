@@ -34,6 +34,7 @@ import {
   renderConsentPageMarkdown,
   renderInstructionsMarkdown,
   slugifyExportName,
+  stimulusEntryName,
   studyMemosV2CsvRows,
   transcriptsV2Footer,
   transcriptsV2Header,
@@ -83,6 +84,14 @@ function mergeExportItemPart(target: ExportItem, part: ExportItem): void {
       ...target.transcript,
       turns: [...target.transcript.turns, ...part.transcript.turns],
     };
+  } else if (target.transcript.kind === 'imported' && part.transcript.kind === 'imported') {
+    target.transcript = {
+      ...target.transcript,
+      turns: [...target.transcript.turns, ...part.transcript.turns],
+    };
+  }
+  if (part.stimulusEvents && part.stimulusEvents.length > 0) {
+    target.stimulusEvents = [...(target.stimulusEvents ?? []), ...part.stimulusEvents];
   }
   target.readings.push(...part.readings);
   target.passages.push(...part.passages);
@@ -123,6 +132,7 @@ export async function* iterateStudyExportPages(
       maximum: pageSize,
       expectedSnapshot: snapshot,
       paged: true,
+      v7: true,
       ...(partCursor ? { partCursor } : {}),
     });
     if (reply.status === 'changed' || reply.status === 'not-found' || reply.status === 'forbidden') {
@@ -184,7 +194,10 @@ export async function* iterateStudyExportPages(
         ...firstPart,
         transcript: firstPart.transcript.kind === 'turns'
           ? { ...firstPart.transcript, turns: [...firstPart.transcript.turns] }
-          : firstPart.transcript,
+          : firstPart.transcript.kind === 'imported'
+            ? { ...firstPart.transcript, turns: [...firstPart.transcript.turns] }
+            : firstPart.transcript,
+        ...(firstPart.stimulusEvents ? { stimulusEvents: [...firstPart.stimulusEvents] } : {}),
         readings: [...firstPart.readings],
         passages: [...firstPart.passages],
         decisions: [...firstPart.decisions],
@@ -226,7 +239,7 @@ export async function verifyStudySnapshot(
   studyId: string,
   snapshot: string,
 ): Promise<void> {
-  const reply = await port.readExportStudy({ actor, studyId, expectedSnapshot: snapshot, verifyOnly: true });
+  const reply = await port.readExportStudy({ actor, studyId, expectedSnapshot: snapshot, verifyOnly: true, v7: true });
   if (reply.status === 'changed' || reply.status === 'not-found' || reply.status === 'forbidden') {
     throw new ExportSnapshotChangedError();
   }
@@ -281,9 +294,13 @@ async function writeStudyEntries(
   const { study } = ctx;
   const studyId = study.study.id;
 
+  const stimuli = study.stimuli ?? [];
   if (prefix) await zip.addDirectory(prefix);
   await zip.addDirectory(`${prefix}consent/`);
   await zip.addDirectory(`${prefix}instructions/`);
+  if (stimuli.length > 0) {
+    await zip.addDirectory(`${prefix}stimulus/`);
+  }
 
   await addHashedFile(zip, manifestFiles, `${prefix}README.md`, buildExportV2Readme(ctx));
   await addHashedFile(
@@ -307,6 +324,15 @@ async function writeStudyEntries(
       manifestFiles,
       `${prefix}${instructionsEntryName(rev.revision)}`,
       renderInstructionsMarkdown(rev, ctx.peopleById),
+    );
+  }
+
+  for (const stim of stimuli) {
+    await addHashedFile(
+      zip,
+      manifestFiles,
+      `${prefix}${stimulusEntryName(stim.id)}`,
+      stim.html,
     );
   }
 
@@ -598,7 +624,7 @@ async function* projectStudies(
   snapshots: Map<string, string>,
 ) {
   for (const studyId of prepared.studyIds) {
-    const found = await port.readExportStudy({ actor, studyId });
+    const found = await port.readExportStudy({ actor, studyId, v7: true });
     if (found.status === 'changed' || found.status === 'not-found' || found.status === 'forbidden') throw new ExportSnapshotChangedError();
     if (found.status !== 'found') throw new ExportStorageUnavailableError();
     if (found.study.projectId !== prepared.project.id || found.study.id !== studyId) throw new ExportSnapshotChangedError();

@@ -6,16 +6,25 @@
 // time, so a late sweep never extends a session; the sweep and every write
 // record it. Every ending goes through `endSession`.
 
+import { createHash } from 'node:crypto';
 import { METHODS } from '../../src/lib/storage/methods';
 import { interviewerTurn, type InterviewerReply, type Served } from '../../src/lib/ai';
 import {
   COMPLETE_ENDINGS,
   MAX_ANSWER_CHARS,
+  MAX_IMPORTED_TRANSCRIPT_CHARS,
   type Ending,
   type Session,
   type SessionEnd,
   type Turn,
 } from '../../src/lib/conversation/types';
+import {
+  hasLoneSurrogate,
+  MAX_STIMULUS_EVENTS_PER_TURN,
+  STIMULUS_ID,
+  validateStimulusMilestoneEvents,
+  type StimulusMilestoneEvent,
+} from '../../src/lib/stimulus/bridge';
 import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
 import { MODEL_INPUT_CHARS, renderTurns } from '../../src/lib/prompts/interview';
 import { textIn } from '../../src/lib/protocol/consentPage';
@@ -27,20 +36,25 @@ import { logRequestEvent } from '../../src/lib/requestLog';
 import type * as Methods from '../../src/lib/storage/methods';
 import type { AIProviderType } from '../../src/types';
 import { classifyProviderException, providerKeyFromEnv } from '../analysis/execute';
-import type { ObjectReply, OpenStep, ResearcherStep } from './access';
+import { grantee, type ObjectReply, OpenStep, ResearcherStep } from './access';
 import { chargeBudgetWindows, isValidCounterList } from './budget';
 import { removeInterview, removeTurns } from './cascade';
-import { armAlarmNoLaterThan, bumpMutationSeq, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
+import { armAlarmNoLaterThan, bumpMutationSeq, DELETION_FENCE_TTL_MS, readMeta, type WorkspaceContext, type WorkspaceEnv } from './context';
+import { peopleByIds } from './names';
 import { resolveLink } from './participants';
 import {
   holdFor,
+  isFenced,
   isHex64,
+  isPlainObject,
+  isRepresentableTime,
   isRevision,
   isSafeTime,
   logCorruptRecord,
   logStorageFailure,
   readStoredRevision,
   readStudyWithCurrent,
+  STUDY_ID,
   writeFence,
 } from './studies';
 import { transcriptOf } from './transcript';
@@ -306,6 +320,10 @@ function turnState(ws: WorkspaceContext, sessionDigest: string, turns: Turn[], f
 }
 
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const IMPORT_FAMILY = 'import-interview';
+const MAX_IMPORT_KEY_CHARS = 256;
+const MAX_SOURCE_LABEL_CHARS = 500;
+const MAX_SPEAKER_LABEL_CHARS = 200;
 
 function isTurnRequest(request: unknown): request is Methods.TurnRequest {
   const candidate = request as Methods.TurnRequest | undefined;
@@ -314,7 +332,8 @@ function isTurnRequest(request: unknown): request is Methods.TurnRequest {
       return true;
     case 'answer':
       return typeof candidate.messageId === 'string' && CLIENT_ID.test(candidate.messageId)
-        && typeof candidate.text === 'string' && candidate.text.trim() !== '';
+        && typeof candidate.text === 'string' && candidate.text.trim() !== ''
+        && (candidate.stimulusEvents === undefined || validateStimulusMilestoneEvents(candidate.stimulusEvents) !== null);
     case 'ask-again':
       return Number.isSafeInteger(candidate.forSeq) && candidate.forSeq >= 0
         && typeof candidate.requestId === 'string' && CLIENT_ID.test(candidate.requestId);
@@ -330,6 +349,7 @@ type Claim = {
   turns: Turn[];
   /** The answer this request stored. */
   wrote: Turn[];
+  stimulusEvents: StimulusMilestoneEvent[];
   forSeq: number;
   attempt: number;
 };
@@ -406,21 +426,61 @@ function claimTurn(ws: WorkspaceContext, input: Methods.BeginTurnInput): { reply
     }
     if (charged.status === 'limited') return { reply: { status: 'limited', retryAfterSeconds: charged.retryAfterSeconds } };
   }
+  const hasStimulus = Boolean(protocol.stimulus);
+  const validatedEvents =
+    hasStimulus && request.kind === 'answer' && request.stimulusEvents && request.stimulusEvents.length > 0
+      ? (validateStimulusMilestoneEvents(request.stimulusEvents) ?? [])
+      : [];
   for (const answer of wrote) {
     sql.exec(
       `INSERT INTO turns (session_digest, seq, at, role, text, message_id) VALUES (?, ?, ?, 'participant', ?, ?)`,
       sessionDigest, answer.seq, answer.at, answer.text, (answer as Extract<Turn, { role: 'participant' }>).messageId,
     );
+    validatedEvents.forEach((event, ord) => {
+      sql.exec(
+        `INSERT INTO session_stimulus_events (session_digest, for_seq, ord, at_ms, kind, label, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        sessionDigest,
+        answer.seq,
+        ord,
+        event.atMs,
+        event.kind,
+        event.label,
+        event.detail,
+      );
+    });
     sql.exec(`UPDATE sessions SET last_turn_at = ? WHERE id_digest = ?`, now, sessionDigest);
   }
   if (full) return { reply: { status: 'input-full' } };
+
+  const stimulusEvents = hasStimulus
+    ? sql
+        .exec<{ at_ms: number; kind: StimulusMilestoneEvent['kind']; label: string; detail: string | null }>(
+          `SELECT at_ms, kind, label, detail FROM (
+             SELECT for_seq, ord, at_ms, kind, label, detail
+               FROM session_stimulus_events
+              WHERE session_digest = ?
+              ORDER BY for_seq DESC, ord DESC
+              LIMIT ?
+           ) ORDER BY for_seq ASC, ord ASC`,
+          sessionDigest,
+          MAX_STIMULUS_EVENTS_PER_TURN,
+        )
+        .toArray()
+        .map((row): StimulusMilestoneEvent => ({
+          atMs: row.at_ms,
+          kind: row.kind,
+          label: row.label,
+          detail: row.detail,
+        }))
+    : [];
 
   const attempt = (latestAttempt(ws, sessionDigest, forSeq)?.attempt ?? 0) + 1;
   sql.exec(
     `INSERT INTO turn_attempts (session_digest, for_seq, attempt, claimed_at, outcome, request_id) VALUES (?, ?, ?, ?, 'pending', ?)`,
     sessionDigest, forSeq, attempt, now, requestId,
   );
-  return { claim: { session, protocol, turns, wrote, forSeq, attempt } };
+  return { claim: { session, protocol, turns, wrote, stimulusEvents, forSeq, attempt } };
 }
 
 type CallOutcome = Served<InterviewerReply> | 'failed' | 'uncertain';
@@ -457,6 +517,7 @@ async function askInterviewer(env: WorkspaceEnv, claim: Claim, now: number): Pro
       language: claim.session.language,
       turns: claim.turns,
       minutesSinceConsent: (now - claim.session.accepted_at) / 60_000,
+      ...(claim.stimulusEvents.length > 0 ? { stimulusEvents: claim.stimulusEvents } : {}),
     });
   } catch (error) {
     return classifyProviderException(error).outcome.kind === 'uncertain' ? 'uncertain' : 'failed';
@@ -640,6 +701,7 @@ function pageOf(protocol: Protocol, language: InterviewLanguage, studyId: string
     voice: protocol.voice,
     thankYou: textIn(protocol.thankYou, language),
     ...(protocol.researcherContact ? { researcherContact: protocol.researcherContact } : {}),
+    ...(protocol.stimulus ? { stimulus: protocol.stimulus } : {}),
   };
 }
 
@@ -693,6 +755,47 @@ export const sessionState: OpenStep<'sessionState'> = async (ws, input) => {
   }
 };
 
+/** Serves an HTML prototype stimulus only while the participant's session is open and its pinned revision references it. */
+export const readParticipantStimulus: OpenStep<'readParticipantStimulus'> = async (ws, input) => {
+  try {
+    if (
+      !isHex64(input?.sessionDigest)
+      || typeof input.stimulusId !== 'string'
+      || !STIMULUS_ID.test(input.stimulusId)
+      || !isSafeTime(input.now)
+    ) {
+      return invalid;
+    }
+    return ws.storage.transactionSync((): ObjectReply<'readParticipantStimulus'> => {
+      const held = holdFor(ws, METHODS.readParticipantStimulus.operationClass);
+      if (held) return held;
+      const session = readSession(ws, input.sessionDigest);
+      // Like sessionState, readParticipantStimulus is a read (`writes: false`): it applies `lapsesAt` without mutating a frozen or recovery workspace.
+      if (!session || session.ended_how !== null || input.now >= lapsesAt(session)) return notFound;
+      const protocol = readStoredRevision(ws, session.study_id, session.revision)?.protocol;
+      if (!protocol) return unavailable;
+      if (
+        protocol.stimulus?.source.kind !== 'html'
+        || protocol.stimulus.source.stimulusId !== input.stimulusId
+      ) {
+        return notFound;
+      }
+      const row = ws.sql
+        .exec<{ html: string; sha256: string }>(
+          `SELECT html, sha256 FROM study_stimuli WHERE study_id = ? AND id = ?`,
+          session.study_id,
+          input.stimulusId,
+        )
+        .toArray()[0];
+      if (!row || row.sha256 !== protocol.stimulus.source.sha256) return notFound;
+      return { status: 'found', html: row.html, sha256: row.sha256 };
+    });
+  } catch (error) {
+    logStorageFailure('readParticipantStimulus', error);
+    return unavailable;
+  }
+};
+
 /** A transcription is admitted for an open session whose version takes voice through the installation. */
 export const admitTranscription: OpenStep<'admitTranscription'> = async (ws, input) => {
   try {
@@ -727,9 +830,14 @@ type InterviewRow = {
   completed_at: number;
   session_digest: string | null;
   ending: Ending | null;
+  imported_at: number | null;
+  imported_by: string | null;
+  conducted_at: number | null;
+  source_label: string | null;
 };
 
-const INTERVIEW_COLUMNS = 'id, study_id, number, completed_at, session_digest, ending';
+const INTERVIEW_SELECT_COLUMNS = `i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
+  imp.imported_at, imp.imported_by, imp.conducted_at, imp.source_label`;
 
 function toListItem(row: InterviewRow): Methods.InterviewListItem {
   return {
@@ -737,6 +845,16 @@ function toListItem(row: InterviewRow): Methods.InterviewListItem {
     studyId: row.study_id,
     number: row.number,
     ended: row.session_digest !== null && row.ending !== null ? { sessionDigest: row.session_digest, how: row.ending, at: row.completed_at } : null,
+    ...(row.imported_at !== null && row.imported_by !== null
+      ? {
+          imported: {
+            at: row.imported_at,
+            by: row.imported_by,
+            conductedAt: row.conducted_at,
+            sourceLabel: row.source_label,
+          },
+        }
+      : {}),
     completedAt: row.completed_at,
   };
 }
@@ -760,9 +878,11 @@ export const listInterviews: ResearcherStep<'listInterviews'> = (ws, _grant, inp
   }
   const rows = ws.sql
     .exec<InterviewRow>(
-      `SELECT ${INTERVIEW_COLUMNS} FROM interviews
-        WHERE study_id = ? AND number IS NOT NULL AND number > ?
-        ORDER BY number LIMIT ?`,
+      `SELECT ${INTERVIEW_SELECT_COLUMNS}
+         FROM interviews i
+         LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+        WHERE i.study_id = ? AND i.number IS NOT NULL AND i.number > ?
+        ORDER BY i.number LIMIT ?`,
       input.studyId,
       after,
       INTERVIEWS_PAGE_SIZE + 1,
@@ -781,11 +901,230 @@ export const listInterviews: ResearcherStep<'listInterviews'> = (ws, _grant, inp
 export const readInterview: ResearcherStep<'readInterview'> = (ws, _grant, input) => {
   if (!Number.isSafeInteger(input.number)) return invalid;
   const row = ws.sql
-    .exec<InterviewRow>(`SELECT ${INTERVIEW_COLUMNS} FROM interviews WHERE study_id = ? AND number = ?`, input.studyId, input.number)
+    .exec<InterviewRow>(
+      `SELECT ${INTERVIEW_SELECT_COLUMNS}
+         FROM interviews i
+         LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+        WHERE i.study_id = ? AND i.number = ?`,
+      input.studyId,
+      input.number,
+    )
     .toArray()[0];
   if (!row) return notFound;
   const transcript = transcriptOf(ws, row.id);
-  return transcript ? { status: 'found', interview: toListItem(row), transcript } : notFound;
+  if (!transcript) return notFound;
+  const people = transcript.kind === 'imported' ? peopleByIds(ws, [transcript.importedBy]) : [];
+  return { status: 'found', interview: toListItem(row), transcript, people };
+};
+
+export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, input) => {
+  if (
+    typeof input.studyId !== 'string' || !STUDY_ID.test(input.studyId)
+    || typeof input.idempotencyKey !== 'string'
+    || !isInterviewLanguage(input.language)
+    || !isRepresentableTime(input.now)
+  ) {
+    return invalid;
+  }
+  const idempotencyKey = input.idempotencyKey.trim();
+  if (
+    idempotencyKey.length === 0
+    || input.idempotencyKey.length > MAX_IMPORT_KEY_CHARS
+    || /[\u0000-\u001F\u007F]/.test(input.idempotencyKey)
+    || hasLoneSurrogate(input.idempotencyKey)
+  ) {
+    return invalid;
+  }
+  if (input.conductedAt !== undefined && input.conductedAt !== null && !isRepresentableTime(input.conductedAt)) {
+    return invalid;
+  }
+  const conductedAt = input.conductedAt ?? null;
+  if (
+    input.sourceLabel !== undefined
+    && input.sourceLabel !== null
+    && (
+      typeof input.sourceLabel !== 'string'
+      || input.sourceLabel.length > MAX_SOURCE_LABEL_CHARS
+      || /[\u0000-\u001F\u007F]/.test(input.sourceLabel)
+      || hasLoneSurrogate(input.sourceLabel)
+    )
+  ) {
+    return invalid;
+  }
+  const trimmedSource = typeof input.sourceLabel === 'string' ? input.sourceLabel.trim() : '';
+  const sourceLabel = trimmedSource.length > 0 ? trimmedSource : null;
+
+  if (!Array.isArray(input.turns) || input.turns.length === 0) return invalid;
+  const normalizedTurns: Array<{ role: 'interviewer' | 'participant'; speaker: string | null; text: string }> = [];
+  let totalChars = 0;
+  let hasParticipant = false;
+  for (const turn of input.turns) {
+    if (!isPlainObject(turn)) return invalid;
+    if (turn.role !== 'interviewer' && turn.role !== 'participant') return invalid;
+    if (
+      typeof turn.text !== 'string'
+      || turn.text.trim() === ''
+      || turn.text.length > MAX_ANSWER_CHARS
+      || hasLoneSurrogate(turn.text)
+    ) {
+      return invalid;
+    }
+    if (
+      turn.speaker !== undefined
+      && turn.speaker !== null
+      && (
+        typeof turn.speaker !== 'string'
+        || turn.speaker.length > MAX_SPEAKER_LABEL_CHARS
+        || /[\u0000-\u001F\u007F]/.test(turn.speaker)
+        || hasLoneSurrogate(turn.speaker)
+      )
+    ) {
+      return invalid;
+    }
+    totalChars += turn.text.length;
+    if (totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) return invalid;
+    if (turn.role === 'participant') hasParticipant = true;
+    const speaker = typeof turn.speaker === 'string' && turn.speaker.trim() !== '' ? turn.speaker.trim() : null;
+    normalizedTurns.push({ role: turn.role, speaker, text: turn.text });
+  }
+  if (!hasParticipant) return invalid;
+
+  const found = readStudyWithCurrent(ws, input.studyId);
+  if (!found?.current || isFenced(ws, 'study', input.studyId, input.now)) return notFound;
+
+  const requestSha256 = createHash('sha256')
+    .update(
+      JSON.stringify({
+        language: input.language,
+        conductedAt,
+        sourceLabel,
+        turns: normalizedTurns,
+      }),
+      'utf8',
+    )
+    .digest('hex');
+
+  const receiptKey = `${input.studyId}:${idempotencyKey}`;
+  const receipt = ws.sql
+    .exec<{ fingerprint: string; disposition: string; expires_at: number }>(
+      `SELECT fingerprint, disposition, expires_at FROM idempotency_receipts
+        WHERE operation_family = ? AND target_id = ? AND key_digest = ?
+        LIMIT 1`,
+      IMPORT_FAMILY,
+      input.studyId,
+      receiptKey,
+    )
+    .toArray()[0];
+
+  const existing = ws.sql
+    .exec<{ interview_id: string; request_sha256: string }>(
+      `SELECT interview_id, request_sha256 FROM imported_interviews WHERE study_id = ? AND idempotency_key = ?`,
+      input.studyId,
+      idempotencyKey,
+    )
+    .toArray()[0];
+
+  if (receipt && receipt.expires_at > input.now) {
+    if (receipt.disposition === 'deleted' || receipt.fingerprint !== requestSha256 || !existing) {
+      return { status: 'key-reused' };
+    }
+  }
+  if (existing) {
+    if (existing.request_sha256 !== requestSha256) return { status: 'key-reused' };
+    const row = ws.sql
+      .exec<InterviewRow>(
+        `SELECT ${INTERVIEW_SELECT_COLUMNS}
+           FROM interviews i
+           LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+          WHERE i.id = ? AND i.study_id = ?`,
+        existing.interview_id,
+        input.studyId,
+      )
+      .toArray()[0];
+    if (!row) return { status: 'key-reused' };
+    return { status: 'imported', interview: toListItem(row), replayed: true };
+  }
+
+  const { number } = ws.sql
+    .exec<{ number: number }>(
+      `UPDATE studies SET next_interview_number = next_interview_number + 1
+        WHERE id = ? RETURNING next_interview_number - 1 AS number`,
+      input.studyId,
+    )
+    .one();
+  const interviewId = `interview-${crypto.randomUUID()}`;
+  const importedBy = grantee(grant).id;
+  const timestamp = conductedAt ?? input.now;
+
+  ws.sql.exec(
+    `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+     VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
+    interviewId,
+    input.studyId,
+    timestamp,
+    timestamp,
+    number,
+  );
+  ws.sql.exec(
+    `INSERT INTO imported_interviews (
+       interview_id, study_id, idempotency_key, request_sha256,
+       language, imported_at, imported_by, conducted_at, source_label
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    interviewId,
+    input.studyId,
+    idempotencyKey,
+    requestSha256,
+    input.language,
+    input.now,
+    importedBy,
+    conductedAt,
+    sourceLabel,
+  );
+  ws.sql.exec(
+    `INSERT INTO idempotency_receipts (
+       operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at
+     ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+     ON CONFLICT (operation_family, key_digest) DO UPDATE SET
+       fingerprint = excluded.fingerprint, target_id = excluded.target_id, disposition = excluded.disposition,
+       result_json = NULL, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+    IMPORT_FAMILY,
+    receiptKey,
+    requestSha256,
+    input.studyId,
+    `imported:${interviewId}`,
+    input.now,
+    input.now + DELETION_FENCE_TTL_MS,
+  );
+  for (let idx = 0; idx < normalizedTurns.length; idx += 1) {
+    const turn = normalizedTurns[idx];
+    ws.sql.exec(
+      `INSERT INTO imported_turns (interview_id, seq, role, speaker, text)
+       VALUES (?, ?, ?, ?, ?)`,
+      interviewId,
+      idx + 1,
+      turn.role,
+      turn.speaker,
+      turn.text,
+    );
+  }
+  bumpMutationSeq(ws.sql, input.now);
+  return {
+    status: 'imported',
+    interview: {
+      id: interviewId,
+      studyId: input.studyId,
+      number,
+      ended: null,
+      imported: {
+        at: input.now,
+        by: importedBy,
+        conductedAt,
+        sourceLabel,
+      },
+      completedAt: timestamp,
+    },
+    replayed: false,
+  };
 };
 
 /**

@@ -61,18 +61,28 @@ describe('admission identity', () => {
     expect(loggedEvents(errorSpy)).toEqual([]);
   });
 
-  it('builds the interview counters in policy order, with a hashed client subject', () => {
+  it('builds participant counters in policy order for shared-IP workshops, with a hashed client subject and no dead researcher scope', () => {
     enterWorker({ kind: 'address', address: '203.0.113.9' });
     const counters = getParticipantRateLimitCounters('study-a', 'interview', AUTHORITY) ?? [];
     expect(counters.map(counter => [counter.maximum, counter.windowSeconds])).toEqual([
-      [60, 3_600], [60, 3_600], [2_000, 86_400], [5_000, 86_400], [10_000, 86_400],
+      [60, 3_600], [3_000, 3_600], [5_000, 86_400], [10_000, 86_400],
     ]);
     expect(counters[0].key).toBe('rate-limit:interview:session:3600:session-a');
     expect(counters[1].key).toMatch(/^rate-limit:interview:client:3600:study-a:[a-f0-9]{24}$/);
     expect(counters[1].key).not.toContain('203.0.113.9');
     expect(counters[2].key).toBe('rate-limit:interview:link:86400:link-a');
     expect(counters[3].key).toBe('rate-limit:interview:study:86400:study-a');
-    expect(counters[4].key).toBe('rate-limit:interview:researcher:86400:study-a');
+    expect(counters.some(counter => counter.key.includes(':researcher:'))).toBe(false);
+
+    expect(getParticipantRateLimitCounters('study-a', 'greeting', AUTHORITY)?.map(c => [c.maximum, c.windowSeconds])).toEqual([
+      [3, 600], [200, 60], [3_000, 86_400],
+    ]);
+    expect(getParticipantRateLimitCounters('study-a', 'transcribe', AUTHORITY)?.map(c => [c.maximum, c.windowSeconds])).toEqual([
+      [40, 3_600], [2_000, 3_600], [3_000, 86_400], [5_000, 86_400],
+    ]);
+    expect(getParticipantRateLimitCounters('study-a', 'save', AUTHORITY)?.map(c => [c.maximum, c.windowSeconds])).toEqual([
+      [2, 86_400], [200, 3_600], [1_500, 86_400], [3_000, 86_400],
+    ]);
   });
 
   it('a missing identity uses the salted unknown bucket and reports it once per invocation', () => {

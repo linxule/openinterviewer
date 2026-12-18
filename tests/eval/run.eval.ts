@@ -13,8 +13,9 @@
 //   EVAL_PARTICIPANT=<provider>:<model>   the participant model
 //   EVAL_GO=1                             make the calls; without it the plan is printed and nothing is called
 //   EVAL_INSTRUCTIONS=<file>              the study's interviewer instructions for this run (default: a new study's default instructions)
+//   EVAL_GUIDE=questions|aspects          main guide items as questions (default) or aspect inquiry territories
 //   EVAL_BASELINE=<run.json>              an earlier run to compare this one with
-//   EVAL_PERSONAS=<id>,<id>               a subset (default: all six)
+//   EVAL_PERSONAS=<id>,<id>               a subset (default: all seven)
 //   EVAL_INPUT_CHARS=<n>                  the conversation's length limit (default the product's MODEL_INPUT_CHARS); the
 //                                         interviewer is told to close at 80% of it and the run ends `input-full` past it
 //   EVAL_MAX_TURNS=<n>                    budget in participant answers (default 40); if the interviewer ignores the closing cue, the run ends `turn-limit`
@@ -38,7 +39,7 @@ import { KEY_ENV } from './interviewer';
 import { PERSONAS } from './personas';
 import { describePlan } from './plan';
 import { pageName, renderComparison, renderConversation, renderIndex } from './render';
-import type { ModelChoice, RunRecord } from './types';
+import { EVAL_GUIDE_MODES, type EvalGuideMode, type ModelChoice, type RunRecord } from './types';
 
 const env = process.env;
 const dry = env.EVAL_DRY === '1';
@@ -80,17 +81,23 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   }
   const followUpLimit = env.EVAL_FOLLOW_UP_LIMIT?.trim() ? Number(env.EVAL_FOLLOW_UP_LIMIT) : null;
   if (followUpLimit !== null && (!Number.isInteger(followUpLimit) || followUpLimit < 0)) throw new Error('EVAL_FOLLOW_UP_LIMIT must be a whole number');
+  const rawGuide = env.EVAL_GUIDE?.trim();
+  if (rawGuide && !(EVAL_GUIDE_MODES as readonly string[]).includes(rawGuide)) {
+    throw new Error(`EVAL_GUIDE must be one of: ${EVAL_GUIDE_MODES.join(', ')}`);
+  }
+  const guideMode: EvalGuideMode = rawGuide === 'aspects' ? 'aspects' : 'questions';
   const addedFile = env.EVAL_ADD_INSTRUCTIONS?.trim();
   const addedInstructions = addedFile ? addedBlock(addedFile) : null;
   const file = env.EVAL_INSTRUCTIONS?.trim();
   const instructions = file ? { source: basename(file), text: readFileSync(file, 'utf8').trim() } : null;
   const stem = (path: string) => basename(path).replace(/\.[^.]+$/, '');
-  const label = env.EVAL_LABEL?.trim() || `${instructions ? stem(file as string) : 'default'}${addedFile ? `+${stem(addedFile)}` : ''}${dry ? '-dry' : ''}`;
+  const label = env.EVAL_LABEL?.trim()
+    || `${instructions ? stem(file as string) : 'default'}${addedFile ? `+${stem(addedFile)}` : ''}${guideMode === 'aspects' ? '-aspects' : ''}${dry ? '-dry' : ''}`;
   const appFetch = globalThis.fetch;
   if (dry) {
     return {
       setup: {
-        label, mode: 'dry', interviewer: DRY_INTERVIEWER, participant: DRY_PARTICIPANT, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, personas,
+        label, mode: 'dry', interviewer: DRY_INTERVIEWER, participant: DRY_PARTICIPANT, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, guideMode, personas,
         transport: (persona) => dryTransport(persona),
       },
       keys: () => DRY_KEYS,
@@ -100,7 +107,7 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   const participant = choice('EVAL_PARTICIPANT');
   return {
     setup: {
-      label, mode: 'paid', interviewer, participant, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, personas,
+      label, mode: 'paid', interviewer, participant, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, guideMode, personas,
       transport: () => ({ interviewer: appFetch, participant: appFetch }),
     },
     keys: () => ({ interviewer: key(interviewer), participant: key(participant) }),

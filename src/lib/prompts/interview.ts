@@ -11,6 +11,7 @@ import {
 } from '@/lib/i18n/languages';
 import type { ProfileUpdate, Turn } from '@/lib/conversation/types';
 import type { GuideItem, Protocol } from '@/lib/protocol/types';
+import { formatStimulusObservations, type StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
 
 /** Characters of rendered conversation a turn may send the model; a conservative bound for every offered model in every language. */
 export const MODEL_INPUT_CHARS = 120_000;
@@ -35,6 +36,8 @@ export interface InterviewerInput {
   inputLimit?: number;
   /** Maximum participant answers, when the caller has a turn budget. */
   turnBudget?: number;
+  /** Participant-reported stimulus milestone events for the session, formatted into NOW when the protocol has a stimulus. */
+  stimulusEvents?: readonly StimulusMilestoneEvent[];
 }
 
 /** Every provider receives these two strings: `system` is the same for every turn of a revision and language. */
@@ -74,8 +77,8 @@ const INTERVIEWER_REPLY_FORMAT = `YOUR REPLY
 Reply with one JSON object:
 - next: decide this first. "continue" if the participant will answer what you write; "end" if it ends the interview.
 - text: what the participant reads, as plain text. When next is "continue", what you say next, which they answer. When next is "end", your farewell, thanking them: they cannot reply to it, so it asks nothing. A last question, such as whether there is anything else they want to add, continues; the end comes after they have answered it.
-- asks: the id of the guide item your text asks, written as the guide writes it, or null when it asks none of them (a follow-up on what was said, or the farewell).
-- covered: the ids of guide items the participant's latest answer explained without being asked them. Empty if none.
+- asks: the id of the guide item your text asks or the (aspect) item it currently explores, written as the guide writes it, or null when it asks none of them (a follow-up on what was said, or the farewell). Asking an (aspect) item does not mark it covered on its own.
+- covered: the ids of guide items the participant's latest answer explained without being asked them, and of any (aspect) items their answers have now sufficiently addressed. When no main questions remain and the latest answer finishes addressing the last remaining aspect(s), include those aspect ids in covered and ask the next closing question (or write the farewell with next "end" if there are no closing questions) in that same reply. Empty if none.
 - revisit: the turn numbers of earlier answers you mean to come back to. Empty if none.
 - profile: for each profile item the latest answer gave information about, its id as fieldId, the value in the participant's own words (null if they gave none), and status "extracted", "vague" or "refused".`;
 
@@ -109,6 +112,9 @@ function studyBlock(protocol: Protocol): string {
     `Research question: ${protocol.researchQuestion}`,
     `Description: ${protocol.description}`,
     ...(protocol.topicAreas.length ? [`Topic areas: ${protocol.topicAreas.join('; ')}`] : []),
+    ...(protocol.stimulus
+      ? [`Stimulus: ${protocol.stimulus.title}${protocol.stimulus.task ? ` — ${protocol.stimulus.task}` : ''}`]
+      : []),
   ].join('\n');
 }
 
@@ -120,11 +126,19 @@ export function renderTurns(turns: readonly PromptTurn[]): string {
 }
 
 /** The transcript stays verbatim; the last thing the interviewer reads is what is left to ask. */
-function buildInterviewerTurnInput({ protocol, turns, minutesSinceConsent, inputLimit = MODEL_INPUT_CHARS, turnBudget }: InterviewerInput): string {
+function buildInterviewerTurnInput({
+  protocol,
+  turns,
+  minutesSinceConsent,
+  inputLimit = MODEL_INPUT_CHARS,
+  turnBudget,
+  stimulusEvents,
+}: InterviewerInput): string {
   const conversation = renderTurns(turns);
   const state = foldGuideState(protocol.guide, turns);
   const covered: string[] = [];
   const main: string[] = [];
+  const aspects: string[] = [];
   const closing: string[] = [];
   const pendingProfile: string[] = [];
   const lastReplySeq = turns.findLast((turn) => turn.role === 'interviewer')?.seq;
@@ -137,31 +151,39 @@ function buildInterviewerTurnInput({ protocol, turns, minutesSinceConsent, input
       const status = state.profile.get(item.id)?.status;
       if (item.field.required && (status === undefined || status === 'vague')) pendingProfile.push(item.id);
     } else if (recordedAt === undefined) {
-      const unasked = item.kind === 'closing' ? closing : main;
+      const unasked = item.kind === 'closing' ? closing : item.kind === 'aspect' ? aspects : main;
       unasked.push(item.id);
     } else if (item.kind === 'closing') {
       closingAskedCount += 1;
-    } else if (recordedAt === lastReplySeq) {
+    } else if (item.kind !== 'aspect' && recordedAt === lastReplySeq) {
       mainJustCovered = true;
     }
   }
 
+  const mainComplete = main.length === 0 && aspects.length === 0;
   const remainingTurns = turnBudget === undefined ? Infinity : turnBudget - state.participantAnswerCount;
   const charNearLimit = conversation.length >= inputLimit * CLOSE_AT_SHARE;
   const budgetWindow = remainingTurns <= Math.max(1, closing.length + 1);
   const oneQuestionLeft = charNearLimit || remainingTurns <= 2;
   const elapsed = minutesSinceConsent === undefined ? 'not available' : `${Math.max(0, Math.floor(minutesSinceConsent))} min since consent`;
   const list = (items: readonly (string | number)[]) => items.join(', ') || 'none';
+  const observations = protocol.stimulus && stimulusEvents && stimulusEvents.length > 0
+    ? formatStimulusObservations(stimulusEvents)
+    : '';
   const now = [
     'NOW',
     `Already asked or covered: ${list(covered)}`,
     `Main questions not yet asked: ${list(main)}`,
+    `Aspects still to explore: ${list(aspects)}`,
     `Closing questions not yet asked: ${list(closing)}`,
     `Required profile items still pending: ${list(pendingProfile)}`,
     `You meant to come back to: ${list(state.revisit)}`,
     `Elapsed: ${elapsed}. Participant answers so far: ${state.participantAnswerCount}.`,
   ];
-  if (main.length === 0) {
+  if (observations) {
+    now.push(observations);
+  }
+  if (mainComplete) {
     now.push(closing.length === 0 ? ALL_ASKED : 'All main guide questions are covered.');
   }
   if (oneQuestionLeft) {
@@ -171,10 +193,15 @@ function buildInterviewerTurnInput({ protocol, turns, minutesSinceConsent, input
   }
   if (oneQuestionLeft && (closing.length === 0 || remainingTurns < 2 || (charNearLimit && closingAskedCount > 0))) {
     now.push('Write a brief, natural farewell now and set next to "end". Do not ask another question.');
-  } else if (closing.length > 0 && (budgetWindow || charNearLimit || main.length === 0)) {
+  } else if (closing.length > 0 && (budgetWindow || charNearLimit || mainComplete)) {
     now.push(mainJustCovered && !budgetWindow && !charNearLimit
       ? 'Take at most one essential follow-up on the latest answer, if needed, then go directly to the next closing question.'
       : `Ask the next closing question now (${closing[0]}) and set next to "continue" so the participant can answer it.`);
+  } else if (main.length === 0 && aspects.length > 0 && state.participantAnswerCount > 0) {
+    const pronoun = aspects.length === 1 ? 'it' : 'them';
+    now.push(closing.length > 0
+      ? `If the latest answer finishes addressing every remaining aspect (${aspects.join(', ')}), include ${pronoun} in covered, ask the next closing question now (${closing[0]}) with asks set to "${closing[0]}", and set next to "continue" in this same reply.`
+      : `If the latest answer finishes addressing every remaining aspect (${aspects.join(', ')}), include ${pronoun} in covered, write a brief, natural farewell, and set next to "end" in this same reply.`);
   }
   return `THE CONVERSATION SO FAR\n${conversation || OPENING_STATE}\n\n${now.join('\n')}`;
 }
@@ -185,7 +212,7 @@ export function buildInterviewerPrompt(input: InterviewerInput): InterviewerProm
   const system = [
     ...instructions,
     studyBlock(protocol),
-    ['THE GUIDE', 'In the researcher\'s order. Each item starts with the id used in NOW. Closing items are your last questions, each one the participant answers; the end comes after them unless the participant wants to stop sooner.', ...protocol.guide.map(guideLine)].join('\n'),
+    ['THE GUIDE', 'In the researcher\'s order. Each item starts with the id used in NOW. Items marked (aspect) are inquiry territories to understand in natural conversational order by following the participant\'s thread, staying with an aspect across follow-up turns until their answers have genuinely addressed it. Closing items are your last questions, each one the participant answers; the end comes after them unless the participant wants to stop sooner.', ...protocol.guide.map(guideLine)].join('\n'),
     languageLine(language),
     INTERVIEWER_REPLY_FORMAT,
   ].join('\n\n');

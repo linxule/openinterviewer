@@ -255,7 +255,7 @@ function protocolToExploreStudyConfig(studyId: string, protocol: Protocol): Stud
     researchQuestion: protocol.researchQuestion,
     coreQuestions: protocol.guide
       .filter((item): item is PromptGuideItem => item.kind !== 'profile')
-      .filter((item) => item.kind === 'question')
+      .filter((item) => item.kind === 'question' || item.kind === 'aspect')
       .map((item) => item.text),
     topicAreas: protocol.topicAreas,
     profileSchema: protocol.guide
@@ -282,6 +282,32 @@ function readInterviewToStored(
       id: found.interview.id,
       studyId,
       status: 'completed',
+    };
+  }
+  if (found.transcript.kind === 'imported') {
+    const timestamp = found.transcript.conductedAt ?? found.transcript.importedAt;
+    const messages: InterviewMessage[] = found.transcript.turns.map((turn) => ({
+      id: `turn-${turn.seq}`,
+      role: turn.role === 'interviewer' ? 'ai' : 'user',
+      content: turn.text,
+      timestamp,
+    }));
+    return {
+      id: found.interview.id,
+      studyId,
+      studyName,
+      status: 'completed',
+      transcript: messages,
+      participantProfile: {
+        id: found.interview.id,
+        fields: [],
+        rawContext: '',
+        timestamp,
+      },
+      behaviorData: { timePerTopic: {}, messagesPerTopic: {}, topicsExplored: [], contradictions: [] },
+      synthesis: null,
+      createdAt: timestamp,
+      completedAt: timestamp,
     };
   }
   const messages: InterviewMessage[] = found.transcript.turns.map((turn) => ({

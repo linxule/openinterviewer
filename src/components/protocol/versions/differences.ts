@@ -78,6 +78,19 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
       ],
       position: unlisted,
     },
+    {
+      section: S.stimulus.title,
+      lines: protocol.stimulus
+        ? [
+            `${S.stimulus.titleField}: ${protocol.stimulus.title}`,
+            `${S.stimulus.taskField}: ${protocol.stimulus.task}`,
+            protocol.stimulus.source.kind === 'url'
+              ? `${S.stimulus.modeOption.url}: ${protocol.stimulus.source.url}`
+              : `${S.stimulus.modeOption.html}: ${protocol.stimulus.source.stimulusId} (${protocol.stimulus.source.sha256.slice(0, 12)})`,
+          ]
+        : [S.stimulus.none],
+      position: unlisted,
+    },
     ...consent,
     { section: S.guide.title, lines: protocol.guide.map(guideItemText), position: listed, noun: S.stale.noun.item },
     { section: S.instructions.title, lines: protocol.instructions.map((block) => `${block.title}\n${block.text}`), position: listed, noun: S.stale.noun.item },

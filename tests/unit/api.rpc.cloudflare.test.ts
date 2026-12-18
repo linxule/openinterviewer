@@ -14,7 +14,6 @@ import { ACCESS_ASSERTION_HEADER, ACCESS_AUD_ENV, ACCESS_TEAM_DOMAIN_ENV } from 
 import { createDevAccessJwks } from '@/lib/accessDevJwks';
 import { readOverview } from '@/components/study/port';
 import { listAllInterviews } from '@/components/interviews/port';
-import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
 import {
   personActor,
   resolveResearcherActor,
@@ -221,7 +220,7 @@ describe('POST /api/rpc and researcherRpc', () => {
         .toEqual({ forbiddenMethod, status: 400, body: { status: 'invalid' } });
     }
 
-    const huge = 'x'.repeat(PROTOCOL_LIMITS.bytes + 40 * 1024);
+    const huge = 'x'.repeat(2 * 1024 * 1024 + 8 * 1024);
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(`{"method":"setName","input":{"name":"${huge}"}}`));

@@ -3,7 +3,13 @@
 // and the answer being written. Kept for the tab, so a reload loses neither.
 // The conversation itself is read from the store.
 
-export type Answer = { messageId: string; text: string };
+import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
+
+export type Answer = {
+  messageId: string;
+  text: string;
+  stimulusEvents?: StimulusMilestoneEvent[];
+};
 
 const OUTGOING = 'oi:outgoing:';
 const DRAFT = 'oi:draft:';

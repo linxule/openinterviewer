@@ -6,13 +6,28 @@ import { writeFence } from './studies';
 
 export function removeTurns(sql: SqlStorage, scope: 'session' | 'study', id: string): void {
   const match = scope === 'session' ? '= ?' : 'IN (SELECT id_digest FROM sessions WHERE study_id = ?)';
+  sql.exec(`DELETE FROM session_stimulus_events WHERE session_digest ${match}`, id);
   sql.exec(`DELETE FROM turn_attempts WHERE session_digest ${match}`, id);
   sql.exec(`DELETE FROM turns WHERE session_digest ${match}`, id);
 }
 
 /** Remove the records that belong to an interview in either storage generation, individually or study-wide. */
-function removeInterviewRows(sql: SqlStorage, column: 'id' | 'study_id', id: string): void {
+function removeInterviewRows(sql: SqlStorage, column: 'id' | 'study_id', id: string, now: number): void {
   const match = column === 'id' ? '= ?' : 'IN (SELECT id FROM interviews WHERE study_id = ?)';
+  sql.exec(
+    `INSERT INTO idempotency_receipts (
+       operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at
+     )
+     SELECT 'import-interview', study_id || ':' || idempotency_key, request_sha256, study_id, 'deleted', NULL, ?, ?
+       FROM imported_interviews WHERE interview_id ${match}
+     ON CONFLICT (operation_family, key_digest) DO UPDATE SET
+       disposition = 'deleted', result_json = NULL, expires_at = excluded.expires_at`,
+    now,
+    now + DELETION_FENCE_TTL_MS,
+    id,
+  );
+  sql.exec(`DELETE FROM imported_turns WHERE interview_id ${match}`, id);
+  sql.exec(`DELETE FROM imported_interviews WHERE interview_id ${match}`, id);
   sql.exec(`DELETE FROM readings WHERE interview_id ${match}`, id);
   sql.exec(`DELETE FROM analysis_jobs WHERE interview_id ${match}`, id);
   sql.exec(`DELETE FROM analysis WHERE interview_id ${match}`, id);
@@ -87,7 +102,7 @@ export function removeInterview(ws: WorkspaceContext, interviewId: string, now: 
       sql.exec(`DELETE FROM sessions WHERE id_digest = ? AND study_id = ?`, row.session_digest, row.study_id);
     }
   }
-  removeInterviewRows(sql, 'id', interviewId);
+  removeInterviewRows(sql, 'id', interviewId, now);
   writeFence(ws, 'interview', interviewId, now, row.sample_fixture === 1);
   bumpMutationSeq(sql, now);
   return { status: 'deleted' };
@@ -128,10 +143,11 @@ export function removeStudy(ws: WorkspaceContext, studyId: string, now: number, 
   sql.exec(`UPDATE idempotency_receipts SET disposition = 'deleted', result_json = NULL WHERE target_id = ?`, studyId);
   removeTurns(sql, 'study', studyId);
   sql.exec(`DELETE FROM sessions WHERE study_id = ?`, studyId);
-  removeInterviewRows(sql, 'study_id', studyId);
+  removeInterviewRows(sql, 'study_id', studyId, now);
   sql.exec(`DELETE FROM exploration_answers WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM aggregates WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM participant_links WHERE study_id = ?`, studyId);
+  sql.exec(`DELETE FROM study_stimuli WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM study_revisions WHERE study_id = ?`, studyId);
   sql.exec(`DELETE FROM studies WHERE id = ?`, studyId);
   if (seededProject) removeEmptyProject(ws, seededProject.project_id, now);

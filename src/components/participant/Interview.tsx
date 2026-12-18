@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Turn, Verbatim } from '@/components/ui';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Segment, Turn, Verbatim } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { messagesFor, type Messages } from '@/lib/i18n/messages';
@@ -9,6 +10,7 @@ import { speechJoiner, useVoiceInput } from '@/lib/voice/useVoiceInput';
 import type { ParticipantApi } from '@/services/participantApi';
 import { Ending } from './Ending';
 import { browserLanguage, moment, Sheet } from './Sheet';
+import { STIMULUS_VIEW_WORDS, StimulusFrame } from './StimulusFrame';
 import { useConversation, type Conversation } from './useConversation';
 
 /** The answer box shows its count from here on. */
@@ -67,13 +69,19 @@ function Stopped({ open, m, tryAgain, askAgain, finish, hasDraft, carryOn }: {
   return wait ? <Notice live>{wait}</Notice> : null;
 }
 
-function OpenInterview({ handle, open, conversation }: {
+function OpenInterview({ api, handle, open, conversation }: {
+  api: ParticipantApi;
   handle: string;
   open: Open;
   conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
 }) {
-  const { draft, setDraft, send, sendAgain, askAgain, finish, leave } = conversation;
+  const { draft, setDraft, send, sendAgain, askAgain, finish, leave, recordStimulusEvent } = conversation;
   const { page, turns, outgoing, interviewer } = open;
+  const [mobilePane, setMobilePane] = useState<'stimulus' | 'interview'>('interview');
+  const loadStimulusHtml = useCallback(
+    (stimulusId: string) => (api.stimulus ? api.stimulus(handle, stimulusId) : Promise.resolve({ status: 'unreachable' })),
+    [api, handle],
+  );
 
   // Focus on the page while the interview is open goes to what carries it on,
   // in the commit that draws it, also as the page opens. When only the
@@ -165,8 +173,8 @@ function OpenInterview({ handle, open, conversation }: {
   const firstAnswer = answers[0];
   const lastAnswer = outgoing ? undefined : answers.at(-1);
 
-  return (
-    <Sheet language={language} title={page.name} ground={page.ground}>
+  const interviewSheet = (
+    <Sheet language={language} title={page.name} ground={page.ground} className={page.stimulus ? 'min-h-full' : undefined}>
       <header>
         <Label>{m.heading}</Label>
         <Verbatim as="h1" size="display" className="mt-2 text-ink-900 @5xl:sr-only">{page.name}</Verbatim>
@@ -296,12 +304,60 @@ function OpenInterview({ handle, open, conversation }: {
       <div ref={end} />
     </Sheet>
   );
+
+  if (!page.stimulus) return interviewSheet;
+
+  const stimWords = STIMULUS_VIEW_WORDS[language];
+  return (
+    <div data-theme="paper" className="min-h-dvh bg-paper-0 text-ink-700">
+      <div lang={LANGUAGE_TAGS[language]} className="sticky top-0 z-20 bg-paper-1 px-5 py-2 lg:hidden">
+        <div role="group" aria-label={stimWords.viewLabel} className="flex flex-wrap gap-x-5">
+          <Segment
+            data-testid="participant-pane-stimulus"
+            current={mobilePane === 'stimulus'}
+            onSelect={() => setMobilePane('stimulus')}
+            className="px-0.5 font-sans text-meta font-semibold text-ink-900"
+          >
+            {stimWords.prototype}
+          </Segment>
+          <Segment
+            data-testid="participant-pane-interview"
+            current={mobilePane === 'interview'}
+            onSelect={() => setMobilePane('interview')}
+            className="px-0.5 font-sans text-meta font-semibold text-ink-900"
+          >
+            {m.heading}
+          </Segment>
+        </div>
+      </div>
+
+      <div className="lg:grid lg:min-h-dvh lg:grid-cols-2 lg:gap-x-1.5">
+        <aside
+          aria-label={page.stimulus.title.trim() || stimWords.prototype}
+          className={cn(
+            mobilePane === 'stimulus' ? 'flex' : 'hidden',
+            'min-h-[calc(100dvh-3rem)] flex-col bg-paper-0 lg:sticky lg:top-0 lg:flex lg:h-dvh lg:min-h-0',
+          )}
+        >
+          <StimulusFrame
+            stimulus={page.stimulus}
+            language={language}
+            loadHtml={loadStimulusHtml}
+            onMilestone={recordStimulusEvent}
+          />
+        </aside>
+        <div className={cn(mobilePane === 'interview' ? 'block' : 'hidden', 'lg:relative lg:block lg:min-w-0')}>
+          {interviewSheet}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** The interview page of the session `handle` selects: the conversation, the answer box, Finish, and the ending. */
 export function Interview({ api, handle }: { api: ParticipantApi; handle: string }) {
   const { conversation, reload, ...actions } = useConversation(api, handle);
-  if (conversation.phase === 'open') return <OpenInterview handle={handle} open={conversation} conversation={actions} />;
+  if (conversation.phase === 'open') return <OpenInterview api={api} handle={handle} open={conversation} conversation={actions} />;
   if (conversation.phase === 'ended') {
     return <Ending page={conversation.page} how={conversation.how} reference={conversation.reference} closing={conversation.closing} />;
   }

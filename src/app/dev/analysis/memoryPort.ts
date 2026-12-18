@@ -31,7 +31,9 @@ export function createMemoryAnalysisPort(
       if (studyId !== dataset.found.study.id) return { status: 'not-found' };
       const found = dataset.interviews.find((i) => i.item.number === number);
       if (!found) return { status: 'not-found' };
-      return { status: 'found', interview: found.item, transcript: found.transcript };
+      const importedBy = found.transcript.kind === 'imported' ? found.transcript.importedBy : null;
+      const people = importedBy ? dataset.people.filter((person) => person.id === importedBy) : [];
+      return { status: 'found', interview: found.item, transcript: found.transcript, people };
     },
 
     async listReadings({ interviewId }) {

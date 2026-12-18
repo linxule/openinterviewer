@@ -99,7 +99,7 @@ export async function readStudyExport(source: ExportPort, actor: PersonActor, in
     (input.revision !== undefined && !integer(input.revision, 1)) ||
     ((cursor || offset) && !expectedSnapshot)) return { status: 'invalid' } as const;
   const port = withBoundedInterviewParts(source);
-  const found = await port.readExportStudy({ actor, studyId, expectedSnapshot });
+  const found = await port.readExportStudy({ actor, studyId, expectedSnapshot, v7: true });
   if (found.status !== 'found') return found;
   const { snapshot } = found;
   const ctx = buildStudyExportContext(found);
@@ -115,7 +115,7 @@ export async function readStudyExport(source: ExportPort, actor: PersonActor, in
     if (artifact === 'comparisons') return { ...common, artifact, comparisons: metadata().comparisons };
     if (artifact !== 'interview' && artifact !== 'readings') return { status: 'invalid' } as const;
 
-    const request = { actor, studyId, cursor: cursor || null, maximum: 1, expectedSnapshot: snapshot, paged: true };
+    const request = { actor, studyId, cursor: cursor || null, maximum: 1, expectedSnapshot: snapshot, paged: true, v7: true };
     const first = await port.readExportInterviews(request);
     if (first.status !== 'page') return first;
     if (!first.items.length) return { ...common, artifact, nextCursor: null };

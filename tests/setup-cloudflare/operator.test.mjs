@@ -71,6 +71,10 @@ const ROW_COUNTS = {
   passages: 0,
   researcher_decisions: 0,
   memos: 0,
+  imported_interviews: 0,
+  imported_turns: 0,
+  study_stimuli: 0,
+  session_stimulus_events: 0,
 };
 
 function syntheticRow(family, index, watermark, version = format.BACKUP_FORMAT_VERSION) {

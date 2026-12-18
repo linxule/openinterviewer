@@ -19,6 +19,7 @@ import type { Code, GuideItem, ModelChoice, StudyRevision } from '@/lib/protocol
 import { effectivePassages, type EffectivePassage, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
 import { positionsOf } from '@/lib/reading/positions';
 import { targetKey, type Memo, type Passage, type PassageCode, type ResearcherDecision } from '@/lib/reading/types';
+import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
 import type { ExportItem, ExportReading, ReadExportStudyReply } from '@/lib/storage/methods';
 import type { ProfileFieldStatus } from '@/types';
 import { analysisCsvHeader, analysisCsvRow, DEFINITION_UNAVAILABLE } from '../analysisFiles';
@@ -96,8 +97,10 @@ export interface ExportCodeEntry {
   inCurrentVersion: boolean;
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
 function isoUtc(timestamp: number | null | undefined): string | null {
-  return typeof timestamp === 'number' && Number.isFinite(timestamp)
+  return typeof timestamp === 'number' && Number.isFinite(timestamp) && Math.abs(timestamp) <= MAX_DATE_MS
     ? new Date(timestamp).toISOString()
     : null;
 }
@@ -198,6 +201,10 @@ export function consentEntryName(version: number, language: InterviewLanguage): 
 
 export function instructionsEntryName(version: number): string {
   return `instructions/version-${version}.md`;
+}
+
+export function stimulusEntryName(stimulusId: string): string {
+  return `stimulus/${stimulusId}.html`;
 }
 
 export function renderConsentPageMarkdown(
@@ -307,6 +314,20 @@ export function renderInstructionsMarkdown(
     }
   }
 
+  if (protocol.stimulus) {
+    const { stimulus } = protocol;
+    lines.push(
+      '## Prototype stimulus',
+      '',
+      `- Title: ${escapeMarkdownInline(stimulus.title || 'none')}`,
+      `- Task: ${escapeMarkdownInline(stimulus.task || 'none')}`,
+      stimulus.source.kind === 'url'
+        ? `- Source: External URL (${escapeMarkdownInline(stimulus.source.url)})`
+        : `- Source: Uploaded HTML (\`${stimulusEntryName(stimulus.source.stimulusId)}\`, SHA-256 \`${stimulus.source.sha256}\`)`,
+      '',
+    );
+  }
+
   lines.push(
     '## Reading focus and codebook',
     '',
@@ -340,6 +361,7 @@ export interface ExportTurnEntry {
   /** 1-based position in the full stored transcript, preserving 5.x system positions. */
   turn: number;
   role: 'participant' | 'interviewer';
+  speaker: string | null;
   at: string | null;
   text: string;
   messageId: string | null;
@@ -348,6 +370,7 @@ export interface ExportTurnEntry {
   revisit?: number[];
   profile?: ProfileUpdate[];
   concludes?: boolean;
+  stimulusEvents?: StimulusMilestoneEvent[];
 }
 
 export interface ExportPassageEntry {
@@ -380,7 +403,7 @@ export interface ProjectedExportInterview {
     id: string;
     number: number;
     reference: string;
-    format: 'v6' | 'v5' | 'unreadable';
+    format: 'v6' | 'imported' | 'v5' | 'unreadable';
     version: number | null;
     language: InterviewLanguage | null;
     languageTag: string | null;
@@ -390,6 +413,13 @@ export interface ProjectedExportInterview {
     startedAt: string | null;
     completedAt: string | null;
   };
+  imported: {
+    at: string;
+    by: string;
+    byName: string;
+    conductedAt: string | null;
+    sourceLabel: string | null;
+  } | null;
   models: {
     requestedInterview: ModelChoice | null;
     conversationReasoning: string | null;
@@ -411,6 +441,7 @@ export interface ProjectedExportInterview {
   } | null;
   profile: ExportProfileEntry[];
   turns: ExportTurnEntry[];
+  stimulusEvents: Array<StimulusMilestoneEvent & { turn: number }>;
   readings: Array<{
     id: string;
     runId: string;
@@ -499,10 +530,11 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   const defaultStudyName = currentRev?.protocol.name ?? ctx.study.study.id;
   const { transcript, interview } = item;
 
-  let format: 'v6' | 'v5' | 'unreadable' = 'unreadable';
+  let format: 'v6' | 'imported' | 'v5' | 'unreadable' = 'unreadable';
   let version: number | null = null;
   let language: InterviewLanguage | null = null;
   let startedAtMs: number | null = null;
+  let completedAtMs: number | null = interview.completedAt;
   let studyName = defaultStudyName;
   let requestedInterview: ModelChoice | null = null;
   let conversationReasoning: string | null = null;
@@ -511,6 +543,8 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   const releases: string[] = [];
   let profile: ExportProfileEntry[] = [];
   let turns: ExportTurnEntry[] = [];
+  const stimulusEvents: Array<StimulusMilestoneEvent & { turn: number }> = [];
+  let imported: ProjectedExportInterview['imported'] = null;
   let legacyV5: ProjectedExportInterview['legacyV5'] = null;
 
   if (transcript.kind === 'turns') {
@@ -524,10 +558,31 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
       conversationReasoning = rev.protocol.conversationReasoning;
     }
     startedAtMs = transcript.turns[0]?.at ?? item.acceptedAt ?? null;
+    const eventsBySeq = new Map<number, StimulusMilestoneEvent[]>();
+    for (const ev of item.stimulusEvents ?? []) {
+      const milestone: StimulusMilestoneEvent = {
+        kind: ev.kind,
+        label: ev.label,
+        detail: ev.detail ?? null,
+        atMs: ev.atMs,
+      };
+      const bucket = eventsBySeq.get(ev.forSeq);
+      if (bucket) bucket.push(milestone);
+      else eventsBySeq.set(ev.forSeq, [milestone]);
+    }
+    const matchedSeqs = new Set<number>();
     const seenModels = new Set<string>();
     const seenRouted = new Set<string>();
     const seenReleases = new Set<string>();
     turns = transcript.turns.map((turn, idx): ExportTurnEntry => {
+      const turnNumber = idx + 1;
+      const turnEvents = eventsBySeq.get(turn.seq);
+      if (turnEvents && turnEvents.length > 0) {
+        matchedSeqs.add(turn.seq);
+        for (const ev of turnEvents) {
+          stimulusEvents.push({ turn: turnNumber, ...ev });
+        }
+      }
       if (turn.role === 'interviewer') {
         if (turn.execution.model && !seenModels.has(turn.execution.model)) {
           seenModels.add(turn.execution.model);
@@ -542,8 +597,9 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
           releases.push(turn.execution.release);
         }
         return {
-          turn: idx + 1,
+          turn: turnNumber,
           role: 'interviewer',
+          speaker: null,
           at: isoUtc(turn.at),
           text: turn.text,
           messageId: null,
@@ -552,18 +608,49 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
           revisit: turn.revisit,
           profile: turn.profile,
           concludes: turn.concludes,
+          ...(turnEvents && turnEvents.length > 0 ? { stimulusEvents: turnEvents } : {}),
         };
       }
       return {
-        turn: idx + 1,
+        turn: turnNumber,
         role: 'participant',
+        speaker: null,
         at: isoUtc(turn.at),
         text: turn.text,
         messageId: turn.messageId,
         execution: null,
+        ...(turnEvents && turnEvents.length > 0 ? { stimulusEvents: turnEvents } : {}),
       };
     });
+    for (const [forSeq, unmatched] of eventsBySeq.entries()) {
+      if (matchedSeqs.has(forSeq)) continue;
+      for (const ev of unmatched) {
+        stimulusEvents.push({ turn: forSeq, ...ev });
+      }
+    }
     profile = foldV6Profile(transcript.turns, rev);
+  } else if (transcript.kind === 'imported') {
+    format = 'imported';
+    version = null;
+    language = transcript.language;
+    startedAtMs = transcript.conductedAt;
+    completedAtMs = transcript.conductedAt;
+    imported = {
+      at: new Date(transcript.importedAt).toISOString(),
+      by: transcript.importedBy,
+      byName: personName(ctx.peopleById, transcript.importedBy),
+      conductedAt: isoUtc(transcript.conductedAt),
+      sourceLabel: transcript.sourceLabel,
+    };
+    turns = transcript.turns.map((turn, idx): ExportTurnEntry => ({
+      turn: idx + 1,
+      role: turn.role,
+      speaker: turn.speaker,
+      at: null,
+      text: turn.text,
+      messageId: null,
+      execution: null,
+    }));
   } else if (transcript.kind === 'v5') {
     format = 'v5';
     const record = transcript.record;
@@ -585,6 +672,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
       return [{
         turn: index + 1,
         role: pos.role,
+        speaker: null,
         at: isoUtc(raw?.timestamp),
         text: pos.text,
         messageId: typeof raw?.id === 'string' ? raw.id : null,
@@ -615,7 +703,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   }
 
   const ending = interview.ended?.how ?? null;
-  const endingLabel = ending ? ENDING_WORDS[ending] : 'unknown';
+  const endingLabel = format === 'imported' ? 'imported' : ending ? ENDING_WORDS[ending] : 'unknown';
 
   const readingGenerationById = new Map<string, number | null>(
     item.readings.map((reading) => [reading.id, reading.generation ?? null]),
@@ -698,8 +786,9 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
       endingLabel,
       acceptedAt: isoUtc(item.acceptedAt),
       startedAt: isoUtc(startedAtMs),
-      completedAt: isoUtc(interview.completedAt),
+      completedAt: isoUtc(completedAtMs),
     },
+    imported,
     models: {
       requestedInterview,
       conversationReasoning,
@@ -710,6 +799,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
     legacyV5,
     profile,
     turns,
+    stimulusEvents,
     readings: item.readings.map((reading) => ({
       id: reading.id,
       runId: reading.runId,
@@ -800,11 +890,7 @@ export function transcriptsV2Header(ctx: StudyExportContext, exportedAt: Date): 
 }
 
 export function transcriptsV2Interview(projected: ProjectedExportInterview): string {
-  const { interview, models, legacyV5 } = projected;
-  const requested = models.requestedInterview
-    ? `${models.requestedInterview.model} (${models.requestedInterview.provider})`
-    : 'unknown';
-  const served = models.servedModels.length > 0 ? models.servedModels.join(', ') : 'unknown';
+  const { interview, imported, models, legacyV5 } = projected;
   const langLabel = interview.language
     ? `${LANGUAGE_ENGLISH_NAMES[interview.language]} (${LANGUAGE_TAGS[interview.language]})`
     : 'unknown';
@@ -816,15 +902,33 @@ export function transcriptsV2Interview(projected: ProjectedExportInterview): str
     '',
     `- Interview ID: ${escapeMarkdownInline(interview.id)}`,
     `- Reference: ${escapeMarkdownInline(interview.reference)}`,
-    `- Version: ${interview.version !== null ? String(interview.version) : 'unknown'}`,
-    `- Language: ${escapeMarkdownInline(langLabel)}`,
-    `- Ending: ${escapeMarkdownInline(interview.endingLabel)}`,
-    `- Consent accepted: ${interview.acceptedAt ?? 'unknown'}`,
-    `- Started: ${interview.startedAt ?? 'unknown'}`,
-    `- Ended: ${interview.completedAt ?? 'unknown'}`,
-    `- Requested interviewer model: ${escapeMarkdownInline(requested)}`,
-    `- Served interviewer model: ${escapeMarkdownInline(served)}`,
   ];
+
+  if (interview.format === 'imported' && imported) {
+    lines.push(
+      `- Origin: imported`,
+      `- Language: ${escapeMarkdownInline(langLabel)}`,
+      `- Imported: ${imported.at}`,
+      `- Imported by: ${escapeMarkdownInline(imported.byName)}`,
+      ...(imported.conductedAt ? [`- Conducted: ${imported.conductedAt}`] : []),
+      ...(imported.sourceLabel ? [`- Source: ${escapeMarkdownInline(imported.sourceLabel)}`] : []),
+    );
+  } else {
+    const requested = models.requestedInterview
+      ? `${models.requestedInterview.model} (${models.requestedInterview.provider})`
+      : 'unknown';
+    const served = models.servedModels.length > 0 ? models.servedModels.join(', ') : 'unknown';
+    lines.push(
+      `- Version: ${interview.version !== null ? String(interview.version) : 'unknown'}`,
+      `- Language: ${escapeMarkdownInline(langLabel)}`,
+      `- Ending: ${escapeMarkdownInline(interview.endingLabel)}`,
+      `- Consent accepted: ${interview.acceptedAt ?? 'unknown'}`,
+      `- Started: ${interview.startedAt ?? 'unknown'}`,
+      `- Ended: ${interview.completedAt ?? 'unknown'}`,
+      `- Requested interviewer model: ${escapeMarkdownInline(requested)}`,
+      `- Served interviewer model: ${escapeMarkdownInline(served)}`,
+    );
+  }
   if (legacyV5?.consentHash) {
     lines.push(`- 5.x consent hash: ${escapeMarkdownInline(legacyV5.consentHash)}`);
   }
@@ -852,9 +956,16 @@ export function transcriptsV2Interview(projected: ProjectedExportInterview): str
     lines.push('No conversation turns recorded.', '');
   } else {
     for (const turn of projected.turns) {
-      const speaker = turn.role === 'participant' ? 'Participant' : 'Interviewer';
-      const at = turn.at ?? 'unknown';
-      lines.push(`#### Turn ${turn.turn} · ${speaker} (${at})`, '', quoteBlock(turn.text), '');
+      const roleLabel = turn.role === 'participant' ? 'Participant' : 'Interviewer';
+      if (interview.format === 'imported') {
+        const speakerLabel = turn.speaker
+          ? `${roleLabel} (${escapeMarkdownInline(turn.speaker)})`
+          : roleLabel;
+        lines.push(`#### Turn ${turn.turn} · ${speakerLabel}`, '', quoteBlock(turn.text), '');
+      } else {
+        const at = turn.at ?? 'unknown';
+        lines.push(`#### Turn ${turn.turn} · ${roleLabel} (${at})`, '', quoteBlock(turn.text), '');
+      }
     }
   }
 
@@ -957,30 +1068,35 @@ export const INTERVIEWS_V2_CSV_COLUMNS = [
   ['interview_number', 'Permanent 1-based study interview number ("Interview 12"), never reused after deletion.'],
   ['interview_id', 'Stored interview identifier.'],
   ['reference', 'Short participant reference shown on the ending screen.'],
-  ['format', 'Record format: v6, v5, or unreadable.'],
-  ['version', 'Study version under which the interview ran; blank when unrecorded on 5.x.'],
+  ['format', 'Record format: v6, imported, v5, or unreadable.'],
+  ['version', 'Study version under which the interview ran; blank on imported transcripts or when unrecorded on 5.x.'],
   ['language', 'Interview language code; blank when unrecorded on 5.x.'],
   ['language_tag', 'BCP-47 language tag.'],
-  ['ending', 'Ending code (concluded, finished, lapsed, ended-by-researcher, link-revoked); blank on 5.x.'],
-  ['ending_label', 'Ending in display words, or unknown when unrecorded on 5.x.'],
-  ['accepted_at_utc', 'Recorded consent acceptance time in ISO 8601 UTC.'],
-  ['started_at_utc', 'First turn or creation time in ISO 8601 UTC.'],
-  ['completed_at_utc', 'Ending or save time in ISO 8601 UTC.'],
+  ['ending', 'Ending code (concluded, finished, lapsed, ended-by-researcher, link-revoked); blank on imported transcripts and 5.x.'],
+  ['ending_label', 'Ending in display words, imported for imported transcripts, or unknown when unrecorded on 5.x.'],
+  ['accepted_at_utc', 'Recorded consent acceptance time in ISO 8601 UTC; blank on imported transcripts.'],
+  ['started_at_utc', 'First turn, recorded conducted time, or creation time in ISO 8601 UTC.'],
+  ['completed_at_utc', 'Ending, recorded conducted time, or save time in ISO 8601 UTC.'],
   ['turn_count', 'Conversation turns exported (excluding 5.x system messages).'],
   ['requested_provider', 'Provider configured for the conversation at the interview version.'],
   ['requested_model', 'Model configured for the conversation at the interview version.'],
   ['conversation_reasoning', 'Reasoning setting for interviewer turns (low or medium).'],
-  ['served_models', 'Distinct models reported by interviewer turn responses, joined with "; "; blank on 5.x or when unreported.'],
+  ['served_models', 'Distinct models reported by interviewer turn responses, joined with "; "; blank on imported transcripts, 5.x, or when unreported.'],
   ['routed_providers', 'Distinct upstream providers reported by OpenRouter, joined with "; ".'],
   ['reading_count', 'Completed 6.0 model readings attached to this interview.'],
   ['effective_passage_count', 'Active passages after researcher decisions (latest reading plus person marks).'],
   ['memo_count', 'Memos attached to this interview or its passages.'],
-  ['v5_consent_hash', 'Pre-6.0 recorded consent hash; blank for 6.0 interviews.'],
-  ['v5_provider_commitment', 'Pre-6.0 recorded provider commitment; blank for 6.0 interviews.'],
-  ['v5_consent_transport', 'Pre-6.0 recorded consent transport; blank for 6.0 interviews.'],
-  ['v5_analysis_status', 'Pre-6.0 synthesis status; blank for 6.0 interviews.'],
-  ['v5_analysis_provider', 'Pre-6.0 synthesis provider; blank for 6.0 interviews.'],
-  ['v5_analysis_model', 'Pre-6.0 synthesis served model; blank for 6.0 interviews.'],
+  ['v5_consent_hash', 'Pre-6.0 recorded consent hash; blank for 6.0 and imported interviews.'],
+  ['v5_provider_commitment', 'Pre-6.0 recorded provider commitment; blank for 6.0 and imported interviews.'],
+  ['v5_consent_transport', 'Pre-6.0 recorded consent transport; blank for 6.0 and imported interviews.'],
+  ['v5_analysis_status', 'Pre-6.0 synthesis status; blank for 6.0 and imported interviews.'],
+  ['v5_analysis_provider', 'Pre-6.0 synthesis provider; blank for 6.0 and imported interviews.'],
+  ['v5_analysis_model', 'Pre-6.0 synthesis served model; blank for 6.0 and imported interviews.'],
+  ['imported_at_utc', 'Import timestamp in ISO 8601 UTC for imported transcripts; blank otherwise.'],
+  ['imported_by_id', 'Person identifier who imported the transcript; blank otherwise.'],
+  ['imported_by_name', 'Current name or email of who imported the transcript; blank otherwise.'],
+  ['conducted_at_utc', 'Recorded interview date/time in ISO 8601 UTC for imported transcripts, when provided.'],
+  ['source_label', 'Source label recorded on an imported transcript, when provided.'],
 ] as const;
 
 export function interviewsV2CsvHeader(): string {
@@ -988,7 +1104,7 @@ export function interviewsV2CsvHeader(): string {
 }
 
 export function interviewsV2CsvRow(projected: ProjectedExportInterview): string {
-  const { interview, models, legacyV5 } = projected;
+  const { interview, imported, models, legacyV5 } = projected;
   return analysisCsvRow([
     projected.studyId,
     interview.number,
@@ -1018,6 +1134,11 @@ export function interviewsV2CsvRow(projected: ProjectedExportInterview): string 
     legacyV5?.analysisStatus,
     legacyV5?.analysisProvider,
     legacyV5?.analysisServedModel,
+    imported?.at,
+    imported?.by,
+    imported?.byName,
+    imported?.conductedAt,
+    imported?.sourceLabel,
   ]);
 }
 
@@ -1027,10 +1148,11 @@ export const TURNS_V2_CSV_COLUMNS = [
   ['interview_id', 'Stored interview identifier.'],
   ['turn', '1-based position in the full stored transcript (preserving 5.x system message positions).'],
   ['role', 'participant or interviewer.'],
-  ['at_utc', 'Turn timestamp in ISO 8601 UTC.'],
+  ['speaker', 'Original speaker label on an imported transcript turn, when provided; blank otherwise.'],
+  ['at_utc', 'Turn timestamp in ISO 8601 UTC; blank on imported transcript turns.'],
   ['language', 'Interview language code, when recorded.'],
   ['message_id', 'Client message identifier on participant turns, or legacy message id.'],
-  ['served_model', 'Model reported on this interviewer turn; blank on participant turns, 5.x, or when unreported.'],
+  ['served_model', 'Model reported on this interviewer turn; blank on participant turns, imported transcripts, 5.x, or when unreported.'],
   ['routed_provider', 'Upstream provider reported on this interviewer turn, when routed.'],
   ['release', 'Worker build release that executed this interviewer turn.'],
   ['concludes', 'true when the interviewer closed the conversation on this turn.'],
@@ -1050,6 +1172,7 @@ export function turnsV2CsvRows(projected: ProjectedExportInterview): string {
         projected.interview.id,
         turn.turn,
         turn.role,
+        turn.speaker,
         turn.at,
         projected.interview.language,
         turn.messageId,
@@ -1366,9 +1489,10 @@ Timestamps are ISO 8601 UTC. Unrecorded fields (such as per-turn served models o
 - \`README.md\`: this data dictionary.
 - \`study.json\`: study versions, protocols, codebook, cross-interview comparisons, pattern decisions, study/code/pattern memos, and cited people.
 - \`consent/version-<v>-<lang>.md\`: the consent page rendered from each saved version in each of its languages.
-- \`instructions/version-<v>.md\`: each saved version's research question, interview guide, interviewer instruction blocks, reading focus, and codebook.
+- \`instructions/version-<v>.md\`: each saved version's research question, interview guide, interviewer instruction blocks, prototype stimulus (when configured), reading focus, and codebook.
+- \`stimulus/<id>.html\`: uploaded HTML prototype stimuli referenced by saved versions, when present.
 - \`transcripts.md\`: every kept interview in permanent number order (\`Interview 1\`, \`Interview 2\`, …), with turns quoted verbatim and a closing completion marker.
-- \`interviews.jsonl\`: one JSON object per kept interview (${EXPORT_INTERVIEW_V2_SCHEMA}), with exact turn text, profile values, readings, passages, researcher decisions, and memos.
+- \`interviews.jsonl\`: one JSON object per kept interview (${EXPORT_INTERVIEW_V2_SCHEMA}), with exact turn text, imported provenance (\`imported\`) and speaker labels (\`speaker\`), participant-reported prototype milestones (\`stimulusEvents\`), profile values, readings, passages, researcher decisions, and memos.
 - \`interviews.csv\`: one row per kept interview.
 - \`turns.csv\`: one row per conversation turn across all kept interviews.
 - \`readings.csv\`: one row per 6.0 model reading.

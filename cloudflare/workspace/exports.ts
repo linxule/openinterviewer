@@ -5,9 +5,11 @@ import { createHash } from 'node:crypto';
 import type { StoredAggregateSynthesis } from '../../src/types';
 import { logRequestEvent } from '../../src/lib/requestLog';
 import type * as Methods from '../../src/lib/storage/methods';
-import type { Ending, Execution } from '../../src/lib/conversation/types';
+import type { Ending, Execution, ImportedTurn } from '../../src/lib/conversation/types';
+import { isInterviewLanguage } from '../../src/lib/i18n/languages';
 import type { ModelChoice, StudyRevision } from '../../src/lib/protocol/types';
 import { projectRevision } from '../../src/lib/protocol/project';
+import type { StimulusMilestoneEvent } from '../../src/lib/stimulus/bridge';
 import { targetKey, type CrossCaseReading, type Passage } from '../../src/lib/reading/types';
 import type { RunSource } from '../../src/lib/reading/crossCase';
 import type { WorkspaceContext } from './context';
@@ -145,6 +147,18 @@ function studyAuthorIds(sql: SqlStorage, studyId: string): string[] {
     ids.add(row.id);
   }
   for (const row of sql.exec<{ id: string }>(`SELECT DISTINCT author_id AS id FROM memos WHERE study_id = ?`, studyId)) {
+    ids.add(row.id);
+  }
+  for (const row of sql.exec<{ id: string }>(
+    `SELECT DISTINCT imported_by AS id FROM imported_interviews WHERE study_id = ?`,
+    studyId,
+  )) {
+    ids.add(row.id);
+  }
+  for (const row of sql.exec<{ id: string }>(
+    `SELECT DISTINCT created_by AS id FROM study_stimuli WHERE study_id = ?`,
+    studyId,
+  )) {
     ids.add(row.id);
   }
   return [...ids];
@@ -299,6 +313,45 @@ function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string): stri
     sql.exec(
       `SELECT id, updated_at, status, request_fingerprint, COALESCE(octet_length(record_json), -1) AS bytes
          FROM exploration_answers WHERE study_id = ? ORDER BY id ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'imported_interviews',
+    sql.exec(
+      `SELECT interview_id, idempotency_key, request_sha256, language, imported_at, imported_by, conducted_at, source_label
+         FROM imported_interviews WHERE study_id = ? ORDER BY interview_id ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'imported_turns',
+    sql.exec(
+      `SELECT t.interview_id, t.seq, t.role, t.speaker, COALESCE(octet_length(t.text), -1) AS t_bytes,
+              substr(t.text, 1, 128) AS t_head, substr(t.text, -128) AS t_tail
+         FROM imported_turns t
+         JOIN imported_interviews imp ON imp.interview_id = t.interview_id
+        WHERE imp.study_id = ?
+        ORDER BY t.interview_id ASC, t.seq ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'study_stimuli',
+    sql.exec(
+      `SELECT id, sha256, byte_length, created_at, created_by
+         FROM study_stimuli WHERE study_id = ? ORDER BY id ASC`,
+      studyId,
+    ),
+  );
+  feed(
+    'session_stimulus_events',
+    sql.exec(
+      `SELECT e.session_digest, e.for_seq, e.ord, e.at_ms, e.kind, e.label, e.detail
+         FROM session_stimulus_events e
+         JOIN interviews i ON i.session_digest = e.session_digest
+        WHERE i.study_id = ? AND i.number IS NOT NULL
+        ORDER BY i.number ASC, e.for_seq ASC, e.ord ASC`,
       studyId,
     ),
   );
@@ -468,6 +521,7 @@ function isValidStudyCursor(value: unknown): value is Methods.ReadExportStudySec
     && isNonNegativeSafeInt(value.decisionOffset)
     && isNonNegativeSafeInt(value.memoOffset)
     && isNonNegativeSafeInt(value.explorationOffset)
+    && (value.stimulusOffset === undefined || isNonNegativeSafeInt(value.stimulusOffset))
   );
 }
 
@@ -483,8 +537,33 @@ function isValidPartCursor(value: unknown): value is Methods.ExportItemPartCurso
   );
 }
 
+/**
+ * Whether `studyId` holds Schema 7 records (`imported_interviews` or an HTML prototype stimulus
+ * attached to any saved version) that an older 6.3 Worker without `v7: true` would omit or
+ * project as unreadable while still writing a valid completion marker.
+ */
+function requiresV7ExportReader(sql: SqlStorage, studyId: string): boolean {
+  if (sql.exec(`SELECT 1 FROM imported_interviews WHERE study_id = ? LIMIT 1`, studyId).toArray().length > 0) {
+    return true;
+  }
+  return (
+    sql
+      .exec(
+        `SELECT 1 FROM study_revisions
+          WHERE study_id = ?
+            AND json_extract(protocol_json, '$.stimulus.source.kind') = 'html'
+          LIMIT 1`,
+        studyId,
+      )
+      .toArray().length > 0
+  );
+}
+
 export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, input) => {
   if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
+  if (input.v7 !== undefined && typeof input.v7 !== 'boolean') {
+    return { status: 'invalid' };
+  }
   if (input.expectedSnapshot !== undefined && !isValidSnapshot(input.expectedSnapshot)) {
     return { status: 'invalid' };
   }
@@ -514,6 +593,9 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
   if (!found?.current) return { status: 'not-found' };
 
   const { sql } = ws;
+  if (!input.v7 && requiresV7ExportReader(sql, input.studyId)) {
+    return { status: 'unavailable' };
+  }
   const snapshot = computeStudyExportSnapshot(ws, input.studyId);
   if (input.expectedSnapshot !== undefined && snapshot !== input.expectedSnapshot) {
     return { status: 'changed' };
@@ -531,6 +613,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
       memos: [],
       aggregate: null,
       explorations: [],
+      stimuli: [],
       people: [],
     };
   }
@@ -564,6 +647,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
       memos: [],
       aggregate: null,
       explorations: [],
+      stimuli: [],
       people,
     };
   }
@@ -574,6 +658,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
     decisionOffset: 0,
     memoOffset: 0,
     explorationOffset: 0,
+    stimulusOffset: 0,
   };
   const isFirstPage = input.cursor === undefined;
   const people = isFirstPage ? peopleByIds(ws, studyAuthorIds(sql, input.studyId)) : [];
@@ -589,6 +674,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
   let decisionOffset = startCursor.decisionOffset;
   let memoOffset = startCursor.memoOffset;
   let explorationOffset = startCursor.explorationOffset;
+  let stimulusOffset = startCursor.stimulusOffset ?? 0;
 
   const revisions: StudyRevision[] = [];
   if (revisionAfter < Number.MAX_SAFE_INTEGER) {
@@ -722,6 +808,50 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
     }
   }
 
+  const stimuli: Methods.ExportStimulus[] = [];
+  if (!stopped) {
+    for (const row of sql.exec<{
+      id: string;
+      sha256: string;
+      html: string;
+      byte_length: number;
+      created_at: number;
+      created_by: string;
+    }>(
+      `SELECT id, sha256, html, byte_length, created_at, created_by
+         FROM study_stimuli
+        WHERE study_id = ?
+          AND id IN (
+            SELECT DISTINCT json_extract(protocol_json, '$.stimulus.source.stimulusId')
+              FROM study_revisions
+             WHERE study_id = ?
+               AND json_extract(protocol_json, '$.stimulus.source.kind') = 'html'
+          )
+        ORDER BY id ASC
+        LIMIT -1 OFFSET ?`,
+      input.studyId,
+      input.studyId,
+      stimulusOffset,
+    )) {
+      const rowBytes = row.byte_length + 192;
+      if (madeProgress && usedBytes + rowBytes > EXPORT_V6_MAX_PAGE_BYTES) {
+        stopped = true;
+        break;
+      }
+      stimuli.push({
+        id: row.id,
+        sha256: row.sha256,
+        html: row.html,
+        byteLength: row.byte_length,
+        createdAt: row.created_at,
+        createdBy: row.created_by,
+      });
+      usedBytes += rowBytes;
+      madeProgress = true;
+      stimulusOffset += 1;
+    }
+  }
+
   if (stopped && !input.paged) {
     return { status: 'unavailable' };
   }
@@ -733,6 +863,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
         decisionOffset,
         memoOffset,
         explorationOffset,
+        stimulusOffset,
       }
     : undefined;
 
@@ -747,6 +878,7 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
     memos,
     aggregate,
     explorations,
+    stimuli,
     people,
     ...(nextCursor ? { nextCursor } : {}),
   };
@@ -762,6 +894,11 @@ type ExportInterviewRow = {
   accepted_at: number | null;
   session_revision: number | null;
   session_language: string | null;
+  imported_language: string | null;
+  imported_at: number | null;
+  imported_by: string | null;
+  conducted_at: number | null;
+  source_label: string | null;
 };
 
 type ExportTurnSqlRow = {
@@ -830,6 +967,7 @@ function buildBoundedInterviewSlice(
 
   let transcript: Methods.Transcript;
   let acceptedAt: number | null;
+  const stimulusEvents: Methods.ExportSessionStimulusEvent[] = [];
 
   if (row.session_digest !== null) {
     acceptedAt = row.accepted_at ?? null;
@@ -838,7 +976,19 @@ function buildBoundedInterviewSlice(
       turnOffset = Number.MAX_SAFE_INTEGER;
     } else {
       const turns: ExportTurn[] = [];
+      const countedEventSeqs = new Set<number>();
       if (turnOffset < Number.MAX_SAFE_INTEGER) {
+        const eventBytesBySeq = new Map<number, number>();
+        for (const evSum of sql.exec<{ for_seq: number; b: number }>(
+          `SELECT for_seq, SUM(length(CAST(label AS BLOB)) + COALESCE(length(CAST(detail AS BLOB)), 0) + 96) AS b
+             FROM session_stimulus_events
+            WHERE session_digest = ?
+            GROUP BY for_seq`,
+          row.session_digest,
+        )) {
+          eventBytesBySeq.set(evSum.for_seq, evSum.b);
+        }
+
         let exhaustedTurns = true;
         for (const turnRow of sql.exec<ExportTurnSqlRow>(
           `SELECT seq, at, role, text, message_id, reply_json
@@ -849,13 +999,160 @@ function buildBoundedInterviewSlice(
           row.session_digest,
           turnOffset,
         )) {
-          const turnBytes = utf8Bytes(turnRow.text) + (turnRow.reply_json ? utf8Bytes(turnRow.reply_json) : 0) + 128;
+          const turnBytes =
+            utf8Bytes(turnRow.text)
+            + (turnRow.reply_json ? utf8Bytes(turnRow.reply_json) : 0)
+            + 128
+            + (eventBytesBySeq.get(turnRow.seq) ?? 0);
           if (madeProgress && usedBytes + turnBytes > byteBudget) {
             stopped = true;
             exhaustedTurns = false;
             break;
           }
           turns.push(exportTurnOfRow(turnRow));
+          countedEventSeqs.add(turnRow.seq);
+          usedBytes += turnBytes;
+          madeProgress = true;
+          turnOffset += 1;
+        }
+        if (exhaustedTurns) turnOffset = Number.MAX_SAFE_INTEGER;
+      }
+
+      if (startOffsets.turnOffset === 0 && turnOffset === Number.MAX_SAFE_INTEGER) {
+        for (const ev of sql.exec<{
+          for_seq: number;
+          ord: number;
+          at_ms: number;
+          kind: StimulusMilestoneEvent['kind'];
+          label: string;
+          detail: string | null;
+        }>(
+          `SELECT for_seq, ord, at_ms, kind, label, detail
+             FROM session_stimulus_events
+            WHERE session_digest = ?
+            ORDER BY for_seq ASC, ord ASC`,
+          row.session_digest,
+        )) {
+          stimulusEvents.push({
+            forSeq: ev.for_seq,
+            ord: ev.ord,
+            atMs: ev.at_ms,
+            kind: ev.kind,
+            label: ev.label,
+            detail: ev.detail,
+          });
+          if (!countedEventSeqs.has(ev.for_seq)) {
+            usedBytes += utf8Bytes(ev.label) + (ev.detail ? utf8Bytes(ev.detail) : 0) + 96;
+          }
+        }
+      } else if (turns.length > 0) {
+        const firstSeq = turns[0].seq;
+        const lastSeq = turns[turns.length - 1].seq;
+        const rows = startOffsets.turnOffset === 0
+          ? sql.exec<{
+              for_seq: number;
+              ord: number;
+              at_ms: number;
+              kind: StimulusMilestoneEvent['kind'];
+              label: string;
+              detail: string | null;
+            }>(
+              `SELECT for_seq, ord, at_ms, kind, label, detail
+                 FROM session_stimulus_events
+                WHERE session_digest = ? AND for_seq <= ?
+                ORDER BY for_seq ASC, ord ASC`,
+              row.session_digest,
+              lastSeq,
+            )
+          : turnOffset === Number.MAX_SAFE_INTEGER
+            ? sql.exec<{
+                for_seq: number;
+                ord: number;
+                at_ms: number;
+                kind: StimulusMilestoneEvent['kind'];
+                label: string;
+                detail: string | null;
+              }>(
+                `SELECT for_seq, ord, at_ms, kind, label, detail
+                   FROM session_stimulus_events
+                  WHERE session_digest = ? AND for_seq >= ?
+                  ORDER BY for_seq ASC, ord ASC`,
+                row.session_digest,
+                firstSeq,
+              )
+            : sql.exec<{
+                for_seq: number;
+                ord: number;
+                at_ms: number;
+                kind: StimulusMilestoneEvent['kind'];
+                label: string;
+                detail: string | null;
+              }>(
+                `SELECT for_seq, ord, at_ms, kind, label, detail
+                   FROM session_stimulus_events
+                  WHERE session_digest = ? AND for_seq >= ? AND for_seq <= ?
+                  ORDER BY for_seq ASC, ord ASC`,
+                row.session_digest,
+                firstSeq,
+                lastSeq,
+              );
+        for (const ev of rows) {
+          stimulusEvents.push({
+            forSeq: ev.for_seq,
+            ord: ev.ord,
+            atMs: ev.at_ms,
+            kind: ev.kind,
+            label: ev.label,
+            detail: ev.detail,
+          });
+          if (!countedEventSeqs.has(ev.for_seq)) {
+            usedBytes += utf8Bytes(ev.label) + (ev.detail ? utf8Bytes(ev.detail) : 0) + 96;
+          }
+        }
+      }
+
+      transcript = {
+        kind: 'turns',
+        revision: row.session_revision,
+        language: row.session_language as Extract<Methods.Transcript, { kind: 'turns' }>['language'],
+        turns,
+      };
+    }
+  } else if (row.imported_at !== null && row.imported_by !== null && row.imported_language !== null) {
+    acceptedAt = null;
+    if (!isInterviewLanguage(row.imported_language)) {
+      transcript = { kind: 'unreadable' };
+      turnOffset = Number.MAX_SAFE_INTEGER;
+    } else {
+      const turns: ImportedTurn[] = [];
+      if (turnOffset < Number.MAX_SAFE_INTEGER) {
+        let exhaustedTurns = true;
+        for (const turnRow of sql.exec<{
+          seq: number;
+          role: 'participant' | 'interviewer';
+          speaker: string | null;
+          text: string;
+        }>(
+          `SELECT seq, role, speaker, text
+             FROM imported_turns
+            WHERE interview_id = ?
+            ORDER BY seq ASC
+            LIMIT -1 OFFSET ?`,
+          row.id,
+          turnOffset,
+        )) {
+          const turnBytes = utf8Bytes(turnRow.text) + (turnRow.speaker ? utf8Bytes(turnRow.speaker) : 0) + 96;
+          if (madeProgress && usedBytes + turnBytes > byteBudget) {
+            stopped = true;
+            exhaustedTurns = false;
+            break;
+          }
+          turns.push({
+            seq: turnRow.seq,
+            role: turnRow.role,
+            text: turnRow.text,
+            speaker: turnRow.speaker,
+          });
           usedBytes += turnBytes;
           madeProgress = true;
           turnOffset += 1;
@@ -863,10 +1160,13 @@ function buildBoundedInterviewSlice(
         if (exhaustedTurns) turnOffset = Number.MAX_SAFE_INTEGER;
       }
       transcript = {
-        kind: 'turns',
-        revision: row.session_revision,
-        language: row.session_language as Extract<Methods.Transcript, { kind: 'turns' }>['language'],
+        kind: 'imported',
+        language: row.imported_language,
         turns,
+        importedAt: row.imported_at,
+        importedBy: row.imported_by,
+        conductedAt: row.conducted_at,
+        sourceLabel: row.source_label,
       };
     }
   } else if (turnOffset === 0) {
@@ -1034,10 +1334,21 @@ function buildBoundedInterviewSlice(
       ended: row.session_digest !== null && row.ending !== null
         ? { sessionDigest: row.session_digest, how: row.ending, at: row.completed_at }
         : null,
+      ...(row.imported_at !== null && row.imported_by !== null
+        ? {
+            imported: {
+              at: row.imported_at,
+              by: row.imported_by,
+              conductedAt: row.conducted_at,
+              sourceLabel: row.source_label,
+            },
+          }
+        : {}),
       completedAt: row.completed_at,
     },
     acceptedAt,
     transcript,
+    ...(stimulusEvents.length > 0 ? { stimulusEvents } : {}),
     readings,
     passages,
     decisions,
@@ -1062,6 +1373,9 @@ function buildBoundedInterviewSlice(
 
 export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws, _grant, input) => {
   if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
+  if (input.v7 !== undefined && typeof input.v7 !== 'boolean') {
+    return { status: 'invalid' };
+  }
   if (input.cursor !== null && (!Number.isSafeInteger(input.cursor) || input.cursor < 0)) {
     return { status: 'invalid' };
   }
@@ -1076,20 +1390,26 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   }
   if (!readStudyWithCurrent(ws, input.studyId)?.current) return { status: 'not-found' };
 
+  const { sql } = ws;
+  if (!input.v7 && requiresV7ExportReader(sql, input.studyId)) {
+    return { status: 'unavailable' };
+  }
+
   if (input.expectedSnapshot !== undefined) {
     const currentSnapshot = computeStudyExportSnapshot(ws, input.studyId);
     if (currentSnapshot !== input.expectedSnapshot) return { status: 'changed' };
   }
 
-  const { sql } = ws;
-
   if (input.partCursor !== undefined) {
     const row = sql
       .exec<ExportInterviewRow>(
         `SELECT i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
-                s.accepted_at, s.revision AS session_revision, s.language AS session_language
+                s.accepted_at, s.revision AS session_revision, s.language AS session_language,
+                imp.language AS imported_language, imp.imported_at, imp.imported_by,
+                imp.conducted_at, imp.source_label
            FROM interviews i
            LEFT JOIN sessions s ON s.id_digest = i.session_digest
+           LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
           WHERE i.study_id = ? AND i.number = ?`,
         input.studyId,
         input.partCursor.interviewNumber,
@@ -1128,9 +1448,12 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   const rows = sql
     .exec<ExportInterviewRow>(
       `SELECT i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
-              s.accepted_at, s.revision AS session_revision, s.language AS session_language
+              s.accepted_at, s.revision AS session_revision, s.language AS session_language,
+              imp.language AS imported_language, imp.imported_at, imp.imported_by,
+              imp.conducted_at, imp.source_label
          FROM interviews i
          LEFT JOIN sessions s ON s.id_digest = i.session_digest
+         LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
         WHERE i.study_id = ? AND i.number IS NOT NULL AND i.number > ?
         ORDER BY i.number ASC
         LIMIT ?`,

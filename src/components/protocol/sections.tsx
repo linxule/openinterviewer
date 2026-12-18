@@ -251,7 +251,7 @@ function GuideItemEditor({ item, update }: { item: GuideItem; update: (next: Gui
         options={GUIDE_PROMPT_KINDS.map((kind) => ({ value: kind, label: S.guide.kind[kind] }))}
         onChange={(kind) => update({ ...item, kind })}
       />
-      <TextArea label={S.guide.textField} value={item.text} onChange={(text) => update({ ...item, text })} />
+      <TextArea label={item.kind === 'aspect' ? S.guide.aspectTextField : S.guide.textField} value={item.text} onChange={(text) => update({ ...item, text })} />
       <TextArea label={S.guide.probesField} hint={S.guide.oneLine} value={item.probes.join('\n')} onChange={(text) => update({ ...item, probes: text === '' ? [] : text.split('\n') })} />
     </div>
   );
@@ -297,6 +297,7 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
             label={S.guide.add}
             options={[
               { label: S.guide.kind.question, onSelect: () => add(prompt('question')) },
+              { label: S.guide.kind.aspect, onSelect: () => add(prompt('aspect')) },
               { label: S.guide.kind.opening, onSelect: () => add(prompt('opening')) },
               { label: S.guide.kind.closing, onSelect: () => add(prompt('closing')) },
               {
@@ -496,11 +497,14 @@ export function CodebookSection({ draft, change, canEdit, list, personId, fold }
   );
 }
 
+export type OfferSetting = 'voice' | 'unfinished' | 'stimulus';
+
 /** The consent sentence a setting has, if any. */
-export function sentenceFor(draft: Protocol): { offer: SentenceOffer; text: StartingText; setting: 'voice' | 'unfinished' }[] {
+export function sentenceFor(draft: Protocol): { offer: SentenceOffer; text: StartingText; setting: OfferSetting }[] {
   return [
     ...(draft.voice !== 'off' ? [{ offer: `voice:${draft.voice}` as SentenceOffer, text: VOICE_SENTENCES[draft.voice], setting: 'voice' as const }] : []),
     ...(draft.unfinished === 'keep' ? [{ offer: 'unfinished:keep' as SentenceOffer, text: STARTING_CONSENT_BLOCKS.keepUnfinished.text, setting: 'unfinished' as const }] : []),
+    ...(draft.stimulus ? [{ offer: 'stimulus' as SentenceOffer, text: STARTING_CONSENT_BLOCKS.aboutStimulus.text, setting: 'stimulus' as const }] : []),
   ];
 }
 
@@ -511,9 +515,9 @@ const onPage = (draft: Protocol, text: StartingText) =>
     return sentence !== undefined && (block.text[language] ?? '').includes(sentence);
   }));
 
-function SentenceOfferLine({ draft, setting, used, onUse, added }: {
+export function SentenceOfferLine({ draft, setting, used, onUse, added }: {
   draft: Protocol;
-  setting: 'voice' | 'unfinished';
+  setting: OfferSetting;
   used: readonly SentenceOffer[];
   onUse: (offer: SentenceOffer, text: StartingText) => void;
   added: { offer: SentenceOffer; index: number } | null;

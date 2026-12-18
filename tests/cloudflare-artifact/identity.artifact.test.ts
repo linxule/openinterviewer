@@ -2,7 +2,7 @@
 // the identity from CF-Connecting-IP (and CF-Worker) only, strips reserved
 // x-openinterviewer-internal-* headers, and carries the identity in
 // AsyncLocalStorage through OpenNext and Next's request handling to
-// POST /p/api/consent, whose durable participant session-start budget (20
+// POST /p/api/consent, whose durable participant session-start budget (200
 // started sessions per client key per hour) and subrequest refusal make the
 // derived key observable: an exhausted key answers 429, a fresh key 200, and
 // a Workers subrequest answers 403.
@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { syntheticProtocol } from '../cloudflare-restart/synthetic.mjs';
 import { OWNER_EMAIL, startArtifact, type ArtifactHarness } from './harness';
 
-const CLIENT_LIMIT = 20;
+const CLIENT_LIMIT = 200;
 
 let app: ArtifactHarness;
 let linkCode: string;
@@ -85,7 +85,10 @@ async function acceptOffer(headers: Record<string, string>): Promise<Response> {
 
 async function statuses(requests: Array<Record<string, string>>): Promise<number[]> {
   const seen: number[] = [];
-  for (const headers of requests) seen.push((await acceptOffer(headers)).status);
+  for (let index = 0; index < requests.length; index += 10) {
+    const batch = requests.slice(index, index + 10);
+    seen.push(...await Promise.all(batch.map(async (headers) => (await acceptOffer(headers)).status)));
+  }
   return seen;
 }
 
@@ -117,7 +120,7 @@ describe('admission identity in the built Worker', () => {
   });
 
   it('invalid CF-Connecting-IP values share the unknown bucket, and a forged internal header cannot leave it', async () => {
-    const invalid = [
+    const malformed = [
       'not-an-address',
       '198.51.100.20, 198.51.100.21',
       '198.51.100.20:443',
@@ -128,16 +131,10 @@ describe('admission identity in the built Worker', () => {
       '2001:db8::1::2',
       'localhost',
       '198.51.100',
-      '999.0.0.1',
-      '999.0.0.2',
-      '999.0.0.3',
-      '999.0.0.4',
-      '999.0.0.5',
-      '999.0.0.6',
-      '999.0.0.7',
-      '999.0.0.8',
-      '999.0.0.9',
-      '999.0.0.10',
+    ];
+    const invalid = [
+      ...malformed,
+      ...Array.from({ length: CLIENT_LIMIT - malformed.length }, (_, index) => `999.0.0.${index + 1}`),
     ];
     expect(await statuses(invalid.map(address))).toEqual(Array(CLIENT_LIMIT).fill(200));
     expect((await acceptOffer(address('999.1.1.1'))).status).toBe(429);

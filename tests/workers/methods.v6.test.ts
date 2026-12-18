@@ -52,7 +52,8 @@ describe('the 6.0 methods on the object', () => {
     const stub = workspaceStub();
     // Built: the loose input names no email, no link and no session.
     const built: MethodName[] = [
-      'bootstrapOwner', 'enterLink', 'startSession', 'beginTurn', 'finishSession', 'leaveSession', 'sessionState', 'admitTranscription',
+      'bootstrapOwner', 'enterLink', 'startSession', 'beginTurn', 'finishSession', 'leaveSession', 'sessionState',
+      'readParticipantStimulus', 'admitTranscription',
       'claimRun', 'startRun', 'settleRun',
     ];
     for (const method of METHODS) {
@@ -174,6 +175,19 @@ describe('the 6.0 storage client', () => {
     const nonArray = scripted(() => ({ status: 'links', links: 'bad' }));
     expect(await nonArray.methods.listLinks({ actor, studyId: 's', now: T0 }))
       .toEqual({ status: 'unavailable' });
+
+    // Deploy skew: an older Schema 6 Durable Object returning `readInterview` without `people` normalizes `people` to `[]`.
+    const oldDoRead = scripted(() => ({
+      status: 'found',
+      interview: { id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0 },
+      transcript: { kind: 'turns', revision: 1, language: 'en', turns: [] },
+    }));
+    expect(await oldDoRead.methods.readInterview({ actor, studyId: 's', number: 1 })).toEqual({
+      status: 'found',
+      interview: { id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0 },
+      transcript: { kind: 'turns', revision: 1, language: 'en', turns: [] },
+      people: [],
+    });
   });
 
   it('round-trips study creation, minted participant links, link entry and link listing against the real WorkspaceStore', async () => {

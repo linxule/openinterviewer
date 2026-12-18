@@ -23,9 +23,15 @@ export const MAX_ROW_BYTES = 1_900_000;
  * in transit; 12 MiB keeps the worst case under the 32 MiB RPC limit.
  */
 export const MAX_COLLECTION_BYTES = 12 * 1024 * 1024;
+/** Largest epoch-millisecond timestamp JavaScript `Date.prototype.toISOString` can represent. */
+export const MAX_DATE_MS = 8_640_000_000_000_000;
 
 export function isSafeTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function isRepresentableTime(value: unknown): value is number {
+  return isSafeTime(value) && value <= MAX_DATE_MS;
 }
 
 export function isRevision(value: unknown): value is number {

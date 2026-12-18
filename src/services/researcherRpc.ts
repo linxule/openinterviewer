@@ -164,6 +164,7 @@ const INTERVIEW_METHODS = [
   'listInterviews',
   'searchInterviews',
   'readInterview',
+  'importInterview',
   'deleteInterview',
   'listReadings',
   'requestReading',

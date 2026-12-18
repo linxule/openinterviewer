@@ -14,11 +14,13 @@ To test the full app on your computer without accounts or API keys, [run OpenInt
 
 With OpenInterviewer, you can:
 
-- compose a study from blocks, including consent clauses, the interview guide, interviewer instructions, the thank-you page, the codebook, and models
+- compose a study from blocks, including consent clauses, question- or aspect-led interview guides, interviewer instructions, prototype stimuli, the thank-you page, the codebook, and models
 - preview the exact participant consent page beside the editor in up to 6 languages (English, Chinese, French, Japanese, Korean, and Spanish)
 - practice an unsaved draft in your browser without recording an interview
+- pair a sandboxed HTML prototype or external `https:` test URL with the interview so participants can try an artifact while answering follow-ups
 - let participants type or speak their answers while the server saves each turn before the interviewer replies
 - let participants finish from the first turn, resume in the same browser, or leave and delete their answers immediately
+- import human-conducted or field transcripts (`.vtt`, `.srt`, `.md`, `.txt`, `.json`, and `.jsonl`) into **Interviews** so they share coding, readings, comparisons, **Ask**, and exports alongside AI interviews
 - mark and code passages by hand and attach memos to studies, interviews, passages, codes, and findings
 - request single-interview readings, run cross-interview comparisons with quote citations, and ask questions across transcripts
 - work in projects with teammates as Owner, Can edit, or Can read through Cloudflare Access email sign-in
@@ -60,11 +62,11 @@ Follow the guide for your task:
 
 ## What changed
 
-Read the [release notes](docs/releases/), including [OpenInterviewer 6.2.0](docs/releases/v6.2.0.md), [6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md) and [6.0.0](docs/releases/v6.0.0.md).
+Read the [release notes](docs/releases/), including [OpenInterviewer 6.4.0](docs/releases/v6.4.0.md), [6.3.0](docs/releases/v6.3.0.md), [6.2.0](docs/releases/v6.2.0.md), [6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md), and [6.0.0](docs/releases/v6.0.0.md).
 
 ## Contribute
 
-Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) and the architecture map in [`AGENTS.md`](AGENTS.md). Read the [development and verification guide](docs/development.md) for the test lanes, local preview, and release steps.
+Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md), the [contributor roadmap](docs/contributor-roadmap.md), and the architecture map in [`AGENTS.md`](AGENTS.md). Read the [development and verification guide](docs/development.md) for the test lanes, local preview, and release steps.
 
 ## Acknowledgments
 

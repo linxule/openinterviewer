@@ -11,9 +11,10 @@ import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Action } from '../people/actions';
 import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
-import type { Code, ModelChoice, Protocol, StudyRevision } from '@/lib/protocol/types';
+import type { Code, ModelChoice, Protocol, ProtocolStimulus, StudyRevision } from '@/lib/protocol/types';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
-import type { Execution, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
+import type { Execution, ImportedTurn, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
+import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
 import type {
   CrossCaseReading,
   DecisionTarget,
@@ -189,7 +190,15 @@ export type RevisionSummary = {
 export type ListRevisionsInput = { actor: Actor; studyId: string; now: number };
 export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revisions: RevisionSummary[]; people: Person[] }>;
 
-/** Creating a study is saving its first version (`expectedRevision: 0`) in a project. */
+/**
+ * Creating a study is saving its first version (`expectedRevision: 0`) in a project.
+ * Deploy skew:
+ * - New Worker -> Old DO: saves carrying a non-null `protocol.stimulus` invoke `saveRevisionV7`
+ *   so an older 6.3 object (whose `projectProtocol` knew no `stimulus` field) fails closed with
+ *   `unavailable` before executing instead of silently stripping `protocol.stimulus`; stimulus-free
+ *   saves continue using `saveRevision`.
+ * - Old Worker -> New DO: Old Worker calls `saveRevision` without `protocol.stimulus`, which New DO accepts.
+ */
 export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Protocol; idempotencyKey: string; now: number } & (
   | { expectedRevision: 0; projectId: string }
   | { expectedRevision: number }
@@ -200,6 +209,32 @@ export type SaveRevisionReply = ResearcherReply<
   | { status: 'stale'; current: StudyRevision; people: Person[] }
   | { status: 'key-reused' }
 >;
+
+export type PutStudyStimulusInput = {
+  actor: Actor;
+  studyId: string;
+  html: string;
+  now: number;
+};
+export type PutStudyStimulusReply = ResearcherReply<
+  | { status: 'stored'; stimulusId: string; sha256: string; byteLength: number }
+  | { status: 'too-large' }
+>;
+
+export type ReadStudyStimulusInput = {
+  actor: Actor;
+  studyId: string;
+  stimulusId: string;
+};
+export type ReadStudyStimulusReply = ResearcherReply<{
+  status: 'found';
+  stimulusId: string;
+  html: string;
+  sha256: string;
+  byteLength: number;
+  createdAt: number;
+  createdBy: string;
+}>;
 
 /** Owner only; removes everyone's work at once. */
 export type DeleteStudyInput = { actor: Actor; studyId: string; now: number };
@@ -277,8 +312,39 @@ export type ListInterviewsReply = ResearcherReply<{
  */
 export type Transcript =
   | { kind: 'turns'; revision: number; language: InterviewLanguage; turns: Turn[] }
+  | {
+      kind: 'imported';
+      language: InterviewLanguage;
+      turns: ImportedTurn[];
+      importedAt: number;
+      importedBy: string;
+      conductedAt: number | null;
+      sourceLabel: string | null;
+    }
   | { kind: 'v5'; record: StoredInterview }
   | { kind: 'unreadable' };
+
+export type ImportInterviewTurnInput = {
+  role: 'interviewer' | 'participant';
+  text: string;
+  speaker?: string | null;
+};
+
+export type ImportInterviewInput = {
+  actor: Actor;
+  studyId: string;
+  idempotencyKey: string;
+  language: InterviewLanguage;
+  turns: ImportInterviewTurnInput[];
+  conductedAt?: number | null;
+  sourceLabel?: string | null;
+  now: number;
+};
+
+export type ImportInterviewReply = ResearcherReply<
+  | { status: 'imported'; interview: InterviewListItem; replayed: boolean }
+  | { status: 'key-reused' }
+>;
 
 /**
  * Words in a study's transcripts, a page of interviews at a time in number
@@ -311,7 +377,18 @@ export type SearchInterviewsReply = ResearcherReply<{
 }>;
 
 export type ReadInterviewInput = { actor: Actor; studyId: string; number: number };
-export type ReadInterviewReply = ResearcherReply<{ status: 'found'; interview: InterviewListItem; transcript: Transcript }>;
+/**
+ * Deploy skew:
+ * - New Worker -> Old DO: Old DO replies `{ status: 'found', interview, transcript }` without `people`;
+ *   `durableObject.ts` normalizes missing `people` to `[]` (an Old DO holds no imported interviews).
+ * - Old Worker -> New DO: Old Worker accepts `{ status: 'found' }` and ignores the extra `people` property.
+ */
+export type ReadInterviewReply = ResearcherReply<{
+  status: 'found';
+  interview: InterviewListItem;
+  transcript: Transcript;
+  people: Person[];
+}>;
 
 /** Writes a fence; cancels its runs; deletes its turns, passages, memos and run sources. Its number is not reused. */
 export type DeleteInterviewInput = { actor: Actor; interviewId: string; now: number };
@@ -503,12 +580,28 @@ export type ExportCrossCaseView = CrossCaseView & {
   completedAt?: number | null;
 };
 
+export type ExportStimulus = {
+  id: string;
+  sha256: string;
+  byteLength: number;
+  createdAt: number;
+  createdBy: string;
+  html: string;
+};
+
+export type ExportSessionStimulusEvent = StimulusMilestoneEvent & {
+  forSeq: number;
+  ord: number;
+};
+
 /** One kept interview with everything the export writes about it. */
 export type ExportItem = {
   interview: InterviewListItem;
   /** When the participant accepted consent, if recorded. */
   acceptedAt?: number | null;
   transcript: Transcript;
+  /** Stimulus milestone events recorded during a 6.0 session, ordered by `(forSeq, ord)`. */
+  stimulusEvents?: ExportSessionStimulusEvent[];
   readings: ExportReading[];
   passages: Passage[];
   decisions: ResearcherDecision[];
@@ -520,6 +613,7 @@ export type ReadExportStudySectionCursor = {
   decisionOffset: number;
   memoOffset: number;
   explorationOffset: number;
+  stimulusOffset?: number;
 };
 
 export type ExportItemPartCursor = {
@@ -534,11 +628,11 @@ export type ExportItemPartCursor = {
 /**
  * The study-level part: every version, the comparisons, study/code/pattern memos, and all author names.
  * Deploy skew:
- * - New Worker -> Old DO: Old DO ignores `paged`, `verifyOnly`, and `onlyRevisions`, returning the full `found`
+ * - New Worker -> Old DO: Old DO ignores `paged`, `v7`, `verifyOnly`, and `onlyRevisions`, returning the full `found`
  *   reply (`nextCursor` undefined) or `changed` (or failing RPC -> `unavailable` -> HTTP 503 if >32 MiB).
- * - Old Worker -> New DO: Old Worker omits `paged`, so for studies <=8 MiB New DO returns the full `found` reply,
- *   and for studies >8 MiB New DO returns `unavailable` (HTTP 503) rather than a partial slice an old caller
- *   would treat as complete.
+ * - Old Worker -> New DO: Old Worker omits `paged` and `v7`, so New DO returns `unavailable` (HTTP 503) if the study
+ *   exceeds 8 MiB or holds Schema 7 imported interviews / HTML stimuli an older exporter would omit or misclassify,
+ *   and returns the full `found` reply otherwise.
  */
 export type ReadExportStudyInput = {
   actor: Actor;
@@ -551,6 +645,8 @@ export type ReadExportStudyInput = {
   onlyRevisions?: number[];
   /** Signals that the caller follows `nextCursor` across bounded <=8 MiB RPC frames. */
   paged?: boolean;
+  /** Signals that the caller understands Schema 7 `imported` transcripts and HTML `stimuli`. */
+  v7?: boolean;
   cursor?: ReadExportStudySectionCursor;
 };
 export type ReadExportStudyReply = ResearcherReply<
@@ -571,6 +667,8 @@ export type ReadExportStudyReply = ResearcherReply<
       aggregate: StoredAggregateSynthesis | null;
       /** Saved Explore answers on this study, when present. */
       explorations: ExplorationAnswer[];
+      /** Referenced HTML prototype stimuli attached to any saved study version. */
+      stimuli?: ExportStimulus[];
       /** Names of everyone the export names as an author. */
       people: Person[];
       /** Present when `paged: true` and further study-level slices remain under the same snapshot. */
@@ -581,7 +679,8 @@ export type ReadExportStudyReply = ResearcherReply<
 /**
  * Interviews in number order, a bounded page at a time.
  * Deploy skew: when a single interview's descendants exceed 8 MiB, `paged: true` callers receive bounded slices
- * linked by `nextPartCursor`; an older caller without `paged: true` receives `unavailable` rather than truncation.
+ * linked by `nextPartCursor`; an older caller without `paged: true` (or without `v7: true` on a study holding
+ * imported interviews or HTML stimuli) receives `unavailable` rather than truncation or an unreadable projection.
  */
 export type ReadExportInterviewsInput = {
   actor: Actor;
@@ -592,6 +691,8 @@ export type ReadExportInterviewsInput = {
   expectedSnapshot?: string;
   /** Signals that the caller reassembles oversized interviews across `nextPartCursor` slices. */
   paged?: boolean;
+  /** Signals that the caller understands Schema 7 `imported` transcripts and HTML `stimuli`. */
+  v7?: boolean;
   partCursor?: ExportItemPartCursor;
 };
 export type ReadExportInterviewsReply = ResearcherReply<
@@ -657,7 +758,7 @@ export type StartSessionReply = Reply<
 
 export type TurnRequest =
   | { kind: 'opening' }
-  | { kind: 'answer'; messageId: string; text: string }
+  | { kind: 'answer'; messageId: string; text: string; stimulusEvents?: StimulusMilestoneEvent[] }
   | { kind: 'ask-again'; forSeq: number; requestId: string };
 
 /**
@@ -710,7 +811,19 @@ export type SessionPage = {
   /** Null when the version has no thank-you text in this language. */
   thankYou: string | null;
   researcherContact?: string;
+  /** Lightweight stimulus metadata for the session's pinned version; HTML content is never embedded here. */
+  stimulus?: ProtocolStimulus | null;
 };
+
+export type ReadParticipantStimulusInput = {
+  sessionDigest: string;
+  stimulusId: string;
+  now: number;
+};
+export type ReadParticipantStimulusReply = Reply<
+  | { status: 'found'; html: string; sha256: string }
+  | NotFound
+>;
 
 export type SessionStateInput = { sessionDigest: string; now: number };
 export type SessionStateReply = Reply<
@@ -764,6 +877,8 @@ export type MethodTypes = {
   readRevision: { input: ReadRevisionInput; reply: ReadRevisionReply };
   listRevisions: { input: ListRevisionsInput; reply: ListRevisionsReply };
   saveRevision: { input: SaveRevisionInput; reply: SaveRevisionReply };
+  putStudyStimulus: { input: PutStudyStimulusInput; reply: PutStudyStimulusReply };
+  readStudyStimulus: { input: ReadStudyStimulusInput; reply: ReadStudyStimulusReply };
   deleteStudy: { input: DeleteStudyInput; reply: DeleteStudyReply };
   setCollecting: { input: SetCollectingInput; reply: SetCollectingReply };
   countInProgress: { input: CountInProgressInput; reply: CountInProgressReply };
@@ -773,6 +888,7 @@ export type MethodTypes = {
   revokeLink: { input: RevokeLinkInput; reply: RevokeLinkReply };
   listInterviews: { input: ListInterviewsInput; reply: ListInterviewsReply };
   readInterview: { input: ReadInterviewInput; reply: ReadInterviewReply };
+  importInterview: { input: ImportInterviewInput; reply: ImportInterviewReply };
   searchInterviews: { input: SearchInterviewsInput; reply: SearchInterviewsReply };
   deleteInterview: { input: DeleteInterviewInput; reply: DeleteInterviewReply };
   listReadings: { input: ListReadingsInput; reply: ListReadingsReply };
@@ -797,6 +913,7 @@ export type MethodTypes = {
   finishSession: { input: FinishSessionInput; reply: FinishSessionReply };
   leaveSession: { input: LeaveSessionInput; reply: LeaveSessionReply };
   sessionState: { input: SessionStateInput; reply: SessionStateReply };
+  readParticipantStimulus: { input: ReadParticipantStimulusInput; reply: ReadParticipantStimulusReply };
   admitTranscription: { input: AdmitTranscriptionInput; reply: AdmitTranscriptionReply };
 };
 export type MethodName = keyof MethodTypes;
@@ -844,6 +961,8 @@ export const METHODS = {
   readRevision: { ...read, action: 'see', inject: 'actor' },
   listRevisions: { ...read, action: 'see', inject: 'now' },
   saveRevision: { ...write, action: 'collect', inject: 'now' },
+  putStudyStimulus: { ...write, action: 'collect', inject: 'now', rpcExposed: false },
+  readStudyStimulus: { ...read, action: 'see', inject: 'actor', rpcExposed: false },
   deleteStudy: { ...write, action: 'delete-study', inject: 'now' },
   setCollecting: { ...write, action: 'collect', inject: 'now' },
   countInProgress: { ...read, action: 'see', inject: 'now' },
@@ -853,6 +972,7 @@ export const METHODS = {
   revokeLink: { ...write, action: 'collect', inject: 'now' },
   listInterviews: { ...read, action: 'see', inject: 'actor' },
   readInterview: { ...read, action: 'see', inject: 'actor' },
+  importInterview: { ...write, action: 'collect', inject: 'now' },
   searchInterviews: { ...read, action: 'see', inject: 'actor' },
   deleteInterview: { ...write, action: 'delete-interview', inject: 'now' },
   listReadings: { ...read, action: 'see', inject: 'actor' },
@@ -877,6 +997,7 @@ export const METHODS = {
   finishSession: { audience: 'participant', writes: true, operationClass: 'participant-session' },
   leaveSession: { audience: 'participant', writes: true, operationClass: 'participant-session' },
   sessionState: { audience: 'participant', writes: false, operationClass: 'read' },
+  readParticipantStimulus: { audience: 'participant', writes: false, operationClass: 'read' },
   admitTranscription: { audience: 'participant', writes: true, operationClass: 'participant-session' },
 } as const satisfies { [M in MethodName]: MethodDefinition<M> };
 

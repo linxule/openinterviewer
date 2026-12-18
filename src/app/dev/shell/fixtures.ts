@@ -263,7 +263,7 @@ const scriptedTurn: RequestPracticeTurn = async ({ protocol: words, turns }) => 
   const asked = turns.filter((turn) => turn.role === 'interviewer').length;
   const prompts = [
     'Thank you for taking part. To begin, could you tell me a little about your work?',
-    ...words.guide.flatMap((item) => (item.kind === 'question' ? [item.text] : [])),
+    ...words.guide.flatMap((item) => (item.kind === 'question' || item.kind === 'aspect' ? [item.text] : [])),
   ];
   return {
     status: 'reply',
@@ -360,6 +360,7 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
 
   const interviews: ResearcherPorts['interviews'] = {
     ...forwarded,
+    importInterview: async (input) => readable(input.studyId)?.interviews.importInterview(input) ?? notFound,
     addCode,
   };
 

@@ -42,11 +42,64 @@ Both night shifts.`);
     expect(now.split('\n')).toEqual([
       'Already asked or covered: opening',
       'Main questions not yet asked: set-aside',
+      'Aspects still to explore: none',
       'Closing questions not yet asked: closing, feedback',
       'Required profile items still pending: role',
       'You meant to come back to: 2',
       'Elapsed: 7 min since consent. Participant answers so far: 2.',
     ]);
+  });
+
+  it('tracks aspect items separately from main questions and prompts a single-turn transition once the last aspect is addressed', () => {
+    const aspectStudy = makeProtocol({
+      guide: [
+        { id: 'opening', kind: 'opening', text: 'Invite them to describe their own situation', probes: [] },
+        { id: 'workload', kind: 'aspect', text: 'How their workload changed', probes: [] },
+        { id: 'triage', kind: 'aspect', text: 'How they decide what to set aside', probes: [] },
+        { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add', probes: [] },
+      ],
+    });
+    const afterOpening = input([asked(1, ['opening']), answer(2, 'Our workload doubled.')], { protocol: aspectStudy });
+    expect(afterOpening).toContain('Main questions not yet asked: none');
+    expect(afterOpening).toContain('Aspects still to explore: workload, triage');
+    expect(afterOpening).not.toContain('All main guide questions are covered.');
+    expect(afterOpening).toContain(
+      'If the latest answer finishes addressing every remaining aspect (workload, triage), include them in covered, ask the next closing question now (closing) with asks set to "closing", and set next to "continue" in this same reply.',
+    );
+
+    const lastAspectOnly = input([
+      asked(1, ['opening']),
+      answer(2, 'Our workload doubled.'),
+      asked(3, ['workload']),
+      answer(4, 'I dropped the weekly newsletter.'),
+    ], { protocol: aspectStudy });
+    expect(lastAspectOnly).toContain('Aspects still to explore: triage');
+    expect(lastAspectOnly).toContain(
+      'If the latest answer finishes addressing every remaining aspect (triage), include it in covered, ask the next closing question now (closing) with asks set to "closing", and set next to "continue" in this same reply.',
+    );
+
+    // Without closing items, finishing the last aspect instructs ending directly in the same reply.
+    const noClosing = makeProtocol({ guide: aspectStudy.guide.slice(0, 3) });
+    const lastAspectNoClosing = input([
+      asked(1, ['opening']),
+      answer(2, 'Our workload doubled.'),
+      asked(3, ['workload']),
+      answer(4, 'I dropped the weekly newsletter.'),
+    ], { protocol: noClosing });
+    expect(lastAspectNoClosing).toContain(
+      'If the latest answer finishes addressing every remaining aspect (triage), include it in covered, write a brief, natural farewell, and set next to "end" in this same reply.',
+    );
+
+    // If an aspect was marked covered on the previous turn without yet asking closing, go directly to closing (no extra follow-up prompt).
+    const allAspectsCovered = input([
+      asked(1, ['opening']),
+      answer(2, 'Our workload doubled.'),
+      asked(3, ['workload', 'triage']),
+      answer(4, 'Nothing more on that.'),
+    ], { protocol: aspectStudy });
+    expect(allAspectsCovered).toContain('All main guide questions are covered.');
+    expect(allAspectsCovered).toContain('Ask the next closing question now (closing) and set next to "continue" so the participant can answer it.');
+    expect(allAspectsCovered).not.toContain('essential follow-up');
   });
 
   it('counts no answers at the opening and does not invent an elapsed time', () => {
@@ -114,5 +167,50 @@ describe('reserving space for the closing and the farewell', () => {
     expect(done).toContain(CLOSE_STATE);
     expect(done).toMatch(/farewell now and set next to "end"/i);
     expect(done).not.toMatch(/ask the next closing question now/i);
+  });
+});
+
+describe('prototype stimulus context and milestone observations', () => {
+  it('includes the configured stimulus title and task in STUDY and appends STIMULUS OBSERVATIONS to NOW when events exist', () => {
+    const withStimulus = makeProtocol({
+      stimulus: {
+        title: 'Handover prototype',
+        task: 'Try reassigning the two flagged night tasks.',
+        source: { kind: 'html', stimulusId: 'stim-1', sha256: 'a'.repeat(64) },
+      },
+    });
+    const prompt = buildInterviewerPrompt({
+      protocol: withStimulus,
+      language: 'en',
+      turns: [asked(1, ['opening']), answer(2, 'I clicked reassign but paused on the warning.')],
+      stimulusEvents: [
+        { kind: 'ready', label: 'Opened handover board', detail: null, atMs: 1200 },
+        { kind: 'stuck', label: 'Paused on escalation dialog', detail: '18s before cancel', atMs: 19400 },
+      ],
+    });
+    expect(prompt.system).toContain('Stimulus: Handover prototype — Try reassigning the two flagged night tasks.');
+    const [, nowSection] = prompt.input.split('\n\nNOW\n');
+    expect(nowSection).toContain('STIMULUS OBSERVATIONS');
+    expect(nowSection).toContain('- (ready) Opened handover board');
+    expect(nowSection).toContain('- (stuck) Paused on escalation dialog: 18s before cancel');
+  });
+
+  it('omits STIMULUS OBSERVATIONS when no events were recorded or when the protocol has no stimulus', () => {
+    const empty = buildInterviewerPrompt({
+      protocol,
+      language: 'en',
+      turns: [asked(1, ['opening']), answer(2, 'No prototype used.')],
+      stimulusEvents: [],
+    });
+    expect(empty.input).not.toContain('STIMULUS OBSERVATIONS');
+
+    const stimulusFree = buildInterviewerPrompt({
+      protocol,
+      language: 'en',
+      turns: [asked(1, ['opening']), answer(2, 'No prototype configured.')],
+      stimulusEvents: [{ kind: 'action', label: 'Injected milestone', detail: null, atMs: 500 }],
+    });
+    expect(stimulusFree.input).not.toContain('STIMULUS OBSERVATIONS');
+    expect(stimulusFree.input).not.toContain('Injected milestone');
   });
 });

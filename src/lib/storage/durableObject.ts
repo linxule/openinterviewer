@@ -129,16 +129,31 @@ export function mintParticipantLinkCode(): string {
 
 type RpcCall = <T>(method: string, input: unknown, onFailure: T, accept: (value: unknown) => boolean) => Promise<T>;
 
-function rpcCaller(config: DurableWorkspaceConfig): RpcCall {
+function stubFor(config: DurableWorkspaceConfig): () => WorkspaceStub {
   // A fresh stub per operation: a stub that has seen exceptions can be broken.
-  function stub(): WorkspaceStub {
+  return function stub(): WorkspaceStub {
     const namespace = config.namespace as NamespaceLike;
     if (config.jurisdiction) {
       if (typeof namespace.jurisdiction !== 'function') throw new Error('Workspace namespace has no jurisdiction support');
       return namespace.jurisdiction(config.jurisdiction).getByName(config.workspaceId);
     }
     return namespace.getByName(config.workspaceId);
-  }
+  };
+}
+
+function isMissingRpcMethod(error: unknown, method: string): boolean {
+  if (!(error instanceof TypeError)) return false;
+  const message = error.message;
+  return (
+    message.includes(`"${method}"`)
+    || message.includes(`'${method}'`)
+    || message.includes(`${method} is not a function`)
+    || message.includes('does not implement the method')
+  );
+}
+
+function rpcCaller(config: DurableWorkspaceConfig): RpcCall {
+  const stub = stubFor(config);
 
   /**
    * `onFailure` answers a thrown RPC and any reply `accept` refuses. A refused
@@ -289,6 +304,8 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   readRevision: researcherReplies<Methods.ReadRevisionReply>({ found: true }),
   listRevisions: researcherReplies<Methods.ListRevisionsReply>({ revisions: true }),
   saveRevision: researcherReplies<Methods.SaveRevisionReply>({ saved: true, stale: true, 'key-reused': true }),
+  putStudyStimulus: researcherReplies<Methods.PutStudyStimulusReply>({ stored: true, 'too-large': true }),
+  readStudyStimulus: researcherReplies<Methods.ReadStudyStimulusReply>({ found: true }),
   deleteStudy: researcherReplies<Methods.DeleteStudyReply>({ deleted: true }),
   setCollecting: researcherReplies<Methods.SetCollectingReply>({ set: true }),
   countInProgress: researcherReplies<Methods.CountInProgressReply>({ counted: true }),
@@ -298,6 +315,7 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   revokeLink: researcherReplies<Methods.RevokeLinkReply>({ revoked: true }),
   listInterviews: researcherReplies<Methods.ListInterviewsReply>({ interviews: true }),
   readInterview: researcherReplies<Methods.ReadInterviewReply>({ found: true }),
+  importInterview: researcherReplies<Methods.ImportInterviewReply>({ imported: true, 'key-reused': true }),
   searchInterviews: researcherReplies<Methods.SearchInterviewsReply>({ matches: true }),
   deleteInterview: researcherReplies<Methods.DeleteInterviewReply>({ deleted: true }),
   listReadings: researcherReplies<Methods.ListReadingsReply>({ readings: true }),
@@ -327,6 +345,7 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   finishSession: openReplies<Methods.FinishSessionReply>({ finished: true, 'already-ended': true, 'not-found': true }),
   leaveSession: openReplies<Methods.LeaveSessionReply>({ deleted: true, 'already-ended': true, 'not-found': true }),
   sessionState: openReplies<Methods.SessionStateReply>({ open: true, ended: true, 'not-found': true }),
+  readParticipantStimulus: openReplies<Methods.ReadParticipantStimulusReply>({ found: true, 'not-found': true }),
   admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, 'not-offered': true, limited: true, ended: true, 'not-found': true }),
 };
 
@@ -345,6 +364,7 @@ const CREATE_LINK_OBJECT_REPLY = researcherReplies<CreateLinkObjectReply>({
  * table. The object never sees a link's code or a budget's raw key.
  */
 export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): WorkspaceMethods {
+  const openStub = stubFor(config);
   const call = rpcCaller(config);
   const unavailable = { status: 'unavailable' } as const;
   const ambiguous = { status: 'ambiguous' } as const;
@@ -394,11 +414,44 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
   return {
     ...each,
 
+    async saveRevision(input) {
+      // Deploy skew (New Worker -> Old 6.3 DO): an older DO's `saveRevision` projected away
+      // `protocol.stimulus` and committed `{ status: 'saved' }`. Routing non-null stimulus saves
+      // through `saveRevisionV7` fails with a missing-method `TypeError` before the old DO runs.
+      const hasStimulus =
+        input.protocol !== null
+        && typeof input.protocol === 'object'
+        && input.protocol.stimulus !== undefined
+        && input.protocol.stimulus !== null;
+      if (!hasStimulus) return send('saveRevision', input);
+      let result: unknown;
+      try {
+        const target = openStub();
+        if (typeof target.saveRevisionV7 !== 'function') return unavailable;
+        result = await target.saveRevisionV7(input);
+      } catch (error) {
+        return isMissingRpcMethod(error, 'saveRevisionV7') ? unavailable : ambiguous;
+      }
+      if (acceptMethod('saveRevision', input)(result)) return result as Methods.SaveRevisionReply;
+      logRequestEvent({ event: 'workspace.store', operation: 'saveRevisionV7', reason: 'unknown-outcome' });
+      return ambiguous;
+    },
+
+    async readInterview(input) {
+      const reply = await send('readInterview', input);
+      if (reply.status !== 'found') return reply;
+      return Array.isArray(reply.people) ? reply : { ...reply, people: [] };
+    },
+
+    async readExportInterviews(input) {
+      return send('readExportInterviews', { ...input, v7: true });
+    },
+
     async readExportStudy(input) {
       if (input.cursor !== undefined || input.verifyOnly === true) {
-        return send('readExportStudy', input);
+        return send('readExportStudy', { ...input, v7: true });
       }
-      const first = await send('readExportStudy', { ...input, paged: true });
+      const first = await send('readExportStudy', { ...input, paged: true, v7: true });
       if (first.status !== 'found' || first.nextCursor === undefined) {
         return first;
       }
@@ -408,6 +461,8 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
       const decisions = [...first.decisions];
       const memos = [...first.memos];
       const explorations = [...first.explorations];
+      const stimuli = [...(first.stimuli ?? [])];
+      let hasStimuliField = first.stimuli !== undefined;
       let prevCursor = first.nextCursor;
 
       for (let step = 0; step < 512; step += 1) {
@@ -416,6 +471,7 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
           studyId: input.studyId,
           expectedSnapshot: first.snapshot,
           paged: true,
+          v7: true,
           cursor: prevCursor,
         });
         if (next.status !== 'found') return next;
@@ -424,6 +480,10 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         decisions.push(...next.decisions);
         memos.push(...next.memos);
         explorations.push(...next.explorations);
+        if (next.stimuli !== undefined) {
+          hasStimuliField = true;
+          stimuli.push(...next.stimuli);
+        }
         if (next.nextCursor === undefined) {
           const { nextCursor: _omitted, ...base } = first;
           return {
@@ -433,15 +493,19 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
             decisions,
             memos,
             explorations,
+            ...(hasStimuliField ? { stimuli } : {}),
           };
         }
         const c = next.nextCursor;
+        const prevStim = prevCursor.stimulusOffset ?? 0;
+        const nextStim = c.stimulusOffset ?? 0;
         const advanced = (
           c.revisionAfter > prevCursor.revisionAfter
           || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset > prevCursor.crossCaseOffset)
           || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset > prevCursor.decisionOffset)
           || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset === prevCursor.decisionOffset && c.memoOffset > prevCursor.memoOffset)
           || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset === prevCursor.decisionOffset && c.memoOffset === prevCursor.memoOffset && c.explorationOffset > prevCursor.explorationOffset)
+          || (c.revisionAfter === prevCursor.revisionAfter && c.crossCaseOffset === prevCursor.crossCaseOffset && c.decisionOffset === prevCursor.decisionOffset && c.memoOffset === prevCursor.memoOffset && c.explorationOffset === prevCursor.explorationOffset && nextStim > prevStim)
         );
         if (!advanced) return unavailable;
         prevCursor = c;

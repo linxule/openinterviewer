@@ -3,9 +3,12 @@
 // compare-and-set on the version number, one idempotency key per body. For
 // tests and the development page; nothing in a production page imports it.
 
+import { utf8Bytes } from '@/lib/byteSize';
+import { sha256Hex } from '@/lib/digest';
 import type { Person } from '@/lib/people/types';
-import type { Protocol, StudyRevision } from '@/lib/protocol/types';
+import { MAX_STIMULUS_HTML_BYTES, type Protocol, type StudyRevision } from '@/lib/protocol/types';
 import type { RevisionSummary } from '@/lib/storage/methods';
+import type { ReadStudyStimulus, UploadStudyStimulus } from './stimulusApi';
 import type { StudyFound } from './store';
 import type { ProtocolPort } from './store';
 
@@ -20,6 +23,8 @@ export interface MemoryStudy {
   interviews?: Record<number, { interviews: number; inProgress: number }>;
   /** Idempotency keys already used, with the version each saved and the body it carried. */
   keys?: Record<string, { revision: number; body: string }>;
+  /** Stored HTML stimuli by stimulusId, for tests and /dev/protocol. */
+  stimuli?: Record<string, { sha256: string; html: string; byteLength: number }>;
 }
 
 export interface StudyHolder {
@@ -137,6 +142,43 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
     async readRevision({ studyId, revision }) {
       const found = known(studyId) ? holder.get().revisions.find((candidate) => candidate.revision === revision) : undefined;
       return found ? { status: 'found', revision: found, people: peopleFor([found]) } : { status: 'not-found' };
+    },
+  };
+}
+
+/** In-memory HTML prototype upload and read handlers paired with a `StudyHolder`. */
+export function memoryStimulusHandlers(holder: StudyHolder): {
+  uploadStimulus: UploadStudyStimulus;
+  readStimulus: ReadStudyStimulus;
+} {
+  return {
+    async uploadStimulus(studyId, html) {
+      const study = holder.get();
+      if (study.studyId !== studyId || study.revisions.length === 0) return { status: 'not-found' };
+      if (typeof html !== 'string' || html.trim() === '') return { status: 'invalid' };
+      const byteLength = utf8Bytes(html);
+      if (byteLength > MAX_STIMULUS_HTML_BYTES) return { status: 'too-large' };
+      const sha256 = await sha256Hex(html);
+      const existing = Object.entries(study.stimuli ?? {}).find(([, entry]) => entry.sha256 === sha256);
+      if (existing) {
+        return { status: 'stored', stimulusId: existing[0], sha256, byteLength: existing[1].byteLength };
+      }
+      const stimulusId = `stim-${sha256.slice(0, 32)}`;
+      holder.set({
+        ...study,
+        stimuli: {
+          ...study.stimuli,
+          [stimulusId]: { sha256, html, byteLength },
+        },
+      });
+      return { status: 'stored', stimulusId, sha256, byteLength };
+    },
+    async readStimulus(studyId, stimulusId) {
+      const study = holder.get();
+      if (study.studyId !== studyId) return { status: 'not-found' };
+      const found = study.stimuli?.[stimulusId];
+      if (!found) return { status: 'not-found' };
+      return { status: 'found', stimulusId, html: found.html, sha256: found.sha256, byteLength: found.byteLength };
     },
   };
 }

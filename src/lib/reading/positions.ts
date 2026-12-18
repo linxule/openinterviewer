@@ -19,7 +19,9 @@ function v5Position(message: unknown): TranscriptTurn {
  * object looks for it.
  */
 export function positionsOf(transcript: Transcript): TranscriptTurn[] {
-  if (transcript.kind === 'turns') return transcript.turns.map(({ role, text }) => ({ role, text }));
+  if (transcript.kind === 'turns' || transcript.kind === 'imported') {
+    return transcript.turns.map(({ role, text }) => ({ role, text }));
+  }
   const messages: unknown = transcript.kind === 'v5' ? transcript.record.transcript : [];
   return Array.isArray(messages) ? messages.map(v5Position) : [];
 }

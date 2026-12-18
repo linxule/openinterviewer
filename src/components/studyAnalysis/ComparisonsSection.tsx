@@ -254,7 +254,7 @@ export function ComparisonsSection({
       pendingCreateRef.current = null;
       const questions = reply.protocol.guide
         .filter((item): item is Exclude<Protocol['guide'][number], { kind: 'profile' }> => item.kind !== 'profile')
-        .filter((item) => item.kind === 'question')
+        .filter((item) => item.kind === 'question' || item.kind === 'aspect')
         .map((item) => item.text);
       setFollowupDraft({
         patternKey: key,

@@ -18,7 +18,26 @@ export type MemosPort = Port<'listMemos' | 'addMemo' | 'editMemo' | 'deleteMemo'
 
 export type PassagesPort = Port<'listReadings' | 'addPassage' | 'addCode' | 'setDecision' | 'requestReading'>;
 
-export type InterviewsPort = MemosPort & PassagesPort & Port<'listInterviews' | 'readInterview' | 'deleteInterview' | 'searchInterviews'>;
+export type InterviewsPort = MemosPort & PassagesPort & Port<'listInterviews' | 'readInterview' | 'importInterview' | 'deleteInterview' | 'searchInterviews'>;
+
+const unavailable = async () => ({ status: 'unavailable' as const });
+
+export const UNSERVED_INTERVIEWS_PORT: InterviewsPort = {
+  listInterviews: unavailable,
+  searchInterviews: unavailable,
+  readInterview: unavailable,
+  importInterview: unavailable,
+  deleteInterview: unavailable,
+  listReadings: unavailable,
+  requestReading: unavailable,
+  addPassage: unavailable,
+  addCode: unavailable,
+  setDecision: unavailable,
+  listMemos: unavailable,
+  addMemo: unavailable,
+  editMemo: unavailable,
+  deleteMemo: unavailable,
+};
 
 /** The study as the shell read it once for all of its places: the study, its current version and the people that reply names. */
 export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;

@@ -83,6 +83,7 @@ export const OPENROUTER_MODELS: AIModelOption[] = [
   { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', desc: 'Cost-efficient' },
   { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', desc: 'Balanced capability and speed' },
   { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', desc: 'Fastest and lowest cost' },
+  { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon', desc: 'Balanced Gemini 4 capability and speed' },
   { id: 'google/gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', desc: 'Fastest Gemini 4 model' },
   { id: 'anthropic/claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Previous Sonnet' },
   { id: 'anthropic/claude-opus-5', label: 'Claude Opus 5', desc: 'Previous Opus' },
@@ -90,7 +91,7 @@ export const OPENROUTER_MODELS: AIModelOption[] = [
 ];
 
 // Default models for each provider
-export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
 export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
 export const DEFAULT_OPENAI_MODEL = 'gpt-6.2-sol';
 export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-6.2-sol';

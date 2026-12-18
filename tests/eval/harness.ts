@@ -7,7 +7,7 @@ import { classifySmokeFailure } from '../smoke/smokeFailure';
 import { answerTurn, greet, InterviewState, interviewerAdapter, pastInputLimit } from './interviewer';
 import { parseParticipantReply, participantMessages, participantModel, participantPrompt, SIDE_CHANNEL } from './participant';
 import { evalStudy } from './study';
-import type { ConversationRecord, ModelChoice, Persona, Role, RunRecord, Turn } from './types';
+import type { ConversationRecord, EvalGuideMode, ModelChoice, Persona, Role, RunRecord, Turn } from './types';
 import { recordingWire } from './wire';
 
 export interface EvalSetup {
@@ -24,6 +24,8 @@ export interface EvalSetup {
   followUpLimit: number | null;
   /** Conversations per persona; each is a separate sample from both models. */
   repeats: number;
+  /** Whether the synthetic study's main guide items are questions or aspects; defaults to 'questions'. */
+  guideMode?: EvalGuideMode;
   personas: readonly Persona[];
   keys: Record<Role, string>;
   /** Where each role's requests go for one persona's conversation. */
@@ -47,7 +49,7 @@ function failureLabel(error: unknown): string {
 
 async function runConversation(persona: Persona, repeat: number, setup: EvalSetup): Promise<ConversationRecord> {
   const wire = recordingWire(setup.transport(persona), hiddenText(persona));
-  const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions);
+  const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions, setup.guideMode ?? 'questions');
   const state = new InterviewState(study, CLOCK, setup);
   const turns: Turn[] = [];
   const stopIds = new Set(persona.moments.filter((moment) => moment.kind === 'stop').map((moment) => moment.id));
@@ -108,6 +110,7 @@ export async function runEval(setup: EvalSetup): Promise<RunRecord> {
     addedInstructions: setup.addedInstructions,
     followUpLimit: setup.followUpLimit,
     repeats: setup.repeats,
+    guideMode: setup.guideMode ?? 'questions',
     personas: [...setup.personas],
     conversations,
   };

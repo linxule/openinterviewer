@@ -29,7 +29,7 @@ export function DevInterviews({ study, as, number }: { study: StudyName; as: As;
       </div>
       <Page className="pb-24 pt-6">
         {number === null
-          ? <InterviewsList frame={shell.frame} port={port} href={href} />
+          ? <InterviewsList frame={shell.frame} defaultLanguage={shell.found.current.protocol.languages[0]} port={port} href={href} />
           : <InterviewPage {...shell} port={port} href={href} number={number} />}
       </Page>
     </ResearcherScope>

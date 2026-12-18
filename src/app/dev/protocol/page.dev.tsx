@@ -93,6 +93,8 @@ function DevProtocol() {
           versionHref={versionHref}
           viewing={version}
           requestTurn={scriptedTurn}
+          uploadStimulus={study.uploadStimulus}
+          readStimulus={study.readStimulus}
         />
       </Page>
     </ResearcherScope>

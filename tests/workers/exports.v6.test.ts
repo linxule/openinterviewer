@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
+import { EXPORT_V6_MAX_PAGE_BYTES } from '../../cloudflare/workspace/exports';
+import { serializedBytes } from '../../src/lib/byteSize';
 import {
   createProjectExportZipStream,
   createProjectTranscriptsV2Stream,
@@ -1016,5 +1018,331 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     expect(manifest.counts.versions).toBe(81);
     expect(manifest.counts.interviews).toBe(1);
     expect(manifest.counts.memos).toBe(2_400);
+  });
+
+  it('exports imported field interviews, referenced HTML stimuli under stimulus/, and session_stimulus_events with plain provenance', async () => {
+    await seedWorkspace();
+    const stub = workspaceStub();
+    const client = methodsClient();
+
+    // Before any Schema 7 records exist on STUDY, an old 6.3 Worker (omitting `v7`) exports seamlessly.
+    expect((await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true })).status).toBe('found');
+    expect(
+      (await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true })).status,
+    ).toBe('page');
+
+    // Upload two HTML stimuli: one referenced by revision 2, one unreferenced draft.
+    const referencedHtml = '<!doctype html><html><body><h1>Handover prototype</h1></body></html>';
+    const putRef = await client.putStudyStimulus({ actor: EDITOR, studyId: STUDY, html: referencedHtml, now: T0 + 5 });
+    expect(putRef.status).toBe('stored');
+    if (putRef.status !== 'stored') throw new Error('expected stored');
+
+    const unrefPut = await client.putStudyStimulus({
+      actor: EDITOR,
+      studyId: STUDY,
+      html: '<!doctype html><html><body>Unused draft</body></html>',
+      now: T0 + 6,
+    });
+    expect(unrefPut.status).toBe('stored');
+    if (unrefPut.status !== 'stored') throw new Error('expected stored');
+
+    expect((await stub.saveRevision({
+      actor: OWNER,
+      studyId: STUDY,
+      expectedRevision: 1,
+      idempotencyKey: 'save-rev-2-with-html-stimulus',
+      protocol: makeProtocol({
+        name: 'Handover prototype study',
+        stimulus: {
+          title: 'Night board prototype',
+          task: 'Walk through flagging an unfinished ticket.',
+          source: { kind: 'html', stimulusId: putRef.stimulusId, sha256: putRef.sha256 },
+        },
+        reading: { focus: 'Read for prototype friction.', codebook: [CODE], language: 'en' },
+      }),
+      now: T0 + 10,
+    })).status).toBe('saved');
+
+    // Interview 1: 6.0 session with recorded session_stimulus_events.
+    const digest1 = 'digest-stim-export-1';
+    await sql(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES (?, ?, 'link-1', 2, 'en', ?, ?, ?, ?, 'concluded')`,
+      digest1, STUDY, T0 + 20, T0 + 35, T0 + 5_000, T0 + 40,
+    );
+    await sql(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+       VALUES ('iv-stim-1', ?, ?, ?, 1, ?, 'concluded')`,
+      STUDY, T0 + 20, T0 + 40, digest1,
+    );
+    await sql(
+      `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+       VALUES (?, 1, ?, 'interviewer', 'Try flagging a ticket and tell me how it feels.', null, ?),
+              (?, 2, ?, 'participant', 'The flag button was hidden behind the menu.', 'm-stim-2', null)`,
+      digest1,
+      T0 + 21,
+      JSON.stringify({
+        covered: ['opening'],
+        revisit: [],
+        profile: [],
+        concludes: true,
+        execution: { release: '6.0.0', model: 'gemini-4-hydrogen-001', routedProvider: null },
+      }),
+      digest1,
+      T0 + 30,
+    );
+    await sql(
+      `INSERT INTO session_stimulus_events (session_digest, for_seq, ord, at_ms, kind, label, detail)
+       VALUES (?, 2, 0, 1400, 'ready', 'Board loaded', NULL),
+              (?, 2, 1, 9200, 'stuck', 'Opened overflow menu twice', 'looking for flag action')`,
+      digest1,
+      digest1,
+    );
+    await sql(`UPDATE studies SET next_interview_number = 2 WHERE id = ?`, STUDY);
+
+    // Interview 2: imported human field interview with conductedAt, sourceLabel, and speaker labels.
+    const impReply = await client.importInterview({
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'import-field-01',
+      language: 'en',
+      conductedAt: T0 - 86_400_000,
+      sourceLabel: 'Ward B audio transcript',
+      turns: [
+        { role: 'interviewer', speaker: 'Dr. Lin', text: 'Walk me through the 06:00 handover.' },
+        { role: 'participant', speaker: 'Charge Nurse P4', text: 'We write unresolved escalations on the glass board.' },
+      ],
+      now: T0 + 50,
+    });
+    expect(impReply.status).toBe('imported');
+    if (impReply.status !== 'imported') throw new Error('expected imported');
+    expect(impReply.interview.number).toBe(2);
+
+    // Mark a person passage on the imported interview to verify span coordinates in Export v2.
+    expect((await stub.addPassage({
+      actor: OWNER,
+      interviewId: impReply.interview.id,
+      span: { turn: 2, start: 3, end: 31 },
+      code: { codeId: CODE.id },
+      now: T0 + 60,
+    })).status).toBe('added');
+
+    const exportStudy = await client.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(exportStudy.status).toBe('found');
+    if (exportStudy.status !== 'found') throw new Error('expected found');
+    expect(exportStudy.interviewCount).toBe(2);
+    expect(exportStudy.stimuli?.map((s) => s.id)).toEqual([putRef.stimulusId]);
+
+    // Deploy skew (Old 6.3 Worker -> New 6.4 DO): callers omitting `v7: true` fail closed with `unavailable`
+    // whenever a study holds HTML stimuli or imported interviews, rather than exporting an incomplete archive.
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true })).toEqual({
+      status: 'unavailable',
+    });
+    expect(
+      await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true }),
+    ).toEqual({ status: 'unavailable' });
+
+    // Also verify a study with ONLY an imported interview (and no HTML stimulus) refuses `!v7` callers.
+    expect(
+      (
+        await client.importInterview({
+          actor: OUTSIDER,
+          studyId: OTHER_STUDY,
+          idempotencyKey: 'other-study-only-import',
+          language: 'en',
+          turns: [{ role: 'participant', text: 'Imported without HTML stimulus.' }],
+          now: T0 + 65,
+        })
+      ).status,
+    ).toBe('imported');
+    expect(await stub.readExportStudy({ actor: OUTSIDER, studyId: OTHER_STUDY, paged: true })).toEqual({
+      status: 'unavailable',
+    });
+    expect(
+      await stub.readExportInterviews({ actor: OUTSIDER, studyId: OTHER_STUDY, cursor: null, maximum: 10, paged: true }),
+    ).toEqual({ status: 'unavailable' });
+    expect((await client.readExportStudy({ actor: OUTSIDER, studyId: OTHER_STUDY })).status).toBe('found');
+
+    const zipBytes = await readBytes(
+      createStudyExportZipStream({
+        port: exportPort(),
+        actor: READER,
+        found: exportStudy,
+        pageSize: 1,
+      }),
+    );
+    const zip = await JSZip.loadAsync(zipBytes);
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as StudyExportManifest;
+    expect(manifest.complete).toBe(true);
+    expect(manifest.counts).toMatchObject({ interviews: 2, turns: 4, passages: 1 });
+
+    // Referenced HTML stimulus is written under stimulus/<id>.html and SHA-256-verified in manifest.json; unreferenced draft is excluded.
+    const stimPath = `stimulus/${putRef.stimulusId}.html`;
+    expect(await zip.file(stimPath)?.async('string')).toBe(referencedHtml);
+    expect(zip.file(`stimulus/${unrefPut.stimulusId}.html`)).toBeNull();
+    for (const entry of manifest.files) {
+      const bytes = await zip.file(entry.name)!.async('uint8array');
+      expect(bytes.byteLength).toBe(entry.bytes);
+      expect(sha256Hex(bytes)).toBe(entry.sha256);
+    }
+    expect(manifest.files.some((f) => f.name === stimPath)).toBe(true);
+    expect(await zip.file('instructions/version-2.md')!.async('string')).toContain(stimPath);
+    expect(await zip.file('README.md')!.async('string')).toContain(
+      'participant-reported prototype milestones (`stimulusEvents`)',
+    );
+
+    // JSONL records stimulusEvents on Interview 1 and plain imported provenance + speaker labels on Interview 2.
+    const jsonl = (await zip.file('interviews.jsonl')!.async('string')).trim().split('\n').map((l) => JSON.parse(l));
+    expect(jsonl).toHaveLength(2);
+    expect(jsonl[0].stimulusEvents).toEqual([
+      { turn: 2, kind: 'ready', label: 'Board loaded', detail: null, atMs: 1400 },
+      { turn: 2, kind: 'stuck', label: 'Opened overflow menu twice', detail: 'looking for flag action', atMs: 9200 },
+    ]);
+    expect(jsonl[0].turns[1].stimulusEvents).toHaveLength(2);
+
+    expect(jsonl[1].interview).toMatchObject({
+      number: 2,
+      format: 'imported',
+      version: null,
+      ending: null,
+      endingLabel: 'imported',
+      acceptedAt: null,
+      startedAt: new Date(T0 - 86_400_000).toISOString(),
+      completedAt: new Date(T0 - 86_400_000).toISOString(),
+    });
+    expect(jsonl[1].imported).toMatchObject({
+      by: idOf(EDITOR),
+      byName: 'editor',
+      conductedAt: new Date(T0 - 86_400_000).toISOString(),
+      sourceLabel: 'Ward B audio transcript',
+    });
+    expect(jsonl[1].turns.map((t: { role: string; speaker: string | null }) => [t.role, t.speaker])).toEqual([
+      ['interviewer', 'Dr. Lin'],
+      ['participant', 'Charge Nurse P4'],
+    ]);
+
+    // transcripts.md renders plain imported header and speaker labels with no fake version/consent/model lines.
+    const transcriptsMd = await zip.file('transcripts.md')!.async('string');
+    const [, iv2Section] = transcriptsMd.split('## Interview 2');
+    expect(iv2Section).toContain('- Origin: imported');
+    expect(iv2Section).toContain('- Imported by: editor');
+    expect(iv2Section).toContain('- Source: Ward B audio transcript');
+    expect(iv2Section).toContain('#### Turn 1 · Interviewer (Dr. Lin)');
+    expect(iv2Section).toContain('#### Turn 2 · Participant (Charge Nurse P4)');
+    expect(iv2Section).not.toContain('- Version:');
+    expect(iv2Section).not.toContain('- Consent accepted:');
+    expect(iv2Section).not.toContain('- Requested interviewer model:');
+
+    // CSVs include imported columns and speaker column.
+    const interviewsCsv = await zip.file('interviews.csv')!.async('string');
+    expect(interviewsCsv).toContain('imported_by_name');
+    expect(interviewsCsv).toContain('Ward B audio transcript');
+    const turnsCsv = await zip.file('turns.csv')!.async('string');
+    expect(turnsCsv).toContain('Dr. Lin');
+    expect(turnsCsv).toContain('Charge Nurse P4');
+
+    // Importing another interview invalidates the earlier snapshot.
+    expect((await client.importInterview({
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'import-field-02',
+      language: 'en',
+      turns: [{ role: 'participant', text: 'Second field note.' }],
+      now: T0 + 150,
+    })).status).toBe('imported');
+    expect(await client.readExportStudy({ actor: READER, studyId: STUDY, expectedSnapshot: exportStudy.snapshot })).toEqual({
+      status: 'changed',
+    });
+
+    // Deleting the study cleans up imported_interviews, imported_turns, study_stimuli, and session_stimulus_events cleanly.
+    expect(await stub.deleteStudy({ actor: OWNER, studyId: STUDY, now: T0 + 200 })).toEqual({ status: 'deleted' });
+    await sweep();
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('includes session_stimulus_events bytes in buildBoundedInterviewSlice so short turns with heavy events stay within EXPORT_V6_MAX_PAGE_BYTES', async () => {
+    await seedWorkspace();
+    const stub = workspaceStub();
+    const client = methodsClient();
+    const digest = 'a'.repeat(64);
+    const turnCount = 1_200;
+    const eventsPerTurn = 14;
+    const label = 'L'.repeat(140);
+    const detail = 'D'.repeat(360);
+
+    await inObject((ws) => {
+      ws.storage.transactionSync(() => {
+        ws.sql.exec(
+          `INSERT INTO participant_links (id, study_id, created_at, label) VALUES ('link-heavy-1', ?, ?, 'Heavy link')`,
+          STUDY, T0 + 5,
+        );
+        ws.sql.exec(
+          `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+           VALUES (?, ?, 'link-heavy-1', 1, 'en', ?, ?, ?, ?, 'concluded')`,
+          digest, STUDY, T0 + 10, T0 + 20, T0 + 5_000, T0 + 25,
+        );
+        ws.sql.exec(
+          `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+           VALUES ('iv-heavy-events-1', ?, ?, ?, 1, ?, 'concluded')`,
+          STUDY, T0 + 10, T0 + 25, digest,
+        );
+        ws.sql.exec(`UPDATE studies SET next_interview_number = 2 WHERE id = ?`, STUDY);
+        for (let seq = 1; seq <= turnCount; seq += 1) {
+          ws.sql.exec(
+            `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json)
+             VALUES (?, ?, ?, 'participant', 'ok', ?, null)`,
+            digest, seq, T0 + 10 + seq, `m-${seq}`,
+          );
+          for (let ord = 0; ord < eventsPerTurn; ord += 1) {
+            ws.sql.exec(
+              `INSERT INTO session_stimulus_events (session_digest, for_seq, ord, at_ms, kind, label, detail)
+               VALUES (?, ?, ?, ?, 'action', ?, ?)`,
+              digest, seq, ord, ord * 100, label, detail,
+            );
+          }
+        }
+      });
+    });
+
+    // Unpaged callers cannot receive >8 MiB of events in a single slice and fail closed with `unavailable`.
+    expect(
+      await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, v7: true }),
+    ).toEqual({ status: 'unavailable' });
+
+    // Paged callers receive strictly bounded slices via `nextPartCursor`.
+    const firstPage = await stub.readExportInterviews({
+      actor: READER,
+      studyId: STUDY,
+      cursor: null,
+      maximum: 10,
+      paged: true,
+      v7: true,
+    });
+    expect(firstPage.status).toBe('page');
+    if (firstPage.status !== 'page') throw new Error('expected page');
+    expect(firstPage.nextPartCursor).toBeDefined();
+    expect(serializedBytes(firstPage)).toBeLessThanOrEqual(EXPORT_V6_MAX_PAGE_BYTES + 262_144);
+
+    // Full streaming ZIP reassembles every turn and every stimulus event losslessly.
+    const found = await client.readExportStudy({ actor: READER, studyId: STUDY });
+    if (found.status !== 'found') throw new Error('expected found');
+    const zipBytes = await readBytes(
+      createStudyExportZipStream({
+        port: exportPort(),
+        actor: READER,
+        found,
+      }),
+    );
+    const zip = await JSZip.loadAsync(zipBytes);
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as StudyExportManifest;
+    expect(manifest.complete).toBe(true);
+    expect(manifest.counts.turns).toBe(turnCount);
+    const [exportedIv] = (await zip.file('interviews.jsonl')!.async('string'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { turns: unknown[]; stimulusEvents: unknown[] });
+    expect(exportedIv.turns).toHaveLength(turnCount);
+    expect(exportedIv.stimulusEvents).toHaveLength(turnCount * eventsPerTurn);
+    expect(await restoreRefuses()).toEqual({});
   });
 });

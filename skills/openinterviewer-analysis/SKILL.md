@@ -1,11 +1,13 @@
 ---
 name: openinterviewer-analysis
-description: Analyze OpenInterviewer interviews and comparisons. Use to locate participant words, read or request a reading, mark and code passages, record decisions or memos, ask across transcripts, draft a follow-up or read Export v2.
+description: Analyze OpenInterviewer interviews and comparisons. Use to import human transcripts, locate participant words, read or request a reading, mark and code passages, record decisions or memos, ask across transcripts, draft a follow-up or read Export v2.
 ---
 
 # Work from the participant’s words
 
-`oi.interviews.list({studyId})` gives each kept interview’s number and ID. Read the transcript by **number**; use the **ID** for its readings, passages and memos. A current transcript contains turns; an upgraded interview may carry the original v5 record. Search a phrase with `searchInterviews` and pass its `next` as `afterNumber`.
+`oi.interviews.list({studyId})` gives each kept interview’s number and ID. Read the transcript by **number**; use the **ID** for its readings, passages and memos. A current transcript contains turns (`kind: 'turns'`); an imported human or field transcript has `kind: 'imported'` (with `people` resolving `importedBy`); an upgraded interview may carry the original v5 record. Search a phrase with `searchInterviews` and pass its `next` as `afterNumber`.
+
+Import a human-conducted or field transcript with `oi.interviews.import` (`importInterview`): send `studyId`, `idempotencyKey`, `language` (`en`, `zh`, `fr`, `ja`, `ko` or `es`), `turns` (`[{ role: 'interviewer' | 'participant', text, speaker? }]`, at least one `participant` turn, at most 20,000 UTF-16 characters per turn and 400,000 characters total), and optional `conductedAt` and `sourceLabel`. `/mcp` caps each JSON-RPC request body at `256 KiB`, so import larger transcripts through the workspace **Interviews** importer. `importInterview` is storage-only (`paid: false`), so batch imports in `execute` do not consume the paid-call cap, and replay-safe by `(studyId, idempotencyKey)` (`replayed: true` on identical retry, `key-reused` when altered or after deletion). Imported transcripts do not queue a reading automatically; call `oi.readings.request` (`requestReading`) with the returned `interview.id`, `expectedGeneration: 0` and an `idempotencyKey` when you want a model reading.
 
 `listReadings` returns all generations, their states, passages and researcher decisions. To request a new reading, send the observed `expectedGeneration` and an `idempotencyKey`. A queued run is not a finished reading. A model quotation with no located span is still its quotation; do not turn it into a located passage.
 

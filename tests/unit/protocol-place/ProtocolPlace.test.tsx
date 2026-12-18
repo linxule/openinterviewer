@@ -420,4 +420,28 @@ describe('the Protocol place', () => {
     expect(frameEl()).toHaveAttribute('data-ground', 'forest');
     expect(document.activeElement).toHaveTextContent('Discarded your unsaved changes.');
   });
+
+  it('adds an aspect to the interview guide, switches a question to an aspect, and saves both', async () => {
+    const { study } = open();
+    const guide = region('Interview guide');
+
+    fireEvent.click(within(guide).getByRole('button', { name: /Add to the guide/ }));
+    fireEvent.click(within(guide).getByRole('button', { name: 'Aspect' }));
+    fireEvent.change(within(guide).getByRole('textbox', { name: 'What to explore' }), {
+      target: { value: 'How teachers decide what to check by hand' },
+    });
+    fireEvent.click(within(guide).getByRole('button', { name: 'Done' }));
+
+    fireEvent.click(within(guide).getByRole('button', { name: /How did you first use AI in a lesson\?/ }));
+    fireEvent.click(within(guide).getByRole('radio', { name: 'Aspect' }));
+    expect(within(guide).getByRole('textbox', { name: 'What to explore' })).toHaveValue('How did you first use AI in a lesson?');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    const aspects = study.current().protocol.guide.filter((item) => item.kind === 'aspect');
+    expect(aspects.map((item) => item.kind === 'aspect' && item.text)).toEqual([
+      'How did you first use AI in a lesson?',
+      'How teachers decide what to check by hand',
+    ]);
+  });
 });

@@ -23,10 +23,10 @@ export interface Plan {
 }
 
 /** An upper bound: every conversation runs to the turn cap. */
-type PlanSetup = Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'> & Partial<Pick<EvalSetup, 'addedInstructions' | 'inputLimit'>>;
+type PlanSetup = Pick<EvalSetup, 'interviewer' | 'instructions' | 'maxTurns' | 'personas' | 'repeats'> & Partial<Pick<EvalSetup, 'addedInstructions' | 'inputLimit' | 'guideMode'>>;
 
 export function planRun(setup: PlanSetup): Plan {
-  const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions ?? null);
+  const study = evalStudy(setup.interviewer, setup.instructions, setup.addedInstructions ?? null, setup.guideMode ?? 'questions');
   const opening = buildInterviewerPrompt(new InterviewState(study, 0, setup).input());
   const prompt = opening.system.length + opening.input.length + JSON.stringify(interviewerReplySchema).length;
   const turns = setup.maxTurns;

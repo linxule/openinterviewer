@@ -7,6 +7,7 @@ import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Turn } from '@/lib/conversation/types';
 import type { Protocol } from '@/lib/protocol/types';
 import type { ProtocolProblem } from '@/lib/protocol/validate';
+import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
 
 /** A practice turn as the route takes it back: the interviewer's report travels with its words. */
 export type PracticeTurn =
@@ -21,6 +22,7 @@ export interface PracticeTurnInput {
   language: InterviewLanguage;
   turns: PracticeTurn[];
   minutesSinceStart: number;
+  stimulusEvents?: StimulusMilestoneEvent[];
 }
 
 export type PracticeReply =
@@ -40,13 +42,26 @@ function isReply(value: unknown): value is InterviewerPracticeReply {
     && typeof reply.concludes === 'boolean';
 }
 
-export const requestPracticeTurn: RequestPracticeTurn = async ({ studyId, protocol, language, turns, minutesSinceStart }) => {
+export const requestPracticeTurn: RequestPracticeTurn = async ({
+  studyId,
+  protocol,
+  language,
+  turns,
+  minutesSinceStart,
+  stimulusEvents,
+}) => {
   let response: Response;
   try {
     response = await fetch(`/api/studies/${encodeURIComponent(studyId)}/try`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ protocol, language, turns, minutesSinceStart }),
+      body: JSON.stringify({
+        protocol,
+        language,
+        turns,
+        minutesSinceStart,
+        ...(stimulusEvents && stimulusEvents.length > 0 ? { stimulusEvents } : {}),
+      }),
     });
   } catch {
     return { status: 'failed' };

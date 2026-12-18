@@ -51,17 +51,19 @@ export const S = {
   },
 
   /** "41 interviews: 37 complete, 4 kept unfinished." A 5.x interview's ending was never stored. */
-  interviews: ({ complete, unfinished, unknown }: { complete: number; unfinished: number; unknown: number }) => {
-    const total = complete + unfinished + unknown;
+  interviews: ({ complete, unfinished, imported, unknown }: { complete: number; unfinished: number; imported: number; unknown: number }) => {
+    const total = complete + unfinished + imported + unknown;
     if (total === 0) return 'No interviews yet.';
     const parts = [
       complete > 0 ? `${complete} complete` : null,
       unfinished > 0 ? `${unfinished} kept unfinished` : null,
+      imported > 0 ? `${imported} imported` : null,
       unknown > 0 ? `${unknown} ending unknown` : null,
     ].filter((part) => part !== null);
     if (parts.length === 1) {
-      if (total === 1) return `1 interview, ${complete ? 'complete' : unfinished ? 'kept unfinished' : 'ending unknown'}.`;
-      return `${total} interviews, all ${complete ? 'complete' : unfinished ? 'kept unfinished' : 'ending unknown'}.`;
+      const kind = complete ? 'complete' : unfinished ? 'kept unfinished' : imported ? 'imported' : 'ending unknown';
+      if (total === 1) return `1 interview, ${kind}.`;
+      return `${total} interviews, all ${kind}.`;
     }
     return `${total} interviews: ${parts.join(', ')}.`;
   },
@@ -91,6 +93,7 @@ export const S = {
     title: 'Latest interviews',
     all: 'All interviews',
     interview: (number: number) => `Interview ${number}`,
+    imported: 'Imported',
     /** A 5.x interview: how it ended was never stored. */
     endingUnknown: 'Ending unknown',
   },

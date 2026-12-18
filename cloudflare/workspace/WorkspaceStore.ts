@@ -11,7 +11,7 @@ import type { ModelChoice } from '../../src/lib/protocol/types';
 import { upgradeProtocol, type V5Transport } from '../../src/lib/protocol/upgrade';
 import { isProviderType, validBoundedText } from '../../src/lib/providerRegistry';
 import { applyMigrations, tableExists } from './migrate';
-import { MIGRATIONS, migrationChecksum } from './schema';
+import { MIGRATIONS, migrationChecksum, POST_CONVERSION_MIGRATIONS } from './schema';
 import {
   CONVERSION_VERSION,
   ConversionRefused,
@@ -154,7 +154,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
           defaultModel: inputs.defaultModel, transport: inputs.transport, readingLanguage: inputs.readingLanguage,
         } satisfies StoredConversionParams);
       }
-      if (applyMigrations(storage, [...MIGRATIONS, conversion]).status !== 'ready') return { status: 'schema-unsupported' };
+      if (applyMigrations(storage, [...MIGRATIONS, conversion, ...POST_CONVERSION_MIGRATIONS]).status !== 'ready') return { status: 'schema-unsupported' };
       // Catch up already-converted installations without rescanning their whole analysis history at every boot.
       // A recovery import keeps its original rows until epoch activation.
       if (!storage.kv.get(LEGACY_ANALYSIS_RETIRED) && readMeta(sql)?.maintenanceState !== 'recovery') {
@@ -335,6 +335,15 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async saveRevision(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
     return this.researcher('saveRevision', input, saveTarget, revisions.saveRevision);
   }
+  async saveRevisionV7(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
+    return this.saveRevision(input);
+  }
+  async putStudyStimulus(input: M.PutStudyStimulusInput): Promise<ObjectReply<'putStudyStimulus'>> {
+    return this.researcher('putStudyStimulus', input, study, revisions.putStudyStimulus);
+  }
+  async readStudyStimulus(input: M.ReadStudyStimulusInput): Promise<ObjectReply<'readStudyStimulus'>> {
+    return this.researcher('readStudyStimulus', input, study, revisions.readStudyStimulus);
+  }
   async deleteStudy(input: M.DeleteStudyInput): Promise<ObjectReply<'deleteStudy'>> {
     return this.researcher('deleteStudy', input, study, revisions.deleteStudy);
   }
@@ -370,6 +379,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   }
   async readInterview(input: M.ReadInterviewInput): Promise<ObjectReply<'readInterview'>> {
     return this.researcher('readInterview', input, study, conversation.readInterview);
+  }
+  async importInterview(input: M.ImportInterviewInput): Promise<ObjectReply<'importInterview'>> {
+    return this.researcher('importInterview', input, study, conversation.importInterview);
   }
   async searchInterviews(input: M.SearchInterviewsInput): Promise<ObjectReply<'searchInterviews'>> {
     return this.researcher('searchInterviews', input, study, transcript.searchInterviews);
@@ -451,6 +463,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   }
   async sessionState(input: M.SessionStateInput): Promise<ObjectReply<'sessionState'>> {
     return this.open(input, conversation.sessionState);
+  }
+  async readParticipantStimulus(input: M.ReadParticipantStimulusInput): Promise<ObjectReply<'readParticipantStimulus'>> {
+    return this.open(input, conversation.readParticipantStimulus);
   }
   async admitTranscription(input: M.AdmitTranscriptionInput): Promise<ObjectReply<'admitTranscription'>> {
     return this.open(input, conversation.admitTranscription);

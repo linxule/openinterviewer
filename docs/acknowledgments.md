@@ -4,6 +4,25 @@ OpenInterviewer grows through contributions, working forks and feedback from
 people conducting real research. Thank you for sharing what works, what is
 missing and how you have adapted the project.
 
+## Version 6.4.0: workshop scale, aspect guides, transcript import and prototype stimuli
+
+Thank you to Yinghua Zhang ([@8888oukaouka-spec](https://github.com/8888oukaouka-spec))
+and Karl Xiong for sharing field observations from 30+ participant workshop
+sessions, diagnosing follow-up salience and the survey feel of rigid question
+lists, and describing how their user-testing studies combine interactive HTML
+prototypes and human-conducted interviews.
+
+| Observation or workflow note | How it informed OpenInterviewer 6.4.0 |
+| --- | --- |
+| Workshops with 30+ simultaneous participants on shared room or corporate Wi-Fi NAT hit per-address `429` limits | Recalibrated `CF-Connecting-IP` admission windows for 100 to 150+ concurrent participants while keeping per-session, per-link, and per-study budgets |
+| Question-by-question guides could read like a spoken survey, and follow-ups sometimes chased incidental asides instead of what mattered to the study | `Aspect` guide items explored in natural conversational order across follow-ups, revised default interviewer instructions (`How to ask`), the `Gemini 4 Neon` default on Google Gemini, and the `Riley` (`salience-decoy`) evaluation persona |
+| Pairing interactive HTML prototypes with live interviews and analyzing human or field transcripts alongside AI interviews | Sandboxed HTML prototype and `https:` stimuli (`sandbox="allow-scripts allow-forms"`, `window.openinterviewer.milestone`, "Try it" rehearsal, Export v2 archiving) and multi-format transcript import (`.vtt`, `.srt`, `.md`, `.txt`, `.json`, `.jsonl`) |
+
+Version 6.4.0 is a new implementation against OpenInterviewer 6.x storage,
+consent, and design-system contracts, informed by their workshop reports and
+workflow notes rather than imported external code. See the
+[v6.4.0 release notes](releases/v6.4.0.md).
+
 ## Version 5.4.0: device voice
 
 Device voice continues the participant-microphone idea inspired by Yinghua

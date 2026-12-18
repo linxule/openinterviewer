@@ -69,8 +69,8 @@ Production is external state. Verify it through the deployment provider and publ
 - Public landing: `src/app/page.tsx` -> `src/components/Landing.tsx`
 - Keyless synthetic demo: `src/app/demo/page.tsx` -> `src/components/DemoSimulation.tsx`
 - Self-host guide: `src/app/self-host/page.tsx`
-- Researcher workspace: `src/app/(researcher)/{studies,projects,installation}` and `/api/rpc`, `/api/studies/[id]/{try,ask,followup}`, `/api/export/{studies,projects}/[id]`
-- Participant link entry and conversation: `src/app/p/page.tsx` (serving 43-character `/p/<code>` links through a rewrite in `next.config.js` so the client router's state and request headers never hold the code), `src/app/p/interview/page.tsx`, and `src/app/p/api/*`
+- Researcher workspace: `src/app/(researcher)/{studies,projects,installation}` and `/api/rpc`, `/api/studies/[id]/{try,ask,followup,stimuli}`, `/api/export/{studies,projects}/[id]`, `/mcp` (`src/app/mcp/route.ts`, `src/lib/mcp/`)
+- Participant link entry and conversation: `src/app/p/page.tsx` (serving 43-character `/p/<code>` links through a rewrite in `next.config.js` so the client router's state and request headers never hold the code), `src/app/p/interview/page.tsx`, and `src/app/p/api/*` (including `/p/api/stimulus` for revision-pinned HTML prototypes)
 
 `/demo` is component-memory-only: it performs no authentication, API, provider, or persistence request.
 
@@ -92,9 +92,9 @@ There is one deployment shape. An installation is one Cloudflare Worker behind C
 - Store outcomes as HTTP responses: `src/lib/storeResponses.ts`; held-workspace responses: `src/lib/canonicalStudy.ts`
 - Study and project exports: `src/lib/export/v6/` and `src/app/api/export/{studies,projects}/[id]/route.ts`
 - Worker entry (OpenNext wrapper, Queue handler): `cloudflare/worker.ts`; it strips the reserved `x-openinterviewer-internal-*` headers from every request before OpenNext with `cloudflare/internalHeaders.ts`, and sends every page marked `no-transform` and gzipped by the Worker (`cloudflare/untransformed.ts`), so the edge adds no script a zone setting injects (Web Analytics, an in-page agent bridge)
-- `WorkspaceStore` Durable Object and its domain modules (Schema 6, people/access, projects, study revisions, participant links, server-turn conversation, queued reading & cross-case runs, passages, memos, single-alarm scheduler, export snapshots, maintenance/backup/import, participant and researcher AI budget windows): `cloudflare/workspace/`
+- `WorkspaceStore` Durable Object and its domain modules (Schema 7, people/access, projects, study revisions, prototype stimuli, participant links, server-turn conversation, imported transcripts, queued reading & cross-case runs, passages, memos, single-alarm scheduler, export snapshots, maintenance/backup/import, participant and researcher AI budget windows): `cloudflare/workspace/`
 - Queue consumer and queued provider execution policy: `cloudflare/analysis/`
-- Operational backup format (Format 6, importing Formats 1..6): `src/lib/backup/format.ts`
+- Operational backup format (Format 7, importing Formats 1..7): `src/lib/backup/format.ts`
 
 The Worker-only graph (`cloudflare/analysis/consumer.ts`, `cloudflare/workspace/WorkspaceStore.ts`) must never reach Next.js; `scripts/cloudflare/check-import-boundary.mjs` enforces this. Durable Object state changes that must happen together (rows, mutation sequence, alarm) happen in one storage transaction; never split them across RPC calls.
 
@@ -102,7 +102,8 @@ Queued analysis never retries a provider request automatically: the SDK retry po
 
 ### Participant and AI flow
 
-- Opaque participant links and server-turn sessions: `cloudflare/workspace/conversation.ts` and `src/app/p/api/*`
+- Opaque participant links, server-turn sessions, and revision-pinned HTML prototype stimuli: `cloudflare/workspace/conversation.ts`, `src/lib/stimulus/`, `/api/studies/[id]/stimuli`, and `src/app/p/api/*` (`/p/api/stimulus`)
+- Researcher `/mcp` Code Mode surface (`search` and `execute` over `WorkspaceMethods`, Export v2 snapshots, and packed skills): `src/app/mcp/route.ts`, `src/lib/mcp/`, `skills/`
 - Participant voice input: `src/lib/voice/` (browser recording to 16 kHz WAV, browser dictation, local-only device dictation) and `src/lib/transcription/workersAi.ts` with `src/app/p/api/transcribe/route.ts` (Workers AI)
 - Interview languages and participant text: `src/lib/i18n/` (`languages.ts` is pure and shared with the Durable Object; `messages/en.ts` is the source every translation must match)
 - Bounded request parsing: `src/lib/requestBody.ts`

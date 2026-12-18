@@ -3,10 +3,12 @@
 // step runs inside the transaction that authorized it; a step that throws
 // rolls that transaction back.
 
+import { createHash } from 'node:crypto';
 import { isGround, studyGround } from '../../src/lib/protocol/ground';
-import { serializedBytes } from '../../src/lib/byteSize';
+import { serializedBytes, utf8Bytes } from '../../src/lib/byteSize';
 import { codeProblems, PROTOCOL_LIMITS, validateProtocol } from '../../src/lib/protocol/validate';
-import type { Code, Protocol, StudyRevision } from '../../src/lib/protocol/types';
+import { MAX_STIMULUS_HTML_BYTES, type Code, type Protocol, type StudyRevision } from '../../src/lib/protocol/types';
+import { hasLoneSurrogate, isSafeExternalStimulusUrl, STIMULUS_ID } from '../../src/lib/stimulus/bridge';
 import type * as Methods from '../../src/lib/storage/methods';
 import { removeStudy } from './cascade';
 import { grantee, type ResearcherStep } from './access';
@@ -148,6 +150,12 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   ) {
     return invalid;
   }
+  if (validated.protocol.stimulus?.source.kind === 'url') {
+    const appOrigin = ws.env.APP_BASE_URL !== undefined ? String(ws.env.APP_BASE_URL) : undefined;
+    if (!isSafeExternalStimulusUrl(validated.protocol.stimulus.source.url, appOrigin)) {
+      return invalid;
+    }
+  }
   const author = grantee(grant).id;
   const { sql } = ws;
   const protocolJson = JSON.stringify(validated.protocol);
@@ -179,8 +187,51 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   if (!found?.current && (projectId === null || isFenced(ws, 'study', studyId, now))) return notFound;
   if (!isRevision(revision)) return invalid;
 
+  let stimulusToCopy: { stimulusId: string; sha256: string; html: string; byte_length: number } | null = null;
+  if (validated.protocol.stimulus?.source.kind === 'html') {
+    const { stimulusId, sha256 } = validated.protocol.stimulus.source;
+    const local = sql
+      .exec<{ sha256: string }>(`SELECT sha256 FROM study_stimuli WHERE study_id = ? AND id = ?`, studyId, stimulusId)
+      .toArray()[0];
+    if (local) {
+      if (local.sha256 !== sha256) return invalid;
+    } else if (projectId !== null) {
+      const copied = sql
+        .exec<{ html: string; byte_length: number }>(
+          `SELECT st.html, st.byte_length
+             FROM study_stimuli st
+             JOIN studies s ON s.id = st.study_id
+             JOIN project_members pm ON pm.project_id = s.project_id
+            WHERE st.id = ? AND st.sha256 = ? AND pm.person_id = ?
+            ORDER BY st.created_at DESC
+            LIMIT 1`,
+          stimulusId,
+          sha256,
+          author,
+        )
+        .toArray()[0];
+      if (!copied) return invalid;
+      stimulusToCopy = { stimulusId, sha256, html: copied.html, byte_length: copied.byte_length };
+    } else {
+      return invalid;
+    }
+  }
+
   if (projectId !== null) {
     sql.exec(`INSERT INTO studies (id, revision, created_at, updated_at, project_id) VALUES (?, 1, ?, ?, ?)`, studyId, now, now, projectId);
+  }
+  if (stimulusToCopy) {
+    sql.exec(
+      `INSERT INTO study_stimuli (study_id, id, sha256, html, byte_length, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      studyId,
+      stimulusToCopy.stimulusId,
+      stimulusToCopy.sha256,
+      stimulusToCopy.html,
+      stimulusToCopy.byte_length,
+      now,
+      author,
+    );
   }
   advance(ws, { studyId, revision, createdAt: now, createdBy: { by: author }, protocol: validated.protocol });
   sql.exec(
@@ -192,6 +243,92 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
     SAVE_FAMILY, receiptKey, String(revision), studyId, now, now + RECEIPT_TTL_MS,
   );
   return { status: 'saved', revision };
+};
+
+export const putStudyStimulus: ResearcherStep<'putStudyStimulus'> = (ws, grant, input) => {
+  if (
+    typeof input.studyId !== 'string' || !STUDY_ID.test(input.studyId)
+    || typeof input.html !== 'string' || input.html.trim() === '' || hasLoneSurrogate(input.html)
+    || !isSafeTime(input.now)
+  ) {
+    return invalid;
+  }
+  const byteLength = utf8Bytes(input.html);
+  if (byteLength < 1) return invalid;
+  if (byteLength > MAX_STIMULUS_HTML_BYTES) return { status: 'too-large' };
+  if (!readStudyWithCurrent(ws, input.studyId)?.current || isFenced(ws, 'study', input.studyId, input.now)) {
+    return notFound;
+  }
+  const sha256 = createHash('sha256').update(input.html, 'utf8').digest('hex');
+  const existing = ws.sql
+    .exec<{ id: string; sha256: string; byte_length: number }>(
+      `SELECT id, sha256, byte_length FROM study_stimuli WHERE study_id = ? AND sha256 = ? ORDER BY created_at ASC, id ASC LIMIT 1`,
+      input.studyId,
+      sha256,
+    )
+    .toArray()[0];
+  if (existing) {
+    return {
+      status: 'stored',
+      stimulusId: existing.id,
+      sha256: existing.sha256,
+      byteLength: existing.byte_length,
+    };
+  }
+  const candidateId = `stim-${sha256.slice(0, 32)}`;
+  const idTaken = ws.sql
+    .exec(`SELECT 1 FROM study_stimuli WHERE study_id = ? AND id = ? LIMIT 1`, input.studyId, candidateId)
+    .toArray().length > 0;
+  const stimulusId = idTaken ? `stim-${crypto.randomUUID()}` : candidateId;
+  const author = grantee(grant).id;
+  ws.sql.exec(
+    `INSERT INTO study_stimuli (study_id, id, sha256, html, byte_length, created_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    input.studyId,
+    stimulusId,
+    sha256,
+    input.html,
+    byteLength,
+    input.now,
+    author,
+  );
+  bumpMutationSeq(ws.sql, input.now);
+  return { status: 'stored', stimulusId, sha256, byteLength };
+};
+
+export const readStudyStimulus: ResearcherStep<'readStudyStimulus'> = (ws, _grant, input) => {
+  if (
+    typeof input.studyId !== 'string' || !STUDY_ID.test(input.studyId)
+    || typeof input.stimulusId !== 'string' || !STIMULUS_ID.test(input.stimulusId)
+  ) {
+    return invalid;
+  }
+  if (!readStudyWithCurrent(ws, input.studyId)?.current) return notFound;
+  const row = ws.sql
+    .exec<{
+      id: string;
+      sha256: string;
+      html: string;
+      byte_length: number;
+      created_at: number;
+      created_by: string;
+    }>(
+      `SELECT id, sha256, html, byte_length, created_at, created_by
+         FROM study_stimuli WHERE study_id = ? AND id = ?`,
+      input.studyId,
+      input.stimulusId,
+    )
+    .toArray()[0];
+  if (!row) return notFound;
+  return {
+    status: 'found',
+    stimulusId: row.id,
+    html: row.html,
+    sha256: row.sha256,
+    byteLength: row.byte_length,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+  };
 };
 
 /**

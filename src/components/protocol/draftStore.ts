@@ -33,10 +33,28 @@ export function readDraft(storage: Storage | null, key: DraftKey): { protocol: P
     const stored = JSON.parse(storage?.getItem(draftName(key)) ?? 'null') as unknown;
     if (typeof stored !== 'object' || stored === null) return null;
     const { protocol, at } = stored as { protocol?: unknown; at?: unknown };
-    if (typeof at !== 'number') return null;
+    if (typeof at !== 'number' || typeof protocol !== 'object' || protocol === null) return null;
+    const rawStimulus = (protocol as { stimulus?: unknown }).stimulus;
+    if (rawStimulus !== undefined && rawStimulus !== null) {
+      if (typeof rawStimulus !== 'object' || Array.isArray(rawStimulus)) return null;
+      const stim = rawStimulus as Record<string, unknown>;
+      if (typeof stim.title !== 'string' || typeof stim.task !== 'string') return null;
+      if (typeof stim.source !== 'object' || stim.source === null || Array.isArray(stim.source)) return null;
+      const src = stim.source as Record<string, unknown>;
+      if (src.kind === 'url' && typeof src.url !== 'string') return null;
+      if (src.kind === 'html' && (typeof src.stimulusId !== 'string' || typeof src.sha256 !== 'string')) return null;
+      if (src.kind !== 'url' && src.kind !== 'html') return null;
+    }
     const checked = validateProtocol(protocol);
-    if (!checked.ok && checked.problems.some((problem) => problem.kind === 'invalid' || problem.kind === 'no-languages')) return null;
-    return { protocol: checked.ok ? checked.protocol : projectProtocol(protocol as object), at };
+    if (
+      !checked.ok
+      && checked.problems.some((problem) =>
+        problem.kind === 'no-languages'
+        || (problem.kind === 'invalid' && problem.path[0] !== 'stimulus'))
+    ) {
+      return null;
+    }
+    return { protocol: checked.ok ? checked.protocol : projectProtocol(protocol), at };
   } catch {
     return null;
   }
@@ -67,7 +85,7 @@ export function clearDraft(storage: Storage | null, key: DraftKey): void {
  * An offer is made once: after the sentence is added, removing it never
  * brings the offer back.
  */
-export type SentenceOffer = `voice:${string}` | 'unfinished:keep';
+export type SentenceOffer = `voice:${string}` | 'unfinished:keep' | 'stimulus';
 
 const offersName = (personId: string, studyId: string) => `oi:protocol-offers:${personId}:${studyId}`;
 

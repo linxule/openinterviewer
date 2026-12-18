@@ -651,8 +651,107 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
 
 /** Schema version produced once the 6.0 conversion migration completes. */
 export const CONVERSION_SCHEMA_VERSION = 6;
+
+/**
+ * Migrations applied after the 6.0 conversion (version 6). Kept separate from
+ * MIGRATIONS so pre-conversion 5.x installations apply 1..5 while awaiting
+ * freeze without creating a ledger gap at version 6.
+ */
+export const POST_CONVERSION_MIGRATIONS: ReadonlyArray<Migration> = [
+  {
+    version: 7,
+    name: 'imported interviews and prototype stimuli',
+    minReaderVersion: 7,
+    steps: [
+      statementsStep('create schema 7 tables', [
+        `CREATE TABLE interviews_next (
+          id TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          record_json TEXT,
+          fingerprint TEXT,
+          created_at INTEGER NOT NULL,
+          completed_at INTEGER NOT NULL,
+          participant_session_id TEXT,
+          link_id TEXT,
+          sample_fixture INTEGER NOT NULL DEFAULT 0 CHECK (sample_fixture IN (0, 1)),
+          study_revision INTEGER,
+          number INTEGER CHECK (number >= 1),
+          session_digest TEXT,
+          ending TEXT CHECK (ending IN ('concluded', 'finished', 'lapsed', 'ended-by-researcher', 'link-revoked')),
+          CHECK (NOT (record_json IS NOT NULL AND session_digest IS NOT NULL)),
+          CHECK ((record_json IS NULL) = (fingerprint IS NULL)),
+          CHECK ((session_digest IS NULL) = (ending IS NULL)),
+          CHECK (record_json IS NOT NULL OR (number IS NOT NULL AND participant_session_id IS NULL
+            AND link_id IS NULL AND study_revision IS NULL))
+        )`,
+        `CREATE TABLE imported_interviews (
+          interview_id TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          idempotency_key TEXT NOT NULL,
+          request_sha256 TEXT NOT NULL,
+          language TEXT NOT NULL,
+          imported_at INTEGER NOT NULL,
+          imported_by TEXT NOT NULL,
+          conducted_at INTEGER,
+          source_label TEXT,
+          UNIQUE (study_id, idempotency_key)
+        )`,
+        `CREATE INDEX imported_interviews_by_study ON imported_interviews (study_id)`,
+        `CREATE TABLE imported_turns (
+          interview_id TEXT NOT NULL,
+          seq INTEGER NOT NULL CHECK (seq >= 1),
+          role TEXT NOT NULL CHECK (role IN ('interviewer', 'participant')),
+          speaker TEXT,
+          text TEXT NOT NULL,
+          PRIMARY KEY (interview_id, seq)
+        )`,
+        `CREATE TABLE study_stimuli (
+          study_id TEXT NOT NULL,
+          id TEXT NOT NULL,
+          sha256 TEXT NOT NULL,
+          html TEXT NOT NULL CHECK (octet_length(html) <= 1048576),
+          byte_length INTEGER NOT NULL CHECK (byte_length >= 1 AND byte_length <= 1048576),
+          created_at INTEGER NOT NULL,
+          created_by TEXT NOT NULL,
+          PRIMARY KEY (study_id, id)
+        )`,
+        `CREATE INDEX study_stimuli_by_study ON study_stimuli (study_id, created_at, id)`,
+        `CREATE TABLE session_stimulus_events (
+          session_digest TEXT NOT NULL,
+          for_seq INTEGER NOT NULL CHECK (for_seq >= 1),
+          ord INTEGER NOT NULL CHECK (ord >= 0),
+          at_ms INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          label TEXT NOT NULL,
+          detail TEXT,
+          PRIMARY KEY (session_digest, for_seq, ord)
+        )`,
+      ]),
+      copyStep(
+        'copy interviews for imported origin',
+        'interviews',
+        'interviews_next',
+        'id, study_id, record_json, fingerprint, created_at, completed_at, participant_session_id, link_id, sample_fixture, study_revision, number, session_digest, ending',
+        'COALESCE(octet_length(record_json), 0)',
+      ),
+      replaceStep('replace interviews table', [['interviews', 'interviews_next']], [
+        'DROP INDEX interviews_by_study',
+        'DROP INDEX interviews_by_created',
+        'DROP INDEX interviews_by_number',
+        'DROP INDEX interviews_by_session',
+        'DROP TABLE interviews',
+        'ALTER TABLE interviews_next RENAME TO interviews',
+        'CREATE INDEX interviews_by_study ON interviews (study_id, created_at, id)',
+        'CREATE INDEX interviews_by_created ON interviews (created_at, id)',
+        'CREATE UNIQUE INDEX interviews_by_number ON interviews (study_id, number)',
+        'CREATE UNIQUE INDEX interviews_by_session ON interviews (session_digest) WHERE session_digest IS NOT NULL',
+      ]),
+    ],
+  },
+];
+
 /** Highest schema version this build can read and write. */
-export const CURRENT_SCHEMA_VERSION = CONVERSION_SCHEMA_VERSION;
+export const CURRENT_SCHEMA_VERSION = 7;
 /** Oldest stored schema version this build still reads (N−1 compatibility). */
 export const MIN_READABLE_SCHEMA_VERSION = 1;
 

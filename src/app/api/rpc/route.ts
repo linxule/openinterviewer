@@ -10,7 +10,6 @@ import { getAppBaseUrl } from '@/lib/appBaseUrl';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/canonicalStudy';
 import { sha256Hex } from '@/lib/digest';
 import { noStoreJson } from '@/lib/noStoreJson';
-import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
 import { BODY_TOO_LARGE_ERROR, declaresMoreThan, readBoundedJsonObject } from '@/lib/requestBody';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { researcherMutationRefusal, resolveResearcherActor, type PersonActor } from '@/lib/researcherActor';
@@ -30,8 +29,8 @@ import { durableWorkspaceSettings, WorkspaceStoreUnavailableError } from '@/lib/
 import { RESEARCHER_AI_KEY_PREFIX } from '@/lib/storage/types';
 
 const ROUTE = '/api/rpc';
-/** Admits a maximum-size 512 KiB protocol plus the RPC envelope; rejects larger bodies before buffering. */
-const MAX_RPC_BODY_BYTES = PROTOCOL_LIMITS.bytes + 32 * 1024;
+/** Admits full-length 400,000-character CJK imported transcripts and 512 KiB protocols plus the RPC envelope; rejects larger bodies before buffering. */
+const MAX_RPC_BODY_BYTES = 2 * 1024 * 1024;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

@@ -59,6 +59,14 @@ interface PageMemos {
 
 const SECTION = 'max-w-measure';
 
+/** A stored speaker label when it names more than the turn's generic role. */
+function distinctSpeaker(speaker: string | null | undefined, role: 'interviewer' | 'participant'): string | null {
+  if (!speaker) return null;
+  const trimmed = speaker.trim();
+  if (trimmed === '' || trimmed.toLowerCase() === role) return null;
+  return trimmed;
+}
+
 /** The offsets of the browser's selection inside one answer's words, or null when it is not wholly inside them. */
 function selectedIn(words: HTMLElement, selection: Selection): { start: number; end: number } | null {
   if (selection.rangeCount === 0 || selection.isCollapsed) return null;
@@ -132,6 +140,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     const [found, list] = await Promise.all([port.readInterview({ studyId, number }), listAllInterviews(port, studyId)]);
     if (list.status === 'interviews') setNumbers(list.interviews.map((entry) => entry.number).sort((a, b) => a - b));
     if (found.status !== 'found') return setPage({ status: found.status });
+    if (found.people.length > 0) setPeople((known) => withPeople(known, found.people));
     setPage({ status: 'found', interview: found.interview, transcript: found.transcript, all: positionsOf(found.transcript) });
     await Promise.all([loadMarks(found.interview.id), loadMemos(found.interview.id)]);
   }, [port, studyId, number, loadMarks, loadMemos]);
@@ -258,7 +267,11 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
   const next = position !== -1 && position < numbers.length - 1 ? numbers[position + 1] : null;
 
   const stored = page.status === 'found' ? page.transcript : null;
-  const language = stored?.kind === 'turns' ? stored.language : stored?.kind === 'v5' ? stored.record.interviewLanguage : undefined;
+  const language = stored?.kind === 'turns' || stored?.kind === 'imported'
+    ? stored.language
+    : stored?.kind === 'v5'
+      ? stored.record.interviewLanguage
+      : undefined;
   const lang = language ? LANGUAGE_TAGS[language] : undefined;
   // A record that cannot be read has no words to mark and nothing for a model to read; its memos stand.
   const readable = stored?.kind !== 'unreadable';
@@ -307,7 +320,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
           </p>
         ) : (
           <>
-            <InterviewFacts interview={page.interview} transcript={page.transcript} guide={current.protocol.guide} />
+            <InterviewFacts interview={page.interview} transcript={page.transcript} guide={current.protocol.guide} people={people} />
             {page.transcript.kind === 'unreadable' ? <p className="mt-6 max-w-measure font-sans text-body text-ink-900">{S.page.unreadable}</p> : null}
             {marks === 'failed' ? (
               <p className="mt-4 font-sans text-body text-ink-900">
@@ -320,10 +333,26 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
               {page.all.map((entry, index) => {
                 const turn = index + 1;
                 if (entry.role === 'system') return null;
+                const rawSpeaker = page.transcript.kind === 'imported' ? page.transcript.turns[index]?.speaker : null;
+                const namedSpeaker = distinctSpeaker(rawSpeaker, entry.role);
+                const speakerLabel = namedSpeaker ? S.importedRecord.speakerLabel(entry.role, namedSpeaker) : undefined;
                 if (entry.role === 'interviewer') {
                   return (
-                    <Turn key={turn} {...place(turn)} speaker="interviewer" turnIndex={turn} showCoordinate notes={null}>
+                    <Turn
+                      key={turn}
+                      {...place(turn)}
+                      speaker="interviewer"
+                      speakerLabel={speakerLabel}
+                      turnIndex={turn}
+                      showCoordinate
+                      notes={null}
+                    >
                       <span lang={lang} className="whitespace-pre-wrap">{entry.text}</span>
+                      {namedSpeaker ? (
+                        <span aria-hidden="true" className="mt-1 block font-sans text-meta font-normal text-ink-500">
+                          {namedSpeaker}
+                        </span>
+                      ) : null}
                     </Turn>
                   );
                 }
@@ -359,6 +388,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                     key={turn}
                     {...place(turn)}
                     speaker="participant"
+                    speakerLabel={speakerLabel}
                     turnIndex={turn}
                     showCoordinate
                     notes={notes.length > 0 || canMark ? (
@@ -384,6 +414,11 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                         return segment.shown ? <Mark key={segment.start} by={segment.shown.by}>{piece}</Mark> : piece;
                       })}
                     </span>
+                    {namedSpeaker ? (
+                      <span aria-hidden="true" className="mt-1 block font-sans text-meta font-normal text-ink-500">
+                        {namedSpeaker}
+                      </span>
+                    ) : null}
                   </Turn>
                 );
               })}

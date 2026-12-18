@@ -246,9 +246,57 @@ describe('how a turn ends the interview', () => {
     expect(states.at(-1)?.split('\n')).toEqual(expect.arrayContaining([
       'Already asked or covered: opening, set-aside, closing',
       'Main questions not yet asked: none',
+      'Aspects still to explore: none',
       'Closing questions not yet asked: none',
       ALL_ASKED,
     ]));
+  });
+
+  it('keeps an aspect item open when asks names it, then records it covered in the same turn that moves to closing or ends', async () => {
+    const aspectProtocol = makeProtocol({
+      guide: [
+        { id: 'opening', kind: 'opening', text: 'Invite them to describe their own situation', probes: [] },
+        { id: 'triage', kind: 'aspect', text: 'How they decide what to set aside under pressure', probes: [] },
+        { id: 'closing', kind: 'closing', text: 'Ask whether there is anything else they want to add', probes: [] },
+      ],
+    });
+    const session: Turn[] = [];
+    const execution = { release: 'r', model: 'm', routedProvider: null };
+
+    replyText = interviewerReplyText('Tell me about your work.', { asks: 'opening' });
+    const t1 = await interviewerTurn(providerFor(CHOICE, KEYS), { protocol: aspectProtocol, language: 'en', turns: session });
+    expect(t1.value.covered).toEqual(['opening']);
+    session.push({ seq: 1, at: 1, role: 'interviewer', ...t1.value, execution });
+    session.push({ seq: 2, at: 2, role: 'participant', text: 'I run operations for a small team.', messageId: 'm1' });
+
+    replyText = interviewerReplyText('How do you decide what to set aside when things pile up?', { asks: 'triage' });
+    const t2 = await interviewerTurn(providerFor(CHOICE, KEYS), { protocol: aspectProtocol, language: 'en', turns: session });
+    expect(t2.asks).toBe('triage');
+    expect(t2.value.covered).toEqual([]);
+    session.push({ seq: 3, at: 3, role: 'interviewer', ...t2.value, execution });
+    session.push({ seq: 4, at: 4, role: 'participant', text: 'Usually you just triage.', messageId: 'm2' });
+
+    // `triage` is still uncovered in NOW on the follow-up turn.
+    replyText = interviewerReplyText('Can you walk me through a specific week when you had to triage?', { asks: 'triage' });
+    const t3 = await interviewerTurn(providerFor(CHOICE, KEYS), { protocol: aspectProtocol, language: 'en', turns: session });
+    expect((bodies.at(-1)?.messages as Array<{ content: string }>)[0].content).toContain('Aspects still to explore: triage');
+    expect(t3.value.covered).toEqual([]);
+    session.push({ seq: 5, at: 5, role: 'interviewer', ...t3.value, execution });
+    session.push({ seq: 6, at: 6, role: 'participant', text: 'In March I paused the weekly newsletter for six weeks.', messageId: 'm3' });
+
+    // Single-turn closing transition: marks `triage` covered and asks `closing` in one reply.
+    replyText = interviewerReplyText(LAST_QUESTION, { asks: 'closing', covered: ['triage'] });
+    const t4 = await interviewerTurn(providerFor(CHOICE, KEYS), { protocol: aspectProtocol, language: 'en', turns: session });
+    expect(t4.asks).toBe('closing');
+    expect(t4.value.covered).toEqual(['triage', 'closing']);
+    expect(t4.value.concludes).toBe(false);
+
+    // Without a closing question, the farewell turn itself preserves `covered: ['triage']`.
+    const noClosing = makeProtocol({ guide: aspectProtocol.guide.slice(0, 2) });
+    replyText = interviewerReplyText(FAREWELL, { ends: true, covered: ['triage'] });
+    const farewell = await interviewerTurn(providerFor(CHOICE, KEYS), { protocol: noClosing, language: 'en', turns: session });
+    expect(farewell.asks).toBeNull();
+    expect(farewell.value).toMatchObject({ text: FAREWELL, covered: ['triage'], concludes: true });
   });
 
   it.each([

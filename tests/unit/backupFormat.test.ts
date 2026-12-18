@@ -173,13 +173,13 @@ describe('operational backup format v6 and legacy v1 to v5', () => {
     const { records } = await buildBackup();
     const current = records.find(r => r.kind === 'manifest');
     if (!current || current.kind !== 'manifest') throw new Error('missing manifest');
-    for (const formatVersion of [1, 2, 3, 4, 5, 6, 7]) for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7]) {
+    for (const formatVersion of [1, 2, 3, 4, 5, 6, 7, 8]) for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const allowedNames = backupFamiliesForVersion(formatVersion) ?? [];
       const families = allowedNames.map((name) => current.manifest.families.find((f) => f.name === name) ?? { name, count: 0, chunks: [] });
       const manifest = { ...current.manifest, formatVersion, schemaVersion, families };
-      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 6);
+      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 7);
     }
-    for (const schemaVersion of [1, 2, 3, 4, 5, 7]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 8]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
     expect(() => new BackupWriter({ schemaVersion: 4, formatVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
   });
 
@@ -232,7 +232,7 @@ describe('operational backup format v6 and legacy v1 to v5', () => {
     });
     expect(await validateBackupLines([otherSource, ...lines.slice(1)])).toMatchObject({ status: 'rejected', errorClass: 'identity-mismatch' });
 
-    const writer = new BackupWriter({ schemaVersion: 6, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: BACKUP_FORMAT_VERSION, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, maintenance_version: 2 }], WATERMARK)).rejects.toMatchObject({ errorClass: 'watermark-changed' });
     await expect(writer.chunk('workspace_meta', [metaRow, metaRow], WATERMARK)).rejects.toMatchObject({ errorClass: 'chunk-invalid' });
     await expect(writer.chunk('workspace_meta', [{ ...metaRow, workspace_id: `ws_${'c'.repeat(32)}` }], WATERMARK))
@@ -317,7 +317,7 @@ describe('operational backup format v6 and legacy v1 to v5', () => {
   });
 
   it('the writer refuses unknown families, dropped 5.x families in format 6, invalid rows, oversized chunks, reordering and watermark drift', async () => {
-    const writer = new BackupWriter({ schemaVersion: 6, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
+    const writer = new BackupWriter({ schemaVersion: BACKUP_FORMAT_VERSION, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK });
     await expect(writer.chunk('credentials', [{}], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
     await expect(writer.chunk('consents', [consentRow(1)], WATERMARK)).rejects.toMatchObject({ errorClass: 'family-unknown' });
     await expect(writer.chunk('studies', [{ ...v6StudyRow('s'), revision: '2' }], WATERMARK)).rejects.toMatchObject({ errorClass: 'row-invalid' });
@@ -335,6 +335,7 @@ describe('operational backup format v6 and legacy v1 to v5', () => {
       'participant_links', 'idempotency_receipts', 'budget_windows', 'budget_members', 'deletion_fences', 'exploration_answers', 'projects',
       'people', 'project_members', 'study_revisions', 'sessions', 'turns', 'turn_attempts', 'analysis_runs', 'run_sources',
       'readings', 'cross_case_readings', 'passages', 'researcher_decisions', 'memos',
+      'imported_interviews', 'imported_turns', 'study_stimuli', 'session_stimulus_events',
     ]);
     const columns = BACKUP_FAMILIES.flatMap((family) => family.columns.map((column) => column.name));
     for (const column of columns) {

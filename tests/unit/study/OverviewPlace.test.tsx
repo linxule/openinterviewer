@@ -72,6 +72,55 @@ describe('the Overview place', () => {
     expect(screen.getByText(/written by the upgrade/)).toBeInTheDocument();
   });
 
+  it('counts imported transcripts in their own imported bucket rather than ending unknown, both alone and mixed', async () => {
+    const importedOnlyStart = fixtureStudy('day1', NOW).start;
+    const importedOnly = memoryStudy({
+      ...importedOnlyStart,
+      interviews: Array.from({ length: 10 }, (_, index) => ({
+        id: `imp-${index + 1}`,
+        studyId: STUDY_ID,
+        number: index + 1,
+        ended: null,
+        imported: {
+          at: NOW - (10 - index) * 60_000,
+          by: 'person-ana',
+          conductedAt: null,
+          sourceLabel: `Field note ${index + 1}`,
+        },
+        completedAt: NOW - (10 - index) * 60_000,
+      })),
+    });
+    const first = render(<Opened study={importedOnly} as="owner" />);
+    expect(await screen.findByText('10 interviews, all imported.')).toBeInTheDocument();
+    const latestRows = within(screen.getByRole('list', { name: 'Latest interviews' })).getAllByRole('link');
+    expect(latestRows[0]).toHaveTextContent('Imported');
+    expect(latestRows[0]).not.toHaveTextContent('Ending unknown');
+    first.unmount();
+
+    const mixedStart = fixtureStudy('paused', NOW).start;
+    const mixed = memoryStudy({
+      ...mixedStart,
+      interviews: [
+        ...mixedStart.interviews,
+        {
+          id: 'imp-24',
+          studyId: STUDY_ID,
+          number: 24,
+          ended: null,
+          imported: {
+            at: NOW - 10_000,
+            by: 'person-ana',
+            conductedAt: NOW - 86_400_000,
+            sourceLabel: 'Field transcript',
+          },
+          completedAt: NOW - 86_400_000,
+        },
+      ],
+    });
+    render(<Opened study={mixed} as="owner" />);
+    expect(await screen.findByText('24 interviews: 14 complete, 1 imported, 9 ending unknown.')).toBeInTheDocument();
+  });
+
   it('names each version’s outcome before ending all interviews, then reports what the store actually ended', async () => {
     const study = await open('day10');
     fireEvent.click(screen.getByRole('button', { name: 'End all interviews now' }));

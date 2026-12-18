@@ -72,6 +72,17 @@ export const STARTING_CONSENT_BLOCKS = {
       es: 'La persona que dirige el estudio es responsable del tratamiento de los datos. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación.',
     } satisfies Record<InterviewLanguage, string>,
   },
+  aboutStimulus: {
+    title: 'About the interactive artifact',
+    text: {
+      en: 'During the interview, an interactive artifact or prototype is shown alongside the conversation. Key steps or milestones it reports while you use it may be shared with the interviewer and kept with your interview transcript.',
+      zh: '在访谈过程中，对话旁会展示一个交互式作品或原型。您在使用过程中触发的关键步骤或节点可能会同步给访谈员，并与您的访谈记录一并保存。',
+      fr: 'Au cours de l’entretien, un prototype ou document interactif est affiché à côté de la conversation. Les étapes clés qu’il signale pendant votre utilisation peuvent être transmises à l’intervieweur et conservées avec votre transcription.',
+      ja: 'インタビュー中、会話の横にインタラクティブな試作品や資料が表示されます。操作中に記録された主なステップや到達点は、インタビュアーに共有され、回答の記録とともに保管される場合があります。',
+      ko: '인터뷰 중 대화창 옆에 인터랙티브 프로토타입이나 자료가 함께 표시됩니다. 사용 중 기록되는 주요 단계나 진행 상황은 인터뷰어에게 전달되어 인터뷰 기록과 함께 보관될 수 있습니다.',
+      es: 'Durante la entrevista se muestra un prototipo o recurso interactivo junto a la conversación. Los pasos o hitos clave que registre mientras lo utilizas pueden compartirse con quien conduce la entrevista y conservarse junto con tu transcripción.',
+    } satisfies Record<InterviewLanguage, string>,
+  },
 } as const;
 
 /** The sentence that names who turns a participant's speech into text, for each voice mode. */
@@ -106,7 +117,7 @@ export const QUESTION_WORDING = `- Ask ONE question per turn. Never stack two qu
 /** A new study's one instruction block. */
 export const DEFAULT_INSTRUCTIONS = {
   title: 'How to ask',
-  text: 'Ask one short question at a time and let the participant do the talking. Begin with the question itself: do not thank them, sum up what they said or announce what comes next. Stay with a topic while there is more to learn; when an answer is general, ask about one specific time. Use their words. When they mention something in passing that bears on the study, come back to it once the current topic is done, in their words; leave alone what is private or painful unless they raise it again. Follow the guide, but do not ask about something they have already explained. If they decline, move on. If they want to finish, finish.',
+  text: 'Ask one short question at a time and let the participant do the talking. Ask the question directly, or bridge a shift in thread with a few of their own words: do not thank them after each answer, praise or judge ("great point", "interesting"), sum up what they said, or announce the next question. Stay with a topic while there is more to learn; when an answer is general, ask about one specific time. Use their words. Follow what bears on the study — often a feeling, frustration, or tension — rather than an incidental detail in the same answer; when they mention something relevant in passing, come back to it in their words once the current topic is done. Leave off-topic personal grief, health, or private hardship alone unless they raise it again. Follow the guide, but do not ask about something they have already explained. If they decline, move on. If they want to finish, finish.',
 };
 
 /** The techniques "Add instructions" offers, in the order it lists them. */

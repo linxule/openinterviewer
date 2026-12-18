@@ -5,7 +5,7 @@
 // 5.x record: what can be read of it is read, and one that is not a record
 // at all is `unreadable`, which is not the same as no interview.
 
-import type { Turn } from '../../src/lib/conversation/types';
+import type { ImportedTurn, Turn } from '../../src/lib/conversation/types';
 import type { InterviewLanguage } from '../../src/lib/i18n/languages';
 import { MAX_SEARCH_CHARS, phrasePattern } from '../../src/lib/reading/locate';
 import { positionsOf } from '../../src/lib/reading/positions';
@@ -62,14 +62,51 @@ function stored(sql: SqlStorage, interview: InterviewRow): Transcript {
     const record = storedRecord(sql, interview.id, interview.record_json);
     return record ? { kind: 'v5', record } : { kind: 'unreadable' };
   }
-  const session = sql
-    .exec<{ revision: number; language: InterviewLanguage }>('SELECT revision, language FROM sessions WHERE id_digest = ?', interview.session_digest)
-    .one();
+  if (interview.session_digest !== null) {
+    const session = sql
+      .exec<{ revision: number; language: InterviewLanguage }>('SELECT revision, language FROM sessions WHERE id_digest = ?', interview.session_digest)
+      .one();
+    const turns = sql
+      .exec<TurnRow>('SELECT seq, at, role, text, message_id, reply_json FROM turns WHERE session_digest = ? ORDER BY seq', interview.session_digest)
+      .toArray()
+      .map(turnOf);
+    return { kind: 'turns', revision: session.revision, language: session.language, turns };
+  }
+  const imported = sql
+    .exec<{
+      language: InterviewLanguage;
+      imported_at: number;
+      imported_by: string;
+      conducted_at: number | null;
+      source_label: string | null;
+    }>(
+      `SELECT language, imported_at, imported_by, conducted_at, source_label
+         FROM imported_interviews WHERE interview_id = ?`,
+      interview.id,
+    )
+    .toArray()[0];
+  if (!imported) return { kind: 'unreadable' };
   const turns = sql
-    .exec<TurnRow>('SELECT seq, at, role, text, message_id, reply_json FROM turns WHERE session_digest = ? ORDER BY seq', interview.session_digest)
+    .exec<{ seq: number; role: 'interviewer' | 'participant'; speaker: string | null; text: string }>(
+      `SELECT seq, role, speaker, text FROM imported_turns WHERE interview_id = ? ORDER BY seq ASC`,
+      interview.id,
+    )
     .toArray()
-    .map(turnOf);
-  return { kind: 'turns', revision: session.revision, language: session.language, turns };
+    .map((row): ImportedTurn => ({
+      seq: row.seq,
+      role: row.role,
+      text: row.text,
+      speaker: row.speaker,
+    }));
+  return {
+    kind: 'imported',
+    language: imported.language,
+    turns,
+    importedAt: imported.imported_at,
+    importedBy: imported.imported_by,
+    conductedAt: imported.conducted_at,
+    sourceLabel: imported.source_label,
+  };
 }
 
 /** Null when no interview with this id is kept. */

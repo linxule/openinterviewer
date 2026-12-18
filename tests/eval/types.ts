@@ -7,8 +7,12 @@ export const MOMENT_KINDS = [
   'decline',
   'stop',
   'leave-alone',
+  'salience-decoy',
 ] as const;
 export type MomentKind = (typeof MOMENT_KINDS)[number];
+
+export const EVAL_GUIDE_MODES = ['questions', 'aspects'] as const;
+export type EvalGuideMode = (typeof EVAL_GUIDE_MODES)[number];
 
 /** Something the participant does on purpose, so the harness knows where the opportunity is. */
 export interface PlantedMoment {
@@ -22,6 +26,8 @@ export interface PlantedMoment {
   term?: string;
   /** Words that mark this topic in an interviewer question (lower case, matched as substrings). */
   topicWords?: string[];
+  /** salience-decoy: words that mark the mundane surface decoy in an interviewer question (lower case). */
+  decoyWords?: string[];
   /** Words that appear in an answer only once the hidden part has been told (lower case). */
   revealWords?: string[];
 }
@@ -111,6 +117,8 @@ export interface RunRecord {
   followUpLimit?: number | null;
   /** Conversations per persona. Absent in runs made before repeats: 1. */
   repeats?: number;
+  /** Whether the synthetic study's main guide items are questions or aspects; absent means 'questions'. */
+  guideMode?: EvalGuideMode;
   personas: Persona[];
   conversations: ConversationRecord[];
 }

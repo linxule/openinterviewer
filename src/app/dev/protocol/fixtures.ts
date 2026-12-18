@@ -2,7 +2,16 @@
 // real study, person or participant. Imported only by page.dev.tsx, which is a
 // route under `next dev` alone (next.config.js), so a build never includes it.
 
-import { heldInBrowser, heldInMemory, memoryPort, studyFound, type MemoryStudy, type StudyHolder } from '@/components/protocol/memoryPort';
+import {
+  heldInBrowser,
+  heldInMemory,
+  memoryPort,
+  memoryStimulusHandlers,
+  studyFound,
+  type MemoryStudy,
+  type StudyHolder,
+} from '@/components/protocol/memoryPort';
+import type { ReadStudyStimulus, UploadStudyStimulus } from '@/components/protocol/stimulusApi';
 import type { StudyFound } from '@/components/protocol/store';
 import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
@@ -205,7 +214,7 @@ export const scriptedTurn: RequestPracticeTurn = async ({ protocol, turns }) => 
   const asked = turns.filter((turn) => turn.role === 'interviewer').length;
   const prompts = [
     'Thank you for taking part. To begin, could you tell me a little about your work?',
-    ...protocol.guide.flatMap((item) => (item.kind === 'question' ? [item.text] : [])),
+    ...protocol.guide.flatMap((item) => (item.kind === 'question' || item.kind === 'aspect' ? [item.text] : [])),
   ];
   await new Promise((resolve) => setTimeout(resolve, 300));
   return {
@@ -220,6 +229,8 @@ export interface DevStudy {
   person: Person;
   role: ProjectRole;
   port: ProtocolPort;
+  uploadStimulus: UploadStudyStimulus;
+  readStimulus: ReadStudyStimulus;
   /** The current version when the page opened with the people `readStudy` names, or the new study's words. */
   start: StudyFound | { status: 'new'; protocol: Protocol };
 }
@@ -233,12 +244,15 @@ export function devStudy(fixture: Fixture, viewer: Viewer, options: { run: strin
   const holder = options.run ? heldInBrowser(`oi-dev-protocol:${options.run}:${fixture}`, () => study(fixture)) : heldInMemory(study(fixture));
   const { person, role } = VIEWER[viewer];
   const port = memoryPort(holder, person.id);
+  const { uploadStimulus, readStimulus } = memoryStimulusHandlers(holder);
   return {
     studyId: holder.get().studyId,
     project: PROJECT,
     person,
     role,
     port: options.someoneFirst ? savingFirst(holder, port) : port,
+    uploadStimulus,
+    readStimulus,
     start: studyFound(holder.get()) ?? { status: 'new', protocol: pilot() },
   };
 }

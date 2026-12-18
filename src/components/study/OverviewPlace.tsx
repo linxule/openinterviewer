@@ -125,9 +125,10 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
       : { words: S.refused[reply.status], failed: true });
   };
 
-  const counts = { complete: 0, unfinished: 0, unknown: 0 };
+  const counts = { complete: 0, unfinished: 0, imported: 0, unknown: 0 };
   for (const interview of interviews) {
-    if (interview.ended === null) counts.unknown += 1;
+    if (interview.imported) counts.imported += 1;
+    else if (interview.ended === null) counts.unknown += 1;
     else if ((COMPLETE_ENDINGS as readonly string[]).includes(interview.ended.how)) counts.complete += 1;
     else counts.unfinished += 1;
   }
@@ -194,7 +195,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
                   title={S.latest.interview(interview.number)}
                   facts={[
                     <Time key="at" at={interview.completedAt} />,
-                    interview.ended ? ENDING_WORDS[interview.ended.how] : S.latest.endingUnknown,
+                    interview.imported ? S.latest.imported : interview.ended ? ENDING_WORDS[interview.ended.how] : S.latest.endingUnknown,
                   ]}
                 />
               ))}

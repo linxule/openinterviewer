@@ -18,7 +18,11 @@
 // never research content. A scheduled restore writes nothing: the restore
 // itself would rewind that row, so it is logged as an operator event instead.
 
+import { createHash } from 'node:crypto';
+import { isInterviewLanguage } from '../../src/lib/i18n/languages';
 import { isProject, isProjectId, isStudyId } from '../../src/lib/projects/validation';
+import { MAX_STIMULUS_HTML_BYTES } from '../../src/lib/protocol/types';
+import { STIMULUS_MILESTONE_KINDS } from '../../src/lib/stimulus/bridge';
 import type * as Port from '../../src/lib/storage/types';
 import {
   defaultLinkLabel,
@@ -493,7 +497,20 @@ function readBackupRows(
       ...afterBindings,
     )
     .toArray();
-  return { rows, more: keys.length > chosen };
+  // Raw UTF-8 column bytes undercount JSON string escaping (`\u000b`, `\"`, `\\`);
+  // slice by serialized UTF-8 bytes so the encoded JSONL chunk stays <= BACKUP_MAX_PAGE_BYTES.
+  let serializedBudget = 512;
+  let kept = 0;
+  for (const row of rows) {
+    const serializedCost = utf8Bytes(JSON.stringify(row)) + 2;
+    if (kept > 0 && serializedBudget + serializedCost > BACKUP_MAX_PAGE_BYTES) break;
+    kept += 1;
+    serializedBudget += serializedCost;
+  }
+  return {
+    rows: kept < rows.length ? rows.slice(0, kept) : rows,
+    more: keys.length > chosen || kept < rows.length,
+  };
 }
 
 export async function exportBackupPage(ws: WorkspaceContext, input: Rpc.BackupPageInput): Promise<Rpc.BackupPageOutcome> {
@@ -604,6 +621,10 @@ function rowWithinLimits(family: BackupFamily, row: Record<string, string | numb
   if (family.name === 'cross_case_readings' && typeof row.reading_json === 'string') {
     return utf8Bytes(row.reading_json) <= MAX_STORED_AGGREGATE_BYTES;
   }
+  if (family.name === 'study_stimuli' && typeof row.html === 'string') {
+    const htmlBytes = utf8Bytes(row.html);
+    return htmlBytes === row.byte_length && htmlBytes >= 1 && htmlBytes <= MAX_STIMULUS_HTML_BYTES;
+  }
   return true;
 }
 
@@ -630,6 +651,31 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
     }
     if (family.name === 'exploration_answers') {
       return decodeAnswerRow(row as ExplorationAnswerRow, isExplorationAnswer) !== null;
+    }
+    if (family.name === 'imported_interviews') {
+      return isStudyId(row.study_id)
+        && typeof row.idempotency_key === 'string' && row.idempotency_key.trim().length > 0
+        && typeof row.request_sha256 === 'string' && /^[0-9a-f]{64}$/.test(row.request_sha256)
+        && isInterviewLanguage(row.language);
+    }
+    if (family.name === 'imported_turns') {
+      return (row.role === 'interviewer' || row.role === 'participant')
+        && typeof row.seq === 'number' && row.seq >= 1
+        && typeof row.text === 'string' && row.text.trim().length > 0;
+    }
+    if (family.name === 'study_stimuli') {
+      return isStudyId(row.study_id)
+        && typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(row.id)
+        && typeof row.html === 'string'
+        && createHash('sha256').update(row.html, 'utf8').digest('hex') === row.sha256;
+    }
+    if (family.name === 'session_stimulus_events') {
+      return typeof row.kind === 'string'
+        && (STIMULUS_MILESTONE_KINDS as readonly string[]).includes(row.kind)
+        && typeof row.for_seq === 'number' && row.for_seq >= 1
+        && typeof row.ord === 'number' && row.ord >= 0
+        && typeof row.at_ms === 'number' && row.at_ms >= 0
+        && typeof row.label === 'string' && row.label.trim().length > 0;
     }
     return true;
   } catch (error) {
@@ -741,6 +787,37 @@ const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
   { name: 'memos.author_id', query: `SELECT COUNT(*) AS n FROM memos c WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.author_id)` },
   { name: 'exploration_answers.parent', query: `SELECT COUNT(*) AS n FROM exploration_answers a WHERE json_extract(a.record_json, '$.parentAnswerId') IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM exploration_answers p WHERE p.id = json_extract(a.record_json, '$.parentAnswerId') AND p.study_id = a.study_id)` },
+  { name: 'interviews.imported', query: `SELECT COUNT(*) AS n FROM interviews c WHERE c.record_json IS NULL AND c.session_digest IS NULL
+      AND NOT EXISTS (SELECT 1 FROM imported_interviews p WHERE p.interview_id = c.id AND p.study_id = c.study_id)` },
+  { name: 'imported_interviews.interview_id', query: `SELECT COUNT(*) AS n FROM imported_interviews c
+      WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id AND p.study_id = c.study_id AND p.record_json IS NULL AND p.session_digest IS NULL)` },
+  { name: 'imported_interviews.study_id', query: `SELECT COUNT(*) AS n FROM imported_interviews c
+      WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'imported_interviews.imported_by', query: `SELECT COUNT(*) AS n FROM imported_interviews c
+      WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.imported_by)` },
+  { name: 'imported_interviews.participant_turn', query: `SELECT COUNT(*) AS n FROM imported_interviews c
+      WHERE NOT EXISTS (SELECT 1 FROM imported_turns t WHERE t.interview_id = c.interview_id AND t.role = 'participant')` },
+  { name: 'imported_turns.interview_id', query: `SELECT COUNT(*) AS n FROM imported_turns c
+      WHERE NOT EXISTS (SELECT 1 FROM imported_interviews p WHERE p.interview_id = c.interview_id)` },
+  { name: 'study_stimuli.study_id', query: `SELECT COUNT(*) AS n FROM study_stimuli c
+      WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'study_stimuli.created_by', query: `SELECT COUNT(*) AS n FROM study_stimuli c
+      WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id = c.created_by)` },
+  { name: 'study_revisions.stimulus', query: `SELECT COUNT(*) AS n FROM study_revisions r
+      WHERE json_extract(r.protocol_json, '$.stimulus.source.kind') = 'html'
+        AND NOT EXISTS (
+          SELECT 1 FROM study_stimuli s
+           WHERE s.study_id = r.study_id
+             AND s.id = json_extract(r.protocol_json, '$.stimulus.source.stimulusId')
+             AND s.sha256 = json_extract(r.protocol_json, '$.stimulus.source.sha256')
+        )` },
+  { name: 'session_stimulus_events.session_digest', query: `SELECT COUNT(*) AS n FROM session_stimulus_events c
+      WHERE NOT EXISTS (SELECT 1 FROM sessions p WHERE p.id_digest = c.session_digest)` },
+  { name: 'session_stimulus_events.for_seq', query: `SELECT COUNT(*) AS n FROM session_stimulus_events c
+      WHERE NOT EXISTS (
+        SELECT 1 FROM turns t
+         WHERE t.session_digest = c.session_digest AND t.seq = c.for_seq AND t.role = 'participant'
+      )` },
 ];
 
 const LEGACY_STUDY_PROJECT_CHECKS: ReadonlyArray<{ name: string; query: string }> = [

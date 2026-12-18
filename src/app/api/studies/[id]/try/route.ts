@@ -21,6 +21,10 @@ import { providerFor } from '@/lib/providers';
 import { validatePracticeTurns } from '@/lib/providerValidation';
 import { chargePersonAiBudget, withResearcherRoute } from '@/lib/reading/routeActor';
 import { researcherAiLimitedResponse, researcherAiUnavailableResponse } from '@/lib/researcherAiBudget';
+import {
+  validateStimulusMilestoneEvents,
+  type StimulusMilestoneEvent,
+} from '@/lib/stimulus/bridge';
 import { PAID_CALL_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/try';
@@ -57,12 +61,18 @@ export const POST = withResearcherRoute({
     } catch {
       return refused('This request is malformed.');
     }
+    let stimulusEvents: StimulusMilestoneEvent[] | undefined;
+    if (body.stimulusEvents !== undefined) {
+      const parsedEvents = validateStimulusMilestoneEvents(body.stimulusEvents);
+      if (!parsedEvents) return refused('This request is malformed.');
+      if (parsedEvents.length > 0 && protocol.stimulus) stimulusEvents = parsedEvents;
+    }
     if (renderTurns(turns).length > MODEL_INPUT_CHARS) {
       return refused('This practice interview has reached its length limit. Start it again to keep trying.', 413);
     }
-    return { protocol, language, turns, minutes };
+    return { protocol, language, turns, minutes, stimulusEvents };
   },
-  async handle({ actor, studyId, store, methods, keys }, { protocol, language, turns, minutes }) {
+  async handle({ actor, studyId, store, methods, keys }, { protocol, language, turns, minutes, stimulusEvents }) {
     const [studyReply, projectsReply] = await Promise.all([
       methods.readStudy({ actor, studyId }),
       methods.listProjects({ actor }),
@@ -104,7 +114,13 @@ export const POST = withResearcherRoute({
     }
 
     try {
-      const { value, execution } = await interviewerTurn(adapter, { protocol, language, turns, minutesSinceConsent: minutes });
+      const { value, execution } = await interviewerTurn(adapter, {
+        protocol,
+        language,
+        turns,
+        minutesSinceConsent: minutes,
+        ...(stimulusEvents ? { stimulusEvents } : {}),
+      });
       return noStoreJson({ reply: value, execution });
     } catch (providerError) {
       return providerErrorResponse(providerError);

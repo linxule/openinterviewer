@@ -1,5 +1,6 @@
 // Operational backup export/import and restore activation in the real
 // WorkspaceStore (Schema 6 / Backup Format 6, plus legacy Format 1..4 conversion).
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import {
@@ -15,7 +16,7 @@ import {
   type BackupManifest,
   type BackupRecord,
 } from '../../src/lib/backup/format';
-import { danglingReferences } from '../../cloudflare/workspace/operator';
+import { BACKUP_MAX_PAGE_BYTES, danglingReferences } from '../../cloudflare/workspace/operator';
 import { CURRENT_SCHEMA_VERSION } from '../../cloudflare/workspace/schema';
 import { MAX_ROW_BYTES } from '../../cloudflare/workspace/studies';
 import { utf8Bytes } from '../../src/lib/byteSize';
@@ -672,13 +673,19 @@ describe('operational backup import', () => {
       maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 0, created_at: NOW, updated_at: NOW,
     }], watermark);
     const manifest = (await writer.finish()).manifest.manifest;
-    const newer = { ...manifest, formatVersion: 7, schemaVersion: 7 } as unknown as BackupManifest;
+    const newer = {
+      ...manifest,
+      formatVersion: BACKUP_FORMAT_VERSION + 1,
+      schemaVersion: CURRENT_SCHEMA_VERSION + 1,
+    } as unknown as BackupManifest;
     expect(await importChunk(newer, meta)).toEqual({ status: 'rejected', errorClass: 'format-unsupported' });
 
+    const futureVersion = CURRENT_SCHEMA_VERSION + 1;
     await withSql((sql) => sql.exec(
-      'INSERT INTO schema_migrations (version, checksum, applied_at, min_reader_version) VALUES (7, ?, ?, 6)', 'f'.repeat(8), NOW));
+      'INSERT INTO schema_migrations (version, checksum, applied_at, min_reader_version) VALUES (?, ?, ?, ?)',
+      futureVersion, 'f'.repeat(8), NOW, CURRENT_SCHEMA_VERSION));
     expect(await importChunk(manifest, meta)).toEqual({ status: 'rejected', errorClass: 'schema-unsupported' });
-    await withSql((sql) => sql.exec('DELETE FROM schema_migrations WHERE version = 7'));
+    await withSql((sql) => sql.exec('DELETE FROM schema_migrations WHERE version = ?', futureVersion));
     expect(await importChunk(manifest, meta)).toMatchObject({ status: 'accepted' });
   });
 
@@ -723,6 +730,33 @@ describe('operational backup import', () => {
       (rows: Record<string, Row[]>) => { rows.study_revisions.find((row) => row.study_id === 's-3')!.protocol_json = '{"name":"no guide"}'; }],
     ['a decision filed under another target\'s key', 'researcher_decisions.target_key',
       (rows: Record<string, Row[]>) => { rows.researcher_decisions[0].target_key = '["passage","passage-2"]'; }],
+    ['a stimulus event whose turn is missing or not a participant answer', 'session_stimulus_events.for_seq',
+      (rows: Record<string, Row[]>) => {
+        rows.session_stimulus_events.push({
+          session_digest: rows.sessions[0].id_digest,
+          for_seq: 1, // seq 1 in seedSource is an 'interviewer' turn, not 'participant'!
+          ord: 0,
+          at_ms: 500,
+          kind: 'ready',
+          label: 'Loaded',
+          detail: null,
+        });
+      }],
+    ['an imported interview with no participant turn', 'imported_interviews.participant_turn',
+      (rows: Record<string, Row[]>) => {
+        rows.studies.find((row) => row.id === 's-3')!.next_interview_number = 3;
+        rows.interviews.push({
+          id: 'iv-imp-bad', study_id: 's-3', record_json: null, fingerprint: null, created_at: NOW, completed_at: NOW,
+          participant_session_id: null, link_id: null, sample_fixture: 0, study_revision: null, number: 2, session_digest: null, ending: null,
+        });
+        rows.imported_interviews.push({
+          interview_id: 'iv-imp-bad', study_id: 's-3', idempotency_key: 'bad-imp-key', request_sha256: 'a'.repeat(64),
+          language: 'en', imported_at: NOW, imported_by: 'person-1', conducted_at: null, source_label: null,
+        });
+        rows.imported_turns.push({
+          interview_id: 'iv-imp-bad', seq: 1, role: 'interviewer', speaker: 'Interviewer', text: 'Question with no participant turn.',
+        });
+      }],
   ] as const)('finalize refuses a restore holding %s, and the workspace stays in recovery', async (_case, check, damage) => {
     await reset();
     expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
@@ -782,4 +816,50 @@ describe('operational backup import', () => {
       expect(await withSql((sql) => sql.exec<{ maintenance_state: string }>('SELECT maintenance_state FROM workspace_meta').one().maintenance_state)).toBe('recovery');
     },
   );
+
+  it('bounds serialized JSONL chunk bytes under BACKUP_MAX_PAGE_BYTES when round-tripping multiple 900 KiB control/quote-heavy HTML stimuli', async () => {
+    await reset();
+    await withSql((sql) => {
+      seedSource(sql);
+      // 5 * ~900 KiB raw UTF-8 (~4.5 MiB raw), where `\u000b` expands 6x (`\u000b`) in JSON (~5.4 MiB per row, ~27 MiB across 5 rows > 24 MiB import limit).
+      const escapedHeavyBody = `${'\u000b'.repeat(895_000)}${'"\\'.repeat(1_000)}`;
+      for (let idx = 1; idx <= 5; idx += 1) {
+        const html = `<!doctype html><html><body>${idx}:${escapedHeavyBody}</body></html>`;
+        const byteLength = utf8Bytes(html);
+        const sha256 = createHash('sha256').update(html, 'utf8').digest('hex');
+        insert(sql, 'study_stimuli', {
+          study_id: 's-3',
+          id: `stim-heavy-${idx}`,
+          sha256,
+          html,
+          byte_length: byteLength,
+          created_at: NOW + idx,
+          created_by: 'person-1',
+        });
+      }
+      sql.exec(`UPDATE workspace_meta SET mutation_seq = mutation_seq + 1`);
+    });
+
+    const exported = await exportBackup(500);
+    for (const line of exported.lines) {
+      expect(utf8Bytes(line)).toBeLessThanOrEqual(BACKUP_MAX_PAGE_BYTES);
+    }
+    const validated = await validateBackupLines(exported.lines);
+    expect(validated.status).toBe('valid');
+    if (validated.status !== 'valid') throw new Error('expected valid');
+    const stimDesc = validated.manifest.families.find((f) => f.name === 'study_stimuli')!;
+    expect(stimDesc.count).toBe(5);
+    expect(stimDesc.chunks.length).toBe(5);
+
+    await reset();
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    for (const chunk of chunksOf(exported.records)) {
+      expect(await importChunk(validated.manifest, chunk)).toMatchObject({ status: 'accepted' });
+    }
+    expect(await importChunk(validated.manifest, null, true)).toMatchObject({
+      status: 'finalized',
+      counts: expect.objectContaining({ study_stimuli: 5 }),
+    });
+    expect(await withSql(danglingReferences)).toEqual({});
+  });
 });

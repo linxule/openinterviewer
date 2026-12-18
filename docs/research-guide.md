@@ -60,18 +60,24 @@ Beside the consent and thank-you blocks sits the live participant page preview, 
 
 Under **Interview guide** and **Interviewer instructions** in **Protocol**:
 
-- **Interview guide** holds ordered items: opening items, your questions, profile fields to gather (placed wherever you want them in the flow), and closing items. **Paste your interview guide** splits pasted lines in source order without rewording.
+- **Interview guide** holds ordered items:
+  - **Opening** and **Question** items asked once and marked covered when asked or already explained;
+  - **Aspect** items (`aspect` — inquiry territories to explore in natural conversational order across follow-up turns until the participant's answers address them, moving directly to closing on the final aspect without an extra turn);
+  - **Profile** fields to gather (placed wherever you want them in the flow);
+  - **Closing** items asked before the farewell.
+  **Paste your interview guide** splits pasted lines in source order without rewording.
 - **Interviewer instructions** holds one or more plain-text blocks sent as the stable prefix of every interviewer turn. New studies start with one short default block:
 
-  > Ask one question at a time. Follow the guide, but do not ask about something the participant has already explained. When an answer is general, ask for a specific occasion. Use their words. If they decline, move on. If they want to finish, finish.
+  > Ask one short question at a time and let the participant do the talking. Ask the question directly, or bridge a shift in thread with a few of their own words: do not thank them after each answer, praise or judge ("great point", "interesting"), sum up what they said, or announce the next question. Stay with a topic while there is more to learn; when an answer is general, ask about one specific time. Use their words. Follow feelings, frustrations, or tensions that bear on the study rather than mundane surface details in the same answer; when they mention something relevant in passing, come back to it in their words once the current topic is done. Leave off-topic personal grief, health, or private hardship alone unless they raise it again. Follow the guide, but do not ask about something they have already explained. If they decline, move on. If they want to finish, finish.
 
 - **Add instructions** lets you insert starting templates into your draft — such as planned probes, structured order, reflecting back, closing summary, debrief, support information, neutral stance, concrete incidents, plain language, or the 5.x `QUESTION CRAFT` block — which you can then edit freely.
+- **Prototype or stimulus** lets you pair an interactive artifact with the interview: upload a single-file HTML prototype (up to 1 MiB, rendered in a sandboxed `srcdoc` frame with an in-memory storage polyfill) or provide an external cross-origin `https:` URL, along with a short title and optional participant task. When enabled, **Protocol** offers **Add this sentence** for the stimulus consent disclosure. Participants see the prototype beside the interview at desktop widths (or switch between **Prototype** and **Interview** on narrow screens without resetting the prototype), and bounded milestone events posted via `window.openinterviewer.milestone(...)` are recorded per turn for the interviewer and exported in `interviews.jsonl`.
 
 ## Choose models, reasoning, languages and voice
 
 In **Settings** inside **Protocol**:
 
-- **Models** can be chosen for `interview`, `reading`, `crossCase` and `explore` (follow-up study drafts use `crossCase`) across Google Gemini, Anthropic Claude, OpenAI and OpenRouter (including custom `provider/model` IDs on OpenRouter). Every request goes through your installation's Cloudflare AI Gateway. A saved study keeps its chosen model IDs even if later releases update the suggested list.
+- **Models** can be chosen for `interview`, `reading`, `crossCase` and `explore` (follow-up study drafts use `crossCase`) across Google Gemini (`Gemini 4 Neon` / `gemini-4-neon` by default on new studies), Anthropic Claude, OpenAI and OpenRouter (including custom `provider/model` IDs on OpenRouter). Every request goes through your installation's Cloudflare AI Gateway. A saved study keeps its chosen model IDs even if later releases update the suggested list.
 - **Interviewer reasoning** sets **Low (default)** or **Medium** for conversation turns. Readings and comparisons always run at medium.
 - **Unfinished interviews** sets whether sessions that end without concluding (`lapsed`, `ended-by-researcher`, `link-revoked`) are set to `keep` (marked **Unfinished**) or `discard`. A participant who selects **Finish** is always treated as complete and kept; a participant who selects **Leave and delete** always deletes their turns immediately.
 - **Study colour** previews the study's accent ground live in the frame before you save.
@@ -111,7 +117,13 @@ On **Overview**, create named participant links with an optional expiry chosen p
 
 ## Read interviews, mark passages and request readings
 
-**Interviews** lists kept interviews by their permanent study number (`Interview 1`, `Interview 2`, …), end date and ending (**Complete**, **Participant chose Finish**, **Time limit reached**, **Ended from the study page**, **Link revoked**, or `unknown` for 5.x records). Deleting `Interview 3` removes its turns, passages, readings and memos and leaves `Interview 4` numbered `4`. Search accepts an interview number, a participant's 8-character reference (showing all matches if more than one shares those 8 characters), or words in the transcript.
+**Interviews** lists kept interviews by their permanent study number (`Interview 1`, `Interview 2`, …), end or conducted date, and origin or ending (**Complete**, **Participant chose Finish**, **Time limit reached**, **Ended from the study page**, **Link revoked**, **Imported** for human-conducted transcripts, or `Ending unknown` for 5.x records). Deleting `Interview 3` removes its turns, passages, readings and memos and leaves `Interview 4` numbered `4`. Search accepts an interview number, a participant's 8-character reference (showing all matches if more than one shares those 8 characters), or words in the transcript.
+
+Project owners and editors can select **Import transcript** in **Interviews** (or import in batch via `/mcp` `oi.interviews.import`) to add interviews conducted in person, on a call or in the field:
+
+- Upload a `.vtt`, `.srt`, `.md`, `.txt`, `.json` or `.jsonl` file, or paste speaker-labeled text directly (up to 20,000 characters per turn and 400,000 characters total).
+- Map each detected speaker to **Interviewer**, **Participant** or **Leave out**, choose the interview language, and optionally record a source note, date conducted, and **Get a reading after importing**.
+- Imported interviews share sequential numbering, search, passage marking, model readings, cross-interview comparisons, **Ask**, memos and Export v2 alongside AI-conducted interviews, while recording who imported them and when (`Imported by <name>`) without claiming a protocol version, consent page or interviewer model.
 
 Inside an interview:
 
@@ -146,7 +158,7 @@ Open the study's **Files** place (`/studies/<id>/files`), or select **Download p
 | **Consent pages (.md)** | **Files** (`?format=consent&version=<v>&language=<lang>`) | Exact rendered participant consent page for each protocol version and language (**View** on paper in **Files** or **Download**) |
 | **Download project (.zip / .md)** | **Files** or Project page (`/api/export/projects/<id>?format=zip\|transcripts`) | Every study in the project streamed into one archive with `project-manifest.json` or one combined Markdown document |
 
-Each study archive `.zip` contains `README.md` (plain-fact data dictionary), `study.json` (versions, protocols, comparisons, memos, plus `legacyV5Aggregate` and `explorations` when upgraded 5.x study artifacts exist), `consent/version-<v>-<lang>.md` for every version's rendered consent pages, `instructions/version-<v>.md` for every version's interviewer instructions, `transcripts.md`, `interviews.jsonl` (including `legacyV5` on pre-6.0 interviews), `interviews.csv` (including `v5_*` columns), `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv`, and `manifest.json` written last with SHA-256 digests and row counts.
+Each study archive `.zip` contains `README.md` (plain-fact data dictionary), `study.json` (versions, protocols, comparisons, memos, plus `legacyV5Aggregate` and `explorations` when present), `consent/version-<v>-<lang>.md` for every version's rendered consent pages, `instructions/version-<v>.md` for every version's interviewer instructions, `stimulus/<id>.html` for any HTML prototypes referenced by saved versions, `transcripts.md`, `interviews.jsonl` (including `imported`, `stimulusEvents`, and `legacyV5` when present), `interviews.csv` (including `imported_*` and `v5_*` columns), `turns.csv` (including original `speaker` labels on imported turns), `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv`, and `manifest.json` written last with SHA-256 digests and row counts.
 
 Export v2 has **no 500-interview or 1,000-interview cap**: interviews stream in pages from a snapshot digest, and if the study changes while an export is streaming, the stream aborts before writing `manifest.json` or the completion footer so a partial or mixed download never looks complete. CSV cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` against spreadsheet formula execution; `interviews.jsonl` and `study.json` carry the raw strings.
 
@@ -172,6 +184,8 @@ Where each methods fact lives in the Export v2 study archive:
 | Interviewer instructions in force | `interviews.csv`: `version` | `instructions/version-<v>.md` and `study.json`: `versions[].protocol.instructions` |
 | Conversation model & turn provenance (6.0) | `interviews.csv`: `requested_provider`, `requested_model`, `conversation_reasoning`, `served_models`; `turns.csv`: `served_model`, `routed_provider`, `release` | `interviews.jsonl`: `models`, `turns[].execution` |
 | Provenance & synthesis recorded on 5.x interviews | `interviews.csv`: `requested_provider`, `requested_model`, `v5_consent_hash`, `v5_provider_commitment`, `v5_consent_transport`, `v5_analysis_status`, `v5_analysis_provider`, `v5_analysis_model` | `interviews.jsonl`: `legacyV5` |
+| Provenance recorded on imported human transcripts | `interviews.csv`: `format` (`imported`), `ending_label` (`imported`), `imported_at_utc`, `imported_by_id`, `imported_by_name`, `conducted_at_utc`, `source_label`; `turns.csv`: `speaker` | `interviews.jsonl`: `imported`, `turns[].speaker` |
+| Prototype stimuli & observed milestone events | — | `stimulus/<id>.html` (hashed in `manifest.json`), `study.json`: `versions[].protocol.stimulus`, and `interviews.jsonl`: `stimulusEvents` |
 | Reading model provenance (6.0) | `readings.csv`: `requested_provider`, `requested_model`, `served_model`, `routed_provider`, `release` | `interviews.jsonl`: `readings[].requestedModel`, `readings[].execution` |
 | Human and model passages & researcher decisions | `passages.csv`: `source`, `effective_status`, `effective_code_id`, `effective_code_label`, `added_by_name`, `decision_by_name` | `interviews.jsonl`: `passages`, `decisions` |
 | Cross-interview comparisons & source pins | — | `study.json`: `comparisons` (`sources`, `requestedModel`, `execution`, `completedAt`) |

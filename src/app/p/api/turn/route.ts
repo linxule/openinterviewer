@@ -5,6 +5,7 @@
 export const dynamic = 'force-dynamic';
 
 import { readBoundedJsonObject } from '@/lib/requestBody';
+import { validateStimulusMilestoneEvents } from '@/lib/stimulus/bridge';
 import type { TurnRequest } from '@/lib/storage/methods';
 import type { TurnBody } from '@/services/participantApi';
 import { budgetFor, isShared, malformed, noSession, participantRoute, participantSession, replied, sharedResponse, shown } from '../participant';
@@ -18,6 +19,16 @@ function turnRequest(body: Record<string, unknown>): TurnRequest | null {
   const isId = (value: unknown): value is string => typeof value === 'string' && REQUEST_ID.test(value);
   if (body.kind === 'opening') return { kind: 'opening' };
   if (body.kind === 'answer' && isId(body.messageId) && typeof body.text === 'string' && body.text.trim() !== '') {
+    if (body.stimulusEvents !== undefined) {
+      const stimulusEvents = validateStimulusMilestoneEvents(body.stimulusEvents);
+      if (!stimulusEvents) return null;
+      return {
+        kind: 'answer',
+        messageId: body.messageId,
+        text: body.text,
+        ...(stimulusEvents.length > 0 ? { stimulusEvents } : {}),
+      };
+    }
     return { kind: 'answer', messageId: body.messageId, text: body.text };
   }
   if (body.kind === 'ask-again' && Number.isSafeInteger(body.forSeq) && (body.forSeq as number) >= 0 && isId(body.requestId)) {

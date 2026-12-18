@@ -13,6 +13,7 @@ import type {
   EnterLinkReply,
   FinishSessionReply,
   LeaveSessionReply,
+  ReadParticipantStimulusReply,
   SessionStateReply,
   StartSessionReply,
   TurnRequest,
@@ -59,6 +60,7 @@ export type StateBody =
   | NoSession;
 export type FinishBody = Own<FinishSessionReply> | NoSession;
 export type LeaveBody = Own<LeaveSessionReply> | NoSession;
+export type StimulusBody = Own<ReadParticipantStimulusReply> | NoSession;
 
 export type Unreachable = { status: 'unreachable' };
 
@@ -69,6 +71,7 @@ export interface ParticipantApi {
   state(handle: string): Promise<StateBody | Unreachable>;
   finish(handle: string): Promise<FinishBody | Unreachable>;
   leave(handle: string): Promise<LeaveBody | Unreachable>;
+  stimulus?(handle: string, stimulusId: string): Promise<StimulusBody | Unreachable>;
 }
 
 const UNREACHABLE: Unreachable = { status: 'unreachable' };
@@ -80,7 +83,7 @@ async function call<Body extends { status: string }>(
   init: { handle?: string; body?: unknown; method?: 'GET' },
 ): Promise<Body | Unreachable> {
   try {
-    const response = await fetch(path, {
+    const requestInit: RequestInit & { referrerPolicy: 'no-referrer' } = {
       method: init.method ?? 'POST',
       // A link's page never names itself to another request.
       referrerPolicy: 'no-referrer',
@@ -89,7 +92,8 @@ async function call<Body extends { status: string }>(
         ...(init.handle === undefined ? {} : { [PARTICIPANT_SESSION_HEADER]: init.handle }),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-    });
+    };
+    const response = await fetch(path, requestInit);
     const body: unknown = await response.json();
     const status = (body as { status?: unknown } | null)?.status;
     return typeof status === 'string' && Object.hasOwn(known, status) ? body as Body : UNREACHABLE;
@@ -123,4 +127,9 @@ export const participantApi: ParticipantApi = {
   state: (handle) => call<StateBody>('/p/api/state', { open: true, ended: true, ...NO_SESSION }, { handle, method: 'GET' }),
   finish: (handle) => call<FinishBody>('/p/api/finish', { finished: true, ...ENDED_ALREADY }, { handle }),
   leave: (handle) => call<LeaveBody>('/p/api/leave', { deleted: true, ...ENDED_ALREADY }, { handle }),
+  stimulus: (handle, stimulusId) => call<StimulusBody>(
+    `/p/api/stimulus?id=${encodeURIComponent(stimulusId)}`,
+    { found: true, ...NO_SESSION },
+    { handle, method: 'GET' },
+  ),
 };

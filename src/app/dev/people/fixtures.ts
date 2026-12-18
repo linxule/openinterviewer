@@ -1,6 +1,7 @@
 // Synthetic in-memory People & Projects installation for `/dev/people` and unit tests.
 
 import { UNSERVED_FILES_PORT } from '@/components/files/port';
+import { UNSERVED_INTERVIEWS_PORT } from '@/components/interviews/port';
 import { UNSERVED_INSTALLATION_PORT } from '@/components/installation/port';
 import { PeoplePortProvider, type PeoplePort } from '@/components/people';
 import { UNSERVED_ANALYSIS_PORT } from '@/components/studyAnalysis/port';
@@ -413,21 +414,7 @@ export function createPeopleMemoryFixture(
       listRevisions: unserved,
       readRevision: unserved,
     },
-    interviews: {
-      listInterviews: unserved,
-      searchInterviews: unserved,
-      readInterview: unserved,
-      deleteInterview: unserved,
-      listReadings: unserved,
-      requestReading: unserved,
-      addPassage: unserved,
-      addCode: unserved,
-      setDecision: unserved,
-      listMemos: unserved,
-      addMemo: unserved,
-      editMemo: unserved,
-      deleteMemo: unserved,
-    },
+    interviews: UNSERVED_INTERVIEWS_PORT,
     analysis: UNSERVED_ANALYSIS_PORT,
     files: UNSERVED_FILES_PORT,
     requestTurn: requestPracticeTurn,

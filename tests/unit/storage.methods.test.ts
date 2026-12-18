@@ -23,5 +23,5 @@ it('projects every method onto its retry, authorization and browser RPC contract
     if (method.rpcExposed) expect(RESEARCHER_RPC_METHODS[name as ResearcherRpcMethod]).toBe(method.inject);
   }
   expect(entries.filter(([, m]) => m.audience === 'researcher' && !m.rpcExposed).map(([name]) => name).sort())
-    .toEqual(['readExportInterviews', 'readExportStudy']);
+    .toEqual(['putStudyStimulus', 'readExportInterviews', 'readExportStudy', 'readStudyStimulus']);
 });

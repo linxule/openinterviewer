@@ -74,8 +74,8 @@ const PROVIDERS: Readonly<Record<Provider, ProviderSpec>> = {
     keyName: 'GEMINI_API_KEY',
     key: 'synthetic-artifact-gemini-key-0001',
     defaultModel: DEFAULT_GEMINI_MODEL,
-    studyModel: 'gemini-4-neon',
-    servedModel: 'gemini-4-neon-002',
+    studyModel: 'gemini-4-carbon',
+    servedModel: 'gemini-4-carbon-002',
   },
   openrouter: {
     gatewayPath: '/openrouter/chat/completions',
@@ -727,7 +727,7 @@ describe('operator status and an abandoned export on one workspace', () => {
     expect(body).toMatchObject({
       status: 'ok',
       workspaceId: 'ws_0000000000000000000000000000a001',
-      schemaVersion: 6,
+      schemaVersion: 7,
       maintenance: { state: 'open' },
       epoch: { configuredMatches: true },
       jobs: { pending: 0, claimed: 0, started: 0, recoveryRequired: 0, oldestActiveAgeMs: null },
