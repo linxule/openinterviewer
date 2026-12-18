@@ -3,28 +3,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listAllInterviews, withPeople, type StudyFound } from '@/components/interviews/port';
 import { Memos } from '@/components/memos/Memos';
-import { shownPassages, type PassageDecision } from '@/components/passages/shown';
+import { shownPassage, type PassageDecision } from '@/components/passages/shown';
 import {
   Announcer,
   Button,
   Choice,
+  Coordinate,
   Empty,
+  Facts,
+  Field,
   Notice,
   StudyFrame,
   useFocusNext,
   type StudyFrameProps,
 } from '@/components/ui';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
+import { formatRecordingOffset } from '@/lib/import/timestamps';
 import type { Person } from '@/lib/people/types';
-import type { Code } from '@/lib/protocol/types';
+import type { Code, ModelChoice } from '@/lib/protocol/types';
 import {
   codeMatrix,
   effectivePassages,
+  sameModelChoice,
+  selectPinnedReading,
   type InterviewPassages,
   type ModelPassage,
   type PersonPassage,
 } from '@/lib/reading/passages';
-import { positionsOf } from '@/lib/reading/positions';
+import { positionsOf, turnOffsetsOf } from '@/lib/reading/positions';
 import { targetKey, type Memo, type Passage, type ResearcherDecision } from '@/lib/reading/types';
 import type {
   CrossCaseRunStatus,
@@ -37,6 +43,7 @@ import type { InterviewMessage } from '@/types';
 import { AskSection, type LoadedTranscriptForEvidence, type NotebookEntry } from './AskSection';
 import { CodesSection } from './CodesSection';
 import { ComparisonsSection, type PassageCitationContext } from './ComparisonsSection';
+import { groupableInterview, modelKey } from './groups';
 import { MatrixSection } from './MatrixSection';
 import { PassagesSection, type StudyPassageItem } from './PassagesSection';
 import type { AnalysisPlacePort } from './port';
@@ -66,29 +73,34 @@ export interface AnalysisPlaceProps {
 
 type Mode = 'compare' | 'ask';
 
-function latestCompletedReadingId(readings: ReadingsData['readings']): string | null {
-  let chosen: ReadingsData['readings'][number] | null = null;
-  for (const reading of readings) {
-    if (reading.state === 'complete' && (!chosen || reading.generation > chosen.generation)) {
-      chosen = reading;
-    }
-  }
-  return chosen?.id ?? null;
+interface TurnContext {
+  /** The interviewer's turn before it. */
+  questionText: string | null;
+  turnText: string | null;
+  /** Its place in the recording, as read aloud ("14:32"), when the transcript holds one. */
+  offset: string | null;
 }
 
-function turnContextOf(transcript: Transcript | null, turnNumber: number): { questionText: string | null; turnText: string | null } {
-  if (!transcript || transcript.kind === 'unreadable') return { questionText: null, turnText: null };
+const NO_CONTEXT: TurnContext = { questionText: null, turnText: null, offset: null };
+
+/** One transcript's turns by number: the words, the question that drew them out, and the place in the recording. */
+function turnContextOf(transcript: Transcript | null): (turnNumber: number) => TurnContext {
+  if (!transcript || transcript.kind === 'unreadable') return () => NO_CONTEXT;
   const turns = positionsOf(transcript);
-  const turn = turns[turnNumber - 1];
-  if (!turn) return { questionText: null, turnText: null };
-  let questionText: string | null = null;
-  for (let index = turnNumber - 2; index >= 0; index -= 1) {
-    if (turns[index].role === 'interviewer') {
-      questionText = turns[index].text;
-      break;
+  const offsets = turnOffsetsOf(transcript);
+  return (turnNumber) => {
+    const turn = turns[turnNumber - 1];
+    if (!turn) return NO_CONTEXT;
+    let questionText: string | null = null;
+    for (let index = turnNumber - 2; index >= 0; index -= 1) {
+      if (turns[index].role === 'interviewer') {
+        questionText = turns[index].text;
+        break;
+      }
     }
-  }
-  return { questionText, turnText: turn.text };
+    const offsetMs = offsets.get(turnNumber);
+    return { questionText, turnText: turn.text, offset: offsetMs === undefined ? null : formatRecordingOffset(offsetMs) };
+  };
 }
 
 function transcriptMessagesOf(transcript: Transcript | null): InterviewMessage[] | null {
@@ -136,6 +148,9 @@ export function AnalysisPlace({
   const [mode, setMode] = useState<Mode>('compare');
   const [codeFilter, setCodeFilter] = useState<string | null>(null);
   const [interviewFilter, setInterviewFilter] = useState<string | null>(null);
+  const [lens, setLens] = useState<ModelChoice | null>(null);
+  // Passages decided on in this view stay in it, so a suggestion removed from another reading keeps its note and its Restore.
+  const [decidedHere, setDecidedHere] = useState<ReadonlySet<string>>(() => new Set());
 
   const passagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const focusNext = useFocusNext<'passages'>(() => passagesHeadingRef.current);
@@ -290,6 +305,7 @@ export function AnalysisPlace({
     (interviewId: string, decision: PassageDecision, named?: readonly Person[]) => {
       if (named) setPeople((prev) => withPeople(prev, named));
       const key = targetKey(decision.target);
+      setDecidedHere((prev) => new Set(prev).add(decision.target.passageId));
       setInterviewsData((prev) =>
         prev.map((entry) => {
           if (entry.interview.id !== interviewId) return entry;
@@ -310,6 +326,23 @@ export function AnalysisPlace({
     [],
   );
 
+  // The models that have read this study's interviews, each with how many it read.
+  const readingModels = useMemo(() => {
+    const read = new Map<string, { model: ModelChoice; interviews: number }>();
+    for (const entry of interviewsData) {
+      const here = new Map(entry.readings.flatMap((reading) => (
+        reading.state === 'complete' && reading.model ? [[modelKey(reading.model), reading.model] as const] : []
+      )));
+      for (const [key, model] of here) read.set(key, { model, interviews: (read.get(key)?.interviews ?? 0) + 1 });
+    }
+    return [...read].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, value]) => ({ key, ...value }));
+  }, [interviewsData]);
+
+  // One model's readings are a lens only while another model's exist to tell them from.
+  const readingLens = readingModels.length >= 2
+    ? readingModels.find((entry) => sameModelChoice(entry.model, lens))?.model ?? null
+    : null;
+
   const {
     effectiveByInterview,
     matrix,
@@ -318,6 +351,8 @@ export function AnalysisPlace({
     allDecisions,
     interviewNumberById,
     transcriptsById,
+    unreadByLens,
+    comparable,
   } = useMemo(() => {
     const numberMap = new Map<string, number>();
     const contextMap = new Map<string, PassageCitationContext>();
@@ -325,50 +360,63 @@ export function AnalysisPlace({
     const perInterviewEffective: InterviewPassages[] = [];
     const items: StudyPassageItem[] = [];
     const combinedDecisions: ResearcherDecision[] = [...patternDecisions];
+    const unread = new Set<string>();
+    const comparableInterviews: LoadedInterviewAnalysis['interview'][] = [];
 
     for (const entry of interviewsData) {
       numberMap.set(entry.interview.id, entry.interview.number);
       const messages = transcriptMessagesOf(entry.transcript);
       if (messages) {
-        transcriptsMap.set(entry.interview.id, { number: entry.interview.number, messages });
+        transcriptsMap.set(entry.interview.id, {
+          number: entry.interview.number,
+          messages,
+          offsets: turnOffsetsOf(entry.transcript),
+        });
       }
-      const openReadingId = latestCompletedReadingId(entry.readings);
-      const pinned = entry.passages.filter(
-        (p): p is ModelPassage => p.source === 'reading' && p.readingId === openReadingId,
-      );
+      const contextAt = turnContextOf(entry.transcript);
+      const pinnedReading = selectPinnedReading(entry.readings, readingLens);
+      const modelPassages = entry.passages.filter((p): p is ModelPassage => p.source === 'reading');
+      const pinned = modelPassages.filter((p) => p.readingId === pinnedReading?.id);
       const manual = entry.passages.filter((p): p is PersonPassage => p.source === 'person');
-      const eff = effectivePassages(pinned, manual, entry.decisions);
+      // A suggestion a person kept or recoded counts under every lens, whichever reading made it.
+      const eff = effectivePassages(pinned, manual, entry.decisions, modelPassages);
       perInterviewEffective.push({
         interviewId: entry.interview.id,
         number: entry.interview.number,
         passages: eff,
       });
+      if (readingLens && !pinnedReading) unread.add(entry.interview.id);
+      // Under a lens, an interview that model has not read and nobody has marked has nothing to compare.
+      if (!readingLens || pinnedReading || eff.length > 0) comparableInterviews.push(entry.interview);
 
       for (const p of entry.passages) {
-        const ctx = p.span ? turnContextOf(entry.transcript, p.span.turn) : { questionText: null, turnText: null };
+        const ctx = p.span ? contextAt(p.span.turn) : NO_CONTEXT;
         contextMap.set(p.id, {
           interviewNumber: entry.interview.number,
           turn: p.span?.turn ?? null,
           questionText: ctx.questionText,
+          offset: ctx.offset,
         });
       }
 
-      const shownList = shownPassages(
-        { passages: entry.passages, decisions: entry.decisions },
-        openReadingId,
-        people,
-        codebook,
-      );
-      for (const shown of shownList) {
-        const ctx = shown.passage.span
-          ? turnContextOf(entry.transcript, shown.passage.span.turn)
-          : { questionText: null, turnText: null };
+      const decisionOf = new Map(entry.decisions.flatMap((decision) => (
+        decision.target.kind === 'passage' ? [[decision.target.passageId, decision as PassageDecision] as const] : []
+      )));
+      for (const p of entry.passages) {
+        const decision = decisionOf.get(p.id);
+        const held = p.source === 'person'
+          || p.readingId === pinnedReading?.id
+          || decision?.change?.kind === 'set-code'
+          || decidedHere.has(p.id);
+        if (!held) continue;
+        const ctx = p.span ? contextAt(p.span.turn) : NO_CONTEXT;
         items.push({
           interviewId: entry.interview.id,
           interviewNumber: entry.interview.number,
-          shown,
+          shown: shownPassage(p, decision, people, codebook),
           questionText: ctx.questionText,
           turnText: ctx.turnText,
+          offset: ctx.offset,
         });
       }
 
@@ -383,8 +431,12 @@ export function AnalysisPlace({
       allDecisions: combinedDecisions,
       interviewNumberById: numberMap,
       transcriptsById: transcriptsMap,
+      unreadByLens: unread,
+      comparable: comparableInterviews.map(groupableInterview),
     };
-  }, [codebook, interviewsData, patternDecisions, people]);
+  }, [codebook, decidedHere, interviewsData, patternDecisions, people, readingLens]);
+
+  const askable = useMemo(() => interviewsData.map((entry) => groupableInterview(entry.interview)), [interviewsData]);
 
   const totalEffectivePassages = effectiveByInterview.reduce((sum, entry) => sum + entry.passages.length, 0);
 
@@ -404,6 +456,36 @@ export function AnalysisPlace({
           </div>
         ) : (
           <div className="space-y-8">
+            {readingModels.length >= 2 ? (
+              <div className="space-y-2 font-sans">
+                <Field label={S.lens.field}>
+                  <select
+                    value={readingLens ? modelKey(readingLens) : ''}
+                    onChange={(event) => {
+                      setLens(readingModels.find((entry) => entry.key === event.target.value)?.model ?? null);
+                      setDecidedHere(new Set());
+                    }}
+                  >
+                    <option value="">{S.lens.latest}</option>
+                    {readingModels.map((entry) => (
+                      <option key={entry.key} value={entry.key}>
+                        {entry.key}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <p>
+                  <Facts
+                    items={readingModels.map((entry) => (
+                      <>
+                        {S.lens.readBy} <Coordinate>{entry.key}</Coordinate>: {S.lens.coverage(entry.interviews, interviewsData.length)}
+                      </>
+                    ))}
+                  />
+                </p>
+              </div>
+            ) : null}
+
             <CodesSection
               studyId={frame.studyId}
               codebook={codebook}
@@ -429,6 +511,7 @@ export function AnalysisPlace({
                   activeCode={codeFilter}
                   activeInterviewId={interviewFilter}
                   onSelectCell={selectPassageFilter}
+                  lens={readingLens ? { model: modelKey(readingLens), unread: unreadByLens } : null}
                 />
 
                 <PassagesSection
@@ -476,7 +559,10 @@ export function AnalysisPlace({
                     person={person}
                     people={people}
                     codebook={codebook}
-                    interviewIds={interviewsData.map((entry) => entry.interview.id)}
+                    interviews={comparable}
+                    totalInterviews={interviewsData.length}
+                    readingLens={readingLens}
+                    studyModel={found.current.protocol.models.crossCase}
                     interviewNumberById={interviewNumberById}
                     passageContextById={passageContextById}
                     hasPassages={totalEffectivePassages > 0}
@@ -492,10 +578,7 @@ export function AnalysisPlace({
                   <AskSection
                     studyId={frame.studyId}
                     interviewsHref={interviewsHref}
-                    interviews={interviewsData.map((entry) => ({
-                      id: entry.interview.id,
-                      number: entry.interview.number,
-                    }))}
+                    interviews={askable}
                     transcriptsById={transcriptsById}
                     answers={answers}
                     loadFailed={questionsLoadFailed}

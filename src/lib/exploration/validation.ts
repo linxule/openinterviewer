@@ -15,6 +15,7 @@ import {
   type RecordedExecution,
   type RecordedProfileFilter,
 } from './types';
+import { normalizeComparisonGroups, type ComparisonGroup } from '../reading/types';
 import { validateProvenance } from '../synthesisProvenance';
 import { serializedBytes } from '../byteSize';
 import { HEX64 } from '../wire/types';
@@ -77,8 +78,21 @@ export function isRecordedProfileFilter(value: unknown): value is RecordedProfil
     && value.minimum <= value.maximum;
 }
 
+/**
+ * Comparison groups as an answer stores them: already in the form
+ * `normalizeComparisonGroups` gives, dividing exactly the chosen interviews
+ * when the selection names them.
+ */
+function isSelectionGroups(value: unknown, interviewIds: string[] | undefined): value is ComparisonGroup[] {
+  const groups = normalizeComparisonGroups(value, interviewIds);
+  return groups !== null && (value as unknown[]).every((entry, index) => record(entry)
+    && closed(entry, ['id', 'label', 'interviewIds'])
+    && entry.id === groups[index].id && entry.label === groups[index].label
+    && groups[index].interviewIds.every(isExplorationId));
+}
+
 export function isDatasetSelection(value: unknown): value is DatasetSelection {
-  if (!record(value) || !closed(value, ['interviewIds', 'revisions', 'filters'])) return false;
+  if (!record(value) || !closed(value, ['interviewIds', 'revisions', 'filters', 'groups'])) return false;
   if (value.interviewIds !== undefined && (!Array.isArray(value.interviewIds)
     || value.interviewIds.length > MAX_EXPLORATION_SELECTED_INTERVIEWS
     || !value.interviewIds.every(isExplorationId) || !unique(value.interviewIds))) return false;
@@ -88,6 +102,7 @@ export function isDatasetSelection(value: unknown): value is DatasetSelection {
   if (value.filters !== undefined && (!Array.isArray(value.filters)
     || value.filters.length > MAX_DATASET_FILTERS || !value.filters.every(isRecordedProfileFilter)
     || !unique(value.filters.map(item => item.fieldId)))) return false;
+  if (value.groups !== undefined && !isSelectionGroups(value.groups, value.interviewIds as string[] | undefined)) return false;
   return true;
 }
 
@@ -109,6 +124,12 @@ export function isDatasetManifest(value: unknown): value is DatasetManifest {
     && value.sources.some(source => !selection.interviewIds?.includes(source.interviewId))) return false;
   if (selection.revisions !== undefined
     && value.sources.some(source => source.studyRevision === null || !selection.revisions?.includes(source.studyRevision))) return false;
+  // Groups divide what was read: every source is in exactly one.
+  if (selection.groups !== undefined) {
+    const sourceIds = new Set(value.sources.map(source => source.interviewId));
+    const grouped = selection.groups.flatMap(group => group.interviewIds);
+    if (grouped.length !== sourceIds.size || grouped.some(id => !sourceIds.has(id))) return false;
+  }
   if (!integer(value.totalSaved, 0, MAX_DATASET_RETAINED_INTERVIEWS)
     || !integer(value.selectedCount, 0, value.totalSaved)
     || value.selectedCount !== value.sources.length

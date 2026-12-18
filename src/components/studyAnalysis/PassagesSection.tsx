@@ -19,6 +19,8 @@ export interface StudyPassageItem {
   questionText: string | null;
   /** Full participant turn text, when located. */
   turnText: string | null;
+  /** The turn's place in the recording ("14:32"), when the transcript holds one. */
+  offset: string | null;
 }
 
 export interface PassagesSectionProps {
@@ -171,7 +173,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
                           label={S.turnShort(span.turn)}
                           question={item.questionText ?? undefined}
                           words={item.turnText ?? passage.text}
-                          where={S.turnCoord(item.interviewNumber, span.turn)}
+                          where={S.turnCoord(item.interviewNumber, span.turn, item.offset)}
                         />
                       </Verbatim>
                     </div>

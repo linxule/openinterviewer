@@ -24,10 +24,14 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { Person } from '@/lib/people/types';
-import type { Code, Protocol } from '@/lib/protocol/types';
-import { patternCounts } from '@/lib/reading/crossCase';
+import type { Code, ModelChoice, Protocol } from '@/lib/protocol/types';
+import { PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
+import { groupPatternCounts, patternCounts } from '@/lib/reading/crossCase';
+import { sameModelChoice } from '@/lib/reading/passages';
 import { targetKey, type PatternChange, type ResearcherDecision } from '@/lib/reading/types';
 import type { CrossCaseRunStatus, CrossCaseSourcePassage, CrossCaseView } from '@/lib/storage/methods';
+import { GroupChoice } from './GroupChoice';
+import { groupedSelection, modelKey, type GroupableInterview, type Grouping } from './groups';
 import type { AnalysisPlacePort } from './port';
 import { S } from './strings';
 
@@ -35,6 +39,18 @@ export interface PassageCitationContext {
   interviewNumber: number;
   turn: number | null;
   questionText: string | null;
+  /** The turn's place in the recording ("14:32"), when the transcript holds one. */
+  offset: string | null;
+}
+
+/** The models the study form names, other than the one given: what a comparison can be run on instead. */
+function otherModels(studyModel: ModelChoice) {
+  return PROVIDER_OPTIONS.map((provider) => ({
+    label: provider.label,
+    models: PROVIDER_MODELS[provider.id]
+      .map((model) => ({ label: model.label, choice: { provider: provider.id, model: model.id } }))
+      .filter((model) => !sameModelChoice(model.choice, studyModel)),
+  })).filter((provider) => provider.models.length > 0);
 }
 
 type PatternDecision = Extract<ResearcherDecision, { target: { kind: 'pattern' } }>;
@@ -47,7 +63,13 @@ export interface ComparisonsSectionProps {
   person: Person;
   people: readonly Person[];
   codebook: readonly Code[];
-  interviewIds: readonly string[];
+  /** The interviews a new comparison reads: all of the study's, or under a lens those that model has read or a person has marked. */
+  interviews: readonly GroupableInterview[];
+  totalInterviews: number;
+  /** The model whose readings the place shows and a new comparison reads; null is each interview's latest reading. */
+  readingLens: ModelChoice | null;
+  /** The model the study's version names for comparisons. */
+  studyModel: ModelChoice;
   interviewNumberById: ReadonlyMap<string, number>;
   passageContextById: ReadonlyMap<string, PassageCitationContext>;
   hasPassages: boolean;
@@ -74,7 +96,10 @@ export function ComparisonsSection({
   person,
   people,
   codebook,
-  interviewIds,
+  interviews,
+  totalInterviews,
+  readingLens,
+  studyModel,
   interviewNumberById,
   passageContextById,
   hasPassages,
@@ -90,7 +115,10 @@ export function ComparisonsSection({
   const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [runBusy, setRunBusy] = useState(false);
   const [message, setMessage] = useState<{ words: string; failed: boolean } | null>(null);
-  const runKeyRef = useRef<string | null>(null);
+  const [grouping, setGrouping] = useState<Grouping | null>(null);
+  const [runModel, setRunModel] = useState<ModelChoice | null>(null);
+  // One key for one request: other interviews, groups or models are another request, and take another key.
+  const runKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editIdea, setEditIdea] = useState('');
@@ -154,23 +182,32 @@ export function ComparisonsSection({
       ? latestNonComplete
       : null;
 
+  // Always a new sentence to draw, so saying the same words again after they were cleared still draws and focuses them.
   const say = (words: string, failed = false) => {
-    if (message?.words === words) {
-      messageRef.current?.focus();
-      return;
-    }
     setMessage({ words, failed });
     focusNext('message');
   };
 
+  const selection = groupedSelection(grouping, interviews);
+  const modelChoices = otherModels(studyModel);
+
   const requestRun = async () => {
-    runKeyRef.current ??= crypto.randomUUID();
+    const signature = JSON.stringify([
+      [...selection.interviewIds].sort(),
+      selection.groups?.map((group) => [group.id, group.label, [...group.interviewIds].sort()]) ?? null,
+      readingLens ? modelKey(readingLens) : null,
+      runModel ? modelKey(runModel) : null,
+    ]);
+    if (runKeyRef.current?.signature !== signature) runKeyRef.current = { signature, key: crypto.randomUUID() };
     setRunBusy(true);
     setMessage(null);
     const reply = await port.requestCrossCase({
       studyId,
-      interviewIds: [...interviewIds],
-      idempotencyKey: runKeyRef.current,
+      interviewIds: selection.interviewIds,
+      ...(selection.groups ? { groups: selection.groups } : {}),
+      ...(readingLens ? { readingModel: readingLens } : {}),
+      ...(runModel ? { model: runModel } : {}),
+      idempotencyKey: runKeyRef.current.key,
     });
     setRunBusy(false);
     if (reply.status === 'ambiguous') {
@@ -194,6 +231,13 @@ export function ComparisonsSection({
     }
     if (reply.status === 'limited') {
       say(S.comparisons.limited(reply.retryAfterSeconds));
+      return;
+    }
+    if (reply.status === 'unread-by-model') {
+      const numbers = reply.interviewIds
+        .flatMap((id) => interviewNumberById.get(id) ?? [])
+        .sort((a, b) => a - b);
+      say(S.comparisons.unreadByModel(numbers));
       return;
     }
     say(S.reply[reply.status], true);
@@ -338,14 +382,14 @@ export function ComparisonsSection({
       return snap ? [snap] : [];
     });
     if (present.length === 0) return null;
-    const locatedItems: Array<{ snap: CrossCaseSourcePassage; number: number; turn: number; questionText: string | null }> = [];
+    const locatedItems: Array<{ snap: CrossCaseSourcePassage; number: number; turn: number; questionText: string | null; offset: string | null }> = [];
     const unlocatedItems: Array<{ snap: CrossCaseSourcePassage; number: number | undefined }> = [];
     for (const snap of present) {
       const ctx = passageContextById.get(snap.id);
       const number = ctx?.interviewNumber ?? interviewNumberById.get(snap.interviewId);
       const turn = ctx?.turn ?? null;
       if (number !== undefined && turn !== null) {
-        locatedItems.push({ snap, number, turn, questionText: ctx?.questionText ?? null });
+        locatedItems.push({ snap, number, turn, questionText: ctx?.questionText ?? null, offset: ctx?.offset ?? null });
       } else {
         unlocatedItems.push({ snap, number });
       }
@@ -355,13 +399,13 @@ export function ComparisonsSection({
       <>
         {locatedItems.length > 0 ? (
           <span className="space-x-1.5">
-            {locatedItems.map(({ snap, number, turn, questionText }) => (
+            {locatedItems.map(({ snap, number, turn, questionText, offset }) => (
               <Citation
                 key={snap.id}
                 label={S.turnLabel(number, turn)}
                 question={questionText ?? undefined}
                 words={snap.text}
-                where={S.turnCoord(number, turn)}
+                where={S.turnCoord(number, turn, offset)}
                 action={<TextLink href={`${interviewsHref}/${number}#turn-${turn}`}>{S.openTranscript}</TextLink>}
               />
             ))}
@@ -378,7 +422,8 @@ export function ComparisonsSection({
     );
   };
 
-  const runAction = canWrite && !activeRun && hasPassages ? (
+  const canRun = canWrite && !activeRun && hasPassages;
+  const runAction = canRun ? (
     <Button variant="text" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
       {open ? S.comparisons.runAgain : S.comparisons.run}
     </Button>
@@ -411,10 +456,44 @@ export function ComparisonsSection({
         <p className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
       ) : null}
 
+      {canRun ? (
+        <div className="max-w-measure space-y-3 font-sans">
+          {readingLens ? (
+            <p className="text-meta text-ink-700">
+              {S.comparisons.lensScope} <Coordinate>{modelKey(readingLens)}</Coordinate>
+              {S.comparisons.lensScopeTail(interviews.length, totalInterviews)}
+            </p>
+          ) : null}
+          <GroupChoice interviews={interviews} value={grouping} onChange={setGrouping} />
+          <Field label={S.comparisons.modelField}>
+            <select
+              value={runModel ? modelKey(runModel) : ''}
+              onChange={(event) => {
+                const chosen = modelChoices
+                  .flatMap((provider) => provider.models)
+                  .find((model) => modelKey(model.choice) === event.target.value);
+                setRunModel(chosen?.choice ?? null);
+              }}
+            >
+              <option value="">{S.comparisons.studyModel(modelKey(studyModel))}</option>
+              {modelChoices.map((provider) => (
+                <optgroup key={provider.label} label={provider.label}>
+                  {provider.models.map((model) => (
+                    <option key={modelKey(model.choice)} value={modelKey(model.choice)}>
+                      {model.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </Field>
+        </div>
+      ) : null}
+
       {!open && !activeRun ? (
         <Empty
           action={
-            canWrite && hasPassages ? (
+            canRun ? (
               <Button variant="primary" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
                 {S.comparisons.run}
               </Button>
@@ -465,11 +544,29 @@ export function ComparisonsSection({
                       ) : null}
                     </>
                   ) : null,
+                  open.model ? (
+                    <>
+                      {S.comparisons.requestedAs} <Coordinate>{modelKey(open.model)}</Coordinate>
+                    </>
+                  ) : null,
+                  open.readingModel ? (
+                    <>
+                      {S.comparisons.readingsBy} <Coordinate>{modelKey(open.readingModel)}</Coordinate>
+                    </>
+                  ) : null,
                   S.comparisons.codebookVersion(open.specRevision),
                   S.comparisons.interviewsRead(open.sources.length),
                 ]}
               />
             </p>
+            {open.groups && open.groups.length > 0 ? (
+              <div>
+                <Label>{S.comparisons.groupsRead}</Label>
+                <p>
+                  <Facts items={open.groups.map((group) => S.groups.size(group.label, group.originalCount))} />
+                </p>
+              </div>
+            ) : null}
             {(open.deletedInterviews ?? 0) > 0 ? (
               <p className="text-meta font-semibold text-ink-900">
                 {S.comparisons.deletedNote(open.deletedInterviews ?? 0)}
@@ -488,6 +585,7 @@ export function ComparisonsSection({
               const shownIdea = change?.kind === 'edit' ? change.text : pattern.centralIdea;
               const authorName = pDecision ? personName(people, pDecision.by) ?? S.unknownPerson : null;
               const counts = patternCounts(pattern, open.sources, decisions);
+              const groupCounts = open.groups ? groupPatternCounts(pattern, open.sources, open.groups, decisions) : [];
               const followupKey = `${open.reading.id}:${pattern.id}`;
               const isEditing = editingKey === pKey;
               const isBusy = decisionBusyKey === pKey;
@@ -538,6 +636,21 @@ export function ComparisonsSection({
                           counts.noPassageCited,
                         )}
                       </p>
+                      {groupCounts.length > 0 ? (
+                        <ul className="space-y-0.5 text-meta text-ink-700">
+                          {groupCounts.map((group) => (
+                            <li key={group.id}>
+                              {S.comparisons.groupCountsLine(
+                                group.label,
+                                group.supported,
+                                group.interviews,
+                                group.challenged,
+                                group.noPassageCited,
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
                       <div className="space-y-1.5 text-meta text-ink-700">
                         {pattern.supporting.length > 0 ? (
                           <div>

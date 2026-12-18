@@ -1,6 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { codeMatrix, effectivePassages, type EffectivePassage, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
+import {
+  codeMatrix,
+  effectivePassages,
+  selectPinnedReading,
+  type EffectivePassage,
+  type ModelPassage,
+  type PersonPassage,
+} from '@/lib/reading/passages';
 import type { Code } from '@/lib/protocol/types';
 import type { PassageChange, PassageCode, ResearcherDecision } from '@/lib/reading/types';
 
@@ -52,6 +59,63 @@ describe('effective passages of one interview', () => {
       { id: 'model-3', text: 'words', code: { codeId: 'code-cost' }, located: false },
       { id: 'person-1', text: 'marked words', code: { codeId: 'code-delay' }, located: true },
     ]);
+  });
+});
+
+describe('a reading-model lens on one interview', () => {
+  const sonnet = { provider: 'claude', model: 'claude-sonnet-4-6' } as const;
+  const carbon = { provider: 'gemini', model: 'gemini-4-carbon' } as const;
+  const readings = [
+    { id: 'reading-sonnet', generation: 1, state: 'complete', model: sonnet },
+    { id: 'reading-carbon', generation: 2, state: 'complete', model: carbon },
+    { id: 'reading-carbon-running', generation: 3, state: 'started', model: carbon },
+  ];
+  const all = [
+    modelPassage('kept', 'reading-sonnet', { proposed: 'Weather' }),
+    modelPassage('recoded-to-none', 'reading-sonnet', { codeId: 'code-delay' }),
+    modelPassage('undecided', 'reading-sonnet', { codeId: 'code-delay' }),
+    modelPassage('removed', 'reading-sonnet', { codeId: 'code-cost' }),
+    modelPassage('carbon-1', 'reading-carbon', { codeId: 'code-cost' }),
+  ];
+  const decisions = [
+    decision('kept', { kind: 'set-code', code: { codeId: 'code-delay' } }),
+    decision('recoded-to-none', { kind: 'set-code', code: null }),
+    decision('removed', { kind: 'exclude' }),
+    decision('undecided', null),
+  ];
+  const under = (lens: typeof sonnet | typeof carbon | null) => {
+    const pinned = selectPinnedReading(readings, lens);
+    return effectivePassages(all.filter((passage) => passage.readingId === pinned?.id), [personPassage('person-1', null)], decisions, all)
+      .map((passage) => passage.id);
+  };
+
+  it('pins the newest complete reading, or the newest by the lens\'s model, and none when that model has not read it', () => {
+    expect(selectPinnedReading(readings)?.id).toBe('reading-carbon');
+    expect(selectPinnedReading(readings, sonnet)?.id).toBe('reading-sonnet');
+    expect(selectPinnedReading(readings, { provider: 'openai', model: 'gpt-6.2-astra' })).toBeNull();
+    // The same model id served by another provider is another model.
+    expect(selectPinnedReading(readings, { provider: 'openrouter', model: 'claude-sonnet-4-6' })).toBeNull();
+  });
+
+  it('keeps a suggestion a person kept or recoded under every lens, and drops the ones nobody stands behind', () => {
+    // Its own model's lens: every passage of that reading but the removed one.
+    expect(under(sonnet)).toEqual(['kept', 'recoded-to-none', 'undecided', 'person-1']);
+    // Another model's lens and the latest reading: the two a person decided on stay, with the person's code.
+    expect(under(carbon)).toEqual(['carbon-1', 'kept', 'recoded-to-none', 'person-1']);
+    expect(under(null)).toEqual(under(carbon));
+    const carried = effectivePassages([], [], decisions, all);
+    expect(carried).toEqual([
+      { id: 'kept', text: 'words', code: { codeId: 'code-delay' }, located: true },
+      { id: 'recoded-to-none', text: 'words', code: null, located: true },
+    ]);
+  });
+
+  it('counts a kept suggestion once when its own reading is the pinned one', () => {
+    expect(under(sonnet).filter((id) => id === 'kept')).toHaveLength(1);
+  });
+
+  it('reads only the pinned reading when it is not given the other readings\' passages', () => {
+    expect(effectivePassages([], [], decisions).map((passage) => passage.id)).toEqual([]);
   });
 });
 

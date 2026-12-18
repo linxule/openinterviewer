@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { ExplorationAnswer, ExplorationResponse } from '@/lib/exploration/types';
-import { isCompleteExplorationInput, isDatasetSelection, isExplorationAnswer,
+import { isCompleteExplorationInput, isDatasetManifest, isDatasetSelection, isExplorationAnswer,
   isExplorationReservation, isExplorationResponse, isFailExplorationInput, isProviderExecution } from '@/lib/exploration/validation';
 import { serializedBytes } from '@/lib/byteSize';
 
@@ -25,6 +25,44 @@ describe('portable closed exploration validators', () => {
       expect(isDatasetSelection(value)).toBe(false);
     }
     expect(isDatasetSelection({ interviewIds: [], revisions: [], filters: [] })).toBe(true);
+  });
+
+  it('takes comparison groups only in their stored form, dividing exactly the interviews the selection names', () => {
+    const groups = [
+      { id: 'conducted', label: 'Conducted here', interviewIds: ['interview-a'] },
+      { id: 'imported', label: 'Imported', interviewIds: ['interview-b', 'interview-c'] },
+    ];
+    const interviewIds = ['interview-a', 'interview-b', 'interview-c'];
+    expect(isDatasetSelection({ interviewIds, groups })).toBe(true);
+    // Asked of every interview: the groups stand alone, and the manifest holds them to what was read.
+    expect(isDatasetSelection({ groups })).toBe(true);
+    for (const bad of [
+      'conducted',
+      [groups[0]],
+      [groups[0], { ...groups[1], interviewIds: ['interview-b'] }],
+      [groups[0], { ...groups[1], interviewIds: ['interview-b', 'interview-c', 'interview-d'] }],
+      [groups[0], { ...groups[1], interviewIds: ['interview-a', 'interview-b', 'interview-c'] }],
+      [groups[0], { ...groups[1], id: 'conducted' }],
+      [groups[0], { ...groups[1], label: ' Imported ' }],
+      [groups[0], { ...groups[1], label: 'Imported\u0007' }],
+      [groups[0], { ...groups[1], note: 'unchecked' }],
+      [groups[0], { ...groups[1], interviewIds: [] }],
+      Array.from({ length: 9 }, (_, index) => ({ id: `g-${index}`, label: `Group ${index}`, interviewIds: [`i-${index}`] })),
+    ]) {
+      expect(isDatasetSelection({ interviewIds, groups: bad })).toBe(false);
+    }
+    expect(isDatasetSelection({ groups: [groups[0], { ...groups[1], interviewIds: ['../b'] }] })).toBe(false);
+
+    const sources = interviewIds.map((interviewId) => ({ interviewId, studyRevision: 1, contentHash: digest }));
+    const manifest = { ...answer.scope, selection: { groups }, sources, totalSaved: 3, selectedCount: 3, pendingAnalysisCount: 0 };
+    expect(isDatasetManifest(manifest)).toBe(true);
+    expect(isExplorationAnswer({ ...answer, scope: manifest })).toBe(true);
+    // A group names an interview that was not read, or leaves one that was read in no group.
+    expect(isDatasetManifest({ ...manifest, sources: sources.slice(0, 2), totalSaved: 2, selectedCount: 2 })).toBe(false);
+    expect(isDatasetManifest({
+      ...manifest, totalSaved: 4, selectedCount: 4,
+      sources: [...sources, { interviewId: 'interview-d', studyRevision: 1, contentHash: digest }],
+    })).toBe(false);
   });
 
   it('reads a stored answer that carries the retired promptVersion stamp as before', () => {

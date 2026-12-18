@@ -5,9 +5,14 @@ import { noStoreJson } from '@/lib/noStoreJson';
 import { MAX_EXPLORATION_ARTIFACT_BYTES } from '@/lib/exploration/validation';
 import { chargePersonAiBudget, withResearcherRoute } from '@/lib/reading/routeActor';
 import { askWholeTranscripts, listTranscriptQuestions, saveTranscriptQuestion } from '@/lib/reading/studyActions';
+import { normalizeComparisonGroups } from '@/lib/reading/types';
 import { RESEARCHER_MUTATION_STATES } from '@/lib/storeResponses';
 
 const ROUTE = '/api/studies/[id]/ask';
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
 
 export const GET = withResearcherRoute({
   route: ROUTE, method: 'GET',
@@ -37,14 +42,27 @@ export const POST = withResearcherRoute({
   failure: { error: 'The question could not be confirmed.', retryable: true },
   states: RESEARCHER_MUTATION_STATES,
   readinessTiming: 'before-body',
-  maxBytes: 16_384,
+  // Room for the most interviews one question reads, named once as chosen and once in a group, and the longest question.
+  maxBytes: 65_536,
   invalidBody: 'Invalid question.',
-  parse({ question, interviewIds, parentAnswerId }) {
+  // A field that is present and malformed is refused: dropped, it would ask a different question.
+  parse({ question, interviewIds, groups, parentAnswerId }) {
     if (typeof question !== 'string') return noStoreJson({ error: 'Enter a question.' }, 400);
+    if (interviewIds !== undefined && !isStringList(interviewIds)) {
+      return noStoreJson({ error: 'Name the interviews to read as a list of interview ids.' }, 400);
+    }
+    const named = groups === undefined ? undefined : normalizeComparisonGroups(groups, interviewIds && [...new Set(interviewIds)]);
+    if (named === null) {
+      return noStoreJson({ error: 'Groups must be two to eight named groups that divide the chosen interviews, each interview in one.' }, 400);
+    }
+    if (parentAnswerId !== undefined && typeof parentAnswerId !== 'string') {
+      return noStoreJson({ error: 'Name the earlier answer by its id.' }, 400);
+    }
     return {
       question,
-      ...(Array.isArray(interviewIds) ? { interviewIds: interviewIds as string[] } : {}),
-      ...(typeof parentAnswerId === 'string' ? { parentAnswerId } : {}),
+      ...(interviewIds ? { interviewIds } : {}),
+      ...(named ? { groups: named } : {}),
+      ...(parentAnswerId !== undefined ? { parentAnswerId } : {}),
     };
   },
   async handle({ actor, studyId, methods, store, keys, receiptSecret, request }, input) {
