@@ -1,4 +1,10 @@
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
+import {
+  formatRecordingOffset,
+  millisToRecordingOffsetMs,
+  parseRecordingTimestampMs,
+  secondsToRecordingOffsetMs,
+} from './timestamps';
 
 export const TRANSCRIPT_FORMATS = ['vtt', 'srt', 'markdown', 'json', 'jsonl'] as const;
 export type TranscriptFormat = (typeof TRANSCRIPT_FORMATS)[number];
@@ -12,6 +18,7 @@ export interface TranscriptSegment {
   speaker: string;
   text: string;
   timestamp: string | null;
+  offsetMs?: number | null;
 }
 
 export interface ParsedTranscript {
@@ -35,6 +42,7 @@ export type ParseTranscriptResult =
 export interface ImportedTurn {
   role: MappedTurnRole;
   text: string;
+  offsetMs?: number | null;
 }
 
 export interface ImportedSpeakerTurn extends ImportedTurn {
@@ -380,6 +388,17 @@ function extractCueLineSpeaker(
   return null;
 }
 
+function makeSegment(
+  speaker: string,
+  text: string,
+  timestamp: string | null,
+  explicitOffsetMs?: number | null
+): TranscriptSegment {
+  const offsetMs =
+    explicitOffsetMs !== undefined ? explicitOffsetMs : parseRecordingTimestampMs(timestamp);
+  return { speaker, text, timestamp, offsetMs };
+}
+
 function appendPlainCueLines(
   rawChunk: string,
   timestamp: string,
@@ -398,7 +417,7 @@ function appendPlainCueLines(
     if (activeSpeaker !== null && buffer.length > 0) {
       const text = buffer.join('\n').trim();
       if (text) {
-        out.push({ speaker: activeSpeaker, text, timestamp });
+        out.push(makeSegment(activeSpeaker, text, timestamp));
       }
     }
     buffer = [];
@@ -474,7 +493,7 @@ function appendCueUtterances(
     if (!closeMatch) {
       const text = cleanCueText(rawSpan);
       if (speaker && text) {
-        out.push({ speaker, text, timestamp });
+        out.push(makeSegment(speaker, text, timestamp));
       }
       continue;
     }
@@ -490,7 +509,7 @@ function appendCueUtterances(
 
     if (!cleanedRest) {
       if (speaker && primaryText) {
-        out.push({ speaker, text: primaryText, timestamp });
+        out.push(makeSegment(speaker, primaryText, timestamp));
       }
       continue;
     }
@@ -508,7 +527,7 @@ function appendCueUtterances(
 
     const combinedVoiceText = voiceLines.join('\n').trim();
     if (speaker && combinedVoiceText) {
-      out.push({ speaker, text: combinedVoiceText, timestamp });
+      out.push(makeSegment(speaker, combinedVoiceText, timestamp));
     }
     if (splitIdx < restLines.length) {
       appendPlainCueLines(restLines.slice(splitIdx).join('\n'), timestamp, state, seenSpeakers, out);
@@ -800,11 +819,7 @@ function parseMarkdown(normalized: string): ParseTranscriptResult {
       .join('\n\n')
       .trim();
     if (text.length > 0) {
-      out.push({
-        speaker: currentSpeaker,
-        text,
-        timestamp: currentTimestamp,
-      });
+      out.push(makeSegment(currentSpeaker, text, currentTimestamp));
     }
     currentSpeaker = null;
     currentTimestamp = null;
@@ -870,18 +885,93 @@ function parseMarkdown(normalized: string): ParseTranscriptResult {
   return finalizeParsed('markdown', out);
 }
 
+const JSON_MS_FIELDS = ['offsetMs', 'offset_ms', 'start_ms', 'startMs'] as const;
+const JSON_START_FIELDS = ['start', 'startTime', 'start_time'] as const;
+const JSON_TIMESTAMP_FIELDS = ['timestamp', 'time'] as const;
+
+function extractJsonTiming(record: Record<string, unknown>): {
+  timestamp: string | null;
+  offsetMs: number | null;
+} {
+  let timestamp: string | null = null;
+  for (const key of JSON_TIMESTAMP_FIELDS) {
+    const raw = record[key];
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      timestamp = raw.trim();
+      break;
+    }
+  }
+
+  let offsetMs: number | null = null;
+  for (const key of JSON_MS_FIELDS) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      const parsed = millisToRecordingOffsetMs(value);
+      if (parsed !== null) {
+        offsetMs = parsed;
+        break;
+      }
+    }
+  }
+
+  if (offsetMs === null) {
+    for (const key of JSON_START_FIELDS) {
+      const value = record[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+        const parsed = secondsToRecordingOffsetMs(value);
+        if (parsed !== null) {
+          offsetMs = parsed;
+          break;
+        }
+      } else if (typeof value === 'string' && value.trim().length > 0) {
+        const parsed = parseRecordingTimestampMs(value);
+        if (parsed !== null) {
+          offsetMs = parsed;
+          if (timestamp === null) timestamp = value.trim();
+          break;
+        }
+      }
+    }
+  }
+
+  if (offsetMs === null) {
+    for (const key of JSON_TIMESTAMP_FIELDS) {
+      const raw = record[key];
+      if (typeof raw === 'string' && raw.trim().length > 0) {
+        const parsed = parseRecordingTimestampMs(raw);
+        if (parsed !== null) {
+          offsetMs = parsed;
+          break;
+        }
+      }
+    }
+  }
+
+  if (timestamp === null && offsetMs !== null) {
+    timestamp = formatRecordingOffset(offsetMs);
+  }
+
+  return { timestamp, offsetMs };
+}
+
 function parseJsonTurnRecord(
   record: Record<string, unknown>,
   out: TranscriptSegment[]
 ): string | null {
-  const rawSpeaker =
-    typeof record.speaker === 'string'
-      ? record.speaker
-      : typeof record.role === 'string'
-        ? record.role
-        : null;
-  if (rawSpeaker === null || rawSpeaker.trim().length === 0) {
-    return 'Each turn object must carry a non-empty "speaker" or "role" string.';
+  let speaker: string;
+  if (record.speaker !== undefined && record.speaker !== null) {
+    if (typeof record.speaker !== 'string' || record.speaker.trim().length === 0) {
+      return 'Each turn object must carry a non-empty "speaker" or "role" string.';
+    }
+    speaker = record.speaker.trim();
+  } else if (record.role !== undefined && record.role !== null) {
+    if (typeof record.role !== 'string' || record.role.trim().length === 0) {
+      return 'Each turn object must carry a non-empty "speaker" or "role" string.';
+    }
+    speaker = record.role.trim();
+  } else {
+    // Unaligned WhisperX / diarization segments may omit speaker or set it to null.
+    speaker = 'Unknown';
   }
 
   const rawText =
@@ -894,18 +984,11 @@ function parseJsonTurnRecord(
     return 'Each turn object must carry a "text" or "content" string.';
   }
 
-  const timestamp =
-    typeof record.timestamp === 'string' && record.timestamp.trim().length > 0
-      ? record.timestamp.trim()
-      : null;
+  const { timestamp, offsetMs } = extractJsonTiming(record);
 
   const trimmedText = rawText.trim();
   if (trimmedText.length > 0) {
-    out.push({
-      speaker: rawSpeaker.trim(),
-      text: trimmedText,
-      timestamp,
-    });
+    out.push(makeSegment(speaker, trimmedText, timestamp, offsetMs));
   }
   return null;
 }
@@ -932,7 +1015,9 @@ function extractJsonTurns(
         ? parsed.messages
         : Array.isArray(parsed.utterances)
           ? parsed.utterances
-          : null;
+          : Array.isArray(parsed.segments)
+            ? parsed.segments
+            : null;
     if (listCandidate !== null) {
       return extractJsonTurns(listCandidate, out);
     }
@@ -941,7 +1026,7 @@ function extractJsonTurns(
     }
   }
 
-  return 'Transcript JSON must be an array of turn objects or an object with a "turns" array.';
+  return 'Transcript JSON must be an array of turn objects or an object with a "turns", "messages", "utterances", or "segments" array.';
 }
 
 function parseJson(trimmed: string): ParseTranscriptResult {
@@ -1059,6 +1144,14 @@ export function joinSeparatorForFormat(format?: TranscriptFormat): ' ' | '\n\n' 
   return format === 'vtt' || format === 'srt' ? ' ' : '\n\n';
 }
 
+function resolveSegmentOffsetMs(segment: TranscriptSegment): number | null {
+  if (segment.offsetMs === null) return null;
+  if (typeof segment.offsetMs === 'number') {
+    return millisToRecordingOffsetMs(segment.offsetMs);
+  }
+  return parseRecordingTimestampMs(segment.timestamp);
+}
+
 /**
  * Maps detected speakers to `'interviewer' | 'participant' | 'omit'`, merges
  * adjacent same-role turns when enabled (default `true`), checks the
@@ -1091,14 +1184,16 @@ export function applySpeakerMapping(
     const text = item.text.trim();
     if (text.length === 0) continue;
 
+    const offsetMs = resolveSegmentOffsetMs(item);
     const previous = turns.length > 0 ? turns[turns.length - 1] : undefined;
     if (mergeAdjacent && previous && previous.role === role) {
       turns[turns.length - 1] = {
         role,
         text: `${previous.text}${separator}${text}`,
+        offsetMs: previous.offsetMs ?? offsetMs ?? null,
       };
     } else {
-      turns.push({ role, text });
+      turns.push({ role, text, offsetMs });
     }
   }
 
@@ -1157,6 +1252,7 @@ export function mergeImportedSegments(
       .trim()
       .slice(0, MAX_SPEAKER_LABEL_CHARS);
     const speaker = cleanedSpeaker.length > 0 ? cleanedSpeaker : null;
+    const offsetMs = resolveSegmentOffsetMs(segment);
     const previous = turns[turns.length - 1];
     if (
       previous &&
@@ -1168,9 +1264,10 @@ export function mergeImportedSegments(
         role,
         speaker,
         text: `${previous.text}${separator}${text}`,
+        offsetMs: previous.offsetMs ?? offsetMs ?? null,
       };
     } else {
-      turns.push({ role, speaker, text });
+      turns.push({ role, speaker, text, offsetMs });
     }
   }
 
