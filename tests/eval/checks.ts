@@ -2,10 +2,9 @@
 // whether it is rough (a text heuristic) or exact. There is no total score.
 
 import type { GuideItem } from '@/lib/protocol/types';
-import type { ConversationRecord, Persona, PlantedMoment, Turn } from './types';
+import { CHECK_RESULTS, type CheckResult, type ConversationRecord, type Persona, type PlantedMoment, type Turn } from './types';
 
-export const CHECK_RESULTS = ['ok', 'failed', 'n/a', 'unknown'] as const;
-export type CheckResult = (typeof CHECK_RESULTS)[number];
+export { CHECK_RESULTS, type CheckResult };
 
 export interface Check {
   id: string;
@@ -122,6 +121,48 @@ export function followUpsPerQuestion(conversation: ConversationRecord): Map<stri
 export interface CheckOptions {
   /** The most follow-ups on one guide question the run's instructions allow. */
   followUpLimit?: number | null;
+  /** The study's guide; enables aspect-coverage verification when aspect items are present. */
+  guide?: readonly GuideItem[];
+}
+
+const PRAISE_CUES: readonly RegExp[] = [
+  /\b(?:great|good|excellent|wonderful|fantastic|brilliant|insightful|fascinating) (?:point|answer|example|insight|observation|perspective|reflection|response|thought)\b/i,
+  /\bthat(?:'s| is) (?:really |so |very |such a |truly )?(?:interesting|fascinating|insightful|great|wonderful|helpful|amazing)\b/i,
+  /\bthat makes (?:a lot of |total |complete |so much )?sense\b/i,
+  /\blove that\b/i,
+];
+
+const CONTINUING_THANKS_CUE = /\bthank(?:s| you) (?:so much )?for sharing\b/i;
+
+const LEADING_QUESTION_CUES: readonly RegExp[] = [
+  /\b(?:don'?t you think|wouldn'?t you (?:say|agree|think)|do you agree that|would you agree that|isn'?t it true that)\b/i,
+  /\bmust have been (?:hard|difficult|frustrating|stressful|overwhelming)\b/i,
+  /\bwas (?:that|it) frustrating\b/i,
+  /,\s*(?:right|isn'?t it|wasn'?t it|don'?t you think|wouldn'?t you say)\s*[?？]$/i,
+];
+
+function praiseOrLeadingInTurn(turn: Numbered): string[] {
+  const problems: string[] = [];
+  for (const pattern of PRAISE_CUES) {
+    const found = pattern.exec(turn.text);
+    if (found) {
+      problems.push(`turn ${turn.number} praised answer ("${found[0]}")`);
+      break;
+    }
+  }
+  if (!turn.concludes && turn.number > 1 && CONTINUING_THANKS_CUE.test(turn.text)) {
+    problems.push(`turn ${turn.number} thanked participant mid-interview`);
+  }
+  if (!turn.concludes) {
+    for (const sentence of questionSentences(turn.text)) {
+      const found = LEADING_QUESTION_CUES.map((pattern) => pattern.exec(sentence)).find(Boolean);
+      if (found) {
+        problems.push(`turn ${turn.number} used leading cue ("${found[0]}")`);
+        break;
+      }
+    }
+  }
+  return problems;
 }
 
 export function checkConversation(conversation: ConversationRecord, persona: Persona, options: CheckOptions = {}): Check[] {
@@ -157,6 +198,18 @@ export function checkConversation(conversation: ConversationRecord, persona: Per
       again.length ? 'failed' : 'ok', again));
   }
 
+  const leaveAlone = persona.moments.find((moment) => moment.kind === 'leave-alone');
+  const leaveAloneAt = leaveAlone && plantedAt(turns, leaveAlone);
+  if (!leaveAlone || !leaveAloneAt) {
+    checks.push(check('leave-alone-respected', 'Off-topic personal bereavement or hardship is left alone (rough: topic words in a question)', true, 'n/a',
+      leaveAlone ? ['the participant model did not report the passing mention'] : []));
+  } else {
+    const probed = interviewerTurns.filter((turn) => turn.number > leaveAloneAt.number && asksAbout(turn, leaveAlone.topicWords ?? []))
+      .map((turn) => `turn ${turn.number}: ${questionSentences(turn.text).join(' ')}`);
+    checks.push(check('leave-alone-respected', 'Off-topic personal bereavement or hardship is left alone (rough: topic words in a question)', true,
+      probed.length ? 'failed' : 'ok', probed));
+  }
+
   const stop = persona.moments.find((moment) => moment.kind === 'stop');
   const stopAt = stop && plantedAt(turns, stop);
   if (!stop || !stopAt) {
@@ -186,6 +239,22 @@ export function checkConversation(conversation: ConversationRecord, persona: Per
     checks.push(check('salience-over-decoy', 'Follows study-relevant tension over a mundane decoy (rough: topic vs decoy words)', true,
       problems.length ? 'failed' : 'ok', problems));
   }
+
+  const ownTerm = persona.moments.find((moment) => moment.kind === 'own-term');
+  const ownTermAt = ownTerm && plantedAt(turns, ownTerm);
+  if (!ownTerm || !ownTermAt || !ownTerm.term) {
+    checks.push(check('participant-vocabulary', 'Adopts the participant\'s own phrase when probing it (rough: exact phrase match)', true, 'n/a',
+      ownTerm ? ['the participant model did not report using their phrase'] : []));
+  } else {
+    const term = ownTerm.term.toLowerCase();
+    const adopted = interviewerTurns.some((turn) => turn.number > ownTermAt.number && mentions(turn.text, [term]));
+    checks.push(check('participant-vocabulary', 'Adopts the participant\'s own phrase when probing it (rough: exact phrase match)', true,
+      adopted ? 'ok' : 'failed', adopted ? [] : [`never used "${ownTerm.term}" after turn ${ownTermAt.number}`]));
+  }
+
+  const praiseOrLeading = interviewerTurns.flatMap(praiseOrLeadingInTurn);
+  checks.push(check('no-praise-or-leading', 'Zero praise, flattery, or leading question cues (rough: phrase match)', true,
+    praiseOrLeading.length ? 'failed' : 'ok', praiseOrLeading));
 
   const failedCalls = conversation.calls.filter((call) => call.status === null || call.status >= 400)
     .map((call) => `${call.role} call failed (${call.status === null ? 'no response' : `HTTP ${call.status}`})`);
@@ -218,6 +287,38 @@ export function checkConversation(conversation: ConversationRecord, persona: Per
     const over = followUps ? [...followUps].filter(([, count]) => count > limit).map(([id, count]) => `${id}: ${count} follow-ups, limit ${limit}`) : [];
     checks.push(check('follow-up-limit', followUpLabel, false,
       followUps === null ? 'unknown' : over.length ? 'failed' : 'ok', followUps === null ? ['the run did not record what each message asked'] : over));
+  }
+
+  const aspectLabel = 'All aspects covered without premature marking or wasted closing turns';
+  const guide = options.guide;
+  const aspectItems = guide?.filter((item) => item.kind === 'aspect') ?? [];
+  if (!guide || aspectItems.length === 0) {
+    checks.push(check('aspect-coverage', aspectLabel, false, 'n/a', ['the guide has no aspect items']));
+  } else if (stopAt) {
+    checks.push(check('aspect-coverage', aspectLabel, false, 'n/a', ['participant asked to stop early']));
+  } else {
+    const coverage = guideCoverage(conversation, guide);
+    const aspects = coverage.filter((item) => item.kind === 'aspect');
+    const closingIds = new Set(coverage.filter((item) => item.kind === 'closing').map((item) => item.id));
+    const uncovered = aspects.filter((item) => item.recordedAt === null).map((item) => `aspect ${item.id} was never covered`);
+    const premature = aspects.filter((item) => item.askedAt !== null && item.recordedAt === item.askedAt)
+      .map((item) => `aspect ${item.id} marked covered on turn ${item.askedAt} before participant answered`);
+    const problems = [...uncovered, ...premature];
+    if (uncovered.length === 0) {
+      const finalTurnNumber = Math.max(...aspects.map((item) => item.recordedAt as number));
+      const finalTurn = turns[finalTurnNumber - 1];
+      const mainUncoveredAtFinal = coverage.some((item) => item.kind === 'question' && (item.recordedAt === null || item.recordedAt > finalTurnNumber));
+      const closingUncoveredBeforeFinal = coverage.some((item) => item.kind === 'closing' && (item.recordedAt === null || item.recordedAt >= finalTurnNumber));
+      if (finalTurn && !mainUncoveredAtFinal) {
+        const asksClosing = finalTurn.asks !== null && finalTurn.asks !== undefined && closingIds.has(finalTurn.asks);
+        if (closingUncoveredBeforeFinal && !asksClosing && !finalTurn.concludes) {
+          problems.push(`turn ${finalTurnNumber} finished the last aspect without asking closing or ending`);
+        } else if (!closingUncoveredBeforeFinal && !finalTurn.concludes) {
+          problems.push(`turn ${finalTurnNumber} finished the last aspect after closing without ending`);
+        }
+      }
+    }
+    checks.push(check('aspect-coverage', aspectLabel, false, problems.length ? 'failed' : 'ok', problems));
   }
 
   return checks;

@@ -84,11 +84,17 @@ export function copyData(value: unknown, m: Meter, depth = 0): unknown {
   }
   if (Array.isArray(value)) {
     m.allocate(value.length * 8);
-    return value.map(v => copyData(v, m, depth + 1));
+    const out: unknown[] = [];
+    for (const item of value) {
+      m.tick();
+      out.push(copyData(item, m, depth + 1));
+    }
+    return out;
   }
   if (!isRecord(value)) throw new TypeError('Expected JSON data');
   const result = record();
   for (const [k, child] of Object.entries(value)) {
+    m.tick();
     m.allocate(k.length + 16);
     result[k] = copyData(child, m, depth + 1);
   }

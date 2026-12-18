@@ -39,7 +39,7 @@ import type { WorkspaceMethods } from '@/lib/storage/methods';
 import { collectPages } from '@/lib/storage/pages';
 import type { InterviewMessage, StoredInterview, StudyConfig } from '@/types';
 import type { PersonBudgetOutcome } from './routeActor';
-import { targetKey, type ResearcherDecision } from './types';
+import { normalizeComparisonGroups, targetKey, type ComparisonGroup, type ResearcherDecision } from './types';
 import { IDEMPOTENCY_KEY } from '@/lib/storage/types';
 
 const FOLLOWUP_MAX_OUTPUT_TOKENS = 4096;
@@ -362,11 +362,24 @@ export type AskWholeTranscriptsOutcome =
         | 'unavailable';
     };
 
+/**
+ * Comparison groups in the one form an answer stores and its fingerprint
+ * reads: trimmed, each group's interviews sorted, the groups in the order
+ * given. Null when they are malformed or do not divide exactly `interviewIds`.
+ */
+function canonicalGroups(groups: unknown, interviewIds: readonly string[] | undefined): ComparisonGroup[] | null {
+  const normalized = normalizeComparisonGroups(groups, interviewIds);
+  if (!normalized || !normalized.every((group) => group.interviewIds.every(isExplorationId))) return null;
+  return normalized.map((group) => ({ ...group, interviewIds: [...group.interviewIds].sort() }));
+}
+
 export async function askWholeTranscripts(input: {
   actor: Actor;
   studyId: string;
   question: string;
   interviewIds?: readonly string[];
+  /** Named groups dividing exactly the interviews asked about, to answer across. */
+  groups?: readonly ComparisonGroup[];
   parentAnswerId?: string;
   idempotencyKey: string;
   methods: Pick<WorkspaceMethods, 'whoAmI' | 'readStudy' | 'listInterviews' | 'readInterview'>;
@@ -384,6 +397,9 @@ export async function askWholeTranscripts(input: {
   ) {
     return { status: 'invalid' };
   }
+  const sortedIds = input.interviewIds ? [...new Set(input.interviewIds)].sort() : undefined;
+  const groups = input.groups === undefined ? undefined : canonicalGroups(input.groups, sortedIds);
+  if (groups === null) return { status: 'invalid' };
 
   const studyReply = await input.methods.readStudy({ actor: input.actor, studyId: input.studyId });
   if (studyReply.status === 'not-found') return { status: 'not-found' };
@@ -395,8 +411,8 @@ export async function askWholeTranscripts(input: {
   if (!hasProjectRole(role, 'write')) return { status: 'forbidden' };
 
   const question = input.question.trim();
-  const sortedIds = input.interviewIds ? [...new Set(input.interviewIds)].sort() : undefined;
-  const selection = sortedIds ? { interviewIds: sortedIds } : {};
+  // An answer asked without groups has the fingerprint it always had.
+  const selection = { ...(sortedIds ? { interviewIds: sortedIds } : {}), ...(groups ? { groups } : {}) };
   const requestFingerprint = await datasetDigest({ question, selection, parentAnswerId: input.parentAnswerId ?? null });
   const keyDigest = await datasetDigest({ studyId: input.studyId, researcherId: null, key: input.idempotencyKey });
 
@@ -432,6 +448,10 @@ export async function askWholeTranscripts(input: {
   const selectedSummaries = wantedSet ? allItems.filter((item) => wantedSet.has(item.id)) : allItems;
   if (wantedSet && selectedSummaries.length !== wantedSet.size) return { status: 'not-found' };
   if (selectedSummaries.length === 0) return { status: 'empty' };
+  // Asked of every interview, the groups divide every interview the study holds now.
+  if (groups && !sortedIds && !normalizeComparisonGroups(groups, selectedSummaries.map((item) => item.id))) {
+    return { status: 'invalid' };
+  }
 
   const protocol = studyReply.current.protocol;
   const storedInterviews: StoredInterview[] = [];
@@ -452,11 +472,20 @@ export async function askWholeTranscripts(input: {
   if (corpus.status === 'too-large') return { status: 'too-large' };
 
   const studyConfig = protocolToExploreStudyConfig(input.studyId, protocol);
+  // The model names an interview by its place among those it was given, so a group does too.
+  const indexOf = new Map(storedInterviews.map((interview, index) => [interview.id, index + 1]));
   const providerInput = {
     question,
     studyConfig,
     interviews: storedInterviews,
     ...(previousQuestions ? { previousQuestions } : {}),
+    ...(groups ? {
+      groups: groups.map((group) => ({
+        id: group.id,
+        label: group.label,
+        interviewIndices: group.interviewIds.flatMap((id) => indexOf.get(id) ?? []).sort((a, b) => a - b),
+      })),
+    } : {}),
   };
   if (explorationPromptBytes(providerInput) > MAX_EXPLORATION_PROMPT_BYTES) return { status: 'too-large' };
 

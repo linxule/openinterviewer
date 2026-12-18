@@ -129,6 +129,15 @@ export const S = {
       invalid: 'That could not be done as asked. Nothing was changed.',
     },
     check: 'Check',
+    audio: {
+      attach: 'Attach local audio',
+      replace: 'Replace audio',
+      detach: 'Detach audio',
+      label: 'Recording',
+      attached: (name: string) => `Attached ${name}. Stays in this browser only and clears on reload.`,
+      detached: (name: string) => `Detached ${name}.`,
+      seek: (time: string, turn: number) => `Play from ${time}, turn ${turn}`,
+    },
   },
 
   v5: {

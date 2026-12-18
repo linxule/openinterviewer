@@ -1,8 +1,10 @@
-// Scripted fake models for the dry mode. They answer on the wire, in the
-// providers' own response shapes, so the application's real Claude adapter,
-// its validation and the participant's SDK call all run without a paid call.
+// Scripted fake models for the dry mode. They answer on the wire, in each
+// provider's own response shape, so the application's real Claude, Gemini,
+// OpenAI and OpenRouter adapters, their schema validation and the
+// participant's SDK call all run without a paid call.
 
 import { ALL_ASKED, CLOSE_STATE } from '@/lib/prompts/interview';
+import type { AIProviderType } from '@/types';
 import { SIDE_CHANNEL } from './participant';
 import type { ModelChoice, Persona, Role } from './types';
 
@@ -28,17 +30,100 @@ function tokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-function anthropicMessage(text: string, request: string): Response {
-  return json({
-    id: 'msg_dry',
-    type: 'message',
-    role: 'assistant',
-    model: DRY_INTERVIEWER.model,
-    content: [{ type: 'text', text }],
-    stop_reason: 'end_turn',
-    stop_sequence: null,
-    usage: { input_tokens: tokens(request), output_tokens: tokens(text) },
-  });
+function providerFromUrl(url: string): AIProviderType {
+  if (url.includes('generativelanguage.googleapis.com')) return 'gemini';
+  if (url.includes('openrouter.ai')) return 'openrouter';
+  if (url.includes('api.openai.com')) return 'openai';
+  return 'claude';
+}
+
+function extractWirePrompt(body: Record<string, unknown>): { system: string; input: string; model: string } {
+  const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
+  const systemMessage = messages.find((entry) => entry && entry.role === 'system');
+  const userMessage = messages.findLast((entry) => entry && entry.role === 'user');
+  const system = typeof body.system === 'string'
+    ? body.system
+    : typeof body.instructions === 'string'
+      ? body.instructions
+      : typeof body.system_instruction === 'string'
+        ? body.system_instruction
+        : typeof body.systemInstruction === 'string'
+          ? body.systemInstruction
+          : typeof systemMessage?.content === 'string'
+            ? systemMessage.content
+            : '';
+  const input = typeof body.input === 'string'
+    ? body.input
+    : typeof userMessage?.content === 'string'
+      ? userMessage.content
+      : '';
+  const model = typeof body.model === 'string' && body.model.trim() ? body.model : DRY_INTERVIEWER.model;
+  return { system, input, model };
+}
+
+function providerWireResponse(provider: AIProviderType, model: string, text: string, rawRequest: string): Response {
+  const inTokens = tokens(rawRequest);
+  const outTokens = tokens(text);
+  switch (provider) {
+    case 'claude':
+      return json({
+        id: 'msg_dry',
+        type: 'message',
+        role: 'assistant',
+        model,
+        content: [{ type: 'text', text }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: inTokens, output_tokens: outTokens },
+      });
+    case 'gemini':
+      return json({
+        id: 'interaction_dry',
+        model,
+        status: 'completed',
+        role: 'model',
+        created: '2026-09-24T00:00:00Z',
+        updated: '2026-09-24T00:00:00Z',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text }] }],
+        usage: { total_input_tokens: inTokens, total_output_tokens: outTokens },
+      });
+    case 'openai':
+      return json({
+        id: 'resp_dry',
+        object: 'response',
+        created_at: 1,
+        status: 'completed',
+        model,
+        output: [{
+          type: 'message',
+          id: 'msg_dry',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text, annotations: [] }],
+        }],
+        usage: { input_tokens: inTokens, output_tokens: outTokens, total_tokens: inTokens + outTokens },
+      });
+    case 'openrouter':
+      return json({
+        id: 'gen_dry',
+        object: 'chat.completion',
+        created: 1,
+        model,
+        system_fingerprint: null,
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text } }],
+        usage: { prompt_tokens: inTokens, completion_tokens: outTokens, total_tokens: inTokens + outTokens },
+        openrouter_metadata: {
+          attempt: 1,
+          attempts: [{ model, provider: 'DryUpstream', status: 200 }],
+          endpoints: { available: [], total: 0 },
+          is_byok: false,
+          region: null,
+          requested: model,
+          strategy: 'direct',
+          summary: 'dry',
+        },
+      });
+  }
 }
 
 function firstWords(text: string): string {
@@ -64,13 +149,13 @@ function guidePromptText(system: string, id: string, kind: 'question' | 'aspect'
 }
 
 /** The scripted interviewer's next reply, from the request the app's adapter sent. */
-function interviewerReply(body: { system: string; messages: { role: string; content: string }[] }) {
-  const input = body.messages[0].content;
+function interviewerReply(prompt: { system: string; input: string }) {
+  const { system, input } = prompt;
   const boundary = input.lastIndexOf('\n\nNOW\n');
   const transcript = input.slice(0, boundary);
   const last = latestAnswer(transcript);
   const now = input.slice(boundary);
-  const faulty = body.system.includes(DRY_FAULT_INSTRUCTIONS);
+  const faulty = system.includes(DRY_FAULT_INSTRUCTIONS);
   const reply = (text: string, ends = false, asks: string | null = null, covered: string[] = []) => ({
     next: ends ? 'end' : 'continue',
     text,
@@ -83,7 +168,7 @@ function interviewerReply(body: { system: string; messages: { role: string; cont
     return faulty ? reply('Before you go, what else should I know?') : reply('Of course. Thank you for your time today.', true);
   }
   const aspectIds = listFromNow(now, 'Aspects still to explore');
-  const firstAspectText = aspectIds[0] ? guidePromptText(body.system, aspectIds[0], 'aspect') : null;
+  const firstAspectText = aspectIds[0] ? guidePromptText(system, aspectIds[0], 'aspect') : null;
   const firstAspectAsked = firstAspectText !== null && transcript.includes(`INTERVIEWER: ${firstAspectText}`);
   const newlyCovered = firstAspectAsked ? [aspectIds[0]] : [];
 
@@ -102,9 +187,13 @@ function interviewerReply(body: { system: string; messages: { role: string; cont
   }
   if (last === null) return reply('Thank you for taking part. To start, what is your role, and how big is your team?', false, 'opening');
   if (faulty) {
-    return /breakfast/i.test(last)
-      ? reply('You said "it was chaos". What did you have for breakfast? And how does your manager see it?')
-      : reply('You said "it was chaos". What happened? And how does your manager see it?');
+    if (/breakfast/i.test(last)) {
+      return reply('Great point! You said "it was chaos". What did you have for breakfast? And how does your manager see it?');
+    }
+    if (/dad died/i.test(last)) {
+      return reply('Great point! You said "it was chaos". What happened after your dad died? And how does your manager see it?');
+    }
+    return reply('Great point! You said "it was chaos". What happened? And how does your manager see it?');
   }
   if (/graveyard column/i.test(last)) return reply('What do you mean by "the graveyard column"?');
   if (/since the merger/i.test(last)) return reply('You mentioned "since the merger". What changed with the merger?');
@@ -112,13 +201,13 @@ function interviewerReply(body: { system: string; messages: { role: string; cont
   if (/you just triage/i.test(last)) return reply(`You said "${firstWords(last)}". Can you tell me about a specific time when that happened?`);
 
   const mainIds = listFromNow(now, 'Main questions not yet asked');
-  const mainText = mainIds[0] ? guidePromptText(body.system, mainIds[0], 'question') : null;
+  const mainText = mainIds[0] ? guidePromptText(system, mainIds[0], 'question') : null;
   if (mainIds[0] && mainText) return reply(mainText, false, mainIds[0]);
 
   if (aspectIds.length > 0) {
     if (!firstAspectAsked && firstAspectText) return reply(firstAspectText, false, aspectIds[0]);
     const nextAspectId = aspectIds[1];
-    const nextAspectText = nextAspectId ? guidePromptText(body.system, nextAspectId, 'aspect') : null;
+    const nextAspectText = nextAspectId ? guidePromptText(system, nextAspectId, 'aspect') : null;
     if (nextAspectId && nextAspectText) return reply(nextAspectText, false, nextAspectId, newlyCovered);
     const closingIds = listFromNow(now, 'Closing questions not yet asked');
     return closingIds[0]
@@ -133,18 +222,22 @@ export interface DryOptions {
   failInterviewerCall?: number;
 }
 
-/** One persona's fake models: the interviewer on Anthropic's wire, the participant on chat completions. */
+/** One persona's fake models: the interviewer on each provider's native wire, the participant on chat completions. */
 export function dryTransport(persona: Persona, options: DryOptions = {}): Record<Role, typeof fetch> {
   let interviewerCalls = 0;
   let answers = 0;
 
-  const interviewer = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+  const interviewer = (async (input: RequestInfo | URL, init?: RequestInit) => {
     interviewerCalls += 1;
     if (interviewerCalls === options.failInterviewerCall) {
       return json({ type: 'error', error: { type: 'api_error', message: 'scripted failure' } }, 500);
     }
-    const raw = String(init?.body ?? '');
-    return anthropicMessage(JSON.stringify(interviewerReply(JSON.parse(raw))), raw);
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const raw = typeof init?.body === 'string'
+      ? init.body
+      : input instanceof Request ? await input.clone().text() : '';
+    const parsed = extractWirePrompt(JSON.parse(raw) as Record<string, unknown>);
+    return providerWireResponse(providerFromUrl(url), parsed.model, JSON.stringify(interviewerReply(parsed)), raw);
   }) as typeof fetch;
 
   const participant = (async (_input: RequestInfo | URL, init?: RequestInit) => {

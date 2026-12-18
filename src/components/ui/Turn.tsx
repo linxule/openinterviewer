@@ -40,8 +40,25 @@ export interface TurnProps extends HTMLAttributes<HTMLElement> {
   traced?: boolean
   /** What a screen reader hears before the turn inside a Transcript; English by default. */
   speakerLabel?: string
+  /** Where in the recording the turn starts ("14:32", "1:04:32"), set under the coordinate. */
+  timestamp?: string | null
+  /** Makes the timestamp an action that plays the recording from this turn. */
+  onSeekTimestamp?: () => void
+  /** What the timestamp action says to a screen reader, such as "Play from 14:32, turn 4". */
+  seekLabel?: string
+  /** The recording is playing from this turn: the timestamp action is the chosen one. */
+  seeking?: boolean
   children: ReactNode
 }
+
+/**
+ * The timestamp as an action: mono and underlined, the line a plain coordinate
+ * takes, so its bar when it is the one playing sits under its own digits. The
+ * target around it is a pseudo-element, 44 px tall below 768 px, so the words
+ * keep their place.
+ */
+const SEEK =
+  'relative mt-0.5 block w-fit text-left font-mono text-coord text-action underline underline-offset-4 [font-variant-numeric:tabular-nums] hover:decoration-2 after:absolute after:inset-x-0 after:-inset-y-3.5 md:after:-inset-y-1'
 
 /** What a screen reader hears before a speaker's words, wherever they are shown. */
 export const SPEAKER = { interviewer: 'Interviewer: ', participant: 'Participant: ' } as const
@@ -52,7 +69,9 @@ export const SPEAKER = { interviewer: 'Interviewer: ', participant: 'Participant
  * study's ink hung in the margin; the interviewer, which is
  * the model, is set small in sans and a quieter ink, like everything else the
  * software says. Inside a Transcript each turn says its speaker to a screen
- * reader; a bare Turn leaves that to the screen around it.
+ * reader; a bare Turn leaves that to the screen around it. A turn that has a
+ * place in a recording says it under its coordinate: plain mono, or, when
+ * the recording can be played, the action that plays from there.
  */
 export function Turn({
   speaker,
@@ -61,6 +80,10 @@ export function Turn({
   notes,
   traced = false,
   speakerLabel,
+  timestamp,
+  onSeekTimestamp,
+  seekLabel,
+  seeking,
   children,
   className,
   ...props
@@ -80,7 +103,18 @@ export function Turn({
       {...props}
     >
       {showCoord ? (
-        <Coordinate className="mb-1 block lg:mb-0 lg:pt-1.5">t. {turnIndex}</Coordinate>
+        <div className="mb-1 lg:mb-0 lg:pt-1.5">
+          <Coordinate className="block">t. {turnIndex}</Coordinate>
+          {timestamp ? (
+            onSeekTimestamp ? (
+              <button type="button" aria-label={seekLabel ?? timestamp} aria-pressed={seeking} onClick={onSeekTimestamp} className={SEEK}>
+                {timestamp}
+              </button>
+            ) : (
+              <Coordinate className="mt-0.5 block">{timestamp}</Coordinate>
+            )
+          ) : null}
+        </div>
       ) : laidOut ? (
         <span aria-hidden="true" />
       ) : null}

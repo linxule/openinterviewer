@@ -6,6 +6,7 @@ import type { EvalSetup } from './harness';
 import { InterviewState } from './interviewer';
 import { participantPrompt } from './participant';
 import { evalStudy } from './study';
+import type { ModelChoice } from './types';
 
 const ASSUMED_ANSWER_CHARS = 400;
 const ASSUMED_QUESTION_CHARS = 250;
@@ -59,6 +60,57 @@ export function describePlan(setup: PlanSetup & Pick<EvalSetup, 'participant'>):
     `  interviewer ${setup.interviewer.provider}:${setup.interviewer.model}: at most ${plan.interviewerCalls} calls, about ${n(plan.interviewerInputTokens)} input and ${n(plan.interviewerOutputTokens)} output tokens`,
     `  participant ${setup.participant.provider}:${setup.participant.model}: at most ${plan.participantCalls} calls, about ${n(plan.participantInputTokens)} input and ${n(plan.participantOutputTokens)} output tokens`,
     `  total: at most ${plan.interviewerCalls + plan.participantCalls} calls`,
+    `Tokens are characters / ${CHARS_PER_TOKEN}, from the real prompt builders and assumed turns of ${ASSUMED_ANSWER_CHARS} (answer) and ${ASSUMED_QUESTION_CHARS} (question) characters;`,
+    `output assumes ${ASSUMED_INTERVIEWER_OUTPUT_TOKENS} tokens per interviewer reply including reasoning. Prices are not included: read them from the provider listings.`,
+  ].join('\n');
+}
+
+export interface MatrixPlan {
+  models: { interviewer: ModelChoice; plan: Plan }[];
+  totals: Plan;
+}
+
+type MatrixPlanSetup = Omit<PlanSetup, 'interviewer'> & { interviewers: readonly ModelChoice[] };
+
+export function planMatrix(setup: MatrixPlanSetup): MatrixPlan {
+  const models = setup.interviewers.map((interviewer) => ({
+    interviewer,
+    plan: planRun({ ...setup, interviewer }),
+  }));
+  const totals = models.reduce<Plan>(
+    (acc, { plan }) => ({
+      interviewerCalls: acc.interviewerCalls + plan.interviewerCalls,
+      participantCalls: acc.participantCalls + plan.participantCalls,
+      interviewerInputTokens: acc.interviewerInputTokens + plan.interviewerInputTokens,
+      interviewerOutputTokens: acc.interviewerOutputTokens + plan.interviewerOutputTokens,
+      participantInputTokens: acc.participantInputTokens + plan.participantInputTokens,
+      participantOutputTokens: acc.participantOutputTokens + plan.participantOutputTokens,
+    }),
+    {
+      interviewerCalls: 0,
+      participantCalls: 0,
+      interviewerInputTokens: 0,
+      interviewerOutputTokens: 0,
+      participantInputTokens: 0,
+      participantOutputTokens: 0,
+    },
+  );
+  return { models, totals };
+}
+
+export function describeMatrixPlan(setup: MatrixPlanSetup & Pick<EvalSetup, 'participant'>): string {
+  const { models, totals } = planMatrix(setup);
+  const n = (value: number) => value.toLocaleString('en-GB');
+  return [
+    `Interview evaluation matrix plan: ${setup.interviewers.length} interviewer model${setup.interviewers.length === 1 ? '' : 's'} (sequential) × `
+      + `${setup.personas.length} personas, ${setup.repeats} conversation${setup.repeats === 1 ? '' : 's'} each, `
+      + `length limit ${setup.inputLimit === undefined ? 'the product\'s' : `${n(setup.inputLimit)} characters`}, fuse ${setup.maxTurns} answers; upper bound (every conversation runs to the fuse).`,
+    ...models.map(({ interviewer, plan }) =>
+      `  interviewer ${interviewer.provider}:${interviewer.model}: at most ${plan.interviewerCalls} calls, about ${n(plan.interviewerInputTokens)} input and ${n(plan.interviewerOutputTokens)} output tokens`),
+    `  participant ${setup.participant.provider}:${setup.participant.model} (across ${setup.interviewers.length} model${setup.interviewers.length === 1 ? '' : 's'}): `
+      + `at most ${totals.participantCalls} calls, about ${n(totals.participantInputTokens)} input and ${n(totals.participantOutputTokens)} output tokens`,
+    `  matrix total: at most ${totals.interviewerCalls + totals.participantCalls} calls, `
+      + `about ${n(totals.interviewerInputTokens + totals.participantInputTokens)} input and ${n(totals.interviewerOutputTokens + totals.participantOutputTokens)} output tokens`,
     `Tokens are characters / ${CHARS_PER_TOKEN}, from the real prompt builders and assumed turns of ${ASSUMED_ANSWER_CHARS} (answer) and ${ASSUMED_QUESTION_CHARS} (question) characters;`,
     `output assumes ${ASSUMED_INTERVIEWER_OUTPUT_TOKENS} tokens per interviewer reply including reasoning. Prices are not included: read them from the provider listings.`,
   ].join('\n');

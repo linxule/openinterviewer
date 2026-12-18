@@ -1,7 +1,7 @@
 'use client';
 
 // Development only: the 6.0 Analysis place on synthetic records, for visual
-// inspection and screenshots (`?fixture=day60|deleted|empty&as=owner|editor|reader`).
+// inspection and screenshots (`?fixture=day60|deleted|empty|mixed&as=owner|editor|reader`).
 // `next build` ignores `.dev.tsx` routes (next.config.js).
 
 import { useSearchParams } from 'next/navigation';
@@ -9,7 +9,7 @@ import { Suspense } from 'react';
 import { DevAnalysis } from './DevAnalysis';
 import { ROLES, type As, type Fixture } from './fixtures';
 
-const FIXTURES: Record<Fixture, true> = { day60: true, deleted: true, empty: true };
+const FIXTURES: Record<Fixture, true> = { day60: true, deleted: true, empty: true, mixed: true };
 
 function Named() {
   const params = useSearchParams();

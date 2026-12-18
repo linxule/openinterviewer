@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FollowupDraftPayload } from '../../src/lib/exploration/types';
 import { researcherBridge } from '../../src/lib/mcp/bridge';
+import { MAX_RESULT_BYTES } from '../../src/lib/mcp/limits';
 import { executeSandbox } from '../../src/lib/mcp/sandbox';
+import { hasLoneSurrogate } from '../../src/lib/stimulus/bridge';
 import { clearInvocation, installInvocation, stubEnv } from '../fixtures/workerRuntime';
 import { seedComparison, seedInterview, seedWorkspace, STUDY } from './marksFixtures';
-import { installProviderFixture } from './jobFixtures';
+import { installProviderFixture, studyProtocol } from './jobFixtures';
 import { EDITOR, NOBODY, READER } from './peopleFixtures';
 import { setMaintenance, sql } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
@@ -122,4 +124,137 @@ it('drafts a follow-up from the saved finding and uses its receipt instead of pa
   expect(await workspaceStub().settleFollowupDraft(completion)).toEqual({ status: 'unavailable' });
   expect(provider.requests).toHaveLength(1);
   expect(provider.unexpected).toEqual([]);
+});
+
+
+it('stores, slices and exports a revision-referenced stimulus on the real object while refusing unreferenced uploads as artifacts', async () => {
+  const editor = researcherBridge(EDITOR, testEnv);
+  const reader = researcherBridge(READER, testEnv);
+  const encoder = new TextEncoder();
+
+  expect(await editor('putStudyStimulus', { studyId: STUDY, html: '<p>a\0b</p>' })).toEqual({ status: 'invalid' });
+  expect(await editor('putStudyStimulus', { studyId: STUDY, html: '<p>\udc00</p>' })).toEqual({ status: 'invalid' });
+  expect(await editor('putStudyStimulus', { studyId: STUDY, html: 'x'.repeat(1_048_577) })).toEqual({ status: 'too-large' });
+  expect(await editor('putStudyStimulus', { studyId: STUDY, stimulusId: 'bad id!', html: '<p>ok</p>' })).toEqual({ status: 'invalid' });
+
+  const orphanHtml = '<p>uploaded but never referenced 🧪</p>';
+  const orphanPut = await editor('putStudyStimulus', { studyId: STUDY, html: orphanHtml }) as { status: string; stimulusId: string };
+  expect(orphanPut.status).toBe('stored');
+  expect(await reader('readStudyStimulus', { studyId: STUDY, stimulusId: orphanPut.stimulusId })).toMatchObject({ status: 'found' });
+  expect(await reader('readStudyExport', { studyId: STUDY, artifact: 'stimulus', stimulusId: orphanPut.stimulusId }))
+    .toEqual({ status: 'not-found' });
+
+  expect(await reader('putStudyStimulus', { studyId: STUDY, html: '<p>reader</p>' })).toEqual({ status: 'forbidden' });
+
+  const html = '<!doctype html><html><body>' + ('🧪猫"\\\n').repeat(75_000) + '</body></html>';
+  const put = await editor('putStudyStimulus', { studyId: STUDY, html }) as {
+    status: string; stimulusId: string; sha256: string; byteLength: number;
+  };
+  expect(put).toMatchObject({ status: 'stored', byteLength: encoder.encode(html).byteLength, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+
+  // Slices via oi.stimuli.read inside execute too (namespace alias), reassembled exactly.
+  const viaAlias = await executeSandbox(`
+    const first = await oi.stimuli.read({ studyId: args.studyId, stimulusId: args.stimulusId });
+    if (first.status !== "found") return first;
+    return { status: first.status, stimulusId: first.stimulusId, head: first.html.slice(0, 16), nextOffset: first.nextOffset };
+  `, { studyId: STUDY, stimulusId: put.stimulusId }, editor);
+  expect(viaAlias.result).toMatchObject({ status: 'found', stimulusId: put.stimulusId, head: html.slice(0, 16) });
+
+  let offset = 0;
+  let directJoined = '';
+  for (;;) {
+    const page = await reader('readStudyStimulus', { studyId: STUDY, stimulusId: put.stimulusId, offset }) as {
+      status: string; html: string; nextOffset: number | null; sha256: string;
+    };
+    expect(page.status).toBe('found');
+    expect(encoder.encode(JSON.stringify(page)).byteLength).toBeLessThanOrEqual(MAX_RESULT_BYTES);
+    expect(hasLoneSurrogate(page.html)).toBe(false);
+    directJoined += page.html;
+    if (page.nextOffset === null) break;
+    offset = page.nextOffset;
+  }
+  expect(directJoined).toBe(html);
+
+  // Unreferenced uploads stay hidden from export even after another stimulus is referenced.
+  const current = await editor('readStudy', { studyId: STUDY }) as { study: { revision: number }; current: { protocol: Record<string, unknown> } };
+  const protocol = {
+    ...current.current.protocol,
+    stimulus: { title: 'Prototype', task: 'Try it', source: { kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256 } },
+  };
+  expect(await editor('saveRevision', {
+    studyId: STUDY, protocol, expectedRevision: current.study.revision, idempotencyKey: 'mcp-stim-rev-0123456789',
+  })).toMatchObject({ status: 'saved', revision: 2 });
+  expect(await reader('readStudyExport', { studyId: STUDY, artifact: 'stimulus', stimulusId: orphanPut.stimulusId }))
+    .toEqual({ status: 'not-found' });
+
+  let exportOffset = 0;
+  let exportSnapshot: string | undefined;
+  let exportedHtml = '';
+  for (;;) {
+    const part = await reader('readStudyExport', {
+      studyId: STUDY, artifact: 'stimulus', stimulusId: put.stimulusId, offset: exportOffset,
+      ...(exportSnapshot ? { expectedSnapshot: exportSnapshot } : {}),
+    }) as {
+      status: string; snapshot?: string; html?: string; nextOffset?: number | null;
+      stimulusId?: string; sha256?: string; totalChars?: number;
+    };
+    expect(part.status).toBe('artifact');
+    expect(part.stimulusId).toBe(put.stimulusId);
+    expect(part.sha256).toBe(put.sha256);
+    expect(part.totalChars).toBe(html.length);
+    expect(hasLoneSurrogate(part.html!)).toBe(false);
+    exportSnapshot = part.snapshot!;
+    exportedHtml += part.html!;
+    if (part.nextOffset == null) break;
+    exportOffset = part.nextOffset;
+  }
+  expect(exportedHtml).toBe(html);
+  expect(await researcherBridge(NOBODY, testEnv)('readStudyExport', {
+    studyId: STUDY, artifact: 'stimulus', stimulusId: put.stimulusId,
+  })).toMatchObject({ status: 'not-found' });
+});
+
+it('runs tryStudy on the real store and budget with zero interview rows, role/maintenance rules and provider abort at deadlineMs', async () => {
+  const count = async (table: string) =>
+    Number((await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))[0].n);
+  const interviewsBefore = await count('interviews');
+  const sessionsBefore = await count('sessions');
+
+  const provider = installProviderFixture({ kind: 'success', synthesis: {
+    next: 'continue', text: 'Pilot: what did you keep?', asks: 'set-aside', covered: [], revisit: [], profile: [],
+  } });
+  const editor = researcherBridge(EDITOR, testEnv);
+  const protocol = studyProtocol('gemini');
+  const input = { protocol, language: 'en', turns: [], minutesSinceStart: 0 };
+
+  expect(await researcherBridge(READER, testEnv)('tryStudy', { ...input, studyId: STUDY }))
+    .toMatchObject({ status: 'forbidden' });
+  expect(await editor('tryStudy', { ...input, protocol: { ...protocol, guide: [...protocol.guide, protocol.guide[0]] } }))
+    .toMatchObject({ status: 'invalid' });
+  expect(provider.requests).toHaveLength(0);
+
+  expect(await editor('tryStudy', { ...input, studyId: STUDY }))
+    .toMatchObject({ status: 'reply', reply: { text: 'Pilot: what did you keep?' } });
+  expect(await editor('tryStudy', input)).toMatchObject({ status: 'reply' });
+  expect(provider.requests).toHaveLength(2);
+
+  await setMaintenance('draining');
+  expect(await editor('tryStudy', { ...input, studyId: STUDY })).toMatchObject({ status: 'reply' });
+  await setMaintenance('frozen');
+  expect(await editor('tryStudy', { ...input, studyId: STUDY })).toMatchObject({ status: 'held' });
+  expect(provider.requests).toHaveLength(3);
+
+  expect(await count('interviews')).toBe(interviewsBefore);
+  expect(await count('sessions')).toBe(sessionsBefore);
+  expect(await count('budget_windows')).toBeGreaterThan(0);
+  expect(provider.unexpected).toEqual([]);
+
+  await setMaintenance('open');
+  vi.restoreAllMocks();
+  const hung = installProviderFixture({ kind: 'hang' });
+  const startedAt = Date.now();
+  expect(await editor('tryStudy', { ...input, studyId: STUDY }, { deadlineMs: 150 })).toEqual({ status: 'timeout' });
+  expect(Date.now() - startedAt).toBeLessThan(5_000);
+  expect(hung.requests).toHaveLength(1);
+  expect(hung.unexpected).toEqual([]);
 });

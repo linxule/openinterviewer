@@ -689,4 +689,208 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
     expect(failedInput).toMatchObject({ status: 'failed', failureKind: 'budget-limited' });
     expect(providerBodies).toHaveLength(0);
   });
+
+  describe('POST /ask with chosen interviews and comparison groups', () => {
+    // Numbered 11 to 13: an interview's study number is never its place among the interviews asked about.
+    const kept = ['a', 'b', 'c'].map((letter, index) => ({
+      id: `interview-${letter}`,
+      studyId: STUDY_ID,
+      number: 11 + index,
+      ended: { sessionDigest: String(index + 1).repeat(64), how: 'finished' as const, at: 1_790_000_010_000 },
+      completedAt: 1_790_000_010_000,
+    }));
+    let reservations: ExplorationReservation[] = [];
+
+    function ask(body: unknown, key = 'idem_groups_0123456789ab') {
+      return askPOST(
+        new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+          body: JSON.stringify(body),
+        }),
+        params(),
+      );
+    }
+
+    /** The source JSON the provider was sent, wherever its request shape holds it. */
+    function promptSent(body: unknown): { comparisonGroups?: unknown; interviewRecords: Array<Record<string, unknown>> } {
+      const found: string[] = [];
+      const walk = (value: unknown) => {
+        if (typeof value === 'string' && value.includes('"interviewRecords"')) found.push(value);
+        else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+      };
+      walk(body);
+      expect(found).toHaveLength(1);
+      return JSON.parse(found[0]);
+    }
+
+    const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+
+    beforeEach(() => {
+      reservations = [];
+      scriptStudyRole('write');
+      scriptMethod(workspace, 'listInterviews', () => ({ status: 'interviews', interviews: kept }));
+      scriptMethod(workspace, 'readInterview', ({ number }) => ({
+        status: 'found',
+        interview: kept[number - 11],
+        transcript: {
+          kind: 'turns',
+          revision: 2,
+          language: 'en',
+          turns: [{ seq: 1, at: 1_790_000_002_000, role: 'participant', text: `Words of interview ${number}.`, messageId: `msg-${number}` }],
+        },
+        people: [],
+      }));
+      workspace.handlers.lookupExploration = () => ({ status: 'not-found' });
+      workspace.handlers.reserveExploration = (raw) => {
+        const input = structuredClone(raw.input as ExplorationReservation);
+        reservations.push(input);
+        return { status: 'created', answer: input.answer };
+      };
+      workspace.handlers.completeExploration = () => ({ status: 'unavailable' });
+      nextProviderPayload = { answer: 'The groups differ.', findings: [], limitations: [] };
+    });
+
+    it('refuses a malformed list of interviews or groups with 400 instead of asking about every interview', async () => {
+      const two = ['interview-a', 'interview-b'];
+      const group = (id: string, interviewIds: unknown) => ({ id, label: `Group ${id}`, interviewIds });
+      for (const body of [
+        { interviewIds: 'interview-a' },
+        { interviewIds: { 0: 'interview-a' } },
+        { interviewIds: ['interview-a', 7] },
+        { interviewIds: null },
+        { interviewIds: two, groups: 'origin' },
+        { interviewIds: two, groups: null },
+        { interviewIds: two, groups: [group('one', two)] },
+        { interviewIds: two, groups: [group('one', ['interview-a']), group('one', ['interview-b'])] },
+        { interviewIds: two, groups: [group('one', ['interview-a']), group('two', ['interview-a'])] },
+        { interviewIds: two, groups: [group('one', ['interview-a']), group('two', ['interview-c'])] },
+        { interviewIds: [...two, 'interview-c'], groups: [group('one', ['interview-a']), group('two', ['interview-b'])] },
+        { interviewIds: two, groups: [group('one', ['interview-a']), { id: 'two', label: '  ', interviewIds: ['interview-b'] }] },
+        { parentAnswerId: 7 },
+      ]) {
+        const response = await ask({ question: 'What differs?', ...body });
+        expect([JSON.stringify(body), response.status]).toEqual([JSON.stringify(body), 400]);
+      }
+      // Refused where the body is read: the study, its interviews, the budget and the provider were never reached.
+      expect(workspace.methods().filter((method) => method !== 'readiness')).toEqual([]);
+      expect(providerBodies).toHaveLength(0);
+
+      // Asked of every interview, groups that leave one out are refused once the study's interviews are known.
+      const partial = await ask({ question: 'What differs?', groups: [group('one', ['interview-a']), group('two', ['interview-b'])] });
+      expect(partial.status).toBe(400);
+      expect(reservations).toHaveLength(0);
+      expect(workspace.inputs('admitResearcherAiRequest')).toEqual([]);
+      expect(providerBodies).toHaveLength(0);
+    });
+
+    it('reads a body naming 100 long interview ids twice and a 2,000-character question, and refuses one past 64 KiB', async () => {
+      const ids = Array.from({ length: 100 }, (_, index) => `session-${index.toString(16).padStart(64, '0')}`);
+      const body = {
+        question: '汉'.repeat(2_000),
+        interviewIds: ids,
+        groups: [
+          { id: 'before-3', label: 'Before version 3', interviewIds: ids.slice(0, 50) },
+          { id: 'from-3', label: 'From version 3', interviewIds: ids.slice(50) },
+        ],
+      };
+      expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(16_384);
+      // Read and understood: the study simply holds none of these interviews.
+      expect((await ask(body)).status).toBe(404);
+
+      const over = await ask({ ...body, padding: 'x'.repeat(65_536) });
+      expect(over.status).toBe(413);
+    });
+
+    it('sends groups by place among the interviews asked about, stores them with the answer, and tells a grouped question from an ungrouped one', async () => {
+      const question = 'Where do the two groups differ?';
+      const groups = [
+        { id: 'conducted', label: ' Conducted here ', interviewIds: ['interview-c'] },
+        { id: 'imported', label: 'Imported', interviewIds: ['interview-b'] },
+      ];
+      const grouped = await ask({ question, interviewIds: ['interview-c', 'interview-b'], groups });
+      expect(grouped.status).toBe(200);
+
+      // Interviews 12 and 13 are the first and second of the two asked about.
+      const sent = promptSent(providerBodies[0]);
+      expect(sent.comparisonGroups).toEqual([
+        { group: 'Conducted here', interviewIndices: [2] },
+        { group: 'Imported', interviewIndices: [1] },
+      ]);
+      expect(sent.interviewRecords.map((entry) => [entry.interviewIndex, entry.comparisonGroup, (entry.turns as Array<{ content: string }>)[0].content]))
+        .toEqual([[1, 'Imported', 'Words of interview 12.'], [2, 'Conducted here', 'Words of interview 13.']]);
+
+      const stored = [
+        { id: 'conducted', label: 'Conducted here', interviewIds: ['interview-c'] },
+        { id: 'imported', label: 'Imported', interviewIds: ['interview-b'] },
+      ];
+      const answer = reservations[0].answer;
+      expect(answer.scope.selection).toEqual({ interviewIds: ['interview-b', 'interview-c'], groups: stored });
+      expect(answer.scope.sources.map((source) => source.interviewId)).toEqual(['interview-b', 'interview-c']);
+
+      // The same question without groups keeps the fingerprint it had before groups existed.
+      const plain = await ask({ question, interviewIds: ['interview-c', 'interview-b'] }, 'idem_plain_0123456789abc');
+      expect(plain.status).toBe(200);
+      expect(promptSent(providerBodies[1]).comparisonGroups).toBeUndefined();
+      expect(reservations[1].answer.requestFingerprint).toBe(sha256(
+        `{"parentAnswerId":null,"question":${JSON.stringify(question)},"selection":{"interviewIds":["interview-b","interview-c"]}}`,
+      ));
+      // With groups, the digest also reads them, each in its stored form with its keys in order.
+      expect(reservations[0].answer.requestFingerprint).toBe(sha256(
+        `{"parentAnswerId":null,"question":${JSON.stringify(question)},"selection":{"groups":[`
+        + '{"id":"conducted","interviewIds":["interview-c"],"label":"Conducted here"},'
+        + '{"id":"imported","interviewIds":["interview-b"],"label":"Imported"}'
+        + '],"interviewIds":["interview-b","interview-c"]}}',
+      ));
+
+      // Other groups over the same interviews are another question.
+      const regrouped = await ask({
+        question,
+        interviewIds: ['interview-c', 'interview-b'],
+        groups: [{ ...groups[0], interviewIds: ['interview-b'] }, { ...groups[1], interviewIds: ['interview-c'] }],
+      }, 'idem_regrouped_012345678');
+      expect(regrouped.status).toBe(200);
+      expect(new Set(reservations.map((entry) => entry.answer.requestFingerprint)).size).toBe(3);
+
+      // The grouped answer came back unsaved: its receipt saves it as it stands, groups and all.
+      const unsaved = (await grouped.json()) as { answer: ExplorationAnswer; saveReceipt: string; unsaved: boolean };
+      expect(unsaved.unsaved).toBe(true);
+      expect(unsaved.answer.scope.selection.groups).toEqual(stored);
+      workspace.handlers.completeExploration = (raw) => {
+        const input = raw.input as CompleteExplorationInput;
+        return { status: 'saved', answer: { ...answer, updatedAt: input.now, status: 'complete', result: input.result, execution: input.execution } };
+      };
+      const saved = await askPUT(
+        new Request(`${ORIGIN}/api/studies/${STUDY_ID}/ask`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ answer: unsaved.answer, saveReceipt: unsaved.saveReceipt }),
+        }),
+        params(),
+      );
+      expect(saved.status).toBe(200);
+      expect(((await saved.json()) as { answer: ExplorationAnswer }).answer.scope.selection.groups).toEqual(stored);
+    });
+
+    it('groups every interview of the study when none are named, by the same places', async () => {
+      const response = await ask({
+        question: 'Where do the groups differ?',
+        groups: [
+          { id: 'from-3', label: 'From version 3', interviewIds: ['interview-c'] },
+          { id: 'before-3', label: 'Before version 3', interviewIds: ['interview-b', 'interview-a'] },
+        ],
+      });
+      expect(response.status).toBe(200);
+      expect(promptSent(providerBodies[0]).comparisonGroups).toEqual([
+        { group: 'From version 3', interviewIndices: [3] },
+        { group: 'Before version 3', interviewIndices: [1, 2] },
+      ]);
+      expect(reservations[0].answer.scope.selection).toEqual({
+        groups: [
+          { id: 'from-3', label: 'From version 3', interviewIds: ['interview-c'] },
+          { id: 'before-3', label: 'Before version 3', interviewIds: ['interview-a', 'interview-b'] },
+        ],
+      });
+    });
+  });
 });

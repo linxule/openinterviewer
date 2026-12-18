@@ -1,7 +1,7 @@
 'use client';
 
 import { codeLabel } from '@/components/passages/shown';
-import { Button, Code as CodePart, Section } from '@/components/ui';
+import { Button, Code as CodePart, Coordinate, Section } from '@/components/ui';
 import type { Code } from '@/lib/protocol/types';
 import type { CodeRow, InterviewPassages } from '@/lib/reading/passages';
 import { codeFilterKey } from './CodesSection';
@@ -14,6 +14,8 @@ export interface MatrixSectionProps {
   activeCode: string | null;
   activeInterviewId: string | null;
   onSelectCell: (codeKey: string, interviewId: string | null) => void;
+  /** The model whose readings are counted, and the interviews it has not read; null counts each interview's latest reading. */
+  lens: { model: string; unread: ReadonlySet<string> } | null;
 }
 
 export function MatrixSection({
@@ -23,11 +25,21 @@ export function MatrixSection({
   activeCode,
   activeInterviewId,
   onSelectCell,
+  lens,
 }: MatrixSectionProps) {
   if (interviews.length === 0 || matrix.length === 0) return null;
 
   return (
-    <Section id="matrix" title={S.matrix.title} intro={S.matrix.intro}>
+    <Section
+      id="matrix"
+      title={S.matrix.title}
+      intro={lens ? (
+        <>
+          {S.matrix.lensIntro} <Coordinate>{lens.model}</Coordinate>
+          {S.matrix.lensIntroTail}
+        </>
+      ) : S.matrix.intro}
+    >
       <div className="relative overflow-x-auto">
         <table className="w-full border-collapse text-left font-sans text-meta">
           <thead>
@@ -41,6 +53,13 @@ export function MatrixSection({
               {interviews.map((interview) => (
                 <th key={interview.interviewId} scope="col" className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold text-ink-900">
                   {S.interviewName(interview.number)}
+                  {/* An empty column under a lens is an interview that model has not read, not one with nothing in it. */}
+                  {lens?.unread.has(interview.interviewId) ? (
+                    <>
+                      {' '}
+                      <span className="block font-normal text-ink-500">{S.matrix.noReading}</span>
+                    </>
+                  ) : null}
                 </th>
               ))}
             </tr>

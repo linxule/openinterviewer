@@ -3,7 +3,7 @@ import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { followupProtocol } from '@/lib/prompts/reading';
 import type { Code, Protocol } from '@/lib/protocol/types';
-import { effectivePassages, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
+import { effectivePassages, selectPinnedReading, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
 import { targetKey, type Memo } from '@/lib/reading/types';
 import type { SyntheticAnalysisDataset } from './fixtures';
 
@@ -64,17 +64,22 @@ export function createMemoryAnalysisPort(
       };
     },
 
-    async requestCrossCase({ studyId, interviewIds }) {
+    async requestCrossCase({ studyId, interviewIds, groups, readingModel, model }) {
       if (!canWrite) return { status: 'forbidden' };
       if (studyId !== dataset.found.study.id) return { status: 'not-found' };
       const selected = dataset.interviews.filter((i) => interviewIds.includes(i.item.id));
       let totalPassages = 0;
+      const unread: string[] = [];
       for (const entry of selected) {
-        const latest = entry.readings[entry.readings.length - 1]?.id ?? null;
-        const pinned = entry.passages.filter((p): p is ModelPassage => p.source === 'reading' && p.readingId === latest);
+        const pinnedReading = selectPinnedReading(entry.readings, readingModel ?? null);
+        const fromModels = entry.passages.filter((p): p is ModelPassage => p.source === 'reading');
+        const pinned = fromModels.filter((p) => p.readingId === pinnedReading?.id);
         const manual = entry.passages.filter((p): p is PersonPassage => p.source === 'person');
-        totalPassages += effectivePassages(pinned, manual, dataset.decisions).length;
+        const held = effectivePassages(pinned, manual, dataset.decisions, fromModels).length;
+        if (readingModel && !pinnedReading && held === 0) unread.push(entry.item.id);
+        totalPassages += held;
       }
+      if (unread.length > 0) return { status: 'unread-by-model', interviewIds: unread };
       if (totalPassages === 0) return { status: 'empty' };
       const runId = `run-cc-${dataset.comparisonRuns.length + 2}`;
       dataset.comparisonRuns.push({
@@ -82,6 +87,9 @@ export function createMemoryAnalysisPort(
         specRevision: dataset.found.study.revision,
         state: 'pending',
         allocatedAt: Date.now(),
+        ...(model ? { model } : {}),
+        ...(readingModel ? { readingModel } : {}),
+        ...(groups ? { groups: groups.map((group) => ({ id: group.id, label: group.label, originalCount: group.interviewIds.length })) } : {}),
       });
       return { status: 'accepted', runId };
     },
@@ -230,7 +238,7 @@ export function createMemoryAnalysisPort(
       return { status: 'answers', answers: [...dataset.answers] };
     },
 
-    async askQuestion({ studyId, question, interviewIds }) {
+    async askQuestion({ studyId, question, interviewIds, groups }) {
       if (!canWrite) return { status: 'forbidden' };
       const selected = interviewIds
         ? dataset.interviews.filter((i) => interviewIds.includes(i.item.id))
@@ -242,7 +250,10 @@ export function createMemoryAnalysisPort(
         question,
         scope: {
           studyId,
-          selection: interviewIds ? { interviewIds: [...interviewIds] } : {},
+          selection: {
+            ...(interviewIds ? { interviewIds: [...interviewIds] } : {}),
+            ...(groups ? { groups: groups.map((group) => ({ ...group, interviewIds: [...group.interviewIds] })) } : {}),
+          },
           sources: selected.map((i) => ({
             interviewId: i.item.id,
             studyRevision: 3,

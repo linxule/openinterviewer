@@ -48,11 +48,43 @@ describe('starting texts', () => {
     }
   });
 
-  it('offer every technique the "Add instructions" list names, each with words', () => {
+  it('offer every technique and manner block the "Add instructions" list names, each with words', () => {
     expect(STARTING_INSTRUCTIONS.map((block) => block.title)).toEqual([
       'Planned probes', 'Structured order', 'Reflecting back', 'A closing summary', 'A debrief',
       'Support information', 'Neutral stance', 'Concrete incidents', 'Plain language', 'How to word questions',
+      'In-depth discovery', 'Prototype observation', 'Workshop or sprint debrief',
     ]);
     expect(STARTING_INSTRUCTIONS.every((block) => block.text.trim().length > 0)).toBe(true);
+  });
+
+  it('includes composable manner blocks for discovery, prototype observation, and workshop debriefs in plain, non-leading prose', () => {
+    const byTitle = new Map(STARTING_INSTRUCTIONS.map((block) => [block.title, block.text]));
+    const discovery = byTitle.get('In-depth discovery') ?? '';
+    const prototype = byTitle.get('Prototype observation') ?? '';
+    const workshop = byTitle.get('Workshop or sprint debrief') ?? '';
+
+    expect(discovery).toContain('Walk me through the last time');
+    expect(discovery).toMatch(/tension.*workaround/i);
+    expect(discovery).toMatch(/ambiguity/i);
+
+    expect(prototype).toContain('STIMULUS OBSERVATIONS');
+    expect(prototype).toMatch(/hesitation/i);
+    expect(prototype).toMatch(/Do not coach, rescue.*or hint where to click/i);
+    expect(prototype).toMatch(/expected.*differed/i);
+
+    expect(workshop).toMatch(/first-hand/i);
+    expect(workshop).toMatch(/one concrete moment that worked.*one specific point of friction that got in the way/i);
+    expect(workshop).toMatch(/respects workshop time/i);
+
+    const draft = startingProtocol({ ...base, languages: ['en'] });
+    for (const title of ['In-depth discovery', 'Prototype observation', 'Workshop or sprint debrief'] as const) {
+      const text = byTitle.get(title) ?? '';
+      expect(text).not.toMatch(/^\s*\d+[.)]/m);
+      expect(text).not.toMatch(/\b(?:colophon|apparatus|marginalia|provenance|verbatim|phase|respondent|subject)\b/i);
+      expect(validateProtocol({
+        ...draft,
+        instructions: [...draft.instructions, { title, text }],
+      })).toMatchObject({ ok: true });
+    }
   });
 });

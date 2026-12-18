@@ -64,7 +64,7 @@ export function Models({ draft, change, canEdit }: { draft: Protocol; change: Ch
             </div>
             <ModelFact choice={row.choice} />
             {canEdit && choosing === row.key ? (
-              <ModelChooser
+              <ModelPicker
                 legend={S.models.chooseFor[row.key]}
                 value={row.choice}
                 onChoose={(choice) => choose(row.key, choice)}
@@ -85,8 +85,12 @@ export function Models({ draft, change, canEdit }: { draft: Protocol; change: Ch
 
 const OTHER = 'other';
 
-/** The named models of each service, one radio group, then a way to type an identifier the list lacks. */
-function ModelChooser({ legend, value, onChoose, onDone }: {
+/**
+ * One model, chosen: the named models of each service as one radio group, then
+ * a way to type an identifier the list lacks. The protocol's per-job rows and
+ * a place that asks one model for one run (a new reading) use the same list.
+ */
+export function ModelPicker({ legend, value, onChoose, onDone }: {
   legend: string;
   value: ModelChoice;
   onChoose: (choice: ModelChoice) => void;

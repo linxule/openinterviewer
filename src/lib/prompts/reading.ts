@@ -85,18 +85,38 @@ Do not count interviews or say how common something is: the counts are made from
 Interviews listed in interviewsWithNoPassage were read and have no passage; they neither agree nor
 disagree with anything.`;
 
+/** A comparison group as the cross-case prompt reads it: its label and the numbers of its interviews. */
+export type CrossCasePromptGroup = { id: string; label: string; interviewNumbers: readonly number[] };
+
+const CROSS_CASE_GROUPS = `The researcher has divided these interviews into named groups. "groups" lists each group with
+the numbers of its interviews, and every interview carries the label of its group. Look for what
+the groups share and for where they part: a pattern may hold in one group and not in another, and
+a divergence may run between groups or inside one. Say which in the central idea or the
+position's description, naming groups by their labels. A label is the researcher's name for a
+group, never evidence of what its interviews said. Cite passages only by their refs, as above,
+and do not count interviews in a group or say how common something is in one: the counts for each
+group are made from your refs. interviewsWithNoPassageByGroup names, group by group, the
+interviews that were read and have no passage.`;
+
 /**
  * The cross-case reading of the given interviews' effective passages, in the
  * order given. `refs` turns each ref the prompt gave back into its passage id.
+ * With groups, each interview is labelled with its group and the model is
+ * asked to read across them; without, the prompt is as it was.
  */
 export function buildCrossCasePrompt(
   study: ReadingStudy,
   interviews: readonly InterviewPassages[],
+  groups?: readonly CrossCasePromptGroup[],
 ): ReadingPrompt & { refs: Map<string, string> } {
   const codes = new Map(study.reading.codebook.map((code) => [code.id, code.label]));
   const refs = new Map<string, string>();
+  const grouped = groups !== undefined && groups.length > 0 ? groups : null;
+  const groupOf = new Map(grouped?.flatMap((group) => group.interviewNumbers.map((number) => [number, group.label] as const)));
+  const group = (number: number) => (grouped ? { group: groupOf.get(number) ?? null } : {});
   const withPassages = interviews.filter((interview) => interview.passages.length > 0).map((interview) => ({
     interview: interview.number,
+    ...group(interview.number),
     passages: interview.passages.map((passage, index) => {
       const ref = passageRef(interview.number, index);
       refs.set(ref, passage.id);
@@ -112,14 +132,23 @@ export function buildCrossCasePrompt(
       };
     }),
   }));
+  const withNone = interviews.filter((interview) => interview.passages.length === 0).map((interview) => interview.number);
+  const language = languageLine(study.reading.language, 'headings, central ideas, descriptions and limitations');
   return {
-    system: `${CROSS_CASE_SYSTEM}\n\n${languageLine(study.reading.language, 'headings, central ideas, descriptions and limitations')}`,
+    system: `${CROSS_CASE_SYSTEM}${grouped ? `\n\n${CROSS_CASE_GROUPS}` : ''}\n\n${language}`,
     input: JSON.stringify({
       researchQuestion: study.researchQuestion,
       focus: study.reading.focus,
       codebook: codebookInput(study),
+      ...(grouped ? { groups: grouped.map((entry) => ({ group: entry.label, interviews: entry.interviewNumbers })) } : {}),
       interviews: withPassages,
-      interviewsWithNoPassage: interviews.filter((interview) => interview.passages.length === 0).map((interview) => interview.number),
+      interviewsWithNoPassage: withNone,
+      ...(grouped ? {
+        interviewsWithNoPassageByGroup: grouped.map((entry) => ({
+          group: entry.label,
+          interviews: withNone.filter((number) => entry.interviewNumbers.includes(number)),
+        })),
+      } : {}),
     }),
     refs,
   };

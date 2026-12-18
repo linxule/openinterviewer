@@ -4,13 +4,18 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Outcome, Section, TextLink, Time, UnlocatedQuote, useFocusNext, type UnlocatedWhy } from '@/components/ui';
 import { quoteFromRecord, resolveEvidenceRef } from '@/lib/evidence';
 import { MAX_EXPLORATION_SELECTED_INTERVIEWS, type ExplorationAnswer } from '@/lib/exploration/types';
+import { formatRecordingOffset } from '@/lib/import/timestamps';
 import type { EvidenceRef, InterviewMessage } from '@/types';
+import { GroupChoice } from './GroupChoice';
+import { groupedSelection, type GroupableInterview, type Grouping } from './groups';
 import type { AnalysisPlacePort } from './port';
 import { S } from './strings';
 
 export interface LoadedTranscriptForEvidence {
   number: number;
   messages: InterviewMessage[];
+  /** Each turn's place in the recording, in milliseconds, by turn number, where the transcript holds one. */
+  offsets: ReadonlyMap<number, number>;
 }
 
 export interface NotebookEntry {
@@ -21,7 +26,7 @@ export interface NotebookEntry {
 export interface AskSectionProps {
   studyId: string;
   interviewsHref: string;
-  interviews: ReadonlyArray<{ id: string; number: number }>;
+  interviews: readonly GroupableInterview[];
   transcriptsById: ReadonlyMap<string, LoadedTranscriptForEvidence>;
   answers: readonly NotebookEntry[];
   loadFailed?: boolean;
@@ -38,7 +43,7 @@ function precedingQuestion(messages: readonly InterviewMessage[], turnIndex: num
   return null;
 }
 
-function defaultSelectedInterviewIds(interviews: ReadonlyArray<{ id: string; number: number }>): Set<string> {
+function defaultSelectedInterviewIds(interviews: readonly GroupableInterview[]): Set<string> {
   if (interviews.length <= MAX_EXPLORATION_SELECTED_INTERVIEWS) {
     return new Set(interviews.map((item) => item.id));
   }
@@ -64,6 +69,7 @@ export function AskSection({
   const [pickerOpen, setPickerOpen] = useState(() => interviews.length > MAX_EXPLORATION_SELECTED_INTERVIEWS);
   const pickerId = useId();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => defaultSelectedInterviewIds(interviews));
+  const [grouping, setGrouping] = useState<Grouping | null>(null);
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -87,15 +93,19 @@ export function AskSection({
     target === 'outcome' ? outcomeRef.current : latestAnswerRef.current,
   );
 
-  const orderedSelectedIds = interviews.filter((item) => selectedIds.has(item.id)).map((item) => item.id);
-  const narrowed = orderedSelectedIds.length < interviews.length;
-  const overMax = orderedSelectedIds.length > MAX_EXPLORATION_SELECTED_INTERVIEWS;
+  // Grouped, a question reads only the chosen interviews that are in a group.
+  const chosen = interviews.filter((item) => selectedIds.has(item.id));
+  const asked = groupedSelection(grouping, chosen);
+  const askedIds = asked.interviewIds;
+  const narrowed = askedIds.length < interviews.length;
+  const overMax = askedIds.length > MAX_EXPLORATION_SELECTED_INTERVIEWS;
 
   const submit = async () => {
     const trimmed = question.trim();
-    if (!trimmed || orderedSelectedIds.length === 0 || overMax) return;
-    const interviewIdsParam = narrowed ? orderedSelectedIds : undefined;
-    const signature = JSON.stringify([trimmed, interviewIdsParam ?? null]);
+    if (!trimmed || askedIds.length === 0 || overMax) return;
+    // Groups divide the interviews named with them, so a grouped question always names its interviews.
+    const interviewIdsParam = narrowed || asked.groups ? askedIds : undefined;
+    const signature = JSON.stringify([trimmed, interviewIdsParam ?? null, asked.groups]);
     if (pendingAskRef.current?.signature !== signature) {
       pendingAskRef.current = { signature, key: crypto.randomUUID() };
     }
@@ -105,6 +115,7 @@ export function AskSection({
       studyId,
       question: trimmed,
       ...(interviewIdsParam ? { interviewIds: interviewIdsParam } : {}),
+      ...(asked.groups ? { groups: asked.groups } : {}),
       idempotencyKey: pendingAskRef.current.key,
     });
     setBusy(false);
@@ -168,6 +179,7 @@ export function AskSection({
       turnIndex: number;
       questionText: string | null;
       quotedFromRecord: string;
+      offset: string | null;
     }> = [];
     const unlocatedItems: Array<{ key: string; number: number | undefined; quote: string; why: UnlocatedWhy }> = [];
     const held = new Set(interviews.map((item) => item.id));
@@ -178,7 +190,9 @@ export function AskSection({
       const match = loaded ? resolveEvidenceRef(ref, loaded.messages) : { status: 'unverified' as const };
       if (loaded && match.status === 'verified') {
         const quotedFromRecord = quoteFromRecord(loaded.messages[match.turnIndex - 1].content, match.spans);
+        const offsetMs = loaded.offsets.get(match.turnIndex);
         verifiedItems.push({
+          offset: offsetMs === undefined ? null : formatRecordingOffset(offsetMs),
           key,
           number: loaded.number,
           turnIndex: match.turnIndex,
@@ -195,13 +209,13 @@ export function AskSection({
       <>
         {verifiedItems.length > 0 ? (
           <span className="space-x-1.5">
-            {verifiedItems.map(({ key, number, turnIndex, questionText, quotedFromRecord }) => (
+            {verifiedItems.map(({ key, number, turnIndex, questionText, quotedFromRecord, offset }) => (
               <Citation
                 key={key}
                 label={S.turnLabel(number, turnIndex)}
                 question={questionText ?? undefined}
                 words={quotedFromRecord}
-                where={S.turnCoord(number, turnIndex)}
+                where={S.turnCoord(number, turnIndex, offset)}
                 action={<TextLink href={`${interviewsHref}/${number}#turn-${turnIndex}`}>{S.openTranscript}</TextLink>}
               />
             ))}
@@ -240,7 +254,7 @@ export function AskSection({
           {interviews.length > 1 ? (
             <div className="space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-meta text-ink-700">
-                <span>{S.ask.interviewsScope(orderedSelectedIds.length, interviews.length)}</span>
+                <span>{S.ask.interviewsScope(askedIds.length, interviews.length)}</span>
                 <Button variant="text" aria-expanded={pickerOpen} aria-controls={pickerId} onClick={() => setPickerOpen((prev) => !prev)}>
                   {pickerOpen ? S.ask.hideInterviews : S.ask.chooseInterviews}
                 </Button>
@@ -299,6 +313,7 @@ export function AskSection({
                   </div>
                 </fieldset>
               ) : null}
+              <GroupChoice interviews={chosen} value={grouping} onChange={setGrouping} />
             </div>
           ) : null}
 
@@ -306,7 +321,7 @@ export function AskSection({
             <Button
               type="submit"
               variant="primary"
-              disabled={question.trim() === '' || orderedSelectedIds.length === 0 || overMax}
+              disabled={question.trim() === '' || askedIds.length === 0 || overMax}
               pending={busy && S.ask.submitting}
             >
               {S.ask.submit}
@@ -353,6 +368,16 @@ export function AskSection({
                       ...(saveReceipt ? [S.ask.unsavedBadge] : []),
                     ]}
                   />
+                  {entry.scope.selection.groups ? (
+                    <div>
+                      <Label>{S.ask.groupsAsked}</Label>
+                      <p>
+                        <Facts
+                          items={entry.scope.selection.groups.map((group) => S.groups.size(group.label, group.interviewIds.length))}
+                        />
+                      </p>
+                    </div>
+                  ) : null}
                   {saveReceipt && canWrite ? (
                     <div className="pt-1">
                       <Button

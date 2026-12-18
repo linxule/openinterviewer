@@ -94,3 +94,29 @@ export function patternCounts(
   const cited = new Set([...supported, ...challenged]);
   return { supported: supported.size, challenged: challenged.size, noPassageCited: sources.length - cited.size };
 }
+
+/** A pattern's counts inside one comparison group. */
+export interface GroupPatternCounts extends PatternCounts {
+  id: string;
+  label: string;
+  /** Interviews of the group the run read: what `supported` is out of. */
+  interviews: number;
+}
+
+/**
+ * A pattern's counts within each comparison group, over the interviews of
+ * that group the run read. A passage counts only in the group its interview
+ * is in, and an interview in no group counts in none.
+ */
+export function groupPatternCounts(
+  pattern: Pick<CrossCaseReading['patterns'][number], 'supporting' | 'challenging'>,
+  sources: readonly RunSource[],
+  groups: ReadonlyArray<{ id: string; label: string; interviewIds: readonly string[] }>,
+  decisions: readonly ResearcherDecision[] = [],
+): GroupPatternCounts[] {
+  return groups.map((group) => {
+    const members = new Set(group.interviewIds);
+    const read = sources.filter((source) => members.has(source.interviewId));
+    return { id: group.id, label: group.label, interviews: read.length, ...patternCounts(pattern, read, decisions) };
+  });
+}

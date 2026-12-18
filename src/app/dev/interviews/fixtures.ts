@@ -7,7 +7,7 @@ import type { StudyFrameProps } from '@/components/ui';
 import type { Turn } from '@/lib/conversation/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import type { StudyFound } from '@/components/interviews/port';
-import type { Code } from '@/lib/protocol/types';
+import type { Code, ModelChoice } from '@/lib/protocol/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Memo, Passage, ResearcherDecision, Span } from '@/lib/reading/types';
 import type { InterviewListItem, Transcript } from '@/lib/storage/methods';
@@ -32,6 +32,11 @@ export const ROLES = { owner: { me: ANA, role: 'owner' }, editor: { me: BEN, rol
 export type As = keyof typeof ROLES;
 
 const INTERVIEWER_MODEL = 'claude-haiku-5-5-20261001';
+
+/** What the study's protocol names for readings: a reading asked for without another model is made by it. */
+export const STUDY_MODEL: ModelChoice = { provider: 'claude', model: 'claude-haiku-5-5' };
+const CLAUDE_READER: ModelChoice = { provider: 'claude', model: 'claude-sonnet-5-5' };
+const GEMINI_READER: ModelChoice = { provider: 'gemini', model: 'gemini-4-neon' };
 
 export const CODEBOOK: Code[] = [
   { id: 'code-origin', label: 'Origin of use', definition: 'How they first came to use AI in teaching', addedBy: ANA.id },
@@ -92,6 +97,22 @@ const INTERVIEW_CHINESE = [
   '您第一次在课堂上使用人工智能工具是什么情况？',
   '是我同事星期五下午给我演示的。她先把评分标准输进去，再让它批改作业。我周末自己试了一下，星期一就用在了三十份作业上。',
 ] as const;
+
+/**
+ * A recorded staffroom conversation, imported from a subtitle file: each turn
+ * starts at its place in the recording, which runs past the hour.
+ */
+const MINUTE_MS = 60_000;
+const INTERVIEW_TIMED: readonly { role: 'interviewer' | 'participant'; speaker: string; offsetMs: number; text: string }[] = [
+  { role: 'interviewer', speaker: 'Priya', offsetMs: 12_000, text: 'Thanks for letting me record this. Could you start with how the department decides what goes on the shared drive?' },
+  { role: 'participant', speaker: 'Teacher B', offsetMs: 31_000, text: 'Nobody decides, really. Someone puts a worksheet there and if it gets used twice it stays. Last term one of them had been written with an AI tool and nobody had said so.' },
+  { role: 'interviewer', speaker: 'Priya', offsetMs: 14 * MINUTE_MS + 32_000, text: 'How did people find out?' },
+  { role: 'participant', speaker: 'Teacher B', offsetMs: 14 * MINUTE_MS + 51_000, text: 'The date format was American, and the answers had a tidy summary at the bottom that none of us would write. I asked in the staffroom and she said yes, it was from the tool. She was not hiding it; it just had not occurred to her that it mattered.' },
+  { role: 'interviewer', speaker: 'Priya', offsetMs: 31 * MINUTE_MS + 5_000, text: 'And how did that sit with you?' },
+  { role: 'participant', speaker: 'Teacher B', offsetMs: 31 * MINUTE_MS + 49_000, text: 'A bit relieved, honestly. I had been doing the same thing for a year and not saying. After that we agreed, loosely, to put a line at the top of anything that came from a tool. I am still not sure whether we should be telling the students.' },
+  { role: 'interviewer', speaker: 'Priya', offsetMs: 64 * MINUTE_MS + 32_000, text: 'Is there anything you would want the school to say?' },
+  { role: 'participant', speaker: 'Teacher B', offsetMs: 64 * MINUTE_MS + 58_000, text: 'Something short. That it is allowed, that we should say when we use it, and that nobody will be marked down for asking.' },
+];
 
 /** Answers a generated interview is put together from, so sixty of them can be searched and opened. */
 const QUESTIONS = [
@@ -245,6 +266,18 @@ function keptFromV5(number: number, completedAt: number): Kept {
   };
 }
 
+function keptImported(number: number, conductedAt: number): Kept {
+  const importedAt = conductedAt + 3 * DAY;
+  const sourceLabel = 'staffroom-recording.vtt';
+  return {
+    item: { id: interviewId(number), studyId: STUDY_ID, number, completedAt: conductedAt, ended: null, imported: { at: importedAt, by: BEN.id, conductedAt, sourceLabel } },
+    transcript: {
+      kind: 'imported', language: 'en', importedAt, importedBy: BEN.id, conductedAt, sourceLabel,
+      turns: INTERVIEW_TIMED.map((turn, index) => ({ seq: index + 1, ...turn })),
+    },
+  };
+}
+
 function interviews(count: number): Kept[] {
   const first = NOW - 59 * DAY;
   const all: Kept[] = [];
@@ -262,17 +295,49 @@ function interviews(count: number): Kept[] {
   return all;
 }
 
+/** Interview 35's two readings, by two models: where their passages overlap they share words, and may not share a code. */
+function timedReadings(at: number): { readings: MemoryReading[]; passages: Passage[] } {
+  const id = interviewId(35);
+  const turns = INTERVIEW_TIMED.map(({ text }) => ({ text }));
+  const reading = (generation: number, model: ModelChoice, served: string, summary: string): MemoryReading => ({
+    id: `reading-35-${generation}`, interviewId: id, runId: `run-35-${generation}`, summary, generation, specRevision: 7, state: 'complete', model,
+    execution: { release: 'dev', model: served, routedProvider: null }, completedAt: at + (3 + generation) * DAY,
+  });
+  const passage = (passageId: string, readingId: string, turn: number, words: string, code: Extract<Passage, { source: 'reading' }>['code'], modelReason: string): Passage => ({
+    id: passageId, interviewId: id, text: words, source: 'reading', readingId, span: spanOf(turns, turn, words), code, modelReason,
+  });
+  const telling = { proposed: 'Telling people' };
+  return {
+    readings: [
+      reading(1, CLAUDE_READER, 'claude-sonnet-5-5-20261015', 'A teacher describes the department finding out, by the look of a worksheet, that a colleague had used an AI tool without saying so, and agreeing afterwards to mark anything that came from one.'),
+      reading(2, GEMINI_READER, 'gemini-4-neon', 'The participant says use of AI tools in the department was unannounced until a worksheet gave it away. She had done the same herself for a year, felt relieved, and would like a short statement from the school.'),
+    ],
+    passages: [
+      passage('passage-t1-1', 'reading-35-1', 4, 'the answers had a tidy summary at the bottom that none of us would write', telling, 'How the tool’s use showed.'),
+      passage('passage-t1-2', 'reading-35-1', 6, 'we agreed, loosely, to put a line at the top of anything that came from a tool', telling, 'A department practice of saying when a tool was used.'),
+      passage('passage-t1-3', 'reading-35-1', 8, 'that we should say when we use it', telling, 'Asks the school to endorse saying so.'),
+      passage('passage-t2-1', 'reading-35-2', 4, 'none of us would write', telling, 'The tell was the tool’s own tidiness.'),
+      passage('passage-t2-2', 'reading-35-2', 6, 'I had been doing the same thing for a year and not saying', { proposed: 'Hidden use' }, 'She used a tool unannounced herself.'),
+      passage('passage-t2-3', 'reading-35-2', 8, 'it is allowed, that we should say when we use it', { proposed: 'School policy' }, 'Wants the school to state a position.'),
+    ],
+  };
+}
+
 function day60(): MemoryStudy {
   const all = interviews(60);
   // One 5.x record's stored text is not a record at all.
   all.find((entry) => entry.item.number === 2)!.transcript = { kind: 'unreadable' };
+  // One interview was recorded and imported with its place in the recording; two models have read it.
+  const timedAt = all.find((entry) => entry.item.number === 35)!.item.completedAt;
+  all[all.findIndex((entry) => entry.item.number === 35)] = keptImported(35, timedAt);
+  const timed = timedReadings(timedAt);
   const twelve = all.find((entry) => entry.item.number === 12)!;
   const id = twelve.item.id;
   const turns = INTERVIEW_12.map((text) => ({ text }));
   const at = twelve.item.completedAt;
-  const reading = (generation: number, specRevision: number, summary: string): MemoryReading => ({
-    id: `reading-12-${generation}`, interviewId: id, runId: `run-12-${generation}`, summary, generation, specRevision, state: 'complete',
-    execution: { release: 'dev', model: 'claude-sonnet-5-5-20261015', routedProvider: null }, completedAt: at + generation * 2 * DAY,
+  const reading = (generation: number, specRevision: number, summary: string, model: ModelChoice, served: string): MemoryReading => ({
+    id: `reading-12-${generation}`, interviewId: id, runId: `run-12-${generation}`, summary, generation, specRevision, state: 'complete', model,
+    execution: { release: 'dev', model: served, routedProvider: null }, completedAt: at + generation * 2 * DAY,
   });
   const model = (passageId: string, readingId: string, span: Span | null, text: string, code: Extract<Passage, { source: 'reading' }>['code'], modelReason: string): Passage => ({
     id: passageId, interviewId: id, text, source: 'reading', readingId, span, code, modelReason,
@@ -303,13 +368,15 @@ function day60(): MemoryStudy {
     studyId: STUDY_ID,
     people: PEOPLE,
     revision: 7,
+    readingModel: STUDY_MODEL,
     codebook: structuredClone(CODEBOOK),
     interviews: all,
     readings: [
-      reading(1, 4, 'The participant, an English teacher of eleven years, began using an AI tool to mark essays after a colleague showed her how.'),
-      reading(2, 7, 'An English teacher of eleven years describes starting to use an AI tool for marking under pressure to return work faster, on a colleague’s demonstration. She presents the colleague as both the way in and the check on whether the comments were fair, and says nobody has asked whether the tool is good for students.'),
+      reading(1, 4, 'The participant, an English teacher of eleven years, began using an AI tool to mark essays after a colleague showed her how.', GEMINI_READER, 'gemini-4-neon'),
+      reading(2, 7, 'An English teacher of eleven years describes starting to use an AI tool for marking under pressure to return work faster, on a colleague’s demonstration. She presents the colleague as both the way in and the check on whether the comments were fair, and says nobody has asked whether the tool is good for students.', CLAUDE_READER, 'claude-sonnet-5-5-20261015'),
+      ...timed.readings,
     ],
-    passages,
+    passages: [...passages, ...timed.passages],
     decisions,
     memos: [
       memo('memo-ana-passage', ANA, { kind: 'passage', passageId: 'passage-ana-1' }, 'She names the head of department twice; compare with interview 19.', 1),
@@ -319,7 +386,6 @@ function day60(): MemoryStudy {
     ],
     nextReading: {
       summary: 'A third reading, made with the codebook as it stands now.',
-      model: 'claude-sonnet-5-5-20261015',
       passages: [],
     },
   };
@@ -331,9 +397,8 @@ function day10(): MemoryStudy {
   // The seventh ran out of time and was kept as unfinished: nobody has asked a model to read it.
   all[all.length - 1] = kept(7, last.item.completedAt, 'lapsed', conversation(last.item.completedAt - DAY - 12 * MINUTE, INTERVIEW_UNFINISHED), 'en', 5);
   return {
-    studyId: STUDY_ID, people: PEOPLE, revision: 5, codebook: structuredClone(CODEBOOK.slice(0, 2)), interviews: all, readings: [], passages: [], decisions: [], memos: [],
+    studyId: STUDY_ID, people: PEOPLE, revision: 5, readingModel: STUDY_MODEL, codebook: structuredClone(CODEBOOK.slice(0, 2)), interviews: all, readings: [], passages: [], decisions: [], memos: [],
     nextReading: {
-      model: 'claude-sonnet-5-5-20261015',
       summary: 'A chemistry teacher in her second year describes being handed AI-made practice questions by her mentor, then making her own and finding errors only when a student pointed them out.',
       passages: [{
         source: 'reading', span: spanOf(INTERVIEW_UNFINISHED.map((text) => ({ text })), 4, 'I only found out because a student told me'),
@@ -344,7 +409,7 @@ function day10(): MemoryStudy {
 }
 
 function day1(): MemoryStudy {
-  return { studyId: STUDY_ID, people: PEOPLE, revision: 1, codebook: [], interviews: [], readings: [], passages: [], decisions: [], memos: [] };
+  return { studyId: STUDY_ID, people: PEOPLE, revision: 1, readingModel: STUDY_MODEL, codebook: [], interviews: [], readings: [], passages: [], decisions: [], memos: [] };
 }
 
 export const STUDIES = { day1, day10, day60 } as const;
@@ -357,6 +422,7 @@ export const FIXTURES = {
   list: { study: 'day60', number: null },
   'no-reading': { study: 'day10', number: 7 },
   marked: { study: 'day60', number: 12 },
+  timed: { study: 'day60', number: 35 },
   v5: { study: 'day60', number: 3 },
   unreadable: { study: 'day60', number: 2 },
 } as const satisfies Record<string, { study: StudyName; number: number | null }>;
@@ -371,7 +437,7 @@ export function shellFor(study: MemoryStudy, as: As, number: number | null): { f
     name: 'Classroom AI, spring',
     researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
     languages: ['en', 'fr', 'zh'],
-    model: { provider: 'claude', model: 'claude-haiku-5-5' },
+    model: STUDY_MODEL,
     readingLanguage: 'en',
   });
   return {

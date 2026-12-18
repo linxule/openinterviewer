@@ -4,7 +4,7 @@ import type { Turn } from '@/lib/conversation/types';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
-import type { Code, Protocol } from '@/lib/protocol/types';
+import type { Code, ModelChoice, Protocol } from '@/lib/protocol/types';
 import type { Memo, Passage, ResearcherDecision } from '@/lib/reading/types';
 import type {
   CrossCaseRunStatus,
@@ -15,7 +15,13 @@ import type {
 } from '@/lib/storage/methods';
 
 export type As = 'owner' | 'editor' | 'reader';
-export type Fixture = 'day60' | 'deleted' | 'empty';
+export type Fixture = 'day60' | 'deleted' | 'empty' | 'mixed';
+
+/** The two models that have read the `mixed` study, and the two participant links its interviews came through. */
+export const CLAUDE_READER: ModelChoice = { provider: 'claude', model: 'claude-sonnet-4-6' };
+export const GEMINI_READER: ModelChoice = { provider: 'gemini', model: 'gemini-4-carbon' };
+export const SEMINAR_A = { id: 'a'.repeat(64), label: 'Seminar group A' };
+export const SEMINAR_B = { id: 'b'.repeat(64), label: 'Seminar group B' };
 
 export const ANA: Person = {
   id: 'person-ana',
@@ -362,6 +368,8 @@ export function buildDataset(fixture: Fixture): SyntheticAnalysisDataset {
     },
   ];
 
+  if (fixture === 'mixed') mixIn(interviewsAll, studyId);
+
   const interviews = fixture === 'deleted'
     ? interviewsAll.filter((entry) => entry.item.id !== 'int-28')
     : interviewsAll;
@@ -426,6 +434,14 @@ export function buildDataset(fixture: Fixture): SyntheticAnalysisDataset {
       execution: { release: '6.0.0', model: 'claude-sonnet-4-6-20260901', routedProvider: null },
       completedAt: T_BASE - 30_000,
       deletedInterviews: fixture === 'deleted' ? 1 : 0,
+      ...(fixture === 'mixed' ? {
+        model: CLAUDE_READER,
+        readingModel: CLAUDE_READER,
+        groups: [
+          { ...SEMINAR_A, interviewIds: ['int-3', 'int-12'], originalCount: 2 },
+          { ...SEMINAR_B, interviewIds: ['int-28', 'int-41'], originalCount: 2 },
+        ],
+      } : {}),
     },
   ];
 
@@ -502,6 +518,144 @@ export function buildDataset(fixture: Fixture): SyntheticAnalysisDataset {
     answers,
     people: [ANA, BEN, DANA],
   };
+}
+
+/**
+ * Makes the day-60 study a mixed one: its interviews ran under two versions
+ * and came through two participant links, a second model has read two of
+ * them, and two human-conducted transcripts were imported, one with the
+ * recording's timestamps.
+ */
+function mixIn(interviews: SyntheticInterviewRecord[], studyId: string): void {
+  const placed: Record<string, { revision: number; link: { id: string; label: string } }> = {
+    'int-3': { revision: 2, link: SEMINAR_A },
+    'int-12': { revision: 2, link: SEMINAR_A },
+    'int-28': { revision: 3, link: SEMINAR_B },
+    'int-41': { revision: 3, link: SEMINAR_B },
+  };
+  for (const entry of interviews) {
+    Object.assign(entry.item, placed[entry.item.id]);
+    entry.readings = entry.readings.map((reading) => ({ ...reading, model: CLAUDE_READER }));
+  }
+
+  const int3 = interviews.find((entry) => entry.item.id === 'int-3')!;
+  int3.readings.push({
+    id: 'rd-3-2',
+    interviewId: 'int-3',
+    runId: 'run-3-2',
+    summary: 'Started through a lab partner in week three; distrusts the signs in generated algebra.',
+    generation: 2,
+    specRevision: 3,
+    state: 'complete',
+    model: GEMINI_READER,
+    execution: { release: '6.5.0', model: 'gemini-4-carbon-001', routedProvider: null },
+    completedAt: T_BASE - 150_000,
+  });
+  int3.passages.push({
+    id: 'p-3-3',
+    interviewId: 'int-3',
+    source: 'reading',
+    readingId: 'rd-3-2',
+    span: { turn: 4, start: 88, end: 112 },
+    text: 'because it invents signs',
+    code: { proposed: 'Distrust of output' },
+    modelReason: 'Names a specific failure the participant has seen in generated work.',
+  });
+
+  const importedAt = T_BASE - 50_000;
+  interviews.push(
+    {
+      item: {
+        id: 'int-44',
+        studyId,
+        number: 44,
+        completedAt: importedAt,
+        ended: null,
+        imported: { at: importedAt, by: ANA.id, conductedAt: T_BASE - 86_400_000 * 3, sourceLabel: 'Office hours, recorder 2' },
+        revision: null,
+        link: null,
+      },
+      transcript: {
+        kind: 'imported',
+        language: 'en',
+        importedAt,
+        importedBy: ANA.id,
+        conductedAt: T_BASE - 86_400_000 * 3,
+        sourceLabel: 'Office hours, recorder 2',
+        turns: [
+          { seq: 1, role: 'interviewer', speaker: 'Ana', offsetMs: 861_000, text: 'When a worked solution looks right, what do you do next?' },
+          {
+            seq: 2,
+            role: 'participant',
+            speaker: 'Student',
+            offsetMs: 872_000,
+            text: 'I cover the answer and redo it cold the next morning; if I cannot, I did not learn it.',
+          },
+        ],
+      },
+      readings: [
+        {
+          id: 'rd-44-1',
+          interviewId: 'int-44',
+          runId: 'run-44-1',
+          summary: 'Re-derives worked solutions from memory a day later as a test of having learned them.',
+          generation: 1,
+          specRevision: 3,
+          state: 'complete',
+          model: GEMINI_READER,
+          execution: { release: '6.5.0', model: 'gemini-4-carbon-001', routedProvider: null },
+          completedAt: importedAt + 20_000,
+        },
+      ],
+      passages: [
+        {
+          id: 'p-44-1',
+          interviewId: 'int-44',
+          source: 'reading',
+          readingId: 'rd-44-1',
+          span: { turn: 2, start: 0, end: 52 },
+          text: 'I cover the answer and redo it cold the next morning',
+          code: { codeId: 'code-quiet-verification' },
+          modelReason: 'Checks understanding privately, a day later, without the tool.',
+        },
+        {
+          id: 'p-44-2',
+          interviewId: 'int-44',
+          source: 'person',
+          by: ANA.id,
+          span: { turn: 2, start: 54, end: 86 },
+          text: 'if I cannot, I did not learn it.',
+          code: { codeId: 'code-boundary' },
+        },
+      ],
+    },
+    {
+      item: {
+        id: 'int-45',
+        studyId,
+        number: 45,
+        completedAt: importedAt + 5_000,
+        ended: null,
+        imported: { at: importedAt + 5_000, by: ANA.id, conductedAt: null, sourceLabel: null },
+        revision: null,
+        link: null,
+      },
+      transcript: {
+        kind: 'imported',
+        language: 'en',
+        importedAt: importedAt + 5_000,
+        importedBy: ANA.id,
+        conductedAt: null,
+        sourceLabel: null,
+        turns: [
+          { seq: 1, role: 'interviewer', speaker: null, text: 'Who do you ask before you ask a tool?' },
+          { seq: 2, role: 'participant', speaker: null, text: 'My sister. She did the same course two years ago and still has her notes.' },
+        ],
+      },
+      readings: [],
+      passages: [],
+    },
+  );
 }
 
 export function frameFor(dataset: SyntheticAnalysisDataset, as: As): Omit<StudyFrameProps, 'actions' | 'children'> {

@@ -3,10 +3,16 @@
 // (see next.config.js), so nothing here reaches a deployed Worker.
 
 import type { Metadata } from 'next'
+import { TimedTurnSpecimen } from '@/app/dev/interviews/TimedTurnSpecimen'
 import { Specimen } from './Specimen'
 
 export const metadata: Metadata = { title: 'Design system · OpenInterviewer' }
 
 export default function Page() {
-  return <Specimen />
+  return (
+    <>
+      <Specimen />
+      <TimedTurnSpecimen />
+    </>
+  )
 }

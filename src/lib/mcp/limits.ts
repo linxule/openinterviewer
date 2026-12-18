@@ -1,4 +1,5 @@
 export const MAX_WALL_MS = 25_000;
+export const WALL_EXCEEDED_MESSAGE = 'maxWallMs exceeded; an operation already sent may have committed';
 export const MAX_RESULT_BYTES = 262_144;
 export const MAX_INTERVIEW_EXPORT_BYTES = 16 * 1024 * 1024;
 
@@ -13,14 +14,21 @@ export class SandboxStop extends Error {}
 export class SandboxSecurityError extends SandboxStop {}
 export class SandboxLimitError extends SandboxStop {}
 
-export async function withWallDeadline<T>(run: () => Promise<T>, start = Date.now()): Promise<T> {
+export async function withWallDeadline<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  start = Date.now(),
+  maxWallMs = MAX_WALL_MS,
+  controller = new AbortController(),
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new SandboxLimitError('maxWallMs exceeded; an operation already sent may have committed')),
-        Math.max(0, start + MAX_WALL_MS - Date.now()));
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new SandboxLimitError(WALL_EXCEEDED_MESSAGE));
+      }, Math.max(0, start + maxWallMs - Date.now()));
     });
-    return await Promise.race([run(), deadline]);
+    return await Promise.race([run(controller.signal), deadline]);
   } finally { clearTimeout(timer); }
 }
 

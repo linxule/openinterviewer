@@ -318,7 +318,7 @@ describe('the interview page', () => {
     await open('day60', 12, 'reader');
     const reading = screen.getByRole('region', { name: 'Reading' });
     const made = () => within(reading).getByText(/^Reading by/).closest('p');
-    expect(made()).toHaveTextContent(/^Reading by claude-sonnet-5-5-20261015, .*2026.* · codebook of version 7$/);
+    expect(made()).toHaveTextContent(/^Reading by claude:claude-sonnet-5-5, .*2026.* · served as claude-sonnet-5-5-20261015 · codebook of version 7$/);
     fireEvent.change(within(reading).getByRole('combobox', { name: 'Reading shown' }), { target: { value: 'reading-12-1' } });
     expect(made()).toHaveTextContent(/codebook of version 4$/);
     expect(await screen.findByText('States what the tool was first used for.')).toBeInTheDocument();

@@ -9,11 +9,38 @@ export const S = {
   deletedInterview: 'Deleted interview',
   turnShort: (turn: number) => `t.${turn}`,
   turnLabel: (n: number, turn: number) => `${n}.t${turn}`,
-  turnCoord: (n: number, turn: number) => `Interview ${n} · turn ${turn}`,
+  /** Where words are; `offset` is the place in the recording, when the transcript holds one. */
+  turnCoord: (n: number, turn: number, offset: string | null) =>
+    offset ? `Interview ${n} · turn ${turn} · ${offset}` : `Interview ${n} · turn ${turn}`,
   openTranscript: READING_WORDS.openTranscript,
   unknownPerson: 'Someone on this project',
   noCode: 'No code',
   studyMemos: 'Study memos',
+
+  lens: {
+    field: 'Readings shown',
+    latest: 'Latest reading',
+    readBy: 'Read by',
+    coverage: (read: number, total: number) => `${read} of ${total} ${total === 1 ? 'interview' : 'interviews'}`,
+  },
+
+  groups: {
+    legend: 'Compare groups',
+    none: 'No groups',
+    origin: 'Origin',
+    version: 'Version',
+    link: 'Participant link',
+    conducted: 'Conducted here',
+    imported: 'Imported',
+    beforeVersion: (version: number) => `Before version ${version}`,
+    fromVersion: (version: number) => `From version ${version}`,
+    cutField: 'From version',
+    size: (label: string, n: number) => `${label}: ${n} ${n === 1 ? 'interview' : 'interviews'}`,
+    leftOut: (n: number) =>
+      n === 1
+        ? '1 interview is in none of these groups and is left out.'
+        : `${n} interviews are in none of these groups and are left out.`,
+  },
 
   codes: {
     title: 'Codes',
@@ -37,6 +64,10 @@ export const S = {
   matrix: {
     title: 'Codes across interviews',
     intro: 'Passages per code and interview, counted from the latest reading and researchers’ marks.',
+    lensIntro: 'Passages per code and interview, counted from readings by',
+    lensIntroTail: ', suggestions a person kept from any reading, and researchers’ marks.',
+    /** Under an interview's number, while a model's lens is on: the intro names the model. */
+    noReading: 'No reading',
     codeColumn: 'Code',
     interviewsColumn: 'Interviews',
     cellLabel: (code: string, interviewNumber: number, count: number) =>
@@ -81,6 +112,22 @@ export const S = {
       date ? `${READING_WORDS.comparison} ${index} of ${total} · ${date}` : `${READING_WORDS.comparison} ${index} of ${total}`,
     by: 'Comparison by',
     noModelNamed: 'model not named',
+    requestedAs: 'Requested as',
+    readingsBy: 'Readings by',
+    modelField: 'Comparison model',
+    studyModel: (model: string) => `The study’s model (${model})`,
+    lensScope: 'A new comparison reads passages from readings by',
+    lensScopeTail: (selected: number, total: number) =>
+      selected === total
+        ? ', suggestions a person kept and people’s marks.'
+        : `, suggestions a person kept and people’s marks: ${selected} of ${total} interviews have any.`,
+    unreadByModel: (numbers: readonly number[]) =>
+      numbers.length === 0
+        ? 'Some of these interviews have no reading by this model yet, so no comparison was started.'
+        : `${numbers.map((n) => `Interview ${n}`).join(', ')} ${numbers.length === 1 ? 'has' : 'have'} no reading by this model yet, so no comparison was started.`,
+    groupCountsLine: (label: string, supported: number, total: number, challenged: number, noPassageCited: number) =>
+      `${label}: supporting passages from ${supported} of ${total} ${total === 1 ? 'interview' : 'interviews'} · challenging passages from ${challenged} · no passage cited from ${noPassageCited}`,
+    groupsRead: 'Groups compared',
     codebookVersion: (v: number) => `Codebook from version ${v}`,
     interviewsRead: (n: number) => `${n} ${n === 1 ? 'interview' : 'interviews'} read`,
     deletedNote: (n: number) =>
@@ -149,6 +196,7 @@ export const S = {
         : `${selected} of ${total} interviews`,
     chooseInterviews: 'Choose interviews',
     hideInterviews: 'Hide interview selection',
+    groupsAsked: 'Asked across groups',
     interviewsLegend: 'Interviews included',
     selectAllInterviews: 'Select all',
     selectLatest: (max: number) => `Select latest ${max}`,
@@ -179,7 +227,6 @@ export const S = {
     forbidden: 'You do not have permission for that action.',
     'not-found': 'That record is no longer available.',
     invalid: 'That request was not accepted.',
-    'unread-by-model': 'One or more selected interviews do not have a reading by the chosen model yet.',
     ambiguous: 'Could not confirm whether that change was saved.',
   },
 } as const;

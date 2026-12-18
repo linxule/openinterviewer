@@ -38,15 +38,28 @@ PARTICIPANT turns, with an exact contiguous quote from that one turn. Never cite
 interviewer/system text, combine turns, edit quoted words, or supply record ids.
 Locating a quotation does not prove the interpretation: explain the reasoning
 and limitations without treating a matched quote as a verified research claim.
+
+When comparisonGroups is supplied, the researcher has divided the selected
+interviews into named groups: each group lists its interviewIndex values, and
+each record carries its comparisonGroup. Answer the question across those
+groups: say what they share and where they differ, with quote claims from each
+group that bears on it. When a group offers no evidence either way, say so;
+silence in a group is not disagreement. A group's label is the researcher's
+name for it, never evidence about a participant. A count given for a group
+counts distinct selected interview records in that group.
 Answer in the language of the researcher's question.`;
 
 /**
  * Full selected records, without synthesis or generated profile summaries.
  * JSON escaping keeps transcript delimiters inside a data string. The route
  * owns admission bounds and refuses oversize corpora rather than truncating.
+ * Comparison groups name interviews by the same 1-based index a quote claim
+ * uses, and each record carries its group's label.
  */
 export function buildExplorationPrompt(input: ExplorationProviderInput): string {
   const interviews = explorationCorpus(input.interviews);
+  const groups = input.groups ?? [];
+  const groupOf = new Map(groups.flatMap((group) => group.interviewIndices.map((index) => [index, group.label] as const)));
   return JSON.stringify({
     currentQuestion: input.question,
     studyContextNotEvidence: {
@@ -54,8 +67,13 @@ export function buildExplorationPrompt(input: ExplorationProviderInput): string 
       topicAreas: input.studyConfig.topicAreas,
     },
     previousQuestionsNotEvidence: input.previousQuestions ?? [],
+    ...(groups.length > 0
+      ? { comparisonGroups: groups.map((group) => ({ group: group.label, interviewIndices: group.interviewIndices })) }
+      : {}),
     selectedInterviewCount: interviews.length,
-    interviewRecords: interviews,
+    interviewRecords: groups.length > 0
+      ? interviews.map((interview) => ({ comparisonGroup: groupOf.get(interview.interviewIndex) ?? null, ...interview }))
+      : interviews,
   });
 }
 

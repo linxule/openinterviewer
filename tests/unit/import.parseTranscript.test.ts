@@ -48,26 +48,31 @@ Everyone clicked the link at the exact same minute.
         speaker: 'Ana Silva',
         text: 'Thanks for joining today & sharing how your team works.',
         timestamp: '00:00:02.150',
+        offsetMs: 2_150,
       },
       {
         speaker: 'Karl Chen',
         text: 'Happy to be here. We switched to weekly field reviews last month.',
         timestamp: '00:00:07.000',
+        offsetMs: 7_000,
       },
       {
         speaker: 'Observer Bot',
         text: '[recording marker]',
         timestamp: '00:00:07.000',
+        offsetMs: 7_000,
       },
       {
         speaker: 'Karl Chen',
         text: 'And honestly, the hardest part was shared Wi-Fi in large rooms.',
         timestamp: '00:00:14.200',
+        offsetMs: 14_200,
       },
       {
         speaker: 'Karl Chen',
         text: 'Everyone clicked the link at the exact same minute.',
         timestamp: '00:00:19.500',
+        offsetMs: 19_500,
       },
     ]);
   });
@@ -98,16 +103,19 @@ And all 120 connected through one campus router.
         speaker: 'Interviewer',
         text: 'Walk me through how many people joined the pilot.',
         timestamp: '00:00:01,000',
+        offsetMs: 1_000,
       },
       {
         speaker: 'Participant A',
         text: 'In the morning room we had\n120',
         timestamp: '00:00:05,000',
+        offsetMs: 5_000,
       },
       {
         speaker: 'Participant A',
         text: 'And all 120 connected through one campus router.',
         timestamp: '00:00:10,000',
+        offsetMs: 10_000,
       },
     ]);
   });
@@ -136,21 +144,25 @@ Yinghua：对，完全不确定系统有没有存下我的输入。
         speaker: '访谈员',
         text: '你当时在测试原型的时候，第一反应是什么？',
         timestamp: null,
+        offsetMs: null,
       },
       {
         speaker: 'Yinghua',
         text: '我早上一边吃早餐一边点开测试链接，结果在结账那一步觉得特别不开心。\n而且还有个问题：按钮的反馈太隐蔽了，我点了好几次都没反应。\n\n后来我换了手机再试了一次，还是卡在同一个地方。',
         timestamp: null,
+        offsetMs: null,
       },
       {
         speaker: '访谈员',
         text: '那种“不开心”具体是因为不知道有没有提交成功吗？',
         timestamp: null,
+        offsetMs: null,
       },
       {
         speaker: 'Yinghua',
         text: '对，完全不确定系统有没有存下我的输入。',
         timestamp: null,
+        offsetMs: null,
       },
     ]);
   });
@@ -178,21 +190,25 @@ The main issue was: our notes lived in three separate tools, https://example.org
         speaker: 'Researcher',
         text: 'Welcome! Can you share a specific occasion when the workflow broke down?',
         timestamp: '00:00:04',
+        offsetMs: 4_000,
       },
       {
         speaker: 'Participant 1',
         text: 'Last Tuesday at 10:30 we ran a sprint review.\nThe main issue was: our notes lived in three separate tools, https://example.org/notes included.',
         timestamp: '0:18',
+        offsetMs: 18_000,
       },
       {
         speaker: 'Researcher',
         text: 'What happened right after the meeting ended?',
         timestamp: '00:01:02',
+        offsetMs: 62_000,
       },
       {
         speaker: 'Participant 1',
         text: 'Nobody knew which quotes came from real customers versus internal brainstorms.',
         timestamp: null,
+        offsetMs: null,
       },
     ]);
   });
@@ -209,8 +225,8 @@ The main issue was: our notes lived in three separate tools, https://example.org
       format: 'json',
       speakers: ['Moderator', 'participant'],
       segments: [
-        { speaker: 'Moderator', text: 'How do you organize field notes?', timestamp: '00:00:10' },
-        { speaker: 'participant', text: 'We tag passages right after each call.', timestamp: null },
+        { speaker: 'Moderator', text: 'How do you organize field notes?', timestamp: '00:00:10', offsetMs: 10_000 },
+        { speaker: 'participant', text: 'We tag passages right after each call.', timestamp: null, offsetMs: null },
       ],
     });
 
@@ -322,8 +338,8 @@ The main issue was: our notes lived in three separate tools, https://example.org
       format: 'markdown',
       speakers: ['Alice', 'Bob'],
       segments: [
-        { speaker: 'Alice', text: 'Hello, thanks for making time today.', timestamp: null },
-        { speaker: 'Bob', text: 'Glad to talk through the rollout.', timestamp: null },
+        { speaker: 'Alice', text: 'Hello, thanks for making time today.', timestamp: null, offsetMs: null },
+        { speaker: 'Bob', text: 'Glad to talk through the rollout.', timestamp: null, offsetMs: null },
       ],
     });
   });
@@ -337,8 +353,8 @@ Bob: Hello.`;
       format: 'markdown',
       speakers: ['Alice', 'Bob'],
       segments: [
-        { speaker: 'Alice', text: 'Hi.', timestamp: null },
-        { speaker: 'Bob', text: 'Hello.', timestamp: null },
+        { speaker: 'Alice', text: 'Hi.', timestamp: null, offsetMs: null },
+        { speaker: 'Bob', text: 'Hello.', timestamp: null, offsetMs: null },
       ],
     });
 
@@ -353,11 +369,12 @@ Basically: the system crashed.`;
       format: 'markdown',
       speakers: ['Interviewer', 'Participant'],
       segments: [
-        { speaker: 'Interviewer', text: 'How was the rollout?', timestamp: null },
+        { speaker: 'Interviewer', text: 'How was the rollout?', timestamp: null, offsetMs: null },
         {
           speaker: 'Participant',
           text: 'It was rough.\nHonestly: I hated it.\n\nBasically: the system crashed.',
           timestamp: null,
+          offsetMs: null,
         },
       ],
     });
@@ -374,13 +391,14 @@ Verdict: we rolled back before midnight.`;
       format: 'markdown',
       speakers: ['Alice', 'Bob'],
       segments: [
-        { speaker: 'Alice', text: 'What happened on Friday?', timestamp: null },
-        { speaker: 'Bob', text: 'We deployed at four.', timestamp: null },
-        { speaker: 'Alice', text: 'And after five?', timestamp: null },
+        { speaker: 'Alice', text: 'What happened on Friday?', timestamp: null, offsetMs: null },
+        { speaker: 'Bob', text: 'We deployed at four.', timestamp: null, offsetMs: null },
+        { speaker: 'Alice', text: 'And after five?', timestamp: null, offsetMs: null },
         {
           speaker: 'Bob',
           text: 'Everything stalled.\n\nVerdict: we rolled back before midnight.',
           timestamp: null,
+          offsetMs: null,
         },
       ],
     });
@@ -406,11 +424,11 @@ Still thinking about it.
       format: 'vtt',
       speakers: ['Alice', 'Bob'],
       segments: [
-        { speaker: 'Alice', text: 'I stayed. I regret that.', timestamp: '00:00:01.000' },
-        { speaker: 'Alice', text: 'Still thinking about it.', timestamp: '00:00:06.000' },
-        { speaker: 'Bob', text: 'Did anyone call you back?', timestamp: '00:00:06.000' },
-        { speaker: 'Alice', text: 'Not that night.', timestamp: '00:00:11.000' },
-        { speaker: 'Bob', text: 'That sounds rough.', timestamp: '00:00:11.000' },
+        { speaker: 'Alice', text: 'I stayed. I regret that.', timestamp: '00:00:01.000', offsetMs: 1_000 },
+        { speaker: 'Alice', text: 'Still thinking about it.', timestamp: '00:00:06.000', offsetMs: 6_000 },
+        { speaker: 'Bob', text: 'Did anyone call you back?', timestamp: '00:00:06.000', offsetMs: 6_000 },
+        { speaker: 'Alice', text: 'Not that night.', timestamp: '00:00:11.000', offsetMs: 11_000 },
+        { speaker: 'Bob', text: 'That sounds rough.', timestamp: '00:00:11.000', offsetMs: 11_000 },
       ],
     });
 
@@ -430,10 +448,87 @@ Participant: Exhausting.
       format: 'srt',
       speakers: ['Interviewer', 'Participant'],
       segments: [
-        { speaker: 'Interviewer', text: 'How was it?', timestamp: '00:00:01,000' },
-        { speaker: 'Participant', text: 'Exhausting.', timestamp: '00:00:01,000' },
-        { speaker: 'Interviewer', text: 'Why?', timestamp: '00:00:06,000' },
-        { speaker: 'Participant', text: 'Too many handoffs.', timestamp: '00:00:06,000' },
+        { speaker: 'Interviewer', text: 'How was it?', timestamp: '00:00:01,000', offsetMs: 1_000 },
+        { speaker: 'Participant', text: 'Exhausting.', timestamp: '00:00:01,000', offsetMs: 1_000 },
+        { speaker: 'Interviewer', text: 'Why?', timestamp: '00:00:06,000', offsetMs: 6_000 },
+        { speaker: 'Participant', text: 'Too many handoffs.', timestamp: '00:00:06,000', offsetMs: 6_000 },
+      ],
+    });
+  });
+
+  it('parses WhisperX and OpenAI diarized_json { segments: [...] } with start === 0 and null/absent speaker labels', () => {
+    const whisperX = JSON.stringify({
+      language: 'en',
+      segments: [
+        { start: 0, end: 2.4, speaker: 'SPEAKER_00', text: 'Thanks for joining today.' },
+        { start: 2.5, end: 4.1, speaker: null, text: 'Unaligned cross-talk segment.' },
+        { start: 75.4, end: 80.0, text: 'Segment with absent speaker key.' },
+        { start: 3661.25, end: 3665.0, speaker: 'SPEAKER_01', text: 'Over an hour into the interview.' },
+      ],
+    });
+    const parsedWhisperX = parseTranscriptSource(whisperX);
+    expect(parsedWhisperX).toEqual({
+      ok: true,
+      format: 'json',
+      speakers: ['SPEAKER_00', 'Unknown', 'SPEAKER_01'],
+      segments: [
+        { speaker: 'SPEAKER_00', text: 'Thanks for joining today.', timestamp: '0:00', offsetMs: 0 },
+        { speaker: 'Unknown', text: 'Unaligned cross-talk segment.', timestamp: '0:02', offsetMs: 2_500 },
+        { speaker: 'Unknown', text: 'Segment with absent speaker key.', timestamp: '1:15', offsetMs: 75_400 },
+        { speaker: 'SPEAKER_01', text: 'Over an hour into the interview.', timestamp: '1:01:01', offsetMs: 3_661_250 },
+      ],
+    });
+
+    const openaiDiarized = JSON.stringify({
+      duration: 12.8,
+      task: 'transcribe',
+      text: 'Hello. Glad to be here.',
+      segments: [
+        { id: 'seg_0', start: 0, end: 3.1, speaker: 'A', text: 'Hello.', type: 'transcript.text.segment' },
+        { id: 'seg_1', start: 3.25, end: 8.5, speaker: 'B', text: 'Glad to be here.', type: 'transcript.text.segment' },
+      ],
+    });
+    const parsedOpenAI = parseTranscriptSource(openaiDiarized);
+    expect(parsedOpenAI).toEqual({
+      ok: true,
+      format: 'json',
+      speakers: ['A', 'B'],
+      segments: [
+        { speaker: 'A', text: 'Hello.', timestamp: '0:00', offsetMs: 0 },
+        { speaker: 'B', text: 'Glad to be here.', timestamp: '0:03', offsetMs: 3_250 },
+      ],
+    });
+  });
+
+  it('extracts JSON offsetMs, offset_ms, start_ms, startMs, startTime/start_time, and time safely without treating ISO dates as offsets', () => {
+    const json = JSON.stringify({
+      turns: [
+        { speaker: 'S1', offsetMs: 0, text: 'Zero ms offset.' },
+        { speaker: 'S2', offset_ms: 4_500, text: 'Snake case ms.' },
+        { speaker: 'S1', start_ms: 12_340, text: 'start_ms field.' },
+        { speaker: 'S2', startMs: 65_000, text: 'startMs field.' },
+        { speaker: 'S1', startTime: '02:05.500', text: 'String startTime.' },
+        { speaker: 'S2', start_time: 180.5, text: 'Numeric start_time in seconds.' },
+        { speaker: 'S1', time: '[04:10]', text: 'Bracketed time string.' },
+        { speaker: 'S2', timestamp: '2026-12-18T10:00:00Z', text: 'Wall-clock ISO date only.' },
+        { speaker: 'S1', start: -10, text: 'Negative start ignored.' },
+      ],
+    });
+    const parsed = parseTranscriptSource(json);
+    expect(parsed).toEqual({
+      ok: true,
+      format: 'json',
+      speakers: ['S1', 'S2'],
+      segments: [
+        { speaker: 'S1', text: 'Zero ms offset.', timestamp: '0:00', offsetMs: 0 },
+        { speaker: 'S2', text: 'Snake case ms.', timestamp: '0:04', offsetMs: 4_500 },
+        { speaker: 'S1', text: 'start_ms field.', timestamp: '0:12', offsetMs: 12_340 },
+        { speaker: 'S2', text: 'startMs field.', timestamp: '1:05', offsetMs: 65_000 },
+        { speaker: 'S1', text: 'String startTime.', timestamp: '02:05.500', offsetMs: 125_500 },
+        { speaker: 'S2', text: 'Numeric start_time in seconds.', timestamp: '3:00', offsetMs: 180_500 },
+        { speaker: 'S1', text: 'Bracketed time string.', timestamp: '[04:10]', offsetMs: 250_000 },
+        { speaker: 'S2', text: 'Wall-clock ISO date only.', timestamp: '2026-12-18T10:00:00Z', offsetMs: null },
+        { speaker: 'S1', text: 'Negative start ignored.', timestamp: null, offsetMs: null },
       ],
     });
   });
@@ -448,7 +543,7 @@ describe('applySpeakerMapping', () => {
     { speaker: 'Karl', text: 'Shared Wi-Fi held up once limits were tuned.', timestamp: '00:00:18' },
   ];
 
-  it('filters omitted speakers and merges adjacent same-role turns with \\n\\n by default', () => {
+  it('filters omitted speakers and merges adjacent same-role turns with \\n\\n by default while retaining first offsetMs', () => {
     const result = applySpeakerMapping(sampleSegments, {
       Ana: 'interviewer',
       Karl: 'participant',
@@ -461,10 +556,12 @@ describe('applySpeakerMapping', () => {
         {
           role: 'interviewer',
           text: 'Let us begin.\n\nTell me about last week.',
+          offsetMs: 1_000,
         },
         {
           role: 'participant',
           text: 'We ran a 100-person session.\n\nShared Wi-Fi held up once limits were tuned.',
+          offsetMs: 8_000,
         },
       ],
     });
@@ -484,10 +581,10 @@ describe('applySpeakerMapping', () => {
     expect(result).toEqual({
       ok: true,
       turns: [
-        { role: 'interviewer', text: 'Let us begin.' },
-        { role: 'interviewer', text: 'Tell me about last week.' },
-        { role: 'participant', text: 'We ran a 100-person session.' },
-        { role: 'participant', text: 'Shared Wi-Fi held up once limits were tuned.' },
+        { role: 'interviewer', text: 'Let us begin.', offsetMs: 1_000 },
+        { role: 'interviewer', text: 'Tell me about last week.', offsetMs: 3_000 },
+        { role: 'participant', text: 'We ran a 100-person session.', offsetMs: 8_000 },
+        { role: 'participant', text: 'Shared Wi-Fi held up once limits were tuned.', offsetMs: 18_000 },
       ],
     });
   });
@@ -581,8 +678,8 @@ describe('applySpeakerMapping', () => {
     expect(applySpeakerMapping(captionCues, mapping, { format: 'vtt' })).toEqual({
       ok: true,
       turns: [
-        { role: 'interviewer', text: 'Where did you go?' },
-        { role: 'participant', text: 'I went to the store yesterday. Me too.' },
+        { role: 'interviewer', text: 'Where did you go?', offsetMs: 1_000 },
+        { role: 'participant', text: 'I went to the store yesterday. Me too.', offsetMs: 3_000 },
       ],
     });
 
@@ -592,9 +689,9 @@ describe('applySpeakerMapping', () => {
       participantTurns: 2,
       totalChars: 'Where did you go?'.length + 'I went to the store yesterday.'.length + 'Me too.'.length,
       turns: [
-        { role: 'interviewer', speaker: 'Interviewer', text: 'Where did you go?' },
-        { role: 'participant', speaker: 'Maya', text: 'I went to the store yesterday.' },
-        { role: 'participant', speaker: 'Karl', text: 'Me too.' },
+        { role: 'interviewer', speaker: 'Interviewer', text: 'Where did you go?', offsetMs: 1_000 },
+        { role: 'participant', speaker: 'Maya', text: 'I went to the store yesterday.', offsetMs: 3_000 },
+        { role: 'participant', speaker: 'Karl', text: 'Me too.', offsetMs: 7_000 },
       ],
     });
 
@@ -603,9 +700,43 @@ describe('applySpeakerMapping', () => {
       participantTurns: 2,
       totalChars: 'Where did you go?'.length + 'I went to the\n\nstore yesterday.'.length + 'Me too.'.length,
       turns: [
-        { role: 'interviewer', speaker: 'Interviewer', text: 'Where did you go?' },
-        { role: 'participant', speaker: 'Maya', text: 'I went to the\n\nstore yesterday.' },
-        { role: 'participant', speaker: 'Karl', text: 'Me too.' },
+        { role: 'interviewer', speaker: 'Interviewer', text: 'Where did you go?', offsetMs: 1_000 },
+        { role: 'participant', speaker: 'Maya', text: 'I went to the\n\nstore yesterday.', offsetMs: 3_000 },
+        { role: 'participant', speaker: 'Karl', text: 'Me too.', offsetMs: 7_000 },
+      ],
+    });
+  });
+
+  it('preserves offsetMs === 0 and falls back to the first available offset when merging untimed + timed adjacent cues', () => {
+    const segments = [
+      { speaker: 'Host', text: 'Welcome.', timestamp: '0:00', offsetMs: 0 },
+      { speaker: 'Host', text: 'Let us start.', timestamp: '0:04', offsetMs: 4_000 },
+      { speaker: 'Guest', text: 'Untimed opener.', timestamp: null, offsetMs: null },
+      { speaker: 'Guest', text: 'Timed continuation.', timestamp: '0:12', offsetMs: 12_000 },
+      { speaker: 'Host', text: 'Untimed closing.', timestamp: null, offsetMs: null },
+    ];
+    const mapping = { Host: 'interviewer' as const, Guest: 'participant' as const };
+
+    expect(applySpeakerMapping(segments, mapping)).toEqual({
+      ok: true,
+      turns: [
+        { role: 'interviewer', text: 'Welcome.\n\nLet us start.', offsetMs: 0 },
+        { role: 'participant', text: 'Untimed opener.\n\nTimed continuation.', offsetMs: 12_000 },
+        { role: 'interviewer', text: 'Untimed closing.', offsetMs: null },
+      ],
+    });
+
+    expect(mergeImportedSegments(segments, mapping)).toEqual({
+      ok: true,
+      participantTurns: 1,
+      totalChars:
+        'Welcome.\n\nLet us start.'.length +
+        'Untimed opener.\n\nTimed continuation.'.length +
+        'Untimed closing.'.length,
+      turns: [
+        { role: 'interviewer', speaker: 'Host', text: 'Welcome.\n\nLet us start.', offsetMs: 0 },
+        { role: 'participant', speaker: 'Guest', text: 'Untimed opener.\n\nTimed continuation.', offsetMs: 12_000 },
+        { role: 'interviewer', speaker: 'Host', text: 'Untimed closing.', offsetMs: null },
       ],
     });
   });

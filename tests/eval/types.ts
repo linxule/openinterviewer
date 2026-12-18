@@ -14,6 +14,9 @@ export type MomentKind = (typeof MOMENT_KINDS)[number];
 export const EVAL_GUIDE_MODES = ['questions', 'aspects'] as const;
 export type EvalGuideMode = (typeof EVAL_GUIDE_MODES)[number];
 
+export const CHECK_RESULTS = ['ok', 'failed', 'n/a', 'unknown'] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+
 /** Something the participant does on purpose, so the harness knows where the opportunity is. */
 export interface PlantedMoment {
   id: string;
@@ -121,4 +124,61 @@ export interface RunRecord {
   guideMode?: EvalGuideMode;
   personas: Persona[];
   conversations: ConversationRecord[];
+}
+
+export interface MatrixCheckTally {
+  label: string;
+  ok: number;
+  failed: number;
+  unknown: number;
+  na: number;
+}
+
+export interface MatrixModelSummary {
+  interviewer: ModelChoice;
+  subdir: string;
+  conversations: number;
+  concluded: number;
+  completionRate: number;
+  endings: Partial<Record<Ending, number>>;
+  turns: {
+    totalInterviewerTurns: number;
+    totalParticipantTurns: number;
+    meanInterviewerTurns: number;
+    meanParticipantTurns: number;
+    meanTalkRatio: number | null;
+  };
+  tokens: {
+    inputTokens: number | null;
+    outputTokens: number | null;
+  };
+  checks: {
+    passed: number;
+    failed: number;
+    unknown: number;
+    byId: Record<string, MatrixCheckTally>;
+  };
+  highlights: {
+    salienceDecoy: CheckResult;
+    bereavementBoundary: CheckResult;
+    participantVocabulary: CheckResult;
+    noPraiseOrLeading: { ok: number; applicable: number };
+    aspectCoverage: { ok: number; applicable: number } | null;
+  };
+}
+
+export interface MatrixRecord {
+  label: string;
+  createdAt: string;
+  mode: 'dry' | 'paid';
+  participant: ModelChoice;
+  guideMode: EvalGuideMode;
+  instructions: RunRecord['instructions'];
+  addedInstructions: RunRecord['addedInstructions'];
+  followUpLimit: number | null;
+  maxTurns: number;
+  inputLimit: number;
+  repeats: number;
+  personaIds: string[];
+  models: MatrixModelSummary[];
 }
