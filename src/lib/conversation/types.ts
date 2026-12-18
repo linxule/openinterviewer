@@ -82,6 +82,8 @@ export interface ImportedTurn {
   text: string;
   /** Original speaker label from the source transcript, when recorded. */
   speaker: string | null;
+  /** Milliseconds from the start of the recording, when recorded. */
+  offsetMs?: number | null;
 }
 
 /**

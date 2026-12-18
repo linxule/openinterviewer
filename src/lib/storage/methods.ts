@@ -16,6 +16,7 @@ import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import type { Execution, ImportedTurn, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
 import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
 import type {
+  ComparisonGroup,
   CrossCaseReading,
   DecisionTarget,
   Memo,
@@ -295,6 +296,8 @@ export type RevokeLinkReply = ResearcherReply<{ status: 'revoked'; ended: number
 export type InterviewListItem = Interview & {
   /** When it ended (6.0) or was saved (5.x). */
   completedAt: number;
+  revision?: number | null;
+  link?: { id: string; label: string } | null;
 };
 
 export type ListInterviewsInput = { actor: Actor; studyId: string; cursor?: string };
@@ -328,6 +331,7 @@ export type ImportInterviewTurnInput = {
   role: 'interviewer' | 'participant';
   text: string;
   speaker?: string | null;
+  offsetMs?: number | null;
 };
 
 export type ImportInterviewInput = {
@@ -403,6 +407,7 @@ export type ListReadingsReply = ResearcherReply<{
     generation: number;
     specRevision: number;
     state: RunState;
+    model?: ModelChoice;
     execution: Execution | null;
     completedAt: number | null;
   }>;
@@ -424,6 +429,9 @@ export type CrossCaseRunStatus = {
   specRevision: number;
   state: Exclude<RunState, 'complete'>;
   allocatedAt: number;
+  model?: ModelChoice;
+  readingModel?: ModelChoice;
+  groups?: Array<{ id: string; label: string; originalCount: number }>;
 };
 
 export type CrossCaseView = {
@@ -432,6 +440,9 @@ export type CrossCaseView = {
   /** The passages the comparison read, with their words and codes as they stood when it ran. */
   passages?: CrossCaseSourcePassage[];
   specRevision: number;
+  model?: ModelChoice;
+  readingModel?: ModelChoice;
+  groups?: Array<{ id: string; label: string; interviewIds: string[]; originalCount: number }>;
   execution?: Execution | null;
   completedAt?: number | null;
   /** Interviews the comparison read that have since been deleted. */
@@ -457,6 +468,7 @@ export type RequestReadingInput = {
   /** The generation the page showed; another one means someone else asked first. */
   expectedGeneration: number;
   idempotencyKey: string;
+  model?: ModelChoice;
   budget: Budget;
   now: number;
 };
@@ -472,6 +484,9 @@ export type RequestCrossCaseInput = {
   actor: Actor;
   studyId: string;
   interviewIds: string[];
+  groups?: ComparisonGroup[];
+  readingModel?: ModelChoice;
+  model?: ModelChoice;
   idempotencyKey: string;
   budget: Budget;
   now: number;
@@ -486,6 +501,7 @@ export type RequestCrossCaseReply = ResearcherReply<
   | { status: 'existing'; runId: string }
   | { status: 'busy' }
   | { status: 'empty' }
+  | { status: 'unread-by-model'; interviewIds: string[] }
   | Limited
 >;
 
@@ -495,9 +511,16 @@ export type RunFence = { runId: string; recoveryEpoch: string; claimNonce: strin
 /** What a run reads: its spec revision's protocol and what it was given. */
 export type RunInput =
   | { kind: 'reading'; protocol: Protocol; interviewId: string; number: number; generation: number; transcript: TranscriptTurn[] }
-  | { kind: 'crossCase'; protocol: Protocol; studyId: string; interviews: InterviewPassages[] };
+  | {
+      kind: 'crossCase';
+      protocol: Protocol;
+      studyId: string;
+      interviews: InterviewPassages[];
+      groups?: Array<{ id: string; label: string; interviewNumbers: number[] }>;
+      readingModel?: ModelChoice;
+    };
 
-export type ClaimRunInput = RunFence;
+export type ClaimRunInput = RunFence & { supportsGroups?: true };
 export type ClaimRunReply = Reply<
   | { status: 'claimed'; input: RunInput; leaseExpiresAt: number; replayed: boolean }
   | { status: 'busy' }
@@ -647,6 +670,8 @@ export type ReadExportStudyInput = {
   paged?: boolean;
   /** Signals that the caller understands Schema 7 `imported` transcripts and HTML `stimuli`. */
   v7?: boolean;
+  /** Signals that the caller understands Schema 8 fields (recording offsets, reading models, comparison groups). */
+  v8?: boolean;
   cursor?: ReadExportStudySectionCursor;
 };
 export type ReadExportStudyReply = ResearcherReply<
@@ -693,6 +718,8 @@ export type ReadExportInterviewsInput = {
   paged?: boolean;
   /** Signals that the caller understands Schema 7 `imported` transcripts and HTML `stimuli`. */
   v7?: boolean;
+  /** Signals that the caller understands Schema 8 fields (recording offsets, reading models, comparison groups). */
+  v8?: boolean;
   partCursor?: ExportItemPartCursor;
 };
 export type ReadExportInterviewsReply = ResearcherReply<

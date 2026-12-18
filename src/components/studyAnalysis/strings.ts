@@ -179,6 +179,7 @@ export const S = {
     forbidden: 'You do not have permission for that action.',
     'not-found': 'That record is no longer available.',
     invalid: 'That request was not accepted.',
+    'unread-by-model': 'One or more selected interviews do not have a reading by the chosen model yet.',
     ambiguous: 'Could not confirm whether that change was saved.',
   },
 } as const;

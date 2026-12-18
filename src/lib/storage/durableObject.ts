@@ -321,7 +321,7 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   listReadings: researcherReplies<Methods.ListReadingsReply>({ readings: true }),
   listCrossCaseReadings: researcherReplies<Methods.ListCrossCaseReadingsReply>({ 'cross-case-readings': true }),
   requestReading: researcherReplies<Methods.RequestReadingReply>({ accepted: true, existing: true, 'state-changed': true, limited: true }),
-  requestCrossCase: researcherReplies<Methods.RequestCrossCaseReply>({ accepted: true, existing: true, busy: true, empty: true, limited: true }),
+  requestCrossCase: researcherReplies<Methods.RequestCrossCaseReply>({ accepted: true, existing: true, busy: true, empty: true, limited: true, 'unread-by-model': true }),
   claimRun: openReplies<Methods.ClaimRunReply>({
     claimed: true, busy: true, stale: true, terminal: true, cancelled: true, 'not-found': true, corrupt: true,
   }),

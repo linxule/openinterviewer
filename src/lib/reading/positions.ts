@@ -25,3 +25,18 @@ export function positionsOf(transcript: Transcript): TranscriptTurn[] {
   const messages: unknown = transcript.kind === 'v5' ? transcript.record.transcript : [];
   return Array.isArray(messages) ? messages.map(v5Position) : [];
 }
+
+/**
+ * 1-based turn index to recording offset in milliseconds for an imported
+ * transcript. Returns an empty map for non-imported or missing transcripts.
+ */
+export function turnOffsetsOf(transcript: Transcript | null | undefined): ReadonlyMap<number, number> {
+  const offsets = new Map<number, number>();
+  if (transcript?.kind !== 'imported') return offsets;
+  transcript.turns.forEach((turn, index) => {
+    if (typeof turn.offsetMs === 'number' && Number.isSafeInteger(turn.offsetMs) && turn.offsetMs >= 0) {
+      offsets.set(index + 1, turn.offsetMs);
+    }
+  });
+  return offsets;
+}

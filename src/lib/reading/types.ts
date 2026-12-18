@@ -156,3 +156,75 @@ export function targetKey(target: MemoTarget | DecisionTarget): string {
     case 'pattern': return JSON.stringify(['pattern', target.crossCaseId, target.patternId]);
   }
 }
+
+export const MIN_COMPARISON_GROUPS = 2;
+export const MAX_COMPARISON_GROUPS = 8;
+export const MAX_COMPARISON_GROUP_ID_CHARS = 64;
+export const MAX_COMPARISON_GROUP_LABEL_CHARS = 120;
+
+export interface ComparisonGroup {
+  id: string;
+  label: string;
+  interviewIds: string[];
+}
+
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function hasInvalidGroupText(value: string): boolean {
+  return CONTROL_CHAR_RE.test(value) || LONE_SURROGATE_RE.test(value);
+}
+
+/**
+ * Validates and normalizes comparison groups into disjoint, non-empty groups
+ * with trimmed unique ids and labels. Returns `null` if invalid.
+ */
+export function normalizeComparisonGroups(
+  value: unknown,
+  selectedInterviewIds?: readonly string[],
+): ComparisonGroup[] | null {
+  if (!Array.isArray(value) || value.length < MIN_COMPARISON_GROUPS || value.length > MAX_COMPARISON_GROUPS) {
+    return null;
+  }
+
+  const seenGroupIds = new Set<string>();
+  const seenInterviewIds = new Set<string>();
+  const normalized: ComparisonGroup[] = [];
+
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    const candidate = entry as Record<string, unknown>;
+
+    if (typeof candidate.id !== 'string' || hasInvalidGroupText(candidate.id)) return null;
+    const id = candidate.id.trim();
+    if (id.length === 0 || id.length > MAX_COMPARISON_GROUP_ID_CHARS || seenGroupIds.has(id)) return null;
+    seenGroupIds.add(id);
+
+    if (typeof candidate.label !== 'string' || hasInvalidGroupText(candidate.label)) return null;
+    const label = candidate.label.trim();
+    if (label.length === 0 || label.length > MAX_COMPARISON_GROUP_LABEL_CHARS) return null;
+
+    if (!Array.isArray(candidate.interviewIds) || candidate.interviewIds.length === 0) return null;
+    const interviewIds: string[] = [];
+    for (const rawId of candidate.interviewIds) {
+      if (typeof rawId !== 'string' || rawId.length === 0 || rawId.length > 200) return null;
+      if (seenInterviewIds.has(rawId)) return null;
+      seenInterviewIds.add(rawId);
+      interviewIds.push(rawId);
+    }
+
+    normalized.push({ id, label, interviewIds });
+  }
+
+  if (selectedInterviewIds !== undefined) {
+    const selected = new Set(selectedInterviewIds);
+    if (selected.size !== selectedInterviewIds.length || seenInterviewIds.size !== selected.size) {
+      return null;
+    }
+    for (const interviewId of seenInterviewIds) {
+      if (!selected.has(interviewId)) return null;
+    }
+  }
+
+  return normalized;
+}

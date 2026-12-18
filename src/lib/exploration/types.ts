@@ -4,6 +4,7 @@ import type { Execution } from '@/lib/conversation/types';
 import type { Actor } from '../people/types';
 import type { Protocol } from '@/lib/protocol/types';
 import type { FollowupStudy } from '@/lib/providerValidation';
+import type { ComparisonGroup } from '@/lib/reading/types';
 
 /** A stored execution: answers recorded before the gateway carry no `aiTransport`. */
 export type RecordedExecution = Omit<ProviderExecution, 'aiTransport'> & { aiTransport?: ProviderExecution['aiTransport'] };
@@ -17,6 +18,7 @@ export interface DatasetSelection {
   interviewIds?: string[];
   revisions?: number[];
   filters?: RecordedProfileFilter[];
+  groups?: ComparisonGroup[];
 }
 
 export interface DatasetSource {
@@ -66,6 +68,7 @@ export interface ExplorationProviderInput {
   interviews: StoredInterview[];
   /** Previous questions provide continuity, never substitute for source records. */
   previousQuestions?: string[];
+  groups?: Array<{ id: string; label: string; interviewIndices: number[] }>;
 }
 
 export const EXPLORATION_STATUSES = ['running', 'complete', 'failed', 'recovery-required'] as const;

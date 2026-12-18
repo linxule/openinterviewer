@@ -3,6 +3,7 @@ import type { Execution } from '@/lib/conversation/types';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { Protocol } from '@/lib/protocol/types';
 import type { FollowupStudy } from '@/lib/providerValidation';
+import type { ComparisonGroup } from '@/lib/reading/types';
 
 export type DraftFollowupReply =
   | { status: 'generated'; protocol: Protocol; suggestion: FollowupStudy; execution: Execution }
@@ -60,6 +61,7 @@ export interface AskTranscriptsPort {
     studyId: string;
     question: string;
     interviewIds?: readonly string[];
+    groups?: readonly ComparisonGroup[];
     idempotencyKey: string;
   }): Promise<AskQuestionReply>;
   saveQuestion(input: {
@@ -148,7 +150,7 @@ export function createFollowupAndAskPort(options: {
       }
     },
 
-    async askQuestion({ studyId, question, interviewIds, idempotencyKey }) {
+    async askQuestion({ studyId, question, interviewIds, groups, idempotencyKey }) {
       try {
         const response = await doFetch(`/api/studies/${encodeURIComponent(studyId)}/ask`, {
           method: 'POST',
@@ -156,7 +158,11 @@ export function createFollowupAndAskPort(options: {
             'Content-Type': 'application/json',
             'Idempotency-Key': idempotencyKey,
           },
-          body: JSON.stringify({ question, ...(interviewIds ? { interviewIds } : {}) }),
+          body: JSON.stringify({
+            question,
+            ...(interviewIds ? { interviewIds } : {}),
+            ...(groups && groups.length > 0 ? { groups } : {}),
+          }),
         });
         if (response.status === 401) {
           options.onSignedOut?.();

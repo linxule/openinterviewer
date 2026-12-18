@@ -1,4 +1,4 @@
-import type { Code } from '@/lib/protocol/types';
+import type { Code, ModelChoice } from '@/lib/protocol/types';
 import { locateQuote, type TranscriptTurn } from './locate';
 import { fail, list, nullableText, record, text } from './replyShape';
 import { READING_BOUNDS } from './schemas';
@@ -68,22 +68,72 @@ export function readingFromReply(reply: unknown, transcript: readonly Transcript
   return { summary, passages };
 }
 
+export type ReadingLens = ModelChoice | null;
+
+/** True iff both model choices name the same provider and model id. */
+export function sameModelChoice(a: ModelChoice | null | undefined, b: ModelChoice | null | undefined): boolean {
+  return Boolean(a && b && a.provider === b.provider && a.model === b.model);
+}
+
+/**
+ * Picks the pinned reading from a list: only complete readings (or readings
+ * without a `state` field) qualify, filtered to `lens` when non-null. Prefers
+ * the highest numeric `generation`, breaking ties (or absent generations) by
+ * later array position.
+ */
+export function selectPinnedReading<T extends { id: string; generation?: number; state?: string; model?: ModelChoice }>(
+  readings: readonly T[],
+  lens: ReadingLens = null,
+): T | null {
+  const candidates = readings.filter((reading) => (
+    (reading.state === undefined || reading.state === 'complete')
+    && (lens === null || sameModelChoice(reading.model, lens))
+  ));
+  if (candidates.length === 0) return null;
+
+  let best = candidates[0];
+  for (let i = 1; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    const bestHasGen = typeof best.generation === 'number' && Number.isFinite(best.generation);
+    const candidateHasGen = typeof candidate.generation === 'number' && Number.isFinite(candidate.generation);
+    if (candidateHasGen && bestHasGen) {
+      if (candidate.generation! >= best.generation!) best = candidate;
+    } else if (candidateHasGen || !bestHasGen) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 /**
  * The passages of one interview that counts and comparisons use: the model's
- * passages of the pinned reading (none when the interview has no reading) and
- * every person's passage on the interview, with the researcher's decisions
- * applied. A decision excludes a passage or changes its code; it never changes
- * its words.
+ * passages of the pinned reading (none when the interview has no reading), any
+ * researcher-kept (`set-code`) model passage from other readings when
+ * `allModelPassages` is supplied, and every person's passage on the interview,
+ * with the researcher's decisions applied. A decision excludes a passage or
+ * changes its code; it never changes its words.
  */
 export function effectivePassages(
   pinned: readonly ModelPassage[],
   people: readonly PersonPassage[],
   decisions: readonly ResearcherDecision[],
+  allModelPassages?: readonly ModelPassage[],
 ): EffectivePassage[] {
   const changes = new Map(decisions.flatMap((decision) => (
     decision.target.kind === 'passage' ? [[targetKey(decision.target), decision.change] as const] : []
   )));
-  return [...pinned, ...people].flatMap((passage) => {
+  const carried: ModelPassage[] = [];
+  if (allModelPassages) {
+    const seen = new Set(pinned.map((passage) => passage.id));
+    for (const passage of allModelPassages) {
+      if (seen.has(passage.id)) continue;
+      const change = changes.get(targetKey({ kind: 'passage', passageId: passage.id }));
+      if (change?.kind !== 'set-code') continue;
+      seen.add(passage.id);
+      carried.push(passage);
+    }
+  }
+  return [...pinned, ...carried, ...people].flatMap((passage) => {
     const change = changes.get(targetKey({ kind: 'passage', passageId: passage.id }));
     if (change?.kind === 'exclude') return [];
     return [{
