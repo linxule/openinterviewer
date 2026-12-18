@@ -153,14 +153,106 @@ describe('human transcript import in the Interviews place', () => {
     expect(stored.sourceLabel).toBe('ward-night.vtt');
     expect(stored.conductedAt).not.toBeNull();
     expect(stored.turns).toEqual([
-      { seq: 1, role: 'interviewer', speaker: 'Dr. Lin', text: 'How did the ward handle the power cut?' },
+      { seq: 1, role: 'interviewer', speaker: 'Dr. Lin', text: 'How did the ward handle the power cut?', offsetMs: 1000 },
       {
         seq: 2,
         role: 'participant',
         speaker: 'Nurse Maya',
         text: 'We switched to paper medication charts within five minutes. Everyone checked dosages aloud in pairs.',
+        offsetMs: 8000,
       },
     ]);
+  });
+
+  it('forwards recording offsetMs to port.importInterview for timed .srt, Otter and JSON transcripts and omits it for untimed text', async () => {
+    const sentPayloads: Array<Parameters<InterviewsPort['importInterview']>[0]> = [];
+    openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        sentPayloads.push(input);
+        return port.importInterview(input);
+      },
+    }));
+
+    await screen.findByText('No interviews yet.');
+
+    // 1. SubRip (.srt)
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    const srt = [
+      '1',
+      '00:00:12,500 --> 00:00:15,000',
+      'Interviewer: How did the session open?',
+      '',
+      '2',
+      '00:14:32,000 --> 00:14:40,000',
+      'Participant: Everyone brought printed drafts.',
+    ].join('\n');
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [new File([srt], 'session.srt', { type: 'text/plain' })] },
+    });
+    await screen.findByRole('list', { name: 'Speakers found' });
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 1\./);
+
+    expect(sentPayloads[0].turns).toEqual([
+      { role: 'interviewer', speaker: 'Interviewer', text: 'How did the session open?', offsetMs: 12_500 },
+      { role: 'participant', speaker: 'Participant', text: 'Everyone brought printed drafts.', offsetMs: 872_000 },
+    ]);
+
+    // 2. Otter-style timestamped transcript
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    const otter = [
+      'Dr. Lin  0:05',
+      'What happened next?',
+      '',
+      'Nurse Maya  1:04:32',
+      'We stayed on paper charts until dawn.',
+    ].join('\n');
+    fireEvent.change(screen.getByLabelText('Transcript text'), { target: { value: otter } });
+    await screen.findByRole('list', { name: 'Speakers found' });
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 2\./);
+
+    expect(sentPayloads[1].turns).toEqual([
+      { role: 'interviewer', speaker: 'Dr. Lin', text: 'What happened next?', offsetMs: 5_000 },
+      { role: 'participant', speaker: 'Nurse Maya', text: 'We stayed on paper charts until dawn.', offsetMs: 3_872_000 },
+    ]);
+
+    // 3. Diarized JSON with offsetMs + untimed markdown turns
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    const json = JSON.stringify({
+      turns: [
+        { speaker: 'Interviewer', offsetMs: 31_000, text: 'Did anyone push back?' },
+        { speaker: 'Participant', offsetMs: 45_250, text: 'Only on the evening shift.' },
+      ],
+    });
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [new File([json], 'diarized.json', { type: 'application/json' })] },
+    });
+    await screen.findByRole('list', { name: 'Speakers found' });
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 3\./);
+
+    expect(sentPayloads[2].turns).toEqual([
+      { role: 'interviewer', speaker: 'Interviewer', text: 'Did anyone push back?', offsetMs: 31_000 },
+      { role: 'participant', speaker: 'Participant', text: 'Only on the evening shift.', offsetMs: 45_250 },
+    ]);
+
+    // 4. Untimed plain transcript omits offsetMs cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    fireEvent.change(screen.getByLabelText('Transcript text'), {
+      target: { value: 'Interviewer: Untimed check?\nParticipant: Untimed answer.' },
+    });
+    await screen.findByRole('list', { name: 'Speakers found' });
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 4\./);
+
+    expect(sentPayloads[3].turns).toEqual([
+      { role: 'interviewer', speaker: 'Interviewer', text: 'Untimed check?' },
+      { role: 'participant', speaker: 'Participant', text: 'Untimed answer.' },
+    ]);
+    expect(Object.hasOwn(sentPayloads[3].turns[0], 'offsetMs')).toBe(false);
+    expect(Object.hasOwn(sentPayloads[3].turns[1], 'offsetMs')).toBe(false);
   });
 
   it('chains requestReading at expectedGeneration 0 when requested and preserves the imported interview if limited', async () => {

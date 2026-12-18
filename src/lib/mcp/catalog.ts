@@ -88,11 +88,6 @@ export const maintenanceClass = (name: keyof Composed) => composed[name][3];
 
 type Schema = { type?: string; properties?: Record<string, Schema>; $ref?: string; required?: string[]; anyOf?: Schema[]; [key: string]: unknown };
 const definitions: Record<string, Schema> = schemas.$defs;
-const operationSchemas = schemas.operations as unknown as Record<string, { inputSchema: Schema; replySchema: Schema } | undefined>;
-const FALLBACK_SCHEMAS = {
-  inputSchema: { type: 'object', properties: {} },
-  replySchema: { type: 'object', properties: {} },
-};
 export function searchOperations({ query = '', category, writes }: { query?: string; category?: string; writes?: boolean }) {
   const words = query.toLowerCase().trim().split(/\s+/);
   const defs: Record<string, Schema> = {};
@@ -107,7 +102,7 @@ export function searchOperations({ query = '', category, writes }: { query?: str
     (!category || op.category.toLowerCase() === category.toLowerCase()) && (writes === undefined || op.writes === writes)
       && words.every(w => `${op.name} ${op.alias} ${op.description}`.toLowerCase().includes(w)),
   ).map(op => {
-    const { inputSchema, replySchema } = operationSchemas[op.name] ?? FALLBACK_SCHEMAS;
+    const { inputSchema, replySchema } = schemas.operations[op.name];
     collect(inputSchema); collect(replySchema);
     let input: Schema = inputSchema;
     if (input.anyOf) input = input.anyOf[0];

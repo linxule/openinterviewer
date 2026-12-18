@@ -137,13 +137,11 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
           const stored = await methods.putStudyStimulus({ actor, studyId, html, now: Date.now() });
           return stored.status === 'stored' && stored.sha256 !== sha256 ? { status: 'unavailable' } : stored;
         }
-        case 'askStudy': {
-          const { groups, ...input } = fields as Composed['askStudy']['input'];
+        case 'askStudy':
           return await askWholeTranscripts({
-            ...input, ...(groups ? { groups } : {}), ...ctx,
+            ...fields as Composed['askStudy']['input'], ...ctx,
             keys: providerKeysFromEnv(env), chargeBudget: () => chargePersonAiBudget(store, 'exploration', actor),
-          } as Parameters<typeof askWholeTranscripts>[0]);
-        }
+          });
         case 'draftFollowupStudy': {
           const { crossCaseId, patternId, idempotencyKey } = fields;
           if (![crossCaseId, patternId].every(v => typeof v === 'string' && v.length > 0 && v.length <= 200) ||

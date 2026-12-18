@@ -4,7 +4,6 @@ import type {
   ResearcherRpcMethod, MethodInput, MethodReply, Held, Invalid, Ambiguous, Unavailable, PutStudyStimulusReply, METHODS,
 } from '@/lib/storage/methods';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
-import type { ComparisonGroup } from '@/lib/reading/types';
 import type { TryDraftOutcome, TryDraftRequest } from '@/lib/reading/tryDraft';
 import type {
   askWholeTranscripts, generateFollowupFromComparison, listTranscriptQuestions, saveTranscriptQuestion,
@@ -16,10 +15,8 @@ type DeploymentNotReady = { status: 'unavailable'; code: 'DEPLOYMENT_NOT_READY' 
 type WriteFailure = DeploymentNotReady | Ambiguous;
 type ApplicationAction<F extends (...args: never[]) => unknown, Keys extends keyof Parameters<F>[0]> =
   Contract<Pick<Parameters<F>[0], Keys>, Awaited<ReturnType<F>> | Held | Unavailable | Invalid | WriteFailure>;
-type AskStudyInput = Pick<Parameters<typeof askWholeTranscripts>[0],
-  'studyId' | 'question' | 'interviewIds' | 'parentAnswerId' | 'idempotencyKey'> & { groups?: ComparisonGroup[] };
 export type Composed = {
-  askStudy: Contract<AskStudyInput, Awaited<ReturnType<typeof askWholeTranscripts>> | Held | Unavailable | Invalid | WriteFailure>;
+  askStudy: ApplicationAction<typeof askWholeTranscripts, 'studyId' | 'question' | 'interviewIds' | 'groups' | 'parentAnswerId' | 'idempotencyKey'>;
   saveAskReceipt: Contract<{ studyId: string; answer: ExplorationAnswer; saveReceipt: string }, Awaited<ReturnType<typeof saveTranscriptQuestion>> | Held | WriteFailure>;
   listExplorations: Contract<{ studyId: string }, Awaited<ReturnType<typeof listTranscriptQuestions>> | Invalid>;
   getExploration: Contract<{ studyId: string; answerId: string },

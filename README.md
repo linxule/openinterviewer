@@ -20,11 +20,11 @@ With OpenInterviewer, you can:
 - pair a sandboxed HTML prototype or external `https:` test URL with the interview so participants can try an artifact while answering follow-ups
 - let participants type or speak their answers while the server saves each turn before the interviewer replies
 - let participants finish from the first turn, resume in the same browser, or leave and delete their answers immediately
-- import human-conducted or field transcripts (`.vtt`, `.srt`, `.md`, `.txt`, `.json`, and `.jsonl`) into **Interviews** so they share coding, readings, comparisons, **Ask**, and exports alongside AI interviews
+- import human-conducted or field transcripts (`.vtt`, `.srt`, `.md`, `.txt`, `.json`, and `.jsonl`) into **Interviews** — or diarize local audio with your own Gemini or OpenAI key via `scripts/transcribe-import.mjs` — preserving turn recording offsets (`offsetMs`), seeking attached browser-local audio directly from timestamps without uploading audio, and sharing coding, readings, comparisons, **Ask**, and exports alongside AI interviews
 - mark and code passages by hand and attach memos to studies, interviews, passages, codes, and findings
-- request single-interview readings, run cross-interview comparisons with quote citations, and ask questions across transcripts
+- request single-interview readings across contrasting models, compare readings side by side (`Both marked` / `Only <model>`), pin a reading-model lens in **Analysis**, run cross-interview comparisons and **Ask** across origin, version, or participant-link groups with timed quote citations
 - work in projects with teammates as Owner, Can edit, or Can read through Cloudflare Access email sign-in
-- connect Claude Code or Codex to `/mcp` to set up studies, manage participant links, and read exports with 4 built-in skills
+- connect Claude Code or Codex to `/mcp` (up to `2 MiB` JSON-RPC request bodies) to compose studies, upload and inspect HTML prototype stimuli (`oi.stimuli.put`, `oi.stimuli.read`), rehearse drafts turn by turn (`oi.studies.try`), manage participant links, and read exports with 4 built-in skills
 - export everything in open formats (`Markdown`, `CSV`, `JSON`, and `JSON Lines`) with no limit on interview count
 
 ## What happens to participants' data
@@ -62,7 +62,7 @@ Follow the guide for your task:
 
 ## What changed
 
-Read the [release notes](docs/releases/), including [OpenInterviewer 6.4.0](docs/releases/v6.4.0.md), [6.3.0](docs/releases/v6.3.0.md), [6.2.0](docs/releases/v6.2.0.md), [6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md), and [6.0.0](docs/releases/v6.0.0.md).
+Read the [release notes](docs/releases/), including [OpenInterviewer 6.5.0](docs/releases/v6.5.0.md), [6.4.0](docs/releases/v6.4.0.md), [6.3.0](docs/releases/v6.3.0.md), [6.2.0](docs/releases/v6.2.0.md), [6.1.0](docs/releases/v6.1.0.md), [6.0.1](docs/releases/v6.0.1.md), and [6.0.0](docs/releases/v6.0.0.md).
 
 ## Contribute
 

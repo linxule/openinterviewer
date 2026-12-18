@@ -167,11 +167,7 @@ export async function executeQueuedRun(
       return { outcome: { kind: 'reading', reading: value, execution } };
     }
 
-    const prompt = (buildCrossCasePrompt as (study: unknown, interviews: unknown, groups?: unknown) => ReturnType<typeof buildCrossCasePrompt>)(
-      input.protocol,
-      input.interviews,
-      input.groups,
-    );
+    const prompt = buildCrossCasePrompt(input.protocol, input.interviews, input.groups);
     const { value, execution } = await provider.structured(
       {
         system: prompt.system,

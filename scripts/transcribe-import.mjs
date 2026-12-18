@@ -20,7 +20,7 @@ import { parseArgs } from 'node:util';
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-transcribe-diarize';
 export const OPENAI_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
-export const MCP_MAX_BODY_BYTES = 256 * 1024;
+export const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_RECORDING_OFFSET_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_ANSWER_CHARS = 20_000;
 export const MAX_IMPORTED_TRANSCRIPT_CHARS = 400_000;
@@ -1457,7 +1457,7 @@ export function buildMcpImportRequest({
   const byteLength = Buffer.byteLength(body, 'utf8');
   if (byteLength > MCP_MAX_BODY_BYTES) {
     throw new Error(
-      `Import request is ${byteLength.toLocaleString()} bytes, exceeding /mcp's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (256 KiB) limit. ` +
+      `Import request is ${byteLength.toLocaleString()} bytes, exceeding /mcp's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (2 MiB) limit. ` +
         `Save with --out <file.json> and upload it in the workspace "Import transcript" form instead.`,
     );
   }

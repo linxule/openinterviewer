@@ -95,6 +95,12 @@ export function Specimen() {
         <Composed id="interview" title="An interview, marked by a person and by the model">
           <InterviewExample />
         </Composed>
+        <Composed
+          id="recording"
+          title="A recorded interview: where each turn starts in the recording, and, once audio is attached from this computer, the action that plays from there"
+        >
+          <RecordingExample />
+        </Composed>
         <Composed id="overview" title="A study’s overview on day 10">
           <OverviewExample />
         </Composed>
@@ -789,6 +795,59 @@ function InterviewExample() {
         </div>
       </section>
     </StudyFrame>
+  )
+}
+
+const RECORDED_TURNS = [
+  { turn: 1, speaker: 'interviewer', at: '0:12', words: 'Thanks for letting me record this. Could you start with how the department decides what goes on the shared drive?' },
+  { turn: 2, speaker: 'participant', at: '0:31', words: 'Nobody decides, really. Someone puts a worksheet there and if it gets used twice it stays.' },
+] as const
+
+const RECORDED_PLAYED = [
+  { turn: 3, speaker: 'interviewer', at: '14:32', words: 'How did people find out?' },
+  { turn: 4, speaker: 'participant', at: '14:51', words: null },
+  { turn: 7, speaker: 'interviewer', at: '1:04:32', words: 'Is there anything you would want the school to say?' },
+  { turn: 8, speaker: 'participant', at: '1:04:58', words: 'Something short. That it is allowed, and that nobody will be marked down for asking.' },
+] as const
+
+function RecordingExample() {
+  const [seeking, setSeeking] = useState<number | null>(4)
+  return (
+    <>
+      <p className="mb-8 max-w-measure font-sans text-meta text-ink-500">
+        Without audio the offset is a plain coordinate under the turn’s. With audio it is mono, underlined, and the one that is playing is bold over a bar.
+      </p>
+      <Transcript>
+        {RECORDED_TURNS.map((entry) => (
+          <Turn key={entry.turn} speaker={entry.speaker} turnIndex={entry.turn} showCoordinate timestamp={entry.at} notes={null}>
+            {entry.words}
+          </Turn>
+        ))}
+      </Transcript>
+      <Transcript className="mt-12">
+        {RECORDED_PLAYED.map((entry) => (
+          <Turn
+            key={entry.turn}
+            speaker={entry.speaker}
+            turnIndex={entry.turn}
+            showCoordinate
+            timestamp={entry.at}
+            onSeekTimestamp={() => setSeeking(entry.turn)}
+            seekLabel={`Play from ${entry.at}, turn ${entry.turn}`}
+            seeking={seeking === entry.turn}
+            notes={entry.words === null
+              ? <MarkNote by={{ kind: 'model' }} code={<Code label="Telling people" proposed />} reason="How the tool’s use showed." />
+              : null}
+          >
+            {entry.words ?? (
+              <>
+                The date format was American, and <Mark by={{ kind: 'model' }}>the answers had a tidy summary at the bottom that none of us would write</Mark>.
+              </>
+            )}
+          </Turn>
+        ))}
+      </Transcript>
+    </>
   )
 }
 

@@ -93,7 +93,7 @@ If `update` refuses with `drift detected; nothing was changed:`, the installatio
 
 ### Update to a release that changes the schema
 
-A schema change is one-way. Once the new release opens the workspace store, the previous release cannot read it. Take a backup first.
+A schema change without backwards compatibility (such as Schema 8, whose `minReaderVersion: 8` establishes a one-way upgrade floor for recording offsets and multi-model / grouped runs) is one-way. Once the new release opens the workspace store, earlier releases cannot read it and refuse service with `workspace_schema_unsupported`. Drain, freeze, and take a backup before updating. Operational backup Format 8 continues to restore Formats 1 through 8.
 
 1. Run `status` and note `maintenance.version`.
 2. Stop new participants from starting:

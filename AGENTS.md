@@ -92,9 +92,9 @@ There is one deployment shape. An installation is one Cloudflare Worker behind C
 - Store outcomes as HTTP responses: `src/lib/storeResponses.ts`; held-workspace responses: `src/lib/canonicalStudy.ts`
 - Study and project exports: `src/lib/export/v6/` and `src/app/api/export/{studies,projects}/[id]/route.ts`
 - Worker entry (OpenNext wrapper, Queue handler): `cloudflare/worker.ts`; it strips the reserved `x-openinterviewer-internal-*` headers from every request before OpenNext with `cloudflare/internalHeaders.ts`, and sends every page marked `no-transform` and gzipped by the Worker (`cloudflare/untransformed.ts`), so the edge adds no script a zone setting injects (Web Analytics, an in-page agent bridge)
-- `WorkspaceStore` Durable Object and its domain modules (Schema 7, people/access, projects, study revisions, prototype stimuli, participant links, server-turn conversation, imported transcripts, queued reading & cross-case runs, passages, memos, single-alarm scheduler, export snapshots, maintenance/backup/import, participant and researcher AI budget windows): `cloudflare/workspace/`
+- `WorkspaceStore` Durable Object and its domain modules (Schema 8, people/access, projects, study revisions, prototype stimuli, participant links, server-turn conversation, imported transcripts, queued reading & cross-case runs, passages, memos, single-alarm scheduler, export snapshots, maintenance/backup/import, participant and researcher AI budget windows): `cloudflare/workspace/`
 - Queue consumer and queued provider execution policy: `cloudflare/analysis/`
-- Operational backup format (Format 7, importing Formats 1..7): `src/lib/backup/format.ts`
+- Operational backup format (Format 8, importing Formats 1..8): `src/lib/backup/format.ts`
 
 The Worker-only graph (`cloudflare/analysis/consumer.ts`, `cloudflare/workspace/WorkspaceStore.ts`) must never reach Next.js; `scripts/cloudflare/check-import-boundary.mjs` enforces this. Durable Object state changes that must happen together (rows, mutation sequence, alarm) happen in one storage transaction; never split them across RPC calls.
 

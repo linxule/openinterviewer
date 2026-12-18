@@ -747,6 +747,7 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
         reservations.push(input);
         return { status: 'created', answer: input.answer };
       };
+      workspace.handlers.reserveExplorationV8 = workspace.handlers.reserveExploration;
       workspace.handlers.completeExploration = () => ({ status: 'unavailable' });
       nextProviderPayload = { answer: 'The groups differ.', findings: [], limitations: [] };
     });
@@ -891,6 +892,20 @@ describe('6.0 /api/studies/[id]/ask and /api/studies/[id]/followup routes', () =
           { id: 'before-3', label: 'Before version 3', interviewIds: ['interview-a', 'interview-b'] },
         ],
       });
+
+      // Deploy skew: an older object without reserveExplorationV8 refuses grouped reservations with 503 before charging budget or calling the provider.
+      delete workspace.handlers.reserveExplorationV8;
+      const beforeCalls = providerBodies.length;
+      const skew = await ask({
+        question: 'Where do the groups differ?',
+        groups: [
+          { id: 'from-3', label: 'From version 3', interviewIds: ['interview-c'] },
+          { id: 'before-3', label: 'Before version 3', interviewIds: ['interview-a', 'interview-b'] },
+        ],
+      }, 'idem_skew_0123456789abcd');
+      expect(skew.status).toBe(503);
+      expect(workspace.inputs('admitResearcherAiRequest')).toHaveLength(1);
+      expect(providerBodies).toHaveLength(beforeCalls);
     });
   });
 });

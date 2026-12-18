@@ -9,7 +9,7 @@ Read [`CONTRIBUTING.md`](../.github/CONTRIBUTING.md), [`AGENTS.md`](../AGENTS.md
 OpenInterviewer has one deployment shape:
 
 - **One Cloudflare Worker** behind Cloudflare Access on the researcher's custom domain (`workers.dev` is disabled after initial bootstrap). Researchers sign in with their email address; participant links (`/p/<code>`) bypass Access so participants never sign in or consume Zero Trust seats.
-- **One SQLite-backed `WorkspaceStore` Durable Object** (`cloudflare/workspace/`) holding every study, version, prototype stimulus, participant link, session, turn, imported transcript, human or model passage, reading, cross-interview comparison, exploration answer, and memo under Schema 7.
+- **One SQLite-backed `WorkspaceStore` Durable Object** (`cloudflare/workspace/`) holding every study, version, prototype stimulus, participant link, session, turn, imported transcript with recording offsets, human or model passage, multi-model reading, grouped cross-interview comparison, exploration answer, and memo under Schema 8.
 - **One Cloudflare Queue** (`cloudflare/analysis/`) running background single-interview readings and cross-interview comparisons without automatic paid retries. If a provider call fails after starting, the run settles as needing recovery so a researcher never pays twice without choosing to retry.
 - **Bring-your-own-key (BYOK) Cloudflare AI Gateway** (`src/lib/providers/endpoint.ts`) configured with logging and caching turned off. Every request to Google Gemini, Anthropic Claude, OpenAI, or OpenRouter carries the installation's own provider key and six `cf-aig-*` headers. There is no hosted middleman tier and zero markup over the researcher's own Cloudflare Workers Paid plan and provider API billing.
 
@@ -66,21 +66,22 @@ Every test launcher strips credential-like environment variables (`API_KEY`, `SE
 
 ### Scripted and BYOK interviewer evaluation (`tests/eval/`)
 
-The interview evaluation harness tests prompt changes, model behavior, and guide modes against multi-turn personas with planted conversational moments (bereavement boundaries, study-relevant tension paired with mundane decoys, vague answers, participant vocabulary, declines, and early stops):
+The interview evaluation harness tests prompt changes, model behavior, composable manner blocks (`In-depth discovery`, `Prototype observation`, `Workshop or sprint debrief` in `src/lib/protocol/startingTexts.ts`), and guide modes against multi-turn personas with planted conversational moments (bereavement boundaries, study-relevant tension paired with mundane decoys, vague answers, participant vocabulary, declines, and early stops):
 
 ```bash
-# Zero-cost scripted dry run (question-led and aspect-led guides)
+# Zero-cost scripted dry run (question-led and aspect-led guides, single or matrix)
 EVAL_DRY=1 npm run eval
-EVAL_DRY=1 EVAL_GUIDE=aspects npm run eval
+EVAL_DRY=1 EVAL_MODELS=gemini:gemini-4-neon,openrouter:deepseek/deepseek-v4.1-flash,claude:claude-sonnet-5-5 EVAL_GUIDE=aspects npm run eval
 
-# Print the live plan without making paid API calls
+# Print the live plan without making paid API calls (single model or sequential matrix)
 EVAL_INTERVIEWER=gemini:gemini-4-neon EVAL_PARTICIPANT=gemini:gemini-4-neon npm run eval
+EVAL_MODELS=gemini:gemini-4-neon,claude:claude-sonnet-5-5 EVAL_GUIDE=aspects npm run eval
 
 # Execute live BYOK calls directly against your own provider key and write Markdown transcripts
 GEMINI_API_KEY=... EVAL_INTERVIEWER=gemini:gemini-4-neon EVAL_PARTICIPANT=gemini:gemini-4-neon EVAL_GO=1 npm run eval
 ```
 
-Each run writes `run.json`, `index.md`, and one annotated Markdown transcript per persona under `$TMPDIR/oi-eval` (or `EVAL_OUT`), and writes `comparison.md` when `EVAL_BASELINE=<earlier-run.json>` is set.
+Single-model runs write `run.json`, `index.md`, and one annotated Markdown transcript per persona under `$TMPDIR/oi-eval` (or `EVAL_OUT`), and write `comparison.md` when `EVAL_BASELINE=<earlier-run.json>` is set. Sequential multi-model matrix runs (`EVAL_MODELS`, with `EVAL_PARTICIPANT` defaulting to the first matrix model) validate every provider key upfront before running model 1, write each model into its own subdirectory, and emit top-level `matrix.json` and `matrix.md`.
 
 ## 3. Editorial design system (`docs/design/SYSTEM.md`)
 
@@ -122,10 +123,10 @@ OpenInterviewer supports that full loop by keeping a strict boundary between **s
 | --- | --- | --- |
 | Live participant interviews (1-on-1 or 100+ concurrent workshop participants on shared Wi-Fi) | Core app (`WorkspaceStore`, `/p/<code>`) | Bound to the exact consent page and protocol version the participant accepted; each answer saved before calling the model. |
 | Aspect-led interviews and HTML / `https:` prototype stimulus sessions | Core app (`Protocol`, `/p/interview`) | Real participant words and observed prototype milestones belong in the study's versioned record and exports. |
-| Imported human and field transcripts (`.vtt`, `.srt`, Wispr Flow / Otter `.md` & `.txt`, `.json`, `.jsonl`) | Core app (`src/lib/import/`, `WorkspaceStore`) | Real human interviews conducted offline or on Zoom/field recorders join the same numbered `Interviews` register, passage coding, readings, comparisons, `Ask`, and Export v2 archive, recorded plainly as imported transcripts. |
-| Passages, model readings, cross-interview comparisons, `Ask`, memos, and Export v2 | Core app (`WorkspaceStore`, `/api/export/*`) | Keeps human marks distinct from `Suggested` model marks, pins exact `run_sources`, and streams unlimited exports with integrity manifests. |
-| Turning PRDs, design docs, or field notes into a draft study protocol | `/mcp` + `openinterviewer-study-design` skill | Coding agents (Claude Code, Codex) read local project files and compose `researchQuestion`, `guide` items/aspects, `instructions`, localized consent blocks, and codebooks via `saveRevision` without bloating the Worker with document parsers. |
-| Synthetic persona rehearsal and pre-launch concept stress-testing | **Try it** (`/api/studies/[id]/try`) and `tests/eval/` | Runs the real prompt and model without persisting an interview row, so `Interviews`, comparisons, and exported CSV/JSONL archives never mix simulated model quotes with consenting human quotes. |
+| Imported human and field transcripts (`.vtt`, `.srt`, Wispr Flow / Otter `.md` & `.txt`, `.json`, `.jsonl`, plus local BYOK audio diarization via `scripts/transcribe-import.mjs`) | Core app (`src/lib/import/`, `WorkspaceStore`) and `/mcp` (`oi.interviews.import`) | Real human interviews conducted offline or on Zoom/field recorders join the same numbered `Interviews` register, recording-offset timeline + browser-local audio playback, passage coding, readings, comparisons, `Ask`, and Export v2 archive, recorded plainly as imported transcripts. |
+| Passages, multi-model readings, grouped cross-interview comparisons, grouped `Ask`, memos, and Export v2 | Core app (`WorkspaceStore`, `/api/export/*`) | Keeps human marks distinct from `Suggested` model marks, tracks `readingModel` and `groups`, pins exact `run_sources`, and streams unlimited exports with integrity manifests. |
+| Turning PRDs, design docs, or field notes into a draft study protocol and iterating on HTML prototypes | `/mcp` (`2 MiB` JSON-RPC body cap, `oi.stimuli.put`, `oi.stimuli.read`) + `openinterviewer-study-design` skill | Coding agents (Claude Code, Codex) read local project files, upload HTML prototypes, and compose `researchQuestion`, `guide` items/aspects, `instructions`, localized consent blocks, and codebooks via `saveRevision` without bloating the Worker with document parsers. |
+| Synthetic persona rehearsal and pre-launch concept stress-testing | **Try it** (`/api/studies/[id]/try`), `/mcp` `oi.studies.try`, and `tests/eval/` | Runs the real prompt and model (with the 60 s interview deadline for direct `call_operation("tryStudy", ...)`) without persisting an interview row, so `Interviews`, comparisons, and exported CSV/JSONL archives never mix simulated model quotes with consenting human quotes. |
 | Sprint-by-sprint follow-up studies and custom cross-study tables | `/mcp` + `openinterviewer-analysis` & `openinterviewer-codemode` (`draftFollowupStudy`, `execute`) | Agents page through Export v2 snapshots, join readings with researcher memos in sandboxed JavaScript, and turn comparison findings into the next sprint's draft study. |
 | Provisioning, updates, backups, and readiness verification | CLI + `openinterviewer-cloudflare` skill | Runs deterministic local artifact checks and Cloudflare API steps outside the runtime Worker. |
 

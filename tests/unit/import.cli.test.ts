@@ -616,14 +616,33 @@ describe('Cloudflare Access personal JWT auth and /mcp JSON-RPC push', () => {
     });
   });
 
-  it('rejects /mcp requests exceeding the 256 KiB JSON-RPC body cap before sending', () => {
-    const bigTurns = Array.from({ length: 15 }, () => ({
+  it('admits /mcp requests above 256 KiB up to 2 MiB and rejects requests exceeding 2 MiB before sending', () => {
+    expect(MCP_MAX_BODY_BYTES).toBe(2 * 1024 * 1024);
+
+    const aboveOldCap = Array.from({ length: 16 }, () => ({
+      role: 'participant' as const,
+      speaker: 'P1',
+      text: 'x'.repeat(19_000),
+      offsetMs: 1_000,
+    }));
+    const mediumReq = buildMcpImportRequest({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-123',
+      idempotencyKey: 'd'.repeat(64),
+      language: 'en',
+      turns: aboveOldCap,
+    });
+    expect(Buffer.byteLength(mediumReq.init.body, 'utf8')).toBeGreaterThan(256 * 1024);
+    expect(Buffer.byteLength(mediumReq.init.body, 'utf8')).toBeLessThanOrEqual(MCP_MAX_BODY_BYTES);
+
+    const overTwoMiB = Array.from({ length: 115 }, () => ({
       role: 'participant' as const,
       speaker: 'P1',
       text: 'x'.repeat(19_000),
       offsetMs: null,
     }));
-    expect(Buffer.byteLength(JSON.stringify(bigTurns), 'utf8')).toBeGreaterThan(MCP_MAX_BODY_BYTES);
+    expect(Buffer.byteLength(JSON.stringify(overTwoMiB), 'utf8')).toBeGreaterThan(MCP_MAX_BODY_BYTES);
     expect(() =>
       buildMcpImportRequest({
         installationUrl: 'https://interviews.example.org',
@@ -631,9 +650,9 @@ describe('Cloudflare Access personal JWT auth and /mcp JSON-RPC push', () => {
         studyId: 'study-123',
         idempotencyKey: 'd'.repeat(64),
         language: 'en',
-        turns: bigTurns,
+        turns: overTwoMiB,
       }),
-    ).toThrow(/256 KiB/);
+    ).toThrow(/2 MiB/);
   });
 
   it('imports a pre-diarized WhisperX JSON file via runCli without calling any audio provider and writes --out JSON', async () => {

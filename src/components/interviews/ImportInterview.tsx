@@ -118,7 +118,16 @@ export function buildImportedTurns(
       error: S.import.transcriptTooLong(MAX_IMPORTED_TRANSCRIPT_CHARS, merged.totalChars),
     };
   }
-  return { ok: true, turns: merged.turns, participantTurns: merged.participantTurns };
+  return {
+    ok: true,
+    turns: merged.turns.map((turn) => ({
+      role: turn.role,
+      speaker: turn.speaker,
+      text: turn.text,
+      ...(turn.offsetMs != null ? { offsetMs: turn.offsetMs } : {}),
+    })),
+    participantTurns: merged.participantTurns,
+  };
 }
 
 function formatHintFromFileName(fileName: string): TranscriptFormat | undefined {
