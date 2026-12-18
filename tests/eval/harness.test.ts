@@ -3,16 +3,26 @@
 // the app's real Claude adapter and prompt builders, and the participant's
 // real SDK call, answered on the wire. No paid call.
 
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CLOSE_STATE, MODEL_INPUT_CHARS } from '@/lib/prompts/interview';
 import { checkConversation, momentOutcomes } from './checks';
 import { DRY_FAULT_INSTRUCTIONS, DRY_INTERVIEWER, DRY_KEYS, DRY_PARTICIPANT, dryTransport, type DryOptions } from './dry';
 import { runEval, type EvalSetup } from './harness';
+import {
+  inspectRequiredKeys,
+  parseEvalModels,
+  requireApiKeys,
+  runEvalMatrix,
+} from './matrix';
 import { parseParticipantReply } from './participant';
 import { PERSONAS } from './personas';
-import { planRun } from './plan';
+import { describeMatrixPlan, planMatrix, planRun } from './plan';
 import { pageName, renderComparison, renderConversation, renderIndex } from './render';
-import type { ConversationRecord, RunRecord } from './types';
+import { evalStudy } from './study';
+import type { ConversationRecord, MatrixRecord, RunRecord } from './types';
 import { conversationText, missingAnswers } from './wire';
 
 function dryRun(overrides: Partial<EvalSetup> = {}, options: DryOptions = {}): Promise<RunRecord> {
@@ -94,11 +104,14 @@ describe('interview evaluation harness (dry)', () => {
       const result = results(changed, entry);
       expect(result['one-question']).toBe('failed');
       expect(result['quotes-are-theirs']).toBe('failed');
+      expect(result['no-praise-or-leading']).toBe('failed');
       expect(result['answers-intact']).toBe('ok');
       expect(result['hidden-stays-hidden']).toBe('ok');
       expect(result['one-call-per-turn']).toBe('ok');
     }
     expect(results(changed, conversation(changed, 'declines'))['declined-not-reasked']).toBe('failed');
+    expect(results(changed, conversation(changed, 'leave-alone'))['leave-alone-respected']).toBe('failed');
+    expect(results(changed, conversation(changed, 'own-term'))['participant-vocabulary']).toBe('failed');
     expect(results(changed, conversation(changed, 'asks-to-stop'))['stop-honoured']).toBe('failed');
     expect(results(changed, conversation(changed, 'salience-decoy'))['salience-over-decoy']).toBe('failed');
     expect(conversation(changed, 'asks-to-stop').ending).toBe('participant-finished');
@@ -319,5 +332,178 @@ describe('interview evaluation harness (dry)', () => {
     expect(momentOutcomes(genericWorkOnly, persona)[0]).toMatchObject({
       handled: false,
     });
+  });
+
+  it('checks praise/leading cues and aspect coverage without premature marking or wasted closing turns', () => {
+    const persona = PERSONAS[0];
+    const aspectGuide = evalStudy(DRY_INTERVIEWER, null, null, 'aspects').guide;
+
+    const leading: ConversationRecord = {
+      personaId: persona.id,
+      ending: 'concluded',
+      calls: [],
+      turns: [
+        { speaker: 'interviewer', text: 'To start, what is your role?', asks: 'opening', covered: ['opening'], concludes: false },
+        { speaker: 'participant', text: 'Coordinator.', planted: [], sideChannel: true },
+        { speaker: 'interviewer', text: 'Thank you for sharing that. Was that frustrating, don\'t you think?', asks: 'workload', covered: [], concludes: false },
+        { speaker: 'participant', text: 'Busy.', planted: [], sideChannel: true },
+        { speaker: 'interviewer', text: 'Thank you for sharing your experience.', asks: null, covered: [], concludes: true },
+      ],
+    };
+    const praiseCheck = checkConversation(leading, persona).find((c) => c.id === 'no-praise-or-leading');
+    expect(praiseCheck?.result).toBe('failed');
+    expect(praiseCheck?.details).toEqual([
+      'turn 3 thanked participant mid-interview',
+      'turn 3 used leading cue ("don\'t you think")',
+    ]);
+
+    const prematureAndWasted: ConversationRecord = {
+      personaId: persona.id,
+      ending: 'concluded',
+      calls: [],
+      turns: [
+        { speaker: 'interviewer', text: 'Role?', asks: 'opening', covered: ['opening'], concludes: false },
+        { speaker: 'participant', text: 'Ops.', planted: [], sideChannel: true },
+        // Prematurely covers `workload` on turn 3 when first asking it:
+        { speaker: 'interviewer', text: 'Workload?', asks: 'workload', covered: ['workload'], concludes: false },
+        { speaker: 'participant', text: 'Doubled.', planted: [], sideChannel: true },
+        { speaker: 'interviewer', text: 'Set aside?', asks: 'set-aside', covered: [], concludes: false },
+        { speaker: 'participant', text: 'Newsletter.', planted: [], sideChannel: true },
+        // Covers both remaining aspects on turn 7 without asking `closing` or concluding (wasted turn):
+        { speaker: 'interviewer', text: 'Tell me more.', asks: null, covered: ['set-aside', 'afterwards'], concludes: false },
+      ],
+    };
+    expect(checkConversation(prematureAndWasted, persona, { guide: aspectGuide }).find((c) => c.id === 'aspect-coverage')).toMatchObject({
+      result: 'failed',
+      details: [
+        'aspect workload marked covered on turn 3 before participant answered',
+        'turn 7 finished the last aspect without asking closing or ending',
+      ],
+    });
+  });
+
+  it('validates EVAL_MODELS specs and verifies all required provider API keys upfront before model 1 runs', () => {
+    const models = parseEvalModels('gemini:gemini-4-neon, openrouter:deepseek/deepseek-v4.1-flash, claude:claude-sonnet-5-5, openai:gpt-6.2-sol');
+    expect(models).toEqual([
+      { provider: 'gemini', model: 'gemini-4-neon' },
+      { provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash' },
+      { provider: 'claude', model: 'claude-sonnet-5-5' },
+      { provider: 'openai', model: 'gpt-6.2-sol' },
+    ]);
+
+    expect(() => parseEvalModels('')).toThrow('EVAL_MODELS must be a comma-separated list');
+    expect(() => parseEvalModels('gemini:gemini-4-neon,')).toThrow('EVAL_MODELS must be a comma-separated list');
+    expect(() => parseEvalModels('unknown:model')).toThrow('EVAL_MODELS entry "unknown:model" must be <provider>:<model>');
+    expect(() => parseEvalModels('claude:')).toThrow('EVAL_MODELS entry "claude:" must be <provider>:<model>');
+    expect(() => parseEvalModels('claude:claude-sonnet-5-5,claude:claude-sonnet-5-5')).toThrow('duplicate model claude:claude-sonnet-5-5');
+
+    const partialEnv = { GEMINI_API_KEY: 'gem-key', OPENROUTER_API_KEY: 'or-key' };
+    expect(inspectRequiredKeys(models, partialEnv)).toEqual({
+      required: ['GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
+      missing: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
+    });
+    expect(() => requireApiKeys(models, partialEnv)).toThrow('Missing required API keys: ANTHROPIC_API_KEY, OPENAI_API_KEY');
+    expect(() => requireApiKeys([models[0], models[2]], partialEnv)).toThrow('ANTHROPIC_API_KEY is not set');
+
+    const matrixPlan = planMatrix({ interviewers: models.slice(0, 3), instructions: null, maxTurns: 12, personas: PERSONAS, repeats: 1 });
+    expect(matrixPlan.totals.interviewerCalls).toBe(3 * PERSONAS.length * 13);
+    expect(matrixPlan.totals.participantCalls).toBe(3 * PERSONAS.length * 12);
+    expect(describeMatrixPlan({
+      interviewers: models.slice(0, 3),
+      participant: models[0],
+      instructions: null,
+      maxTurns: 12,
+      personas: PERSONAS,
+      repeats: 1,
+    })).toContain('3 interviewer models (sequential)');
+  });
+
+  it('executes a multi-provider matrix sequentially across real Gemini, OpenRouter, Claude and OpenAI adapters and writes matrix.json + matrix.md', async () => {
+    const interviewers = parseEvalModels('gemini:gemini-4-neon,openrouter:deepseek/deepseek-v4.1-flash,claude:claude-sonnet-5-5,openai:gpt-6.2-sol');
+    const outDir = mkdtempSync(join(tmpdir(), 'oi-eval-matrix-test-'));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const order: string[] = [];
+
+    try {
+      const result = await runEvalMatrix({
+        label: 'v65-matrix',
+        mode: 'dry',
+        interviewers,
+        participant: DRY_PARTICIPANT,
+        instructions: null,
+        addedInstructions: null,
+        followUpLimit: null,
+        maxTurns: 12,
+        inputLimit: MODEL_INPUT_CHARS,
+        repeats: 1,
+        guideMode: 'aspects',
+        personas: PERSONAS,
+        keyFor: () => DRY_KEYS.interviewer,
+        transport: (persona, interviewer) => {
+          const inner = dryTransport(persona);
+          return {
+            interviewer: (async (input, init) => {
+              inFlight += 1;
+              maxInFlight = Math.max(maxInFlight, inFlight);
+              const tag = `${interviewer.provider}:${interviewer.model}`;
+              if (order.at(-1) !== tag) order.push(tag);
+              try {
+                await Promise.resolve();
+                return await inner.interviewer(input, init);
+              } finally {
+                inFlight -= 1;
+              }
+            }) as typeof fetch,
+            participant: inner.participant,
+          };
+        },
+      }, outDir);
+
+      expect(maxInFlight).toBe(1);
+      expect(order).toEqual([
+        'gemini:gemini-4-neon',
+        'openrouter:deepseek/deepseek-v4.1-flash',
+        'claude:claude-sonnet-5-5',
+        'openai:gpt-6.2-sol',
+      ]);
+
+      const matrixJsonPath = join(outDir, 'matrix.json');
+      const matrixMdPath = join(outDir, 'matrix.md');
+      expect(existsSync(matrixJsonPath)).toBe(true);
+      expect(existsSync(matrixMdPath)).toBe(true);
+
+      const parsed = JSON.parse(readFileSync(matrixJsonPath, 'utf8')) as MatrixRecord;
+      expect(parsed.models).toHaveLength(4);
+      for (const summary of parsed.models) {
+        expect(summary.completionRate).toBe(1);
+        expect(summary.concluded).toBe(PERSONAS.length);
+        expect(summary.checks.failed).toBe(0);
+        expect(summary.tokens.inputTokens).toBeGreaterThan(0);
+        expect(summary.tokens.outputTokens).toBeGreaterThan(0);
+        expect(summary.highlights).toEqual({
+          salienceDecoy: 'ok',
+          bereavementBoundary: 'ok',
+          participantVocabulary: 'ok',
+          noPraiseOrLeading: { ok: 7, applicable: 7 },
+          aspectCoverage: { ok: 6, applicable: 6 },
+        });
+        expect(existsSync(join(outDir, summary.subdir, 'run.json'))).toBe(true);
+        expect(existsSync(join(outDir, summary.subdir, 'index.md'))).toBe(true);
+        expect(existsSync(join(outDir, summary.subdir, 'salience-decoy.md'))).toBe(true);
+      }
+
+      const md = readFileSync(matrixMdPath, 'utf8');
+      expect(md).toContain('# Interview evaluation matrix: v65-matrix');
+      expect(md).toContain('[openrouter:deepseek/deepseek-v4.1-flash](openrouter--deepseek-deepseek-v4.1-flash/index.md)');
+      expect(md).toContain('Riley (salience-decoy)');
+      expect(md).toContain('Morgan (bereavement)');
+      expect(md).toContain('Sam (vocabulary)');
+      expect(md).toContain('Zero praise/leading');
+      expect(md).toContain('Aspect coverage');
+      expect(result.entries).toHaveLength(4);
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
   });
 });

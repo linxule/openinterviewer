@@ -1,16 +1,20 @@
-// The interview evaluation, paid mode. Never part of `npm run check` or any
-// lane: it runs only through `npm run eval` with EVAL_INTERVIEWER set (or
-// EVAL_DRY=1 for the scripted models, which costs nothing).
+// The interview evaluation, single-model or sequential multi-model matrix.
+// Never part of `npm run check` or any lane: it runs only through `npm run eval`
+// with EVAL_INTERVIEWER or EVAL_MODELS set (or EVAL_DRY=1 for the scripted
+// models, which costs nothing).
 //
 // A simulated participant (a model playing a persona from tests/eval/personas)
 // is interviewed by the app's own adapter and prompt builders, on the
-// provider's own API. The run writes, for a person to read: run.json, index.md,
-// one transcript page per persona with planted moments in the margin, and
-// comparison.md when EVAL_BASELINE names an earlier run.json.
+// provider's own API. Single-model runs write run.json, index.md, one
+// transcript page per persona with planted moments in the margin, and
+// comparison.md when EVAL_BASELINE names an earlier run.json. Multi-model
+// matrix runs (EVAL_MODELS) execute each model sequentially and write per-model
+// subdirectories plus a top-level matrix.json and matrix.md.
 //
 // Settings:
-//   EVAL_INTERVIEWER=<provider>:<model>   the interviewer under test (claude, openai, gemini, openrouter)
-//   EVAL_PARTICIPANT=<provider>:<model>   the participant model
+//   EVAL_INTERVIEWER=<provider>:<model>   single interviewer under test (claude, openai, gemini, openrouter)
+//   EVAL_MODELS=<p>:<m>,<p>:<m>,...       sequential multi-model interviewer benchmark matrix
+//   EVAL_PARTICIPANT=<provider>:<model>   the participant model (defaults to the first matrix model when EVAL_MODELS is set)
 //   EVAL_GO=1                             make the calls; without it the plan is printed and nothing is called
 //   EVAL_INSTRUCTIONS=<file>              the study's interviewer instructions for this run (default: a new study's default instructions)
 //   EVAL_GUIDE=questions|aspects          main guide items as questions (default) or aspect inquiry territories
@@ -24,39 +28,33 @@
 //   EVAL_REPEATS=<n>                      conversations per persona (default 1); the index and comparison tally them
 //   EVAL_LABEL, EVAL_OUT                  the run's name and output directory (default under $TMPDIR/oi-eval)
 // Keys come from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY,
-// whichever the two providers need. They are never printed or written.
+// whichever the providers need. They are never printed or written.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, it } from 'vitest';
 import { MODEL_INPUT_CHARS } from '@/lib/prompts/interview';
-import { isProviderType } from '@/lib/providers';
-import { checkConversation, countConversation } from './checks';
+import { countConversation } from './checks';
 import { DRY_INTERVIEWER, DRY_KEYS, DRY_PARTICIPANT, dryTransport } from './dry';
 import { runEval, type EvalSetup } from './harness';
-import { KEY_ENV } from './interviewer';
+import {
+  formatModelSpec,
+  inspectRequiredKeys,
+  parseEvalModels,
+  parseModelChoice,
+  requireApiKeys,
+  runEvalMatrix,
+  writeRunPages,
+  type MatrixEvalSetup,
+} from './matrix';
 import { PERSONAS } from './personas';
-import { describePlan } from './plan';
-import { pageName, renderComparison, renderConversation, renderIndex } from './render';
+import { describeMatrixPlan, describePlan } from './plan';
+import { checksOfRunConversation } from './render';
 import { EVAL_GUIDE_MODES, type EvalGuideMode, type ModelChoice, type RunRecord } from './types';
 
 const env = process.env;
 const dry = env.EVAL_DRY === '1';
-
-function choice(name: string): ModelChoice {
-  const value = env[name]?.trim() ?? '';
-  const at = value.indexOf(':');
-  const provider = value.slice(0, at);
-  if (at < 1 || !isProviderType(provider) || !value.slice(at + 1)) throw new Error(`${name} must be <provider>:<model>`);
-  return { provider, model: value.slice(at + 1) };
-}
-
-function key(model: ModelChoice): string {
-  const value = env[KEY_ENV[model.provider]]?.trim();
-  if (!value) throw new Error(`${KEY_ENV[model.provider]} is not set`);
-  return value;
-}
 
 /** A block of instructions from a file: a first line "# Title" is its title, the rest its text. */
 function addedBlock(file: string): NonNullable<EvalSetup['addedInstructions']> {
@@ -65,8 +63,19 @@ function addedBlock(file: string): NonNullable<EvalSetup['addedInstructions']> {
   return { source: basename(file), title: heading ? heading[1].trim() : '', text: heading ? raw.slice(heading[0].length).trim() : raw };
 }
 
-/** The run's settings, and its keys, read only when the calls are about to be made. */
-function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup['keys'] } {
+interface CommonSettings {
+  label: string;
+  instructions: RunRecord['instructions'];
+  addedInstructions: RunRecord['addedInstructions'];
+  followUpLimit: number | null;
+  maxTurns: number;
+  inputLimit: number;
+  repeats: number;
+  guideMode: EvalGuideMode;
+  personas: typeof PERSONAS;
+}
+
+function commonFromEnv(matrix: boolean): CommonSettings {
   const wanted = env.EVAL_PERSONAS?.split(',').map((id) => id.trim()).filter(Boolean);
   const unknown = wanted?.filter((id) => !PERSONAS.some((persona) => persona.id === id)) ?? [];
   if (unknown.length) throw new Error(`unknown persona: ${unknown.join(', ')}`);
@@ -92,51 +101,81 @@ function setupFromEnv(): { setup: Omit<EvalSetup, 'keys'>; keys: () => EvalSetup
   const instructions = file ? { source: basename(file), text: readFileSync(file, 'utf8').trim() } : null;
   const stem = (path: string) => basename(path).replace(/\.[^.]+$/, '');
   const label = env.EVAL_LABEL?.trim()
-    || `${instructions ? stem(file as string) : 'default'}${addedFile ? `+${stem(addedFile)}` : ''}${guideMode === 'aspects' ? '-aspects' : ''}${dry ? '-dry' : ''}`;
+    || `${instructions ? stem(file as string) : 'default'}${addedFile ? `+${stem(addedFile)}` : ''}${matrix ? '-matrix' : ''}${guideMode === 'aspects' ? '-aspects' : ''}${dry ? '-dry' : ''}`;
+  return { label, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, guideMode, personas };
+}
+
+type ResolvedCommand =
+  | { kind: 'single'; setup: Omit<EvalSetup, 'keys'>; requiredModels: ModelChoice[] }
+  | { kind: 'matrix'; setup: Omit<MatrixEvalSetup, 'keyFor'>; requiredModels: ModelChoice[] };
+
+function resolveCommand(): ResolvedCommand {
+  const hasMatrix = Boolean(env.EVAL_MODELS?.trim()) || (env.EVAL_MODELS !== undefined && !env.EVAL_INTERVIEWER?.trim());
+  const common = commonFromEnv(hasMatrix);
   const appFetch = globalThis.fetch;
-  if (dry) {
+
+  if (hasMatrix) {
+    const interviewers = parseEvalModels(env.EVAL_MODELS ?? '');
+    const participant = dry
+      ? (env.EVAL_PARTICIPANT?.trim() ? parseModelChoice(env.EVAL_PARTICIPANT, 'EVAL_PARTICIPANT') : DRY_PARTICIPANT)
+      : (env.EVAL_PARTICIPANT?.trim() ? parseModelChoice(env.EVAL_PARTICIPANT, 'EVAL_PARTICIPANT') : interviewers[0]);
     return {
+      kind: 'matrix',
+      requiredModels: [...interviewers, participant],
       setup: {
-        label, mode: 'dry', interviewer: DRY_INTERVIEWER, participant: DRY_PARTICIPANT, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, guideMode, personas,
-        transport: (persona) => dryTransport(persona),
+        ...common,
+        mode: dry ? 'dry' : 'paid',
+        interviewers,
+        participant,
+        transport: dry
+          ? (persona) => dryTransport(persona)
+          : () => ({ interviewer: appFetch, participant: appFetch }),
       },
-      keys: () => DRY_KEYS,
     };
   }
-  const interviewer = choice('EVAL_INTERVIEWER');
-  const participant = choice('EVAL_PARTICIPANT');
+
+  if (dry) {
+    const interviewer = env.EVAL_INTERVIEWER?.trim()
+      ? parseModelChoice(env.EVAL_INTERVIEWER, 'EVAL_INTERVIEWER')
+      : DRY_INTERVIEWER;
+    return {
+      kind: 'single',
+      requiredModels: [interviewer, DRY_PARTICIPANT],
+      setup: {
+        ...common,
+        mode: 'dry',
+        interviewer,
+        participant: DRY_PARTICIPANT,
+        transport: (persona) => dryTransport(persona),
+      },
+    };
+  }
+
+  const interviewer = parseModelChoice(env.EVAL_INTERVIEWER ?? '', 'EVAL_INTERVIEWER');
+  const participant = parseModelChoice(env.EVAL_PARTICIPANT ?? '', 'EVAL_PARTICIPANT');
   return {
+    kind: 'single',
+    requiredModels: [interviewer, participant],
     setup: {
-      label, mode: 'paid', interviewer, participant, instructions, addedInstructions, followUpLimit, maxTurns, inputLimit, repeats, guideMode, personas,
+      ...common,
+      mode: 'paid',
+      interviewer,
+      participant,
       transport: () => ({ interviewer: appFetch, participant: appFetch }),
     },
-    keys: () => ({ interviewer: key(interviewer), participant: key(participant) }),
   };
 }
 
-function write(run: RunRecord, out: string): string[] {
-  mkdirSync(out, { recursive: true });
-  const written = [join(out, 'run.json'), join(out, 'index.md')];
-  writeFileSync(written[0], `${JSON.stringify(run, null, 2)}\n`);
-  writeFileSync(written[1], renderIndex(run));
-  for (const conversation of run.conversations) {
-    const page = join(out, pageName(run, conversation));
-    writeFileSync(page, renderConversation(run, conversation));
-    written.push(page);
-  }
-  const baseline = env.EVAL_BASELINE?.trim();
-  if (baseline) {
-    const page = join(out, 'comparison.md');
-    writeFileSync(page, renderComparison(JSON.parse(readFileSync(baseline, 'utf8')) as RunRecord, run));
-    written.push(page);
-  }
-  return written;
+function keyStatusLine(models: readonly ModelChoice[]): string {
+  const { required, missing } = inspectRequiredKeys(models, env);
+  return missing.length === 0
+    ? `Required API keys present: ${required.join(', ')}.`
+    : `Missing required API key(s) for EVAL_GO=1: ${missing.join(', ')} (required: ${required.join(', ')}).`;
 }
 
 function summary(run: RunRecord): string {
   const lines = run.conversations.map((conversation) => {
-    const persona = run.personas.find((candidate) => candidate.id === conversation.personaId);
-    const notOk = persona ? checkConversation(conversation, persona, { followUpLimit: run.followUpLimit }).filter((check) => check.result === 'failed' || check.result === 'unknown') : [];
+    const notOk = checksOfRunConversation(run, conversation).filter((check) => check.result === 'failed' || check.result === 'unknown');
     const counts = countConversation(conversation);
     return `  ${conversation.personaId}${(run.repeats ?? 1) > 1 ? ` run ${conversation.repeat ?? 1}` : ''}: ${conversation.ending}${conversation.error ? ` (${conversation.error})` : ''}, `
       + `${counts.interviewerCalls} interviewer and ${counts.participantCalls} participant calls; `
@@ -146,20 +185,52 @@ function summary(run: RunRecord): string {
     const value = countConversation(conversation)[field];
     return sum === null || value === null ? null : sum + value;
   }, 0);
-  return [`Run ${run.label}:`, ...lines, `  tokens reported: ${total('inputTokens') ?? 'not all reported'} in, ${total('outputTokens') ?? 'not all reported'} out`].join('\n');
+  return [`Run ${run.label} (${formatModelSpec(run.interviewer)}):`, ...lines, `  tokens reported: ${total('inputTokens') ?? 'not all reported'} in, ${total('outputTokens') ?? 'not all reported'} out`].join('\n');
 }
 
-describe.skipIf(!dry && !env.EVAL_INTERVIEWER)('interview evaluation', () => {
+describe.skipIf(!dry && !env.EVAL_INTERVIEWER && !env.EVAL_MODELS)('interview evaluation', () => {
   it('interviews each persona and writes pages to read', async () => {
-    const { setup, keys } = setupFromEnv();
-    console.log(describePlan(setup));
-    if (setup.mode === 'paid' && env.EVAL_GO !== '1') {
+    const command = resolveCommand();
+    const baseline = env.EVAL_BASELINE?.trim();
+
+    if (command.kind === 'matrix') {
+      console.log(describeMatrixPlan(command.setup));
+      if (command.setup.mode === 'paid' && env.EVAL_GO !== '1') {
+        console.log(keyStatusLine(command.requiredModels));
+        console.log('Nothing was called. Set EVAL_GO=1 to make these calls.');
+        return;
+      }
+      // Verify every required provider API key upfront before running model 1.
+      const keyFor = command.setup.mode === 'dry'
+        ? () => DRY_KEYS.interviewer
+        : requireApiKeys(command.requiredModels, env);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const out = env.EVAL_OUT?.trim() || join(tmpdir(), 'oi-eval', `${stamp}-${command.setup.label}`);
+      const result = await runEvalMatrix({ ...command.setup, keyFor }, out, baseline);
+      const summaries = result.entries.map(({ run }) => summary(run)).join('\n');
+      console.log(`${summaries}\nWrote:\n${result.written.map((path) => `  ${path}`).join('\n')}`);
+      return;
+    }
+
+    console.log(describePlan(command.setup));
+    if (command.setup.mode === 'paid' && env.EVAL_GO !== '1') {
+      console.log(keyStatusLine(command.requiredModels));
       console.log('Nothing was called. Set EVAL_GO=1 to make these calls.');
       return;
     }
-    const run = await runEval({ ...setup, keys: keys() });
+    const keyFor = command.setup.mode === 'dry'
+      ? (role: 'interviewer' | 'participant') => DRY_KEYS[role]
+      : (() => {
+        const lookup = requireApiKeys(command.requiredModels, env);
+        return (role: 'interviewer' | 'participant') =>
+          lookup(role === 'interviewer' ? command.setup.interviewer : command.setup.participant);
+      })();
+    const run = await runEval({
+      ...command.setup,
+      keys: { interviewer: keyFor('interviewer'), participant: keyFor('participant') },
+    });
     const out = env.EVAL_OUT?.trim() || join(tmpdir(), 'oi-eval', `${run.createdAt.replace(/[:.]/g, '-')}-${run.label}`);
-    const written = write(run, out);
+    const written = writeRunPages(run, out, baseline);
     console.log(`${summary(run)}\nWrote:\n${written.map((path) => `  ${path}`).join('\n')}`);
   });
 });

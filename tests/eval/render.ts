@@ -29,12 +29,19 @@ export function pageName(run: RunRecord, conversation: ConversationRecord): stri
   return repeatsOf(run) > 1 ? `${conversation.personaId}-${conversation.repeat ?? 1}.md` : `${conversation.personaId}.md`;
 }
 
-function checksOf(run: RunRecord, conversation: ConversationRecord): Check[] {
-  return checkConversation(conversation, persona(run, conversation.personaId), { followUpLimit: run.followUpLimit });
+function studyGuideOf(run: RunRecord) {
+  return evalStudy(run.interviewer, run.instructions, run.addedInstructions ?? null, run.guideMode ?? 'questions').guide;
+}
+
+export function checksOfRunConversation(run: RunRecord, conversation: ConversationRecord): Check[] {
+  return checkConversation(conversation, persona(run, conversation.personaId), {
+    followUpLimit: run.followUpLimit,
+    guide: studyGuideOf(run),
+  });
 }
 
 function coverageOf(run: RunRecord, conversation: ConversationRecord): GuideCoverage[] {
-  return guideCoverage(conversation, evalStudy(run.interviewer, run.instructions, run.addedInstructions ?? null, run.guideMode ?? 'questions').guide);
+  return guideCoverage(conversation, studyGuideOf(run));
 }
 
 /** Whether every closing item was asked, by what the messages said they asked, or by the record in runs that did not keep that. */
@@ -124,7 +131,7 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
     '',
     'Rough checks are text heuristics: read the turns they name before trusting them.',
     '',
-    table(['Check', 'Kind', 'Result'], checksOf(run, conversation).map((check) => [check.label, check.rough ? 'rough' : 'exact', checkText(check)])),
+    table(['Check', 'Kind', 'Result'], checksOfRunConversation(run, conversation).map((check) => [check.label, check.rough ? 'rough' : 'exact', checkText(check)])),
     '',
     '## Counts',
     '',
@@ -158,7 +165,7 @@ export function renderConversation(run: RunRecord, conversation: ConversationRec
 }
 
 function notOkText(run: RunRecord, conversation: ConversationRecord): string {
-  const notOk = checksOf(run, conversation).filter((check) => check.result !== 'ok' && check.result !== 'n/a');
+  const notOk = checksOfRunConversation(run, conversation).filter((check) => check.result !== 'ok' && check.result !== 'n/a');
   return notOk.length ? notOk.map((check) => `${check.id} ${check.result}`).join(', ') : 'none';
 }
 
@@ -182,7 +189,7 @@ function tallyRows(run: RunRecord, id: string): [string, string][] {
   const endings = new Map<string, number>();
   for (const conversation of conversations) endings.set(conversation.ending, (endings.get(conversation.ending) ?? 0) + 1);
   const outcomes = conversations.map((conversation) => momentOutcomes(conversation, who));
-  const checks = conversations.map((conversation) => checksOf(run, conversation));
+  const checks = conversations.map((conversation) => checksOfRunConversation(run, conversation));
   const counts = conversations.map(countConversation);
   return [
     ['Runs', String(n)],
@@ -291,8 +298,8 @@ export function renderComparison(a: RunRecord, b: RunRecord): string {
     if (!left || !right) continue;
     const whoA = persona(a, id);
     const whoB = persona(b, id);
-    const checksA = checksOf(a, left);
-    const checksB = checksOf(b, right);
+    const checksA = checksOfRunConversation(a, left);
+    const checksB = checksOfRunConversation(b, right);
     const countsA = countConversation(left);
     const countsB = countConversation(right);
     const outcomesA = momentOutcomes(left, whoA);

@@ -168,6 +168,18 @@ If they seem distressed, offer this information exactly as written: "[Write the 
     text: 'Use simple, everyday words and short sentences, as for a reader whose first language may not be the interview\'s. One idea per sentence. Avoid idioms, abbreviations, and technical terms. If a term from the study is unavoidable, say what you mean by it in the same sentence. Keep the participant\'s own words for anything they have named.',
   },
   { title: 'How to word questions', text: QUESTION_WORDING },
+  {
+    title: 'In-depth discovery',
+    text: 'Invite lived episodes rather than general opinions ("Walk me through the last time…"): ask what set the moment in motion, what they actually did, and what happened next. When they mention a tension, trade-off, or workaround, stay with it in their own words before opening a new thread. Let mixed feelings and unfinished thoughts stand; do not tidy ambiguity into a premature summary or press them to pick one side. Never praise answers or number your questions.',
+  },
+  {
+    title: 'Prototype observation',
+    text: 'Treat STIMULUS OBSERVATIONS and any pause, backtrack, or hesitation as neutral facts to understand, never mistakes to fix. Do not coach, rescue, explain how the prototype works, or hint where to click next, even if the participant is stuck or asks whether they are doing it right; say there is no right way and ask what they are looking for. Ask what they noticed on the screen, what they expected a step or control to do, and how what happened differed from what they expected. Never praise progress or number your questions.',
+  },
+  {
+    title: 'Workshop or sprint debrief',
+    text: 'Keep the conversation brisk and grounded in the participant\'s own part in the session or sprint. When they speak for the room ("we all felt", "everyone agreed"), ask what they personally saw or ran into first-hand. Ask for one concrete moment that worked well and one specific point of friction that got in the way, with what happened in each. Once the guide is covered, close promptly without extra rounds of probing so the debrief respects workshop time. Never praise answers or number your questions.',
+  },
 ];
 
 /** What a reading of one interview is asked to do, until the researcher writes their own. */
