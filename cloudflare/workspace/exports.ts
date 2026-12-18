@@ -23,6 +23,7 @@ import { peopleByIds } from './names';
 import { decisionOf, type DecisionRow } from './passages';
 import { memoOf, type MemoRow } from './memos';
 import { transcriptOf } from './transcript';
+import { groupedInterviewIds, runReadingModel, runStoredGroups } from './analysis';
 
 /** A malformed value is absent. */
 export function decodeAggregateJson(raw: string, studyId: string): StoredAggregateSynthesis | null {
@@ -327,7 +328,7 @@ function computeStudyExportSnapshot(ws: WorkspaceContext, studyId: string): stri
   feed(
     'imported_turns',
     sql.exec(
-      `SELECT t.interview_id, t.seq, t.role, t.speaker, COALESCE(octet_length(t.text), -1) AS t_bytes,
+      `SELECT t.interview_id, t.seq, t.role, t.speaker, t.offset_ms, COALESCE(octet_length(t.text), -1) AS t_bytes,
               substr(t.text, 1, 128) AS t_head, substr(t.text, -128) AS t_tail
          FROM imported_turns t
          JOIN imported_interviews imp ON imp.interview_id = t.interview_id
@@ -393,6 +394,7 @@ function exportCrossCaseOfRow(sql: SqlStorage, row: CrossCaseSqlRow, fallbackRev
   const raw = JSON.parse(row.reading_json) as CrossCaseReading;
   const sourceRows = sql
     .exec<{
+      ord: number;
       interview_id: string;
       passage_id: string | null;
       text: string | null;
@@ -401,7 +403,7 @@ function exportCrossCaseOfRow(sql: SqlStorage, row: CrossCaseSqlRow, fallbackRev
       span_turn: number | null;
       live_text: string | null;
     }>(
-      `SELECT s.interview_id, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn, p.text AS live_text
+      `SELECT s.ord, s.interview_id, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn, p.text AS live_text
          FROM run_sources s
          LEFT JOIN passages p ON p.id = s.passage_id AND p.interview_id = s.interview_id
         WHERE s.run_id = ?
@@ -457,12 +459,26 @@ function exportCrossCaseOfRow(sql: SqlStorage, row: CrossCaseSqlRow, fallbackRev
   };
 
   const model = parseModelChoice(row.model_json);
+  const readingModel = runReadingModel(row.model_json);
+  const storedGroups = runStoredGroups(row.model_json);
+  const groupedIds = storedGroups ? groupedInterviewIds(storedGroups, sourceRows) : undefined;
   return {
     reading,
     sources,
     passages,
     specRevision: row.spec_revision ?? fallbackRevision,
     ...(model ? { model } : {}),
+    ...(readingModel ? { readingModel } : {}),
+    ...(storedGroups && groupedIds
+      ? {
+          groups: storedGroups.map((group, index) => ({
+            id: group.id,
+            label: group.label,
+            interviewIds: groupedIds[index],
+            originalCount: group.originalCount,
+          })),
+        }
+      : {}),
     execution: parseRunExecution(row.terminal_receipt_json),
     completedAt: row.terminal_at,
     deletedInterviews: deletedInterviewsOf(row.model_json, sources.length),
@@ -559,9 +575,44 @@ function requiresV7ExportReader(sql: SqlStorage, studyId: string): boolean {
   );
 }
 
+/**
+ * Whether `studyId` holds Schema 8 fields (`imported_turns.offset_ms` or a cross-case run's
+ * `groups` / `readingModel`) that a caller without `v8: true` would omit from the export.
+ */
+function requiresV8ExportReader(sql: SqlStorage, studyId: string): boolean {
+  if (
+    sql
+      .exec(
+        `SELECT 1 FROM imported_turns t
+           JOIN imported_interviews imp ON imp.interview_id = t.interview_id
+          WHERE imp.study_id = ? AND t.offset_ms IS NOT NULL
+          LIMIT 1`,
+        studyId,
+      )
+      .toArray().length > 0
+  ) {
+    return true;
+  }
+  return (
+    sql
+      .exec(
+        `SELECT 1 FROM analysis_runs
+          WHERE study_id = ?
+            AND json_valid(model_json)
+            AND (json_extract(model_json, '$.groups') IS NOT NULL OR json_extract(model_json, '$.readingModel') IS NOT NULL)
+          LIMIT 1`,
+        studyId,
+      )
+      .toArray().length > 0
+  );
+}
+
 export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, input) => {
   if (!STUDY_ID.test(input.studyId)) return { status: 'invalid' };
   if (input.v7 !== undefined && typeof input.v7 !== 'boolean') {
+    return { status: 'invalid' };
+  }
+  if (input.v8 !== undefined && typeof input.v8 !== 'boolean') {
     return { status: 'invalid' };
   }
   if (input.expectedSnapshot !== undefined && !isValidSnapshot(input.expectedSnapshot)) {
@@ -594,6 +645,9 @@ export const readExportStudy: ResearcherStep<'readExportStudy'> = (ws, _grant, i
 
   const { sql } = ws;
   if (!input.v7 && requiresV7ExportReader(sql, input.studyId)) {
+    return { status: 'unavailable' };
+  }
+  if (!input.v8 && requiresV8ExportReader(sql, input.studyId)) {
     return { status: 'unavailable' };
   }
   const snapshot = computeStudyExportSnapshot(ws, input.studyId);
@@ -1132,8 +1186,9 @@ function buildBoundedInterviewSlice(
           role: 'participant' | 'interviewer';
           speaker: string | null;
           text: string;
+          offset_ms: number | null;
         }>(
-          `SELECT seq, role, speaker, text
+          `SELECT seq, role, speaker, text, offset_ms
              FROM imported_turns
             WHERE interview_id = ?
             ORDER BY seq ASC
@@ -1141,7 +1196,10 @@ function buildBoundedInterviewSlice(
           row.id,
           turnOffset,
         )) {
-          const turnBytes = utf8Bytes(turnRow.text) + (turnRow.speaker ? utf8Bytes(turnRow.speaker) : 0) + 96;
+          const turnBytes = utf8Bytes(turnRow.text)
+            + (turnRow.speaker ? utf8Bytes(turnRow.speaker) : 0)
+            + (turnRow.offset_ms !== null ? 32 : 0)
+            + 96;
           if (madeProgress && usedBytes + turnBytes > byteBudget) {
             stopped = true;
             exhaustedTurns = false;
@@ -1152,6 +1210,7 @@ function buildBoundedInterviewSlice(
             role: turnRow.role,
             text: turnRow.text,
             speaker: turnRow.speaker,
+            offsetMs: turnRow.offset_ms ?? null,
           });
           usedBytes += turnBytes;
           madeProgress = true;
@@ -1376,6 +1435,9 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
   if (input.v7 !== undefined && typeof input.v7 !== 'boolean') {
     return { status: 'invalid' };
   }
+  if (input.v8 !== undefined && typeof input.v8 !== 'boolean') {
+    return { status: 'invalid' };
+  }
   if (input.cursor !== null && (!Number.isSafeInteger(input.cursor) || input.cursor < 0)) {
     return { status: 'invalid' };
   }
@@ -1392,6 +1454,9 @@ export const readExportInterviews: ResearcherStep<'readExportInterviews'> = (ws,
 
   const { sql } = ws;
   if (!input.v7 && requiresV7ExportReader(sql, input.studyId)) {
+    return { status: 'unavailable' };
+  }
+  if (!input.v8 && requiresV8ExportReader(sql, input.studyId)) {
     return { status: 'unavailable' };
   }
 

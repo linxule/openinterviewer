@@ -195,6 +195,7 @@ describe('6.0 single-interview readings', () => {
         generation: 1,
         specRevision: 1,
         state: 'complete',
+        model: { provider: 'gemini', model: 'gemini-4-carbon' },
         execution: {
           release: expect.any(String),
           model: 'claude-sonnet-4-6-20260901',
@@ -364,6 +365,115 @@ describe('6.0 single-interview readings', () => {
       }),
     ).toEqual({ status: 'limited', retryAfterSeconds: expect.any(Number) });
 
+    await assertCleanReferences();
+  });
+
+  it('honors an explicit reading model in model_json and RunInput model, refuses mismatched active models as state-changed without receipts, and returns model on listReadings', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-mm-1', [{ i: 'What changed?' }, { p: 'We changed the handoff sheet.' }], { number: 1 });
+    const modelA = { provider: 'openai', model: 'gpt-6.1-sol' } as const;
+    const modelB = { provider: 'claude', model: 'claude-sonnet-5' } as const;
+
+    const windowsBefore = await count('budget_windows');
+    for (const [idx, badModel] of [
+      { provider: 'not-a-provider', model: 'x' },
+      { provider: 'openai', model: '' },
+      { provider: 'openrouter', model: 'missing-vendor-slash' },
+      null,
+    ].entries()) {
+      expect(await stub.requestReading({
+        actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 0, model: badModel as never,
+        idempotencyKey: `mm_bad_model_key_${idx}_000001`, budget: BUDGET, now: T0 + idx,
+      })).toEqual({ status: 'invalid' });
+    }
+    expect(await count('budget_windows')).toBe(windowsBefore);
+    expect(await count('analysis_runs')).toBe(0);
+
+    const req1 = await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 0, model: modelA,
+      idempotencyKey: 'mm_read_model_a_key_000001', budget: BUDGET, now: T0 + 10,
+    });
+    expect(req1).toMatchObject({ status: 'accepted', generation: 1 });
+    if (req1.status !== 'accepted') throw new Error('expected accepted');
+    expect(await sql<{ fingerprint: string }>(
+      `SELECT fingerprint FROM idempotency_receipts WHERE operation_family = 'reading-request' AND target_id = 'int-mm-1'`,
+    )).toEqual([{ fingerprint: `0:${modelA.provider}:${modelA.model}` }]);
+
+    // Replay of the exact model-keyed fingerprint returns accepted.
+    expect(await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 0, model: modelA,
+      idempotencyKey: 'mm_read_model_a_key_000001', budget: BUDGET, now: T0 + 11,
+    })).toEqual(req1);
+    // The same key with a different fingerprint (omitted model -> legacy String(generation)) is refused by the receipt.
+    expect(await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 0,
+      idempotencyKey: 'mm_read_model_a_key_000001', budget: BUDGET, now: T0 + 11,
+    })).toEqual({ status: 'invalid' });
+
+    // Active run with modelA: same model -> existing; different modelB -> state-changed and NO conflicting receipt.
+    expect(await stub.requestReading({
+      actor: OWNER, interviewId: 'int-mm-1', expectedGeneration: 0, model: modelA,
+      idempotencyKey: 'mm_read_model_a_other_key_01', budget: BUDGET, now: T0 + 12,
+    })).toEqual({ status: 'existing', runId: req1.runId, generation: 1 });
+    expect(await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 1, model: modelB,
+      idempotencyKey: 'mm_read_model_b_conflict_01', budget: BUDGET, now: T0 + 13,
+    })).toEqual({ status: 'state-changed' });
+    expect(await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 1, model: modelA,
+      idempotencyKey: 'mm_read_model_b_conflict_01', budget: BUDGET, now: T0 + 14,
+    })).toEqual({ status: 'existing', runId: req1.runId, generation: 1 });
+
+    // Completing generation 1 calls the provider with modelA (buildRunInput overlay from model_json).
+    const provA = installProviderFixture({
+      kind: 'success',
+      servedModel: 'gpt-6.1-sol-served',
+      synthesis: {
+        summary: 'Summary A',
+        passages: [{ turn: 2, quote: 'changed the handoff', codeId: CODE.id, proposedCode: null, reason: 'From A.' }],
+      },
+    });
+    await makeDueNow(req1.runId);
+    await deliver([await dispatchNextRun()]);
+    expect(provA.requests).toHaveLength(1);
+    expect(provA.requests[0].body).toMatchObject({ model: modelA.model });
+
+    const req2 = await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 1, model: modelB,
+      idempotencyKey: 'mm_read_model_b_key_000002', budget: BUDGET, now: T0 + 20,
+    });
+    expect(req2).toMatchObject({ status: 'accepted', generation: 2 });
+    if (req2.status !== 'accepted') throw new Error('expected generation 2 accepted');
+    const provB = installProviderFixture({
+      kind: 'success',
+      servedModel: 'claude-sonnet-5-served',
+      synthesis: {
+        summary: 'Summary B',
+        passages: [{ turn: 2, quote: 'handoff sheet', codeId: OTHER_CODE.id, proposedCode: null, reason: 'From B.' }],
+      },
+    });
+    await makeDueNow(req2.runId);
+    await deliver([await dispatchNextRun()]);
+    expect(provB.requests).toHaveLength(1);
+    expect(JSON.stringify(provB.requests[0].body)).toContain(modelB.model);
+
+    const listed = await stub.listReadings({ actor: EDITOR, interviewId: 'int-mm-1' });
+    if (listed.status !== 'readings') throw new Error('expected readings');
+    expect(listed.readings.map((row) => ({ generation: row.generation, model: row.model, state: row.state }))).toEqual([
+      { generation: 1, model: modelA, state: 'complete' },
+      { generation: 2, model: modelB, state: 'complete' },
+    ]);
+
+    // Legacy omitted-model request keeps legacy fingerprint String(expectedGeneration).
+    const legacyReq = await stub.requestReading({
+      actor: EDITOR, interviewId: 'int-mm-1', expectedGeneration: 2,
+      idempotencyKey: 'mm_read_legacy_model_key_03', budget: BUDGET, now: T0 + 30,
+    });
+    expect(legacyReq).toMatchObject({ status: 'accepted', generation: 3 });
+    expect(await sql<{ fingerprint: string }>(
+      `SELECT fingerprint FROM idempotency_receipts WHERE operation_family = 'reading-request' AND key_digest LIKE ?`,
+      '%mm_read_legacy_model_key_03',
+    )).toEqual([{ fingerprint: '2' }]);
     await assertCleanReferences();
   });
 
@@ -822,6 +932,308 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     if (reqBAfter.status === 'accepted') {
       expect(reqBAfter.runId).not.toBe(reqA.runId);
     }
+    await assertCleanReferences();
+  });
+
+  it('lenses cross-case by readingModel, carries set-code and person passages, and refuses unread-by-model before charging budget', async () => {
+    const stub = workspaceStub();
+    const lensA = { provider: 'openai', model: 'gpt-6.1-sol' } as const;
+    const lensB = { provider: 'claude', model: 'claude-sonnet-5' } as const;
+    await seedCleanInterview('int-lens-a', [{ i: 'Q A?' }, { p: 'Alpha lens words appear here.' }], { number: 1 });
+    await seedCleanInterview('int-lens-b', [{ i: 'Q B?' }, { p: 'Beta lens words differ here.' }], { number: 2 });
+
+    let seq = 0;
+    const runModelReading = async (interviewId: string, expectedGeneration: number, model: typeof lensA | typeof lensB, quote: string) => {
+      seq += 1;
+      const req = await stub.requestReading({
+        actor: EDITOR, interviewId, expectedGeneration, model,
+        idempotencyKey: `lens_reading_key_${String(seq).padStart(4, '0')}`, budget: BUDGET, now: T0 + seq,
+      });
+      if (req.status !== 'accepted') throw new Error(`expected reading accepted, got ${req.status}`);
+      installProviderFixture({
+        kind: 'success',
+        servedModel: `${model.model}-served`,
+        synthesis: { summary: `Read by ${model.model}`, passages: [{ turn: 2, quote, codeId: CODE.id, proposedCode: null, reason: 'Lens.' }] },
+      });
+      await makeDueNow(req.runId);
+      const delivered = await deliver([await dispatchNextRun()]);
+      expect(delivered.explicitAcks).toHaveLength(1);
+    };
+    const completeCrossCaseDirectly = async (runId: string, nonce: string, supportsGroups?: true) => {
+      const claimed = await stub.claimRun({
+        runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: nonce, now: Date.now(),
+        ...(supportsGroups ? { supportsGroups } : {}),
+      });
+      expect(claimed.status).toBe('claimed');
+      expect(await stub.startRun({
+        runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: nonce, requiredRemainingMs: 1_000, now: Date.now(),
+      })).toMatchObject({ status: 'started' });
+      expect(await stub.settleRun({
+        runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: nonce, now: Date.now(),
+        outcome: {
+          kind: 'crossCase',
+          reading: { patterns: [], divergences: [], limitations: [] },
+          execution: { release: '6.5.0-test', model: 'served-cross', routedProvider: null },
+        },
+      })).toMatchObject({ status: 'written' });
+    };
+
+    await runModelReading('int-lens-a', 0, lensA, 'Alpha lens words');
+    await runModelReading('int-lens-a', 1, lensB, 'words appear here');
+    await runModelReading('int-lens-b', 0, lensA, 'Beta lens words');
+
+    const listA = await stub.listReadings({ actor: EDITOR, interviewId: 'int-lens-a' });
+    const listB = await stub.listReadings({ actor: EDITOR, interviewId: 'int-lens-b' });
+    if (listA.status !== 'readings' || listB.status !== 'readings') throw new Error('expected readings');
+    const aByLensA = listA.readings.find((r) => r.generation === 1)?.id;
+    const aByLensB = listA.readings.find((r) => r.generation === 2)?.id;
+    const bModelPassage = listB.passages.find((p) => p.source === 'reading');
+    if (!aByLensA || !aByLensB || !bModelPassage) throw new Error('missing reading passages');
+
+    // Unread-by-model guard: int-lens-b has no lensB reading and no human/kept passages -> unread-by-model before budget.
+    const windowsBefore = await count('budget_windows');
+    const runsBefore = await count('analysis_runs');
+    expect(await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: ['int-lens-b'], readingModel: lensB,
+      idempotencyKey: 'lens_unread_cc_key_00000001', budget: BUDGET, now: T0 + 50,
+    })).toEqual({ status: 'unread-by-model', interviewIds: ['int-lens-b'] });
+    expect(await count('budget_windows')).toBe(windowsBefore);
+    expect(await count('analysis_runs')).toBe(runsBefore);
+
+    // Keeping one of int-lens-b's lensA passages via set-code carries it into lensB's effective passages.
+    const addedStudyCode = await stub.addCode({
+      actor: OWNER, studyId: STUDY, label: 'Recoded handoff', definition: 'Kept under a new code.', now: T0 + 50,
+    });
+    if (addedStudyCode.status !== 'added') throw new Error('expected code added');
+    const recodeId = addedStudyCode.code.id;
+    expect(await stub.setDecision({
+      actor: EDITOR,
+      target: { kind: 'passage', passageId: bModelPassage.id },
+      change: { kind: 'set-code', code: { codeId: recodeId } },
+      expectedVersion: 0,
+      now: T0 + 51,
+    })).toEqual({ status: 'saved', version: 1 });
+
+    const carriedReq = await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: ['int-lens-b'], readingModel: lensB,
+      idempotencyKey: 'lens_carried_cc_key_0000001', budget: BUDGET, now: T0 + 52,
+    });
+    expect(carriedReq).toMatchObject({ status: 'accepted' });
+    if (carriedReq.status !== 'accepted') throw new Error('expected carried accepted');
+    expect(await sql('SELECT passage_id, code_id FROM run_sources WHERE run_id = ? ORDER BY ord', carriedReq.runId))
+      .toEqual([{ passage_id: bModelPassage.id, code_id: recodeId }]);
+    const carriedModel = await sql<{ model_json: string }>('SELECT model_json FROM analysis_runs WHERE id = ?', carriedReq.runId);
+    expect(JSON.parse(carriedModel[0].model_json)).toMatchObject({ readingModel: lensB, model: 'gemini-4-carbon' });
+
+    // A readingModel-only run has no groups, so claimRun without supportsGroups still claims it.
+    await completeCrossCaseDirectly(carriedReq.runId, 'nonce_lens_carried_0001');
+
+    // Lens on int-lens-a selects only that model's reading passages (pA from lensA vs lensB).
+    const lensACc = await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: ['int-lens-a'], readingModel: lensA,
+      idempotencyKey: 'lens_pin_cc_key_a_00000001', budget: BUDGET, now: T0 + 60,
+    });
+    if (lensACc.status !== 'accepted') throw new Error('expected lensA cross-case accepted');
+    const sourceRows = await sql<{ passage_id: string | null }>(
+      'SELECT passage_id FROM run_sources WHERE run_id = ? ORDER BY ord', lensACc.runId,
+    );
+    const expectedAIds = listA.passages
+      .filter((p) => p.source === 'reading' && p.readingId === aByLensA)
+      .map((p) => p.id);
+    expect(sourceRows.map((row) => row.passage_id)).toEqual(expectedAIds);
+    expect(sourceRows.map((row) => row.passage_id)).not.toContain(
+      listA.passages.find((p) => p.source === 'reading' && p.readingId === aByLensB)?.id,
+    );
+    await completeCrossCaseDirectly(lensACc.runId, 'nonce_lens_pin_a_000001');
+    await assertCleanReferences();
+  });
+
+  it('stores grouped cross-case groups as ordinals, guards claimRun supportsGroups and active sameInput, and reconstructs surviving groups after deletion', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-grp-1', [{ i: 'Q1?' }, { p: 'Group one participant words here.' }], { number: 1 });
+    await seedCleanInterview('int-grp-2', [{ i: 'Q2?' }, { p: 'Group two participant words here.' }], { number: 2 });
+    await seedCleanInterview('int-grp-3', [{ i: 'Q3?' }, { p: 'Group three participant words here.' }], { number: 3 });
+    await seedCleanInterview('int-grp-4', [{ i: 'Q4?' }, { p: 'Group four participant words here.' }], { number: 4 });
+
+    for (const [id, span] of [
+      ['int-grp-1', { turn: 2, start: 0, end: 10 }],
+      ['int-grp-3', { turn: 2, start: 0, end: 10 }],
+      ['int-grp-2', { turn: 2, start: 0, end: 10 }],
+      ['int-grp-2', { turn: 2, start: 12, end: 20 }],
+      ['int-grp-4', { turn: 2, start: 0, end: 10 }],
+    ] as const) {
+      expect(await stub.addPassage({ actor: OWNER, interviewId: id, span, code: { codeId: CODE.id }, now: T0 })).toMatchObject({ status: 'added' });
+    }
+
+    // Validation: groups must partition wantedIds; invalid model/readingModel rejected before budget.
+    const windowsBefore = await count('budget_windows');
+    const groups = [
+      { id: 'grp-b', label: 'Group B', interviewIds: ['int-grp-3', 'int-grp-1'] },
+      { id: 'grp-a', label: 'Group A', interviewIds: ['int-grp-2', 'int-grp-4'] },
+    ];
+    const allIds = ['int-grp-1', 'int-grp-2', 'int-grp-3', 'int-grp-4'];
+    const ccModel = { provider: 'openai', model: 'gpt-6.1-sol' } as const;
+    const lens = { provider: 'claude', model: 'claude-sonnet-5' } as const;
+    expect(await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: allIds, groups: [groups[0]],
+      idempotencyKey: 'grp_invalid_one_group_key_1', budget: BUDGET, now: T0 + 1,
+    })).toEqual({ status: 'invalid' });
+    expect(await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: allIds,
+      groups: [groups[0], { id: 'grp-x', label: 'Extra', interviewIds: ['int-grp-1'] }],
+      idempotencyKey: 'grp_invalid_not_disjoint_2', budget: BUDGET, now: T0 + 2,
+    })).toEqual({ status: 'invalid' });
+    expect(await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: allIds, model: { provider: 'openrouter', model: 'bad' },
+      idempotencyKey: 'grp_invalid_model_key_00003', budget: BUDGET, now: T0 + 3,
+    })).toEqual({ status: 'invalid' });
+    expect(await count('budget_windows')).toBe(windowsBefore);
+
+    // readingModel is explicit (lens): every interview is unread by lens but holds person passages -> allowed.
+    const req = await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: allIds, groups, model: ccModel, readingModel: lens,
+      idempotencyKey: 'grp_cc_valid_groups_key_0001', budget: BUDGET, now: T0 + 10,
+    });
+    expect(req).toMatchObject({ status: 'accepted' });
+    if (req.status !== 'accepted') throw new Error('expected grouped cross-case accepted');
+    const runId = req.runId;
+
+    // Group order in run_sources: grp-b (int-grp-1 then int-grp-3), then grp-a (int-grp-2 twice then int-grp-4).
+    const orderedSources = await sql<{ ord: number; interview_id: string }>(
+      'SELECT ord, interview_id FROM run_sources WHERE run_id = ? ORDER BY ord', runId,
+    );
+    expect(orderedSources.map((row) => [row.ord, row.interview_id])).toEqual([
+      [0, 'int-grp-1'],
+      [1, 'int-grp-3'],
+      [2, 'int-grp-2'],
+      [3, 'int-grp-2'],
+      [4, 'int-grp-4'],
+    ]);
+
+    const storedModelJsonRows = await sql<{ model_json: string }>('SELECT model_json FROM analysis_runs WHERE id = ?', runId);
+    const modelJson = storedModelJsonRows[0].model_json;
+    expect(JSON.parse(modelJson)).toMatchObject({
+      provider: ccModel.provider,
+      model: ccModel.model,
+      sourceInterviews: 4,
+      deletedInterviews: 0,
+      readingModel: lens,
+      groups: [
+        { id: 'grp-b', label: 'Group B', firstOrd: 0, originalCount: 2 },
+        { id: 'grp-a', label: 'Group A', firstOrd: 2, originalCount: 2 },
+      ],
+    });
+    // Zero interview ids stored inside model_json.
+    expect(modelJson).not.toContain('int-grp-');
+
+    // Active run status exposes model, readingModel and group summaries (id/label/originalCount, no interviewIds).
+    const during = await stub.listCrossCaseReadings({ actor: READER, studyId: STUDY });
+    if (during.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    expect(during.runs).toEqual([
+      {
+        runId,
+        specRevision: 1,
+        state: 'pending',
+        allocatedAt: expect.any(Number),
+        model: ccModel,
+        readingModel: lens,
+        groups: [
+          { id: 'grp-b', label: 'Group B', originalCount: 2 },
+          { id: 'grp-a', label: 'Group A', originalCount: 2 },
+        ],
+      },
+    ]);
+
+    // Old consumer without supportsGroups is refused with unavailable BEFORE any lease is granted.
+    expect(await stub.claimRun({
+      runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: 'nonce_old_grouped_cc_0001', now: Date.now(),
+    })).toEqual({ status: 'unavailable' });
+    expect(await sql('SELECT state, claim_nonce FROM analysis_runs WHERE id = ?', runId)).toEqual([
+      { state: 'pending', claim_nonce: null },
+    ]);
+
+    // sameInput compares effective model, readingModel and storedGroups: mismatches return busy and charge nothing.
+    const windowsBeforeBusy = await count('budget_windows');
+    const baseActiveReq = {
+      actor: EDITOR, studyId: STUDY, interviewIds: allIds, groups, readingModel: lens, budget: BUDGET,
+    };
+    expect(await stub.requestCrossCase({
+      ...baseActiveReq, model: ccModel, idempotencyKey: 'grp_cc_same_input_key_00001', now: T0 + 11,
+    })).toEqual({ status: 'existing', runId });
+    expect(await stub.requestCrossCase({
+      ...baseActiveReq, model: { provider: 'openai', model: 'gpt-6.1-mini' },
+      idempotencyKey: 'grp_cc_diff_model_key_000001', now: T0 + 12,
+    })).toEqual({ status: 'busy' });
+    expect(await stub.requestCrossCase({
+      actor: EDITOR, studyId: STUDY, interviewIds: allIds, groups, model: ccModel,
+      idempotencyKey: 'grp_cc_no_lens_key_00000001', budget: BUDGET, now: T0 + 13,
+    })).toEqual({ status: 'busy' });
+    expect(await stub.requestCrossCase({
+      ...baseActiveReq, groups: [groups[1], groups[0]], model: ccModel,
+      idempotencyKey: 'grp_cc_swapped_groups_00001', now: T0 + 14,
+    })).toEqual({ status: 'busy' });
+    expect(await count('budget_windows')).toBe(windowsBeforeBusy);
+
+    // supportsGroups: true claims and projects groups + interviewNumbers in group order, plus RunInput model/lens.
+    const nonce = 'nonce_new_grouped_cc_00001';
+    const claimed = await stub.claimRun({
+      runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: nonce, supportsGroups: true, now: Date.now(),
+    });
+    expect(claimed.status).toBe('claimed');
+    if (claimed.status !== 'claimed' || claimed.input.kind !== 'crossCase') throw new Error('expected crossCase RunInput');
+    expect(claimed.input.groups).toEqual([
+      { id: 'grp-b', label: 'Group B', interviewNumbers: [1, 3] },
+      { id: 'grp-a', label: 'Group A', interviewNumbers: [2, 4] },
+    ]);
+    expect(claimed.input.interviews.map((entry) => entry.number)).toEqual([1, 3, 2, 4]);
+    expect(claimed.input.readingModel).toEqual(lens);
+    expect(claimed.input.protocol.models.crossCase).toEqual(ccModel);
+
+    expect(await stub.startRun({
+      runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: nonce, requiredRemainingMs: 1_000, now: Date.now(),
+    })).toMatchObject({ status: 'started' });
+    expect(await stub.settleRun({
+      runId, recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH, claimNonce: nonce, now: Date.now(),
+      outcome: {
+        kind: 'crossCase',
+        reading: { patterns: [], divergences: [], limitations: [] },
+        execution: { release: '6.5.0-test', model: 'gpt-6.1-sol-served', routedProvider: null },
+      },
+    })).toMatchObject({ status: 'written' });
+
+    const completed = await stub.listCrossCaseReadings({ actor: READER, studyId: STUDY });
+    if (completed.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    expect(completed.runs).toEqual([]);
+    expect(completed.readings[0].groups).toEqual([
+      { id: 'grp-b', label: 'Group B', interviewIds: ['int-grp-1', 'int-grp-3'], originalCount: 2 },
+      { id: 'grp-a', label: 'Group A', interviewIds: ['int-grp-2', 'int-grp-4'], originalCount: 2 },
+    ]);
+    expect(completed.readings[0].model).toEqual(ccModel);
+    expect(completed.readings[0].readingModel).toEqual(lens);
+
+    // Callers without v8: true fail closed on a study holding groups/readingModel in analysis_runs.model_json.
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true, v7: true })).toEqual({ status: 'unavailable' });
+    expect(await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true, v7: true }))
+      .toEqual({ status: 'unavailable' });
+
+    // Delete the first interview of each group: remaining s.ord values are 1 (int-grp-3) and 4 (int-grp-4),
+    // which still land in grp-b [0, 2) and grp-a [2, ...) via firstOrd rather than positional index.
+    expect(await stub.deleteInterview({ actor: EDITOR, interviewId: 'int-grp-1', now: T0 + 100 })).toEqual({ status: 'deleted' });
+    expect(await stub.deleteInterview({ actor: EDITOR, interviewId: 'int-grp-2', now: T0 + 101 })).toEqual({ status: 'deleted' });
+
+    const afterDelete = await stub.listCrossCaseReadings({ actor: READER, studyId: STUDY });
+    if (afterDelete.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    expect(afterDelete.readings[0].groups).toEqual([
+      { id: 'grp-b', label: 'Group B', interviewIds: ['int-grp-3'], originalCount: 2 },
+      { id: 'grp-a', label: 'Group A', interviewIds: ['int-grp-4'], originalCount: 2 },
+    ]);
+    expect(afterDelete.readings[0].deletedInterviews).toBe(2);
+
+    const exportedStudy = await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true, v7: true, v8: true });
+    if (exportedStudy.status !== 'found') throw new Error('expected v8 found export');
+    expect(exportedStudy.crossCase[0].groups).toEqual(afterDelete.readings[0].groups);
+    expect(exportedStudy.crossCase[0].model).toEqual(ccModel);
+    expect(exportedStudy.crossCase[0].readingModel).toEqual(lens);
     await assertCleanReferences();
   });
 

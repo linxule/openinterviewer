@@ -176,17 +176,45 @@ describe('the 6.0 storage client', () => {
     expect(await nonArray.methods.listLinks({ actor, studyId: 's', now: T0 }))
       .toEqual({ status: 'unavailable' });
 
-    // Deploy skew: an older Schema 6 Durable Object returning `readInterview` without `people` normalizes `people` to `[]`.
-    const oldDoRead = scripted(() => ({
-      status: 'found',
-      interview: { id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0 },
-      transcript: { kind: 'turns', revision: 1, language: 'en', turns: [] },
-    }));
+    // Deploy skew: an older Durable Object omitting `people`, `revision` or `link` normalizes `people` to `[]` and `revision`/`link` to `null`.
+    const oldDoRead = scripted((_method, input) => {
+      if ('number' in input) {
+        return {
+          status: 'found',
+          interview: { id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0 },
+          transcript: { kind: 'turns', revision: 1, language: 'en', turns: [] },
+        };
+      }
+      return {
+        status: 'interviews',
+        interviews: [{ id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0 }],
+      };
+    });
     expect(await oldDoRead.methods.readInterview({ actor, studyId: 's', number: 1 })).toEqual({
       status: 'found',
-      interview: { id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0 },
+      interview: { id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0, revision: null, link: null },
       transcript: { kind: 'turns', revision: 1, language: 'en', turns: [] },
       people: [],
+    });
+    expect(await oldDoRead.methods.listInterviews({ actor, studyId: 's' })).toEqual({
+      status: 'interviews',
+      interviews: [{ id: 'iv-1', studyId: 's', number: 1, ended: null, completedAt: T0, revision: null, link: null }],
+    });
+    const oldDoReadings = scripted(() => ({
+      status: 'readings',
+      readings: [{
+        id: 'rd-1', interviewId: 'i', runId: 'run-1', summary: 'S', generation: 1, specRevision: 1, state: 'complete',
+        execution: null, completedAt: T0,
+      }],
+      passages: [], decisions: [], people: [],
+    }));
+    expect(await oldDoReadings.methods.listReadings({ actor, interviewId: 'i' })).toEqual({
+      status: 'readings',
+      readings: [{
+        id: 'rd-1', interviewId: 'i', runId: 'run-1', summary: 'S', generation: 1, specRevision: 1, state: 'complete',
+        model: undefined, execution: null, completedAt: T0,
+      }],
+      passages: [], decisions: [], people: [],
     });
   });
 

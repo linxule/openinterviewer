@@ -133,6 +133,7 @@ export async function* iterateStudyExportPages(
       expectedSnapshot: snapshot,
       paged: true,
       v7: true,
+      v8: true,
       ...(partCursor ? { partCursor } : {}),
     });
     if (reply.status === 'changed' || reply.status === 'not-found' || reply.status === 'forbidden') {
@@ -239,7 +240,7 @@ export async function verifyStudySnapshot(
   studyId: string,
   snapshot: string,
 ): Promise<void> {
-  const reply = await port.readExportStudy({ actor, studyId, expectedSnapshot: snapshot, verifyOnly: true, v7: true });
+  const reply = await port.readExportStudy({ actor, studyId, expectedSnapshot: snapshot, verifyOnly: true, v7: true, v8: true });
   if (reply.status === 'changed' || reply.status === 'not-found' || reply.status === 'forbidden') {
     throw new ExportSnapshotChangedError();
   }
@@ -624,7 +625,7 @@ async function* projectStudies(
   snapshots: Map<string, string>,
 ) {
   for (const studyId of prepared.studyIds) {
-    const found = await port.readExportStudy({ actor, studyId, v7: true });
+    const found = await port.readExportStudy({ actor, studyId, v7: true, v8: true });
     if (found.status === 'changed' || found.status === 'not-found' || found.status === 'forbidden') throw new ExportSnapshotChangedError();
     if (found.status !== 'found') throw new ExportStorageUnavailableError();
     if (found.study.projectId !== prepared.project.id || found.study.id !== studyId) throw new ExportSnapshotChangedError();

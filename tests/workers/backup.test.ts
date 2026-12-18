@@ -1,7 +1,8 @@
 // Operational backup export/import and restore activation in the real
-// WorkspaceStore (Schema 6 / Backup Format 6, plus legacy Format 1..4 conversion).
+// WorkspaceStore (Schema 8 / Backup Format 8, plus legacy Format 1..7 conversion).
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { MAX_RECORDING_OFFSET_MS } from '../../src/lib/import/timestamps';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import {
   BACKUP_FAMILIES,
@@ -755,6 +756,7 @@ describe('operational backup import', () => {
         });
         rows.imported_turns.push({
           interview_id: 'iv-imp-bad', seq: 1, role: 'interviewer', speaker: 'Interviewer', text: 'Question with no participant turn.',
+          offset_ms: null,
         });
       }],
   ] as const)('finalize refuses a restore holding %s, and the workspace stays in recovery', async (_case, check, damage) => {
@@ -861,5 +863,222 @@ describe('operational backup import', () => {
       counts: expect.objectContaining({ study_stimuli: 5 }),
     });
     expect(await withSql(danglingReferences)).toEqual({});
+  });
+});
+
+
+describe('Schema 8 and Backup Format 8 recording offsets and reference checks', () => {
+  beforeEach(async () => {
+    await reset();
+  });
+
+  function seedTimedImport(sql: Sql): void {
+    sql.exec(
+      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number, session_digest, ending)
+       VALUES ('iv-timed', 's-3', NULL, NULL, ?, ?, 2, NULL, NULL)`,
+      NOW, NOW,
+    );
+    sql.exec(
+      `INSERT INTO imported_interviews (interview_id, study_id, idempotency_key, request_sha256, language, imported_at, imported_by, conducted_at, source_label)
+       VALUES ('iv-timed', 's-3', 'timed-backup-import-01', ?, 'en', ?, 'person-1', NULL, 'Timed field audio')`,
+      'b'.repeat(64), NOW,
+    );
+    const turns: Array<[number, string, string, string, number | null]> = [
+      [1, 'participant', 'Nurse P', 'Zero second words.', 0],
+      [2, 'interviewer', 'Dr Q', 'Question at fourteen thirty two.', 872_000],
+      [3, 'participant', 'Nurse P', 'Untimed closing words.', null],
+    ];
+    for (const [seq, role, speaker, text, offsetMs] of turns) {
+      sql.exec(
+        'INSERT INTO imported_turns (interview_id, seq, role, speaker, text, offset_ms) VALUES (?, ?, ?, ?, ?, ?)',
+        'iv-timed', seq, role, speaker, text, offsetMs,
+      );
+    }
+    sql.exec(`UPDATE studies SET next_interview_number = 3 WHERE id = 's-3'`);
+  }
+
+  async function restoreAll(manifest: BackupManifest, chunks: BackupChunkRecord[]) {
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    for (const chunk of chunks) {
+      expect(await importChunk(manifest, chunk)).toMatchObject({ status: 'accepted' });
+    }
+    const finalized = await importChunk(manifest, null, true);
+    return finalized;
+  }
+
+  it('Format 8 exports and restores non-null and null offset_ms and grouped explorations with zero dangling references', async () => {
+    await withSql((sql) => {
+      seedSource(sql);
+      seedTimedImport(sql);
+      const groupedAnswer = {
+        id: 'answer-grouped-backup', studyId: 's-1', question: 'Compare these two interviews in groups?',
+        scope: {
+          studyId: 's-1',
+          selection: { groups: [
+            { id: 'bg-1', label: 'First group', interviewIds: ['iv-1'] },
+            { id: 'bg-2', label: 'Second group', interviewIds: ['iv-2'] },
+          ] },
+          sources: [
+            { interviewId: 'iv-1', studyRevision: 2, contentHash: '4'.repeat(64) },
+            { interviewId: 'iv-2', studyRevision: 2, contentHash: '5'.repeat(64) },
+          ],
+          totalSaved: 2, selectedCount: 2, excludedCount: 0, unknownProfileCount: 0, pendingAnalysisCount: 0,
+          sourceFingerprint: '6'.repeat(64),
+        },
+        status: 'running', createdAt: NOW, updatedAt: NOW, requestFingerprint: '7'.repeat(64),
+      };
+      sql.exec(
+        `INSERT INTO exploration_answers (id, study_id, record_json, request_fingerprint, created_at, updated_at, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'running')`,
+        groupedAnswer.id, groupedAnswer.studyId, JSON.stringify(groupedAnswer),
+        groupedAnswer.requestFingerprint, NOW, NOW,
+      );
+    });
+    expect(await withSql(danglingReferences)).toEqual({});
+
+    const exported = await exportBackup(2);
+    const validation = await validateBackupLines(exported.lines);
+    expect(validation.status).toBe('valid');
+    if (validation.status !== 'valid') throw new Error('expected valid Format 8 backup');
+    expect(validation.manifest).toMatchObject({ formatVersion: 8, schemaVersion: 8 });
+    expect(BACKUP_FORMAT_VERSION).toBe(8);
+
+    await reset();
+    expect(await restoreAll(validation.manifest, chunksOf(exported.records))).toMatchObject({ status: 'finalized' });
+    expect(await withSql(danglingReferences)).toEqual({});
+    expect(
+      await withSql((sql) => sql.exec('SELECT seq, offset_ms FROM imported_turns WHERE interview_id = ? ORDER BY seq', 'iv-timed').toArray()),
+    ).toEqual([
+      { seq: 1, offset_ms: 0 },
+      { seq: 2, offset_ms: 872_000 },
+      { seq: 3, offset_ms: null },
+    ]);
+    const restoredGroupRow = await withSql((sql) =>
+      sql.exec<{ record_json: string }>(`SELECT record_json FROM exploration_answers WHERE id = 'answer-grouped-backup'`).one()
+    );
+    expect(JSON.parse(restoredGroupRow.record_json).scope.selection.groups).toEqual([
+      { id: 'bg-1', label: 'First group', interviewIds: ['iv-1'] },
+      { id: 'bg-2', label: 'Second group', interviewIds: ['iv-2'] },
+    ]);
+  });
+
+  it('Format 7 backup imports into Schema 8 with offset_ms defaulting to NULL and restores cleanly', async () => {
+    await withSql((sql) => {
+      seedSource(sql);
+      seedTimedImport(sql);
+    });
+    const meta = await metaRow();
+    const watermark = { maintenanceVersion: meta.maintenance_version as number, mutationSeq: meta.mutation_seq as number };
+    const rows = await withSql(familyRows);
+    const writer7 = new BackupWriter({
+      schemaVersion: 7,
+      formatVersion: 7,
+      sourceWorkspaceId: testEnv.WORKSPACE_ID,
+      exportedAt: NOW,
+      watermark,
+    });
+    const chunks7: BackupChunkRecord[] = [];
+    for (const family of BACKUP_FAMILY_NAMES) {
+      const familyRowsForFormat = family === 'imported_turns'
+        ? rows[family].map(({ offset_ms: _omitted, ...rest }) => rest)
+        : rows[family];
+      if (familyRowsForFormat.length > 0) chunks7.push(await writer7.chunk(family, familyRowsForFormat, watermark));
+    }
+    const finished7 = await writer7.finish();
+    expect(finished7.manifest.manifest).toMatchObject({ formatVersion: 7, schemaVersion: 7 });
+    const fullValidation = await validateBackupLines(
+      [...chunks7, finished7.manifest, finished7.trailer].map(encodeBackupRecord),
+    );
+    expect(fullValidation.status).toBe('valid');
+    if (fullValidation.status !== 'valid') throw new Error('expected valid Format 7 backup');
+
+    await reset();
+    expect(await restoreAll(fullValidation.manifest, chunks7)).toMatchObject({ status: 'finalized' });
+    expect(await withSql(danglingReferences)).toEqual({});
+    expect(
+      await withSql((sql) => sql.exec('SELECT seq, offset_ms FROM imported_turns WHERE interview_id = ? ORDER BY seq', 'iv-timed').toArray()),
+    ).toEqual([
+      { seq: 1, offset_ms: null },
+      { seq: 2, offset_ms: null },
+      { seq: 3, offset_ms: null },
+    ]);
+  });
+
+  it('importBackupChunk rejects out-of-range imported_turns offset_ms while accepting bounds and null', async () => {
+    const watermark = { maintenanceVersion: 1, mutationSeq: 0 };
+    const metaRowValue = {
+      singleton: 1, workspace_id: testEnv.WORKSPACE_ID, activated_epoch: OLD_EPOCH,
+      maintenance_state: 'frozen', maintenance_version: 1, mutation_seq: 0, created_at: NOW, updated_at: NOW,
+    };
+    const baseTurn = { interview_id: 'iv-offset-bound', seq: 1, role: 'participant', speaker: null, text: 'Bounded words.' };
+
+    const sendTurnsOnFreshTarget = async (rows: Array<Record<string, string | number | null>>) => {
+      await reset();
+      expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+      const writer = new BackupWriter({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        sourceWorkspaceId: testEnv.WORKSPACE_ID,
+        exportedAt: NOW,
+        watermark,
+      });
+      const metaChunk = await writer.chunk('workspace_meta', [metaRowValue], watermark);
+      await writer.chunk('imported_turns', [{ ...baseTurn, offset_ms: null }], watermark);
+      const manifest = (await writer.finish()).manifest.manifest;
+      const desc = manifest.families.find((family) => family.name === 'imported_turns')!;
+      const sha256 = await chunkChecksum(rows);
+      desc.count = rows.length;
+      desc.chunks = [{ index: 0, rows: rows.length, sha256 }];
+      expect(await importChunk(manifest, metaChunk)).toMatchObject({ status: 'accepted' });
+      return workspaceStub().importBackupChunk({
+        manifest: importManifestOf(manifest),
+        chunk: { family: 'imported_turns', index: 0, sha256, rows },
+        now: Date.now(),
+      });
+    };
+
+    for (const offset_ms of [-1, MAX_RECORDING_OFFSET_MS + 1, 1.5]) {
+      expect(await sendTurnsOnFreshTarget([{ ...baseTurn, offset_ms }])).toEqual({
+        status: 'rejected', errorClass: 'row-invalid', counts: { rows: 1, invalid: 1 },
+      });
+      expect(await withSql((sql) => sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM imported_turns').one().n)).toBe(0);
+    }
+
+    const goodRows = [
+      { ...baseTurn, seq: 1, offset_ms: 0 },
+      { ...baseTurn, seq: 2, offset_ms: MAX_RECORDING_OFFSET_MS },
+      { ...baseTurn, seq: 3, offset_ms: null },
+    ];
+    expect(await sendTurnsOnFreshTarget(goodRows)).toMatchObject({ status: 'accepted' });
+    expect(
+      await withSql((sql) => sql.exec('SELECT seq, offset_ms FROM imported_turns ORDER BY seq').toArray()),
+    ).toEqual([
+      { seq: 1, offset_ms: 0 },
+      { seq: 2, offset_ms: MAX_RECORDING_OFFSET_MS },
+      { seq: 3, offset_ms: null },
+    ]);
+  });
+
+  it('danglingReferences and restore finalize name analysis_runs.spec_revision when a run points at a missing revision', async () => {
+    await withSql(seedSource);
+    expect(await withSql(danglingReferences)).toEqual({});
+    await withSql((sql) => {
+      sql.exec(`UPDATE analysis_runs SET spec_revision = 999 WHERE id = 'run-2'`);
+    });
+    expect(await withSql(danglingReferences)).toEqual({ 'analysis_runs.spec_revision': 1 });
+
+    const exported = await exportBackup(50);
+    const validation = await validateBackupLines(exported.lines);
+    if (validation.status !== 'valid') throw new Error('expected valid container backup');
+    await reset();
+    expect(await transition('open', 'recovery')).toMatchObject({ status: 'transitioned' });
+    for (const chunk of chunksOf(exported.records)) {
+      expect(await importChunk(validation.manifest, chunk)).toMatchObject({ status: 'accepted' });
+    }
+    expect(await importChunk(validation.manifest, null, true)).toEqual({
+      status: 'rejected',
+      errorClass: 'reference-invalid',
+      counts: { 'analysis_runs.spec_revision': 1 },
+    });
+    expect((await metaRow()).maintenance_state).toBe('recovery');
   });
 });

@@ -1,8 +1,8 @@
 // Schema migrations against the real WorkspaceStore SQLite.
 // Covers a fresh ledger, an interrupted migration, tampered and gapped
 // ledgers, an unsupported future schema, and the N−1 → N → N−1 rollback
-// rehearsal with pending and completed runs. N−1 is this build (Schema 6);
-// N is a synthetic migration 7 applied with the production runner.
+// rehearsal with pending and completed runs. N−1 is this build's schema version;
+// N is a synthetic migration CURRENT_SCHEMA_VERSION + 1 applied with the production runner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import {
@@ -353,8 +353,9 @@ describe('migration 7: imported interviews and prototype stimuli', () => {
         ),
       ).toThrow();
 
-      // Apply Migration 7 through POST_CONVERSION_MIGRATIONS.
-      expect(applyMigrations(state.storage, [...MIGRATIONS, conversion, ...POST_CONVERSION_MIGRATIONS])).toEqual({
+      // Apply Migration 7 from POST_CONVERSION_MIGRATIONS (before Migration 8).
+      const migration7 = POST_CONVERSION_MIGRATIONS.filter((migration) => migration.version === 7);
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversion, ...migration7])).toEqual({
         status: 'ready',
         storedVersion: 7,
         applied: [7],
@@ -397,6 +398,76 @@ describe('migration 7: imported interviews and prototype stimuli', () => {
           T0, T0,
         ),
       ).toThrow();
+    });
+  });
+});
+
+
+describe('migration 8: imported transcript recording offsets', () => {
+  it('migrates 6 -> 7 -> 8 preserving Schema 7 imported turns, adds nullable offset_ms, and refuses a Schema 7 build reader', async () => {
+    await runInDurableObject(scratchObject('migration-8'), (_instance, state) => {
+      const sql = state.storage.sql;
+      const conversion = conversionMigration(conversionInputsFromEnv(testEnv as never));
+      const migration7 = POST_CONVERSION_MIGRATIONS.filter((migration) => migration.version === 7);
+      const through7 = [...MIGRATIONS, conversion, ...migration7];
+      const through8 = [...MIGRATIONS, conversion, ...POST_CONVERSION_MIGRATIONS];
+
+      rewindTo(state, 5);
+      expect(applyMigrations(state.storage, [...MIGRATIONS, conversion])).toMatchObject({
+        status: 'ready', storedVersion: 6, applied: [6],
+      });
+      expect(tableExists(state, 'imported_turns')).toBe(false);
+
+      expect(applyMigrations(state.storage, through7)).toEqual({
+        status: 'ready', storedVersion: 7, applied: [7],
+      });
+      sql.exec(
+        `INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'Migration 8 project', ?, ?)`,
+        DEFAULT_PROJECT_ID, T0, T0,
+      );
+      sql.exec(
+        `INSERT INTO studies (id, revision, created_at, updated_at, project_id, next_interview_number) VALUES ('study-m8', 1, ?, ?, ?, 2)`,
+        T0, T0, DEFAULT_PROJECT_ID,
+      );
+      sql.exec(
+        `INSERT INTO interviews (id, study_id, created_at, completed_at, number) VALUES ('iv-m8', 'study-m8', ?, ?, 1)`,
+        T0, T0,
+      );
+      sql.exec(
+        `INSERT INTO imported_interviews (interview_id, study_id, idempotency_key, request_sha256, language, imported_at, imported_by)
+         VALUES ('iv-m8', 'study-m8', 'm8-key', ?, 'en', ?, 'person-m8')`,
+        'a'.repeat(64), T0,
+      );
+      sql.exec(
+        `INSERT INTO imported_turns (interview_id, seq, role, speaker, text) VALUES
+         ('iv-m8', 1, 'interviewer', 'Dr A', 'First question.'),
+         ('iv-m8', 2, 'participant', 'P1', 'First answer.')`,
+      );
+      const before8 = sql.exec<Record<string, SqlStorageValue>>('SELECT * FROM imported_turns ORDER BY seq').toArray();
+      expect(before8).toHaveLength(2);
+      expect(Object.hasOwn(before8[0], 'offset_ms')).toBe(false);
+
+      expect(applyMigrations(state.storage, through8)).toEqual({
+        status: 'ready', storedVersion: 8, applied: [8],
+      });
+      const columns = sql
+        .exec<{ name: string; type: string; required: number }>(`SELECT name, type, "notnull" AS required FROM pragma_table_info('imported_turns')`)
+        .toArray();
+      expect(columns.at(-1)).toEqual({ name: 'offset_ms', type: 'INTEGER', required: 0 });
+      expect(sql.exec('SELECT seq, offset_ms FROM imported_turns ORDER BY seq').toArray()).toEqual([
+        { seq: 1, offset_ms: null },
+        { seq: 2, offset_ms: null },
+      ]);
+      expect(sql.exec('SELECT min_reader_version FROM schema_migrations WHERE version = 8').one())
+        .toEqual({ min_reader_version: 8 });
+      expect(applyMigrations(state.storage, through8)).toMatchObject({ status: 'ready', storedVersion: 8, applied: [] });
+
+      sql.exec(`UPDATE imported_turns SET offset_ms = 872000 WHERE interview_id = 'iv-m8' AND seq = 2`);
+      expect(applyMigrations(state.storage, through7)).toEqual({
+        status: 'schema-unsupported', storedVersion: 8, reason: 'newer-incompatible',
+      });
+      expect(sql.exec('SELECT offset_ms FROM imported_turns WHERE interview_id = ? AND seq = 2', 'iv-m8').one())
+        .toEqual({ offset_ms: 872000 });
     });
   });
 });

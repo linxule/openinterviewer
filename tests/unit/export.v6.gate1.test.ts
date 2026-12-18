@@ -3,10 +3,14 @@ import { listAllInterviews } from '@/components/interviews/port';
 import { readOverview, type OverviewPort } from '@/components/study/port';
 import {
   buildStudyExportContext,
+  buildStudyMetadataObject,
   exportContentDisposition,
   passagesV2CsvRows,
   projectExportInterview,
   slugifyExportName,
+  transcriptsV2Interview,
+  turnsV2CsvHeader,
+  turnsV2CsvRows,
   type FoundExportStudy,
 } from '@/lib/export/v6';
 import type { ExportItem, InterviewListItem } from '@/lib/storage/methods';
@@ -241,5 +245,183 @@ describe('Gate 1 Export v2 & pagination continuation regressions', () => {
     const csv = passagesV2CsvRows(projected);
     expect(csv).toContain('Initial v1 label');
     expect(csv).toContain('Renamed v2 label');
+  });
+});
+
+
+function csvCells(line: string): string[] {
+  return line
+    .replace(/^\uFEFF/, '')
+    .replace(/\r?\n$/, '')
+    .split(',')
+    .map((cell) => cell.replace(/^"|"$/g, '').replace(/""/g, '"'));
+}
+
+function makeOffsetAndPassageContext() {
+  const author = { id: 'person-1', email: 'ada@example.test', name: 'Ada', installationOwner: false };
+  const found: FoundExportStudy = {
+    status: 'found',
+    snapshot: 'e'.repeat(64),
+    interviewCount: 1,
+    study: {
+      id: 'study-1',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      revision: 1,
+      collecting: 'open',
+      createdAt: 1_790_000_000_000,
+      updatedAt: 1_790_000_000_000,
+    },
+    revisions: [
+      {
+        studyId: 'study-1',
+        revision: 1,
+        createdAt: 1_790_000_000_000,
+        createdBy: { by: author.id },
+        protocol: makeProtocol({
+          reading: {
+            focus: 'Read for handoffs.',
+            language: 'en',
+            codebook: [
+              { id: 'code-a', label: 'Code A', addedBy: author.id },
+              { id: 'code-b', label: 'Code B', addedBy: author.id },
+            ],
+          },
+        }),
+      },
+    ],
+    crossCase: [],
+    decisions: [],
+    memos: [],
+    aggregate: null,
+    explorations: [],
+    people: [author],
+  };
+  return { author, found, ctx: buildStudyExportContext(found) };
+}
+
+describe('Export v2 recording offsets and Law 2 passage preservation', () => {
+  it('exports offsetMs on imported turns in JSONL, recording_offset_ms in turns.csv with blank at_utc, and [m:ss] in Markdown', () => {
+    const { author, ctx } = makeOffsetAndPassageContext();
+    const item: ExportItem = {
+      interview: { ...makeListItem(7), ended: null, imported: { at: 1_790_000_010_000, by: author.id, conductedAt: null, sourceLabel: 'Audio' } },
+      transcript: {
+        kind: 'imported',
+        language: 'en',
+        importedAt: 1_790_000_010_000,
+        importedBy: author.id,
+        conductedAt: null,
+        sourceLabel: 'Audio',
+        turns: [
+          { seq: 1, role: 'participant', speaker: 'Speaker A', text: 'Timed first answer.', offsetMs: 872_000 },
+          { seq: 2, role: 'interviewer', speaker: null, text: 'Long timestamp question.', offsetMs: 3_723_000 },
+          { seq: 3, role: 'participant', speaker: null, text: 'Untimed answer.', offsetMs: null },
+        ],
+      },
+      readings: [],
+      passages: [],
+      decisions: [],
+      memos: [],
+    };
+
+    const projected = projectExportInterview(ctx, item);
+    expect(projected.turns.map((turn) => turn.offsetMs)).toEqual([872_000, 3_723_000, null]);
+    expect(projected.turns.map((turn) => turn.at)).toEqual([null, null, null]);
+
+    const header = csvCells(turnsV2CsvHeader());
+    const offsetCol = header.indexOf('recording_offset_ms');
+    const atUtcCol = header.indexOf('at_utc');
+    expect(offsetCol).toBeGreaterThan(-1);
+    expect(atUtcCol).toBeGreaterThan(-1);
+    const rows = turnsV2CsvRows(projected).trimEnd().split('\r\n').map(csvCells);
+    expect(rows.map((cells) => cells[offsetCol])).toEqual(['872000', '3723000', '']);
+    expect(rows.map((cells) => cells[atUtcCol])).toEqual(['', '', '']);
+
+    const lines = transcriptsV2Interview(projected).split('\n');
+    expect(lines).toContain('#### Turn 1 · Participant (Speaker A) [14:32]');
+    expect(lines).toContain('#### Turn 2 · Interviewer [1:02:03]');
+    expect(lines).toContain('#### Turn 3 · Participant');
+  });
+
+  it('keeps set-code suggestions from earlier readings active (Law 2), pins highest generation via selectPinnedReading, and exports groups/readingModel', () => {
+    const { author, found, ctx } = makeOffsetAndPassageContext();
+    const model = { provider: 'openai', model: 'gpt-6.1-sol' } as const;
+    const readingModel = { provider: 'claude', model: 'claude-sonnet-5' } as const;
+    found.crossCase = [
+      {
+        reading: { id: 'cc-1', studyId: 'study-1', runId: 'cc-run-1', patterns: [], divergences: [], limitations: [] },
+        sources: [],
+        passages: [],
+        specRevision: 1,
+        model,
+        readingModel,
+        groups: [{ id: 'g-1', label: 'Group 1', interviewIds: ['interview-7'], originalCount: 3 }],
+        deletedInterviews: 0,
+      },
+    ];
+    const freshCtx = buildStudyExportContext(found);
+
+    const item: ExportItem = {
+      interview: { ...makeListItem(7), ended: null },
+      transcript: {
+        kind: 'turns',
+        revision: 1,
+        language: 'en',
+        turns: [{ seq: 1, at: 1_790_000_000_000, role: 'participant', text: 'Words in the transcript for passages.', messageId: 'm-1' }],
+      },
+      // Out of generation order: selectPinnedReading must still pick generation 2, not array tail r-1.
+      readings: [
+        { id: 'r-2', interviewId: 'interview-7', runId: 'run-2', generation: 2, specRevision: 1, summary: 'Second', model },
+        { id: 'r-1', interviewId: 'interview-7', runId: 'run-1', generation: 1, specRevision: 1, summary: 'First', model },
+      ],
+      passages: [
+        {
+          id: 'p-kept', interviewId: 'interview-7', source: 'reading', readingId: 'r-1',
+          span: { turn: 1, start: 0, end: 5 }, text: 'kept words from gen one', code: { codeId: 'code-a' }, modelReason: 'm1',
+        },
+        {
+          id: 'p-unkept', interviewId: 'interview-7', source: 'reading', readingId: 'r-1',
+          span: { turn: 1, start: 6, end: 11 }, text: 'unkept words from gen one', code: { codeId: 'code-a' }, modelReason: 'm2',
+        },
+        {
+          id: 'p-latest', interviewId: 'interview-7', source: 'reading', readingId: 'r-2',
+          span: { turn: 1, start: 12, end: 18 }, text: 'latest words from gen two', code: { codeId: 'code-b' }, modelReason: 'm3',
+        },
+        {
+          id: 'p-person', interviewId: 'interview-7', source: 'person', by: author.id,
+          span: { turn: 1, start: 19, end: 25 }, text: 'human marked words', code: { codeId: 'code-a' },
+        },
+      ],
+      decisions: [
+        {
+          target: { kind: 'passage', passageId: 'p-kept' },
+          change: { kind: 'set-code', code: { codeId: 'code-b' } },
+          version: 1,
+          by: author.id,
+          at: 1_790_000_005_000,
+        },
+      ],
+      memos: [],
+    };
+
+    const projected = projectExportInterview(freshCtx, item);
+    const byId = new Map(projected.passages.map((entry) => [entry.id, entry]));
+    expect(byId.get('p-kept')).toMatchObject({
+      effectiveStatus: 'active', originalCodeId: 'code-a', effectiveCodeId: 'code-b', effectiveCodeLabel: 'Code B',
+    });
+    expect(byId.get('p-unkept')?.effectiveStatus).toBe('superseded-reading');
+    expect(byId.get('p-latest')?.effectiveStatus).toBe('active');
+
+    expect(projected.effectivePassages.map((entry) => entry.id).sort()).toEqual(['p-kept', 'p-latest', 'p-person']);
+    expect(projected.effectivePassages.find((entry) => entry.id === 'p-kept')?.code).toEqual({ codeId: 'code-b' });
+
+    const passagesSection = transcriptsV2Interview(projected).split('### Passages')[1] ?? '';
+    expect(passagesSection).toContain('kept words from gen one');
+    expect(passagesSection).toContain('Suggested, kept by Ada');
+    expect(passagesSection).toContain('latest words from gen two');
+    expect(passagesSection).toContain('human marked words');
+    expect(passagesSection).not.toContain('unkept words from gen one');
+
+    const metadata = buildStudyMetadataObject(freshCtx, new Date('2026-12-18T00:00:00.000Z'));
+    expect(metadata.comparisons[0]).toMatchObject({ requestedModel: model, readingModel, groups: found.crossCase[0].groups });
   });
 });

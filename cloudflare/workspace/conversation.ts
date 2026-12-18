@@ -26,6 +26,7 @@ import {
   type StimulusMilestoneEvent,
 } from '../../src/lib/stimulus/bridge';
 import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
+import { isValidRecordingOffsetMs } from '../../src/lib/import/timestamps';
 import { MODEL_INPUT_CHARS, renderTurns } from '../../src/lib/prompts/interview';
 import { textIn } from '../../src/lib/protocol/consentPage';
 import { studyGround } from '../../src/lib/protocol/ground';
@@ -834,12 +835,36 @@ type InterviewRow = {
   imported_by: string | null;
   conducted_at: number | null;
   source_label: string | null;
+  session_revision: number | null;
+  study_revision: number | null;
+  record_revision: string | number | null;
+  link_id: string | null;
+  link_label: string | null;
 };
 
 const INTERVIEW_SELECT_COLUMNS = `i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
-  imp.imported_at, imp.imported_by, imp.conducted_at, imp.source_label`;
+  imp.imported_at, imp.imported_by, imp.conducted_at, imp.source_label,
+  s.revision AS session_revision, i.study_revision,
+  CASE WHEN i.record_json IS NOT NULL AND json_valid(i.record_json)
+    THEN json_extract(i.record_json, '$.studyRevision') END AS record_revision,
+  pl.id AS link_id, pl.label AS link_label`;
+
+const INTERVIEW_SELECT_FROM = `FROM interviews i
+  LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+  LEFT JOIN sessions s ON s.id_digest = i.session_digest
+  LEFT JOIN participant_links pl ON pl.id = COALESCE(s.link_id, i.link_id) AND pl.study_id = i.study_id`;
 
 function toListItem(row: InterviewRow): Methods.InterviewListItem {
+  const isImported = row.imported_at !== null && row.imported_by !== null;
+  const revision = isImported
+    ? null
+    : isRevision(row.session_revision)
+      ? row.session_revision
+      : isRevision(row.study_revision)
+        ? row.study_revision
+        : isRevision(row.record_revision)
+          ? row.record_revision
+          : null;
   return {
     id: row.id,
     studyId: row.study_id,
@@ -856,6 +881,8 @@ function toListItem(row: InterviewRow): Methods.InterviewListItem {
         }
       : {}),
     completedAt: row.completed_at,
+    revision,
+    link: !isImported && row.link_id !== null && row.link_label !== null ? { id: row.link_id, label: row.link_label } : null,
   };
 }
 
@@ -879,8 +906,7 @@ export const listInterviews: ResearcherStep<'listInterviews'> = (ws, _grant, inp
   const rows = ws.sql
     .exec<InterviewRow>(
       `SELECT ${INTERVIEW_SELECT_COLUMNS}
-         FROM interviews i
-         LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+         ${INTERVIEW_SELECT_FROM}
         WHERE i.study_id = ? AND i.number IS NOT NULL AND i.number > ?
         ORDER BY i.number LIMIT ?`,
       input.studyId,
@@ -903,8 +929,7 @@ export const readInterview: ResearcherStep<'readInterview'> = (ws, _grant, input
   const row = ws.sql
     .exec<InterviewRow>(
       `SELECT ${INTERVIEW_SELECT_COLUMNS}
-         FROM interviews i
-         LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+         ${INTERVIEW_SELECT_FROM}
         WHERE i.study_id = ? AND i.number = ?`,
       input.studyId,
       input.number,
@@ -955,7 +980,12 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
   const sourceLabel = trimmedSource.length > 0 ? trimmedSource : null;
 
   if (!Array.isArray(input.turns) || input.turns.length === 0) return invalid;
-  const normalizedTurns: Array<{ role: 'interviewer' | 'participant'; speaker: string | null; text: string }> = [];
+  const normalizedTurns: Array<{
+    role: 'interviewer' | 'participant';
+    speaker: string | null;
+    text: string;
+    offsetMs: number | null;
+  }> = [];
   let totalChars = 0;
   let hasParticipant = false;
   for (const turn of input.turns) {
@@ -981,11 +1011,12 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
     ) {
       return invalid;
     }
+    if (turn.offsetMs !== undefined && turn.offsetMs !== null && !isValidRecordingOffsetMs(turn.offsetMs)) return invalid;
     totalChars += turn.text.length;
     if (totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) return invalid;
     if (turn.role === 'participant') hasParticipant = true;
     const speaker = typeof turn.speaker === 'string' && turn.speaker.trim() !== '' ? turn.speaker.trim() : null;
-    normalizedTurns.push({ role: turn.role, speaker, text: turn.text });
+    normalizedTurns.push({ role: turn.role, speaker, text: turn.text, offsetMs: turn.offsetMs ?? null });
   }
   if (!hasParticipant) return invalid;
 
@@ -998,7 +1029,12 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
         language: input.language,
         conductedAt,
         sourceLabel,
-        turns: normalizedTurns,
+        turns: normalizedTurns.map((turn) => ({
+          role: turn.role,
+          speaker: turn.speaker,
+          text: turn.text,
+          ...(turn.offsetMs !== null ? { offsetMs: turn.offsetMs } : {}),
+        })),
       }),
       'utf8',
     )
@@ -1034,8 +1070,7 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
     const row = ws.sql
       .exec<InterviewRow>(
         `SELECT ${INTERVIEW_SELECT_COLUMNS}
-           FROM interviews i
-           LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
+           ${INTERVIEW_SELECT_FROM}
           WHERE i.id = ? AND i.study_id = ?`,
         existing.interview_id,
         input.studyId,
@@ -1098,13 +1133,14 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
   for (let idx = 0; idx < normalizedTurns.length; idx += 1) {
     const turn = normalizedTurns[idx];
     ws.sql.exec(
-      `INSERT INTO imported_turns (interview_id, seq, role, speaker, text)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO imported_turns (interview_id, seq, role, speaker, text, offset_ms)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       interviewId,
       idx + 1,
       turn.role,
       turn.speaker,
       turn.text,
+      turn.offsetMs,
     );
   }
   bumpMutationSeq(ws.sql, input.now);
@@ -1122,6 +1158,8 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
         sourceLabel,
       },
       completedAt: timestamp,
+      revision: null,
+      link: null,
     },
     replayed: false,
   };

@@ -6,6 +6,7 @@
 import { ENDING_WORDS } from '@/components/ui/words';
 import { analysisStatus } from '@/lib/analysisState';
 import type { Ending, Execution, ProfileUpdate, Turn } from '@/lib/conversation/types';
+import { formatRecordingOffset } from '@/lib/import/timestamps';
 import {
   LANGUAGE_ENGLISH_NAMES,
   LANGUAGE_NATIVE_NAMES,
@@ -16,7 +17,13 @@ import { shortInterviewId } from '@/lib/interviewId';
 import type { Person } from '@/lib/people/types';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
 import type { Code, GuideItem, ModelChoice, StudyRevision } from '@/lib/protocol/types';
-import { effectivePassages, type EffectivePassage, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
+import {
+  effectivePassages,
+  selectPinnedReading,
+  type EffectivePassage,
+  type ModelPassage,
+  type PersonPassage,
+} from '@/lib/reading/passages';
 import { positionsOf } from '@/lib/reading/positions';
 import { targetKey, type Memo, type Passage, type PassageCode, type ResearcherDecision } from '@/lib/reading/types';
 import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
@@ -363,6 +370,8 @@ export interface ExportTurnEntry {
   role: 'participant' | 'interviewer';
   speaker: string | null;
   at: string | null;
+  /** Recording offset in milliseconds on imported turns, when recorded; never an absolute timestamp. */
+  offsetMs?: number | null;
   text: string;
   messageId: string | null;
   execution: Execution | null;
@@ -647,6 +656,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
       role: turn.role,
       speaker: turn.speaker,
       at: null,
+      offsetMs: turn.offsetMs ?? null,
       text: turn.text,
       messageId: null,
       execution: null,
@@ -711,7 +721,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   const readingSpecRevisionById = new Map<string, number | null>(
     item.readings.map((reading) => [reading.id, reading.specRevision ?? null]),
   );
-  const pinnedReading: ExportReading | null = item.readings.at(-1) ?? null;
+  const pinnedReading: ExportReading | null = selectPinnedReading(item.readings, null);
 
   const decisionByPassageId = new Map<string, ResearcherDecision>();
   for (const decision of item.decisions) {
@@ -723,8 +733,9 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
   const pinnedModelPassages = item.passages.filter(
     (p): p is ModelPassage => p.source === 'reading' && p.readingId === pinnedReading?.id,
   );
+  const allModelPassages = item.passages.filter((p): p is ModelPassage => p.source === 'reading');
   const personPassages = item.passages.filter((p): p is PersonPassage => p.source === 'person');
-  const computedEffective = effectivePassages(pinnedModelPassages, personPassages, item.decisions);
+  const computedEffective = effectivePassages(pinnedModelPassages, personPassages, item.decisions, allModelPassages);
 
   const projectedPassages: ExportPassageEntry[] = item.passages.map((passage: Passage) => {
     const pinnedRevision = passage.source === 'reading'
@@ -737,13 +748,13 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
     let effectiveStatus: ExportPassageEntry['effectiveStatus'] = 'active';
     let effectiveCode: PassageCode | null = passage.code;
 
-    if (isSuperseded) {
+    if (decision?.change?.kind === 'set-code') {
+      effectiveCode = decision.change.code;
+    } else if (isSuperseded) {
       effectiveStatus = 'superseded-reading';
     } else if (decision?.change?.kind === 'exclude') {
       effectiveStatus = 'excluded';
       effectiveCode = null;
-    } else if (decision?.change?.kind === 'set-code') {
-      effectiveCode = decision.change.code;
     }
     const eff = resolveCodeParts(effectiveCode, ctx.codeLabelsById);
 
@@ -961,7 +972,10 @@ export function transcriptsV2Interview(projected: ProjectedExportInterview): str
         const speakerLabel = turn.speaker
           ? `${roleLabel} (${escapeMarkdownInline(turn.speaker)})`
           : roleLabel;
-        lines.push(`#### Turn ${turn.turn} · ${speakerLabel}`, '', quoteBlock(turn.text), '');
+        const offsetLabel = turn.offsetMs !== undefined && turn.offsetMs !== null
+          ? ` [${formatRecordingOffset(turn.offsetMs)}]`
+          : '';
+        lines.push(`#### Turn ${turn.turn} · ${speakerLabel}${offsetLabel}`, '', quoteBlock(turn.text), '');
       } else {
         const at = turn.at ?? 'unknown';
         lines.push(`#### Turn ${turn.turn} · ${roleLabel} (${at})`, '', quoteBlock(turn.text), '');
@@ -1026,6 +1040,8 @@ export function buildStudyMetadataObject(ctx: StudyExportContext, exportedAt: Da
       runId: view.reading.runId,
       specVersion: view.specRevision,
       requestedModel: view.model ?? null,
+      readingModel: view.readingModel ?? null,
+      groups: view.groups ?? null,
       execution: view.execution ?? null,
       completedAt: isoUtc(view.completedAt),
       deletedInterviews: view.deletedInterviews ?? 0,
@@ -1150,6 +1166,7 @@ export const TURNS_V2_CSV_COLUMNS = [
   ['role', 'participant or interviewer.'],
   ['speaker', 'Original speaker label on an imported transcript turn, when provided; blank otherwise.'],
   ['at_utc', 'Turn timestamp in ISO 8601 UTC; blank on imported transcript turns.'],
+  ['recording_offset_ms', 'Recording offset in milliseconds from the start of the recording on imported transcript turns, when recorded; blank otherwise.'],
   ['language', 'Interview language code, when recorded.'],
   ['message_id', 'Client message identifier on participant turns, or legacy message id.'],
   ['served_model', 'Model reported on this interviewer turn; blank on participant turns, imported transcripts, 5.x, or when unreported.'],
@@ -1174,6 +1191,7 @@ export function turnsV2CsvRows(projected: ProjectedExportInterview): string {
         turn.role,
         turn.speaker,
         turn.at,
+        turn.offsetMs ?? null,
         projected.interview.language,
         turn.messageId,
         turn.execution?.model,
@@ -1247,7 +1265,7 @@ export const PASSAGES_V2_CSV_COLUMNS = [
   ['original_code_id', 'Codebook code identifier originally assigned.'],
   ['original_code_label', 'Label of the original code or proposed code.'],
   ['proposed_code', 'Model-proposed code label not in the codebook at run time.'],
-  ['effective_status', 'active, excluded (removed by decision), or superseded-reading (from an earlier reading generation).'],
+  ['effective_status', 'active (including model suggestions kept with a code by a researcher), excluded (removed by decision), or superseded-reading (from an earlier reading generation without a keep decision).'],
   ['effective_code_id', 'Codebook code identifier after researcher decisions.'],
   ['effective_code_label', 'Code label after researcher decisions.'],
   ['decision_by_id', 'Person identifier of the latest non-withdrawn decision on this passage.'],
@@ -1492,7 +1510,7 @@ Timestamps are ISO 8601 UTC. Unrecorded fields (such as per-turn served models o
 - \`instructions/version-<v>.md\`: each saved version's research question, interview guide, interviewer instruction blocks, prototype stimulus (when configured), reading focus, and codebook.
 - \`stimulus/<id>.html\`: uploaded HTML prototype stimuli referenced by saved versions, when present.
 - \`transcripts.md\`: every kept interview in permanent number order (\`Interview 1\`, \`Interview 2\`, …), with turns quoted verbatim and a closing completion marker.
-- \`interviews.jsonl\`: one JSON object per kept interview (${EXPORT_INTERVIEW_V2_SCHEMA}), with exact turn text, imported provenance (\`imported\`) and speaker labels (\`speaker\`), participant-reported prototype milestones (\`stimulusEvents\`), profile values, readings, passages, researcher decisions, and memos.
+- \`interviews.jsonl\`: one JSON object per kept interview (${EXPORT_INTERVIEW_V2_SCHEMA}), with exact turn text, imported provenance (\`imported\`), speaker labels (\`speaker\`) and recording offsets in milliseconds (\`offsetMs\`), participant-reported prototype milestones (\`stimulusEvents\`), profile values, readings, passages, researcher decisions, and memos.
 - \`interviews.csv\`: one row per kept interview.
 - \`turns.csv\`: one row per conversation turn across all kept interviews.
 - \`readings.csv\`: one row per 6.0 model reading.

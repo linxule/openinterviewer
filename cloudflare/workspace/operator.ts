@@ -20,6 +20,7 @@
 
 import { createHash } from 'node:crypto';
 import { isInterviewLanguage } from '../../src/lib/i18n/languages';
+import { isValidRecordingOffsetMs } from '../../src/lib/import/timestamps';
 import { isProject, isProjectId, isStudyId } from '../../src/lib/projects/validation';
 import { MAX_STIMULUS_HTML_BYTES } from '../../src/lib/protocol/types';
 import { STIMULUS_MILESTONE_KINDS } from '../../src/lib/stimulus/bridge';
@@ -61,8 +62,7 @@ import {
   type WorkspaceMeta,
 } from './context';
 import { CorruptRecordError, parseRecord } from './projection';
-import { isExplorationAnswer } from '../../src/lib/exploration/validation';
-import { decodeAnswerRow, type ExplorationAnswerRow } from './exploration';
+import { decodeAnswerRow, isStorableExplorationAnswer, type ExplorationAnswerRow } from './exploration';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { projectProtocol } from '../../src/lib/protocol/project';
 import { storedModelOf } from '../../src/lib/protocol/upgrade';
@@ -251,7 +251,7 @@ function classifyExplorations(sql: SqlStorage, now: number, failureKind: string)
   for (const row of sql.exec<ExplorationAnswerRow>(
     `SELECT * FROM exploration_answers WHERE status = 'running'`,
   )) {
-    if (!decodeAnswerRow(row, isExplorationAnswer)) throw new CorruptRecordError('record');
+    if (!decodeAnswerRow(row, isStorableExplorationAnswer)) throw new CorruptRecordError('record');
   }
   sql.exec(`UPDATE exploration_answers SET status = 'recovery-required', updated_at = MAX(updated_at, ?),
     record_json = json_set(record_json, '$.status', 'recovery-required', '$.failureKind', ?, '$.updatedAt', MAX(updated_at, ?))
@@ -650,7 +650,7 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
       return !!aggregate && aggregate.studyId === row.study_id;
     }
     if (family.name === 'exploration_answers') {
-      return decodeAnswerRow(row as ExplorationAnswerRow, isExplorationAnswer) !== null;
+      return decodeAnswerRow(row as ExplorationAnswerRow, isStorableExplorationAnswer) !== null;
     }
     if (family.name === 'imported_interviews') {
       return isStudyId(row.study_id)
@@ -661,7 +661,8 @@ function rowIdentityValid(family: BackupFamily, row: Record<string, string | num
     if (family.name === 'imported_turns') {
       return (row.role === 'interviewer' || row.role === 'participant')
         && typeof row.seq === 'number' && row.seq >= 1
-        && typeof row.text === 'string' && row.text.trim().length > 0;
+        && typeof row.text === 'string' && row.text.trim().length > 0
+        && (row.offset_ms === null || row.offset_ms === undefined || isValidRecordingOffsetMs(row.offset_ms));
     }
     if (family.name === 'study_stimuli') {
       return isStudyId(row.study_id)
@@ -749,6 +750,11 @@ const REFERENCE_CHECKS: ReadonlyArray<{ name: string; query: string }> = [
   { name: 'turns.session_digest', query: `SELECT COUNT(*) AS n FROM turns c WHERE NOT EXISTS (SELECT 1 FROM sessions p WHERE p.id_digest = c.session_digest)` },
   { name: 'turn_attempts.session_digest', query: `SELECT COUNT(*) AS n FROM turn_attempts c WHERE NOT EXISTS (SELECT 1 FROM sessions p WHERE p.id_digest = c.session_digest)` },
   { name: 'analysis_runs.study_id', query: `SELECT COUNT(*) AS n FROM analysis_runs c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },
+  { name: 'analysis_runs.spec_revision', query: `SELECT COUNT(*) AS n FROM analysis_runs a
+      WHERE NOT EXISTS (
+        SELECT 1 FROM study_revisions r
+        WHERE r.study_id = a.study_id AND r.revision = a.spec_revision
+      )` },
   { name: 'run_sources.run_id', query: `SELECT COUNT(*) AS n FROM run_sources c WHERE NOT EXISTS (SELECT 1 FROM analysis_runs p WHERE p.id = c.run_id)` },
   { name: 'readings.interview_id', query: `SELECT COUNT(*) AS n FROM readings c WHERE NOT EXISTS (SELECT 1 FROM interviews p WHERE p.id = c.interview_id)` },
   { name: 'cross_case_readings.study_id', query: `SELECT COUNT(*) AS n FROM cross_case_readings c WHERE NOT EXISTS (SELECT 1 FROM studies p WHERE p.id = c.study_id)` },

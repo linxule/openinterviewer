@@ -748,10 +748,16 @@ export const POST_CONVERSION_MIGRATIONS: ReadonlyArray<Migration> = [
       ]),
     ],
   },
+  {
+    version: 8,
+    name: 'imported transcript recording offsets',
+    minReaderVersion: 8,
+    statements: ['ALTER TABLE imported_turns ADD COLUMN offset_ms INTEGER'],
+  },
 ];
 
 /** Highest schema version this build can read and write. */
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 /** Oldest stored schema version this build still reads (N−1 compatibility). */
 export const MIN_READABLE_SCHEMA_VERSION = 1;
 

@@ -169,6 +169,46 @@ describe('operational backup format v6 and legacy v1 to v5', () => {
     expect(isValidBackupRow(links, { ...link, label: 'Printemps' }, 6)).toBe(true);
   });
 
+  it('carries imported_turns.offset_ms only from Format 8 while Formats 7 and 8 share the same families', async () => {
+    expect(BACKUP_FORMAT_VERSION).toBe(8);
+    expect(backupFamiliesForVersion(8)).toEqual(backupFamiliesForVersion(7));
+    const turns = backupFamily('imported_turns')!;
+    const v7Row = { interview_id: 'iv-imp', seq: 1, role: 'participant', speaker: 'Nurse', text: 'Timed words.' };
+    const v8Row = { ...v7Row, offset_ms: 872_000 };
+    expect(isValidBackupRow(turns, v7Row, 7)).toBe(true);
+    expect(isValidBackupRow(turns, v7Row, 8)).toBe(false);
+    expect(isValidBackupRow(turns, v8Row, 8)).toBe(true);
+    expect(isValidBackupRow(turns, { ...v7Row, offset_ms: null }, 8)).toBe(true);
+    expect(isValidBackupRow(turns, { ...v7Row, offset_ms: null }, 7)).toBe(false);
+    expect(isValidBackupRow(turns, { ...v8Row, offset_ms: 1.5 }, 8)).toBe(false);
+    expect(isValidBackupRow(turns, { ...v8Row, offset_ms: '872000' }, 8)).toBe(false);
+
+    const buildWithTurns = async (version: 7 | 8) => {
+      const watermark = WATERMARK;
+      const writer = new BackupWriter({
+        schemaVersion: version,
+        formatVersion: version,
+        sourceWorkspaceId: WORKSPACE,
+        exportedAt: 1_700_000_001_000,
+        watermark,
+      });
+      const rows = version === 7 ? [v7Row] : [v8Row];
+      const records: BackupRecord[] = [
+        await writer.chunk('workspace_meta', [metaRow], watermark),
+        await writer.chunk('imported_turns', rows, watermark),
+      ];
+      const { manifest, trailer } = await writer.finish();
+      records.push(manifest, trailer);
+      return records.map(encodeBackupRecord);
+    };
+    expect(await validateBackupLines(await buildWithTurns(7))).toMatchObject({
+      status: 'valid', manifest: { formatVersion: 7, schemaVersion: 7 }, counts: { imported_turns: 1 },
+    });
+    expect(await validateBackupLines(await buildWithTurns(8))).toMatchObject({
+      status: 'valid', manifest: { formatVersion: 8, schemaVersion: 8 }, counts: { imported_turns: 1 },
+    });
+  });
+
   it('accepts only truthful released format/schema pairs, and only the current pair for writers', async () => {
     const { records } = await buildBackup();
     const current = records.find(r => r.kind === 'manifest');
@@ -177,9 +217,9 @@ describe('operational backup format v6 and legacy v1 to v5', () => {
       const allowedNames = backupFamiliesForVersion(formatVersion) ?? [];
       const families = allowedNames.map((name) => current.manifest.families.find((f) => f.name === name) ?? { name, count: 0, chunks: [] });
       const manifest = { ...current.manifest, formatVersion, schemaVersion, families };
-      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 7);
+      expect(isValidBackupManifest(manifest)).toBe(formatVersion === schemaVersion && formatVersion <= 8);
     }
-    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 8]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7]) expect(() => new BackupWriter({ schemaVersion, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
     expect(() => new BackupWriter({ schemaVersion: 4, formatVersion: 3, sourceWorkspaceId: WORKSPACE, exportedAt: 1, watermark: WATERMARK })).toThrow();
   });
 

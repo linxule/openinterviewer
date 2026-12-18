@@ -130,7 +130,7 @@ async function processRun(
   const fence = { runId: run.runId, recoveryEpoch: run.recoveryEpoch, claimNonce };
 
   const claim = await withOneReplay(
-    (stub) => stub.claimRun({ ...fence, now: Date.now() }),
+    (stub) => stub.claimRun({ ...fence, now: Date.now(), supportsGroups: true }),
     env,
   );
   if (!claim.ok) {

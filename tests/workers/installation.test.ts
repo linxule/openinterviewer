@@ -370,7 +370,7 @@ describe('6.0 installation owners and sample study', () => {
       } while (cursor !== null);
     }
     const { manifest: manifestRecord, trailer } = await writer!.finish();
-    expect(manifestRecord.manifest).toMatchObject({ formatVersion: 7, schemaVersion: 7 });
+    expect(manifestRecord.manifest).toMatchObject({ formatVersion: 8, schemaVersion: 8 });
     const lines = [...chunks, manifestRecord, trailer].map(encodeBackupRecord);
     const validatedBackup = await validateBackupLines(lines);
     expect(validatedBackup.status).toBe('valid');

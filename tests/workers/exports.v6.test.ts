@@ -1109,7 +1109,7 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
       conductedAt: T0 - 86_400_000,
       sourceLabel: 'Ward B audio transcript',
       turns: [
-        { role: 'interviewer', speaker: 'Dr. Lin', text: 'Walk me through the 06:00 handover.' },
+        { role: 'interviewer', speaker: 'Dr. Lin', text: 'Walk me through the 06:00 handover.', offsetMs: 872_000 },
         { role: 'participant', speaker: 'Charge Nurse P4', text: 'We write unresolved escalations on the glass board.' },
       ],
       now: T0 + 50,
@@ -1142,6 +1142,12 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
       await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true }),
     ).toEqual({ status: 'unavailable' });
 
+    // Deploy skew (Old 6.4 Worker with v7: true but without v8): study holds non-null offset_ms -> unavailable on both reads.
+    expect(await stub.readExportStudy({ actor: READER, studyId: STUDY, paged: true, v7: true })).toEqual({ status: 'unavailable' });
+    expect(
+      await stub.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10, paged: true, v7: true }),
+    ).toEqual({ status: 'unavailable' });
+
     // Also verify a study with ONLY an imported interview (and no HTML stimulus) refuses `!v7` callers.
     expect(
       (
@@ -1162,6 +1168,11 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
       await stub.readExportInterviews({ actor: OUTSIDER, studyId: OTHER_STUDY, cursor: null, maximum: 10, paged: true }),
     ).toEqual({ status: 'unavailable' });
     expect((await client.readExportStudy({ actor: OUTSIDER, studyId: OTHER_STUDY })).status).toBe('found');
+    // Untimed imported turns keep offset_ms NULL, which does NOT require a v8 export reader.
+    expect(await stub.readExportStudy({ actor: OUTSIDER, studyId: OTHER_STUDY, paged: true, v7: true })).toMatchObject({ status: 'found' });
+    expect(
+      (await stub.readExportInterviews({ actor: OUTSIDER, studyId: OTHER_STUDY, cursor: null, maximum: 10, paged: true, v7: true })).status,
+    ).toBe('page');
 
     const zipBytes = await readBytes(
       createStudyExportZipStream({
@@ -1220,6 +1231,8 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
       ['interviewer', 'Dr. Lin'],
       ['participant', 'Charge Nurse P4'],
     ]);
+    expect(jsonl[1].turns.map((t: { offsetMs: number | null }) => t.offsetMs)).toEqual([872_000, null]);
+    expect(jsonl[1].turns.map((t: { at: string | null }) => t.at)).toEqual([null, null]);
 
     // transcripts.md renders plain imported header and speaker labels with no fake version/consent/model lines.
     const transcriptsMd = await zip.file('transcripts.md')!.async('string');
@@ -1227,8 +1240,8 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     expect(iv2Section).toContain('- Origin: imported');
     expect(iv2Section).toContain('- Imported by: editor');
     expect(iv2Section).toContain('- Source: Ward B audio transcript');
-    expect(iv2Section).toContain('#### Turn 1 · Interviewer (Dr. Lin)');
-    expect(iv2Section).toContain('#### Turn 2 · Participant (Charge Nurse P4)');
+    expect(iv2Section).toContain('#### Turn 1 · Interviewer (Dr. Lin) [14:32]');
+    expect(iv2Section.split('\n').find((line) => line.startsWith('#### Turn 2'))).toBe('#### Turn 2 · Participant (Charge Nurse P4)');
     expect(iv2Section).not.toContain('- Version:');
     expect(iv2Section).not.toContain('- Consent accepted:');
     expect(iv2Section).not.toContain('- Requested interviewer model:');
@@ -1240,6 +1253,9 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     const turnsCsv = await zip.file('turns.csv')!.async('string');
     expect(turnsCsv).toContain('Dr. Lin');
     expect(turnsCsv).toContain('Charge Nurse P4');
+    expect(turnsCsv).toContain('recording_offset_ms');
+    expect(turnsCsv).toContain('"872000"');
+    expect(await zip.file('README.md')!.async('string')).toContain('`recording_offset_ms`');
 
     // Importing another interview invalidates the earlier snapshot.
     expect((await client.importInterview({
@@ -1258,6 +1274,59 @@ describe('6.0 Durable Object export reads and Export v2 archives', () => {
     expect(await stub.deleteStudy({ actor: OWNER, studyId: STUDY, now: T0 + 200 })).toEqual({ status: 'deleted' });
     await sweep();
     expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('hashes imported offset_ms into the export snapshot and requires v8 export readers for readingModel-only runs', async () => {
+    await seedWorkspace();
+    const stub = workspaceStub();
+    const client = methodsClient();
+
+    const imp = await client.importInterview({
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'import-offset-snapshot-01',
+      language: 'en',
+      turns: [{ role: 'participant', text: 'Offset words for snapshot check.', offsetMs: 1_000 }],
+      now: T0 + 10,
+    });
+    if (imp.status !== 'imported') throw new Error('expected imported');
+
+    const studyExport = await client.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(studyExport.status).toBe('found');
+    if (studyExport.status !== 'found') throw new Error('expected found');
+    expect(await client.readExportInterviews({
+      actor: READER, studyId: STUDY, cursor: null, maximum: 10, expectedSnapshot: studyExport.snapshot, v8: true,
+    })).toMatchObject({ status: 'page' });
+
+    // Changing ONLY imported_turns.offset_ms changes computeStudyExportSnapshot -> expectedSnapshot returns changed.
+    await sql(`UPDATE imported_turns SET offset_ms = 2000 WHERE interview_id = ?`, imp.interview.id);
+    expect(await client.readExportStudy({ actor: READER, studyId: STUDY, expectedSnapshot: studyExport.snapshot })).toEqual({
+      status: 'changed',
+    });
+    expect(await client.readExportInterviews({
+      actor: READER, studyId: STUDY, cursor: null, maximum: 10, expectedSnapshot: studyExport.snapshot,
+    })).toEqual({ status: 'changed' });
+    const freshStudyExport = await client.readExportStudy({ actor: READER, studyId: STUDY });
+    expect(freshStudyExport.status).toBe('found');
+    if (freshStudyExport.status !== 'found') throw new Error('expected fresh snapshot');
+    expect(freshStudyExport.snapshot).not.toBe(studyExport.snapshot);
+    expect(await client.readExportStudy({ actor: READER, studyId: STUDY, expectedSnapshot: freshStudyExport.snapshot })).toMatchObject({ status: 'found' });
+
+    // A crossCase run carrying only readingModel (no groups, no imported offsets on OTHER_STUDY) also requires v8 export reader.
+    const lens = { provider: 'claude', model: 'claude-sonnet-5' };
+    await sql(
+      `INSERT INTO analysis_runs (
+         id, kind, study_id, interview_id, generation, spec_revision, collection_revision, model_json,
+         recovery_epoch, state, allocated_at, updated_at, dispatch_state, dispatch_attempts
+       ) VALUES ('run-lens-only-1', 'crossCase', ?, NULL, NULL, 1, NULL, ?, ?, 'complete', ?, ?, 'none', 0)`,
+      OTHER_STUDY, JSON.stringify({ provider: 'gemini', model: 'gemini-4-carbon', readingModel: lens }),
+      testEnv.ANALYSIS_RECOVERY_EPOCH, T0, T0,
+    );
+    expect(await stub.readExportStudy({ actor: OUTSIDER, studyId: OTHER_STUDY, paged: true, v7: true })).toEqual({ status: 'unavailable' });
+    expect(
+      await stub.readExportInterviews({ actor: OUTSIDER, studyId: OTHER_STUDY, cursor: null, maximum: 10, paged: true, v7: true }),
+    ).toEqual({ status: 'unavailable' });
+    expect(await stub.readExportStudy({ actor: OUTSIDER, studyId: OTHER_STUDY, paged: true, v7: true, v8: true })).toMatchObject({ status: 'found' });
   });
 
   it('includes session_stimulus_events bytes in buildBoundedInterviewSlice so short turns with heavy events stay within EXPORT_V6_MAX_PAGE_BYTES', async () => {

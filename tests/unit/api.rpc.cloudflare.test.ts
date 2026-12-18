@@ -372,6 +372,8 @@ describe('POST /api/rpc and researcherRpc', () => {
       number: idx + 1,
       ended: { sessionDigest: `${idx}`.padStart(64, '0'), how: 'finished' as const, at: 1_790_000_000_000 + idx },
       completedAt: 1_790_000_000_000 + idx,
+      revision: null,
+      link: null,
     }));
     const links = Array.from({ length: 3 }, (_, idx) => ({
       id: `${idx + 1}`.padStart(64, 'f'),

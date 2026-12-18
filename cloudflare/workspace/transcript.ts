@@ -87,8 +87,8 @@ function stored(sql: SqlStorage, interview: InterviewRow): Transcript {
     .toArray()[0];
   if (!imported) return { kind: 'unreadable' };
   const turns = sql
-    .exec<{ seq: number; role: 'interviewer' | 'participant'; speaker: string | null; text: string }>(
-      `SELECT seq, role, speaker, text FROM imported_turns WHERE interview_id = ? ORDER BY seq ASC`,
+    .exec<{ seq: number; role: 'interviewer' | 'participant'; speaker: string | null; text: string; offset_ms: number | null }>(
+      `SELECT seq, role, speaker, text, offset_ms FROM imported_turns WHERE interview_id = ? ORDER BY seq ASC`,
       interview.id,
     )
     .toArray()
@@ -97,6 +97,7 @@ function stored(sql: SqlStorage, interview: InterviewRow): Transcript {
       role: row.role,
       text: row.text,
       speaker: row.speaker,
+      offsetMs: row.offset_ms ?? null,
     }));
   return {
     kind: 'imported',

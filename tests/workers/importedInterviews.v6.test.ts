@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { reset, runDurableObjectAlarm } from 'cloudflare:test';
+import { reset, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import {
   BackupWriter,
   encodeBackupRecord,
@@ -9,6 +10,8 @@ import {
   type BackupWatermark,
 } from '../../src/lib/backup/format';
 import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '../../src/lib/conversation/types';
+import { MAX_RECORDING_OFFSET_MS } from '../../src/lib/import/timestamps';
+import { danglingReferences } from '../../cloudflare/workspace/operator';
 import { applySpeakerMapping, parseTranscriptSource } from '../../src/lib/import/parseTranscript';
 import { researcherBridge } from '../../src/lib/mcp/bridge';
 import { executeSandbox } from '../../src/lib/mcp/sandbox';
@@ -19,7 +22,7 @@ import { budget, finished, installProvider, protocol, restoreRefuses, sweep } fr
 import { sql, T0 } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
 import { captureQueue, deliver, installProviderFixture } from './jobFixtures';
-import { CODE, seedWorkspace, STUDY } from './marksFixtures';
+import { CODE, OTHER_STUDY, seedWorkspace, STUDY } from './marksFixtures';
 import { EDITOR, NOBODY, OPERATOR, OUTSIDER, OWNER, READER, idOf } from './peopleFixtures';
 
 function methodsClient() {
@@ -155,8 +158,8 @@ describe('Human/field interview imports (Schema 7, importInterview & oi.intervie
       conductedAt: T0 - 3_600_000,
       sourceLabel: 'Field notebook #4',
       turns: [
-        { seq: 1, role: 'interviewer', speaker: 'Researcher A', text: 'How did the ward handle the power cut?' },
-        { seq: 2, role: 'participant', speaker: 'Nurse B', text: 'We switched to paper medication charts within five minutes.' },
+        { seq: 1, role: 'interviewer', speaker: 'Researcher A', text: 'How did the ward handle the power cut?', offsetMs: null },
+        { seq: 2, role: 'participant', speaker: 'Nurse B', text: 'We switched to paper medication charts within five minutes.', offsetMs: null },
       ],
     });
   });
@@ -359,7 +362,7 @@ describe('Human/field interview imports (Schema 7, importInterview & oi.intervie
     expect(await restoreRefuses()).toEqual({});
   });
 
-  it('batch-imports >2 transcripts via MCP oi.interviews.import without consuming paid-call quota, supports askStudy, and round-trips through Format 7 backups', async () => {
+  it('batch-imports >2 transcripts via MCP oi.interviews.import without consuming paid-call quota, supports askStudy, and round-trips through Format 8 backups', async () => {
     installInvocation(testEnv, null);
     stubEnv(Object.fromEntries(Object.entries(testEnv).filter((entry): entry is [string, string] => typeof entry[1] === 'string')));
 
@@ -410,7 +413,12 @@ describe('Human/field interview imports (Schema 7, importInterview & oi.intervie
     });
     expect(JSON.stringify(askProvider.requests[0].body)).toContain('Field answer number 4 about checklists.');
 
-    // Drain -> Freeze and export Format 7 backup (from a prior recovery epoch), then restore into a clean recovery WorkspaceStore.
+    // Non-null recording offset on one stored imported turn travels through Format 8 backup/restore.
+    await sql(
+      `UPDATE imported_turns SET offset_ms = 123456 WHERE seq = 2 AND interview_id IN (SELECT interview_id FROM imported_interviews WHERE idempotency_key = 'mcp-batch-4')`,
+    );
+
+    // Drain -> Freeze and export Format 8 backup (from a prior recovery epoch), then restore into a clean recovery WorkspaceStore.
     const stub = workspaceStub();
     const [meta] = await sql<{ maintenance_version: number }>(`SELECT maintenance_version FROM workspace_meta`);
     const drained = await stub.transitionMaintenance({
@@ -457,14 +465,14 @@ describe('Human/field interview imports (Schema 7, importInterview & oi.intervie
       } while (cursor !== null);
     }
     const { manifest: manifestRec, trailer } = await writer.finish();
-    expect(manifestRec.manifest.formatVersion).toBe(7);
+    expect(manifestRec.manifest).toMatchObject({ formatVersion: 8, schemaVersion: 8 });
     const validated = await validateBackupLines([...chunks, manifestRec, trailer].map(encodeBackupRecord));
     expect(validated.status).toBe('valid');
     if (validated.status !== 'valid') throw new Error('expected valid');
     expect(validated.counts.imported_interviews).toBe(4);
     expect(validated.counts.imported_turns).toBe(8);
 
-    // Full Format 7 import round-trip into a brand-new empty WorkspaceStore!
+    // Full Format 8 import round-trip into a brand-new empty WorkspaceStore!
     await reset();
     const targetStub = workspaceStub();
     const [targetMeta] = await sql<{ maintenance_version: number }>(`SELECT maintenance_version FROM workspace_meta`);
@@ -502,6 +510,10 @@ describe('Human/field interview imports (Schema 7, importInterview & oi.intervie
       status: 'found',
       transcript: { kind: 'imported', sourceLabel: 'Batch #4' },
     });
+    const restoredNumber4 = await targetStub.readInterview({ actor: READER, studyId: STUDY, number: 4 });
+    if (restoredNumber4.status !== 'found' || restoredNumber4.transcript.kind !== 'imported') throw new Error('expected imported');
+    expect(restoredNumber4.transcript.turns.map((turn) => turn.offsetMs)).toEqual([null, 123_456]);
+    expect(restoredNumber4.interview).toMatchObject({ revision: null, link: null });
   });
 
   it('prevents replay resurrection after deleteInterview and validates JavaScript Date timestamp bounds on conductedAt and now', async () => {
@@ -577,5 +589,170 @@ describe('Human/field interview imports (Schema 7, importInterview & oi.intervie
       interview: { number: 2 },
     });
     expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('stores offsetMs through importInterviewV8, replays untimed pre-6.5 digests, and refuses invalid offsets or offset key reuse', async () => {
+    const stub = workspaceStub();
+    const client = methodsClient();
+
+    const timedInput = {
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'timed-offset-import-0001',
+      language: 'en' as const,
+      turns: [
+        { role: 'interviewer' as const, speaker: 'Dr Lin', text: 'Opening question.', offsetMs: 0 },
+        { role: 'participant' as const, speaker: 'Nurse P', text: 'Answer at fourteen thirty two.', offsetMs: 872_000 },
+        { role: 'participant' as const, speaker: 'Nurse P', text: 'Untimed follow-up.', offsetMs: null },
+        { role: 'interviewer' as const, text: 'Untimed close.' },
+      ],
+      now: T0 + 10,
+    };
+    const first = await client.importInterview(timedInput);
+    expect(first.status).toBe('imported');
+    if (first.status !== 'imported') throw new Error('expected imported');
+    expect(first.replayed).toBe(false);
+    expect(first.interview).toMatchObject({ revision: null, link: null });
+
+    // Exposed V8 method also works directly on the object.
+    const directV8 = await stub.importInterviewV8({ ...timedInput, idempotencyKey: 'timed-offset-import-0002' });
+    expect(directV8.status).toBe('imported');
+
+    const rawRead = await stub.readInterview({ actor: READER, studyId: STUDY, number: first.interview.number });
+    if (rawRead.status !== 'found' || rawRead.transcript.kind !== 'imported') throw new Error('expected imported transcript');
+    expect(rawRead.transcript.turns.map((turn) => turn.offsetMs)).toEqual([0, 872_000, null, null]);
+    expect(rawRead.interview).toMatchObject({ revision: null, link: null });
+
+    // Replaying with undefined/null swapped on untimed turns yields the identical interview object and digest.
+    const replay = await client.importInterview({
+      ...timedInput,
+      now: T0 + 50,
+      turns: [
+        { role: 'interviewer', speaker: 'Dr Lin', text: 'Opening question.', offsetMs: 0 },
+        { role: 'participant', speaker: 'Nurse P', text: 'Answer at fourteen thirty two.', offsetMs: 872_000 },
+        { role: 'participant', speaker: 'Nurse P', text: 'Untimed follow-up.' },
+        { role: 'interviewer', text: 'Untimed close.', offsetMs: null },
+      ],
+    });
+    expect(replay).toEqual({ status: 'imported', interview: first.interview, replayed: true });
+
+    // Changing only offsetMs under the same idempotencyKey is key-reused and writes nothing.
+    expect(
+      await client.importInterview({
+        ...timedInput,
+        turns: timedInput.turns.map((turn, idx) => (idx === 1 ? { ...turn, offsetMs: 872_001 } : turn)),
+      }),
+    ).toEqual({ status: 'key-reused' });
+
+    // Untimed import hashes the exact pre-6.5 turn shape (no offsetMs member), so legacy replays match.
+    const untimedTurns = [
+      { role: 'interviewer' as const, speaker: '  ', text: 'Plain question.' },
+      { role: 'participant' as const, text: 'Plain answer.' },
+    ];
+    const untimed = await client.importInterview({
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'untimed-legacy-digest-01',
+      language: 'en',
+      turns: untimedTurns,
+      now: T0 + 60,
+    });
+    if (untimed.status !== 'imported') throw new Error('expected untimed imported');
+    const legacySha = createHash('sha256')
+      .update(
+        JSON.stringify({
+          language: 'en',
+          conductedAt: null,
+          sourceLabel: null,
+          turns: [
+            { role: 'interviewer', speaker: null, text: 'Plain question.' },
+            { role: 'participant', speaker: null, text: 'Plain answer.' },
+          ],
+        }),
+        'utf8',
+      )
+      .digest('hex');
+    expect(await sql<{ request_sha256: string }>('SELECT request_sha256 FROM imported_interviews WHERE interview_id = ?', untimed.interview.id))
+      .toEqual([{ request_sha256: legacySha }]);
+
+    const explicitNullReplay = await stub.importInterview({
+      actor: OWNER,
+      studyId: STUDY,
+      idempotencyKey: 'untimed-legacy-digest-01',
+      language: 'en',
+      turns: untimedTurns.map((turn) => ({ ...turn, offsetMs: null })),
+      now: T0 + 70,
+    });
+    expect(explicitNullReplay).toEqual({ status: 'imported', interview: untimed.interview, replayed: true });
+
+    const beforeInvalid = await sql<{ n: number }>('SELECT COUNT(*) AS n FROM imported_interviews');
+    for (const [idx, bad] of [-1, 1.5, MAX_RECORDING_OFFSET_MS + 1, Number.NaN, '872000'].entries()) {
+      expect(
+        await client.importInterview({
+          ...timedInput,
+          idempotencyKey: `invalid-offset-key-${idx}`,
+          turns: [{ role: 'participant', text: 'Bad offset answer.', offsetMs: bad as number }],
+        }),
+      ).toEqual({ status: 'invalid' });
+    }
+    expect(await sql<{ n: number }>('SELECT COUNT(*) AS n FROM imported_interviews')).toEqual(beforeInvalid);
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('resolves interview revision from session, study_revision or record and link from session/interview link in the same study', async () => {
+    const linkA = 'a'.repeat(64);
+    const otherLink = 'b'.repeat(64);
+    await sql(`INSERT INTO participant_links (id, study_id, study_revision, label, created_at) VALUES (?, ?, 1, 'Cohort A', ?)`, linkA, STUDY, T0);
+    // Link belonging to another study: never attached by the cross-study join guard.
+    await sql(`INSERT INTO participant_links (id, study_id, study_revision, label, created_at) VALUES (?, ?, 1, 'Other study', ?)`, otherLink, OTHER_STUDY, T0);
+
+    // 1: 6.0 session interview (session revision and link_id win).
+    await sql(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES ('sess-rev-link-1', ?, ?, 1, 'en', ?, ?, ?, ?, 'finished')`,
+      STUDY, linkA, T0, T0, T0 + 100, T0 + 200,
+    );
+    await sql(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, number, session_digest, ending)
+       VALUES ('iv-rev-1', ?, ?, ?, 1, 'sess-rev-link-1', 'finished')`,
+      STUDY, T0, T0 + 200,
+    );
+    // 2: 5.x row with study_revision NULL falls back to record.studyRevision; link from i.link_id.
+    await sql(
+      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number, study_revision, link_id)
+       VALUES ('iv-rev-2', ?, ?, 'fp', ?, ?, 2, NULL, ?)`,
+      STUDY, JSON.stringify({ id: 'iv-rev-2', studyId: STUDY, studyRevision: 4 }), T0, T0 + 200, linkA,
+    );
+    // 3: study_revision beats record.studyRevision; link of another study is not joined.
+    await sql(
+      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number, study_revision, link_id)
+       VALUES ('iv-rev-3', ?, ?, 'fp', ?, ?, 3, 2, ?)`,
+      STUDY, JSON.stringify({ id: 'iv-rev-3', studyId: STUDY, studyRevision: 5 }), T0, T0 + 200, otherLink,
+    );
+    await sql(`UPDATE studies SET next_interview_number = 4 WHERE id = ?`, STUDY);
+    const imp = await workspaceStub().importInterview({
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'import-rev-link-null-01',
+      language: 'en',
+      turns: [{ role: 'participant', text: 'Imported has no revision or link.' }],
+      now: T0 + 300,
+    });
+    if (imp.status !== 'imported') throw new Error('expected imported');
+
+    const listed = await workspaceStub().listInterviews({ actor: READER, studyId: STUDY });
+    if (listed.status !== 'interviews') throw new Error('expected interviews');
+    expect(listed.interviews.map((item) => ({ number: item.number, revision: item.revision, link: item.link }))).toEqual([
+      { number: 1, revision: 1, link: { id: linkA, label: 'Cohort A' } },
+      { number: 2, revision: 4, link: { id: linkA, label: 'Cohort A' } },
+      { number: 3, revision: 2, link: null },
+      { number: imp.interview.number, revision: null, link: null },
+    ]);
+    const second = await workspaceStub().readInterview({ actor: READER, studyId: STUDY, number: 2 });
+    expect(second.status === 'found' && second.interview).toMatchObject({ revision: 4, link: { id: linkA, label: 'Cohort A' } });
+    expect(await workspaceStub().readInterview({ actor: READER, studyId: STUDY, number: 4 })).toMatchObject({
+      status: 'found', interview: { revision: null, link: null },
+    });
+    expect(await runInDurableObject(workspaceStub(), (_instance, state) => danglingReferences(state.storage.sql))).toEqual({});
   });
 });

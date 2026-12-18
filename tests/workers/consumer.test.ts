@@ -3,7 +3,8 @@
 // envelopes are delivered with createMessageBatch and every acknowledgement is
 // asserted explicitly.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runDurableObjectAlarm } from 'cloudflare:test';
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
+import { danglingReferences } from '../../cloudflare/workspace/operator';
 import {
   ANALYSIS_ATTACH_MARGIN_MS,
   QUEUED_SYNTHESIS_DEADLINE_MS,
@@ -23,10 +24,12 @@ import {
   jobRow,
   mutationSeq,
   OWNER_ACTOR,
+  OWNER_PERSON_ID,
   PROVIDER_MODELS,
   readingRow,
   READING_REPLY,
   resetWorkspace,
+  seedInterview,
   seedJob,
   sqlRows,
   sqlRun,
@@ -299,6 +302,107 @@ describe('delivery envelopes', () => {
     expect(result.retryMessages).toHaveLength(1);
     expect(result.retryOptions).toEqual([{ delaySeconds: TRANSPORT_RETRY_DELAY_SECONDS }]);
     expect(provider.requests).toHaveLength(0);
+  });
+
+  it('passes supportsGroups to claimRun and retries without a provider call when claimRun replies unavailable', async () => {
+    const job = await seedJob();
+    const provider = installProviderFixture({ kind: 'success' });
+    const seenClaims: unknown[] = [];
+    const namespace = testEnv.WORKSPACE_STORE;
+    const refusingNamespace = {
+      getByName: () => ({
+        claimRun: async (input: unknown) => {
+          seenClaims.push(input);
+          return { status: 'unavailable' };
+        },
+      }),
+      jurisdiction: () => refusingNamespace,
+    };
+    const result = await deliver([job.message], {
+      env: { WORKSPACE_STORE: refusingNamespace as unknown as typeof namespace },
+    });
+    expect(result.explicitAcks).toEqual([]);
+    expect(result.retryMessages).toHaveLength(1);
+    expect(result.retryOptions).toEqual([{ delaySeconds: TRANSPORT_RETRY_DELAY_SECONDS }]);
+    expect(provider.requests).toHaveLength(0);
+    expect(seenClaims).toHaveLength(1);
+    expect(seenClaims[0]).toMatchObject({ runId: job.runId, supportsGroups: true });
+  });
+
+  it('claims and executes a grouped cross-case run end-to-end with supportsGroups, attaching the comparison with its group and model metadata', async () => {
+    const first = await seedInterview({ provider: 'openai' });
+    const iv1 = first.interviewId;
+    const iv2 = `${iv1}-second`;
+    const digest2 = `${iv1}-digest-2`;
+    const links = await sqlRows<{ id: string }>('SELECT id FROM participant_links WHERE study_id = ?', first.studyId);
+    const now = Date.now();
+    await sqlRun(
+      `INSERT INTO sessions (id_digest, study_id, link_id, revision, language, accepted_at, last_turn_at, ends_by, ended_at, ended_how)
+       VALUES (?, ?, ?, 1, 'en', ?, ?, ?, ?, 'finished')`,
+      digest2, first.studyId, links[0].id, now - 2_000, now - 1_000, now + 3_600_000, now,
+    );
+    await sqlRun(
+      `INSERT INTO turns (session_digest, seq, at, role, text, message_id, reply_json) VALUES
+       (?, 1, ?, 'interviewer', 'What changed for you?', NULL, '{"covered":[],"revisit":[],"profile":[],"concludes":false,"execution":{"release":"6.0.0","model":"gpt-fixture","routedProvider":null}}'),
+       (?, 2, ?, 'participant', ?, 'msg-group-2', NULL)`,
+      digest2, now - 2_000, digest2, now - 1_000, 'Second group words differ from the first.',
+    );
+    await sqlRun(
+      `INSERT INTO interviews (id, study_id, created_at, completed_at, sample_fixture, number, session_digest, ending)
+       VALUES (?, ?, ?, ?, 0, 2, ?, 'finished')`,
+      iv2, first.studyId, now - 2_000, now, digest2,
+    );
+    await sqlRun('UPDATE studies SET next_interview_number = 3 WHERE id = ?', first.studyId);
+    await sqlRun(
+      `INSERT INTO passages (id, interview_id, reading_id, added_by, span_turn, span_start, span_end, text, code_id, code_proposed, model_reason)
+       VALUES (?, ?, NULL, ?, 2, 0, 10, 'First week', NULL, NULL, NULL)`,
+      `${iv1}-person-passage`, iv1, OWNER_PERSON_ID,
+    );
+    await sqlRun(
+      `INSERT INTO passages (id, interview_id, reading_id, added_by, span_turn, span_start, span_end, text, code_id, code_proposed, model_reason)
+       VALUES (?, ?, NULL, ?, 2, 0, 12, 'Second group', NULL, NULL, NULL)`,
+      `${iv2}-person-passage`, iv2, OWNER_PERSON_ID,
+    );
+
+    const req = await workspaceStub().requestCrossCase({
+      actor: OWNER_ACTOR,
+      studyId: first.studyId,
+      interviewIds: [iv1, iv2],
+      groups: [
+        { id: 'grp-one', label: 'Group One', interviewIds: [iv1] },
+        { id: 'grp-two', label: 'Group Two', interviewIds: [iv2] },
+      ],
+      idempotencyKey: 'consumer-grouped-cc-key-0001',
+      budget: { counters: [{ key: 'f'.repeat(64), maximum: 10, windowSeconds: 3600 }] },
+      now,
+    });
+    expect(req).toMatchObject({ status: 'accepted' });
+    if (req.status !== 'accepted') throw new Error('expected grouped run accepted');
+
+    const provider = installProviderFixture({
+      kind: 'success',
+      synthesis: { patterns: [], divergences: [], limitations: [] },
+    });
+    const result = await deliver([{
+      v: 1,
+      workspaceId: testEnv.WORKSPACE_ID,
+      runId: req.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+    }]);
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(result.retryMessages).toEqual([]);
+    expect(provider.requests).toHaveLength(1);
+    expect(await jobRow(req.runId)).toMatchObject({ state: 'complete', model_json: expect.any(String) });
+
+    const listed = await workspaceStub().listCrossCaseReadings({ actor: OWNER_ACTOR, studyId: first.studyId });
+    if (listed.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    expect(listed.readings).toHaveLength(1);
+    expect(listed.readings[0].groups).toEqual([
+      { id: 'grp-one', label: 'Group One', interviewIds: [iv1], originalCount: 1 },
+      { id: 'grp-two', label: 'Group Two', interviewIds: [iv2], originalCount: 1 },
+    ]);
+    expect(listed.readings[0].model).toEqual(first.protocol.models.crossCase);
+    expect(await runInDurableObject(workspaceStub(), (_instance, state) => danglingReferences(state.storage.sql))).toEqual({});
   });
 });
 

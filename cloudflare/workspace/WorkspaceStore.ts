@@ -381,6 +381,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return this.researcher('readInterview', input, study, conversation.readInterview);
   }
   async importInterview(input: M.ImportInterviewInput): Promise<ObjectReply<'importInterview'>> {
+    return this.importInterviewV8(input);
+  }
+  async importInterviewV8(input: M.ImportInterviewInput): Promise<ObjectReply<'importInterview'>> {
     return this.researcher('importInterview', input, study, conversation.importInterview);
   }
   async searchInterviews(input: M.SearchInterviewsInput): Promise<ObjectReply<'searchInterviews'>> {
@@ -399,9 +402,15 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   // Paid analysis: requests by actor; the consumer's fenced steps
 
   async requestReading(input: M.RequestReadingInput): Promise<ObjectReply<'requestReading'>> {
+    return this.requestReadingV8(input);
+  }
+  async requestReadingV8(input: M.RequestReadingInput): Promise<ObjectReply<'requestReading'>> {
     return this.researcher('requestReading', input, interview, analysis.requestReading);
   }
   async requestCrossCase(input: M.RequestCrossCaseInput): Promise<ObjectReply<'requestCrossCase'>> {
+    return this.requestCrossCaseV8(input);
+  }
+  async requestCrossCaseV8(input: M.RequestCrossCaseInput): Promise<ObjectReply<'requestCrossCase'>> {
     return this.researcher('requestCrossCase', input, study, analysis.requestCrossCase);
   }
   async claimRun(input: M.ClaimRunInput): Promise<ObjectReply<'claimRun'>> {
@@ -474,6 +483,10 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   // Exploration notebook
 
   async reserveExploration(call: E.StudyCall<E.ExplorationReservation>): Promise<E.ExplorationReserveOutcome> {
+    return this.reserveExplorationV8(call);
+  }
+
+  async reserveExplorationV8(call: E.StudyCall<E.ExplorationReservation>): Promise<E.ExplorationReserveOutcome> {
     if (this.requireInitialized()) return { status: 'held' };
     return exploration.reserve(this.ws, call.actor, call.input);
   }

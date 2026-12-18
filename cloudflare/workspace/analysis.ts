@@ -12,20 +12,25 @@ import {
   ANALYSIS_MAX_PRESTART_AGE_MS,
   isNonterminalJobState,
 } from '../../src/lib/storage/analysisProtocol';
-import { isProviderType, validBoundedText } from '../../src/lib/providerRegistry';
+import { isProviderType, isWellFormedModelId, validBoundedText } from '../../src/lib/providerRegistry';
 import { utf8Bytes } from '../../src/lib/byteSize';
+import { canonicalJson } from '../../src/lib/backup/format';
 import type { Execution } from '../../src/lib/conversation/types';
 import type { ModelChoice, Protocol as StudyProtocol } from '../../src/lib/protocol/types';
 import type { RunSource } from '../../src/lib/reading/crossCase';
 import {
   effectivePassages,
+  sameModelChoice,
+  selectPinnedReading,
   type InterviewPassages,
   type ModelPassage,
   type PersonPassage,
 } from '../../src/lib/reading/passages';
 import { positionsOf } from '../../src/lib/reading/positions';
 import {
+  normalizeComparisonGroups,
   targetKey,
+  type ComparisonGroup,
   type CrossCaseReading,
   type Passage,
   type PassageCode,
@@ -302,6 +307,68 @@ function parseRunModel(modelJson: string): ModelChoice {
   return { provider: parsed.provider, model: parsed.model };
 }
 
+function isModelChoiceInput(value: unknown): value is ModelChoice {
+  return isPlainObject(value) && isProviderType(value.provider) && isWellFormedModelId(value.provider, value.model);
+}
+
+function sameOptionalModelChoice(a: ModelChoice | null | undefined, b: ModelChoice | null | undefined): boolean {
+  return a === null || a === undefined ? b === null || b === undefined : sameModelChoice(a, b);
+}
+
+export type StoredRunGroup = { id: string; label: string; firstOrd: number; originalCount: number };
+
+function isStoredRunGroup(value: unknown): value is StoredRunGroup {
+  return isPlainObject(value)
+    && typeof value.id === 'string' && value.id.length > 0
+    && typeof value.label === 'string' && value.label.length > 0
+    && isSafeCount(value.firstOrd)
+    && isSafeCount(value.originalCount);
+}
+
+/** Stored comparison groups sorted by `firstOrd`, each covering `firstOrd` up to the next group's `firstOrd`. */
+export function runStoredGroups(modelJson: string | null): StoredRunGroup[] | undefined {
+  if (!modelJson) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(modelJson);
+    if (!isPlainObject(parsed) || !Array.isArray(parsed.groups) || !parsed.groups.every(isStoredRunGroup)) return undefined;
+    return [...parsed.groups].sort((a, b) => a.firstOrd - b.firstOrd);
+  } catch {
+    return undefined;
+  }
+}
+
+export function runReadingModel(modelJson: string | null): ModelChoice | undefined {
+  if (!modelJson) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(modelJson);
+    return isPlainObject(parsed) && isModelChoiceInput(parsed.readingModel) ? parsed.readingModel : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function groupIndexAtOrd(groups: readonly StoredRunGroup[], ord: number): number {
+  let found = -1;
+  for (let index = 0; index < groups.length; index += 1) {
+    if (groups[index].firstOrd <= ord) found = index;
+    else break;
+  }
+  return found;
+}
+
+/** Surviving interview ids per stored group, from `run_sources` rows in `ord` order. */
+export function groupedInterviewIds(
+  groups: readonly StoredRunGroup[],
+  rows: ReadonlyArray<{ ord: number; interview_id: string }>,
+): string[][] {
+  const byGroup = groups.map(() => new Set<string>());
+  for (const row of rows) {
+    const index = groupIndexAtOrd(groups, row.ord);
+    if (index >= 0) byGroup[index].add(row.interview_id);
+  }
+  return byGroup.map((set) => [...set]);
+}
+
 function deletedInterviewsOf(modelJson: string | null, remainingSourcesCount: number): number {
   if (!modelJson) return 0;
   try {
@@ -487,6 +554,7 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
     || typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(input.idempotencyKey)
     || !isValidCounterList(input.budget?.counters)
     || !isSafeTime(input.now)
+    || (input.model !== undefined && !isModelChoiceInput(input.model))
   ) {
     return { status: 'invalid' };
   }
@@ -504,8 +572,11 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   const found = readStudyWithCurrent(ws, interview.study_id);
   if (!found?.current) return { status: 'not-found' };
 
+  const chosenModel = input.model ?? found.current.protocol.models.reading;
   const keyDigest = `${interview.id}:${input.idempotencyKey}`;
-  const fingerprint = String(input.expectedGeneration);
+  const fingerprint = input.model === undefined
+    ? String(input.expectedGeneration)
+    : `${input.expectedGeneration}:${chosenModel.provider}:${chosenModel.model}`;
   const receipt = sql
     .exec<RetryReceiptRow>(
       `SELECT fingerprint, target_id, disposition, result_json, expires_at FROM idempotency_receipts
@@ -526,8 +597,8 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   }
 
   const runs = sql
-    .exec<{ id: string; generation: number; state: Methods.RunState }>(
-      `SELECT id, generation, state FROM analysis_runs WHERE interview_id = ? AND kind = 'reading' ORDER BY generation DESC`,
+    .exec<{ id: string; generation: number; state: Methods.RunState; model_json: string }>(
+      `SELECT id, generation, state, model_json FROM analysis_runs WHERE interview_id = ? AND kind = 'reading' ORDER BY generation DESC`,
       interview.id,
     )
     .toArray();
@@ -535,6 +606,8 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   const active = runs.find((run) => isNonterminalJobState(run.state));
   if (active) {
     if (input.expectedGeneration === active.generation || input.expectedGeneration === active.generation - 1) {
+      const activeModel = parseRunModel(active.model_json);
+      if (!sameModelChoice(activeModel, chosenModel)) return { status: 'state-changed' };
       storeRunReceipt(sql, READING_RECEIPT_FAMILY, keyDigest, fingerprint, interview.id, 'existing', { runId: active.id, generation: active.generation }, input.now);
       await restoreLostWakeUp(ws);
       return { status: 'existing', runId: active.id, generation: active.generation };
@@ -575,7 +648,7 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
     generation,
     found.study.revision,
     collectionRevision,
-    JSON.stringify(found.current.protocol.models.reading),
+    JSON.stringify(chosenModel),
     meta.activatedEpoch,
     input.now,
     input.now,
@@ -595,16 +668,29 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
     || typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(input.idempotencyKey)
     || !isValidCounterList(input.budget?.counters)
     || !isSafeTime(input.now)
+    || (input.model !== undefined && !isModelChoiceInput(input.model))
+    || (input.readingModel !== undefined && !isModelChoiceInput(input.readingModel))
   ) {
     return { status: 'invalid' };
   }
+  const wantedIds = [...new Set(input.interviewIds)];
+  const groups = input.groups === undefined ? undefined : normalizeComparisonGroups(input.groups, wantedIds) ?? undefined;
+  if (input.groups !== undefined && !groups) return { status: 'invalid' };
+
   const { sql } = ws;
   const found = readStudyWithCurrent(ws, input.studyId);
   if (!found?.current || isFenced(sql, input.studyId, '')) return { status: 'not-found' };
 
-  const wantedIds = [...new Set(input.interviewIds)];
+  const chosenModel = input.model ?? found.current.protocol.models.crossCase;
   const keyDigest = `${input.studyId}:${input.idempotencyKey}`;
-  const fingerprint = JSON.stringify([...wantedIds].sort());
+  const fingerprint = groups === undefined && input.readingModel === undefined && input.model === undefined
+    ? JSON.stringify([...wantedIds].sort())
+    : canonicalJson({
+        wantedIds: [...wantedIds].sort(),
+        groups: groups ?? null,
+        readingModel: input.readingModel ?? null,
+        model: input.model ?? null,
+      });
   const receipt = sql
     .exec<RetryReceiptRow>(
       `SELECT fingerprint, target_id, disposition, result_json, expires_at FROM idempotency_receipts
@@ -640,35 +726,61 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
   }
 
   const perInterview: Array<{ interviewId: string; passages: ReturnType<typeof effectivePassages> }> = [];
+  const unreadIds: string[] = [];
   let totalPassages = 0;
   for (const interview of interviews) {
-    const latestReading = sql
-      .exec<{ id: string }>(
-        `SELECT rd.id FROM readings rd
+    const completedReadings = sql
+      .exec<{ id: string; generation: number | null; model_json: string }>(
+        `SELECT rd.id, r.generation, r.model_json
+           FROM readings rd
            JOIN analysis_runs r ON r.id = rd.run_id
           WHERE rd.interview_id = ? AND r.state = 'complete'
-          ORDER BY r.generation DESC LIMIT 1`,
+          ORDER BY r.generation ASC`,
         interview.id,
       )
-      .toArray()[0];
+      .toArray()
+      .map((row) => ({
+        id: row.id,
+        ...(row.generation !== null ? { generation: row.generation } : {}),
+        state: 'complete',
+        model: parseRunModel(row.model_json),
+      }));
+    const pinnedReading = selectPinnedReading(completedReadings, input.readingModel ?? null);
     const rawPassages = sql
       .exec<PassageRow>(
         `SELECT ${PASSAGE_COLUMNS} FROM passages
-          WHERE interview_id = ? AND (added_by IS NOT NULL OR reading_id = ?)
+          WHERE interview_id = ?
           ORDER BY COALESCE(span_turn, 2147483647), COALESCE(span_start, 0), id`,
         interview.id,
-        latestReading?.id ?? '',
       )
       .toArray()
       .map(passageOfRow);
-    const pinned = rawPassages.filter((passage): passage is ModelPassage => passage.source === 'reading');
+    const allModelPassages = rawPassages.filter((passage): passage is ModelPassage => passage.source === 'reading');
+    const pinnedPassages = pinnedReading ? allModelPassages.filter((passage) => passage.readingId === pinnedReading.id) : [];
     const people = rawPassages.filter((passage): passage is PersonPassage => passage.source === 'person');
     const decisions = decisionsForKeys(sql, rawPassages.map((passage) => targetKey({ kind: 'passage', passageId: passage.id })));
-    const effective = effectivePassages(pinned, people, decisions);
+    const effective = effectivePassages(pinnedPassages, people, decisions, allModelPassages);
+    if (input.readingModel !== undefined && pinnedReading === null && effective.length === 0) {
+      unreadIds.push(interview.id);
+    }
     totalPassages += effective.length;
     perInterview.push({ interviewId: interview.id, passages: effective });
   }
+  if (unreadIds.length > 0) return { status: 'unread-by-model', interviewIds: unreadIds };
   if (totalPassages === 0) return { status: 'empty' };
+
+  const groupIndexByInterview = new Map<string, number>();
+  if (groups) {
+    groups.forEach((group, index) => {
+      for (const id of group.interviewIds) groupIndexByInterview.set(id, index);
+    });
+  }
+  const blocks: Array<{ entries: typeof perInterview; group: ComparisonGroup | null }> = groups
+    ? groups.map((group, index) => ({
+        group,
+        entries: perInterview.filter((entry) => groupIndexByInterview.get(entry.interviewId) === index),
+      }))
+    : [{ entries: perInterview, group: null }];
 
   const plannedSources: Array<{
     interview_id: string;
@@ -677,31 +789,43 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
     code_id: string | null;
     code_proposed: string | null;
   }> = [];
-  for (const entry of perInterview) {
-    if (entry.passages.length === 0) {
-      plannedSources.push({
-        interview_id: entry.interviewId,
-        passage_id: null,
-        text: null,
-        code_id: null,
-        code_proposed: null,
-      });
-      continue;
+  const storedGroups: StoredRunGroup[] | undefined = groups ? [] : undefined;
+  for (const block of blocks) {
+    const firstOrd = plannedSources.length;
+    for (const entry of block.entries) {
+      if (entry.passages.length === 0) {
+        plannedSources.push({
+          interview_id: entry.interviewId,
+          passage_id: null,
+          text: null,
+          code_id: null,
+          code_proposed: null,
+        });
+        continue;
+      }
+      for (const passage of entry.passages) {
+        plannedSources.push({
+          interview_id: entry.interviewId,
+          passage_id: passage.id,
+          text: passage.text,
+          code_id: passage.code && 'codeId' in passage.code ? passage.code.codeId : null,
+          code_proposed: passage.code && 'proposed' in passage.code ? passage.code.proposed : null,
+        });
+      }
     }
-    for (const passage of entry.passages) {
-      plannedSources.push({
-        interview_id: entry.interviewId,
-        passage_id: passage.id,
-        text: passage.text,
-        code_id: passage.code && 'codeId' in passage.code ? passage.code.codeId : null,
-        code_proposed: passage.code && 'proposed' in passage.code ? passage.code.proposed : null,
+    if (block.group && storedGroups) {
+      storedGroups.push({
+        id: block.group.id,
+        label: block.group.label,
+        firstOrd,
+        originalCount: block.group.interviewIds.length,
       });
     }
   }
 
   const active = sql
-    .exec<{ id: string; spec_revision: number }>(
-      `SELECT id, spec_revision FROM analysis_runs
+    .exec<{ id: string; spec_revision: number; model_json: string }>(
+      `SELECT id, spec_revision, model_json FROM analysis_runs
         WHERE study_id = ? AND kind = 'crossCase' AND state IN ('pending', 'claimed', 'started')
         ORDER BY allocated_at DESC LIMIT 1`,
       input.studyId,
@@ -721,8 +845,19 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
         active.id,
       )
       .toArray();
+    let activeModel: ModelChoice | null = null;
+    try {
+      activeModel = parseRunModel(active.model_json);
+    } catch {
+      activeModel = null;
+    }
+    const activeGroups = runStoredGroups(active.model_json);
+    const activeReadingModel = runReadingModel(active.model_json);
     const sameInput =
       active.spec_revision === found.study.revision
+      && activeModel !== null && sameModelChoice(activeModel, chosenModel)
+      && sameOptionalModelChoice(activeReadingModel, input.readingModel)
+      && canonicalJson(activeGroups ?? null) === canonicalJson(storedGroups ?? null)
       && activeSources.length === plannedSources.length
       && activeSources.every((row, index) => {
         const expected = plannedSources[index];
@@ -760,7 +895,13 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
     runId,
     input.studyId,
     found.study.revision,
-    JSON.stringify({ ...found.current.protocol.models.crossCase, sourceInterviews: interviews.length, deletedInterviews: 0 }),
+    JSON.stringify({
+      ...chosenModel,
+      sourceInterviews: interviews.length,
+      deletedInterviews: 0,
+      ...(input.readingModel !== undefined ? { readingModel: input.readingModel } : {}),
+      ...(storedGroups !== undefined ? { groups: storedGroups } : {}),
+    }),
     meta.activatedEpoch,
     input.now,
     input.now,
@@ -800,11 +941,12 @@ export const listReadings: ResearcherStep<'listReadings'> = (ws, _grant, input) 
       generation: number;
       spec_revision: number;
       state: Methods.RunState;
+      model_json: string;
       terminal_at: number | null;
       terminal_receipt_json: string | null;
     }>(
       `SELECT r.id AS run_id, rd.id AS reading_id, rd.summary, r.generation, r.spec_revision, r.state,
-              r.terminal_at, r.terminal_receipt_json
+              r.model_json, r.terminal_at, r.terminal_receipt_json
          FROM analysis_runs r
          LEFT JOIN readings rd ON rd.run_id = r.id
         WHERE r.interview_id = ? AND r.kind = 'reading'
@@ -820,6 +962,7 @@ export const listReadings: ResearcherStep<'listReadings'> = (ws, _grant, input) 
       generation: row.generation,
       specRevision: row.spec_revision,
       state: row.state,
+      model: parseRunModel(row.model_json),
       execution: row.state === 'complete' ? receiptExecution(row.terminal_receipt_json) : null,
       completedAt: row.state === 'complete' ? row.terminal_at : null,
     }));
@@ -882,6 +1025,7 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
     const raw = JSON.parse(row.reading_json) as CrossCaseReading;
     const sourceRows = sql
       .exec<{
+        ord: number;
         interview_id: string;
         passage_id: string | null;
         text: string | null;
@@ -889,7 +1033,7 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
         code_proposed: string | null;
         span_turn: number | null;
       }>(
-        `SELECT s.interview_id, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn
+        `SELECT s.ord, s.interview_id, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn
            FROM run_sources s
            LEFT JOIN passages p ON p.id = s.passage_id AND p.interview_id = s.interview_id
           WHERE s.run_id = ? ORDER BY s.ord ASC`,
@@ -940,11 +1084,27 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
         })),
       })),
     };
+    const model = row.model_json !== null ? parseRunModel(row.model_json) : undefined;
+    const readingModel = runReadingModel(row.model_json);
+    const storedGroups = runStoredGroups(row.model_json);
+    const groupedIds = storedGroups ? groupedInterviewIds(storedGroups, sourceRows) : undefined;
     return {
       reading,
       sources,
       passages,
       specRevision: row.spec_revision ?? 1,
+      ...(model ? { model } : {}),
+      ...(readingModel ? { readingModel } : {}),
+      ...(storedGroups && groupedIds
+        ? {
+            groups: storedGroups.map((group, index) => ({
+              id: group.id,
+              label: group.label,
+              interviewIds: groupedIds[index],
+              originalCount: group.originalCount,
+            })),
+          }
+        : {}),
       execution: receiptExecution(row.terminal_receipt_json),
       completedAt: row.terminal_at,
       deletedInterviews: deletedInterviewsOf(row.model_json, sources.length),
@@ -952,14 +1112,34 @@ export const listCrossCaseReadings: ResearcherStep<'listCrossCaseReadings'> = (w
   });
 
   const runs: Methods.CrossCaseRunStatus[] = sql
-    .exec<{ id: string; spec_revision: number; state: Exclude<Methods.RunState, 'complete'>; allocated_at: number }>(
-      `SELECT id, spec_revision, state, allocated_at FROM analysis_runs
+    .exec<{
+      id: string;
+      spec_revision: number;
+      state: Exclude<Methods.RunState, 'complete'>;
+      allocated_at: number;
+      model_json: string;
+    }>(
+      `SELECT id, spec_revision, state, allocated_at, model_json FROM analysis_runs
         WHERE study_id = ? AND kind = 'crossCase' AND state != 'complete'
         ORDER BY allocated_at ASC, id ASC`,
       input.studyId,
     )
     .toArray()
-    .map((row) => ({ runId: row.id, specRevision: row.spec_revision, state: row.state, allocatedAt: row.allocated_at }));
+    .map((row) => {
+      const readingModel = runReadingModel(row.model_json);
+      const storedGroups = runStoredGroups(row.model_json);
+      return {
+        runId: row.id,
+        specRevision: row.spec_revision,
+        state: row.state,
+        allocatedAt: row.allocated_at,
+        model: parseRunModel(row.model_json),
+        ...(readingModel ? { readingModel } : {}),
+        ...(storedGroups
+          ? { groups: storedGroups.map(({ id, label, originalCount }) => ({ id, label, originalCount })) }
+          : {}),
+      };
+    });
 
   const decisions = decisionsForKeys(sql, [...decisionKeys]);
   return {
@@ -1023,6 +1203,7 @@ function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<Re
   }
   const sourceRows = ws.sql
     .exec<{
+      ord: number;
       interview_id: string;
       number: number;
       passage_id: string | null;
@@ -1031,12 +1212,12 @@ function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<Re
       code_proposed: string | null;
       span_turn: number | null;
     }>(
-      `SELECT s.interview_id, i.number, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn
+      `SELECT s.ord, s.interview_id, i.number, s.passage_id, s.text, s.code_id, s.code_proposed, p.span_turn
          FROM run_sources s
          JOIN interviews i ON i.id = s.interview_id AND i.study_id = ?
          LEFT JOIN passages p ON p.id = s.passage_id AND p.interview_id = s.interview_id
         WHERE s.run_id = ? AND i.number IS NOT NULL
-        ORDER BY i.number ASC, s.ord ASC`,
+        ORDER BY s.ord ASC`,
       run.study_id,
       run.id,
     )
@@ -1068,7 +1249,29 @@ function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<Re
     number: entry.number,
     passages: entry.passages,
   }));
-  return { kind: 'crossCase', protocol, studyId: run.study_id, interviews };
+  const storedGroups = runStoredGroups(run.model_json);
+  const readingModel = runReadingModel(run.model_json);
+  const numberById = new Map(interviews.map((entry) => [entry.interviewId, entry.number]));
+  const groupedIds = storedGroups ? groupedInterviewIds(storedGroups, sourceRows) : undefined;
+  return {
+    kind: 'crossCase',
+    protocol,
+    studyId: run.study_id,
+    interviews,
+    ...(storedGroups && groupedIds
+      ? {
+          groups: storedGroups.map((group, index) => ({
+            id: group.id,
+            label: group.label,
+            interviewNumbers: groupedIds[index].flatMap((id) => {
+              const number = numberById.get(id);
+              return number === undefined ? [] : [number];
+            }),
+          })),
+        }
+      : {}),
+    ...(readingModel ? { readingModel } : {}),
+  };
 }
 
 export const claimRun: OpenStep<'claimRun'> = async (ws, input) => {
@@ -1095,6 +1298,9 @@ export const claimRun: OpenStep<'claimRun'> = async (ws, input) => {
         case 'claimed':
         case 'pending':
           break;
+      }
+      if (input.supportsGroups !== true && runStoredGroups(run.model_json) !== undefined) {
+        return { status: 'unavailable' };
       }
       const parent = liveRunParent(ws, run);
       if (!parent) {

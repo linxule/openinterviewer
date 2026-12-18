@@ -209,7 +209,10 @@ export function createDurableWorkspaceStore(config: DurableWorkspaceConfig): Wor
     exploration: (actor) => ({
       lookup: (input) => call<E.ExplorationLookupOutcome>('lookupExploration', { actor, input }, unavailable,
         explorationOutcome(['found', 'not-found', 'key-reuse', 'forbidden', 'study-not-found', 'unavailable'], ['found'], input)),
-      reserve: (input) => call<E.ExplorationReserveOutcome>('reserveExploration', { actor, input }, unavailable,
+      reserve: (input) => call<E.ExplorationReserveOutcome>(
+        input.answer?.scope?.selection?.groups !== undefined ? 'reserveExplorationV8' : 'reserveExploration',
+        { actor, input },
+        unavailable,
         explorationOutcome(['created', 'replay', 'key-reuse', 'quota', 'study-not-found', 'forbidden', 'revision-stale', 'held', 'unavailable'], ['created', 'replay'], input.answer)),
       get: (input) => call<E.ExplorationReadOutcome>('getExploration', { actor, input }, unavailable,
         explorationOutcome(['found', 'not-found', 'forbidden', 'study-not-found', 'unavailable'], ['found'], input)),
@@ -407,12 +410,74 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     return call(method, sent, lost, acceptMethod(method, input));
   }
 
+  async function sendV8<N extends MethodName>(method: N, rpcMethod: string, input: MethodInput<N>): Promise<MethodReply<N>> {
+    let sent: unknown = input;
+    const budget = (input as { budget?: Methods.Budget }).budget;
+    if (budget) {
+      try {
+        sent = { ...input, budget: await salted(budget) };
+      } catch {
+        return unavailable as MethodReply<N>;
+      }
+    }
+    const lost = (METHOD_WRITES[method] ? ambiguous : unavailable) as MethodReply<N>;
+    let result: unknown;
+    try {
+      const target = openStub();
+      if (typeof target[rpcMethod] !== 'function') return unavailable as MethodReply<N>;
+      result = await target[rpcMethod](sent);
+    } catch (error) {
+      return (isMissingRpcMethod(error, rpcMethod) ? unavailable : lost) as MethodReply<N>;
+    }
+    if (acceptMethod(method, input)(result)) return result as MethodReply<N>;
+    logRequestEvent({ event: 'workspace.store', operation: rpcMethod, reason: 'unknown-outcome' });
+    return lost;
+  }
+
   const each = Object.fromEntries(
     (Object.keys(METHOD_WRITES) as MethodName[]).map((method) => [method, (input: never) => send(method, input)]),
   ) as unknown as WorkspaceMethods;
 
   return {
     ...each,
+
+    async listInterviews(input) {
+      const reply = await send('listInterviews', input);
+      if (reply.status !== 'interviews') return reply;
+      return {
+        ...reply,
+        interviews: reply.interviews.map((item) => ({
+          ...item,
+          revision: item.revision ?? null,
+          link: item.link ?? null,
+        })),
+      };
+    },
+
+    async listReadings(input) {
+      const reply = await send('listReadings', input);
+      if (reply.status !== 'readings') return reply;
+      return {
+        ...reply,
+        readings: reply.readings.map((entry) => ({ ...entry, model: entry.model ?? undefined })),
+      };
+    },
+
+    async importInterview(input) {
+      const hasOffsets = input.turns.some((turn) => turn.offsetMs !== undefined && turn.offsetMs !== null);
+      return hasOffsets ? sendV8('importInterview', 'importInterviewV8', input) : send('importInterview', input);
+    },
+
+    async requestReading(input) {
+      return input.model !== undefined ? sendV8('requestReading', 'requestReadingV8', input) : send('requestReading', input);
+    },
+
+    async requestCrossCase(input) {
+      if (input.groups !== undefined || input.readingModel !== undefined || input.model !== undefined) {
+        return sendV8('requestCrossCase', 'requestCrossCaseV8', input);
+      }
+      return send('requestCrossCase', input);
+    },
 
     async saveRevision(input) {
       // Deploy skew (New Worker -> Old 6.3 DO): an older DO's `saveRevision` projected away
@@ -440,18 +505,26 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     async readInterview(input) {
       const reply = await send('readInterview', input);
       if (reply.status !== 'found') return reply;
-      return Array.isArray(reply.people) ? reply : { ...reply, people: [] };
+      return {
+        ...reply,
+        interview: {
+          ...reply.interview,
+          revision: reply.interview.revision ?? null,
+          link: reply.interview.link ?? null,
+        },
+        people: Array.isArray(reply.people) ? reply.people : [],
+      };
     },
 
     async readExportInterviews(input) {
-      return send('readExportInterviews', { ...input, v7: true });
+      return send('readExportInterviews', { ...input, v7: true, v8: true });
     },
 
     async readExportStudy(input) {
       if (input.cursor !== undefined || input.verifyOnly === true) {
-        return send('readExportStudy', { ...input, v7: true });
+        return send('readExportStudy', { ...input, v7: true, v8: true });
       }
-      const first = await send('readExportStudy', { ...input, paged: true, v7: true });
+      const first = await send('readExportStudy', { ...input, paged: true, v7: true, v8: true });
       if (first.status !== 'found' || first.nextCursor === undefined) {
         return first;
       }
@@ -472,6 +545,7 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
           expectedSnapshot: first.snapshot,
           paged: true,
           v7: true,
+          v8: true,
           cursor: prevCursor,
         });
         if (next.status !== 'found') return next;

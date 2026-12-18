@@ -727,7 +727,7 @@ describe('operator status and an abandoned export on one workspace', () => {
     expect(body).toMatchObject({
       status: 'ok',
       workspaceId: 'ws_0000000000000000000000000000a001',
-      schemaVersion: 7,
+      schemaVersion: 8,
       maintenance: { state: 'open' },
       epoch: { configuredMatches: true },
       jobs: { pending: 0, claimed: 0, started: 0, recoveryRequired: 0, oldestActiveAgeMs: null },
