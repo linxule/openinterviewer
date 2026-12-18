@@ -113,6 +113,24 @@ describe('execution limits', () => {
     await expect(run('oi.people.me();' + '1;'.repeat(1_251), {}, call)).rejects.toThrow('maxAstNodes');
     expect(call).not.toHaveBeenCalled();
   });
+  it('parses source before copying args, so invalid code never walks a large argument payload', async () => {
+    const poisoned = new Proxy({}, { ownKeys() { throw new Error('args were copied'); } });
+    await expect(run('let a: number = 1;', { poisoned })).rejects.toThrow(/1:6/);
+    await expect(run('return (', { poisoned })).rejects.toThrow();
+  });
+  it('meters argument container copies while passing a >1 MiB HTML string with negligible steps', async () => {
+    const html = `<html><body>${'猫'.repeat(350_000)}</body></html>`;
+    expect(Buffer.byteLength(html, 'utf8')).toBeGreaterThan(1_048_576);
+    const baseline = await run('return args.html.length;', { html: '<html></html>' });
+    const output = await run('return args.html.length;', { html });
+    expect(output.result).toBe(html.length);
+    expect(output.stats.steps - baseline.stats.steps).toBeLessThan(10);
+
+    await expect(run('return args.rows.length;', { rows: Array(LIMITS.maxSteps + 1).fill(0) }))
+      .rejects.toThrow('maxSteps');
+    const wide = Object.fromEntries(Array.from({ length: LIMITS.maxSteps + 1 }, (_, i) => ['k' + i, i]));
+    await expect(run('return Object.keys(args.wide).length;', { wide })).rejects.toThrow('maxSteps');
+  });
   it('stops iteration, recursion and resource errors even when caught by guest code', async () => {
     await expect(run('try { while (true) {} } catch (e) { return e; } finally { return 7; }')).rejects.toThrow('maxSteps');
     await expect(run('function again() { return again(); } return again();')).rejects.toThrow('maxCallDepth');

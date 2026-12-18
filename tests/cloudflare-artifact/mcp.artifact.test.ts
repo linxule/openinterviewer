@@ -51,3 +51,33 @@ it('negotiates bearer auth and executes a researcher workflow without a sandbox-
   expect(app.outbound.every(call => call.url === app.access.certsUrl)).toBe(true);
   expect(app.refused).toEqual([]);
 });
+
+it('enforces the 2 MiB /mcp body cap on the prebuilt bundle and admits calls above the old 256 KiB cap', async () => {
+  const bearer = { authorization: 'Bearer ' + app.access.mintPersonAssertion(), 'content-type': 'application/json' };
+  const rawPost = (body: string) => fetch(new URL('/mcp', app.url), { method: 'POST', headers: bearer, body });
+
+  const ping = JSON.stringify({ jsonrpc: '2.0', method: 'ping', id: 1 });
+  const exact = ping + ' '.repeat(2_097_152 - Buffer.byteLength(ping));
+  const ok = await rawPost(exact);
+  expect(ok.status).toBe(200);
+  expect(await ok.json()).toMatchObject({ id: 1, result: {} });
+  const tooBig = await rawPost(exact + ' ');
+  expect(tooBig.status).toBe(413);
+  await tooBig.arrayBuffer();
+
+  const callTool = async (name: string, args: Record<string, unknown>) => {
+    const response = await post({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } }, bearer);
+    expect(response.status).toBe(200);
+    return (await response.json() as { result: { isError?: boolean; content: [{ text: string }] } }).result;
+  };
+  const largeArgs = await callTool('execute', {
+    code: 'return args.pad.length;', args: { pad: 'x'.repeat(300_000) },
+  });
+  expect(largeArgs.isError).toBeUndefined();
+  expect(JSON.parse(largeArgs.content[0].text).result).toBe(300_000);
+
+  const stimuli = JSON.parse((await callTool('search', { category: 'stimuli' })).content[0].text);
+  expect(stimuli.operations.map((op: { name: string }) => op.name).sort()).toEqual(['putStudyStimulus', 'readStudyStimulus']);
+  const tried = JSON.parse((await callTool('search', { query: 'tryStudy' })).content[0].text);
+  expect(tried.operations).toEqual([expect.objectContaining({ name: 'tryStudy', alias: 'oi.studies.try', paid: true, requiredRole: 'write' })]);
+});

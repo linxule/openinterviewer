@@ -1,4 +1,4 @@
-import { serializedBytes } from '@/lib/byteSize';
+import { serializedBytes, utf8Bytes } from '@/lib/byteSize';
 import {
   buildStudyExportContext, buildStudyMetadataObject, createStudyExportZipStream,
   ExportSnapshotChangedError, ExportStorageUnavailableError, iterateStudyExportPages,
@@ -8,21 +8,26 @@ import {
 import { ZipLimitError } from '@/lib/export/zipStream';
 import { readStreamBytes } from '@/lib/requestBody';
 import type { PersonActor } from '@/lib/researcherActor';
-import type { WorkspaceMethods } from '@/lib/storage/methods';
+import type { ReadExportStudySectionCursor, WorkspaceMethods } from '@/lib/storage/methods';
+import { STIMULUS_ID } from '@/lib/stimulus/bridge';
 import { MAX_INTERVIEW_EXPORT_BYTES, MAX_RESULT_BYTES } from './limits';
 
-type ExportPort = Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'>;
+type ExportPort = Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'> &
+  Partial<Pick<WorkspaceMethods, 'readStudyStimulus'>>;
+export const ARTIFACTS = ['manifest', 'protocol', 'codebook', 'readings', 'comparisons', 'interview', 'stimulus'] as const;
 export type ArtifactInput = {
   studyId: string;
-  artifact: 'manifest' | 'protocol' | 'codebook' | 'readings' | 'comparisons' | 'interview';
+  artifact: (typeof ARTIFACTS)[number];
   expectedSnapshot?: string;
   revision?: number;
   /** For readings or interview Markdown: the first interview strictly after this number (default 0). */
   cursor?: number;
-  /** UTF-16 offsets within one interview's Markdown. */
+  /** UTF-16 offset within one interview's Markdown or one stimulus's HTML. */
   offset?: number;
-  /** Maximum Unicode code points in a Markdown slice (1–32,768). */
+  /** Maximum Unicode code points in a Markdown or stimulus slice (Markdown default 16,384, max 32,768). */
   limit?: number;
+  /** For artifact 'stimulus': id of an HTML stimulus referenced by at least one saved revision. */
+  stimulusId?: string;
 };
 
 class ExportTooLargeError extends Error {}
@@ -34,6 +39,7 @@ function withBoundedInterviewParts(port: ExportPort): ExportPort {
   let interviewBytes = 0;
   return {
     readExportStudy: port.readExportStudy.bind(port),
+    ...(port.readStudyStimulus ? { readStudyStimulus: port.readStudyStimulus.bind(port) } : {}),
     async readExportInterviews(input) {
       const page = await port.readExportInterviews(input);
       if (page.status === 'page') {
@@ -93,13 +99,144 @@ async function archiveManifest(port: ExportPort, actor: PersonActor, found: Foun
 }
 const integer = (v: unknown, min: number) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 
+// Leaves room for an export wrapper (status, snapshot, artifact) around a slice.
+const SLICE_BUDGET = MAX_RESULT_BYTES - 1_024;
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** One stimulus slice in UTF-16 offsets, bounded by JSON-serialized UTF-8 bytes and never splitting a surrogate pair. */
+export async function readStimulusSlice(
+  source: Pick<WorkspaceMethods, 'readStudyStimulus'>,
+  actor: PersonActor,
+  studyId: string,
+  input: { stimulusId: string; offset?: number; limit?: number },
+) {
+  const offset = input.offset ?? 0;
+  if (typeof studyId !== 'string' || !studyId || typeof input.stimulusId !== 'string' || !STIMULUS_ID.test(input.stimulusId) ||
+    !integer(offset, 0) || (input.limit !== undefined && !integer(input.limit, 1))) return { status: 'invalid' } as const;
+  const reply = await source.readStudyStimulus({ actor, studyId, stimulusId: input.stimulusId });
+  if (reply.status !== 'found') return reply;
+
+  const full = reply.html;
+  const totalChars = full.length;
+  let start = Math.min(offset, totalChars);
+  if (start > 0 && start < totalChars && isHighSurrogate(full.charCodeAt(start - 1)) && isLowSurrogate(full.charCodeAt(start))) {
+    start += 1;
+  }
+  let maxEnd = start;
+  let points = 0;
+  const maxUnits = Math.min(totalChars, start + SLICE_BUDGET);
+  while (maxEnd < maxUnits && (input.limit === undefined || points < input.limit)) {
+    maxEnd += full.codePointAt(maxEnd)! > 0xffff ? 2 : 1;
+    points += 1;
+  }
+
+  const envelope = (html: string, nextOffset: number | null) => ({
+    status: 'found' as const,
+    stimulusId: reply.stimulusId,
+    sha256: reply.sha256,
+    byteLength: reply.byteLength,
+    totalChars,
+    offset: start,
+    html,
+    nextOffset,
+  });
+  const fits = (end: number) => {
+    const wire = JSON.stringify(envelope(full.slice(start, end), end < totalChars ? end : null));
+    return wire.length <= SLICE_BUDGET && utf8Bytes(wire) <= SLICE_BUDGET;
+  };
+  let lo = start, hi = maxEnd, best = start;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (fits(mid)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  if (best > start && best < totalChars && isHighSurrogate(full.charCodeAt(best - 1)) && isLowSurrogate(full.charCodeAt(best))) {
+    best -= 1;
+  }
+  return envelope(full.slice(start, best), best < totalChars ? best : null);
+}
+
+async function readStimulusExport(port: ExportPort, actor: PersonActor, input: ArtifactInput) {
+  const { studyId, stimulusId, expectedSnapshot } = input;
+  const offset = input.offset ?? 0;
+  if (typeof studyId !== 'string' || !studyId || typeof stimulusId !== 'string' || !STIMULUS_ID.test(stimulusId) ||
+    !integer(offset, 0) || (input.limit !== undefined && !integer(input.limit, 1)) ||
+    input.cursor || (offset > 0 && !expectedSnapshot)) return { status: 'invalid' } as const;
+  if (!port.readStudyStimulus) return { status: 'unavailable' } as const;
+  const readStimulus = port.readStudyStimulus.bind(port);
+
+  try {
+    let resolvedSnapshot = expectedSnapshot;
+    if (!resolvedSnapshot) {
+      // onlyRevisions returns revisions plus current without aggregating stimulus bodies.
+      const initial = await port.readExportStudy({ actor, studyId, onlyRevisions: [1], v7: true, v8: true });
+      if (initial.status !== 'found') return initial;
+      resolvedSnapshot = initial.snapshot;
+    }
+    const snapshot = resolvedSnapshot;
+
+    // Read revision pages directly (cursor set, so the client never aggregates
+    // all pages or their stimulus HTML). Revisions come first on every page, so
+    // once revisionAfter reaches MAX_SAFE_INTEGER every saved revision was read.
+    let cursor: ReadExportStudySectionCursor = {
+      revisionAfter: 0, crossCaseOffset: 0, decisionOffset: 0, memoOffset: 0, explorationOffset: 0, stimulusOffset: 0,
+    };
+    let referenced = false;
+    let revisionsExhausted = false;
+    for (let pageIndex = 0; pageIndex < 512; pageIndex++) {
+      const page = await port.readExportStudy({
+        actor, studyId, expectedSnapshot: snapshot, paged: true, cursor, v7: true, v8: true,
+      });
+      if (page.status !== 'found') return page;
+      if (page.revisions.some((rev) => {
+        const source = rev.protocol.stimulus?.source;
+        return source?.kind === 'html' && source.stimulusId === stimulusId;
+      })) {
+        referenced = true;
+        break;
+      }
+      const next = page.nextCursor;
+      if (!next || next.revisionAfter === Number.MAX_SAFE_INTEGER) {
+        revisionsExhausted = true;
+        break;
+      }
+      cursor = next;
+    }
+    if (!referenced) return revisionsExhausted ? { status: 'not-found' } as const : { status: 'unavailable' } as const;
+
+    const slice = await readStimulusSlice({ readStudyStimulus: readStimulus }, actor, studyId, {
+      stimulusId, offset, ...(input.limit !== undefined ? { limit: input.limit } : {}),
+    });
+    if (slice.status !== 'found') return slice;
+    const verified = await port.readExportStudy({
+      actor, studyId, expectedSnapshot: snapshot, verifyOnly: true, v7: true, v8: true,
+    });
+    if (verified.status !== 'found') return verified;
+    return {
+      status: 'artifact' as const,
+      snapshot,
+      artifact: 'stimulus' as const,
+      stimulusId: slice.stimulusId,
+      sha256: slice.sha256,
+      byteLength: slice.byteLength,
+      totalChars: slice.totalChars,
+      offset: slice.offset,
+      html: slice.html,
+      nextOffset: slice.nextOffset,
+    };
+  } catch (error) {
+    return error instanceof ExportSnapshotChangedError ? { status: 'changed' } as const : { status: 'unavailable' } as const;
+  }
+}
+
 export async function readStudyExport(source: ExportPort, actor: PersonActor, input: ArtifactInput) {
+  if (input.artifact === 'stimulus') return readStimulusExport(source, actor, input);
   const { studyId, artifact, cursor = 0, offset = 0, limit = 16_384, expectedSnapshot } = input;
   if (!integer(cursor, 0) || !integer(offset, 0) || !integer(limit, 1) || limit > 32_768 ||
     (input.revision !== undefined && !integer(input.revision, 1)) ||
     ((cursor || offset) && !expectedSnapshot)) return { status: 'invalid' } as const;
   const port = withBoundedInterviewParts(source);
-  const found = await port.readExportStudy({ actor, studyId, expectedSnapshot, v7: true });
+  const found = await port.readExportStudy({ actor, studyId, expectedSnapshot, v7: true, v8: true });
   if (found.status !== 'found') return found;
   const { snapshot } = found;
   const ctx = buildStudyExportContext(found);
@@ -115,7 +252,7 @@ export async function readStudyExport(source: ExportPort, actor: PersonActor, in
     if (artifact === 'comparisons') return { ...common, artifact, comparisons: metadata().comparisons };
     if (artifact !== 'interview' && artifact !== 'readings') return { status: 'invalid' } as const;
 
-    const request = { actor, studyId, cursor: cursor || null, maximum: 1, expectedSnapshot: snapshot, paged: true, v7: true };
+    const request = { actor, studyId, cursor: cursor || null, maximum: 1, expectedSnapshot: snapshot, paged: true, v7: true, v8: true };
     const first = await port.readExportInterviews(request);
     if (first.status !== 'page') return first;
     if (!first.items.length) return { ...common, artifact, nextCursor: null };

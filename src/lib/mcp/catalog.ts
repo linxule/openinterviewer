@@ -61,7 +61,10 @@ const composed = {
   listExplorations: ['explorations.list', 'Read the study’s saved transcript questions and answers.', 'see', 'read', false],
   getExploration: ['explorations.get', 'Read one saved transcript question and answer.', 'see', 'read', false],
   draftFollowupStudy: ['studies.draftFollowup', 'Draft a protocol from a comparison finding; reuse the request key to retrieve the same draft.', 'analyze', 'researcher-ai', true],
-  readStudyExport: ['exports.readStudy', 'Read an Export v2 artifact. For readings or interview Markdown, pass nextCursor as cursor and snapshot as expectedSnapshot. Continue the same interview with offset=nextOffset before changing cursor.', 'download', 'read', false],
+  readStudyExport: ['exports.readStudy', 'Read an Export v2 artifact. For readings or interview Markdown, pass nextCursor as cursor and snapshot as expectedSnapshot. Continue the same interview with offset=nextOffset before changing cursor. For stimulus, pass stimulusId referenced by a saved revision and slice with offset.', 'download', 'read', false],
+  putStudyStimulus: ['stimuli.put', 'Store an HTML prototype (up to 1 MiB UTF-8) on a study; identical HTML is deduplicated. Returns the stored stimulusId and sha256 for protocol.stimulus.source.', 'collect', 'researcher-mutation', false],
+  readStudyStimulus: ['stimuli.read', 'Read a stored HTML prototype in UTF-16 slices bounded by result bytes; pass nextOffset back as offset until nextOffset is null.', 'see', 'read', false],
+  tryStudy: ['studies.try', 'Run one unpersisted practice interviewer turn on a draft protocol, charged to your AI budget and stored nowhere. Omit studyId for an unsaved study; turns: [] tries the opening.', 'collect', 'researcher-ai', true],
 } as const satisfies Record<keyof Composed, readonly [...Entry, Action, OperationClass, boolean]>;
 
 export type Operation = keyof OperationContracts;
@@ -83,8 +86,13 @@ const byName = new Map(operations.map(op => [op.name, op]));
 export const operationByName = (name: unknown) => typeof name === 'string' ? byName.get(name as Operation) : undefined;
 export const maintenanceClass = (name: keyof Composed) => composed[name][3];
 
-type Schema = { $ref?: string; required?: string[]; anyOf?: Schema[]; [key: string]: unknown };
+type Schema = { type?: string; properties?: Record<string, Schema>; $ref?: string; required?: string[]; anyOf?: Schema[]; [key: string]: unknown };
 const definitions: Record<string, Schema> = schemas.$defs;
+const operationSchemas = schemas.operations as unknown as Record<string, { inputSchema: Schema; replySchema: Schema } | undefined>;
+const FALLBACK_SCHEMAS = {
+  inputSchema: { type: 'object', properties: {} },
+  replySchema: { type: 'object', properties: {} },
+};
 export function searchOperations({ query = '', category, writes }: { query?: string; category?: string; writes?: boolean }) {
   const words = query.toLowerCase().trim().split(/\s+/);
   const defs: Record<string, Schema> = {};
@@ -99,7 +107,7 @@ export function searchOperations({ query = '', category, writes }: { query?: str
     (!category || op.category.toLowerCase() === category.toLowerCase()) && (writes === undefined || op.writes === writes)
       && words.every(w => `${op.name} ${op.alias} ${op.description}`.toLowerCase().includes(w)),
   ).map(op => {
-    const { inputSchema, replySchema } = schemas.operations[op.name];
+    const { inputSchema, replySchema } = operationSchemas[op.name] ?? FALLBACK_SCHEMAS;
     collect(inputSchema); collect(replySchema);
     let input: Schema = inputSchema;
     if (input.anyOf) input = input.anyOf[0];

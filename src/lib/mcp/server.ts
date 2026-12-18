@@ -3,17 +3,19 @@ import { noStoreJson } from '@/lib/noStoreJson';
 import { RELEASE } from '@/lib/release';
 import { readBoundedBytes } from '@/lib/requestBody';
 import { resolveResearcherActor } from '@/lib/researcherActor';
+import { INTERVIEW_DEADLINE_MS } from '@/lib/providers/shared';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { researcherBridge } from './bridge';
 import { searchOperations } from './catalog';
-import { MAX_RESULT_BYTES, withWallDeadline } from './limits';
+import { MAX_RESULT_BYTES, MAX_WALL_MS, WALL_EXCEEDED_MESSAGE, withWallDeadline } from './limits';
 import { packedSkills } from './packedSkills.generated';
 import { executeSandbox, type OperationCall } from './sandbox';
 import { isRecord, type Fields } from './values';
 
-const MAX_BODY_BYTES = 256 * 1024;
+export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_BATCH = 16;
 const RESULT_TOO_LARGE = 'Result exceeds 256 KiB; project, paginate, or slice in execute';
+const WALL_EXCEEDED = WALL_EXCEEDED_MESSAGE;
 const headers = { 'Cache-Control': 'no-store' };
 const text = (value: string) => ({ content: [{ type: 'text', text: value }] });
 const exceedsResultLimit = (value: string) => value.length > MAX_RESULT_BYTES || utf8Bytes(value) > MAX_RESULT_BYTES;
@@ -39,7 +41,8 @@ class RpcError extends Error {
   constructor(readonly code: number, message: string) { super(message); }
 }
 function invalidParams(): never { throw new RpcError(-32602, 'Invalid params'); }
-async function callTool(params: Fields, call: OperationCall) {
+const toolError = (message: string) => ({ ...text(exceedsResultLimit(message) ? RESULT_TOO_LARGE : message), isError: true });
+async function callTool(params: Fields, call: OperationCall, batchDeadlineAt: number) {
   const descriptor = tools.find(t => t.name === params.name);
   if (!descriptor) throw new RpcError(-32602, 'Unknown tool');
   const args = params.arguments === undefined ? {} : params.arguments;
@@ -54,8 +57,19 @@ async function callTool(params: Fields, call: OperationCall) {
   try {
     switch (descriptor.name) {
       case 'search': return toolResult(searchOperations(args));
-      case 'execute': return toolResult(await executeSandbox(args.code as string, args.args as Fields ?? {}, call));
-      case 'call_operation': return toolResult(await withWallDeadline(() => call(args.operation as string, args.input as Fields ?? {})));
+      case 'execute': {
+        if (Date.now() >= batchDeadlineAt) return toolError(WALL_EXCEEDED);
+        return toolResult(await executeSandbox(args.code as string, args.args as Fields ?? {}, call, batchDeadlineAt));
+      }
+      case 'call_operation': {
+        const operation = args.operation as string;
+        // Direct tryStudy turns run the full 60s interview deadline; batches still share one deadline.
+        const toolMax = operation === 'tryStudy' ? INTERVIEW_DEADLINE_MS : MAX_WALL_MS;
+        const start = Date.now();
+        const budget = Math.min(toolMax, Math.max(0, batchDeadlineAt - start));
+        if (budget <= 0) return toolError(WALL_EXCEEDED);
+        return toolResult(await withWallDeadline(signal => call(operation, args.input as Fields ?? {}, { signal, deadlineMs: budget }), start, budget));
+      }
       case 'list_skills': return toolResult({ skills });
       case 'read_skill': {
         const skill = packedSkills.find(s => s.slug === args.slug);
@@ -64,11 +78,10 @@ async function callTool(params: Fields, call: OperationCall) {
       }
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Tool failed';
-    return { ...text(exceedsResultLimit(message) ? RESULT_TOO_LARGE : message), isError: true };
+    return toolError(error instanceof Error ? error.message : 'Tool failed');
   }
 }
-async function dispatch(method: string, params: Fields, call: OperationCall) {
+async function dispatch(method: string, params: Fields, call: OperationCall, batchDeadlineAt: number) {
   switch (method) {
     case 'initialize': return {
       protocolVersion: params.protocolVersion === '2024-11-05' ? '2024-11-05' : '2025-03-26',
@@ -77,7 +90,7 @@ async function dispatch(method: string, params: Fields, call: OperationCall) {
     };
     case 'ping': return {};
     case 'tools/list': return { tools };
-    case 'tools/call': return callTool(params, call);
+    case 'tools/call': return callTool(params, call, batchDeadlineAt);
     case 'resources/list': return { resources: skills.map(({ uri, name, description }) => ({ uri, name, description, mimeType: 'text/markdown' })) };
     case 'resources/read': {
       if (typeof params.uri !== 'string') invalidParams();
@@ -89,13 +102,13 @@ async function dispatch(method: string, params: Fields, call: OperationCall) {
   }
 }
 const failure = (id: unknown, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
-async function message(raw: unknown, call: OperationCall) {
+async function message(raw: unknown, call: OperationCall, batchDeadlineAt: number) {
   if (!isRecord(raw) || raw.jsonrpc !== '2.0' || typeof raw.method !== 'string' ||
       (raw.id != null && typeof raw.id !== 'string' && !Number.isFinite(raw.id))) return failure(null, -32600, 'Invalid Request');
   const { id } = raw;
   try {
     if (raw.params !== undefined && !isRecord(raw.params)) invalidParams();
-    const result = await dispatch(raw.method, raw.params ?? {}, call);
+    const result = await dispatch(raw.method, raw.params ?? {}, call, batchDeadlineAt);
     return id === undefined ? null : { jsonrpc: '2.0', id, result };
   } catch (error) {
     if (id === undefined) return null;
@@ -122,9 +135,13 @@ export async function postMcp(request: Request) {
   const messages: unknown[] = Array.isArray(value) ? value : [value];
   if (!messages.length || messages.length > MAX_BATCH) return noStoreJson(failure(null, -32600, 'Batch must contain 1–16 messages'), 400);
   const call = researcherBridge(auth.actor, env);
+  // One wall budget for the whole batch: later messages never extend the deadline already spent.
+  const hasDirectTry = messages.some(raw => isRecord(raw) && raw.method === 'tools/call' && isRecord(raw.params) &&
+    raw.params.name === 'call_operation' && isRecord(raw.params.arguments) && raw.params.arguments.operation === 'tryStudy');
+  const batchDeadlineAt = Date.now() + (hasDirectTry ? INTERVIEW_DEADLINE_MS : MAX_WALL_MS);
   const responses = [];
   for (const raw of messages) {
-    const reply = await message(raw, call);
+    const reply = await message(raw, call, batchDeadlineAt);
     if (reply !== null) responses.push(reply);
   }
   if (!responses.length) return new Response(null, { status: 202, headers });

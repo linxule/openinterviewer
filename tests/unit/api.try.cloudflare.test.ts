@@ -26,6 +26,8 @@ import { gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtu
 
 import { POST } from '@/app/api/studies/[id]/try/route';
 import { RELEASE } from '@/lib/release';
+import { resolveProviderRoute } from '@/lib/providers/endpoint';
+import { tryDraft, validateTryDraft } from '@/lib/reading/tryDraft';
 
 const WORKER_ENV = cloudflareEnv();
 const URL_PATH = '/api/studies/study-try/try';
@@ -180,5 +182,85 @@ describe('Try it', () => {
     expect(response.status).toBe(403);
     expect(providerBodies).toHaveLength(0);
     expect(workspace.methods()).toEqual(['readiness', 'readStudy', 'listProjects']);
+  });
+
+  it('returns the exact 429 budget-limited response with Retry-After and charges nothing to the provider', async () => {
+    workspace.handlers.admitResearcherAiRequest = () => ({ status: 'limited', retryAfterSeconds: 17 });
+    const response = await tryIt({ protocol: makeProtocol(), language: 'en', minutesSinceStart: 0, turns: [] });
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('17');
+    expect(await response.json()).toEqual({ error: 'Too many AI requests from this workspace. Please wait before trying again.', retryable: true });
+    expect(providerBodies).toHaveLength(0);
+  });
+});
+
+describe('tryDraft shared core', () => {
+  it('returns the typed union for provider-unconfigured and validates stimulusEvents and minutes', async () => {
+    const parsed = validateTryDraft({ protocol: makeProtocol(), language: 'en', turns: [], minutesSinceStart: 1 });
+    if (!parsed.ok) throw new Error('Expected valid draft');
+    const outcome = await tryDraft({
+      actor: ADA,
+      methods: {
+        listProjects: async () => ({ status: 'projects', projects: [{
+          id: PROJECT_ID, name: 'Fieldwork', owner: personFor(ADA), role: 'owner', createdAt: 1, updatedAt: 1,
+        }] }),
+        readStudy: async () => ({ status: 'not-found' }),
+      },
+      keys: {},
+      chargeBudget: async () => ({ status: 'admitted' }),
+      draft: parsed.value,
+    });
+    expect(outcome).toEqual({ status: 'provider-unconfigured' });
+
+    const protocol = makeProtocol({
+      stimulus: { title: 'Proto', task: 'Click', source: { kind: 'url', url: 'https://example.test' } },
+    });
+    const withEvents = validateTryDraft({
+      protocol, language: 'en', turns: [], minutesSinceStart: 0,
+      stimulusEvents: [{ atMs: 10, kind: 'ready', label: 'Ready', detail: null }],
+    });
+    expect(withEvents.ok && withEvents.value.stimulusEvents).toHaveLength(1);
+    expect(validateTryDraft({ protocol: makeProtocol(), language: 'en', turns: [], minutesSinceStart: 10_081 }).ok).toBe(false);
+  });
+
+  it('aborts the in-flight provider request at its deadlineMs and honours an already-aborted signal', async () => {
+    const route = resolveProviderRoute(WORKER_ENV);
+    if (!route.ok) throw new Error('Expected route');
+    const methods = {
+      listProjects: async () => ({ status: 'projects' as const, projects: [{
+        id: PROJECT_ID, name: 'Fieldwork', owner: personFor(ADA), role: 'owner' as const, createdAt: 1, updatedAt: 1,
+      }] }),
+      readStudy: async () => ({ status: 'not-found' as const }),
+    };
+    const draft = (() => {
+      const parsed = validateTryDraft({ protocol: makeProtocol(), language: 'en', turns: [], minutesSinceStart: 0 });
+      if (!parsed.ok) throw new Error('Expected valid draft');
+      return parsed.value;
+    })();
+
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      signals.push(request.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+      });
+    }));
+    const outcome = await tryDraft({
+      actor: ADA, methods, keys: { geminiApiKey: 'synthetic-key', route: route.route },
+      chargeBudget: async () => ({ status: 'admitted' }), draft, deadlineMs: 30,
+    });
+    expect(outcome).toEqual({ status: 'timeout' });
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(true);
+
+    signals.length = 0;
+    const controller = new AbortController();
+    controller.abort();
+    expect(await tryDraft({
+      actor: ADA, methods, keys: { geminiApiKey: 'synthetic-key', route: route.route },
+      chargeBudget: async () => ({ status: 'admitted' }), draft, signal: controller.signal,
+    })).toEqual({ status: 'timeout' });
+    expect(signals).toHaveLength(0);
   });
 });
