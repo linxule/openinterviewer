@@ -54,6 +54,10 @@ export const S = {
   consent: {
     title: 'Consent pages',
     intro: 'The consent page offered by each saved version, in each of its languages.',
+    summary: (versions: number) =>
+      versions === 0
+        ? 'No saved versions yet.'
+        : `${versions} ${versions === 1 ? 'saved version' : 'saved versions'}.`,
     empty: 'No saved versions yet.',
     interviewsCount: (n: number) => `${n} ${n === 1 ? 'interview' : 'interviews'}`,
     inProgressCount: (n: number) => `${n} in progress`,
@@ -75,10 +79,6 @@ export const S = {
   },
   deleteStudy: {
     title: 'Delete this study',
-    intro: (interviews: number) =>
-      interviews > 0
-        ? `Permanently deletes this study and its ${interviews} ${interviews === 1 ? 'interview' : 'interviews'}, readings, passages, memos, and participant links from this installation. Downloaded files are not affected.`
-        : 'Permanently deletes this study, its versions, memos, and participant links from this installation. Downloaded files are not affected.',
     trigger: 'Delete study',
     question: (studyName: string, interviews: number) =>
       interviews > 0

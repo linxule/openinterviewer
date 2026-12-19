@@ -6,7 +6,7 @@ import type { Person, ProjectRole } from '@/lib/people/types';
 import { studyGround } from '@/lib/protocol/ground';
 import { INTERVIEWER_VOICE_SENTENCES, VOICE_SENTENCES } from '@/lib/protocol/startingTexts';
 import type { StudyRevision } from '@/lib/protocol/types';
-import { ANA, BEN, MEI, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
+import { ANA, BEN, MEI, newProtocol, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
 
 const region = (name: string | RegExp) => screen.getByRole('region', { name });
 const consent = () => region('Consent page');
@@ -124,7 +124,7 @@ describe('the Protocol place', () => {
     open();
     unfold('Settings');
     const settings = region('Settings');
-    fireEvent.click(within(settings).getByRole('radio', { name: /browser turns speech into text/ }));
+    fireEvent.click(within(settings).getByRole('radio', { name: /Browser turns speech into text/ }));
     fireEvent.click(within(settings).getByRole('button', { name: 'Add this sentence to the consent page' }));
 
     const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
@@ -141,7 +141,7 @@ describe('the Protocol place', () => {
     open();
     unfold('Settings');
     const settings = region('Settings');
-    fireEvent.click(within(settings).getByRole('radio', { name: 'The study’s AI provider turns speech into text' }));
+    fireEvent.click(within(settings).getByRole('radio', { name: /^Study’s AI provider/ }));
     expect(within(settings).getByText(VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
     fireEvent.click(within(settings).getByRole('button', { name: 'Add this sentence to the consent page' }));
 
@@ -153,11 +153,11 @@ describe('the Protocol place', () => {
     expect(within(settings).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
   });
 
-  it('hides “The study’s AI provider turns speech into text” when the interviewer is Claude or OpenRouter, unless already selected', () => {
+  it('hides “Study’s AI provider” voice option when the interviewer is Claude or OpenRouter, unless already selected', () => {
     open();
     unfold('Settings');
     const settings = region('Settings');
-    const voiceLabel = 'The study’s AI provider turns speech into text';
+    const voiceLabel = /^Study’s AI provider/;
     expect(within(settings).getByRole('radio', { name: voiceLabel })).toBeInTheDocument();
 
     fireEvent.click(within(settings).getByRole('button', { name: /^Change/ }));
@@ -176,17 +176,17 @@ describe('the Protocol place', () => {
     unfold('Settings');
     const settings = region('Settings');
     const spoken = within(settings).getByRole('group', { name: 'Spoken interviewer questions' });
-    expect(within(spoken).getByRole('radio', { name: 'Off: text only' })).toBeChecked();
+    expect(within(spoken).getByRole('radio', { name: /^Off\b.*Text only/ })).toBeChecked();
 
     // The browser's own voice sends nothing anywhere: no sentence to add.
-    fireEvent.click(within(spoken).getByRole('radio', { name: 'Spoken aloud by the participant’s browser' }));
+    fireEvent.click(within(spoken).getByRole('radio', { name: /^Participant’s browser\b.*Spoken aloud/ }));
     expect(within(settings).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
 
-    // Off again is the version as it was saved, not a change.
-    fireEvent.click(within(spoken).getByRole('radio', { name: 'Off: text only' }));
-    expect(screen.getByText('No unsaved changes')).toBeInTheDocument();
+    // Off again is the version as it was saved, not a change: sticky ActionBar hides.
+    fireEvent.click(within(spoken).getByRole('radio', { name: /^Off\b.*Text only/ }));
+    expect(document.querySelector('[data-action-bar]')).toBeNull();
 
-    fireEvent.click(within(spoken).getByRole('radio', { name: 'Spoken aloud by an AI voice service' }));
+    fireEvent.click(within(spoken).getByRole('radio', { name: /^AI voice service\b.*Spoken aloud/ }));
     expect(within(settings).getByText(INTERVIEWER_VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
     fireEvent.click(within(settings).getByRole('button', { name: 'Add this sentence to the consent page' }));
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
@@ -203,7 +203,7 @@ describe('the Protocol place', () => {
     open({ who: MEI, role: 'read', study });
     expect(within(region('Settings')).getByText(/questions spoken by an AI voice service/)).toBeInTheDocument();
     unfold('Settings');
-    expect(within(region('Settings')).getByText('Spoken aloud by an AI voice service')).toBeInTheDocument();
+    expect(within(region('Settings')).getByText('AI voice service · Spoken aloud by the study’s AI provider')).toBeInTheDocument();
     expect(within(region('Settings')).queryAllByRole('radio')).toHaveLength(0);
   });
 
@@ -513,5 +513,72 @@ describe('the Protocol place', () => {
       'How did you first use AI in a lesson?',
       'How teachers decide what to check by hand',
     ]);
+  });
+
+  it('omits ActionBar at rest on saved studies, keeps Try it in StudyFrame actions, and aligns /studies/new status with Not saved yet', () => {
+    const saved = open();
+    expect(document.querySelector('[data-action-bar]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try it' })).toBeInTheDocument();
+    saved.unmount();
+
+    const study = sharedStudy([]);
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Untitled study',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'New study',
+          role: 'owner',
+          unsaved: true,
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={{ status: 'new', protocol: newProtocol() }}
+        port={study.portFor(ANA)}
+        versionHref={versionHref}
+        drafts={tabStorage()}
+      />,
+    );
+    const bar = document.querySelector('[data-action-bar]') as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(within(bar).getByText('Not saved yet')).toBeInTheDocument();
+    expect(within(bar).queryByText('No unsaved changes')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try it' })).toBeInTheDocument();
+    // Single-language new study does not open a dead language editor.
+    unfold('Settings');
+    const languagesList = within(region('Settings')).getByRole('list', { name: 'Languages' });
+    expect(within(languagesList).queryAllByRole('button')).toHaveLength(0);
+    expect(within(languagesList).getByText('English')).toBeInTheDocument();
+  });
+
+  it('renders Consent Page label and Accept button as click-to-edit rows and focuses them deterministically on “Show me”', async () => {
+    open();
+    expect(within(consent()).queryByRole('textbox', { name: 'Page label' })).toBeNull();
+    expect(within(consent()).queryByRole('textbox', { name: 'Accept button' })).toBeNull();
+
+    // Open Page label, clear French translation, close it, then verify "Show me" reopens and focuses #consent-label.
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    fireEvent.click(within(consent()).getByRole('button', { name: /Page label/ }));
+    const labelInput = within(consent()).getByRole('textbox', { name: 'Page label' });
+    expect(document.activeElement).toBe(labelInput);
+    fireEvent.change(labelInput, { target: { value: '' } });
+    fireEvent.click(within(consent()).getByRole('button', { name: 'Done' }));
+    expect(document.activeElement).toBe(within(consent()).getByRole('button', { name: /Page label/ }));
+
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'English' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Add French text for 1 part/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Page label' }));
+    expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
+
+    // Clicking Save again while #consent-label is already open still focuses #consent-label on "Show me".
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Add French text for 1 part/);
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Page label' }));
   });
 });

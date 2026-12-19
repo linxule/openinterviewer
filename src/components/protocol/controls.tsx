@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Choice, Field } from '@/components/ui';
 import { languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import { S } from './strings';
@@ -94,12 +94,12 @@ export function AddMenu({ label, options }: { label: string; options: readonly {
   const [open, setOpen] = useState(false);
   const menu = useId();
   if (options.length === 1) {
-    return <Button variant="text" onClick={options[0].onSelect}>+ {label}</Button>;
+    return <Button variant="text" onClick={options[0].onSelect}>{label}</Button>;
   }
   return (
     <div>
       <Button variant="text" aria-expanded={open} aria-controls={menu} onClick={() => setOpen(!open)}>
-        + {label}
+        {label}
       </Button>
       {open ? (
         <ul id={menu} className="mt-1 max-w-measure pl-3">
@@ -128,7 +128,7 @@ export function PasteTarget({ label, hint, split, onAdd, voice = 'interface', la
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (open) box.current?.querySelector('textarea')?.focus(); }, [open]);
+  useLayoutEffect(() => { if (open) box.current?.querySelector('textarea')?.focus(); }, [open]);
   if (!open) return <Button variant="text" onClick={() => setOpen(true)}>{label}</Button>;
   const pieces = split(text);
   return (

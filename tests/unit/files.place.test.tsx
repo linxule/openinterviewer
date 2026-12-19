@@ -53,8 +53,13 @@ describe('the 6.0 Files place', () => {
 
     // StudyFrame role-by-absence banner for Can read
     expect(screen.getByText(/You can read this project/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: S.studyFiles.formatsLabel })).toBeInTheDocument();
 
-    // Wait for version summaries & preloaded protocols to appear
+    // Consent pages is folded at rest, summarizing saved versions; unfolding reveals version buttons
+    const consentRegion = screen.getByRole('region', { name: S.consent.title });
+    expect(await within(consentRegion).findByText('3 saved versions.')).toBeInTheDocument();
+    expect(within(consentRegion).queryByRole('button', { name: 'View Français, version 3' })).toBeNull();
+    fireEvent.click(within(consentRegion).getByRole('button', { name: 'Show Consent pages' }));
     expect(await screen.findByText(/Version 3/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'View Français, version 3' })).toBeInTheDocument();
 
@@ -93,7 +98,7 @@ describe('the 6.0 Files place', () => {
 
   it('keeps Delete study absent for Can edit collaborators as well', async () => {
     openFilesPlace('editor');
-    expect(await screen.findByText(/Version 3/)).toBeInTheDocument();
+    expect(await screen.findByText('3 saved versions.')).toBeInTheDocument();
     expect(screen.queryByText(/You can read this project/)).toBeNull();
     expect(screen.getByRole('button', { name: S.studyFiles.archiveAction })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: S.deleteStudy.title })).toBeNull();
@@ -111,9 +116,10 @@ describe('the 6.0 Files place', () => {
       },
     });
 
-    expect(await screen.findByText(/Version 3/)).toBeInTheDocument();
+    expect(await screen.findByText('3 saved versions.')).toBeInTheDocument();
 
     const deleteRegion = screen.getByRole('region', { name: S.deleteStudy.title });
+    expect(within(deleteRegion).queryByText(/Permanently deletes/)).toBeNull();
     const trigger = within(deleteRegion).getByRole('button', { name: S.deleteStudy.trigger });
 
     // Open inline confirmation: zero checkboxes, zero browser confirm() calls
@@ -139,6 +145,8 @@ describe('the 6.0 Files place', () => {
 
   it('previews rendered consent pages per version and language inside PaperFrame and returns focus on Hide', async () => {
     openFilesPlace('reader');
+    expect(await screen.findByText('3 saved versions.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Consent pages' }));
 
     const viewLatestFr = await screen.findByRole('button', { name: 'View Français, version 3' });
     fireEvent.click(viewLatestFr);
@@ -160,6 +168,8 @@ describe('the 6.0 Files place', () => {
     const [first, ...rest] = current.protocol.consent.blocks;
     const untranslated = { ...current, revision: 2, protocol: { ...current.protocol, consent: { ...current.protocol.consent, blocks: [{ text: { en: first.text.en } }, ...rest] } } };
     openFilesPlace('reader', { port: { readRevision: async () => ({ status: 'found', revision: untranslated, people: base.found.people }) } });
+    expect(await screen.findByText('3 saved versions.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Consent pages' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'View Français, version 2' }));
     const previewRegion = await screen.findByRole('region', { name: 'What a participant reads · version 2' });
@@ -195,6 +205,8 @@ describe('the 6.0 Files place', () => {
       },
     });
 
+    expect(await screen.findByText('12 saved versions.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Consent pages' }));
     const loadOldest = await screen.findByRole('button', { name: 'Load languages, version 1' });
     loadOldest.focus();
     fireEvent.click(loadOldest);

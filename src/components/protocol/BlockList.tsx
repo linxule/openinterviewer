@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Block, BlockList as BlockChrome, Button } from '@/components/ui';
 import { S } from './strings';
 import { useAnnounce } from '@/components/ui';
@@ -68,7 +68,7 @@ export function BlockList<T>({
   // Null at first, so a list that mounts with a row to open (a section opened by "Show me") focuses it.
   const previousActive = useRef<number | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const list = root.current;
     const find = (index: number, target: FocusTarget) =>
       target === 'undo'

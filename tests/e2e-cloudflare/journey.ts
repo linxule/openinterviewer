@@ -99,14 +99,14 @@ export async function createStudy(
 
   if (options.codeLabel) {
     await page.getByRole('button', { name: 'Show Codebook', exact: true }).click();
-    await page.getByRole('button', { name: '+ Add a code', exact: true }).click();
+    await page.getByRole('button', { name: 'Add a code', exact: true }).click();
     await page.getByLabel('Code', { exact: true }).fill(options.codeLabel);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
   }
 
   await selectOpenAiModel(page);
   if (options.voice === 'device') {
-    await page.getByRole('radio', { name: /Speech is turned into text on the participant’s computer/ }).check();
+    await page.getByRole('radio', { name: /Participant’s computer/ }).check();
     const offerButton = page.getByRole('button', { name: 'Add this sentence to the consent page', exact: true });
     if (await offerButton.isVisible()) await offerButton.click();
   }

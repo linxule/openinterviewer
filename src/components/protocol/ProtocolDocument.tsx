@@ -29,9 +29,12 @@ import { S } from './strings';
 export const FOLDED = ['about', 'stimulus', 'codebook', 'settings'] as const;
 export type Folded = (typeof FOLDED)[number];
 
+export type ConsentRow = 'consent-label' | 'consent-accept';
+export type ActiveRow = { list: string; index: number } | { row: ConsentRow };
+
 export interface DocumentState {
-  active: { list: string; index: number } | null;
-  setActive: (next: { list: string; index: number } | null) => void;
+  active: ActiveRow | null;
+  setActive: (next: ActiveRow | null) => void;
   consentLanguage: InterviewLanguage;
   setConsentLanguage: (language: InterviewLanguage) => void;
   thankYouLanguage: InterviewLanguage;
@@ -42,7 +45,7 @@ export interface DocumentState {
 
 /** The state a document keeps while it is shown: the open row, the languages shown, the opened sections. */
 export function useDocumentState(languages: readonly InterviewLanguage[]): DocumentState {
-  const [active, setActive] = useState<{ list: string; index: number } | null>(null);
+  const [active, setActive] = useState<ActiveRow | null>(null);
   const [consentLanguage, setConsentLanguage] = useState<InterviewLanguage>(languages[0]);
   const [thankYouLanguage, setThankYouLanguage] = useState<InterviewLanguage>(languages[0]);
   const [opened, setOpened] = useState<ReadonlySet<Folded>>(new Set());
@@ -87,9 +90,18 @@ export function ProtocolDocument({
   const { active, setActive, opened, setOpened } = state;
 
   const list = (name: string): ListFocus => ({
-    active: active?.list === name ? active.index : null,
-    onActive: (index) => setActive(index === null ? (active?.list === name ? null : active) : { list: name, index }),
+    active: active && 'list' in active && active.list === name ? active.index : null,
+    onActive: (index) => setActive(
+      index === null
+        ? (active && 'list' in active && active.list === name ? null : active)
+        : { list: name, index },
+    ),
   });
+
+  const activeConsentRow = active && 'row' in active ? active.row : null;
+  const setActiveConsentRow = (row: ConsentRow | null) => setActive(
+    row === null ? (active && 'row' in active ? null : active) : { row },
+  );
 
   const fold = (id: Folded, summary: ReactNode): SectionFold => ({
     open: opened.has(id),
@@ -121,7 +133,13 @@ export function ProtocolDocument({
     <div className="space-y-10">
       <NameField {...common} />
       <ColourField {...common} studyId={studyId} />
-      <ConsentSection {...common} language={consentLanguage} setLanguage={state.setConsentLanguage} />
+      <ConsentSection
+        {...common}
+        language={consentLanguage}
+        setLanguage={state.setConsentLanguage}
+        activeRow={activeConsentRow}
+        onActiveRow={setActiveConsentRow}
+      />
       <GuideSection {...common} consentLanguage={consentLanguage} />
       <InstructionsSection {...common} />
       <ThankYouSection {...common} language={thankYouLanguage} setLanguage={state.setThankYouLanguage} />
