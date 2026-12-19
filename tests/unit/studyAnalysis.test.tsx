@@ -49,9 +49,15 @@ describe('6.0 Analysis place UI', () => {
     await screen.findByRole('region', { name: 'Codes' });
 
     const codesRegion = screen.getByRole('region', { name: 'Codes' });
+    // Folded by default when the matrix is rendered below it, with codebook + proposed summary.
+    expect(within(codesRegion).getByText('3 codes in the codebook · 1 proposed by a reading.')).toBeTruthy();
+    expect(within(codesRegion).queryByText('Origin of use')).toBeNull();
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Show Codes' }));
+
     expect(within(codesRegion).getByText('Origin of use')).toBeTruthy();
     expect(within(codesRegion).getAllByText('added by Ana Silva').length).toBeGreaterThanOrEqual(2);
     expect(within(codesRegion).getByText('added by Ben Okafor')).toBeTruthy();
+    expect(within(codesRegion).getByRole('heading', { level: 3, name: 'Proposed by a reading' })).toBeTruthy();
     expect(within(codesRegion).getByText('Peer checking')).toBeTruthy();
 
     // Matrix counts match effective passages across the 4 interviews:
@@ -66,6 +72,7 @@ describe('6.0 Analysis place UI', () => {
     expect(matrixRegion.querySelector('[data-matrix-interviews="proposed:Peer checking"]')?.textContent).toBe('1');
     const cellBtn = within(matrixRegion).getByRole('button', { name: 'Origin of use, Interview 3: 1 passage' });
     expect(cellBtn).toBeTruthy();
+    expect(cellBtn).toHaveAttribute('data-cell', '');
     expect(within(matrixRegion).getByText('Origin of use, Interview 41: 0 passages')).toBeTruthy();
     const rowBtn = within(matrixRegion).getByRole('button', { name: 'Origin of use' });
     expect(cellBtn).toHaveAttribute('aria-pressed', 'false');
@@ -85,8 +92,9 @@ describe('6.0 Analysis place UI', () => {
     expect(document.activeElement?.tagName).toBe('H2');
     expect(document.activeElement?.textContent).toBe('Passages across interviews');
 
-    // Ruling 22 #13: never show a "yours" tally.
+    // Ruling 22 #13: never show a "yours" tally; study memos heading matches Overview vocabulary.
     expect(container.textContent?.toLowerCase()).not.toContain('yours');
+    expect(screen.getByRole('region', { name: 'Memos on this study' })).toBeTruthy();
   });
 
   it('adds a new code to the codebook and moves focus to the visible outcome via useFocusNext without duplicate live announcement', async () => {
@@ -164,6 +172,8 @@ describe('6.0 Analysis place UI', () => {
 
     fireEvent.click(within(comparisons).getByRole('button', { name: 'Show Passages this comparison read' }));
     const snapshot = screen.getByRole('region', { name: 'Passages this comparison read' });
+    // Un-nested inside Comparisons: uses h3 rather than a nested Section h2.
+    expect(within(snapshot).getByRole('heading', { level: 3, name: 'Passages this comparison read' })).toBeTruthy();
     expect(within(snapshot).getByText(/my mentor handed me a prompt sheet from last term/)).toBeTruthy();
 
     unmount();
@@ -359,6 +369,9 @@ describe('6.0 Analysis place UI', () => {
     });
     const newerComparisons = await screen.findByRole('region', { name: 'Comparisons' });
     expect(within(newerComparisons).getByText('The last comparison failed before it could be saved.')).toBeTruthy();
+    // Auto-opens the comparison composer when a newer run failed so the researcher can retry right away.
+    expect(within(newerComparisons).getByLabelText('Comparison model')).toBeTruthy();
+    expect(within(newerComparisons).getByRole('button', { name: 'Run comparison' })).toBeTruthy();
   });
 
   it('refreshes study shell on added codes, merges collaborator people on existing codes, and pages listInterviews across cursors', async () => {
@@ -444,24 +457,29 @@ describe('6.0 Analysis place UI', () => {
 
     const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
 
-    // Pattern 2 starts unaccepted ("Suggested finding"): clicking Keep removes Keep button and focuses "Finding kept."
+    // Patterns start unaccepted ("Suggested"): clicking Keep removes Keep button and focuses <Outcome> "Finding kept."
+    expect(within(comparisons).getAllByText('Suggested').length).toBeGreaterThanOrEqual(1);
+    expect(within(comparisons).queryByText('Suggested finding')).toBeNull();
     const keepButtons = within(comparisons).getAllByRole('button', { name: 'Keep' });
     fireEvent.click(keepButtons[0]);
     const keptOutcome = await within(comparisons).findByText('Finding kept.');
+    expect(keptOutcome).toHaveAttribute('data-outcome', 'done');
     await waitFor(() => expect(document.activeElement).toBe(keptOutcome));
     expect(container.querySelector('[aria-live="polite"]')?.textContent ?? '').not.toContain('Finding kept.');
 
-    // Edit finding -> Save finding -> focuses "Finding updated."
+    // Edit finding -> Save finding -> focuses <Outcome> "Finding updated."
     fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Edit' })[0]);
     const ideaInput = await within(comparisons).findByLabelText('Central idea');
     fireEvent.change(ideaInput, { target: { value: 'Edited finding idea.' } });
     fireEvent.click(within(comparisons).getByRole('button', { name: 'Save finding' }));
     const updatedOutcome = await within(comparisons).findByText('Finding updated.');
+    expect(updatedOutcome).toHaveAttribute('data-outcome', 'done');
     await waitFor(() => expect(document.activeElement).toBe(updatedOutcome));
 
-    // Remove finding -> focuses "Finding removed."
+    // Remove finding -> focuses <Outcome> "Finding removed."
     fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Remove' })[1]);
     const removedOutcome = await within(comparisons).findByText('Finding removed.');
+    expect(removedOutcome).toHaveAttribute('data-outcome', 'done');
     await waitFor(() => expect(document.activeElement).toBe(removedOutcome));
 
     // Follow-up draft retry retains idempotencyKey across lost reply
@@ -617,6 +635,79 @@ describe('6.0 Analysis place UI', () => {
     const said = await within(ask).findByText('Interview 3, Interview 12 can’t be read, so nothing was asked. Leave them out and ask again.');
     await waitFor(() => expect(document.activeElement).toBe(said));
     expect(within(ask).getByRole('button', { name: 'Hide interview selection' })).toBeTruthy();
+  });
+
+  it('keeps one Citation coordinate per located passage, moves Open transcript inside it, and caps unfiltered passages at 12', async () => {
+    renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        const int3 = dataset.interviews.find((entry) => entry.item.id === 'int-3')!;
+        for (let i = 1; i <= 12; i += 1) {
+          int3.passages.push({
+            id: `p-extra-${i}`,
+            interviewId: 'int-3',
+            source: 'person',
+            by: ANA.id,
+            span: { turn: 2, start: 0, end: 12 },
+            text: `Extra passage number ${i}`,
+            code: { codeId: 'code-origin' },
+          });
+        }
+      },
+    });
+
+    const passagesRegion = await screen.findByRole('region', { name: 'Passages across interviews' });
+    // 5 passages in day60 + 12 extra = 17 total -> capped at 12 unfiltered rows with a Show all toggle.
+    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(12);
+    const showAllBtn = within(passagesRegion).getByRole('button', { name: 'Show all 17 passages' });
+    expect(showAllBtn).toBeTruthy();
+
+    // Located row shows no stray Open transcript link at rest and only one t.2 coordinate inside <Citation>.
+    const firstRow = within(passagesRegion).getAllByRole('listitem')[0];
+    expect(within(firstRow).queryByRole('link', { name: 'Open transcript' })).toBeNull();
+    expect(within(firstRow).getAllByText('t.2')).toHaveLength(1);
+    fireEvent.click(within(firstRow).getByRole('button', { name: 't.2' }));
+    const openLink = within(firstRow).getByRole('link', { name: 'Open transcript' });
+    expect(openLink.getAttribute('href')).toBe('/studies/study-classroom-spring/interviews/3#turn-2');
+
+    // Filtering auto-shows all matching passages (even when >12 match) without needing the cap toggle.
+    fireEvent.change(within(passagesRegion).getByLabelText('Code'), { target: { value: 'codeId:code-origin' } });
+    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(14);
+    expect(within(passagesRegion).queryByRole('button', { name: /Show all \d+ passages/ })).toBeNull();
+
+    // Clearing the filter restores the 12-row cap until the researcher clicks Show all 17 passages.
+    fireEvent.click(within(passagesRegion).getByRole('button', { name: 'Show all passages' }));
+    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(12);
+    fireEvent.click(within(passagesRegion).getByRole('button', { name: 'Show all 17 passages' }));
+    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(17);
+  });
+
+  it('collapses comparison run options behind Get a new comparison when a saved comparison is open, and opens them by default when none exists', async () => {
+    const { unmount } = renderAnalysis('day60', 'editor');
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+    expect(within(comparisons).queryByLabelText('Comparison model')).toBeNull();
+    expect(within(comparisons).queryByRole('button', { name: 'Run comparison' })).toBeNull();
+
+    const trigger = within(comparisons).getByRole('button', { name: 'Get a new comparison' });
+    fireEvent.click(trigger);
+    const modelSelect = within(comparisons).getByLabelText('Comparison model');
+    expect(document.activeElement).toBe(modelSelect);
+    expect(within(comparisons).getByRole('button', { name: 'Run comparison' })).toBeTruthy();
+
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Cancel' }));
+    expect(within(comparisons).queryByLabelText('Comparison model')).toBeNull();
+    expect(document.activeElement).toBe(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+    unmount();
+
+    // With no saved comparison yet, model picker and Run comparison are open immediately.
+    renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        dataset.comparisons = [];
+      },
+    });
+    const emptyComparisons = await screen.findByRole('region', { name: 'Comparisons' });
+    expect(within(emptyComparisons).getByLabelText('Comparison model')).toBeTruthy();
+    expect(within(emptyComparisons).getByRole('button', { name: 'Run comparison' })).toBeTruthy();
+    expect(within(emptyComparisons).queryByRole('button', { name: 'Get a new comparison' })).toBeNull();
   });
 });
 

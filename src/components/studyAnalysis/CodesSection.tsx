@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { personName } from '@/components/interviews/port';
-import { Button, Code as CodePart, Empty, Facts, Field, Label, Outcome, Section, useFocusNext } from '@/components/ui';
+import { Button, Code as CodePart, Empty, Facts, Field, Outcome, Section, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import type { CodeRow } from '@/lib/reading/passages';
@@ -37,6 +37,8 @@ export function CodesSection({
   onCodeAdded,
   onSelectCode,
 }: CodesSectionProps) {
+  const collapsible = totalInterviews > 0 && matrix.length > 0;
+  const [open, setOpen] = useState(!collapsible);
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState('');
   const [definition, setDefinition] = useState('');
@@ -96,6 +98,7 @@ export function CodesSection({
       variant="text"
       onClick={() => {
         setMessage(null);
+        setOpen(true);
         setAdding(true);
         focusNext('input');
       }}
@@ -105,10 +108,28 @@ export function CodesSection({
   ) : undefined;
 
   return (
-    <Section id="codes" title={S.codes.title} intro={S.codes.intro} actions={openAction}>
+    <Section
+      id="codes"
+      title={S.codes.title}
+      actions={openAction}
+      fold={
+        collapsible
+          ? {
+              open,
+              onToggle: () => {
+                setOpen((prev) => {
+                  if (prev) setAdding(false);
+                  return !prev;
+                });
+              },
+              summary: S.codes.summary(codebook.length, proposedRows.length),
+            }
+          : undefined
+      }
+    >
       {adding && canWrite ? (
         <form
-          className="max-w-measure space-y-3 border-l-2 border-ink-900 pl-4 font-sans"
+          className="max-w-measure space-y-3 font-sans"
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy) void submitCode(label, definition, true);
@@ -186,7 +207,7 @@ export function CodesSection({
 
       {proposedRows.length > 0 ? (
         <div className="space-y-2 pt-2 font-sans">
-          <Label>{S.codes.proposedHeading}</Label>
+          <h3 className="font-sans text-body font-bold text-ink-900">{S.codes.proposedHeading}</h3>
           <ul>
             {proposedRows.map((entry) => (
               <li key={entry.key} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-2.5">

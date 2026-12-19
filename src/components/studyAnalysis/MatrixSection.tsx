@@ -92,11 +92,11 @@ export function MatrixSection({
                       <td key={interview.interviewId} className="px-1.5 py-1.5 text-right">
                         {count > 0 ? (
                           <Button
-                            variant="text"
+                            variant="cell"
                             aria-label={S.matrix.cellLabel(plainName, interview.number, count)}
                             aria-pressed={isCellSelected}
                             onClick={() => onSelectCell(key, interview.interviewId)}
-                            className="min-w-11 justify-end tabular-nums md:min-h-8 md:min-w-8"
+                            className="min-w-11 justify-end md:min-h-8 md:min-w-8"
                           >
                             {count}
                           </Button>

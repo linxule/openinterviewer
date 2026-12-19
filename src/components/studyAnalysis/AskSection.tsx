@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Citation, Coordinate, Empty, Facts, Field, Label, Notice, Outcome, Section, TextLink, Time, UnlocatedQuote, useFocusNext, type UnlocatedWhy } from '@/components/ui';
+import { Button, Citation, Coordinate, Empty, Facts, Field, Notice, Outcome, Section, TextLink, Time, UnlocatedQuote, useFocusNext, type UnlocatedWhy } from '@/components/ui';
 import { quoteFromRecord, resolveEvidenceRef } from '@/lib/evidence';
 import { MAX_EXPLORATION_SELECTED_INTERVIEWS, type ExplorationAnswer } from '@/lib/exploration/types';
 import { formatRecordingOffset } from '@/lib/import/timestamps';
@@ -370,7 +370,7 @@ export function AskSection({
                   />
                   {entry.scope.selection.groups ? (
                     <div>
-                      <Label>{S.ask.groupsAsked}</Label>
+                      <h4 className="font-sans text-body font-bold text-ink-900">{S.ask.groupsAsked}</h4>
                       <p>
                         <Facts
                           items={entry.scope.selection.groups.map((group) => S.groups.size(group.label, group.interviewIds.length))}
@@ -433,7 +433,7 @@ export function AskSection({
 
                   {entry.result.limitations.length > 0 ? (
                     <div className="space-y-1">
-                      <Label>{S.ask.limitations}</Label>
+                      <h4 className="font-sans text-body font-bold text-ink-900">{S.ask.limitations}</h4>
                       <ul className="list-disc space-y-1 pl-5 max-w-measure text-meta text-ink-700">
                         {entry.result.limitations.map((lim, lIdx) => (
                           <li key={lIdx}>{lim}</li>

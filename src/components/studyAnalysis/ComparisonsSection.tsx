@@ -13,6 +13,7 @@ import {
   Field,
   Ground,
   Label,
+  MarkRail,
   MarkedName,
   Outcome,
   Section,
@@ -21,6 +22,7 @@ import {
   UnlocatedQuote,
   Verbatim,
   useFocusNext,
+  type MarkedBy,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { Person } from '@/lib/people/types';
@@ -88,6 +90,14 @@ function nowMillis(): number {
   return Date.now();
 }
 
+function patternMark(change: PatternChange | null, authorName: string | null): MarkedBy {
+  if (!change) return { kind: 'model' };
+  const name = authorName ?? S.unknownPerson;
+  if (change.kind === 'exclude') return { kind: 'model', decision: { kind: 'removed', name } };
+  if (change.kind === 'edit') return { kind: 'model', decision: { kind: 'changed', name } };
+  return { kind: 'model', decision: { kind: 'kept', name } };
+}
+
 export function ComparisonsSection({
   studyId,
   projectId,
@@ -113,6 +123,7 @@ export function ComparisonsSection({
 }: ComparisonsSectionProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [runBusy, setRunBusy] = useState(false);
   const [message, setMessage] = useState<{ words: string; failed: boolean } | null>(null);
   const [grouping, setGrouping] = useState<Grouping | null>(null);
@@ -123,7 +134,7 @@ export function ComparisonsSection({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editIdea, setEditIdea] = useState('');
   const [decisionBusyKey, setDecisionBusyKey] = useState<string | null>(null);
-  const [patternMessages, setPatternMessages] = useState<Record<string, string>>({});
+  const [patternMessages, setPatternMessages] = useState<Record<string, { words: string; failed: boolean }>>({});
 
   const [draftingPatternKey, setDraftingPatternKey] = useState<string | null>(null);
   const draftKeyByPatternRef = useRef<Map<string, string>>(new Map());
@@ -148,14 +159,20 @@ export function ComparisonsSection({
   } | null>(null);
 
   const messageRef = useRef<HTMLParagraphElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const openComposerRef = useRef<HTMLButtonElement>(null);
   const editIdeaRef = useRef<HTMLTextAreaElement>(null);
   const followupNameRef = useRef<HTMLInputElement>(null);
   const createdRef = useRef<HTMLParagraphElement>(null);
   const patternOutcomeRefs = useRef<Map<string, HTMLParagraphElement>>(new Map());
 
-  type FocusTarget = 'message' | 'edit' | 'followup' | 'created' | { kind: 'pattern'; key: string };
+  type FocusTarget = 'message' | 'composer' | 'openComposer' | 'edit' | 'followup' | 'created' | { kind: 'pattern'; key: string };
   const focusNext = useFocusNext<FocusTarget>((target) => {
     if (typeof target === 'object') return patternOutcomeRefs.current.get(target.key);
+    if (target === 'composer') {
+      return composerRef.current?.querySelector<HTMLElement>('input:checked, input, select, button') ?? null;
+    }
+    if (target === 'openComposer') return openComposerRef.current;
     if (target === 'edit') return editIdeaRef.current;
     if (target === 'followup') return followupNameRef.current;
     if (target === 'created') return createdRef.current;
@@ -216,6 +233,7 @@ export function ComparisonsSection({
     }
     runKeyRef.current = null;
     if (reply.status === 'accepted' || reply.status === 'existing') {
+      setComposerOpen(false);
       await onReload();
       say(S.comparisons.requested);
       return;
@@ -263,7 +281,7 @@ export function ComparisonsSection({
     if (reply.status === 'saved') {
       onPatternDecision({ version: reply.version, by: person.id, at: nowMillis(), target, change });
       setEditingKey(null);
-      setPatternMessages((prev) => ({ ...prev, [key]: doneWords }));
+      setPatternMessages((prev) => ({ ...prev, [key]: { words: doneWords, failed: false } }));
       focusNext({ kind: 'pattern', key });
       return;
     }
@@ -273,12 +291,12 @@ export function ComparisonsSection({
       setEditingKey(null);
       const who = personName(withPeople(people, reply.people), current.by) ?? S.unknownPerson;
       const conflictWords = S.comparisons.conflictBy(who);
-      setPatternMessages((prev) => ({ ...prev, [key]: conflictWords }));
+      setPatternMessages((prev) => ({ ...prev, [key]: { words: conflictWords, failed: false } }));
       focusNext({ kind: 'pattern', key });
       return;
     }
     const errWords = S.reply[reply.status];
-    setPatternMessages((prev) => ({ ...prev, [key]: errWords }));
+    setPatternMessages((prev) => ({ ...prev, [key]: { words: errWords, failed: reply.status !== 'ambiguous' } }));
     focusNext({ kind: 'pattern', key });
   };
 
@@ -423,9 +441,20 @@ export function ComparisonsSection({
   };
 
   const canRun = canWrite && !activeRun && hasPassages;
-  const runAction = canRun ? (
-    <Button variant="text" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
-      {open ? S.comparisons.runAgain : S.comparisons.run}
+  const showComposer = canRun && (!open || composerOpen || shownFailureRun !== null);
+  const canDismissComposer = Boolean(open) && shownFailureRun === null;
+  const openComposerAction = canRun && open && !showComposer ? (
+    <Button
+      ref={openComposerRef}
+      variant="text"
+      aria-expanded={false}
+      onClick={() => {
+        setMessage(null);
+        setComposerOpen(true);
+        focusNext('composer');
+      }}
+    >
+      {S.comparisons.runAgain}
     </Button>
   ) : undefined;
 
@@ -436,7 +465,7 @@ export function ComparisonsSection({
   );
 
   return (
-    <Section id="comparisons" title={S.comparisons.title} intro={S.comparisons.intro} actions={open ? runAction : undefined}>
+    <Section id="comparisons" title={S.comparisons.title} actions={openComposerAction}>
       {message ? (
         <Outcome ref={messageRef} failed={message.failed} className="max-w-measure">
           {message.words}
@@ -456,8 +485,18 @@ export function ComparisonsSection({
         <p className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
       ) : null}
 
-      {canRun ? (
-        <div className="max-w-measure space-y-3 font-sans">
+      {showComposer ? (
+        <div
+          ref={composerRef}
+          className="max-w-measure space-y-3 font-sans"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && canDismissComposer && !runBusy) {
+              event.stopPropagation();
+              setComposerOpen(false);
+              focusNext('openComposer');
+            }
+          }}
+        >
           {readingLens ? (
             <p className="text-meta text-ink-700">
               {S.comparisons.lensScope} <Coordinate>{modelKey(readingLens)}</Coordinate>
@@ -487,6 +526,24 @@ export function ComparisonsSection({
               ))}
             </select>
           </Field>
+          {open ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
+                {S.comparisons.run}
+              </Button>
+              {canDismissComposer ? (
+                <Button
+                  disabled={runBusy}
+                  onClick={() => {
+                    setComposerOpen(false);
+                    focusNext('openComposer');
+                  }}
+                >
+                  {S.comparisons.cancelEdit}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -561,7 +618,7 @@ export function ComparisonsSection({
             </p>
             {open.groups && open.groups.length > 0 ? (
               <div>
-                <Label>{S.comparisons.groupsRead}</Label>
+                <h3 className="font-sans text-body font-bold text-ink-900">{S.comparisons.groupsRead}</h3>
                 <p>
                   <Facts items={open.groups.map((group) => S.groups.size(group.label, group.originalCount))} />
                 </p>
@@ -589,19 +646,13 @@ export function ComparisonsSection({
               const followupKey = `${open.reading.id}:${pattern.id}`;
               const isEditing = editingKey === pKey;
               const isBusy = decisionBusyKey === pKey;
+              const isDecided = change?.kind === 'accept' || change?.kind === 'edit';
+              const quietActions = isDecided && !isBusy && draftingPatternKey !== followupKey;
+              const patternMessage = patternMessages[pKey];
 
               return (
-                <li
-                  key={pattern.id}
-                  className={cn(
-                    'space-y-3 pl-4 font-sans',
-                    isExcluded
-                      ? 'border-l-2 border-ink-400'
-                      : change
-                        ? 'border-l-4 border-ink-900'
-                        : 'border-l-2 border-dashed border-ink-900',
-                  )}
-                >
+                <li key={pattern.id} className="group/pattern">
+                  <MarkRail by={patternMark(change, authorName)} className="space-y-3">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                       <h3 className={cn('text-heading text-ink-900', isExcluded && 'line-through text-ink-500')}>
@@ -710,7 +761,13 @@ export function ComparisonsSection({
                   ) : null}
 
                   {canWrite && !isEditing ? (
-                    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1">
+                    <div
+                      className={cn(
+                        'flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1',
+                        quietActions &&
+                          'transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/pattern:opacity-100 focus-visible:opacity-100 group-focus-within/pattern:opacity-100',
+                      )}
+                    >
                       {isExcluded ? (
                         <Button
                           variant="text"
@@ -778,22 +835,22 @@ export function ComparisonsSection({
                     </div>
                   ) : null}
 
-                  {patternMessages[pKey] ? (
-                    <p
+                  {patternMessage ? (
+                    <Outcome
                       ref={(el) => {
                         if (el) patternOutcomeRefs.current.set(pKey, el);
                         else patternOutcomeRefs.current.delete(pKey);
                       }}
-                      tabIndex={-1}
-                      className="text-meta text-ink-900"
+                      size="meta"
+                      failed={patternMessage.failed}
                     >
-                      {patternMessages[pKey]}
-                    </p>
+                      {patternMessage.words}
+                    </Outcome>
                   ) : null}
 
                   {followupDraft?.patternKey === followupKey && canWrite ? (
                     <Ground tone="wash" className="mt-2 max-w-measure space-y-3 p-5 sm:p-6">
-                      <Label>{S.comparisons.followupHeading}</Label>
+                      <h4 className="font-sans text-body font-bold text-ink-900">{S.comparisons.followupHeading}</h4>
                       <Field label={S.comparisons.followupName}>
                         <input
                           ref={followupNameRef}
@@ -854,6 +911,7 @@ export function ComparisonsSection({
                       </TextLink>
                     </Outcome>
                   ) : null}
+                  </MarkRail>
                 </li>
               );
             })}
@@ -861,7 +919,7 @@ export function ComparisonsSection({
 
           {open.reading.divergences.length > 0 ? (
             <div className="space-y-3 pt-2 font-sans">
-              <Label>{S.comparisons.divergencesHeading}</Label>
+              <h3 className="font-sans text-body font-bold text-ink-900">{S.comparisons.divergencesHeading}</h3>
               <ul className="space-y-4">
                 {open.reading.divergences.map((divergence, idx) => (
                   <li key={idx} className="space-y-2 pl-4">
@@ -882,7 +940,7 @@ export function ComparisonsSection({
 
           {open.reading.limitations.length > 0 ? (
             <div className="space-y-2 pt-2 font-sans">
-              <Label>{S.comparisons.limitationsHeading}</Label>
+              <h3 className="font-sans text-body font-bold text-ink-900">{S.comparisons.limitationsHeading}</h3>
               <ul className="list-disc space-y-1 pl-5 max-w-measure text-meta text-ink-700">
                 {open.reading.limitations.map((limitation, idx) => (
                   <li key={idx}>{limitation}</li>
@@ -891,63 +949,80 @@ export function ComparisonsSection({
             </div>
           ) : null}
 
-          <Section
-            id="comparison-snapshot"
-            title={S.comparisons.snapshotTitle}
-            fold={{
-              open: snapshotOpen,
-              onToggle: () => setSnapshotOpen((prev) => !prev),
-              summary: S.comparisons.snapshotSummary(open.passages?.length ?? 0, open.sources.length),
-            }}
-          >
-            <ul className="font-sans">
-              {open.sources.map((source) => {
-                const number = interviewNumberById.get(source.interviewId);
-                const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
-                return (
-                  <li key={source.interviewId} className="space-y-2 py-3">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="font-semibold text-ink-900">
-                        {number !== undefined ? S.interviewName(number) : S.deletedInterview}
-                      </span>
-                      {number !== undefined ? (
-                        <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
-                      ) : null}
-                    </div>
-                    {sourcePassages.length === 0 ? (
-                      <p className="text-meta text-ink-500">{S.comparisons.snapshotNoPassages}</p>
-                    ) : (
-                      <ul className="space-y-2">
-                        {sourcePassages.map((snap) => {
-                          const rendered = snap.code ? codeLabel(snap.code, codebook) : null;
-                          const ctx = passageContextById.get(snap.id);
-                          const isLocated = ctx?.turn != null && number !== undefined;
-                          return (
-                            <li key={snap.id} className="space-y-0.5 pl-3">
-                              <div className="text-meta">
-                                {rendered ? (
-                                  <CodePart label={rendered.label} proposed={rendered.proposed} />
-                                ) : (
-                                  <span className="text-ink-500">{S.noCode}</span>
-                                )}
-                              </div>
-                              {isLocated ? (
-                                <Verbatim size="prose" hang className="text-ink-900">
-                                  {snap.text}
-                                </Verbatim>
-                              ) : (
-                                <UnlocatedQuote quote={snap.text} why={number === undefined ? 'deleted' : 'not-found'} />
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </Section>
+          <section id="comparison-snapshot" aria-labelledby="comparison-snapshot-heading" className="space-y-4 pt-4 font-sans">
+            <div>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <h3 id="comparison-snapshot-heading" className="font-sans text-body font-bold text-ink-900">
+                  {S.comparisons.snapshotTitle}
+                </h3>
+                <Button
+                  variant="text"
+                  aria-expanded={snapshotOpen}
+                  aria-controls="comparison-snapshot-body"
+                  aria-label={`${snapshotOpen ? S.comparisons.snapshotHide : S.comparisons.snapshotShow} ${S.comparisons.snapshotTitle}`}
+                  onClick={() => setSnapshotOpen((prev) => !prev)}
+                >
+                  {snapshotOpen ? S.comparisons.snapshotHide : S.comparisons.snapshotShow}
+                </Button>
+              </div>
+              {!snapshotOpen ? (
+                <p className="mt-1.5 max-w-measure font-sans text-body text-ink-700">
+                  {S.comparisons.snapshotSummary(open.passages?.length ?? 0, open.sources.length)}
+                </p>
+              ) : null}
+            </div>
+            {snapshotOpen ? (
+              <div id="comparison-snapshot-body">
+                <ul className="font-sans">
+                  {open.sources.map((source) => {
+                    const number = interviewNumberById.get(source.interviewId);
+                    const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
+                    return (
+                      <li key={source.interviewId} className="space-y-2 py-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span className="font-semibold text-ink-900">
+                            {number !== undefined ? S.interviewName(number) : S.deletedInterview}
+                          </span>
+                          {number !== undefined ? (
+                            <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
+                          ) : null}
+                        </div>
+                        {sourcePassages.length === 0 ? (
+                          <p className="text-meta text-ink-500">{S.comparisons.snapshotNoPassages}</p>
+                        ) : (
+                          <ul className="space-y-2">
+                            {sourcePassages.map((snap) => {
+                              const rendered = snap.code ? codeLabel(snap.code, codebook) : null;
+                              const ctx = passageContextById.get(snap.id);
+                              const isLocated = ctx?.turn != null && number !== undefined;
+                              return (
+                                <li key={snap.id} className="space-y-0.5 pl-3">
+                                  <div className="text-meta">
+                                    {rendered ? (
+                                      <CodePart label={rendered.label} proposed={rendered.proposed} />
+                                    ) : (
+                                      <span className="text-ink-500">{S.noCode}</span>
+                                    )}
+                                  </div>
+                                  {isLocated ? (
+                                    <Verbatim size="prose" hang className="text-ink-900">
+                                      {snap.text}
+                                    </Verbatim>
+                                  ) : (
+                                    <UnlocatedQuote quote={snap.text} why={number === undefined ? 'deleted' : 'not-found'} />
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+          </section>
         </div>
       ) : null}
     </Section>

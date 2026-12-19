@@ -15,7 +15,7 @@ export const S = {
   openTranscript: READING_WORDS.openTranscript,
   unknownPerson: 'Someone on this project',
   noCode: 'No code',
-  studyMemos: 'Study memos',
+  studyMemos: 'Memos on this study',
 
   lens: {
     field: 'Readings shown',
@@ -44,7 +44,14 @@ export const S = {
 
   codes: {
     title: 'Codes',
-    intro: 'Codes in the study’s codebook, with who added each and how many interviews carry it.',
+    summary: (inCodebook: number, proposed: number) => {
+      const base =
+        inCodebook === 0
+          ? 'No codes in the codebook'
+          : `${inCodebook} ${inCodebook === 1 ? 'code' : 'codes'} in the codebook`;
+      if (proposed === 0) return `${base}.`;
+      return `${base} · ${proposed} proposed by ${proposed === 1 ? 'a reading' : 'readings'}.`;
+    },
     empty: 'No codes in the codebook yet.',
     addedBy: (name: string) => `added by ${name}`,
     interviewsCount: (withCode: number, total: number) =>
@@ -57,13 +64,13 @@ export const S = {
     cancel: 'Cancel',
     added: (label: string) => `Added “${label}” to the codebook.`,
     exists: (label: string) => `“${label}” is already in the codebook.`,
-    proposedHeading: 'Suggested by a model reading',
+    proposedHeading: 'Proposed by a reading',
     addToCodebook: 'Add to codebook',
   },
 
   matrix: {
     title: 'Codes across interviews',
-    intro: 'Passages per code and interview, counted from the latest reading and researchers’ marks.',
+    intro: 'Counted from each interview’s latest reading and researchers’ marks.',
     lensIntro: 'Passages per code and interview, counted from readings by',
     lensIntroTail: ', suggestions a person kept from any reading, and researchers’ marks.',
     /** Under an interview's number, while a model's lens is on: the intro names the model. */
@@ -72,7 +79,6 @@ export const S = {
     interviewsColumn: 'Interviews',
     cellLabel: (code: string, interviewNumber: number, count: number) =>
       `${code}, Interview ${interviewNumber}: ${count} ${count === 1 ? 'passage' : 'passages'}`,
-    showAll: 'Show all passages',
   },
 
   passages: {
@@ -86,6 +92,7 @@ export const S = {
     filterInterview: 'Interview',
     allInterviews: 'All interviews',
     clearFilter: 'Show all passages',
+    showAllCount: (count: number) => `Show all ${count} passages`,
     proposedSuffix: (label: string) => `${label} (proposed)`,
   },
 
@@ -97,7 +104,6 @@ export const S = {
 
   comparisons: {
     title: 'Comparisons',
-    intro: 'Patterns and divergences across the passages marked or kept on the study’s interviews.',
     none: 'No comparison yet.',
     noPassagesYet: 'Mark a passage or complete an interview reading before running a comparison.',
     run: 'Run comparison',
@@ -141,10 +147,12 @@ export const S = {
     divergencesHeading: 'Divergences',
     limitationsHeading: 'What these passages cannot tell us',
     snapshotTitle: 'Passages this comparison read',
+    snapshotShow: 'Show',
+    snapshotHide: 'Hide',
     snapshotSummary: (passagesCount: number, interviewsCount: number) =>
       `${passagesCount} ${passagesCount === 1 ? 'passage' : 'passages'} from ${interviewsCount} ${interviewsCount === 1 ? 'interview' : 'interviews'}, as they stood when this comparison ran.`,
     snapshotNoPassages: 'Read with no marked passages.',
-    patternSuggested: 'Suggested finding',
+    patternSuggested: 'Suggested',
     patternKeptPrefix: 'Kept by ',
     patternEditedPrefix: 'Edited by ',
     patternRemovedBy: (name: string) => `Removed by ${name}`,
@@ -184,7 +192,7 @@ export const S = {
 
   ask: {
     title: 'Ask about whole transcripts',
-    intro: 'Reads the full text of the study’s kept interviews directly with the exploration model, rather than marked passages.',
+    intro: 'Reads the full text of the selected interviews directly, rather than marked passages.',
     questionField: 'Question',
     submit: 'Ask transcripts',
     submitting: 'Asking…',

@@ -125,6 +125,8 @@ describe('a reading-model lens on the Analysis place', () => {
     const comparisons = await region('Comparisons');
     expect(screen.queryByLabelText('Readings shown')).toBeNull();
     expect(within(comparisons).queryByRole('group', { name: 'Compare groups' })).toBeNull();
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+    expect(within(comparisons).queryByRole('group', { name: 'Compare groups' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
     expect(within(await region('Ask about whole transcripts')).queryByRole('group', { name: 'Compare groups' })).toBeNull();
   });
@@ -234,12 +236,17 @@ describe('a comparison across groups and under a lens', () => {
     });
     return { calls, wrapPort };
   }
-  const run = (comparisons: HTMLElement) => fireEvent.click(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+  const openComposer = (comparisons: HTMLElement) =>
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+  const run = (comparisons: HTMLElement) =>
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Run comparison' }));
 
   it('offers origin, version and participant link, says what each gives, and sends the groups with only their interviews', async () => {
     const { calls, wrapPort } = recording();
     renderAnalysis('mixed', 'owner', { wrapPort });
     const comparisons = await region('Comparisons');
+    expect(within(comparisons).queryByRole('group', { name: 'Compare groups' })).toBeNull();
+    openComposer(comparisons);
     const groups = within(comparisons).getByRole('group', { name: 'Compare groups' });
     expect(within(groups).getAllByRole('radio').map((radio) => radio.parentElement?.textContent)).toEqual([
       'No groups', 'Origin', 'Version', 'Participant link',
@@ -268,6 +275,7 @@ describe('a comparison across groups and under a lens', () => {
       mutate: (dataset) => { dataset.interviews.find((entry) => entry.item.id === 'int-41')!.item.revision = 4; },
     });
     const comparisons = await region('Comparisons');
+    openComposer(comparisons);
     fireEvent.click(within(comparisons).getByRole('radio', { name: 'Version' }));
     // The newest version with interviews is the cut first offered.
     const cut = within(comparisons).getByLabelText('From version') as HTMLSelectElement;
@@ -290,6 +298,7 @@ describe('a comparison across groups and under a lens', () => {
     const { calls, wrapPort } = recording();
     renderAnalysis('mixed', 'owner', { wrapPort });
     const comparisons = await region('Comparisons');
+    openComposer(comparisons);
     chooseLens(CLAUDE);
     expect(comparisons.textContent).toContain(
       `A new comparison reads passages from readings by ${CLAUDE}, suggestions a person kept and people’s marks: 4 of 6 interviews have any.`,
@@ -317,6 +326,7 @@ describe('a comparison across groups and under a lens', () => {
     const { calls, wrapPort } = recording([ambiguous, ambiguous, ambiguous, ambiguous, ambiguous]);
     renderAnalysis('mixed', 'owner', { wrapPort });
     const comparisons = await region('Comparisons');
+    openComposer(comparisons);
     const again = async () => {
       const before = calls.length;
       run(comparisons);
@@ -348,6 +358,7 @@ describe('a comparison across groups and under a lens', () => {
     const { wrapPort } = recording([{ status: 'unread-by-model', interviewIds: ['int-41', 'int-28', 'int-gone'] }]);
     renderAnalysis('mixed', 'owner', { wrapPort });
     const comparisons = await region('Comparisons');
+    openComposer(comparisons);
     chooseLens(GEMINI);
     run(comparisons);
     const said = await within(comparisons).findByText(
