@@ -161,8 +161,8 @@ Blocks, space, weight and scale separate. Nothing is rounded, casts a shadow, or
 a box, and no line only divides: a border with no colour of its own draws nothing. A line
 is drawn only to say a state: the rule under the current place or option, a 6 px bar beside what
 needs you (a mark's note, a confirmation, an unfolded citation, a link just made), a dashed bar beside
-what is open (a suggestion's note, missing words, a disclosure), the error ink beside a field or
-notice that failed, and the 2 px `ink-400` rule under a control: a light flat field alone is 1.1:1
+what is open (a suggestion's note, missing words, a disclosure), the error ink on a field's baseline rule or beside a
+notice that failed, and the 2 px `ink-400` rule under a control (which turns full ink and thickens inward to 3 px on focus, or to error ink when invalid): a light flat field alone is 1.1:1
 against the page, and a field must read as one at 3:1 (WCAG 1.4.11). Only the **primary button**
 is a solid slab; `quiet` and `destructive` actions are bold underlined ink.
 

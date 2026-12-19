@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { Code, Mark, MarkNote, Memo, Transcript, Turn } from '@/components/ui';
+import { Code, Mark, MarkNote, MarkRail, Memo, Transcript, Turn } from '@/components/ui';
 
 describe('Transcript, Mark and MarkNote', () => {
   it('reads each turn with its speaker and each mark with who made it', () => {
@@ -50,6 +50,17 @@ describe('Transcript, Mark and MarkNote', () => {
     const quote = screen.getByText('“my colleague told me”');
     expect(screen.getByText('Not found in the transcript')).toBeInTheDocument();
     expect(quote.closest('.font-serif')).toBeNull();
+  });
+
+  it('draws the 3-state reading edge with MarkRail', () => {
+    const { rerender } = render(<MarkRail by={{ kind: 'person', name: 'Ana Silva' }} className="mt-2">Firm</MarkRail>);
+    expect(screen.getByText('Firm')).toHaveClass('border-l-[6px]', 'border-evidence', 'pl-3', 'mt-2');
+
+    rerender(<MarkRail by={{ kind: 'model' }}>Suggested</MarkRail>);
+    expect(screen.getByText('Suggested')).toHaveClass('border-l-2', 'border-dashed', 'border-ink-900', 'pl-4');
+
+    rerender(<MarkRail by={{ kind: 'model', decision: { kind: 'removed', name: 'Ana Silva' } }}>Removed</MarkRail>);
+    expect(screen.getByText('Removed')).toHaveClass('border-l-2', 'border-ink-400', 'pl-4');
   });
 });
 

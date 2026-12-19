@@ -28,7 +28,7 @@ export { SearchField, type SearchFieldProps } from './Search'
 
 // Reading
 export { Transcript, Turn, type TurnProps } from './Turn'
-export { Mark, MarkNote, MarkedName, type MarkedBy, type MarkProps, type MarkNoteProps } from './Mark'
+export { Mark, MarkNote, MarkRail, MarkedName, type MarkedBy, type MarkProps, type MarkNoteProps, type MarkRailProps } from './Mark'
 export { Citation, type CitationProps } from './Citation'
 export { UnlocatedQuote, type UnlocatedWhy } from './Unlocated'
 export { Code, type CodeProps } from './Code'

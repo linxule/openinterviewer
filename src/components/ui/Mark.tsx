@@ -59,11 +59,41 @@ export function Mark({ by, children }: MarkProps) {
 /**
  * A person's name where they marked or wrote while reading, under the
  * study's marker: on a memo, and beside an interview they have marked. The
- * marking ink is used here, in Mark, in MarkNote and on the words a person
- * is choosing, and nowhere else.
+ * marking ink is used here, in Mark, in MarkRail / MarkNote and on the words
+ * a person is choosing, and nowhere else.
  */
 export function MarkedName({ children }: { children: string }) {
   return <span className="mark-name font-bold">{children}</span>
+}
+
+export interface MarkRailProps {
+  by: MarkedBy
+  className?: string
+  children: ReactNode
+}
+
+/**
+ * The 3-state reading edge beside a mark or cross-case finding: a 6 px bar of
+ * the study's marking ink when a person stands behind it, a 2 px dashed ink
+ * line while it is the model's suggestion, and a quiet 2 px rule when removed.
+ * Padding compensates for border width so the text column stays aligned.
+ */
+export function MarkRail({ by, className, children }: MarkRailProps) {
+  return (
+    <div
+      className={cn(
+        'font-sans',
+        removed(by)
+          ? 'border-l-2 border-ink-400 pl-4'
+          : firm(by)
+            ? 'border-l-[6px] border-evidence pl-3'
+            : 'border-l-2 border-dashed border-ink-900 pl-4',
+        className
+      )}
+    >
+      {children}
+    </div>
+  )
 }
 
 export interface MarkNoteProps {
@@ -92,16 +122,7 @@ export interface MarkNoteProps {
 export function MarkNote({ by, code, reason, unlocated, actions, children }: MarkNoteProps) {
   const isRemoved = removed(by)
   return (
-    <div
-      className={cn(
-        'pl-3 font-sans',
-        isRemoved
-          ? 'border-l-2 border-ink-400 pl-4'
-          : firm(by)
-            ? 'border-l-[6px] border-evidence'
-            : 'border-l-2 border-dashed border-ink-900 pl-4'
-      )}
-    >
+    <MarkRail by={by}>
       {code ? <div className={cn('text-body', isRemoved && 'line-through')}>{code}</div> : null}
       <p className={cn('text-meta', by.kind === 'person' || by.decision ? 'font-semibold text-ink-900' : 'text-ink-500')}>
         {byline(by)}
@@ -114,6 +135,6 @@ export function MarkNote({ by, code, reason, unlocated, actions, children }: Mar
       {reason ? <p className="mt-1 text-meta text-ink-500">{reason}</p> : null}
       {children ? <div className="mt-3 space-y-3">{children}</div> : null}
       {actions ? <div className="mt-2 flex flex-wrap gap-x-3">{actions}</div> : null}
-    </div>
+    </MarkRail>
   )
 }

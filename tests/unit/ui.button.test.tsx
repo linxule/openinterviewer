@@ -48,4 +48,21 @@ describe('Button', () => {
     expect(button).not.toHaveAttribute('aria-busy');
     expect(button).toHaveFocus();
   });
+
+  it('renders variant="cell" as a compact tabular matrix button without resting underline', () => {
+    render(
+      <>
+        <Button variant="cell" aria-pressed={false}>4</Button>
+        <Button variant="cell" aria-pressed={true}>7</Button>
+      </>
+    );
+    const unpressed = screen.getByRole('button', { name: '4' });
+    const pressed = screen.getByRole('button', { name: '7' });
+    expect(unpressed).toHaveAttribute('data-cell', '');
+    expect(unpressed).toHaveAttribute('aria-pressed', 'false');
+    expect(unpressed).toHaveClass('tabular-nums', 'font-semibold', 'text-ink-900', 'hover:underline');
+    expect(unpressed).not.toHaveClass('text-action', 'underline');
+    expect(pressed).toHaveAttribute('data-cell', '');
+    expect(pressed).toHaveAttribute('aria-pressed', 'true');
+  });
 });

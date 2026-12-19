@@ -1,6 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { Empty, PersonLine, Register, RegisterRow, VersionLine } from '@/components/ui';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { Empty, LinkMade, PersonLine, Register, RegisterRow, VersionLine } from '@/components/ui';
 
 describe('the lines', () => {
   it('says who saved a version, or that the upgrade wrote it', () => {
@@ -61,5 +61,27 @@ describe('the lines', () => {
     render(<Empty action={<a href="/new">New study</a>}>No studies yet.</Empty>);
     expect(screen.getByText('No studies yet.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'New study' })).toBeInTheDocument();
+  });
+
+  it('supports custom group label, prompt, copyLabel, and dismiss on LinkMade', () => {
+    const onDismiss = vi.fn();
+    render(
+      <LinkMade
+        name="dana@uni.edu"
+        url="https://interviews.example/projects/p1"
+        label="Project address for dana@uni.edu"
+        prompt="Send dana@uni.edu this address. They sign in with that email address."
+        copyLabel="Copy address"
+        onDismiss={onDismiss}
+      />
+    );
+    const group = screen.getByRole('group', { name: 'Project address for dana@uni.edu' });
+    expect(group).toHaveFocus();
+    expect(group).toHaveAttribute('aria-label', 'Project address for dana@uni.edu');
+    expect(group).not.toHaveAttribute('aria-labelledby');
+    expect(screen.getByText('Send dana@uni.edu this address. They sign in with that email address.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 });

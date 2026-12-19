@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { StudyFrame } from '@/components/ui';
+import { Button, PageHeading, StudyFrame } from '@/components/ui';
 
 function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
   return (
@@ -70,5 +70,38 @@ describe('StudyFrame', () => {
     expect(screen.getByText('You can read this project')).toBeInTheDocument();
     rerender(frame({ role: 'write' }));
     expect(screen.queryByText(/You can read/)).not.toBeInTheDocument();
+  });
+
+  it('collapses a pure single-word place echo heading to sr-only without extra top gap, while keeping focus', () => {
+    const { rerender } = render(frame({ place: 'analysis', heading: 'Analysis' }));
+    const echoHeading = screen.getByRole('heading', { level: 1, name: 'Analysis' });
+    expect(echoHeading).toHaveClass('sr-only');
+    expect(echoHeading).toHaveFocus();
+    expect(screen.getByText('Body').parentElement).not.toHaveClass('mt-8');
+
+    // Keep visible whenever actions sit beside the place heading.
+    rerender(frame({ place: 'overview', heading: 'Overview', actions: <Button>Pause</Button> }));
+    const withActions = screen.getByRole('heading', { level: 1, name: 'Overview' });
+    expect(withActions).not.toHaveClass('sr-only');
+    expect(withActions).toHaveFocus();
+    expect(screen.getByText('Body').parentElement).toHaveClass('mt-8');
+
+    // Keep visible whenever heading differs from the active place label.
+    rerender(frame({ place: 'interviews', heading: 'Interview 12' }));
+    const distinctHeading = screen.getByRole('heading', { level: 1, name: 'Interview 12' });
+    expect(distinctHeading).not.toHaveClass('sr-only');
+    expect(screen.getByText('Body').parentElement).toHaveClass('mt-8');
+  });
+
+  it('keeps clickable project links styled with text-action', () => {
+    render(frame());
+    expect(screen.getByRole('link', { name: 'Teachers and AI' })).toHaveClass('text-action');
+  });
+
+  it('renders PageHeading as an sr-only focused h1 when srOnly is true', () => {
+    render(<PageHeading title="Files" srOnly />);
+    const h1 = screen.getByRole('heading', { level: 1, name: 'Files' });
+    expect(h1).toHaveClass('sr-only');
+    expect(h1).toHaveFocus();
   });
 });

@@ -8,10 +8,12 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
    * primary: the one thing this screen is for (the only solid button slab).
    * quiet: secondary actions, set as bold underlined words with no box.
    * text: compact controls inside a row (move, remove, add).
+   * cell: compact tabular number inside a matrix; un-underlined at rest,
+   * underlined on hover, bold over a bar when `aria-pressed="true"`.
    * destructive: the confirm button of an in-place confirmation, bold
    * underlined in error ink with the warning sign before its words.
    */
-  variant?: 'primary' | 'quiet' | 'text' | 'destructive'
+  variant?: 'primary' | 'quiet' | 'text' | 'cell' | 'destructive'
   /**
    * Its request is running (with Keep, Change and Remove sharing one, each of
    * them): it is busy, keeps focus, takes the not-now look and ignores presses
@@ -49,13 +51,14 @@ const variantClassName: Record<NonNullable<ButtonProps['variant']>, string> = {
   quiet: QUIET_ACTION,
   // The padding widens the target; the negative margin keeps the words on the column's edge.
   text: TEXT_ACTION,
+  cell: '-mx-1 px-1 text-meta font-semibold text-ink-900 tabular-nums underline-offset-[0.22em] hover:underline hover:decoration-2',
   destructive:
     '-mx-1 px-1 text-body font-bold text-error underline decoration-error decoration-2 underline-offset-[0.3em] hover:decoration-[3px]',
 }
 
 /** Not now: no fill, no underline, no box, quiet ink; GrayText in forced colours, as a disabled control is. */
 const NOT_NOW =
-  'cursor-not-allowed border-0 bg-transparent mx-0 px-0 font-medium text-ink-500 no-underline hover:bg-transparent hover:text-ink-500 forced-colors:text-[GrayText]'
+  'cursor-not-allowed border-0 bg-transparent mx-0 px-0 font-medium text-ink-500 no-underline hover:bg-transparent hover:text-ink-500 hover:no-underline forced-colors:text-[GrayText]'
 
 /**
  * A button, printed without wireframe boxes: solid ink is the one thing the
@@ -66,9 +69,9 @@ const NOT_NOW =
  * running; both drop its fill and underline to quiet ink with no box and no
  * dashes, since a dash says nobody has stood behind something yet. Pending
  * says what is running in its place and keeps focus where the person pressed.
- * Something a person may never do is not rendered. A text button with
- * `aria-pressed` is, pressed, the chosen one: bold over a bar, not underlined
- * (globals.css).
+ * Something a person may never do is not rendered. A `text` or `cell` button
+ * with `aria-pressed` is, pressed, the chosen one: bold over a bar, not
+ * underlined (globals.css).
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'quiet', pending = false, className, children, onClick, ...props },
@@ -78,6 +81,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       ref={ref}
+      data-cell={variant === 'cell' ? '' : undefined}
       className={cn(BOX, variantClassName[variant], className, (held || props.disabled) && NOT_NOW)}
       {...props}
       aria-disabled={held ? true : undefined}

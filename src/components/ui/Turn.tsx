@@ -97,6 +97,7 @@ export function Turn({
     <Tag
       data-speaker={speaker}
       className={cn(
+        'group/turn',
         laidOut && 'lg:grid lg:grid-cols-[var(--spacing-turn)_minmax(0,var(--container-words))_2.5rem_minmax(0,1fr)]',
         className
       )}

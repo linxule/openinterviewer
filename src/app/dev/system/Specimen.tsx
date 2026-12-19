@@ -298,18 +298,20 @@ function Parts() {
           </div>
         </Part>
 
-        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; disabled (not now) and pending (its request is running, in the words that say so) drop emphasis without dashes; pending keeps focus.">
+        <Part name="Button" use="Primary is the only solid button slab; quiet and destructive are bold underlined ink; text sits inside rows; cell is a compact tabular count in a matrix (un-underlined at rest, bold over a bar when chosen); disabled (not now) and pending (its request is running, in the words that say so) drop emphasis without dashes; pending keeps focus.">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <Button variant="primary">Save</Button>
             <Button>Try it</Button>
             <Button variant="text">Move up</Button>
+            <Button variant="cell" aria-pressed={false}>4</Button>
+            <Button variant="cell" aria-pressed={true}>7</Button>
             <Button variant="primary" disabled>Save</Button>
             <Button variant="primary" pending="Saving…">Save</Button>
             <Button variant="destructive">Delete interview 12</Button>
           </div>
         </Part>
 
-        <Part name="Field and Choice" use="Words a participant will read keep their serif while they are edited. What is wrong with a field is said under it, in the error ink, and its line turns the same.">
+        <Part name="Field and Choice" use="Words a participant will read keep their serif while they are edited. Focus thickens the baseline rule; what is wrong with a field is said under it, in the error ink, and its baseline rule turns the same. Native file inputs sit unboxed as a quiet action.">
           <div className="grid max-w-measure gap-5">
             <Field label="Study name">
               <input defaultValue="Classroom AI, spring" />
@@ -319,6 +321,9 @@ function Parts() {
             </Field>
             <Field label="Block text (French)" voice="words">
               <textarea rows={3} lang="fr" defaultValue="Vous pouvez arrêter à tout moment. Si vous arrêtez en cours de route, ce que vous avez dit est supprimé." />
+            </Field>
+            <Field label="Transcript file">
+              <input type="file" />
             </Field>
             <ChoiceDemo />
             <ChoiceListDemo />

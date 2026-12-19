@@ -509,11 +509,73 @@
   }
 
   /*
-    Interactive controls get the high-visibility 3px focus ring. Programmatic
-    non-interactive landmarks (h1[tabindex="-1"], outcome paragraphs) receive
-    DOM focus for screen readers and tab order without boxing page titles.
+    Native file pickers carry no grey box or rounded OS button: the selector
+    button matches a quiet action (unboxed, unrounded, bold underlined ink)
+    and the chosen file name sits beside it in meta ink.
   */
-  :is(input, textarea, select, button, summary, [role='button'], a, [tabindex]:not([tabindex='-1'])):focus-visible {
+  input[type='file'] {
+    font-family: var(--font-sans);
+    font-size: var(--text-meta);
+    line-height: var(--text-meta--line-height);
+    color: rgb(var(--ink-500));
+    max-width: 100%;
+    cursor: pointer;
+  }
+
+  input[type='file']::file-selector-button {
+    appearance: none;
+    margin-inline-start: -0.25rem;
+    margin-inline-end: 0.75rem;
+    padding: 0.5rem 0.25rem;
+    min-height: 2.75rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-weight: 700;
+    color: rgb(var(--ink-900));
+    text-decoration-line: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.3em;
+    cursor: pointer;
+  }
+
+  @media (width >= 48rem) {
+    input[type='file']::file-selector-button {
+      min-height: 2.5rem;
+    }
+  }
+
+  input[type='file']:hover::file-selector-button {
+    text-decoration-thickness: 3px;
+  }
+
+  input[type='file']:disabled,
+  input[type='file']:disabled::file-selector-button {
+    cursor: not-allowed;
+    color: rgb(var(--ink-500));
+    font-weight: 500;
+    text-decoration-line: none;
+  }
+
+  @media (forced-colors: active) {
+    input[type='file']:disabled,
+    input[type='file']:disabled::file-selector-button {
+      color: GrayText;
+    }
+  }
+
+  /*
+    Interactive controls (buttons, links, checkboxes, radios, file pickers,
+    disclosures) get the high-visibility 3px focus ring. Text and value
+    controls (`CONTROL`) focus along their own baseline below instead of
+    drawing a floating box. Programmatic non-interactive landmarks
+    (h1[tabindex="-1"], outcome paragraphs) receive DOM focus for screen
+    readers and tab order without boxing page titles.
+  */
+  :is(input[type='checkbox'], input[type='radio'], input[type='file'], button, summary, [role='button'], a, [tabindex]:not([tabindex='-1'])):focus-visible {
     outline: 3px solid rgb(var(--action));
     outline-offset: 2px;
   }
@@ -551,29 +613,52 @@
 }
 
 /*
-  A text action that says which one is in view (`aria-pressed`, such as a
-  cell of the code matrix) is, pressed, the chosen one: bold over a bar, as a
-  `segment` is, and no longer underlined. Every such button keeps room for the
-  bar, so pressing moves nothing. Outside the layers, so the part's own weight
-  and underline give way. Forced colours paint a clear border in the text
-  colour, so the unpressed bars are set to the page's.
+  Text and value controls (`CONTROL`) focus along their own editorial baseline:
+  the 2 px bottom rule turns full action ink (or error ink when invalid) and
+  thickens inward to 3 px with zero layout shift. The transparent 2 px outline
+  stays invisible on screen while painting a system focus outline under forced
+  colours. Outside the layers so it wins over `.border-ink-400`.
 */
-:where(button.text-action)[aria-pressed] {
+:is(input:not([type='checkbox'], [type='radio'], [type='file']), textarea, select):focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  border-bottom-color: rgb(var(--action));
+  box-shadow: inset 0 -1px 0 0 rgb(var(--action));
+}
+
+:is(input:not([type='checkbox'], [type='radio'], [type='file']), textarea, select)[aria-invalid='true'] {
+  border-bottom-color: rgb(var(--error));
+}
+
+:is(input:not([type='checkbox'], [type='radio'], [type='file']), textarea, select)[aria-invalid='true']:focus-visible {
+  border-bottom-color: rgb(var(--error));
+  box-shadow: inset 0 -1px 0 0 rgb(var(--error));
+}
+
+/*
+  A text or matrix-cell button that says which one is in view (`aria-pressed`)
+  is, pressed, the chosen one: bold over a bar, as a `segment` is, and never
+  underlined. Every such button keeps room for the bar, so pressing moves
+  nothing. Outside the layers, so the part's own weight and underline give way.
+  Forced colours paint a clear border in the text colour, so the unpressed bars
+  are set to the page's.
+*/
+:where(button:is(.text-action, [data-cell]))[aria-pressed] {
   border-bottom: 3px solid transparent;
 }
 
-:where(button.text-action)[aria-pressed='true'] {
+:where(button:is(.text-action, [data-cell]))[aria-pressed='true'] {
   text-decoration-line: none;
   border-bottom-color: currentColor;
   font-weight: 700;
 }
 
 @media (forced-colors: active) {
-  :where(button.text-action)[aria-pressed='false'] {
+  :where(button:is(.text-action, [data-cell]))[aria-pressed='false'] {
     border-bottom-color: Canvas;
   }
 
-  :where(button.text-action)[aria-pressed='true'] {
+  :where(button:is(.text-action, [data-cell]))[aria-pressed='true'] {
     border-bottom-color: CanvasText;
   }
 }

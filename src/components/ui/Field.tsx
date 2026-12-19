@@ -16,15 +16,16 @@ export interface FieldProps {
   voice?: 'interface' | 'words'
   /** A participant's answer: the field opens with the quote, in the study's ink, before their words. */
   opens?: boolean
-  children: ReactElement<{ className?: string; id?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }>
+  children: ReactElement<{ className?: string; id?: string; type?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }>
   className?: string
 }
 
 // A control is a light flat field to write on, with a rule under it at 3:1 so
-// it reads as a field without its fill (WCAG 1.4.11). Focus draws the global
-// outline; a field in error carries a bar of the error ink, and its words,
-// the alert sign: the control is invalid and described by them, so focusing it
-// reads them.
+// it reads as a field without its fill (WCAG 1.4.11). Focus thickens that rule
+// inward to 3 px in full action ink (globals.css); a field in error turns the
+// rule itself to the error ink, and its words carry the alert sign: the control
+// is invalid and described by them, so focusing it reads them. Native file
+// inputs skip CONTROL and render as an unboxed quiet action.
 export const CONTROL =
   'rounded-none border-0 border-b-2 border-ink-400 bg-paper-2 px-3 py-2 text-ink-900 placeholder:text-ink-500'
 
@@ -56,19 +57,22 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', opens 
         )
       }
     } else {
+      const isFile = children.props.type === 'file'
       control = cloneElement(children, {
         id: htmlFor ?? children.props.id,
         'aria-invalid': error ? true : children.props['aria-invalid'],
         'aria-describedby': error ? errorId : children.props['aria-describedby'],
-        className: cn(
-          CONTROL,
-          widthClassName(children.type),
-          voiceClassName[voice],
-          growClassName(children.type, voice),
-          opens && 'pl-11',
-          error ? 'border-l-4 border-error' : undefined,
-          children.props.className
-        ),
+        className: isFile
+          ? children.props.className
+          : cn(
+              CONTROL,
+              widthClassName(children.type),
+              voiceClassName[voice],
+              growClassName(children.type, voice),
+              opens && 'pl-11',
+              error ? 'border-error' : undefined,
+              children.props.className
+            ),
       })
     }
   }

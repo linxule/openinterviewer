@@ -270,17 +270,32 @@ export interface LinkMadeProps {
   name: string
   /** The address, shown this once. */
   url: string
+  /** Names the group for screen readers (`aria-label`) instead of using the prompt sentence as `aria-labelledby`. */
+  label?: string
+  /** The sentence above the address field. Defaults to the participant-link warning. */
+  prompt?: string
+  /** The copy button's label. Defaults to "Copy link". */
+  copyLabel?: string
   /** Puts it away ("Done"); the place then moves focus, usually to "Make a link". */
   onDismiss?: () => void
 }
 
+const DEFAULT_LINK_PROMPT = 'Copy this participant link now; its address won’t be shown again.'
+
 /**
- * The moment a participant link is made, said in place where it was asked
- * for: the address in a read-only field, Copy, and "Copied." announced. It is
- * never a Notice, so it never competes with the screen's one notice. It takes
- * focus when it appears.
+ * The moment a link is made, said in place where it was asked for: the
+ * address in a read-only field, Copy, and "Copied." announced. It is never a
+ * Notice, so it never competes with the screen's one notice. It takes focus
+ * when it appears.
  */
-export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
+export function LinkMade({
+  name,
+  url,
+  label,
+  prompt = DEFAULT_LINK_PROMPT,
+  copyLabel = 'Copy link',
+  onDismiss,
+}: LinkMadeProps) {
   const id = useId()
   const sentenceId = useId()
   const ref = useRef<HTMLDivElement>(null)
@@ -300,12 +315,13 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
     <div
       ref={ref}
       role="group"
-      aria-labelledby={sentenceId}
+      aria-label={label}
+      aria-labelledby={label ? undefined : sentenceId}
       tabIndex={-1}
       className="max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
     >
       <p id={sentenceId} className="text-body font-semibold text-ink-900">
-        Copy this participant link now; its address won’t be shown again.
+        {prompt}
       </p>
       <label htmlFor={id} className="sr-only">
         Address of {name}
@@ -319,7 +335,7 @@ export function LinkMade({ name, url, onDismiss }: LinkMadeProps) {
       />
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Button variant="primary" type="button" onClick={copy}>
-          Copy link
+          {copyLabel}
         </Button>
         {onDismiss ? (
           <Button type="button" onClick={onDismiss}>

@@ -37,4 +37,9 @@ describe('Turn', () => {
     );
     expect(screen.queryByText(/t\./)).not.toBeInTheDocument();
   });
+
+  it('marks the turn root as group/turn so margin controls can reveal on hover or focus-within', () => {
+    const { container } = render(<Turn speaker="participant">Answer text</Turn>);
+    expect(container.firstElementChild).toHaveClass('group/turn');
+  });
 });
