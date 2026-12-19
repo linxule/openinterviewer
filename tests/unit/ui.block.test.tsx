@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Block, BlockList, Button } from '@/components/ui';
+import { Block, BlockList, Button, EditRow } from '@/components/ui';
 
 describe('BlockList and Block', () => {
   it('opens a row from the whole paragraph, and shows controls on the open row only', () => {
@@ -48,5 +48,27 @@ describe('BlockList and Block', () => {
       </BlockList>
     );
     expect(status).toHaveTextContent('Moved to position 1 of 1.');
+  });
+
+  it('opens a single EditRow from its closed button into a labelled group with controls', () => {
+    const onOpen = vi.fn();
+    const { rerender } = render(
+      <EditRow label="Page label" open={false} onOpen={onOpen}>
+        <span>Research consent</span>
+      </EditRow>
+    );
+    const trigger = screen.getByRole('button', { name: 'Research consent' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    expect(onOpen).toHaveBeenCalledOnce();
+
+    rerender(
+      <EditRow label="Page label" open={true} onOpen={onOpen} controls={<Button variant="text">Done</Button>}>
+        <input aria-label="Page label" defaultValue="Research consent" />
+      </EditRow>
+    );
+    const group = screen.getByRole('group', { name: 'Page label' });
+    expect(within(group).getByRole('textbox', { name: 'Page label' })).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: 'Done' })).toBeInTheDocument();
   });
 });

@@ -520,11 +520,15 @@ export function FilesPlace({
           id="consent-pages"
           title={S.consent.title}
           intro={S.consent.intro}
-          fold={{
-            open: consentOpen,
-            onToggle: () => setConsentOpen((was) => !was),
-            summary: S.consent.summary(shownRevisions.length),
-          }}
+          fold={
+            shownRevisions.length > 0
+              ? {
+                  open: consentOpen,
+                  onToggle: () => setConsentOpen((was) => !was),
+                  summary: S.consent.summary(shownRevisions.length),
+                }
+              : undefined
+          }
         >
           {consentError ? (
             <Outcome ref={consentErrorRef} failed>

@@ -186,7 +186,7 @@ describe('the Protocol place', () => {
     fireEvent.click(within(spoken).getByRole('radio', { name: /^Off\b.*Text only/ }));
     expect(document.querySelector('[data-action-bar]')).toBeNull();
 
-    fireEvent.click(within(spoken).getByRole('radio', { name: /^AI voice service\b.*Spoken aloud/ }));
+    fireEvent.click(within(spoken).getByRole('radio', { name: /^AI voice service\b.*Questions spoken aloud/ }));
     expect(within(settings).getByText(INTERVIEWER_VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
     fireEvent.click(within(settings).getByRole('button', { name: 'Add this sentence to the consent page' }));
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
@@ -203,7 +203,7 @@ describe('the Protocol place', () => {
     open({ who: MEI, role: 'read', study });
     expect(within(region('Settings')).getByText(/questions spoken by an AI voice service/)).toBeInTheDocument();
     unfold('Settings');
-    expect(within(region('Settings')).getByText('AI voice service · Spoken aloud by the study’s AI provider')).toBeInTheDocument();
+    expect(within(region('Settings')).getByText('AI voice service · Questions spoken aloud')).toBeInTheDocument();
     expect(within(region('Settings')).queryAllByRole('radio')).toHaveLength(0);
   });
 
@@ -515,7 +515,7 @@ describe('the Protocol place', () => {
     ]);
   });
 
-  it('omits ActionBar at rest on saved studies, keeps Try it in StudyFrame actions, and aligns /studies/new status with Not saved yet', () => {
+  it('omits ActionBar at rest on saved studies, keeps Try it in StudyFrame actions, and says Not saved yet once on /studies/new', () => {
     const saved = open();
     expect(document.querySelector('[data-action-bar]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Try it' })).toBeInTheDocument();
@@ -543,7 +543,9 @@ describe('the Protocol place', () => {
     );
     const bar = document.querySelector('[data-action-bar]') as HTMLElement;
     expect(bar).not.toBeNull();
-    expect(within(bar).getByText('Not saved yet')).toBeInTheDocument();
+    // "Not saved yet" appears once in StudyFrame rather than echoing in the version line and ActionBar.
+    expect(screen.getAllByText('Not saved yet')).toHaveLength(1);
+    expect(within(bar).queryByText('Not saved yet')).toBeNull();
     expect(within(bar).queryByText('No unsaved changes')).toBeNull();
     expect(screen.getByRole('button', { name: 'Try it' })).toBeInTheDocument();
     // Single-language new study does not open a dead language editor.

@@ -117,10 +117,9 @@ export function CodesSection({
           ? {
               open,
               onToggle: () => {
-                setOpen((prev) => {
-                  if (prev) setAdding(false);
-                  return !prev;
-                });
+                const next = !open;
+                setOpen(next);
+                if (!next) setAdding(false);
               },
               summary: S.codes.summary(codebook.length, proposedRows.length),
             }

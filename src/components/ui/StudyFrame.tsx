@@ -41,7 +41,7 @@ export function PageHeading({ title, actions, level = 'page', srOnly = false }: 
       >
         {title}
       </h1>
-      {!srOnly && actions ? <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{actions}</div> : null}
     </div>
   )
 }

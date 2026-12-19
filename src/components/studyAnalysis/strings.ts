@@ -147,8 +147,6 @@ export const S = {
     divergencesHeading: 'Divergences',
     limitationsHeading: 'What these passages cannot tell us',
     snapshotTitle: 'Passages this comparison read',
-    snapshotShow: 'Show',
-    snapshotHide: 'Hide',
     snapshotSummary: (passagesCount: number, interviewsCount: number) =>
       `${passagesCount} ${passagesCount === 1 ? 'passage' : 'passages'} from ${interviewsCount} ${interviewsCount === 1 ? 'interview' : 'interviews'}, as they stood when this comparison ran.`,
     snapshotNoPassages: 'Read with no marked passages.',

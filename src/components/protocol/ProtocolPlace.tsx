@@ -445,7 +445,7 @@ function Place({
   const { by } = base;
   const showActionBar = canEdit && (base.number === 0 || dirty || saving || savedMessage !== null);
   const status = !dirty
-    ? (base.number === 0 ? S.version.notSaved : null)
+    ? null
     : kept === true
       ? S.status.keptInTab
       : kept === false
@@ -492,9 +492,9 @@ function Place({
             <VersionLine version={base.number} by={by} at={base.revision.createdAt} />
           ) : base.revision ? (
             <p className="font-sans text-meta text-ink-500">{S.versions.row(base.number)}</p>
-          ) : (
+          ) : !frame.unsaved ? (
             <p className="font-sans text-meta text-ink-500">{S.version.notSaved}</p>
-          )}
+          ) : null}
 
           {notice ? (
             <div ref={noticeRef} tabIndex={-1} className="mt-6">

@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Choice, ChoiceList, Facts, Gap, GroundChoice, Label, Section, Verbatim, useAnnounce, useFocusNext, type SectionFold } from '@/components/ui';
+import { Button, Choice, ChoiceList, EditRow, Facts, Gap, GroundChoice, Label, Section, Verbatim, useAnnounce, useFocusNext, type SectionFold } from '@/components/ui';
 import { INTERVIEW_LANGUAGES, type InterviewLanguage, LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { studyGround } from '@/lib/protocol/ground';
@@ -42,6 +42,8 @@ interface Common {
 
 const muted = 'font-sans text-body text-ink-500';
 const body = 'font-sans text-body text-ink-900';
+/** Single-column width for protocol sections without a participant-page preview beside them. */
+export const PROTOCOL_COLUMN = 'max-w-[44rem]';
 
 const withText = (text: LocalizedText, language: InterviewLanguage, words: string): LocalizedText => ({ ...text, [language]: words });
 
@@ -72,7 +74,7 @@ function PreviewToggle({ title, language, children }: { title: string; language:
 export function NameField({ draft, change, canEdit }: Common) {
   if (!canEdit) return null;
   return (
-    <div className="max-w-[44rem]">
+    <div className={PROTOCOL_COLUMN}>
       <TextField
         id="protocol-name"
         label={S.about.name}
@@ -92,7 +94,7 @@ export function NameField({ draft, change, canEdit }: Common) {
 export function ColourField({ draft, change, canEdit, studyId }: Common & { studyId: string }) {
   if (!canEdit) return null;
   return (
-    <div className="max-w-[44rem]">
+    <div className={PROTOCOL_COLUMN}>
       <GroundChoice
         legend={S.about.color}
         value={studyGround(studyId, draft.ground)}
@@ -126,26 +128,15 @@ function ConsentTextRow({ id, label, language, text, open, onOpen, onClose, onCh
     wasOpen.current = open;
   }, [open, id]);
 
-  if (!open) {
-    return (
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-expanded={false}
-        onClick={onOpen}
-        className="-mx-3 block w-[calc(100%+1.5rem)] space-y-1 px-3 py-2 text-left transition-colors hover:bg-paper-2 focus-visible:outline-offset-[-3px]"
-      >
-        <Label className="block">{label}</Label>
-        {shown === null
-          ? <Gap lang="en">{S.consent.noText(language)}</Gap>
-          : <Verbatim as="span" lang={tag} size="prose" className="block text-ink-900">{shown}</Verbatim>}
-      </button>
-    );
-  }
-
   return (
-    <div role="group" aria-label={label} className="my-2 border-l-[6px] border-ink-900 py-3 pl-3">
-      <div className="space-y-2">
+    <EditRow
+      ref={triggerRef}
+      label={label}
+      open={open}
+      onOpen={onOpen}
+      controls={<Button variant="text" onClick={() => { focusTrigger('trigger'); onClose(); }}>{S.actions.done}</Button>}
+    >
+      {open ? (
         <TextField
           id={id}
           label={label}
@@ -154,11 +145,15 @@ function ConsentTextRow({ id, label, language, text, open, onOpen, onClose, onCh
           value={text[language] ?? ''}
           onChange={onChange}
         />
-        <div className="flex justify-end">
-          <Button variant="text" onClick={() => { focusTrigger('trigger'); onClose(); }}>{S.actions.done}</Button>
-        </div>
-      </div>
-    </div>
+      ) : (
+        <>
+          <Label className="block">{label}</Label>
+          {shown === null
+            ? <Gap lang="en">{S.consent.noText(language)}</Gap>
+            : <Verbatim as="span" lang={tag} size="prose" className="block text-ink-900">{shown}</Verbatim>}
+        </>
+      )}
+    </EditRow>
   );
 }
 
@@ -350,7 +345,7 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
   };
 
   return (
-    <Section id="guide" title={S.guide.title} intro={S.guide.intro} className="max-w-[44rem]">
+    <Section id="guide" title={S.guide.title} intro={S.guide.intro} className={PROTOCOL_COLUMN}>
       <BlockList
         name="guide"
         label={S.guide.title}
@@ -406,7 +401,7 @@ export function InstructionsSection({ draft, change, canEdit, list }: Common) {
     focus.onActive(draft.instructions.length);
   };
   return (
-    <Section id="instructions" title={S.instructions.title} intro={S.instructions.intro} className="max-w-[44rem]">
+    <Section id="instructions" title={S.instructions.title} intro={S.instructions.intro} className={PROTOCOL_COLUMN}>
       <BlockList
         name="instructions"
         label={S.instructions.title}
@@ -487,7 +482,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
 export function AboutSection({ draft, change, canEdit, list, fold }: Common & { fold: SectionFold }) {
   const focus = list('topics');
   return (
-    <Section id="about" title={S.about.title} intro={S.about.intro} fold={fold} className="max-w-[44rem]">
+    <Section id="about" title={S.about.title} intro={S.about.intro} fold={fold} className={PROTOCOL_COLUMN}>
       {canEdit ? (
         <>
           <TextArea id="research-question" label={S.about.researchQuestion} value={draft.researchQuestion} onChange={(researchQuestion) => change((d) => ({ ...d, researchQuestion }))} />
@@ -528,7 +523,7 @@ export function CodebookSection({ draft, change, canEdit, list, personId, fold }
   const codebook = draft.reading.codebook;
   const setCodebook = (next: Code[]) => change((d) => ({ ...d, reading: { ...d.reading, codebook: next } }));
   return (
-    <Section id="codebook" title={S.codebook.title} intro={S.codebook.intro} fold={fold} className="max-w-[44rem]">
+    <Section id="codebook" title={S.codebook.title} intro={S.codebook.intro} fold={fold} className={PROTOCOL_COLUMN}>
       {codebook.length === 0 ? <p className={muted}>{S.codebook.empty}</p> : null}
       <BlockList
         name="codebook"
@@ -646,7 +641,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
 
   if (!canEdit) {
     return (
-      <Section id="settings" title={s.title} fold={fold} className="max-w-[44rem]">
+      <Section id="settings" title={s.title} fold={fold} className={PROTOCOL_COLUMN}>
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
           <dt><Label>{s.languages}</Label></dt><dd className={body}>{draft.languages.map(languageName).join(', ')}</dd>
         </dl>
@@ -664,7 +659,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
   }
 
   return (
-    <Section id="settings" title={s.title} fold={fold} className="max-w-[44rem]">
+    <Section id="settings" title={s.title} fold={fold} className={PROTOCOL_COLUMN}>
       <div className="space-y-2">
         <h3 className="font-sans text-body font-semibold text-ink-900">{s.languages}</h3>
         <p className={muted}>{s.languagesIntro}</p>

@@ -70,7 +70,6 @@ export function Field({ label, htmlFor, hint, error, voice = 'interface', opens 
               voiceClassName[voice],
               growClassName(children.type, voice),
               opens && 'pl-11',
-              error ? 'border-error' : undefined,
               children.props.className
             ),
       })

@@ -1,9 +1,9 @@
 'use client';
 
-import { forwardRef, useState } from 'react';
+import { forwardRef, useRef, useState } from 'react';
 import { PassageNote } from '@/components/passages/PassageNote';
 import { codeLabel, type PassageDecision, type ShownPassage } from '@/components/passages/shown';
-import { Button, Citation, Empty, Field, Section, TextLink, Verbatim } from '@/components/ui';
+import { Button, Citation, Empty, Field, Section, TextLink, Verbatim, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import type { Memo } from '@/lib/reading/types';
@@ -68,6 +68,8 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
   headingFocusRef,
 ) {
   const [showAllUnfiltered, setShowAllUnfiltered] = useState(false);
+  const rowRefs = useRef<Map<number, HTMLLIElement>>(new Map());
+  const focusNext = useFocusNext<number>((index) => rowRefs.current.get(index) ?? null);
 
   const activeItems = items.filter((item) => !item.shown.removed);
   const interviewsWithPassages = new Set(activeItems.map((item) => item.interviewId)).size;
@@ -150,7 +152,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
       ) : (
         <>
           <ul>
-            {visible.map((item) => {
+            {visible.map((item, index) => {
               const { passage } = item.shown;
               const span = passage.span;
               const href = span
@@ -159,7 +161,12 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
               return (
                 <li
                   key={passage.id}
-                  className="grid gap-4 py-5 md:grid-cols-[minmax(0,1fr)_20rem] md:gap-8"
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(index, el);
+                    else rowRefs.current.delete(index);
+                  }}
+                  tabIndex={-1}
+                  className="grid gap-4 py-5 outline-offset-4 md:grid-cols-[minmax(0,1fr)_20rem] md:gap-8"
                 >
                   <div className="min-w-0 space-y-2">
                     {span ? (
@@ -205,7 +212,13 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
           </ul>
           {capped ? (
             <div className="pt-2">
-              <Button variant="quiet" onClick={() => setShowAllUnfiltered(true)}>
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  setShowAllUnfiltered(true);
+                  focusNext(UNFILTERED_PASSAGES_CAP);
+                }}
+              >
                 {S.passages.showAllCount(filtered.length)}
               </Button>
             </div>

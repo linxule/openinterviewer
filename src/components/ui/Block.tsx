@@ -1,6 +1,11 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { forwardRef, type ReactNode } from 'react'
+import { cn } from '@/lib/cn'
+
+const ROW_CLOSED =
+  '-mx-3 w-[calc(100%+1.5rem)] px-3 text-left transition-colors hover:bg-paper-2 focus-visible:outline-offset-[-3px]'
+const ROW_OPEN = 'my-2 border-l-[6px] border-ink-900 pl-3'
 
 export interface BlockListProps {
   /** The section it lists: "Consent page". Names the list for a screen reader. */
@@ -85,7 +90,7 @@ export function Block({ position, count, open = false, onOpen, controls, childre
           data-focus="open"
           aria-expanded={false}
           onClick={onOpen}
-          className="-mx-3 flex w-[calc(100%+1.5rem)] gap-2 px-3 py-3 text-left transition-colors hover:bg-paper-2 focus-visible:outline-offset-[-3px]"
+          className={cn(ROW_CLOSED, 'flex gap-2 py-3')}
         >
           <span className="sr-only">{`${where}, `}</span>
           {number}
@@ -96,7 +101,7 @@ export function Block({ position, count, open = false, onOpen, controls, childre
   }
 
   return (
-    <li data-index={position - 1} className="my-2 border-l-[6px] border-ink-900 pl-3">
+    <li data-index={position - 1} className={ROW_OPEN}>
       <div role="group" aria-label={where} className="flex gap-2 py-4">
         {number}
         <div className="min-w-0 flex-1 space-y-2">
@@ -107,3 +112,44 @@ export function Block({ position, count, open = false, onOpen, controls, childre
     </li>
   )
 }
+
+export interface EditRowProps {
+  /** Names the open group for screen readers ("Page label"). */
+  label: string
+  open: boolean
+  onOpen: () => void
+  /** Controls under the editor when open, such as Done. */
+  controls?: ReactNode
+  /** The row's summary when closed; its editor when open. */
+  children: ReactNode
+}
+
+/**
+ * One editable row outside a numbered list: shares `Block`'s closed hover
+ * button look and open 6 px left-rule group look.
+ */
+export const EditRow = forwardRef<HTMLButtonElement, EditRowProps>(function EditRow(
+  { label, open, onOpen, controls, children },
+  ref
+) {
+  if (!open) {
+    return (
+      <button
+        ref={ref}
+        type="button"
+        aria-expanded={false}
+        onClick={onOpen}
+        className={cn(ROW_CLOSED, 'block space-y-1 py-2')}
+      >
+        {children}
+      </button>
+    )
+  }
+
+  return (
+    <div role="group" aria-label={label} className={cn(ROW_OPEN, 'space-y-2 py-3')}>
+      <div>{children}</div>
+      {controls ? <div className="flex flex-wrap items-center justify-end gap-x-4">{controls}</div> : null}
+    </div>
+  )
+})

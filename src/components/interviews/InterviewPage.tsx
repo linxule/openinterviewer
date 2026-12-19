@@ -171,7 +171,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     tabIndex: -1,
     onBlur: () => setTraced((current) => (current === turn ? null : current)),
     traced: traced === turn,
-    className: 'group/turn outline-offset-4',
+    className: 'outline-offset-4',
   });
 
   // An address that names a turn opens on it.

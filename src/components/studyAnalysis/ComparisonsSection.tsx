@@ -170,7 +170,8 @@ export function ComparisonsSection({
   const focusNext = useFocusNext<FocusTarget>((target) => {
     if (typeof target === 'object') return patternOutcomeRefs.current.get(target.key);
     if (target === 'composer') {
-      return composerRef.current?.querySelector<HTMLElement>('input:checked, input, select, button') ?? null;
+      const el = composerRef.current;
+      return el?.querySelector<HTMLElement>('input:checked') ?? el?.querySelector<HTMLElement>('input, select, button') ?? null;
     }
     if (target === 'openComposer') return openComposerRef.current;
     if (target === 'edit') return editIdeaRef.current;
@@ -218,47 +219,50 @@ export function ComparisonsSection({
     if (runKeyRef.current?.signature !== signature) runKeyRef.current = { signature, key: crypto.randomUUID() };
     setRunBusy(true);
     setMessage(null);
-    const reply = await port.requestCrossCase({
-      studyId,
-      interviewIds: selection.interviewIds,
-      ...(selection.groups ? { groups: selection.groups } : {}),
-      ...(readingLens ? { readingModel: readingLens } : {}),
-      ...(runModel ? { model: runModel } : {}),
-      idempotencyKey: runKeyRef.current.key,
-    });
-    setRunBusy(false);
-    if (reply.status === 'ambiguous') {
-      say(S.comparisons.unconfirmed);
-      return;
+    try {
+      const reply = await port.requestCrossCase({
+        studyId,
+        interviewIds: selection.interviewIds,
+        ...(selection.groups ? { groups: selection.groups } : {}),
+        ...(readingLens ? { readingModel: readingLens } : {}),
+        ...(runModel ? { model: runModel } : {}),
+        idempotencyKey: runKeyRef.current.key,
+      });
+      if (reply.status === 'ambiguous') {
+        say(S.comparisons.unconfirmed);
+        return;
+      }
+      runKeyRef.current = null;
+      if (reply.status === 'accepted' || reply.status === 'existing') {
+        await onReload();
+        setComposerOpen(false);
+        say(S.comparisons.requested);
+        return;
+      }
+      if (reply.status === 'busy') {
+        await onReload();
+        say(S.comparisons.busy);
+        return;
+      }
+      if (reply.status === 'empty') {
+        say(S.comparisons.noPassagesYet);
+        return;
+      }
+      if (reply.status === 'limited') {
+        say(S.comparisons.limited(reply.retryAfterSeconds));
+        return;
+      }
+      if (reply.status === 'unread-by-model') {
+        const numbers = reply.interviewIds
+          .flatMap((id) => interviewNumberById.get(id) ?? [])
+          .sort((a, b) => a - b);
+        say(S.comparisons.unreadByModel(numbers));
+        return;
+      }
+      say(S.reply[reply.status], true);
+    } finally {
+      setRunBusy(false);
     }
-    runKeyRef.current = null;
-    if (reply.status === 'accepted' || reply.status === 'existing') {
-      setComposerOpen(false);
-      await onReload();
-      say(S.comparisons.requested);
-      return;
-    }
-    if (reply.status === 'busy') {
-      await onReload();
-      say(S.comparisons.busy);
-      return;
-    }
-    if (reply.status === 'empty') {
-      say(S.comparisons.noPassagesYet);
-      return;
-    }
-    if (reply.status === 'limited') {
-      say(S.comparisons.limited(reply.retryAfterSeconds));
-      return;
-    }
-    if (reply.status === 'unread-by-model') {
-      const numbers = reply.interviewIds
-        .flatMap((id) => interviewNumberById.get(id) ?? [])
-        .sort((a, b) => a - b);
-      say(S.comparisons.unreadByModel(numbers));
-      return;
-    }
-    say(S.reply[reply.status], true);
   };
 
   const decidePattern = async (
@@ -765,7 +769,7 @@ export function ComparisonsSection({
                       className={cn(
                         'flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1',
                         quietActions &&
-                          'transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/pattern:opacity-100 focus-visible:opacity-100 group-focus-within/pattern:opacity-100',
+                          'transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/pattern:opacity-100 group-focus-within/pattern:opacity-100',
                       )}
                     >
                       {isExcluded ? (
@@ -949,80 +953,65 @@ export function ComparisonsSection({
             </div>
           ) : null}
 
-          <section id="comparison-snapshot" aria-labelledby="comparison-snapshot-heading" className="space-y-4 pt-4 font-sans">
-            <div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-                <h3 id="comparison-snapshot-heading" className="font-sans text-body font-bold text-ink-900">
-                  {S.comparisons.snapshotTitle}
-                </h3>
-                <Button
-                  variant="text"
-                  aria-expanded={snapshotOpen}
-                  aria-controls="comparison-snapshot-body"
-                  aria-label={`${snapshotOpen ? S.comparisons.snapshotHide : S.comparisons.snapshotShow} ${S.comparisons.snapshotTitle}`}
-                  onClick={() => setSnapshotOpen((prev) => !prev)}
-                >
-                  {snapshotOpen ? S.comparisons.snapshotHide : S.comparisons.snapshotShow}
-                </Button>
-              </div>
-              {!snapshotOpen ? (
-                <p className="mt-1.5 max-w-measure font-sans text-body text-ink-700">
-                  {S.comparisons.snapshotSummary(open.passages?.length ?? 0, open.sources.length)}
-                </p>
-              ) : null}
-            </div>
-            {snapshotOpen ? (
-              <div id="comparison-snapshot-body">
-                <ul className="font-sans">
-                  {open.sources.map((source) => {
-                    const number = interviewNumberById.get(source.interviewId);
-                    const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
-                    return (
-                      <li key={source.interviewId} className="space-y-2 py-3">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <span className="font-semibold text-ink-900">
-                            {number !== undefined ? S.interviewName(number) : S.deletedInterview}
-                          </span>
-                          {number !== undefined ? (
-                            <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
-                          ) : null}
-                        </div>
-                        {sourcePassages.length === 0 ? (
-                          <p className="text-meta text-ink-500">{S.comparisons.snapshotNoPassages}</p>
-                        ) : (
-                          <ul className="space-y-2">
-                            {sourcePassages.map((snap) => {
-                              const rendered = snap.code ? codeLabel(snap.code, codebook) : null;
-                              const ctx = passageContextById.get(snap.id);
-                              const isLocated = ctx?.turn != null && number !== undefined;
-                              return (
-                                <li key={snap.id} className="space-y-0.5 pl-3">
-                                  <div className="text-meta">
-                                    {rendered ? (
-                                      <CodePart label={rendered.label} proposed={rendered.proposed} />
-                                    ) : (
-                                      <span className="text-ink-500">{S.noCode}</span>
-                                    )}
-                                  </div>
-                                  {isLocated ? (
-                                    <Verbatim size="prose" hang className="text-ink-900">
-                                      {snap.text}
-                                    </Verbatim>
-                                  ) : (
-                                    <UnlocatedQuote quote={snap.text} why={number === undefined ? 'deleted' : 'not-found'} />
-                                  )}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : null}
-          </section>
+          <Section
+            id="comparison-snapshot"
+            title={S.comparisons.snapshotTitle}
+            level="h3"
+            className="pt-4 font-sans"
+            fold={{
+              open: snapshotOpen,
+              onToggle: () => setSnapshotOpen((prev) => !prev),
+              summary: S.comparisons.snapshotSummary(open.passages?.length ?? 0, open.sources.length),
+            }}
+          >
+            <ul className="font-sans">
+              {open.sources.map((source) => {
+                const number = interviewNumberById.get(source.interviewId);
+                const sourcePassages = (open.passages ?? []).filter((p) => p.interviewId === source.interviewId);
+                return (
+                  <li key={source.interviewId} className="space-y-2 py-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-semibold text-ink-900">
+                        {number !== undefined ? S.interviewName(number) : S.deletedInterview}
+                      </span>
+                      {number !== undefined ? (
+                        <TextLink href={`${interviewsHref}/${number}`}>{S.openTranscript}</TextLink>
+                      ) : null}
+                    </div>
+                    {sourcePassages.length === 0 ? (
+                      <p className="text-meta text-ink-500">{S.comparisons.snapshotNoPassages}</p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {sourcePassages.map((snap) => {
+                          const rendered = snap.code ? codeLabel(snap.code, codebook) : null;
+                          const ctx = passageContextById.get(snap.id);
+                          const isLocated = ctx?.turn != null && number !== undefined;
+                          return (
+                            <li key={snap.id} className="space-y-0.5 pl-3">
+                              <div className="text-meta">
+                                {rendered ? (
+                                  <CodePart label={rendered.label} proposed={rendered.proposed} />
+                                ) : (
+                                  <span className="text-ink-500">{S.noCode}</span>
+                                )}
+                              </div>
+                              {isLocated ? (
+                                <Verbatim size="prose" hang className="text-ink-900">
+                                  {snap.text}
+                                </Verbatim>
+                              ) : (
+                                <UnlocatedQuote quote={snap.text} why={number === undefined ? 'deleted' : 'not-found'} />
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
         </div>
       ) : null}
     </Section>

@@ -15,7 +15,9 @@ export interface SectionProps {
   /** The section's id; its heading is `${id}-heading` and a link to `#${id}` lands on it. */
   id: string
   title: string
-  /** Optional ref for programmatic focus onto the section's visible h2. */
+  /** Heading level: h2 for top-level sections, h3 for a section nested inside another. */
+  level?: 'h2' | 'h3'
+  /** Optional ref for programmatic focus onto the section's visible heading. */
   headingRef?: Ref<HTMLHeadingElement>
   /** One sentence under the title: what the section is for. */
   intro?: ReactNode
@@ -30,28 +32,29 @@ export interface SectionProps {
 }
 
 /**
- * One section of a place: a region named by its h2, set apart by the space
+ * One section of a place: a region named by its heading, set apart by the space
  * above it and the weight of its title, its actions beside the title. Folded,
  * it says what it holds in one line and opens in place; nothing is behind a
  * dialog.
  */
-export function Section({ id, title, headingRef, intro, actions, aside, fold, children, className }: SectionProps) {
+export function Section({ id, title, level = 'h2', headingRef, intro, actions, aside, fold, children, className }: SectionProps) {
   const body = `${id}-body`
   const shown = !fold || fold.open
+  const Heading = level
   return (
     <section id={id} aria-labelledby={`${id}-heading`} className={cn('scroll-mt-6 pt-10 first:pt-0', className)}>
       <div className={aside && shown ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-12' : undefined}>
         <div className="min-w-0 space-y-4">
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-              <h2
+              <Heading
                 ref={headingRef}
                 id={`${id}-heading`}
                 tabIndex={headingRef ? -1 : undefined}
-                className="font-sans text-heading text-ink-900"
+                className={cn('font-sans text-ink-900', level === 'h3' ? 'text-body font-bold' : 'text-heading')}
               >
                 {title}
-              </h2>
+              </Heading>
               {actions || fold ? (
                 <div className="flex flex-wrap items-baseline gap-x-3">
                   {actions}

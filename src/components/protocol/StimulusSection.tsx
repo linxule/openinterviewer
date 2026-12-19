@@ -25,7 +25,7 @@ import {
 import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
 import { TextArea, TextField } from './controls';
 import type { SentenceOffer } from './draftStore';
-import { SentenceOfferLine, type Change } from './sections';
+import { PROTOCOL_COLUMN, SentenceOfferLine, type Change } from './sections';
 import type { UploadStudyStimulus, UploadStudyStimulusReply } from './stimulusApi';
 import { S } from './strings';
 
@@ -158,7 +158,7 @@ export function StimulusSection({
   if (!canEdit) {
     const stimulus = draft.stimulus;
     return (
-      <Section id="stimulus" title={s.title} fold={fold} className="max-w-[44rem]">
+      <Section id="stimulus" title={s.title} fold={fold} className={PROTOCOL_COLUMN}>
         {!stimulus ? (
           <p className={muted}>{s.none}</p>
         ) : (
@@ -308,7 +308,7 @@ export function StimulusSection({
     : undefined;
 
   return (
-    <Section id="stimulus" title={s.title} intro={s.intro} fold={fold} className="max-w-[44rem]">
+    <Section id="stimulus" title={s.title} intro={s.intro} fold={fold} className={PROTOCOL_COLUMN}>
       <Choice
         legend={s.mode}
         value={mode}

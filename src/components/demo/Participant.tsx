@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Button, Choice, Coordinate, ENDING_WORDS, Facts, Field, Ground, Label, Page, PageHeading, ParticipantPage,
+  AnswerChoice, Button, Choice, Coordinate, ENDING_WORDS, Facts, Field, Ground, Label, Page, PageHeading, ParticipantPage,
   Sheet, Shelf, StudyRow, Transcript, Turn, Verbatim, studyGround,
 } from '@/components/ui';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
@@ -139,15 +139,13 @@ function Conversation({ demo }: { demo: DemoSession }) {
               <legend><Label>Choose {name}’s answer</Label></legend>
               <div className="mt-3 flex flex-col gap-y-2.5">
                 {runChoices(script, run).map((choice) => (
-                  <button
-                    type="button"
+                  <AnswerChoice
                     key={choice.id}
                     data-testid={`demo-choice-${choice.id}`}
                     onClick={() => demo.chooseAnswer(choice)}
-                    className="min-h-11 w-full border-b-2 border-ink-400 bg-paper-1 px-4 py-3 text-left transition-colors hover:border-ink-900"
                   >
-                    <Verbatim as="span" size="prose" className="text-ink-900">{choice.text}</Verbatim>
-                  </button>
+                    {choice.text}
+                  </AnswerChoice>
                 ))}
               </div>
             </fieldset>

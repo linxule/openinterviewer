@@ -54,10 +54,7 @@ export const S = {
   consent: {
     title: 'Consent pages',
     intro: 'The consent page offered by each saved version, in each of its languages.',
-    summary: (versions: number) =>
-      versions === 0
-        ? 'No saved versions yet.'
-        : `${versions} ${versions === 1 ? 'saved version' : 'saved versions'}.`,
+    summary: (versions: number) => `${versions} ${versions === 1 ? 'saved version' : 'saved versions'}.`,
     empty: 'No saved versions yet.',
     interviewsCount: (n: number) => `${n} ${n === 1 ? 'interview' : 'interviews'}`,
     inProgressCount: (n: number) => `${n} in progress`,

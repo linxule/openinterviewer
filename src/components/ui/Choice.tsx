@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { Label } from './Label'
 import { Outcome } from './Outcome'
+import { Verbatim } from './Verbatim'
 
 export interface ChoiceProps<T extends string> {
   legend: string
@@ -192,5 +193,31 @@ export function ChoiceList<T extends string>({ legend, hideLegend = false, value
       })}
       {children}
     </fieldset>
+  )
+}
+
+export interface AnswerChoiceProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  children: ReactNode
+}
+
+/**
+ * A selectable prose answer (used in the scripted demo): set in serif against
+ * a quiet paper fill with a left rule that thickens on hover without shifting
+ * text, so it reads as a passage to pick rather than a text field.
+ */
+export function AnswerChoice({ children, className, ...props }: AnswerChoiceProps) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'min-h-11 w-full border-l-2 border-ink-400 bg-paper-1 py-3 pl-4 pr-4 text-left transition-colors hover:border-l-[6px] hover:border-ink-900 hover:pl-3',
+        className
+      )}
+      {...props}
+    >
+      <Verbatim as="span" size="prose" className="text-ink-900">
+        {children}
+      </Verbatim>
+    </button>
   )
 }

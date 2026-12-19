@@ -647,16 +647,15 @@ export function InstallationPage({ port }: InstallationPageProps) {
         id="copy-study"
         title={S.copy.heading}
         intro={S.copy.intro}
-        fold={{
-          open: copyOpen,
-          onToggle: () => setCopyOpen((prev) => !prev),
-          summary:
-            sourceStudies.length === 0
-              ? S.copy.noStudies
-              : writableProjects.length === 0
-                ? S.copy.noWritableProject
-                : S.copy.summary,
-        }}
+        fold={
+          sourceStudies.length > 0 && writableProjects.length > 0
+            ? {
+                open: copyOpen,
+                onToggle: () => setCopyOpen((prev) => !prev),
+                summary: S.copy.summary,
+              }
+            : undefined
+        }
       >
         {sourceStudies.length === 0 ? (
           <Empty>{S.copy.noStudies}</Empty>

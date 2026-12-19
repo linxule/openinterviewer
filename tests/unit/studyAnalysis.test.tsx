@@ -677,8 +677,15 @@ describe('6.0 Analysis place UI', () => {
     // Clearing the filter restores the 12-row cap until the researcher clicks Show all 17 passages.
     fireEvent.click(within(passagesRegion).getByRole('button', { name: 'Show all passages' }));
     expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(12);
-    fireEvent.click(within(passagesRegion).getByRole('button', { name: 'Show all 17 passages' }));
-    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(17);
+    const expandBtn = within(passagesRegion).getByRole('button', { name: 'Show all 17 passages' });
+    expandBtn.focus();
+    expect(document.activeElement).toBe(expandBtn);
+    fireEvent.click(expandBtn);
+    const expandedItems = within(passagesRegion).getAllByRole('listitem');
+    expect(expandedItems).toHaveLength(17);
+    // Law 14: unmounting the "Show all" button moves focus synchronously to the first newly revealed passage (13th row).
+    expect(document.activeElement).toBe(expandedItems[12]);
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it('collapses comparison run options behind Get a new comparison when a saved comparison is open, and opens them by default when none exists', async () => {
@@ -708,6 +715,51 @@ describe('6.0 Analysis place UI', () => {
     expect(within(emptyComparisons).getByLabelText('Comparison model')).toBeTruthy();
     expect(within(emptyComparisons).getByRole('button', { name: 'Run comparison' })).toBeTruthy();
     expect(within(emptyComparisons).queryByRole('button', { name: 'Get a new comparison' })).toBeNull();
+  });
+
+  it('focuses the checked grouping radio when reopening the composer, and keeps Run comparison mounted and pending until reload resolves', async () => {
+    let listCrossCaseCalls = 0;
+    let releaseReload: (() => void) | null = null;
+
+    renderAnalysis('mixed', 'editor', {
+      wrapPort: (base) => ({
+        ...base,
+        async listCrossCaseReadings(input) {
+          listCrossCaseCalls += 1;
+          const res = await base.listCrossCaseReadings(input);
+          if (listCrossCaseCalls === 2) {
+            await new Promise<void>((resolve) => {
+              releaseReload = resolve;
+            });
+          }
+          return res;
+        },
+      }),
+    });
+
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+    const originRadio = within(comparisons).getByRole('radio', { name: 'Origin' });
+    fireEvent.click(originRadio);
+    expect(originRadio).toBeChecked();
+
+    // Closing and reopening focuses the checked radio ("Origin"), not the first unchecked radio ("No groups").
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+    expect(document.activeElement).toBe(within(comparisons).getByRole('radio', { name: 'Origin' }));
+
+    // Running comparison keeps the focused Run button mounted and busy while reload is in flight.
+    const runBtn = within(comparisons).getByRole('button', { name: 'Run comparison' });
+    runBtn.focus();
+    fireEvent.click(runBtn);
+    await waitFor(() => expect(releaseReload).not.toBeNull());
+    expect(document.activeElement).toBe(runBtn);
+    expect(runBtn).toHaveAttribute('aria-busy', 'true');
+
+    releaseReload!();
+    const outcome = await within(comparisons).findByText('Comparison queued.');
+    await waitFor(() => expect(document.activeElement).toBe(outcome));
+    expect(within(comparisons).queryByRole('button', { name: 'Run comparison' })).toBeNull();
   });
 });
 

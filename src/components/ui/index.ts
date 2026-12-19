@@ -20,8 +20,19 @@ export { Segment, type Destination, type SegmentProps } from './Segment'
 export { QuoteMark } from './Quote'
 
 // Writing
-export { BlockList, Block, type BlockListProps, type BlockProps } from './Block'
-export { Choice, ChoiceList, Gap, ActionBar, type ActionBarProps, type ChoiceProps, type ChoiceListProps, type ChoiceListOption } from './Choice'
+export { BlockList, Block, EditRow, type BlockListProps, type BlockProps, type EditRowProps } from './Block'
+export {
+  Choice,
+  ChoiceList,
+  AnswerChoice,
+  Gap,
+  ActionBar,
+  type ActionBarProps,
+  type AnswerChoiceProps,
+  type ChoiceProps,
+  type ChoiceListProps,
+  type ChoiceListOption,
+} from './Choice'
 export { Section, type SectionProps, type SectionFold } from './Section'
 export { Changes, compareWords, type ChangesProps } from './Changes'
 export { SearchField, type SearchFieldProps } from './Search'

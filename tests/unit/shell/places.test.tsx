@@ -122,7 +122,9 @@ describe('a study’s places', () => {
   it('shows the Overview place, and a study paused there is "Paused" on the frame of its other places', async () => {
     const ports = fixturePorts('one', 'owner');
     const { rerender } = renderStudyPage('study-classroom', <OverviewPage key="overview" />, ports);
-    fireEvent.click(await screen.findByRole('button', { name: 'Pause new interviews' }));
+    const pause = await screen.findByRole('button', { name: 'Pause new interviews' });
+    await vi.waitFor(() => expect(pause).toBeEnabled());
+    fireEvent.click(pause);
     await screen.findByRole('button', { name: 'Take participants again' });
     rerender(inStudy('study-classroom', <FilesPage key="files" />, ports));
     await landedOn('Files');

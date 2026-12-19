@@ -27,6 +27,16 @@ describe('Section', () => {
     expect(screen.getByText('The settings themselves')).toBeInTheDocument();
     expect(section).not.toHaveTextContent('Gemini 4 Neon');
   });
+
+  it('renders an h3 heading when nested inside another section via level="h3"', () => {
+    render(
+      <Section id="snapshot" title="Passages this comparison read" level="h3">
+        <p>Snapshot rows</p>
+      </Section>
+    );
+    const section = screen.getByRole('region', { name: 'Passages this comparison read' });
+    expect(within(section).getByRole('heading', { level: 3, name: 'Passages this comparison read' })).toBeInTheDocument();
+  });
 });
 
 describe('ChoiceList', () => {

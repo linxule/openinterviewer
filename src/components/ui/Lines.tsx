@@ -317,6 +317,7 @@ export function LinkMade({
       role="group"
       aria-label={label}
       aria-labelledby={label ? undefined : sentenceId}
+      aria-describedby={label ? sentenceId : undefined}
       tabIndex={-1}
       className="max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
     >

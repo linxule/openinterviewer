@@ -79,9 +79,18 @@ describe('the lines', () => {
     expect(group).toHaveFocus();
     expect(group).toHaveAttribute('aria-label', 'Project address for dana@uni.edu');
     expect(group).not.toHaveAttribute('aria-labelledby');
+    expect(group).toHaveAccessibleDescription('Send dana@uni.edu this address. They sign in with that email address.');
     expect(screen.getByText('Send dana@uni.edu this address. They sign in with that email address.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it('announces the default copy-now warning via aria-labelledby without redundant aria-describedby when label is omitted', () => {
+    render(<LinkMade name="Panel A" url="https://interviews.example/p/abc" />);
+    const group = screen.getByRole('group', { name: 'Copy this participant link now; its address won’t be shown again.' });
+    expect(group).toHaveFocus();
+    expect(group).toHaveAttribute('aria-labelledby');
+    expect(group).not.toHaveAttribute('aria-describedby');
   });
 });

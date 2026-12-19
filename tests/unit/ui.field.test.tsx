@@ -44,7 +44,8 @@ describe('Field', () => {
     const input = screen.getByLabelText('Your name');
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(input).toHaveAccessibleDescription('That name is too long.');
-    expect(input).toHaveClass('border-b-2', 'border-error');
+    expect(input).toHaveClass('border-b-2');
+    expect(input).not.toHaveClass('border-error');
     expect(input).not.toHaveClass('border-l-4');
     expect(screen.getByText('That name is too long.').querySelector('svg')).not.toBeNull();
   });

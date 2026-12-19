@@ -64,7 +64,8 @@ const laws = [
     // Tailwind 4's outline-none sets the outline style to none, and a later
     // focus-visible:outline-[3px] only sets the width: nothing draws.
     regex: 'outline-(none|hidden|0)(?![\\w-])',
-    message: 'Nothing turns the focus outline off: the global :focus-visible rule draws it for every part and place (docs/design/SYSTEM.md, Laws).',
+    message:
+      'Nothing turns the focus outline off: globals.css draws focus for every part and place, either as the global :focus-visible ring or the editorial baseline on CONTROL fields (docs/design/SYSTEM.md, Laws).',
   },
 ];
 
