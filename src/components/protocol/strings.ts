@@ -207,7 +207,8 @@ export const S = {
     uploadHeld: 'The installation is not taking changes right now. Try again in a few minutes.',
     uploadFailed: 'The HTML file could not be stored just now. Try again.',
     observeLabel: 'Observe prototype interactions',
-    observeHint: 'Shares button presses, screen changes, pauses, and pointed-out regions with the interviewer. Typed field values are never recorded.',
+    observeHint: 'The interviewer is told about button presses, screen changes, pauses and the parts a participant points out on screen. Words typed into the prototype’s fields are not recorded.',
+    observeState: { on: 'On', off: 'Off' },
   },
 
   codebook: {
@@ -252,6 +253,10 @@ export const S = {
       provider: 'Spoken aloud by an AI voice service',
       device: 'Spoken aloud by the participant’s browser',
     } satisfies Record<InterviewerVoiceMode, string>,
+    interviewerVoiceShort: {
+      provider: 'questions spoken by an AI voice service',
+      device: 'questions spoken by the browser',
+    } satisfies Record<Exclude<InterviewerVoiceMode, 'off'>, string>,
     unfinished: 'Unfinished interviews',
     unfinishedMode: {
       discard: 'Discard what was said if someone stops partway',
@@ -341,5 +346,10 @@ export const S = {
     refused: 'This draft can’t be tried as written.',
     limited: 'The installation’s limit on AI requests is reached. Try again later.',
     again: 'Start the practice again',
+    hearAgain: 'Hear it again',
+    mute: 'Mute',
+    notSpoken: 'The question could not be spoken just now.',
+    noDeviceVoice: (language: InterviewLanguage) =>
+      `This browser has no voice of its own for ${languageName(language)}, so the questions are shown as text only.`,
   },
 };

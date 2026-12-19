@@ -4,7 +4,7 @@ import { ProtocolPlace } from '@/components/protocol/ProtocolPlace';
 import { writeDraft } from '@/components/protocol/draftStore';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { studyGround } from '@/lib/protocol/ground';
-import { VOICE_SENTENCES } from '@/lib/protocol/startingTexts';
+import { INTERVIEWER_VOICE_SENTENCES, VOICE_SENTENCES } from '@/lib/protocol/startingTexts';
 import type { StudyRevision } from '@/lib/protocol/types';
 import { ANA, BEN, MEI, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
 
@@ -135,6 +135,58 @@ describe('the Protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: `Remove, consent block ${blocks.length}` }));
     expect(within(consent()).queryByText(VOICE_SENTENCES.browser.en!)).toBeNull();
     expect(within(settings).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
+  });
+
+  it('offers the sentence for speech turned into text by the study’s AI provider', () => {
+    open();
+    unfold('Settings');
+    const settings = region('Settings');
+    fireEvent.click(within(settings).getByRole('radio', { name: 'The study’s AI provider turns speech into text' }));
+    expect(within(settings).getByText(VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
+    fireEvent.click(within(settings).getByRole('button', { name: 'Add this sentence to the consent page' }));
+
+    const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
+    expect(blocks.at(-1)).toHaveTextContent(VOICE_SENTENCES.provider.en!);
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    expect(within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem').at(-1))
+      .toHaveTextContent(VOICE_SENTENCES.provider.fr!);
+    expect(within(settings).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
+  });
+
+  it('has the interviewer’s questions spoken, offers the voice service’s sentence only for a voice service, and saves the choice', async () => {
+    const { study } = open();
+    unfold('Settings');
+    const settings = region('Settings');
+    const spoken = within(settings).getByRole('group', { name: 'Spoken interviewer questions' });
+    expect(within(spoken).getByRole('radio', { name: 'Off: text only' })).toBeChecked();
+
+    // The browser's own voice sends nothing anywhere: no sentence to add.
+    fireEvent.click(within(spoken).getByRole('radio', { name: 'Spoken aloud by the participant’s browser' }));
+    expect(within(settings).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
+
+    // Off again is the version as it was saved, not a change.
+    fireEvent.click(within(spoken).getByRole('radio', { name: 'Off: text only' }));
+    expect(screen.getByText('No unsaved changes')).toBeInTheDocument();
+
+    fireEvent.click(within(spoken).getByRole('radio', { name: 'Spoken aloud by an AI voice service' }));
+    expect(within(settings).getByText(INTERVIEWER_VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
+    fireEvent.click(within(settings).getByRole('button', { name: 'Add this sentence to the consent page' }));
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
+    expect(blocks.at(-1)).toHaveTextContent(INTERVIEWER_VOICE_SENTENCES.provider.fr!);
+    expect(within(settings).getByText(`Added as block ${blocks.length}.`)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(study.current().protocol.interviewerVoice).toBe('provider');
+    cleanup();
+
+    // Someone who can only read sees the setting as words.
+    open({ who: MEI, role: 'read', study });
+    expect(within(region('Settings')).getByText(/questions spoken by an AI voice service/)).toBeInTheDocument();
+    unfold('Settings');
+    expect(within(region('Settings')).getByText('Spoken aloud by an AI voice service')).toBeInTheDocument();
+    expect(within(region('Settings')).queryAllByRole('radio')).toHaveLength(0);
   });
 
   it('says which model does what in words, with the identifier as a fact, and changes it by name', () => {

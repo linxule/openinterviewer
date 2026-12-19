@@ -228,6 +228,7 @@ export function followupProtocol(parent: Protocol, parentStudyId: string, sugges
     instructions: parent.instructions.map((item) => ({ ...item })),
     ...(parent.researcherContact ? { researcherContact: parent.researcherContact } : {}),
     voice: parent.voice,
+    ...(parent.interviewerVoice && parent.interviewerVoice !== 'off' ? { interviewerVoice: parent.interviewerVoice } : {}),
     unfinished: parent.unfinished,
     models: {
       interview: { ...parent.models.interview },

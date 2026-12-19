@@ -74,12 +74,16 @@ const V54_STUDY: StudyConfig = {
 const upgraded = (): Protocol =>
   upgradeProtocol(V54_STUDY, { defaultModel: { provider: 'gemini', model: 'gemini-4-neon' }, transport: 'cloudflare-gateway', readingLanguage: 'en' });
 
-const pilot = (): Protocol => startingProtocol({
-  name: 'Teachers and AI, pilot',
-  researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
-  languages: ['en'],
-  model: { provider: 'claude', model: 'claude-sonnet-5-5' },
-  readingLanguage: 'en',
+// Its questions are spoken by the browser's own voice, so the practice can be heard with no server.
+const pilot = (): Protocol => ({
+  ...startingProtocol({
+    name: 'Teachers and AI, pilot',
+    researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
+    languages: ['en'],
+    model: { provider: 'claude', model: 'claude-sonnet-5-5' },
+    readingLanguage: 'en',
+  }),
+  interviewerVoice: 'device',
 });
 
 /** A version saved by someone, `daysAgo` before today, with the words `edit` leaves. */

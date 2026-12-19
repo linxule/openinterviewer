@@ -7,7 +7,9 @@ import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { studyGround } from '@/lib/protocol/ground';
 import { splitConsent, splitGuide } from '@/lib/protocol/paste';
 import {
+  aboutObservedStimulus,
   inLanguages,
+  INTERVIEWER_VOICE_SENTENCES,
   STARTING_CONSENT_BLOCKS,
   STARTING_INSTRUCTIONS,
   VOICE_SENTENCES,
@@ -15,7 +17,7 @@ import {
 } from '@/lib/protocol/startingTexts';
 import { GUIDE_PROMPT_KINDS, type Code, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
-import { VOICE_INPUT_MODES } from '@/types';
+import { INTERVIEWER_VOICE_MODES, VOICE_INPUT_MODES } from '@/types';
 import { BlockList } from './BlockList';
 import { useAnnounce } from '@/components/ui';
 import { AddMenu, LanguageSwitch, PasteTarget, Select, TextArea, TextField } from './controls';
@@ -497,14 +499,17 @@ export function CodebookSection({ draft, change, canEdit, list, personId, fold }
   );
 }
 
-export type OfferSetting = 'voice' | 'unfinished' | 'stimulus';
+export type OfferSetting = 'voice' | 'interviewerVoice' | 'unfinished' | 'stimulus' | 'observeInteractions';
 
 /** The consent sentence a setting has, if any. */
 export function sentenceFor(draft: Protocol): { offer: SentenceOffer; text: StartingText; setting: OfferSetting }[] {
+  const source = draft.stimulus?.source;
   return [
     ...(draft.voice !== 'off' ? [{ offer: `voice:${draft.voice}` as SentenceOffer, text: VOICE_SENTENCES[draft.voice], setting: 'voice' as const }] : []),
+    ...(draft.interviewerVoice === 'provider' ? [{ offer: 'interviewerVoice:provider' as SentenceOffer, text: INTERVIEWER_VOICE_SENTENCES.provider, setting: 'interviewerVoice' as const }] : []),
     ...(draft.unfinished === 'keep' ? [{ offer: 'unfinished:keep' as SentenceOffer, text: STARTING_CONSENT_BLOCKS.keepUnfinished.text, setting: 'unfinished' as const }] : []),
     ...(draft.stimulus ? [{ offer: 'stimulus' as SentenceOffer, text: STARTING_CONSENT_BLOCKS.aboutStimulus.text, setting: 'stimulus' as const }] : []),
+    ...(source?.kind === 'html' && source.observeInteractions ? [{ offer: 'stimulus:observed' as SentenceOffer, text: aboutObservedStimulus, setting: 'observeInteractions' as const }] : []),
   ];
 }
 
@@ -546,6 +551,7 @@ export function settingsSummary(draft: Protocol): ReactNode {
     draft.languages.map(languageName).join(' and '),
     oneModel(draft) ? modelName(draft.models.interview) : `${modelName(draft.models.interview)} for the interviewer`,
     s.voiceShort[draft.voice],
+    ...(draft.interviewerVoice && draft.interviewerVoice !== 'off' ? [s.interviewerVoiceShort[draft.interviewerVoice]] : []),
     s.unfinishedShort[draft.unfinished],
   ]} />;
 }
@@ -572,6 +578,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
           <dt><Label>{s.reasoning}</Label></dt><dd className={body}>{s.reasoningLevel[draft.conversationReasoning]}</dd>
           <dt><Label>{s.voice}</Label></dt><dd className={body}>{s.voiceMode[draft.voice]}</dd>
+          <dt><Label>{s.interviewerVoice}</Label></dt><dd className={body}>{s.interviewerVoiceMode[draft.interviewerVoice ?? 'off']}</dd>
           <dt><Label>{s.unfinished}</Label></dt><dd className={body}>{s.unfinishedMode[draft.unfinished]}</dd>
           <dt><Label>{s.focus}</Label></dt><dd className={`whitespace-pre-wrap ${body}`}>{draft.reading.focus}</dd>
           <dt><Label>{s.readingLanguage}</Label></dt><dd className={body}>{languageName(draft.reading.language)}</dd>
@@ -636,6 +643,17 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
           onChange={(voice) => change((d) => ({ ...d, voice }))}
         />
         <SentenceOfferLine {...offerProps} setting="voice" />
+      </div>
+
+      <div>
+        <ChoiceList
+          legend={s.interviewerVoice}
+          value={draft.interviewerVoice ?? 'off'}
+          groups={[{ options: INTERVIEWER_VOICE_MODES.map((mode) => ({ value: mode, label: s.interviewerVoiceMode[mode] })) }]}
+          // Off is the absence of the setting, as a stored version reads it.
+          onChange={(mode) => change(({ interviewerVoice: _previous, ...d }) => (mode === 'off' ? d : { ...d, interviewerVoice: mode }))}
+        />
+        <SentenceOfferLine {...offerProps} setting="interviewerVoice" />
       </div>
 
       <div>

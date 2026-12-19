@@ -8,7 +8,7 @@ import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate'
 import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
 import { clearDraft, readDraft, readUsedOffers, tabStorage, writeDraft, writeUsedOffers, type DraftKey, type SentenceOffer } from './draftStore';
 import { PracticeInterview } from './PracticeInterview';
-import { requestPracticeTurn, type RequestPracticeTurn } from './practiceApi';
+import { requestPracticeSpeech, requestPracticeTurn, type RequestPracticeSpeech, type RequestPracticeTurn } from './practiceApi';
 import { ProtocolDocument, useDocumentState, type DocumentState, type Folded } from './ProtocolDocument';
 import type { Change } from './sections';
 import {
@@ -18,7 +18,7 @@ import {
   type UploadStudyStimulus,
   type UploadStudyStimulusReply,
 } from './stimulusApi';
-import { stimulusUploadErrorWords } from './StimulusSection';
+import { htmlSourceAfterUpload, stimulusUploadErrorWords } from './StimulusSection';
 import type { ProtocolPort, SaveReply, StudyFound } from './store';
 import { S } from './strings';
 import { nameOf, savedBy } from './versions/people';
@@ -46,6 +46,7 @@ export interface ProtocolPlaceProps {
   /** An earlier version opened from the versions list. */
   viewing?: number | null;
   requestTurn?: RequestPracticeTurn;
+  requestSpeech?: RequestPracticeSpeech;
   uploadStimulus?: UploadStudyStimulus;
   readStimulus?: ReadStudyStimulus;
   /** This tab's storage for the draft; sessionStorage when omitted. Two tabs never share it. */
@@ -154,6 +155,7 @@ function Place({
   versionHref,
   viewing = null,
   requestTurn = requestPracticeTurn,
+  requestSpeech = requestPracticeSpeech,
   uploadStimulus = uploadStudyStimulus,
   readStimulus = fetchStudyStimulus,
   drafts,
@@ -356,7 +358,7 @@ function Place({
     }
 
     let protocolToSave = checked.protocol;
-    if (pendingHtml !== undefined && checked.protocol.stimulus) {
+    if (pendingHtml !== undefined && htmlSource && checked.protocol.stimulus) {
       const uploaded = await uploadAndRememberStimulus(studyId, pendingHtml);
       if (uploaded.status !== 'stored') {
         setSaving(false);
@@ -367,7 +369,7 @@ function Place({
         ...checked.protocol,
         stimulus: {
           ...checked.protocol.stimulus,
-          source: { kind: 'html', stimulusId: uploaded.stimulusId, sha256: uploaded.sha256 },
+          source: htmlSourceAfterUpload(htmlSource, uploaded),
         },
       };
       setDraft(protocolToSave);
@@ -450,6 +452,7 @@ function Place({
           studyId={studyId}
           protocol={practice}
           requestTurn={requestTurn}
+          requestSpeech={requestSpeech}
           stimulusHtml={
             practice.stimulus?.source.kind === 'html'
               ? inlineHtmlById[practice.stimulus.source.stimulusId] ?? null

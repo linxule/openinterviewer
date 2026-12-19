@@ -6,7 +6,7 @@ import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { UploadStudyStimulus } from '@/components/protocol/stimulusApi';
 import type { Person, ProjectRole } from '@/lib/people/types';
-import { STARTING_CONSENT_BLOCKS } from '@/lib/protocol/startingTexts';
+import { aboutObservedStimulus, STARTING_CONSENT_BLOCKS } from '@/lib/protocol/startingTexts';
 import { MAX_STIMULUS_HTML_BYTES, type Protocol, type StudyRevision } from '@/lib/protocol/types';
 import { ANA, BEN, MEI, newProtocol, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
 
@@ -201,6 +201,113 @@ describe('StimulusSection in the Protocol place', () => {
     fireEvent.click(within(frBlocks.at(-1)!).getByRole('button'));
     fireEvent.click(screen.getByRole('button', { name: `Remove, consent block ${frBlocks.length}` }));
     expect(within(stimulusRegion()).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
+  });
+
+  it('offers observing interactions for an HTML prototype only, with its own consent sentence beside the prototype’s', () => {
+    open();
+    unfoldStimulus();
+    const observe = () => within(stimulusRegion()).queryByRole('checkbox', { name: 'Observe prototype interactions' });
+    expect(observe()).toBeNull();
+
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Web address (HTTPS)' }));
+    expect(observe()).toBeNull();
+    expect(within(stimulusRegion()).queryByText(/Words typed into the prototype’s fields are not recorded/)).toBeNull();
+
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    expect(observe()).not.toBeChecked();
+    expect(observe()).toHaveAccessibleDescription(/button presses, screen changes, pauses and the parts a participant points out on screen/);
+    expect(within(stimulusRegion()).queryByText(aboutObservedStimulus.en!)).toBeNull();
+
+    fireEvent.click(observe()!);
+    expect(observe()).toBeChecked();
+    expect(within(stimulusRegion()).getByText(aboutObservedStimulus.en!)).toBeInTheDocument();
+    // The prototype's own sentence is still offered: two sentences, two buttons.
+    const add = within(stimulusRegion()).getAllByRole('button', { name: 'Add this sentence to the consent page' });
+    expect(add).toHaveLength(2);
+    fireEvent.click(add[0]);
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    expect(within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem').at(-1))
+      .toHaveTextContent(aboutObservedStimulus.fr!);
+    expect(within(stimulusRegion()).getAllByRole('button', { name: 'Add this sentence to the consent page' })).toHaveLength(1);
+
+    // Unticked, it is the absence of the setting; a web address has none.
+    fireEvent.click(observe()!);
+    expect(within(stimulusRegion()).queryByText(aboutObservedStimulus.en!)).toBeNull();
+    fireEvent.click(observe()!);
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Web address (HTTPS)' }));
+    expect(observe()).toBeNull();
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    expect(observe()).toBeChecked();
+  });
+
+  it('keeps observing interactions on when a new build of the HTML prototype is uploaded, and shows it to a reader', async () => {
+    const { study, unmount } = open();
+    unfoldStimulus();
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    const attachFile = (name: string, body: string) =>
+      fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+        target: { files: [new File([`<!doctype html><html><body>${body}</body></html>`], name, { type: 'text/html' })] },
+      });
+
+    attachFile('board-1.html', '<p>First build</p>');
+    await within(stimulusRegion()).findByText('Attached board-1.html.');
+    fireEvent.click(within(stimulusRegion()).getByRole('checkbox', { name: 'Observe prototype interactions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    const first = study.current().protocol.stimulus!.source;
+    expect(first).toMatchObject({ kind: 'html', observeInteractions: true });
+
+    attachFile('board-2.html', '<p>Second build</p>');
+    await within(stimulusRegion()).findByText('Attached board-2.html.');
+    expect(within(stimulusRegion()).getByRole('checkbox', { name: 'Observe prototype interactions' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 3\./)).toBeInTheDocument();
+    const second = study.current().protocol.stimulus!.source;
+    expect(second).toMatchObject({ kind: 'html', observeInteractions: true });
+    expect(second).not.toMatchObject({ stimulusId: (first as { stimulusId: string }).stimulusId });
+    unmount();
+
+    open({ who: MEI, role: 'read', study });
+    unfoldStimulus();
+    expect(within(stimulusRegion()).getByText('Observe prototype interactions').closest('dt')!.nextElementSibling)
+      .toHaveTextContent(/^On/);
+    expect(within(stimulusRegion()).queryByRole('checkbox')).toBeNull();
+  });
+
+  it('keeps observing interactions on when a new study’s prototype is stored at its first save', async () => {
+    const study = sharedStudy([]);
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Untitled study',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'New study',
+          role: 'owner',
+          unsaved: true,
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={{ status: 'new', protocol: newProtocol() }}
+        port={study.portFor(ANA)}
+        versionHref={versionHref}
+        uploadStimulus={study.uploadStimulus}
+        readStimulus={study.readStimulus}
+        drafts={tabStorage()}
+      />,
+    );
+    unfoldStimulus();
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+      target: { files: [new File(['<!doctype html><html><body><p>Proto</p></body></html>'], 'proto.html', { type: 'text/html' })] },
+    });
+    await within(stimulusRegion()).findByText('Attached proto.html.');
+    fireEvent.click(within(stimulusRegion()).getByRole('checkbox', { name: 'Observe prototype interactions' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(study.current().protocol.stimulus!.source).toMatchObject({ kind: 'html', observeInteractions: true });
   });
 
   it('validates external HTTPS URLs, flags same-origin URLs, and unfolds to focus the URL input on Show me', async () => {
