@@ -11,7 +11,7 @@ import { MAX_STIMULUS_HTML_BYTES, type Code, type Protocol, type StudyRevision }
 import { hasLoneSurrogate, isSafeExternalStimulusUrl, STIMULUS_ID } from '../../src/lib/stimulus/bridge';
 import type * as Methods from '../../src/lib/storage/methods';
 import { removeStudy } from './cascade';
-import { grantee, type ResearcherStep } from './access';
+import { grantee, type Granted, type ObjectReply, type ResearcherStep } from './access';
 import { bumpMutationSeq, RECEIPT_TTL_MS, type WorkspaceContext } from './context';
 import { endSession, lapsesAt, openSessions, OPEN_AT, openAtBindings } from './conversation';
 import { peopleByIds } from './names';
@@ -131,12 +131,29 @@ function advance(ws: WorkspaceContext, revision: StudyRevision): void {
   bumpMutationSeq(ws.sql, revision.createdAt);
 }
 
+/** Fields a writer before 6.6 does not know and would silently strip or refuse on full replacement. */
+function hasV8Fields(protocol: Protocol): boolean {
+  return (
+    protocol.voice === 'provider'
+    || (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off')
+    || (protocol.stimulus?.source.kind === 'html' && protocol.stimulus.source.observeInteractions === true)
+  );
+}
+
 /**
  * A version is saved against the one the editor started from: a save from an
  * older one stores nothing and gets the current version back, with its author.
  * A repeat of a save under its key is answered from the version it wrote.
+ * Legacy `saveRevision` (and `saveRevisionV7`) holds a writer that cannot carry
+ * 6.6 fields off a current version that has them; only `saveRevisionV8` replaces
+ * such a version, including intentionally turning its 6.6 fields off.
  */
-export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) => {
+const saveRevisionStep = (
+  ws: WorkspaceContext,
+  grant: Granted,
+  input: Methods.SaveRevisionInput,
+  fullReplacementV8: boolean,
+): ObjectReply<'saveRevision'> => {
   const { studyId, expectedRevision, idempotencyKey, now } = input;
   // A first version is authorized in the project it names, so it is written there and nowhere else.
   const projectId = expectedRevision === 0 && 'projectId' in input ? input.projectId : null;
@@ -163,6 +180,7 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   const found = readStudyWithCurrent(ws, studyId);
   // An id already used in another project says nothing of the study there, a repeated save included.
   if (found?.current && projectId !== null && found.study.projectId !== projectId) return notFound;
+  if (!fullReplacementV8 && found?.current && hasV8Fields(found.current.protocol)) return { status: 'unavailable' };
 
   const receiptKey = `${studyId}:${idempotencyKey}`;
   const receipt = sql
@@ -244,6 +262,9 @@ export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) =
   );
   return { status: 'saved', revision };
 };
+
+export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, false);
+export const saveRevisionV8: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, true);
 
 export const putStudyStimulus: ResearcherStep<'putStudyStimulus'> = (ws, grant, input) => {
   if (

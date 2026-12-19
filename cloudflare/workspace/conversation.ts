@@ -25,6 +25,7 @@ import {
   validateStimulusMilestoneEvents,
   type StimulusMilestoneEvent,
 } from '../../src/lib/stimulus/bridge';
+import { validateStimulusImage, type StimulusImage } from '../../src/lib/stimulus/image';
 import { isInterviewLanguage, type InterviewLanguage } from '../../src/lib/i18n/languages';
 import { isValidRecordingOffsetMs } from '../../src/lib/import/timestamps';
 import { MODEL_INPUT_CHARS, renderTurns } from '../../src/lib/prompts/interview';
@@ -334,7 +335,8 @@ function isTurnRequest(request: unknown): request is Methods.TurnRequest {
     case 'answer':
       return typeof candidate.messageId === 'string' && CLIENT_ID.test(candidate.messageId)
         && typeof candidate.text === 'string' && candidate.text.trim() !== ''
-        && (candidate.stimulusEvents === undefined || validateStimulusMilestoneEvents(candidate.stimulusEvents) !== null);
+        && (candidate.stimulusEvents === undefined || validateStimulusMilestoneEvents(candidate.stimulusEvents) !== null)
+        && (candidate.stimulusImage === undefined || validateStimulusImage(candidate.stimulusImage) !== null);
     case 'ask-again':
       return Number.isSafeInteger(candidate.forSeq) && candidate.forSeq >= 0
         && typeof candidate.requestId === 'string' && CLIENT_ID.test(candidate.requestId);
@@ -351,6 +353,8 @@ type Claim = {
   /** The answer this request stored. */
   wrote: Turn[];
   stimulusEvents: StimulusMilestoneEvent[];
+  /** Ephemeral visual context for this call alone; never written to storage. */
+  stimulusImage?: StimulusImage;
   forSeq: number;
   attempt: number;
 };
@@ -481,7 +485,22 @@ function claimTurn(ws: WorkspaceContext, input: Methods.BeginTurnInput): { reply
     `INSERT INTO turn_attempts (session_digest, for_seq, attempt, claimed_at, outcome, request_id) VALUES (?, ?, ?, ?, 'pending', ?)`,
     sessionDigest, forSeq, attempt, now, requestId,
   );
-  return { claim: { session, protocol, turns, wrote, stimulusEvents, forSeq, attempt } };
+  const validatedImage =
+    request.kind === 'answer' && request.stimulusImage !== undefined
+      ? (validateStimulusImage(request.stimulusImage) ?? undefined)
+      : undefined;
+  return {
+    claim: {
+      session,
+      protocol,
+      turns,
+      wrote,
+      stimulusEvents,
+      ...(validatedImage ? { stimulusImage: validatedImage } : {}),
+      forSeq,
+      attempt,
+    },
+  };
 }
 
 type CallOutcome = Served<InterviewerReply> | 'failed' | 'uncertain';
@@ -519,6 +538,7 @@ async function askInterviewer(env: WorkspaceEnv, claim: Claim, now: number): Pro
       turns: claim.turns,
       minutesSinceConsent: (now - claim.session.accepted_at) / 60_000,
       ...(claim.stimulusEvents.length > 0 ? { stimulusEvents: claim.stimulusEvents } : {}),
+      ...(claim.stimulusImage ? { stimulusImage: claim.stimulusImage } : {}),
     });
   } catch (error) {
     return classifyProviderException(error).outcome.kind === 'uncertain' ? 'uncertain' : 'failed';
@@ -700,9 +720,26 @@ function pageOf(protocol: Protocol, language: InterviewLanguage, studyId: string
     ground: studyGround(studyId, protocol.ground),
     language,
     voice: protocol.voice,
+    ...(protocol.interviewerVoice && protocol.interviewerVoice !== 'off' ? { interviewerVoice: protocol.interviewerVoice } : {}),
     thankYou: textIn(protocol.thankYou, language),
     ...(protocol.researcherContact ? { researcherContact: protocol.researcherContact } : {}),
-    ...(protocol.stimulus ? { stimulus: protocol.stimulus } : {}),
+    ...(protocol.stimulus
+      ? {
+          stimulus: {
+            title: protocol.stimulus.title,
+            task: protocol.stimulus.task,
+            source:
+              protocol.stimulus.source.kind === 'html'
+                ? {
+                    kind: 'html',
+                    stimulusId: protocol.stimulus.source.stimulusId,
+                    sha256: protocol.stimulus.source.sha256,
+                    ...(protocol.stimulus.source.observeInteractions === true ? { observeInteractions: true } : {}),
+                  }
+                : protocol.stimulus.source,
+          },
+        }
+      : {}),
   };
 }
 
@@ -797,7 +834,7 @@ export const readParticipantStimulus: OpenStep<'readParticipantStimulus'> = asyn
   }
 };
 
-/** A transcription is admitted for an open session whose version takes voice through the installation. */
+/** A transcription is admitted for an open session whose version takes voice through the installation or the interview provider. */
 export const admitTranscription: OpenStep<'admitTranscription'> = async (ws, input) => {
   try {
     if (!isHex64(input?.sessionDigest) || !isValidCounterList(input.budget?.counters) || !isSafeTime(input.now)) return invalid;
@@ -807,17 +844,69 @@ export const admitTranscription: OpenStep<'admitTranscription'> = async (ws, inp
       const session = readSession(ws, input.sessionDigest);
       if (!session) return notFound;
       if (endedOrLapse(ws, session, input.now)) return { status: 'ended' };
-      if (readStoredRevision(ws, session.study_id, session.revision)?.protocol.voice !== 'installation') return { status: 'not-offered' };
+      const protocol = readStoredRevision(ws, session.study_id, session.revision)?.protocol;
+      if (!protocol) return unavailable;
+      if (protocol.voice !== 'installation' && protocol.voice !== 'provider') return { status: 'not-offered' };
       const charged = chargeBudgetWindows(ws, input.budget.counters, input.now);
       if (charged.status === 'corrupt') {
         logCorruptRecord('admitTranscription');
         return unavailable;
       }
       if (charged.status === 'limited') return { status: 'limited', retryAfterSeconds: charged.retryAfterSeconds };
+      if (protocol.voice === 'provider') {
+        return { status: 'admitted', language: session.language, mode: 'provider', interviewProvider: protocol.models.interview.provider };
+      }
       return { status: 'admitted', language: session.language };
     });
   } catch (error) {
     logStorageFailure('admitTranscription', error);
+    return unavailable;
+  }
+};
+
+/** Spoken interviewer synthesis is admitted only for a stored interviewer turn of an open session whose version offers provider speech. */
+export const admitSpeech: OpenStep<'admitSpeech'> = async (ws, input) => {
+  try {
+    if (
+      !isHex64(input?.sessionDigest)
+      || typeof input.turnSeq !== 'number' || !Number.isSafeInteger(input.turnSeq) || input.turnSeq < 1
+      || !isValidCounterList(input.budget?.counters)
+      || !isSafeTime(input.now)
+    ) {
+      return invalid;
+    }
+    return ws.storage.transactionSync((): ObjectReply<'admitSpeech'> => {
+      const held = holdFor(ws, METHODS.admitSpeech.operationClass);
+      if (held) return held;
+      const session = readSession(ws, input.sessionDigest);
+      if (!session) return notFound;
+      if (endedOrLapse(ws, session, input.now)) return { status: 'ended' };
+      const protocol = readStoredRevision(ws, session.study_id, session.revision)?.protocol;
+      if (!protocol) return unavailable;
+      if (protocol.interviewerVoice !== 'provider') return { status: 'not-offered' };
+      const turnRow = ws.sql
+        .exec<{ text: string }>(
+          `SELECT text FROM turns WHERE session_digest = ? AND seq = ? AND role = 'interviewer'`,
+          input.sessionDigest,
+          input.turnSeq,
+        )
+        .toArray()[0];
+      if (!turnRow) return notFound;
+      const charged = chargeBudgetWindows(ws, input.budget.counters, input.now);
+      if (charged.status === 'corrupt') {
+        logCorruptRecord('admitSpeech');
+        return unavailable;
+      }
+      if (charged.status === 'limited') return { status: 'limited', retryAfterSeconds: charged.retryAfterSeconds };
+      return {
+        status: 'admitted',
+        text: turnRow.text,
+        language: session.language,
+        interviewProvider: protocol.models.interview.provider,
+      };
+    });
+  } catch (error) {
+    logStorageFailure('admitSpeech', error);
     return unavailable;
   }
 };

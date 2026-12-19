@@ -27,7 +27,7 @@ import {
   turn,
   type Provider,
 } from './conversationFixtures';
-import { seedInstallation } from './peopleFixtures';
+import { EDITOR, seedInstallation } from './peopleFixtures';
 
 let provider: Provider;
 
@@ -425,5 +425,155 @@ describe('a session and its study', () => {
     expect(await stub.admitTranscription({ sessionDigest: spoken.sessionDigest, budget: budget(0), now: T0 })).toMatchObject({ status: 'limited' });
     await stub.finishSession({ sessionDigest: spoken.sessionDigest, now: T0 });
     expect(await stub.admitTranscription({ sessionDigest: spoken.sessionDigest, budget: budget(), now: T0 })).toEqual({ status: 'ended' });
+  });
+
+  it('admits provider transcription with the interview provider and refuses browser, device and off voice before charging', async () => {
+    const stub = workspaceStub();
+    const claudeInterview = { provider: 'claude', model: 'claude-sonnet-5' } as const;
+    const providerStudy = await saveStudy({ voice: 'provider', models: { ...protocol().models, interview: claudeInterview } });
+    const providerSession = await sit(providerStudy, { language: 'fr' });
+    const offSession = await sit(await saveStudy({ voice: 'off' }));
+    const browserSession = await sit(await saveStudy({ voice: 'browser' }));
+    const deviceSession = await sit(await saveStudy({ voice: 'device' }));
+
+    for (const refused of [offSession, browserSession, deviceSession]) {
+      // budget(0) would answer `limited` if the refusal charged or checked the budget.
+      expect(await stub.admitTranscription({ sessionDigest: refused.sessionDigest, budget: budget(0), now: T0 })).toEqual({ status: 'not-offered' });
+    }
+
+    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(), now: T0 }))
+      .toEqual({ status: 'admitted', language: 'fr', mode: 'provider', interviewProvider: 'claude' });
+    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(0), now: T0 }))
+      .toMatchObject({ status: 'limited' });
+    await stub.finishSession({ sessionDigest: providerSession.sessionDigest, now: T0 });
+    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(), now: T0 }))
+      .toEqual({ status: 'ended' });
+  });
+
+  it('projects non-off interviewerVoice onto SessionPage and omits off or absent modes', async () => {
+    const providerPage = await state(await sit(await saveStudy({ interviewerVoice: 'provider' })), T0);
+    const devicePage = await state(await sit(await saveStudy({ interviewerVoice: 'device' })), T0);
+    const offPage = await state(await sit(await saveStudy({ interviewerVoice: 'off' })), T0);
+    const absentPage = await state(await sit(await saveStudy()), T0);
+
+    expect(providerPage.status === 'open' && providerPage.page.interviewerVoice).toBe('provider');
+    expect(devicePage.status === 'open' && devicePage.page.interviewerVoice).toBe('device');
+    for (const read of [offPage, absentPage]) {
+      if (read.status !== 'open') throw new Error(`expected open, got ${read.status}`);
+      expect('interviewerVoice' in read.page).toBe(false);
+    }
+  });
+});
+
+describe('admitSpeech', () => {
+  it('refuses malformed input as invalid before charging budget', async () => {
+    const stub = workspaceStub();
+    const studyId = await saveStudy({ interviewerVoice: 'provider' });
+    const sitting = await opened(provider, studyId);
+    const beforeWindows = await count('budget_windows');
+
+    const malformed = [
+      { sessionDigest: 'not-a-digest' },
+      { turnSeq: 0 },
+      { turnSeq: -1 },
+      { turnSeq: 1.5 },
+      { turnSeq: Number.NaN },
+      { turnSeq: Number.MAX_SAFE_INTEGER + 1 },
+      { turnSeq: '1' },
+      { budget: { counters: [] } },
+      { budget: { counters: [{ key: 'short', maximum: 1, windowSeconds: 60 }] } },
+      { now: -1 },
+      { now: Number.NaN },
+    ];
+    for (const over of malformed) {
+      const reply = await stub.admitSpeech({
+        sessionDigest: sitting.sessionDigest,
+        turnSeq: 1,
+        budget: budget(),
+        now: T0 + MINUTE,
+        ...over,
+      } as Parameters<typeof stub.admitSpeech>[0]);
+      expect(reply, JSON.stringify(over)).toEqual({ status: 'invalid' });
+    }
+    expect(await count('budget_windows')).toBe(beforeWindows);
+  });
+
+  it('admits exact interviewer turn text, language and interviewProvider, and never charges not-found or not-offered', async () => {
+    const stub = workspaceStub();
+    const studyId = await saveStudy({ interviewerVoice: 'provider' });
+    const sitting = await opened(provider, studyId, { language: 'fr' });
+    provider.say('What did you set aside first?');
+    expect((await answer(sitting, 'We dropped the weekly report.', 'msg-speak-1', T0 + MINUTE)).status).toBe('recorded');
+
+    const otherSitting = await opened(provider, studyId, { language: 'en' });
+
+    // Unknown session, participant turn, and turn seq absent from this session all read as not-found before budget.
+    expect(await stub.admitSpeech({ sessionDigest: randomHex64(), turnSeq: 1, budget: budget(0), now: T0 + MINUTE })).toEqual({ status: 'not-found' });
+    expect(await stub.admitSpeech({ sessionDigest: sitting.sessionDigest, turnSeq: 2, budget: budget(0), now: T0 + MINUTE })).toEqual({ status: 'not-found' });
+    expect(await stub.admitSpeech({ sessionDigest: sitting.sessionDigest, turnSeq: 99, budget: budget(0), now: T0 + MINUTE })).toEqual({ status: 'not-found' });
+
+    // Cross-session probe: seq 3 exists on `sitting` but `otherSitting` has only its opening at seq 1.
+    expect(await stub.admitSpeech({ sessionDigest: otherSitting.sessionDigest, turnSeq: 3, budget: budget(0), now: T0 + MINUTE })).toEqual({ status: 'not-found' });
+
+    // Voice modes that are not provider TTS read as not-offered before budget, even with a stored interviewer turn.
+    for (const voiceStudy of [await saveStudy(), await saveStudy({ interviewerVoice: 'off' }), await saveStudy({ interviewerVoice: 'device' })]) {
+      const silentSitting = await opened(provider, voiceStudy);
+      expect(await stub.admitSpeech({ sessionDigest: silentSitting.sessionDigest, turnSeq: 1, budget: budget(0), now: T0 + MINUTE }))
+        .toEqual({ status: 'not-offered' });
+    }
+
+    expect(await count('budget_windows', 'count > 0')).toBeGreaterThan(0);
+    const speakCounter = { key: randomHex64(), maximum: 2, windowSeconds: 3600 };
+    const speakBudget = { counters: [speakCounter] };
+    const budgetRows = () => sql<{ count: number }>('SELECT count FROM budget_windows WHERE scope_key = ?', speakCounter.key);
+
+    expect(await budgetRows()).toEqual([]);
+    expect(await stub.admitSpeech({ sessionDigest: sitting.sessionDigest, turnSeq: 3, budget: speakBudget, now: T0 + 2 * MINUTE })).toEqual({
+      status: 'admitted',
+      text: 'What did you set aside first?',
+      language: 'fr',
+      interviewProvider: 'openai',
+    });
+    expect(await stub.admitSpeech({ sessionDigest: sitting.sessionDigest, turnSeq: 1, budget: speakBudget, now: T0 + 2 * MINUTE })).toEqual({
+      status: 'admitted',
+      text: 'To begin, tell me about your work.',
+      language: 'fr',
+      interviewProvider: 'openai',
+    });
+    expect(await budgetRows()).toEqual([{ count: 2 }]);
+
+    // The third call exhausts the session counter and leaves its count unmutated.
+    expect(await stub.admitSpeech({ sessionDigest: sitting.sessionDigest, turnSeq: 3, budget: speakBudget, now: T0 + 2 * MINUTE }))
+      .toMatchObject({ status: 'limited', retryAfterSeconds: expect.any(Number) });
+    expect(await budgetRows()).toEqual([{ count: 2 }]);
+
+    // Pinned to its consented revision: turning interviewerVoice off in a later revision does not silence this session.
+    const pinnedStudy = await saveStudy({ interviewerVoice: 'provider' });
+    const pinnedSitting = await opened(provider, pinnedStudy);
+    expect(await stub.saveRevisionV8({
+      actor: EDITOR,
+      studyId: pinnedStudy,
+      expectedRevision: 1,
+      protocol: protocol({ interviewerVoice: 'off' }),
+      idempotencyKey: crypto.randomUUID(),
+      now: T0 + MINUTE,
+    })).toEqual({ status: 'saved', revision: 2 });
+    expect(await stub.admitSpeech({ sessionDigest: pinnedSitting.sessionDigest, turnSeq: 1, budget: budget(), now: T0 + 2 * MINUTE }))
+      .toMatchObject({ status: 'admitted', text: 'To begin, tell me about your work.' });
+
+    // Ended and lapsed sessions read as ended, before budget.
+    await stub.finishSession({ sessionDigest: otherSitting.sessionDigest, now: T0 + 3 * MINUTE });
+    expect(await stub.admitSpeech({ sessionDigest: otherSitting.sessionDigest, turnSeq: 1, budget: budget(0), now: T0 + 3 * MINUTE }))
+      .toEqual({ status: 'ended' });
+
+    const lapsedStudy = await saveStudy({ interviewerVoice: 'provider' });
+    const lapsedSitting = await opened(provider, lapsedStudy, { now: T0 + 10 * MINUTE });
+    const [{ last_turn_at: lastTurnAt }] = await sql<{ last_turn_at: number }>('SELECT last_turn_at FROM sessions WHERE id_digest = ?', lapsedSitting.sessionDigest);
+    expect(await stub.admitSpeech({
+      sessionDigest: lapsedSitting.sessionDigest,
+      turnSeq: 1,
+      budget: budget(0),
+      now: lastTurnAt + SESSION_IDLE_MS,
+    })).toEqual({ status: 'ended' });
   });
 });

@@ -596,3 +596,173 @@ describe('v6.5 V8 RPC routing and deploy skew', () => {
     }
   });
 });
+
+
+describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
+  const v8Protocols = () => [
+    makeProtocol({ voice: 'provider' }),
+    makeProtocol({ interviewerVoice: 'provider' }),
+    makeProtocol({ interviewerVoice: 'device' }),
+    makeProtocol({
+      stimulus: {
+        title: 'Observed flow',
+        task: 'Complete step 1',
+        source: { kind: 'html', stimulusId: 'stim-v8-flow', sha256: 'b'.repeat(64), observeInteractions: true },
+      },
+    }),
+  ];
+
+  const clientOver = (namespace: unknown) =>
+    createDurableWorkspaceMethods({
+      namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT,
+    });
+
+  it('routes V8-bearing saves (before hasStimulus) to saveRevisionV8 and maps an old 6.5 DO lacking it to unavailable', async () => {
+    for (const style of ['throws-missing' as const, 'absent-method' as const]) {
+      for (const protocol of v8Protocols()) {
+        const calls: string[] = [];
+        const old65Target: Record<string, unknown> = {
+          saveRevision: async () => { calls.push('saveRevision'); return { status: 'saved', revision: 2 }; },
+          saveRevisionV7: async () => { calls.push('saveRevisionV7'); return { status: 'saved', revision: 2 }; },
+        };
+        const target = style === 'throws-missing'
+          ? new Proxy(old65Target, {
+              get(obj, method: string) {
+                if (method in obj) return obj[method];
+                return async () => {
+                  calls.push(method);
+                  throw new TypeError(`The RPC receiver does not implement the method "${method}".`);
+                };
+              },
+            })
+          : old65Target;
+        const methods = clientOver({ getByName: () => target });
+
+        expect(await methods.saveRevision({
+          actor: ACTOR, studyId: 's', expectedRevision: 1, protocol, idempotencyKey: 'v8-skew-save-key-000001', now: T0,
+        })).toEqual({ status: 'unavailable' });
+        // saveRevisionV8 was the only RPC attempted: neither legacy writer ran to strip 6.6 fields.
+        expect(calls).toEqual(style === 'throws-missing' ? ['saveRevisionV8'] : []);
+      }
+    }
+  });
+
+  it('keeps non-V8 saves on legacy saveRevision/saveRevisionV7 and maps transport drop on saveRevisionV8 to ambiguous without fallback', async () => {
+    const calls: string[] = [];
+    let dropV8Transport = false;
+    const target = new Proxy({}, {
+      get(_obj, method: string) {
+        return async () => {
+          calls.push(method);
+          if (method === 'saveRevisionV8') {
+            if (dropV8Transport) throw new Error('synthetic network connection reset');
+            throw new TypeError('The RPC receiver does not implement the method "saveRevisionV8".');
+          }
+          if (method === 'saveRevision' || method === 'saveRevisionV7') return { status: 'saved', revision: 2 };
+          throw new TypeError(`Unexpected method ${method}`);
+        };
+      },
+    });
+    const methods = clientOver({ getByName: () => target });
+
+    expect(await methods.saveRevision({
+      actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'plain-save-key-00000001', now: T0,
+    })).toEqual({ status: 'saved', revision: 2 });
+    expect(calls).toEqual(['saveRevision']);
+
+    calls.length = 0;
+    expect(await methods.saveRevision({
+      actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol({ interviewerVoice: 'off' }),
+      idempotencyKey: 'voice-off-save-key-000001', now: T0,
+    })).toEqual({ status: 'saved', revision: 2 });
+    expect(calls).toEqual(['saveRevision']);
+
+    calls.length = 0;
+    expect(await methods.saveRevision({
+      actor: ACTOR,
+      studyId: 's',
+      expectedRevision: 1,
+      protocol: makeProtocol({
+        stimulus: {
+          title: 'Plain html flow', task: 'Try it', source: { kind: 'html', stimulusId: 'stim-1', sha256: 'c'.repeat(64), observeInteractions: false },
+        },
+      }),
+      idempotencyKey: 'html-v7-save-key-0000001',
+      now: T0,
+    })).toEqual({ status: 'saved', revision: 2 });
+    expect(calls).toEqual(['saveRevisionV7']);
+
+    calls.length = 0;
+    dropV8Transport = true;
+    expect(await methods.saveRevision({
+      actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol({ voice: 'provider' }),
+      idempotencyKey: 'v8-drop-save-key-00000001', now: T0,
+    })).toEqual({ status: 'ambiguous' });
+    expect(calls).toEqual(['saveRevisionV8']);
+  });
+
+  it('passes through a DO unavailable reply on legacy saveRevision rather than mapping it to ambiguous', async () => {
+    const fake = fakeNamespace(() => ({ status: 'unavailable' }));
+    const methods = createDurableWorkspaceMethods({
+      namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT,
+    });
+    expect(await methods.saveRevision({
+      actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'held-save-key-000000001', now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(fake.calls.map((call) => call.method)).toEqual(['saveRevision']);
+  });
+
+  it('salts admitSpeech budget keys and keeps replies inside admitSpeech closed union', async () => {
+    const rawKey = 'rate-limit:speak:session:secret-session-value';
+    const calls: Array<{ method: string; input: unknown }> = [];
+    let nextReply: unknown = { status: 'admitted', text: 'Exact interviewer words.', language: 'fr', interviewProvider: 'claude' };
+    const namespace = {
+      getByName() {
+        return new Proxy({}, {
+          get(_target, method: string) {
+            return async (input: unknown) => {
+              calls.push({ method, input });
+              if (nextReply instanceof Error) throw nextReply;
+              return nextReply;
+            };
+          },
+        });
+      },
+    };
+    const methods = clientOver(namespace);
+
+    expect(await methods.admitSpeech({
+      sessionDigest: 'd'.repeat(64), turnSeq: 3, budget: { counters: [{ key: rawKey, maximum: 10, windowSeconds: 3600 }] }, now: T0,
+    })).toEqual({ status: 'admitted', text: 'Exact interviewer words.', language: 'fr', interviewProvider: 'claude' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('admitSpeech');
+    const sent = calls[0].input as { turnSeq: number; now: number; budget: { counters: Array<{ key: string }> } };
+    expect(sent.turnSeq).toBe(3);
+    expect(sent.now).toBe(T0);
+    expect(sent.budget.counters[0].key).toBe(createHmac('sha256', SALT).update(rawKey).digest('hex'));
+    expect(JSON.stringify(sent)).not.toContain(rawKey);
+
+    for (const reply of [
+      { status: 'not-offered' },
+      { status: 'ended' },
+      { status: 'not-found' },
+      { status: 'limited', retryAfterSeconds: 45 },
+      { status: 'unavailable' },
+    ]) {
+      nextReply = reply;
+      expect(await methods.admitSpeech({
+        sessionDigest: 'd'.repeat(64), turnSeq: 1, budget: { counters: [{ key: rawKey, maximum: 10, windowSeconds: 3600 }] }, now: T0,
+      })).toEqual(reply);
+    }
+
+    nextReply = { status: 'surprise' };
+    expect(await methods.admitSpeech({
+      sessionDigest: 'd'.repeat(64), turnSeq: 1, budget: { counters: [{ key: rawKey, maximum: 10, windowSeconds: 3600 }] }, now: T0,
+    })).toEqual({ status: 'ambiguous' });
+
+    nextReply = new Error('synthetic transport drop');
+    expect(await methods.admitSpeech({
+      sessionDigest: 'd'.repeat(64), turnSeq: 1, budget: { counters: [{ key: rawKey, maximum: 10, windowSeconds: 3600 }] }, now: T0,
+    })).toEqual({ status: 'ambiguous' });
+  });
+});

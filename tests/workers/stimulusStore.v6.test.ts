@@ -3,10 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { MAX_STIMULUS_HTML_BYTES, type Protocol } from '../../src/lib/protocol/types';
 import { MAX_STIMULUS_EVENTS_PER_TURN } from '../../src/lib/stimulus/bridge';
+import { MAX_STIMULUS_IMAGE_BYTES, validateStimulusImage } from '../../src/lib/stimulus/image';
+import { RELEASE } from '../../src/lib/release';
+import type { StructuredRequest } from '../../src/lib/ai';
+import { OpenAIProvider } from '../../src/lib/providers/openai';
 import { createDurableWorkspaceMethods } from '../../src/lib/storage/durableObject';
 import { makeProtocol } from '../fixtures/protocol';
-import { installProvider, opened, protocol, restoreRefuses, state, sweep, turn } from './conversationFixtures';
-import { randomHex64, sql, T0 } from './fixtures';
+import { interviewerReplyText } from '../fixtures/syntheticProvider';
+import { budget, installProvider, opened, protocol, restoreRefuses, sit, state, sweep, turn } from './conversationFixtures';
+import { count, randomHex64, sql, T0 } from './fixtures';
 import { testEnv, workspaceStub } from './helpers';
 import { OTHER_STUDY, seedWorkspace, STUDY } from './marksFixtures';
 import { EDITOR, NIGHT, NOBODY, OPERATOR, OTHER, OUTSIDER, OWNER, READER } from './peopleFixtures';
@@ -613,6 +618,265 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
         now: T0 + 22,
       }),
     ).toEqual({ status: 'ambiguous' });
+
+    expect(await restoreRefuses()).toEqual({});
+  });
+});
+
+describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevisionV8 skew', () => {
+  beforeEach(async () => {
+    await seedWorkspace();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('projects observeInteractions on SessionPage stimulus source, pins sessions to their revision, and clears it through saveRevision with V8 fields', async () => {
+    const client = methodsClient();
+    const html = '<!doctype html><html><body><button>Observe me</button></body></html>';
+    const put = await client.putStudyStimulus({ actor: EDITOR, studyId: STUDY, html, now: T0 + 1 });
+    if (put.status !== 'stored') throw new Error('expected stored');
+
+    const observedSource = { kind: 'html' as const, stimulusId: put.stimulusId, sha256: put.sha256, observeInteractions: true };
+    // HTML stimulus plus observeInteractions routes through saveRevisionV8 on the real client and object.
+    expect(await client.saveRevision({
+      actor: EDITOR,
+      studyId: STUDY,
+      expectedRevision: 1,
+      idempotencyKey: 'save-observed-stim-rev2',
+      protocol: protocol({ interviewerVoice: 'provider', stimulus: { title: 'Observed board', task: 'Try it', source: observedSource } }),
+      now: T0 + 2,
+    })).toEqual({ status: 'saved', revision: 2 });
+
+    const provider = installProvider();
+    const rev2Sitting = await opened(provider, STUDY, { revision: 2, now: T0 + 10 });
+    const rev2State = await state(rev2Sitting, T0 + 11);
+    if (rev2State.status !== 'open') throw new Error('expected open');
+    expect(rev2State.page.stimulus).toEqual({
+      title: 'Observed board',
+      task: 'Try it',
+      source: { kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256, observeInteractions: true },
+    });
+    expect(JSON.stringify(rev2State.page.stimulus)).not.toContain('Observe me');
+    expect(rev2State.page.interviewerVoice).toBe('provider');
+
+    // Keep interviewerVoice (a V8 field) while turning observeInteractions off on revision 3.
+    expect(await client.saveRevision({
+      actor: EDITOR,
+      studyId: STUDY,
+      expectedRevision: 2,
+      idempotencyKey: 'save-observed-stim-rev3-off',
+      protocol: protocol({
+        interviewerVoice: 'provider',
+        stimulus: { title: 'Observed board', task: 'Try it', source: { ...observedSource, observeInteractions: false } },
+      }),
+      now: T0 + 12,
+    })).toEqual({ status: 'saved', revision: 3 });
+
+    const rev3Sitting = await opened(provider, STUDY, { revision: 3, now: T0 + 13 });
+    const rev3State = await state(rev3Sitting, T0 + 14);
+    if (rev3State.status !== 'open' || rev2State.status !== 'open') throw new Error('expected open');
+    expect(rev3State.page.stimulus?.source).toEqual({ kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256 });
+    expect('observeInteractions' in (rev3State.page.stimulus?.source ?? {})).toBe(false);
+    expect(rev2State.page.stimulus?.source).toHaveProperty('observeInteractions', true);
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('passes a valid stimulusImage only to that turn model call, never stores its bytes, replays without a call, and refuses invalid images before writes', async () => {
+    const client = methodsClient();
+    const html = '<!doctype html><html><body>Snapshot prototype</body></html>';
+    const put = await client.putStudyStimulus({ actor: EDITOR, studyId: STUDY, html, now: T0 + 1 });
+    if (put.status !== 'stored') throw new Error('expected stored');
+    expect(await client.saveRevision({
+      actor: EDITOR,
+      studyId: STUDY,
+      expectedRevision: 1,
+      idempotencyKey: 'save-snapshot-stim-rev2',
+      protocol: protocol({
+        stimulus: {
+          title: 'Snapshot board',
+          task: 'Use the board',
+          source: { kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256, observeInteractions: true },
+        },
+      }),
+      now: T0 + 2,
+    })).toEqual({ status: 'saved', revision: 2 });
+
+    const provider = installProvider();
+    const sitting = await sit(STUDY, { revision: 2, now: T0 + 5 });
+
+    const structuredRequests: StructuredRequest[] = [];
+    vi.spyOn(OpenAIProvider.prototype, 'structured').mockImplementation(async (request, validate) => {
+      structuredRequests.push(request);
+      return {
+        value: validate(JSON.parse(interviewerReplyText('I see the view you shared. What did you press?', { asks: 'set-aside' }))),
+        execution: { release: RELEASE, model: 'gpt-6.1-sol-2031-01-01', routedProvider: null },
+      };
+    });
+
+    expect((await turn(sitting, { kind: 'opening' }, T0 + 6)).status).toBe('recorded');
+    expect(structuredRequests).toHaveLength(1);
+    expect(structuredRequests[0].images).toBeUndefined();
+
+    const pngBytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('synthetic-prototype-view-unique-payload-0123456789'),
+    ]);
+    const pngBase64 = pngBytes.toString('base64');
+    const normalizedImage = { mediaType: 'image/png' as const, data: pngBase64 };
+    expect(validateStimulusImage({ mediaType: 'image/png', data: `data:image/png;base64,${pngBase64}` })).toEqual(normalizedImage);
+
+    const answerText = 'I pressed the blue button and it froze.';
+    const recorded = await turn(
+      sitting,
+      {
+        kind: 'answer',
+        messageId: 'msg-image-turn-1',
+        text: answerText,
+        stimulusImage: { mediaType: 'image/png', data: `data:image/png;base64,${pngBase64}` },
+        stimulusEvents: [{ kind: 'action', label: 'Pressed blue button', detail: null, atMs: 1_500 }],
+      },
+      T0 + 7,
+    );
+    expect(recorded.status).toBe('recorded');
+    expect(structuredRequests).toHaveLength(2);
+    expect(structuredRequests[1].images).toEqual([normalizedImage]);
+    expect(structuredRequests[1].input).toContain('STIMULUS SNAPSHOT');
+
+    // Image bytes appear in no conversation, stimulus-event, attempt, or session row.
+    const storedJson = (
+      await Promise.all([
+        sql('SELECT * FROM turns WHERE session_digest = ?', sitting.sessionDigest),
+        sql('SELECT * FROM session_stimulus_events WHERE session_digest = ?', sitting.sessionDigest),
+        sql('SELECT * FROM turn_attempts WHERE session_digest = ?', sitting.sessionDigest),
+        sql('SELECT * FROM sessions WHERE id_digest = ?', sitting.sessionDigest),
+      ])
+    ).map((rows) => JSON.stringify(rows)).join('');
+    expect(storedJson).not.toContain(pngBase64);
+    expect(storedJson).not.toContain(pngBase64.slice(-32));
+    expect(storedJson).not.toContain('data:image/png');
+    expect(await sql('SELECT text FROM turns WHERE session_digest = ? AND message_id = ?', sitting.sessionDigest, 'msg-image-turn-1'))
+      .toEqual([{ text: answerText }]);
+    expect(await count('session_stimulus_events', 'session_digest = ?', sitting.sessionDigest)).toBe(1);
+
+    // Replay of the answered messageId replays stored turns and makes no second model call even with another image.
+    const replayImage = { mediaType: 'image/png' as const, data: pngBase64 };
+    const replayed = await turn(
+      sitting,
+      { kind: 'answer', messageId: 'msg-image-turn-1', text: answerText, stimulusImage: replayImage },
+      T0 + 8,
+    );
+    expect(replayed).toEqual({ status: 'replay', turns: (recorded as Extract<typeof recorded, { status: 'recorded' }>).turns });
+    expect(structuredRequests).toHaveLength(2);
+
+    const overLimitBytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(MAX_STIMULUS_IMAGE_BYTES),
+    ]);
+    const badImages: unknown[] = [
+      { mediaType: 'image/png', data: 'not valid base64!!!' },
+      { mediaType: 'image/png', data: Buffer.from('these bytes are not a png image').toString('base64') },
+      { mediaType: 'image/gif', data: pngBase64 },
+      { mediaType: 'image/png', data: 'iVBORw0KGgo' },
+      { mediaType: 'image/png', data: overLimitBytes.toString('base64') },
+      null,
+      'image',
+      {},
+    ];
+    const badBudget = budget();
+    for (const badImage of badImages) {
+      expect(await turn(
+        sitting,
+        {
+          kind: 'answer',
+          messageId: 'msg-bad-image',
+          text: 'Must never be stored with a malformed image.',
+          stimulusImage: badImage as never,
+          stimulusEvents: [{ kind: 'action', label: 'Must not persist this event', detail: null, atMs: 10 }],
+        },
+        T0 + 9,
+      )).toEqual({ status: 'invalid' });
+      // Even a budget with room is untouched because invalid image fails before budget and storage.
+      expect(await workspaceStub().beginTurn({
+        sessionDigest: sitting.sessionDigest,
+        request: { kind: 'answer', messageId: 'msg-bad-image', text: 'Must never be stored.', stimulusImage: badImage as never },
+        budget: badBudget,
+        now: T0 + 9,
+      })).toEqual({ status: 'invalid' });
+    }
+    expect(await count('turns', 'message_id = ?', 'msg-bad-image')).toBe(0);
+    expect(await count('session_stimulus_events', 'label = ?', 'Must not persist this event')).toBe(0);
+    expect(await sql('SELECT 1 FROM budget_windows WHERE scope_key = ?', badBudget.counters[0].key)).toEqual([]);
+    expect(structuredRequests).toHaveLength(2);
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('holds legacy saveRevision and saveRevisionV7 over each current V8 field while saveRevisionV8 sets or clears them', async () => {
+    const stub = workspaceStub();
+    const client = methodsClient();
+    const html = '<!doctype html><html><body>Skew board</body></html>';
+    const caseNames = ['provider voice input only', 'provider interviewer voice only', 'device interviewer voice only', 'observeInteractions only'];
+
+    for (const [index, name] of caseNames.entries()) {
+      const studyId = crypto.randomUUID();
+      expect(await stub.saveRevision({
+        actor: EDITOR, studyId, projectId: NIGHT, expectedRevision: 0, protocol: protocol(), idempotencyKey: `skew-create-${index}-key`, now: T0,
+      })).toEqual({ status: 'saved', revision: 1 });
+      const put = await stub.putStudyStimulus({ actor: EDITOR, studyId, html, now: T0 + 1 });
+      if (put.status !== 'stored') throw new Error('expected stored');
+      const overrides: Partial<Protocol> =
+        index === 0
+          ? { voice: 'provider' }
+          : index === 1
+            ? { interviewerVoice: 'provider' }
+            : index === 2
+              ? { interviewerVoice: 'device' }
+              : { stimulus: { title: 'Observed', task: 'Try', source: { kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256, observeInteractions: true } } };
+
+      expect(await stub.saveRevisionV8({
+        actor: EDITOR, studyId, expectedRevision: 1, protocol: protocol(overrides), idempotencyKey: `skew-v8-add-${index}-key`, now: T0 + 1,
+      })).toEqual({ status: 'saved', revision: 2 });
+
+      // Old 6.5 writer calls saveRevision (or saveRevisionV7 for a stimulus study): held as unavailable, nothing written.
+      expect(await stub.saveRevision({
+        actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(), idempotencyKey: `skew-old-save-${index}-key`, now: T0 + 2,
+      })).toEqual({ status: 'unavailable' });
+      expect(await stub.saveRevision({
+        actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(overrides), idempotencyKey: `skew-legacy-v8-fields-${index}`, now: T0 + 2,
+      })).toEqual({ status: 'unavailable' });
+      expect(await stub.saveRevisionV7({
+        actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(), idempotencyKey: `skew-old-v7-${index}-key`, now: T0 + 2,
+      })).toEqual({ status: 'unavailable' });
+      expect(await stub.readStudy({ actor: EDITOR, studyId })).toMatchObject({ status: 'found', study: { revision: 2 } });
+
+      // New 6.6 client with V8-bearing incoming protocol routes to saveRevisionV8 and writes revision 3.
+      expect(await client.saveRevision({
+        actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(overrides), idempotencyKey: `skew-client-v8-${index}-key`, now: T0 + 3,
+      })).toEqual({ status: 'saved', revision: 3 });
+
+      // Intentional full replacement through saveRevisionV8 turns every V8 field off.
+      const cleared = await stub.saveRevisionV8({
+        actor: EDITOR,
+        studyId,
+        expectedRevision: 3,
+        protocol: protocol({ voice: 'off', interviewerVoice: 'off', stimulus: null }),
+        idempotencyKey: `skew-v8-clear-${index}-key`,
+        now: T0 + 4,
+      });
+      expect(cleared).toEqual({ status: 'saved', revision: 4 });
+      const afterClear = await stub.readStudy({ actor: EDITOR, studyId });
+      if (afterClear.status !== 'found') throw new Error('expected study');
+      expect(afterClear.current.protocol.voice).toBe('off');
+      expect('interviewerVoice' in afterClear.current.protocol).toBe(false);
+      expect(afterClear.current.protocol.stimulus).toBeUndefined();
+
+      // Once current revision carries no V8 fields, a legacy saveRevision is accepted again.
+      expect(await stub.saveRevision({
+        actor: EDITOR, studyId, expectedRevision: 4, protocol: protocol({ name: `Legacy writer ${name}` }),
+        idempotencyKey: `skew-legacy-after-clear-${index}`, now: T0 + 5,
+      })).toEqual({ status: 'saved', revision: 5 });
+    }
 
     expect(await restoreRefuses()).toEqual({});
   });
