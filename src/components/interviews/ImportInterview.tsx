@@ -329,7 +329,7 @@ export function ImportInterview({
     <Section id="import-transcript" title={S.import.title} intro={S.import.intro} className="mb-8 max-w-measure">
       <form
         onSubmit={(event) => void submit(event)}
-        className="space-y-5 border-l-2 border-ink-900 py-1 pl-4 motion-safe:animate-settle"
+        className="space-y-5 motion-safe:animate-settle"
       >
         <Field label={S.import.file} hint={S.import.fileHint} error={fileError}>
           <input

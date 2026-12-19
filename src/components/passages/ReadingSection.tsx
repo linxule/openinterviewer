@@ -121,7 +121,7 @@ export function ReadingSection({
     <Section
       id="reading"
       title={S.reading.title}
-      intro={get ? (custom ? <>{S.reading.costChosen} <Coordinate>{modelRef(model)}</Coordinate> {S.reading.costChosenRest}</> : S.reading.cost) : undefined}
+      intro={get && (choosing || custom) ? (custom ? <>{S.reading.costChosen} <Coordinate>{modelRef(model)}</Coordinate> {S.reading.costChosenRest}</> : S.reading.cost) : undefined}
       actions={open ? get : undefined}
       className={className}
     >

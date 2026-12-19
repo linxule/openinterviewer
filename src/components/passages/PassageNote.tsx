@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button, Code as CodePart, MarkNote, Outcome, useFocusNext } from '@/components/ui';
 import { personName, withPeople, type MemosPort, type PassagesPort } from '@/components/interviews/port';
 import { Memos, WHEN_ACTIVE, type MemosHandle } from '@/components/memos/Memos';
@@ -51,7 +51,7 @@ export function PassageNote({ port, studyId, person, people, memos, canWrite, sh
   const target = { kind: 'passage', passageId: passage.id } as const;
 
   // Changing a code opens on the code the passage has now.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isChanging) (rootRef.current?.querySelector<HTMLElement>('input[type="radio"]:checked') ?? rootRef.current?.querySelector<HTMLElement>('input[type="text"]'))?.focus();
   }, [isChanging]);
 

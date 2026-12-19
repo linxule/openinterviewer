@@ -106,7 +106,12 @@ describe('readings by more than one model', () => {
   it('asks for a new reading by the study’s model unless another is chosen, and sends only the choice that differs', async () => {
     const requests: Requests = [];
     const study = await open(35, 'owner', recording(requests));
+    // At rest with the default model, the cost paragraph stays quiet until the model chooser opens.
+    expect(within(section()).queryByText(/made by/)).toBeNull();
+    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
     expect(within(section()).getByText(/made by the study’s reading model/)).toBeInTheDocument();
+    fireEvent.click(within(section()).getByRole('button', { name: 'Done' }));
+    expect(within(section()).queryByText(/made by/)).toBeNull();
     fireEvent.click(within(section()).getByRole('button', { name: 'Get a new reading' }));
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0]).toEqual({ interviewId: study.interviews.find((entry) => entry.item.number === 35)!.item.id, expectedGeneration: 2, idempotencyKey: expect.any(String) });
@@ -120,6 +125,8 @@ describe('readings by more than one model', () => {
     await chooseModel(/^GPT-6\.2 Sol/);
     expect(within(section()).getByText(/made by/)).toHaveTextContent('A new reading is made by openai:gpt-6.2-sol with the codebook as it stands now. The study’s reading model is unchanged');
     fireEvent.click(within(section()).getByRole('button', { name: 'Done' }));
+    // With a non-default model active, the notice stays visible even after closing the chooser.
+    expect(within(section()).getByText(/made by/)).toHaveTextContent('A new reading is made by openai:gpt-6.2-sol with the codebook as it stands now. The study’s reading model is unchanged');
     fireEvent.click(within(section()).getByRole('button', { name: 'Get a new reading' }));
 
     expect(await screen.findByText(/^A new reading was asked for\./)).toBeInTheDocument();
@@ -129,7 +136,9 @@ describe('readings by more than one model', () => {
     // Once it is done it is the reading shown, by the model asked of.
     fireEvent.click(await screen.findByRole('button', { name: 'Check for it' }));
     await waitFor(() => expect(made()).toHaveTextContent(/^Reading by openai:gpt-6\.2-sol, /));
-    // The next one is the study's again.
+    // The next one is the study's again, so the cost paragraph clears at rest and names the study's model when choosing.
+    expect(within(section()).queryByText(/made by/)).toBeNull();
+    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
     expect(within(section()).getByText(/made by the study’s reading model/)).toBeInTheDocument();
   });
 
