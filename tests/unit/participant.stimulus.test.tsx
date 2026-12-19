@@ -330,6 +330,18 @@ describe('participant StimulusFrame and split-pane Interview', () => {
     });
     expect(onMilestone.mock.calls.map(([event]) => event.label)).toEqual(['From the sandboxed prototype']);
   });
+
+  it('shows Prototype once as the heading when a prototype has no title', () => {
+    render(
+      <StimulusFrame
+        stimulus={{ title: '', task: '', source: { kind: 'html', stimulusId: 'stim-untitled', sha256: 'unused' } }}
+        language="en"
+        inlineHtml={SAMPLE_HTML}
+      />,
+    );
+    expect(screen.getAllByText('Prototype')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'Prototype' })).toBeInTheDocument();
+  });
 });
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';

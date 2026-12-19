@@ -596,6 +596,67 @@ describe('the interview page', () => {
     }
   });
 
+  it('shows the voice review prompt only after voice inserts text, and clears it when the draft is cleared or sent', async () => {
+    let recognizer!: SpeechRecognitionStub;
+    class SpeechRecognitionStub {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onaudiostart: (() => void) | null = null;
+      onnomatch: (() => void) | null = null;
+      start() { recognizer = this; }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', SpeechRecognitionStub);
+    try {
+      await open(new ScriptedSession(sessionPage('en', 'browser'), conversation('en', 3)));
+      const review = () => screen.queryByText('Check the text before sending.');
+      const startVoice = () => screen.getByRole('button', { name: 'Start voice input' });
+
+      expect(startVoice()).not.toHaveAttribute('aria-pressed');
+
+      // Keyboard typing alone never shows the voice review prompt.
+      fireEvent.change(box(), { target: { value: 'Typed on keyboard' } });
+      expect(review()).not.toBeInTheDocument();
+
+      // Dictated text shows the review prompt once voice finishes inserting.
+      fireEvent.click(startVoice());
+      expect(screen.getByRole('button', { name: 'Stop recording' })).not.toHaveAttribute('aria-pressed');
+      await act(async () => {
+        recognizer.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'dictated phrase' } }] });
+        recognizer.onend?.();
+      });
+      expect(box()).toHaveValue('Typed on keyboard dictated phrase');
+      expect(review()).toBeInTheDocument();
+
+      // Clearing the draft resets the review state so subsequent keyboard typing stays quiet.
+      fireEvent.change(box(), { target: { value: '' } });
+      expect(review()).not.toBeInTheDocument();
+      fireEvent.change(box(), { target: { value: 'Typed after clearing' } });
+      expect(review()).not.toBeInTheDocument();
+
+      // Dictating again shows the review prompt; sending resets it for the next turn.
+      fireEvent.click(startVoice());
+      await act(async () => {
+        recognizer.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'another phrase' } }] });
+        recognizer.onend?.();
+      });
+      expect(review()).toBeInTheDocument();
+
+      fireEvent.click(send());
+      await tick();
+      expect(review()).not.toBeInTheDocument();
+      fireEvent.change(box(), { target: { value: 'Next typed turn' } });
+      expect(review()).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('deletes on Leave and delete after asking, and shows neither thank-you text nor reference', async () => {
     const session = underway();
     await open(session);

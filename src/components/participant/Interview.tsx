@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { Button, ConfirmInPlace, Field, Ground, Label, Notice, Segment, Turn, Verbatim } from '@/components/ui';
+import { Button, ConfirmInPlace, Field, Ground, Notice, Segment, Turn, Verbatim } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
@@ -79,6 +79,7 @@ function OpenInterview({ api, handle, open, conversation }: {
   const { draft, setDraft, send, sendAgain, askAgain, finish, leave, recordStimulusEvent, recordStimulusImage, hasPendingImage } = conversation;
   const { page, turns, outgoing, interviewer } = open;
   const [mobilePane, setMobilePane] = useState<'stimulus' | 'interview'>('interview');
+  const [voiceInserted, setVoiceInserted] = useState(false);
   const loadStimulusHtml = useCallback(
     (stimulusId: string) => (api.stimulus ? api.stimulus(handle, stimulusId) : Promise.resolve({ status: 'unreachable' })),
     [api, handle],
@@ -132,7 +133,10 @@ function OpenInterview({ api, handle, open, conversation }: {
     participantSessionHandle: handle,
     transcribeUrl: '/p/api/transcribe',
     // The words land in the answer box for the participant to check; nothing is sent for them.
-    onText: (text) => setDraft((now) => (now.trimEnd() ? `${now.trimEnd()}${speechJoiner(language)}${text}` : text)),
+    onText: (text) => {
+      setVoiceInserted(true);
+      setDraft((now) => (now.trimEnd() ? `${now.trimEnd()}${speechJoiner(language)}${text}` : text));
+    },
   });
   const speaking = voice.state.kind === 'starting' || voice.state.kind === 'listening' || voice.state.kind === 'stopping';
   const recording = voice.state.kind === 'recording' || speaking;
@@ -173,6 +177,7 @@ function OpenInterview({ api, handle, open, conversation }: {
     if (!canSend) return;
     atEnd.current = true;
     speech.stop();
+    setVoiceInserted(false);
     send();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -189,10 +194,7 @@ function OpenInterview({ api, handle, open, conversation }: {
 
   const interviewSheet = (
     <Sheet language={language} title={page.name} ground={page.ground} className={page.stimulus ? 'min-h-full' : undefined}>
-      <header>
-        <Label>{m.heading}</Label>
-        <Verbatim as="h1" size="display" className="mt-2 text-ink-900 @5xl:sr-only">{page.name}</Verbatim>
-      </header>
+      <Verbatim as="h1" size="display" className="text-ink-900 @5xl:sr-only">{page.name}</Verbatim>
 
       {/* A question being spoken is not also announced: two voices at once help nobody. */}
       <div role="log" aria-live={speech.speaking ? 'off' : 'polite'} className="relative space-y-7">
@@ -248,7 +250,9 @@ function OpenInterview({ api, handle, open, conversation }: {
               value={draft}
               onChange={(event) => {
                 speech.stop();
-                setDraft(event.target.value);
+                const value = event.target.value;
+                setDraft(value);
+                if (value.trim() === '') setVoiceInserted(false);
               }}
               onKeyDown={onKeyDown}
               placeholder={messages.interview.placeholder}
@@ -271,7 +275,6 @@ function OpenInterview({ api, handle, open, conversation }: {
                   voice.toggle();
                 }}
                 pending={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
-                aria-pressed={recording}
               >
                 {recording ? voiceWords.stop : voiceWords.start}
               </Button>
@@ -296,7 +299,7 @@ function OpenInterview({ api, handle, open, conversation }: {
           {voice.enabled && speaking && voice.preview ? (
             <p lang={voice.speechTag} className="font-sans text-meta text-ink-500">{voice.preview}</p>
           ) : null}
-          {voice.enabled && (voice.state.kind === 'idle' || voice.state.kind === 'ready') && draft.trim() !== '' ? (
+          {voiceInserted && !voiceBusy && draft.trim() !== '' ? (
             <p className="font-sans text-meta text-ink-500">{voiceWords.review}</p>
           ) : null}
         </form>

@@ -137,18 +137,17 @@ function Conversation({ demo }: { demo: DemoSession }) {
           <Ground tone="wash" bleed className="py-6">
             <fieldset id="demo-answer-choices" tabIndex={-1} className="min-w-0 border-0 p-0">
               <legend><Label>Choose {name}’s answer</Label></legend>
-              <div className="mt-3 flex flex-col items-start gap-y-3">
+              <div className="mt-3 flex flex-col gap-y-2.5">
                 {runChoices(script, run).map((choice) => (
-                  <Button
+                  <button
                     type="button"
-                    variant="quiet"
                     key={choice.id}
                     data-testid={`demo-choice-${choice.id}`}
                     onClick={() => demo.chooseAnswer(choice)}
-                    className="justify-start text-left"
+                    className="min-h-11 w-full border-b-2 border-ink-400 bg-paper-1 px-4 py-3 text-left transition-colors hover:border-ink-900"
                   >
-                    {choice.text}
-                  </Button>
+                    <Verbatim as="span" size="prose" className="text-ink-900">{choice.text}</Verbatim>
+                  </button>
                 ))}
               </div>
             </fieldset>
