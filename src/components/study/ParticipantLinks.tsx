@@ -42,9 +42,8 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
   const [said, setSaid] = useState<{ words: string; failed: boolean } | null>(null);
   const makeRef = useRef<HTMLButtonElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const madeRef = useRef<HTMLDivElement>(null);
   const saidRef = useRef<HTMLParagraphElement>(null);
-  const focusNext = useFocusNext((to: 'make' | 'name' | 'made' | 'said') => ({ make: makeRef, name: nameRef, made: madeRef, said: saidRef })[to].current);
+  const focusNext = useFocusNext((to: 'make' | 'name' | 'said') => ({ make: makeRef, name: nameRef, said: saidRef })[to].current);
 
   const start = () => {
     setSaid(null);
@@ -67,7 +66,6 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       setExpiry('never');
       setSaid(null);
       setForm(null);
-      focusNext('made');
       setMade({ link: reply.link, url: reply.url });
       return;
     }
@@ -99,7 +97,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       {form ? (
         <form
           onSubmit={(event) => void make(event, form.fallback)}
-          className="max-w-measure space-y-4 border-l-2 border-ink-900 py-1 pl-4 motion-safe:animate-settle"
+          className="max-w-measure space-y-4 py-1 motion-safe:animate-settle"
         >
           <Field label={S.links.name} hint={S.links.nameHint(form.fallback)}>
             <input
@@ -120,9 +118,13 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
       ) : null}
 
       {made ? (
-        <div ref={madeRef} tabIndex={-1} role="group" aria-label={S.links.made(made.link.label)}>
-          <LinkMade key={made.link.id} name={made.link.label} url={made.url} />
-        </div>
+        <LinkMade
+          key={made.link.id}
+          name={made.link.label}
+          url={made.url}
+          label={S.links.made(made.link.label)}
+          onDismiss={() => { focusNext('make'); setMade(null); }}
+        />
       ) : null}
 
       {said ? (

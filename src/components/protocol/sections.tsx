@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import { Button, Choice, ChoiceList, Facts, GroundChoice, Label, Section, Verbatim, type SectionFold } from '@/components/ui';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Choice, ChoiceList, Facts, Gap, GroundChoice, Label, Section, Verbatim, useAnnounce, useFocusNext, type SectionFold } from '@/components/ui';
 import { INTERVIEW_LANGUAGES, type InterviewLanguage, LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
 import { renderConsentPage, textIn } from '@/lib/protocol/consentPage';
 import { studyGround } from '@/lib/protocol/ground';
@@ -19,12 +19,12 @@ import { GUIDE_PROMPT_KINDS, type Code, type GuideItem, type LocalizedText, type
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
 import { INTERVIEWER_VOICE_MODES, VOICE_INPUT_MODES } from '@/types';
 import { BlockList } from './BlockList';
-import { useAnnounce } from '@/components/ui';
 import { AddMenu, LanguageSwitch, PasteTarget, Select, TextArea, TextField } from './controls';
 import type { SentenceOffer } from './draftStore';
 import { modelName, Models, oneModel } from './Models';
 import { ConsentPage, Preview, ThankYouPage } from './ParticipantPages';
-import { S } from './strings';
+import type { ConsentRow } from './ProtocolDocument';
+import { optionWords, S } from './strings';
 
 export type Change = (update: (draft: Protocol) => Protocol) => void;
 
@@ -72,13 +72,15 @@ function PreviewToggle({ title, language, children }: { title: string; language:
 export function NameField({ draft, change, canEdit }: Common) {
   if (!canEdit) return null;
   return (
-    <TextField
-      id="protocol-name"
-      label={S.about.name}
-      voice="words"
-      value={draft.name}
-      onChange={(name) => change((d) => ({ ...d, name }))}
-    />
+    <div className="max-w-[44rem]">
+      <TextField
+        id="protocol-name"
+        label={S.about.name}
+        voice="words"
+        value={draft.name}
+        onChange={(name) => change((d) => ({ ...d, name }))}
+      />
+    </div>
   );
 }
 
@@ -90,17 +92,81 @@ export function NameField({ draft, change, canEdit }: Common) {
 export function ColourField({ draft, change, canEdit, studyId }: Common & { studyId: string }) {
   if (!canEdit) return null;
   return (
-    <GroundChoice
-      legend={S.about.color}
-      value={studyGround(studyId, draft.ground)}
-      onChange={(ground) => change((d) => ({ ...d, ground }))}
-    />
+    <div className="max-w-[44rem]">
+      <GroundChoice
+        legend={S.about.color}
+        value={studyGround(studyId, draft.ground)}
+        onChange={(ground) => change((d) => ({ ...d, ground }))}
+      />
+    </div>
   );
 }
 
-export function ConsentSection({ draft, change, canEdit, list, language, setLanguage }: Common & {
+/** One short participant-facing consent text (page label or accept button): reads as a document row at rest, opens in place on click or "Show me". */
+function ConsentTextRow({ id, label, language, text, open, onOpen, onClose, onChange }: {
+  id: ConsentRow;
+  label: string;
+  language: InterviewLanguage;
+  text: LocalizedText;
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onChange: (words: string) => void;
+}) {
+  const tag = LANGUAGE_TAGS[language];
+  const shown = textIn(text, language);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const focusTrigger = useFocusNext((_to: 'trigger') => triggerRef.current);
+  const wasOpen = useRef(false);
+
+  useLayoutEffect(() => {
+    if (open && !wasOpen.current) {
+      document.getElementById(id)?.focus();
+    }
+    wasOpen.current = open;
+  }, [open, id]);
+
+  if (!open) {
+    return (
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={false}
+        onClick={onOpen}
+        className="-mx-3 block w-[calc(100%+1.5rem)] space-y-1 px-3 py-2 text-left transition-colors hover:bg-paper-2 focus-visible:outline-offset-[-3px]"
+      >
+        <Label className="block">{label}</Label>
+        {shown === null
+          ? <Gap lang="en">{S.consent.noText(language)}</Gap>
+          : <Verbatim as="span" lang={tag} size="prose" className="block text-ink-900">{shown}</Verbatim>}
+      </button>
+    );
+  }
+
+  return (
+    <div role="group" aria-label={label} className="my-2 border-l-[6px] border-ink-900 py-3 pl-3">
+      <div className="space-y-2">
+        <TextField
+          id={id}
+          label={label}
+          voice="words"
+          lang={tag}
+          value={text[language] ?? ''}
+          onChange={onChange}
+        />
+        <div className="flex justify-end">
+          <Button variant="text" onClick={() => { focusTrigger('trigger'); onClose(); }}>{S.actions.done}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ConsentSection({ draft, change, canEdit, list, language, setLanguage, activeRow, onActiveRow }: Common & {
   language: InterviewLanguage;
   setLanguage: (language: InterviewLanguage) => void;
+  activeRow: ConsentRow | null;
+  onActiveRow: (row: ConsentRow | null) => void;
 }) {
   const announce = useAnnounce();
   const { consent } = draft;
@@ -133,21 +199,25 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
     <Section id="consent" title={S.consent.title} intro={S.consent.intro} aside={preview}>
       <LanguageSwitch languages={draft.languages} value={language} onChange={setLanguage} />
       {canEdit ? (
-        <div className="space-y-4">
-          <TextField
+        <div className="space-y-1">
+          <ConsentTextRow
             id="consent-label"
             label={S.consent.label}
-            voice="words"
-            lang={tag}
-            value={consent.label[language] ?? ''}
+            language={language}
+            text={consent.label}
+            open={activeRow === 'consent-label'}
+            onOpen={() => onActiveRow('consent-label')}
+            onClose={() => onActiveRow(null)}
             onChange={(words) => change((d) => ({ ...d, consent: { ...d.consent, label: withText(d.consent.label, language, words) } }))}
           />
-          <TextField
+          <ConsentTextRow
             id="consent-accept"
             label={S.consent.accept}
-            voice="words"
-            lang={tag}
-            value={consent.acceptLabel[language] ?? ''}
+            language={language}
+            text={consent.acceptLabel}
+            open={activeRow === 'consent-accept'}
+            onOpen={() => onActiveRow('consent-accept')}
+            onClose={() => onActiveRow(null)}
             onChange={(words) => change((d) => ({ ...d, consent: { ...d.consent, acceptLabel: withText(d.consent.acceptLabel, language, words) } }))}
           />
         </div>
@@ -163,7 +233,7 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
         renderView={(block) => {
           const words = textIn(block.text, language);
           return words === null
-            ? <span className={muted}>{S.consent.noText(language)}</span>
+            ? <Gap lang="en">{S.consent.noText(language)}</Gap>
             : <Verbatim lang={tag} size="prose" className="whitespace-pre-wrap text-ink-900">{words}</Verbatim>;
         }}
         renderEditor={({ item, update }) => (
@@ -280,7 +350,7 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
   };
 
   return (
-    <Section id="guide" title={S.guide.title} intro={S.guide.intro}>
+    <Section id="guide" title={S.guide.title} intro={S.guide.intro} className="max-w-[44rem]">
       <BlockList
         name="guide"
         label={S.guide.title}
@@ -336,7 +406,7 @@ export function InstructionsSection({ draft, change, canEdit, list }: Common) {
     focus.onActive(draft.instructions.length);
   };
   return (
-    <Section id="instructions" title={S.instructions.title} intro={S.instructions.intro}>
+    <Section id="instructions" title={S.instructions.title} intro={S.instructions.intro} className="max-w-[44rem]">
       <BlockList
         name="instructions"
         label={S.instructions.title}
@@ -398,7 +468,6 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
           <TextField
             id="researcher-contact"
             label={S.thankYou.contact}
-            hint={S.thankYou.contactHint}
             value={draft.researcherContact ?? ''}
             onChange={(researcherContact) => change((d) => ({ ...d, researcherContact }))}
           />
@@ -406,7 +475,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
       ) : (
         <div className="space-y-2">
           {textIn(draft.thankYou, language) === null
-            ? <p className={muted}>{S.thankYou.noText(language)}</p>
+            ? <Gap lang="en">{S.thankYou.noText(language)}</Gap>
             : <Verbatim lang={tag} size="prose" className="whitespace-pre-wrap text-ink-900">{draft.thankYou[language]}</Verbatim>}
           {draft.researcherContact ? <p className={body}>{S.thankYou.contact}: {draft.researcherContact}</p> : null}
         </div>
@@ -418,7 +487,7 @@ export function ThankYouSection({ draft, change, canEdit, language, setLanguage 
 export function AboutSection({ draft, change, canEdit, list, fold }: Common & { fold: SectionFold }) {
   const focus = list('topics');
   return (
-    <Section id="about" title={S.about.title} intro={S.about.intro} fold={fold}>
+    <Section id="about" title={S.about.title} intro={S.about.intro} fold={fold} className="max-w-[44rem]">
       {canEdit ? (
         <>
           <TextArea id="research-question" label={S.about.researchQuestion} value={draft.researchQuestion} onChange={(researchQuestion) => change((d) => ({ ...d, researchQuestion }))} />
@@ -459,7 +528,7 @@ export function CodebookSection({ draft, change, canEdit, list, personId, fold }
   const codebook = draft.reading.codebook;
   const setCodebook = (next: Code[]) => change((d) => ({ ...d, reading: { ...d.reading, codebook: next } }));
   return (
-    <Section id="codebook" title={S.codebook.title} intro={S.codebook.intro} fold={fold}>
+    <Section id="codebook" title={S.codebook.title} intro={S.codebook.intro} fold={fold} className="max-w-[44rem]">
       {codebook.length === 0 ? <p className={muted}>{S.codebook.empty}</p> : null}
       <BlockList
         name="codebook"
@@ -577,16 +646,16 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
 
   if (!canEdit) {
     return (
-      <Section id="settings" title={s.title} fold={fold}>
+      <Section id="settings" title={s.title} fold={fold} className="max-w-[44rem]">
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
           <dt><Label>{s.languages}</Label></dt><dd className={body}>{draft.languages.map(languageName).join(', ')}</dd>
         </dl>
         <Models draft={draft} change={change} canEdit={false} />
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
-          <dt><Label>{s.reasoning}</Label></dt><dd className={body}>{s.reasoningLevel[draft.conversationReasoning]}</dd>
-          <dt><Label>{s.voice}</Label></dt><dd className={body}>{s.voiceMode[draft.voice]}</dd>
-          <dt><Label>{s.interviewerVoice}</Label></dt><dd className={body}>{s.interviewerVoiceMode[draft.interviewerVoice ?? 'off']}</dd>
-          <dt><Label>{s.unfinished}</Label></dt><dd className={body}>{s.unfinishedMode[draft.unfinished]}</dd>
+          <dt><Label>{s.reasoning}</Label></dt><dd className={body}>{optionWords(s.reasoningLevel[draft.conversationReasoning])}</dd>
+          <dt><Label>{s.voice}</Label></dt><dd className={body}>{optionWords(s.voiceMode[draft.voice])}</dd>
+          <dt><Label>{s.interviewerVoice}</Label></dt><dd className={body}>{optionWords(s.interviewerVoiceMode[draft.interviewerVoice ?? 'off'])}</dd>
+          <dt><Label>{s.unfinished}</Label></dt><dd className={body}>{optionWords(s.unfinishedMode[draft.unfinished])}</dd>
           <dt><Label>{s.focus}</Label></dt><dd className={`whitespace-pre-wrap ${body}`}>{draft.reading.focus}</dd>
           <dt><Label>{s.readingLanguage}</Label></dt><dd className={body}>{languageName(draft.reading.language)}</dd>
         </dl>
@@ -595,7 +664,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
   }
 
   return (
-    <Section id="settings" title={s.title} fold={fold}>
+    <Section id="settings" title={s.title} fold={fold} className="max-w-[44rem]">
       <div className="space-y-2">
         <h3 className="font-sans text-body font-semibold text-ink-900">{s.languages}</h3>
         <p className={muted}>{s.languagesIntro}</p>
@@ -604,7 +673,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
           label={s.languages}
           items={draft.languages}
           onChange={(languages) => change((d) => ({ ...d, languages: languages as Protocol['languages'] }))}
-          canEdit
+          canEdit={draft.languages.length > 1}
           canRemove={draft.languages.length > 1}
           {...focus}
           describe={(language) => languageName(language)}
@@ -635,10 +704,10 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
 
       <Models draft={draft} change={change} canEdit />
 
-      <Choice
+      <ChoiceList
         legend={s.reasoning}
         value={draft.conversationReasoning}
-        options={REASONING_EFFORTS.map((effort) => ({ value: effort, label: s.reasoningLevel[effort] }))}
+        groups={[{ options: REASONING_EFFORTS.map((effort) => ({ value: effort, ...s.reasoningLevel[effort] })) }]}
         onChange={(conversationReasoning) => change((d) => ({ ...d, conversationReasoning }))}
       />
 
@@ -646,7 +715,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         <ChoiceList
           legend={s.voice}
           value={draft.voice}
-          groups={[{ options: voiceModes.map((mode) => ({ value: mode, label: s.voiceMode[mode] })) }]}
+          groups={[{ options: voiceModes.map((mode) => ({ value: mode, ...s.voiceMode[mode] })) }]}
           onChange={(voice) => change((d) => ({ ...d, voice }))}
         />
         <SentenceOfferLine {...offerProps} setting="voice" />
@@ -656,7 +725,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         <ChoiceList
           legend={s.interviewerVoice}
           value={draft.interviewerVoice ?? 'off'}
-          groups={[{ options: INTERVIEWER_VOICE_MODES.map((mode) => ({ value: mode, label: s.interviewerVoiceMode[mode] })) }]}
+          groups={[{ options: INTERVIEWER_VOICE_MODES.map((mode) => ({ value: mode, ...s.interviewerVoiceMode[mode] })) }]}
           // Off is the absence of the setting, as a stored version reads it.
           onChange={(mode) => change(({ interviewerVoice: _previous, ...d }) => (mode === 'off' ? d : { ...d, interviewerVoice: mode }))}
         />
@@ -667,7 +736,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         <ChoiceList
           legend={s.unfinished}
           value={draft.unfinished}
-          groups={[{ options: (['discard', 'keep'] as const).map((mode) => ({ value: mode, label: s.unfinishedMode[mode] })) }]}
+          groups={[{ options: (['discard', 'keep'] as const).map((mode) => ({ value: mode, ...s.unfinishedMode[mode] })) }]}
           onChange={(unfinished) => change((d) => ({ ...d, unfinished }))}
         />
         <SentenceOfferLine {...offerProps} setting="unfinished" />
@@ -675,7 +744,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
 
       <div className="space-y-3">
         <h3 className="font-sans text-body font-semibold text-ink-900">{s.reading}</h3>
-        <TextArea id="reading-focus" label={s.focus} hint={s.focusHint} rows={4} value={draft.reading.focus} onChange={(focusText) => change((d) => ({ ...d, reading: { ...d.reading, focus: focusText } }))} />
+        <TextArea id="reading-focus" label={s.focus} rows={4} value={draft.reading.focus} onChange={(focusText) => change((d) => ({ ...d, reading: { ...d.reading, focus: focusText } }))} />
         <Select
           label={s.readingLanguage}
           value={draft.reading.language}

@@ -20,8 +20,8 @@ describe('what a saved version and a draft say differently', () => {
       voice: 'interface',
       lang: undefined,
       noun: undefined,
-      saved: [{ position: null, text: 'Spoken interviewer questions: Off: text only' }],
-      draft: [{ position: null, text: 'Spoken interviewer questions: Spoken aloud by an AI voice service' }],
+      saved: [{ position: null, text: 'Spoken interviewer questions: Off · Text only' }],
+      draft: [{ position: null, text: 'Spoken interviewer questions: AI voice service · Spoken aloud by the study’s AI provider' }],
     }]);
     expect(protocolDifferences(saved, { ...saved, interviewerVoice: 'off' })).toEqual([]);
   });

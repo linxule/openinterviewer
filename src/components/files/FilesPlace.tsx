@@ -7,7 +7,6 @@ import {
   Empty,
   Facts,
   Ground,
-  Label,
   Notice,
   Outcome,
   PageHeading,
@@ -80,6 +79,7 @@ export function FilesPlace({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [downloadOutcome, setDownloadOutcome] = useState<DownloadNotice | null>(null);
   const [consentError, setConsentError] = useState<string | null>(null);
+  const [consentOpen, setConsentOpen] = useState(false);
   const [viewedConsent, setViewedConsent] = useState<ViewedConsent | null>(null);
   const [deleted, setDeleted] = useState(false);
 
@@ -311,7 +311,7 @@ export function FilesPlace({
 
 
             <div className="space-y-6">
-              <Label>{S.studyFiles.formatsLabel}</Label>
+              <h3 className="font-sans text-body font-bold text-ink-900">{S.studyFiles.formatsLabel}</h3>
 
               <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
                 <div className="space-y-0.5">
@@ -516,7 +516,16 @@ export function FilesPlace({
           </div>
         </Section>
 
-        <Section id="consent-pages" title={S.consent.title} intro={S.consent.intro}>
+        <Section
+          id="consent-pages"
+          title={S.consent.title}
+          intro={S.consent.intro}
+          fold={{
+            open: consentOpen,
+            onToggle: () => setConsentOpen((was) => !was),
+            summary: S.consent.summary(shownRevisions.length),
+          }}
+        >
           {consentError ? (
             <Outcome ref={consentErrorRef} failed>
               {consentError}
@@ -633,24 +642,18 @@ export function FilesPlace({
         </Section>
 
         {isOwner ? (
-          <>
-            <Section
-              id="delete-study"
-              title={S.deleteStudy.title}
-              intro={S.deleteStudy.intro(totalInterviews)}
+          <Section id="delete-study" title={S.deleteStudy.title}>
+            <ConfirmInPlace
+              trigger={S.deleteStudy.trigger}
+              question={S.deleteStudy.question(frame.studyName, totalInterviews)}
+              confirm={S.deleteStudy.confirm}
+              cancel={S.deleteStudy.cancel}
+              tone="destructive"
+              onConfirm={handleDeleteStudy}
             >
-              <ConfirmInPlace
-                trigger={S.deleteStudy.trigger}
-                question={S.deleteStudy.question(frame.studyName, totalInterviews)}
-                confirm={S.deleteStudy.confirm}
-                cancel={S.deleteStudy.cancel}
-                tone="destructive"
-                onConfirm={handleDeleteStudy}
-              >
-                <p>{S.deleteStudy.consequence}</p>
-              </ConfirmInPlace>
-            </Section>
-          </>
+              <p>{S.deleteStudy.consequence}</p>
+            </ConfirmInPlace>
+          </Section>
         ) : null}
       </div>
     </StudyFrame>

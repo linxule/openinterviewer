@@ -70,7 +70,6 @@ export const S = {
 
   /** "3 in progress (2 on version 5, 1 on version 4)." In the order the store gives: newest version first. */
   inProgress: (open: number, byVersion: { revision: number; open: number }[]) => {
-    if (open === 0) return 'None in progress.';
     if (byVersion.length === 1) return `${open} in progress on version ${byVersion[0].revision}.`;
     return `${open} in progress (${byVersion.map((version) => `${version.open} on version ${version.revision}`).join(', ')}).`;
   },

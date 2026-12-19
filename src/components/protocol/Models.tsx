@@ -132,7 +132,7 @@ export function ModelPicker({ legend, value, onChoose, onDone }: {
               options={PROVIDER_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
               onChange={(provider) => onChoose({ provider, model: DEFAULT_MODEL_BY_PROVIDER[provider] })}
             />
-            <TextField mono label={S.models.otherId} hint={S.models.otherIdHint} value={value.model} onChange={(model) => onChoose({ ...value, model })} />
+            <TextField mono label={S.models.otherId} value={value.model} onChange={(model) => onChoose({ ...value, model })} />
           </div>
         ) : null}
       </ChoiceList>

@@ -10,6 +10,14 @@ import type { InterviewerVoiceMode, VoiceInputMode } from '@/types';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+export interface OptionCopy {
+  readonly label: string;
+  readonly description?: string;
+}
+
+export const optionWords = (option: OptionCopy): string =>
+  option.description ? `${option.label} · ${option.description}` : option.label;
+
 export const S = {
   heading: 'Protocol',
 
@@ -39,7 +47,6 @@ export const S = {
     unsaved: 'Unsaved changes',
     keptInTab: 'Unsaved changes · kept in this tab until you save',
     notKept: 'Unsaved changes · this browser could not keep a copy, so they are lost if you close the tab',
-    noChanges: 'No unsaved changes',
   },
 
   list: {
@@ -75,7 +82,6 @@ export const S = {
     other: 'A model not listed',
     otherProvider: 'Service',
     otherId: 'Model identifier',
-    otherIdHint: 'Exactly as the service names it.',
     unlisted: 'a model not in this list',
   },
 
@@ -153,7 +159,6 @@ export const S = {
     intro: 'What a participant reads when the interview ends.',
     field: 'Thank-you text',
     contact: 'Contact',
-    contactHint: 'Your address, shown on this page.',
     preview: 'What a participant reads at the end',
     noText: (language: InterviewLanguage) => `No ${languageName(language)} text yet`,
   },
@@ -188,9 +193,7 @@ export const S = {
       html: 'HTML prototype',
     },
     titleField: 'Title',
-    titleHint: 'Short name shown above the prototype.',
     taskField: 'Task (optional)',
-    taskHint: 'Shown above the prototype during the interview.',
     urlField: 'Web address',
     urlHint: 'Must begin with https:// and point to another site.',
     urlError: 'Enter an https:// address without sign-in details.',
@@ -230,7 +233,10 @@ export const S = {
     addLanguage: 'Add a language',
     chooseLanguage: 'Language to add',
     reasoning: 'Interviewer thinking',
-    reasoningLevel: { low: 'Briefly: quicker replies', medium: 'Longer: slower, more considered replies' },
+    reasoningLevel: {
+      low: { label: 'Briefly', description: 'Quicker replies' },
+      medium: { label: 'Longer', description: 'Slower, more considered replies' },
+    },
     reasoningShort: { low: 'brief thinking', medium: 'longer thinking' },
     voice: 'Speaking instead of typing',
     voiceShort: {
@@ -241,26 +247,26 @@ export const S = {
       device: 'speech turned into text on the computer',
     } satisfies Record<VoiceInputMode, string>,
     voiceMode: {
-      off: 'Off: participants type',
-      installation: 'Cloudflare turns speech into text',
-      provider: 'The study’s AI provider turns speech into text',
-      browser: 'The participant’s browser turns speech into text',
-      device: 'Speech is turned into text on the participant’s computer',
-    } satisfies Record<VoiceInputMode, string>,
+      off: { label: 'Off', description: 'Participants type' },
+      installation: { label: 'Cloudflare', description: 'Installation turns speech into text' },
+      provider: { label: 'Study’s AI provider', description: 'AI provider turns speech into text' },
+      browser: { label: 'Participant’s browser', description: 'Browser turns speech into text' },
+      device: { label: 'Participant’s computer', description: 'Speech stays on their computer' },
+    } satisfies Record<VoiceInputMode, OptionCopy>,
     interviewerVoice: 'Spoken interviewer questions',
     interviewerVoiceMode: {
-      off: 'Off: text only',
-      provider: 'Spoken aloud by an AI voice service',
-      device: 'Spoken aloud by the participant’s browser',
-    } satisfies Record<InterviewerVoiceMode, string>,
+      off: { label: 'Off', description: 'Text only' },
+      provider: { label: 'AI voice service', description: 'Spoken aloud by the study’s AI provider' },
+      device: { label: 'Participant’s browser', description: 'Spoken aloud on their computer' },
+    } satisfies Record<InterviewerVoiceMode, OptionCopy>,
     interviewerVoiceShort: {
       provider: 'questions spoken by an AI voice service',
       device: 'questions spoken by the browser',
     } satisfies Record<Exclude<InterviewerVoiceMode, 'off'>, string>,
     unfinished: 'Unfinished interviews',
     unfinishedMode: {
-      discard: 'Discard what was said if someone stops partway',
-      keep: 'Keep what they said, marked Unfinished',
+      discard: { label: 'Discard', description: 'Delete what was said if someone stops partway' },
+      keep: { label: 'Keep', description: 'Keep what they said, marked Unfinished' },
     },
     unfinishedShort: { discard: 'unfinished interviews discarded', keep: 'unfinished interviews kept' },
     sentence: 'The matching sentence for the consent page:',
@@ -268,7 +274,6 @@ export const S = {
     addedSentence: (index: number) => `Added as block ${index + 1}.`,
     reading: 'Reading',
     focus: 'Reading instructions',
-    focusHint: 'What a reading is asked to do with each interview.',
     readingLanguage: 'Reading language',
   },
 

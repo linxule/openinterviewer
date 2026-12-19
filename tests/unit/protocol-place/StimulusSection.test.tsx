@@ -119,6 +119,8 @@ describe('StimulusSection in the Protocol place', () => {
     const attachedOutcome = await within(stimulusRegion()).findByText('Attached triage-board.html.');
     expect(document.activeElement).toBe(attachedOutcome);
     expect(attachedOutcome.closest('[role="status"], [aria-live]')).toBeNull();
+    // Internal stimulusId (stim-...) is never exposed on screen (Law 4).
+    expect(within(stimulusRegion()).queryByText(/^stim-/)).toBeNull();
     // Blank title defaults from filename without extension.
     expect(within(stimulusRegion()).getByRole('textbox', { name: 'Title' })).toHaveValue('triage-board');
 

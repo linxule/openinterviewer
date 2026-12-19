@@ -7,7 +7,7 @@
 import { languageName, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { JOBS, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
 import { modelName } from '../Models';
-import { S } from '../strings';
+import { optionWords, S } from '../strings';
 
 export interface DifferenceLine {
   /** 1-based position in its list, or null for a setting. */
@@ -109,10 +109,10 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
       lines: [
         `${s.languages}: ${protocol.languages.map(languageName).join(', ')}`,
         ...JOBS.map((job) => S.models.one[job](`${modelName(protocol.models[job])} (${protocol.models[job].model})`)),
-        `${s.reasoning}: ${s.reasoningLevel[protocol.conversationReasoning]}`,
-        `${s.voice}: ${s.voiceMode[protocol.voice]}`,
-        `${s.interviewerVoice}: ${s.interviewerVoiceMode[protocol.interviewerVoice ?? 'off']}`,
-        `${s.unfinished}: ${s.unfinishedMode[protocol.unfinished]}`,
+        `${s.reasoning}: ${optionWords(s.reasoningLevel[protocol.conversationReasoning])}`,
+        `${s.voice}: ${optionWords(s.voiceMode[protocol.voice])}`,
+        `${s.interviewerVoice}: ${optionWords(s.interviewerVoiceMode[protocol.interviewerVoice ?? 'off'])}`,
+        `${s.unfinished}: ${optionWords(s.unfinishedMode[protocol.unfinished])}`,
         `${S.thankYou.contact}: ${protocol.researcherContact ?? ''}`,
         `${s.focus}: ${protocol.reading.focus}`,
         `${s.readingLanguage}: ${languageName(protocol.reading.language)}`,

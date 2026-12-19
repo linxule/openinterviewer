@@ -29,7 +29,7 @@ function Opened({ study, as }: { study: Study; as: FixtureRole }) {
 async function open(fixture: Fixture, as: FixtureRole = 'owner') {
   const study = memoryStudy(fixtureStudy(fixture, NOW).start);
   render(<Opened study={study} as={as} />);
-  await screen.findByText(/in progress/);
+  await screen.findByRole('region', { name: 'Participant links' });
   return study;
 }
 
@@ -59,7 +59,7 @@ describe('the Overview place', () => {
   it('opens on day 1 with no interview and no participant link, and says so', async () => {
     await open('day1');
     expect(screen.getByText('No interviews yet.')).toBeInTheDocument();
-    expect(screen.getByText('None in progress.')).toBeInTheDocument();
+    expect(screen.queryByText(/in progress/i)).not.toBeInTheDocument();
     expect(within(links()).getByText('No participant link yet.')).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Latest interviews' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End all interviews now' })).not.toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('the Overview place', () => {
 
     const report = await screen.findByText('Ended 4: 1 kept as unfinished, 3 deleted.');
     await waitFor(() => expect(report).toHaveFocus());
-    expect(screen.getByText('None in progress.')).toBeInTheDocument();
+    expect(screen.queryByText(/in progress/i)).not.toBeInTheDocument();
     expect(screen.getByText('42 interviews: 37 complete, 5 kept unfinished.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End all interviews now' })).not.toBeInTheDocument();
   });
@@ -176,6 +176,10 @@ describe('the Overview place', () => {
     expect(row).toHaveTextContent(/expires .+ · no interviews/);
     expect(row).not.toHaveTextContent(address);
     expect(within(links()).queryByText('No participant link yet.')).not.toBeInTheDocument();
+
+    fireEvent.click(within(made).getByRole('button', { name: 'Done' }));
+    expect(within(links()).queryByRole('group', { name: 'Link “Panel A” made' })).not.toBeInTheDocument();
+    expect(within(links()).getByRole('button', { name: 'Make a link' })).toHaveFocus();
   });
 
   it('names a link left unnamed by the day it was made', async () => {
@@ -209,7 +213,8 @@ describe('the Overview place', () => {
     // The one interview kept when the link was revoked came through it.
     expect(row()).toHaveTextContent(/revoked .+ · 32 interviews/);
     expect(within(row()).queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByText('None in progress.')).toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ in progress/)).not.toBeInTheDocument();
+    expect(screen.queryByText('None in progress.')).not.toBeInTheDocument();
   });
 
   it.each(FIXTURES.flatMap((fixture) => ROLES.map((role) => [fixture, role] as const)))(
@@ -294,8 +299,9 @@ describe('the Overview place', () => {
       expect(screen.getByText(/The study could not be read just now\. What is below is from the last time it could be read\./)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-      expect(await screen.findByText('None in progress.')).toBeInTheDocument();
-      expect(screen.queryByText(/The study could not be read just now/)).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(/The study could not be read just now/)).not.toBeInTheDocument());
+      expect(screen.queryByText(/^\d+ in progress/)).not.toBeInTheDocument();
+      expect(screen.queryByText('None in progress.')).not.toBeInTheDocument();
     });
 
     it('collects continuation pages for interviews and links, and refuses a non-advancing cursor', async () => {

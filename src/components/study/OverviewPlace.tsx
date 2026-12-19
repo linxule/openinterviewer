@@ -96,18 +96,14 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
   const [confirmed, setConfirmed] = useState<{ collecting: Collecting; since: StudyFound } | null>(null);
   const collecting = confirmed?.since === found ? confirmed.collecting : study.collecting;
 
-  // Until then the frame stands as the shell drew it; it is the same frame afterwards, so its heading keeps its place.
-  if (!data) return <StudyFrame {...frame}>{notice}</StudyFrame>;
-  const { inProgress, interviews } = data;
-
   const setCollecting = async (next: Collecting) => {
-    if (changing) return;
+    if (changing || !data) return;
     setChanging(true);
     const reply = await port.setCollecting({ studyId, collecting: next });
     setChanging(false);
     if (reply.status === 'set') {
       setConfirmed({ collecting: next, since: found });
-      const words = next === 'paused' ? S.collecting.paused(inProgress.open) : S.collecting.resumed;
+      const words = next === 'paused' ? S.collecting.paused(data.inProgress.open) : S.collecting.resumed;
       setCollectingOutcome({ words, failed: false });
     } else {
       setCollectingOutcome({ words: S.refused[reply.status], failed: true });
@@ -125,6 +121,22 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
       : { words: S.refused[reply.status], failed: true });
   };
 
+  // Until then the frame stands as the shell drew it; it is the same frame afterwards, so its heading keeps its place.
+  const frameActions = canEdit ? (
+    <Button type="button" disabled={!data} pending={changing} onClick={() => void setCollecting(collecting === 'open' ? 'paused' : 'open')}>
+      {collecting === 'open' ? S.collecting.pause : S.collecting.resume}
+    </Button>
+  ) : undefined;
+
+  if (!data) {
+    return (
+      <StudyFrame {...frame} state={S.state[collecting]} actions={frameActions}>
+        {notice}
+      </StudyFrame>
+    );
+  }
+  const { inProgress, interviews } = data;
+
   const counts = { complete: 0, unfinished: 0, imported: 0, unknown: 0 };
   for (const interview of interviews) {
     if (interview.imported) counts.imported += 1;
@@ -141,11 +153,7 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
     <StudyFrame
       {...frame}
       state={S.state[collecting]}
-      actions={canEdit ? (
-        <Button type="button" pending={changing} onClick={() => void setCollecting(collecting === 'open' ? 'paused' : 'open')}>
-          {collecting === 'open' ? S.collecting.pause : S.collecting.resume}
-        </Button>
-      ) : undefined}
+      actions={frameActions}
     >
       <div className="max-w-[44rem] space-y-12">
         {notice}
@@ -153,7 +161,9 @@ function Shown({ frame, found, refresh, port, memos, data, setData, reread, noti
         <Ground tone="wash" className="space-y-3 p-6 font-sans sm:p-8">
           {collectingOutcome ? <Outcome ref={collectingOutcomeRef} failed={collectingOutcome.failed}>{collectingOutcome.words}</Outcome> : null}
           <p className="max-w-[24ch] text-balance text-heading text-ink-900 sm:text-title">{S.interviews(counts)}</p>
-          <p className="text-body font-medium text-ink-900 sm:text-heading">{S.inProgress(inProgress.open, inProgress.byRevision)}</p>
+          {inProgress.open > 0 ? (
+            <p className="text-body font-medium text-ink-900 sm:text-heading">{S.inProgress(inProgress.open, inProgress.byRevision)}</p>
+          ) : null}
           <VersionLine version={current.revision} by={saver ? saver.name ?? saver.email : 'upgrade'} at={current.createdAt} />
           {canEdit && inProgress.open > 0 ? (
             <div className="pt-2">

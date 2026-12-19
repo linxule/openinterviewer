@@ -9,7 +9,7 @@ import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
 import { clearDraft, readDraft, readUsedOffers, tabStorage, writeDraft, writeUsedOffers, type DraftKey, type SentenceOffer } from './draftStore';
 import { PracticeInterview } from './PracticeInterview';
 import { requestPracticeSpeech, requestPracticeTurn, type RequestPracticeSpeech, type RequestPracticeTurn } from './practiceApi';
-import { ProtocolDocument, useDocumentState, type DocumentState, type Folded } from './ProtocolDocument';
+import { ProtocolDocument, useDocumentState, type ConsentRow, type DocumentState, type Folded } from './ProtocolDocument';
 import type { Change } from './sections';
 import {
   fetchStudyStimulus,
@@ -79,12 +79,12 @@ function canonical(value: unknown): string {
 const when = (at: number) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
 
 /** Where a problem is, as the place's lists and fields name it, and the folded section that holds it. */
-function problemTarget(problem: ProtocolProblem): { target: { list: string; index: number } | { field: string }; section?: Folded } | null {
+function problemTarget(problem: ProtocolProblem): { target: { list: string; index: number } | { row: ConsentRow } | { field: string }; section?: Folded } | null {
   if (!('path' in problem)) return problem.kind === 'no-languages' ? { target: { list: 'languages', index: 0 }, section: 'settings' } : null;
   const [head, second, third] = problem.path;
   if (head === 'consent' && second === 'blocks' && typeof third === 'number') return { target: { list: 'consent', index: third } };
-  if (head === 'consent' && second === 'label') return { target: { field: 'consent-label' } };
-  if (head === 'consent' && second === 'acceptLabel') return { target: { field: 'consent-accept' } };
+  if (head === 'consent' && second === 'label') return { target: { row: 'consent-label' } };
+  if (head === 'consent' && second === 'acceptLabel') return { target: { row: 'consent-accept' } };
   if (head === 'thankYou') return { target: { field: 'thank-you-text' } };
   if (head === 'researcherContact') return { target: { field: 'researcher-contact' } };
   if ((head === 'guide' || head === 'instructions') && typeof second === 'number') return { target: { list: head, index: second } };
@@ -262,9 +262,18 @@ function Place({
       willRender = true;
     }
     const { target } = found;
-    if ('list' in target) state.setActive(target);
-    else if (willRender) focusField(target.field);
-    else document.getElementById(target.field)?.focus();
+    if ('list' in target) {
+      state.setActive(target);
+    } else if ('row' in target) {
+      const alreadyOpen = state.active !== null && 'row' in state.active && state.active.row === target.row;
+      if (!alreadyOpen) state.setActive(target);
+      else if (willRender) focusField(target.row);
+      else document.getElementById(target.row)?.focus();
+    } else if (willRender) {
+      focusField(target.field);
+    } else {
+      document.getElementById(target.field)?.focus();
+    }
   };
 
   const discard = () => {
@@ -434,10 +443,24 @@ function Place({
 
   const expected = notice?.kind === 'stale' ? notice.current.revision : base.number;
   const { by } = base;
-  const status = !dirty ? S.status.noChanges : kept === true ? S.status.keptInTab : kept === false ? S.status.notKept : S.status.unsaved;
+  const showActionBar = canEdit && (base.number === 0 || dirty || saving || savedMessage !== null);
+  const status = !dirty
+    ? (base.number === 0 ? S.version.notSaved : null)
+    : kept === true
+      ? S.status.keptInTab
+      : kept === false
+        ? S.status.notKept
+        : S.status.unsaved;
 
   return (
-    <StudyFrame {...frame} unsaved={frame.unsaved && base.number === 0} ground={shownGround}>
+    <StudyFrame
+      {...frame}
+      unsaved={frame.unsaved && base.number === 0}
+      ground={shownGround}
+      actions={canEdit && !viewingEarlier && !practice ? (
+        <Button onClick={tryIt}>{S.actions.tryIt}</Button>
+      ) : undefined}
+    >
       {viewingEarlier ? (
         <VersionView
           port={port}
@@ -513,12 +536,11 @@ function Place({
             <VersionsSection port={port} studyId={studyId} current={base.number} versionHref={versionHref} />
           </div>
 
-          {canEdit ? (
+          {showActionBar ? (
             <ActionBar className="mt-12" status={status} outcome={savedMessage}>
               {dirty && !saving && notice?.kind !== 'stale' ? (
                 <Button variant="text" onClick={discard}>{S.actions.discardChanges}</Button>
               ) : null}
-              <Button onClick={tryIt}>{S.actions.tryIt}</Button>
               {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
               {notice?.kind === 'stale' ? null : (
                 <Button variant="primary" disabled={!dirty} pending={saving && S.actions.saving} onClick={() => void save(base.number)}>
@@ -526,9 +548,7 @@ function Place({
                 </Button>
               )}
             </ActionBar>
-          ) : (
-            <div className="h-12" />
-          )}
+          ) : null}
         </div>
       )}
     </StudyFrame>

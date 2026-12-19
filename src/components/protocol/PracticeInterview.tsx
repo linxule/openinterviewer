@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Choice, Disclosure, Field, Ground, Notice, PaperFrame, Segment, Turn } from '@/components/ui';
 import { STIMULUS_VIEW_WORDS, StimulusFrame } from '@/components/participant/StimulusFrame';
 import { cn } from '@/lib/cn';
@@ -60,7 +60,7 @@ export function PracticeInterview({
   const heading = useRef<HTMLParagraphElement>(null);
   const messages = messagesFor(language);
 
-  useEffect(() => { heading.current?.focus(); }, []);
+  useLayoutEffect(() => { heading.current?.focus(); }, []);
 
   const recordMilestone = useCallback((event: StimulusMilestoneEvent) => {
     stimulusEvents.current = appendBoundedStimulusEvent(stimulusEvents.current, event);

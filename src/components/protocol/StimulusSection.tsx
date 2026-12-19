@@ -158,7 +158,7 @@ export function StimulusSection({
   if (!canEdit) {
     const stimulus = draft.stimulus;
     return (
-      <Section id="stimulus" title={s.title} fold={fold}>
+      <Section id="stimulus" title={s.title} fold={fold} className="max-w-[44rem]">
         {!stimulus ? (
           <p className={muted}>{s.none}</p>
         ) : (
@@ -308,7 +308,7 @@ export function StimulusSection({
     : undefined;
 
   return (
-    <Section id="stimulus" title={s.title} intro={s.intro} fold={fold}>
+    <Section id="stimulus" title={s.title} intro={s.intro} fold={fold} className="max-w-[44rem]">
       <Choice
         legend={s.mode}
         value={mode}
@@ -321,14 +321,12 @@ export function StimulusSection({
           <TextField
             id="stimulus-title"
             label={s.titleField}
-            hint={s.titleHint}
             value={stimulus.title}
             onChange={(title) => setStimulus((current) => ({ ...current, title }))}
           />
           <TextArea
             id="stimulus-task"
             label={s.taskField}
-            hint={s.taskHint}
             voice="words"
             rows={2}
             value={stimulus.task}
@@ -366,7 +364,6 @@ export function StimulusSection({
                   <Facts
                     items={[
                       attachedFileName ?? s.modeOption.html,
-                      <Coordinate key="id">{stimulus.source.stimulusId}</Coordinate>,
                       <Coordinate key="sha">{s.storedFact(stimulus.source.sha256)}</Coordinate>,
                     ]}
                   />
