@@ -98,6 +98,7 @@ export const S = {
 
   copy: {
     heading: 'Copy a study',
+    summary: 'Start a new study from an existing study’s latest protocol.',
     intro: 'Start a new study in any project you can edit from the latest version’s consent page, guide, instructions, models and codebook. Interviews, links, readings and memos are not copied.',
     noStudies: 'No existing study is open to your account to copy yet.',
     noWritableProject: 'Create or join a project with edit access before copying a study.',
@@ -115,7 +116,6 @@ export const S = {
     heading: 'Installation owners',
     intro: 'Installation owners can create projects, manage this page, and assign a new project owner when someone leaves.',
     listLabel: 'Installation owners',
-    lastOwnerNote: 'At least one installation owner is kept.',
     removeTrigger: 'Remove',
     removeQuestion: (person: string) => `Remove ${person} as an installation owner?`,
     removeConsequence: 'They keep their membership in any project they already belong to, and lose access to Installation and creating new projects.',
@@ -127,6 +127,7 @@ export const S = {
     addHeading: 'Add an installation owner',
     emailLabel: 'Email address',
     addSubmit: 'Add installation owner',
+    addCancel: 'Cancel',
     adding: 'Adding…',
     addedOutcome: (email: string) => `Added ${email} as an installation owner.`,
   },

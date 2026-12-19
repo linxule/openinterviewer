@@ -39,6 +39,7 @@ export async function projectsJourney(
   // Open the project page: invite a colleague with edit access, verify they see the study.
   await page.goto(`/projects/${first.projectId}`);
   await expect(page.getByRole('heading', { name: first.projectName, level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Add a person', exact: true }).click();
   await page.getByLabel('Email address', { exact: true }).fill(EDITOR_EMAIL);
   await page.getByRole('button', { name: 'Add person', exact: true }).click();
   await expect(page.getByText(new RegExp(`Send ${EDITOR_EMAIL} this address`))).toBeVisible();
@@ -51,6 +52,7 @@ export async function projectsJourney(
   await editorContext.close();
 
   // Rename project 1.
+  await page.getByRole('button', { name: 'Show Project settings', exact: true }).click();
   await page.getByLabel('Project name', { exact: true }).fill(renamed);
   await page.getByRole('button', { name: 'Save name', exact: true }).click();
   await expect(page.getByRole('heading', { name: renamed, level: 1 })).toBeVisible();

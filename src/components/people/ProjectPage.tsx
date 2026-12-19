@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { exportUrlFor } from '@/components/files/port';
 import { useMe } from '@/components/shell/me';
@@ -11,16 +10,15 @@ import {
   Button,
   Choice,
   ConfirmInPlace,
-  CONTROL,
   Empty,
   Facts,
   Field,
+  LinkMade,
   Notice,
   Outcome,
   PageHeading,
   PersonLine,
   QUIET_LINK,
-  Register,
   ROLE_WORDS,
   Section,
   Shelf,
@@ -31,7 +29,6 @@ import {
   useFocusNext,
   useRowName,
 } from '@/components/ui';
-import { cn } from '@/lib/cn';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import type { ProjectView, StudySummary } from '@/lib/storage/methods';
 import type { PeoplePort } from './port';
@@ -155,7 +152,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
 
   const [peopleOutcome, setPeopleOutcome] = useState<string | null>(null);
   const [invited, setInvited] = useState<{ email: string; url: string } | null>(null);
-  const [copyStatus, setCopyStatus] = useState('');
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [handoverOutcome, setHandoverOutcome] = useState<string | null>(null);
   const [recoveryOutcome, setRecoveryOutcome] = useState<string | null>(null);
   const [settingsOutcome, setSettingsOutcome] = useState<string | null>(null);
@@ -174,14 +172,13 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
   const [moveDestinationId, setMoveDestinationId] = useState('');
 
   const inviteEmailId = useId();
-  const inviteUrlId = useId();
   const successorFieldId = useId();
   const recoveryFieldId = useId();
   const renameFieldId = useId();
 
   const terminalRef = useRef<HTMLParagraphElement>(null);
   const peopleOutcomeRef = useRef<HTMLParagraphElement>(null);
-  const inviteBoxRef = useRef<HTMLDivElement>(null);
+  const inviteTriggerRef = useRef<HTMLButtonElement>(null);
   const inviteInputRef = useRef<HTMLInputElement>(null);
   const handoverOutcomeRef = useRef<HTMLParagraphElement>(null);
   const recoveryOutcomeRef = useRef<HTMLParagraphElement>(null);
@@ -192,7 +189,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
   type FocusTarget =
     | 'terminal'
     | 'people-outcome'
-    | 'invite-box'
+    | 'invite-trigger'
     | 'invite-input'
     | 'handover-outcome'
     | 'recovery-outcome'
@@ -206,8 +203,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
         return terminalRef.current;
       case 'people-outcome':
         return peopleOutcomeRef.current;
-      case 'invite-box':
-        return inviteBoxRef.current;
+      case 'invite-trigger':
+        return inviteTriggerRef.current;
       case 'invite-input':
         return inviteInputRef.current;
       case 'handover-outcome':
@@ -353,7 +350,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
     return (
       <>
         <PageHeading title={S.projectFallbackHeading} />
-        <div className="mt-7 max-w-measure space-y-3 border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle">
+        <div className="mt-7 max-w-measure space-y-3 font-sans">
           <Outcome ref={terminalRef}>
             {terminal}
           </Outcome>
@@ -423,13 +420,21 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
 
   const headerFacts = [
     role === 'owner'
-      ? ROLE_WORDS.owner
+      ? null
       : project.owner
         ? S.ownerFact(personLabel(project.owner))
         : S.noOwnerFact,
     role === 'read' ? S.canReadProject : null,
     role === null ? S.notMemberFact : null,
   ];
+
+  const closeInvite = () => {
+    focusNext('invite-trigger');
+    setInviteOpen(false);
+    setInviteEmail('');
+    setInviteRole('write');
+    setPageError(null);
+  };
 
   const handleInvite = async (event: FormEvent) => {
     event.preventDefault();
@@ -462,8 +467,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
     setState({ ...state, members: nextMembers });
     if (!selectedSuccessorId) setSelectedSuccessorId(reply.person.id);
     setInviteEmail('');
-    setCopyStatus('');
-    focusNext('invite-box');
+    setInviteRole('write');
+    setInviteOpen(false);
     setInvited({
       email: reply.person.email,
       url: projectAddress(project.id, origin),
@@ -682,14 +687,14 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
     });
   };
 
-  const copyInviteUrl = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopyStatus(S.people.copied);
-    } catch {
-      setCopyStatus(S.people.copyFailed);
-    }
-  };
+  const settingsSummary = [
+    S.settings.summaryRename,
+    studies.length > 0 && writableDestinations.length > 0 ? S.settings.summaryMove : null,
+    nonOwnerMembers.length > 0 ? S.settings.summaryHandover : null,
+    studies.length === 0 ? S.settings.summaryDelete : null,
+  ]
+    .filter((item) => item !== null)
+    .join(' · ');
 
   const newStudyAction = canEdit ? (
     <TextLink
@@ -715,9 +720,11 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
           ) : undefined
         }
       />
-      <p className="mt-2 font-sans">
-        <Facts items={headerFacts} />
-      </p>
+      {headerFacts.some((fact) => fact !== null) ? (
+        <p className="mt-2 font-sans">
+          <Facts items={headerFacts} />
+        </p>
+      ) : null}
 
       <div className="mt-8 space-y-8 font-sans">
 
@@ -763,65 +770,31 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
           ) : (
             <Empty action={newStudyAction}>{S.studies.empty}</Empty>
           )}
-          {studiesOutcome ? (
-            <Outcome ref={studiesOutcomeRef}>
-              {studiesOutcome}
-            </Outcome>
-          ) : null}
-          {isOwner && studies.length > 0 && writableDestinations.length > 0 ? (() => {
-            const selectedStudy = studies.find((candidate) => candidate.id === studyToMoveId) ?? studies[0];
-            const selectedDestination =
-              writableDestinations.find((candidate) => candidate.id === moveDestinationId)
-              ?? writableDestinations[0];
-            if (!selectedStudy || !selectedDestination) return null;
-            return (
-              <div className="flex max-w-measure flex-wrap items-end gap-3 pt-2">
-                {studies.length > 1 ? (
-                  <Field label="Study">
-                    <select
-                      value={selectedStudy.id}
-                      onChange={(event) => setStudyToMoveId(event.target.value)}
-                    >
-                      {studies.map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>
-                          {candidate.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                ) : null}
-                {writableDestinations.length > 1 ? (
-                  <Field label={S.studies.moveDestination}>
-                    <select
-                      value={selectedDestination.id}
-                      onChange={(event) => setMoveDestinationId(event.target.value)}
-                    >
-                      {writableDestinations.map((dest) => (
-                        <option key={dest.id} value={dest.id}>
-                          {dest.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                ) : null}
-                <ConfirmInPlace
-                  trigger={S.studies.moveTrigger}
-                  question={S.studies.moveQuestion(selectedStudy.name, selectedDestination.name)}
-                  confirm={S.studies.moveConfirm}
-                  cancel={S.studies.moveCancel}
-                  tone="primary"
-                  onConfirm={() => handleMoveStudy(selectedStudy, selectedDestination.id)}
-                >
-                  {S.studies.moveConsequence(selectedDestination.name)}
-                </ConfirmInPlace>
-              </div>
-            );
-          })() : null}
         </Section>
       ) : null}
 
       {isMember ? (
-        <Section id="people" title={S.people.heading}>
+        <Section
+          id="people"
+          title={S.people.heading}
+          actions={
+            isOwner && !inviteOpen ? (
+              <Button
+                ref={inviteTriggerRef}
+                type="button"
+                variant="text"
+                onClick={() => {
+                  setInvited(null);
+                  setPageError(null);
+                  focusNext('invite-input');
+                  setInviteOpen(true);
+                }}
+              >
+                {S.people.inviteHeading}
+              </Button>
+            ) : undefined
+          }
+        >
           <ul aria-label={S.people.listLabel}>
             {members.map((member) => (
               <PersonLine
@@ -850,78 +823,60 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
             </Outcome>
           ) : null}
 
-          {isOwner ? (
-            <div className="pt-4">
-              <h3 className="text-body font-bold text-ink-900">{S.people.inviteHeading}</h3>
-              <form onSubmit={(event) => void handleInvite(event)} className="mt-3 max-w-measure space-y-4">
-                <Field label={S.people.emailLabel} htmlFor={inviteEmailId}>
-                  <input
-                    ref={inviteInputRef}
-                    type="email"
-                    value={inviteEmail}
-                    maxLength={320}
-                    autoComplete="off"
-                    onChange={(event) => {
-                      setInviteEmail(event.target.value);
-                      if (pageError) setPageError(null);
-                    }}
-                  />
-                </Field>
-                <Choice
-                  legend={S.people.roleLegend}
-                  value={inviteRole}
-                  options={ROLE_OPTIONS}
-                  onChange={setInviteRole}
+          {isOwner && inviteOpen ? (
+            <form
+              onSubmit={(event) => void handleInvite(event)}
+              className="max-w-measure space-y-4 pt-2"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !inviting) {
+                  event.stopPropagation();
+                  closeInvite();
+                }
+              }}
+            >
+              <Field label={S.people.emailLabel} htmlFor={inviteEmailId}>
+                <input
+                  ref={inviteInputRef}
+                  type="email"
+                  value={inviteEmail}
+                  maxLength={320}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setInviteEmail(event.target.value);
+                    if (pageError) setPageError(null);
+                  }}
                 />
+              </Field>
+              <Choice
+                legend={S.people.roleLegend}
+                value={inviteRole}
+                options={ROLE_OPTIONS}
+                onChange={setInviteRole}
+              />
+              <div className="flex flex-wrap gap-2">
                 <Button type="submit" variant="primary" disabled={inviteEmail.trim() === ''} pending={inviting && S.people.adding}>
                   {S.people.addSubmit}
                 </Button>
-              </form>
+                <Button type="button" disabled={inviting} onClick={closeInvite}>
+                  {S.people.cancel}
+                </Button>
+              </div>
+            </form>
+          ) : null}
 
-              {invited ? (
-                <div
-                  ref={inviteBoxRef}
-                  role="group"
-                  aria-labelledby={`${inviteUrlId}-sentence`}
-                  tabIndex={-1}
-                  className="mt-4 max-w-measure border-l-[6px] border-ink-900 py-1 pl-4 motion-safe:animate-settle"
-                >
-                  <p id={`${inviteUrlId}-sentence`} className="text-body font-semibold text-ink-900">
-                    {S.people.inviteSentCopy(invited.email, invited.url)}
-                  </p>
-                  <label htmlFor={inviteUrlId} className="sr-only">
-                    {S.people.inviteAddressLabel(invited.email)}
-                  </label>
-                  <input
-                    id={inviteUrlId}
-                    readOnly
-                    value={invited.url}
-                    onFocus={(event) => event.currentTarget.select()}
-                    className={cn(CONTROL, 'mt-3 w-full font-mono text-coord')}
-                  />
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="primary" onClick={() => void copyInviteUrl(invited.url)}>
-                      {S.people.copyAddress}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      onClick={() => {
-                        focusNext('invite-input');
-                        setInvited(null);
-                        setCopyStatus('');
-                      }}
-                    >
-                      {S.people.done}
-                    </Button>
-                    {copyStatus ? (
-                      <span role="status" className="text-meta text-ink-500">
-                        {copyStatus}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
+          {isOwner && invited ? (
+            <div className="mt-4">
+              <LinkMade
+                key={invited.email}
+                name={invited.email}
+                url={invited.url}
+                prompt={S.people.inviteSentCopy(invited.email)}
+                copyLabel={S.people.copyAddress}
+                onDismiss={() => {
+                  focusNext('invite-trigger');
+                  setInvited(null);
+                }}
+              />
             </div>
           ) : null}
 
@@ -931,39 +886,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
             </Outcome>
           ) : null}
 
-          {isOwner && nonOwnerMembers.length > 0 && chosenSuccessor ? (
-            <div className="max-w-measure space-y-3 pt-4">
-              <h3 className="text-body font-bold text-ink-900">{S.handover.heading}</h3>
-              <p className="text-body text-ink-700">{S.handover.intro}</p>
-              <Field label={S.handover.memberLabel} htmlFor={successorFieldId}>
-                <select
-                  value={chosenSuccessor.person.id}
-                  onChange={(event) => setSelectedSuccessorId(event.target.value)}
-                >
-                  {nonOwnerMembers.map((entry) => (
-                    <option key={entry.person.id} value={entry.person.id}>
-                      {personLabel(entry.person)} ({entry.person.email})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <ConfirmInPlace
-                trigger={S.handover.trigger}
-                question={S.handover.question(personLabel(chosenSuccessor.person), project.name)}
-                confirm={S.handover.confirm}
-                cancel={S.handover.cancel}
-                tone="primary"
-                onConfirm={handleTransferOwnership}
-              >
-                {S.handover.consequence}
-              </ConfirmInPlace>
-            </div>
-          ) : null}
-
-          <div className="pt-4">
-            {isOwner ? (
-              <p className="text-meta text-ink-500">{S.leave.ownerMustHandOver}</p>
-            ) : (
+          {!isOwner ? (
+            <div className="pt-4">
               <ConfirmInPlace
                 trigger={S.leave.trigger}
                 question={S.leave.question(project.name)}
@@ -974,8 +898,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
               >
                 {S.leave.consequence}
               </ConfirmInPlace>
-            )}
-          </div>
+            </div>
+          ) : null}
         </Section>
       ) : null}
 
@@ -1018,7 +942,15 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
       ) : null}
 
       {isOwner ? (
-        <Section id="settings" title={S.settings.heading}>
+        <Section
+          id="settings"
+          title={S.settings.heading}
+          fold={{
+            open: settingsOpen,
+            onToggle: () => setSettingsOpen((prev) => !prev),
+            summary: settingsSummary,
+          }}
+        >
           <form onSubmit={(event) => void handleRename(event)} className="max-w-measure space-y-3">
             <Field label={S.settings.nameLabel} htmlFor={renameFieldId}>
               <input
@@ -1049,8 +981,96 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
             </Outcome>
           ) : null}
 
-          <div className="pt-4">
-            {studies.length === 0 ? (
+          {studies.length > 0 && writableDestinations.length > 0 ? (() => {
+            const selectedStudy = studies.find((candidate) => candidate.id === studyToMoveId) ?? studies[0];
+            const selectedDestination =
+              writableDestinations.find((candidate) => candidate.id === moveDestinationId)
+              ?? writableDestinations[0];
+            if (!selectedStudy || !selectedDestination) return null;
+            return (
+              <div className="max-w-measure space-y-3 pt-4">
+                <h3 className="text-body font-bold text-ink-900">{S.studies.moveHeading}</h3>
+                <div className="flex flex-wrap items-end gap-3">
+                  {studies.length > 1 ? (
+                    <Field label="Study">
+                      <select
+                        value={selectedStudy.id}
+                        onChange={(event) => setStudyToMoveId(event.target.value)}
+                      >
+                        {studies.map((candidate) => (
+                          <option key={candidate.id} value={candidate.id}>
+                            {candidate.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  ) : null}
+                  {writableDestinations.length > 1 ? (
+                    <Field label={S.studies.moveDestination}>
+                      <select
+                        value={selectedDestination.id}
+                        onChange={(event) => setMoveDestinationId(event.target.value)}
+                      >
+                        {writableDestinations.map((dest) => (
+                          <option key={dest.id} value={dest.id}>
+                            {dest.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  ) : null}
+                  <ConfirmInPlace
+                    trigger={S.studies.moveTrigger}
+                    question={S.studies.moveQuestion(selectedStudy.name, selectedDestination.name)}
+                    confirm={S.studies.moveConfirm}
+                    cancel={S.studies.moveCancel}
+                    tone="primary"
+                    onConfirm={() => handleMoveStudy(selectedStudy, selectedDestination.id)}
+                  >
+                    {S.studies.moveConsequence(selectedDestination.name)}
+                  </ConfirmInPlace>
+                </div>
+              </div>
+            );
+          })() : null}
+
+          {studiesOutcome ? (
+            <Outcome ref={studiesOutcomeRef}>
+              {studiesOutcome}
+            </Outcome>
+          ) : null}
+
+          {nonOwnerMembers.length > 0 && chosenSuccessor ? (
+            <div className="max-w-measure space-y-3 pt-4">
+              <h3 className="text-body font-bold text-ink-900">{S.handover.heading}</h3>
+              <p className="text-body text-ink-700">{S.handover.intro}</p>
+              <Field label={S.handover.memberLabel} htmlFor={successorFieldId}>
+                <select
+                  value={chosenSuccessor.person.id}
+                  onChange={(event) => setSelectedSuccessorId(event.target.value)}
+                >
+                  {nonOwnerMembers.map((entry) => (
+                    <option key={entry.person.id} value={entry.person.id}>
+                      {personLabel(entry.person)} ({entry.person.email})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <ConfirmInPlace
+                trigger={S.handover.trigger}
+                question={S.handover.question(personLabel(chosenSuccessor.person), project.name)}
+                confirm={S.handover.confirm}
+                cancel={S.handover.cancel}
+                tone="primary"
+                onConfirm={handleTransferOwnership}
+              >
+                {S.handover.consequence}
+              </ConfirmInPlace>
+            </div>
+          ) : null}
+
+          {studies.length === 0 ? (
+            <div className="pt-4">
               <ConfirmInPlace
                 trigger={S.settings.deleteTrigger}
                 question={S.settings.deleteQuestion(project.name)}
@@ -1061,10 +1081,8 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
               >
                 {S.settings.deleteConsequence}
               </ConfirmInPlace>
-            ) : (
-              <p className="text-meta text-ink-500">{S.settings.deleteNotEmpty(studies.length)}</p>
-            )}
-          </div>
+            </div>
+          ) : null}
         </Section>
       ) : null}
       </div>

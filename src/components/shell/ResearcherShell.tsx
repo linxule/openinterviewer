@@ -5,7 +5,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FirstVisitNamePrompt } from '@/components/people/FirstVisitName';
 import { usePeoplePort } from '@/components/people/port';
 import { S as PeopleStrings } from '@/components/people/strings';
-import { Button, Field, Outcome, Page, ResearcherScope, Segment, Sheet, SkipLink, TEXT_LINK, TextLink, ThemeChoice, WordmarkLink, useFocusNext } from '@/components/ui';
+import { Button, Field, Outcome, Page, ResearcherScope, Segment, Sheet, SkipLink, TEXT_LINK, ThemeChoice, WordmarkLink, useFocusNext } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MAX_PERSON_NAME_CHARS, type Person } from '@/lib/people/types';
 import { MeProvider, useMe } from './me';
@@ -26,7 +26,7 @@ export default function ResearcherShell({ children }: { children: ReactNode }) {
         <SkipLink href="#researcher-main">{S.skip}</SkipLink>
         <TopBar />
         <main id="researcher-main">
-          <Page className="py-7 lg:py-10">
+          <Page className="py-7 has-[[data-study]]:py-0 lg:py-10">
             <FirstVisitNamePrompt />
             {children}
           </Page>
@@ -81,7 +81,7 @@ function TopBar() {
           ) : unknownEmail ? (
             <span className="min-w-0 truncate">{unknownEmail}</span>
           ) : null}
-          {me.status === 'signed-out' || !logoutUrl ? null : (
+          {person !== null || me.status === 'loading' || me.status === 'signed-out' || !logoutUrl ? null : (
             <a href={logoutUrl} className={cn(TEXT_LINK, 'shrink-0')}>
               {S.signOut}
             </a>
@@ -166,11 +166,6 @@ function AccountMenu({
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <p className="text-meta text-ink-700">{PeopleStrings.account.signedInAs(person.email)}</p>
           <div className="flex flex-wrap items-center gap-4 text-meta">
-            {person.installationOwner ? (
-              <TextLink href="/installation" onClick={onClose}>
-                {S.installation}
-              </TextLink>
-            ) : null}
             {logoutUrl ? (
               <a href={logoutUrl} className={TEXT_LINK}>
                 {S.signOut}

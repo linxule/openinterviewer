@@ -13,17 +13,20 @@ beforeEach(() => {
 });
 
 describe('the researcher shell', () => {
-  it('is a bar across the top: the way to Studies, who is signed in, Sign out and Night, and no other destination', async () => {
+  it('is a bar across the top: the way to Studies, who is signed in (with Sign out inside Account), and Night, with no duplicate destinations', async () => {
     const { container } = renderPage(<p>the page</p>, fixturePorts('three'));
     const bar = screen.getByRole('banner');
-    expect(await within(bar).findByText('Ana Silva')).toBeInTheDocument();
+    const accountTrigger = await within(bar).findByRole('button', { name: 'Ana Silva' });
     expect(within(bar).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['OpenInterviewer', '/studies'],
-      ['Sign out', SHELL_LOGOUT_URL],
     ]);
     expect(within(bar).getByRole('link', { name: 'OpenInterviewer' })).toHaveAttribute('aria-current', 'page');
-    expect(within(bar).getByRole('link', { name: 'Sign out' })).toHaveAttribute('href', SHELL_LOGOUT_URL);
+    expect(within(bar).queryByRole('link', { name: 'Sign out' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('navigation')).toHaveLength(1);
+
+    fireEvent.click(accountTrigger);
+    const accountRegion = screen.getByRole('region', { name: 'Account' });
+    expect(within(accountRegion).getByRole('link', { name: 'Sign out' })).toHaveAttribute('href', SHELL_LOGOUT_URL);
 
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#researcher-main');
     const main = screen.getByRole('main');
@@ -38,9 +41,19 @@ describe('the researcher shell', () => {
     expect(document.documentElement).not.toHaveAttribute('data-theme');
   });
 
-  it('shows Installation to an installation owner, and to nobody else', async () => {
+  it('keeps Sign out in the top bar when no registered person is loaded', async () => {
+    renderPage(<p>the page</p>, fixturePorts('stranger'));
+    const bar = screen.getByRole('banner');
+    expect(await within(bar).findByRole('link', { name: 'Sign out' })).toHaveAttribute('href', SHELL_LOGOUT_URL);
+  });
+
+  it('shows Installation once in the top bar to an installation owner, and to nobody else', async () => {
     const { unmount } = renderPage(null, fixturePorts('one', 'owner'));
-    expect(await screen.findByRole('link', { name: 'Installation' })).toHaveAttribute('href', '/installation');
+    const bar = screen.getByRole('banner');
+    expect(await within(bar).findByRole('link', { name: 'Installation' })).toHaveAttribute('href', '/installation');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Ana Silva' }));
+    const accountRegion = screen.getByRole('region', { name: 'Account' });
+    expect(within(accountRegion).queryByRole('link', { name: 'Installation' })).not.toBeInTheDocument();
     unmount();
 
     renderPage(null, fixturePorts('one', 'editor'));
