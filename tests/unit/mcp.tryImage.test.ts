@@ -72,6 +72,10 @@ async function toolText(name: string, args: Record<string, unknown>): Promise<Re
   return JSON.parse(result.content[0].text);
 }
 
+const PROTOCOL_WITH_STIMULUS = makeProtocol({
+  stimulus: { title: 'Checkout', task: 'Try it', source: { kind: 'html', stimulusId: 'stim-checkout', sha256: 'a'.repeat(64) } },
+});
+
 describe('/mcp tryStudy and oi.studies.try with stimulusImage', () => {
   it('passes stimulusImage to the multimodal interviewer call via call_operation("tryStudy")', async () => {
     const bodies: Array<Record<string, unknown>> = [];
@@ -82,7 +86,7 @@ describe('/mcp tryStudy and oi.studies.try with stimulusImage', () => {
     }));
     // Compile-time check that OperationContracts['tryStudy'] accepts stimulusImage.
     const input: OperationContracts['tryStudy']['input'] = {
-      protocol: makeProtocol(),
+      protocol: PROTOCOL_WITH_STIMULUS,
       language: 'en',
       turns: [],
       minutesSinceStart: 0,
@@ -110,7 +114,7 @@ describe('/mcp tryStudy and oi.studies.try with stimulusImage', () => {
     const out = await toolText('execute', {
       code: 'return await oi.studies.try(args);',
       args: {
-        protocol: makeProtocol(),
+        protocol: PROTOCOL_WITH_STIMULUS,
         language: 'en',
         turns: [],
         minutesSinceStart: 0,
@@ -121,6 +125,31 @@ describe('/mcp tryStudy and oi.studies.try with stimulusImage', () => {
     expect(out.result).toMatchObject({ status: 'reply' });
     expect(bodies).toHaveLength(1);
     expect(Array.isArray(bodies[0].input)).toBe(true);
+  });
+
+  it('omits stimulusImage when protocol.stimulus is absent', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      bodies.push(JSON.parse(await request.text()));
+      return Response.json(syntheticBody(gatewayProviderOf(request.url), interviewerReplyText('Tell me more.'), { model: 'gemini-served' }));
+    }));
+
+    const reply = await toolText('call_operation', {
+      operation: 'tryStudy',
+      input: {
+        protocol: makeProtocol(),
+        language: 'en',
+        turns: [],
+        minutesSinceStart: 0,
+        stimulusImage: { mediaType: 'image/png', data: PNG_DATA },
+      },
+    });
+
+    expect(reply.status).toBe('reply');
+    expect(bodies).toHaveLength(1);
+    expect(typeof bodies[0].input).toBe('string');
+    expect(bodies[0].input).not.toContain('STIMULUS SNAPSHOT');
   });
 
   it('returns status invalid for a malformed stimulusImage without charging budget or calling a provider', async () => {

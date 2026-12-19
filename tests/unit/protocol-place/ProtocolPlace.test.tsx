@@ -153,6 +153,24 @@ describe('the Protocol place', () => {
     expect(within(settings).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
   });
 
+  it('hides “The study’s AI provider turns speech into text” when the interviewer is Claude or OpenRouter, unless already selected', () => {
+    open();
+    unfold('Settings');
+    const settings = region('Settings');
+    const voiceLabel = 'The study’s AI provider turns speech into text';
+    expect(within(settings).getByRole('radio', { name: voiceLabel })).toBeInTheDocument();
+
+    fireEvent.click(within(settings).getByRole('button', { name: /^Change/ }));
+    fireEvent.click(within(within(settings).getByRole('group', { name: 'Anthropic Claude' })).getByRole('radio', { name: /Claude Sonnet 5\.5/ }));
+    expect(within(settings).queryByRole('radio', { name: voiceLabel })).toBeNull();
+
+    // If a study already has voice: 'provider' when switched to Claude, the active choice stays visible.
+    fireEvent.click(within(within(settings).getByRole('group', { name: 'Google Gemini' })).getByRole('radio', { name: /Gemini 3\.8 Flash/ }));
+    fireEvent.click(within(settings).getByRole('radio', { name: voiceLabel }));
+    fireEvent.click(within(within(settings).getByRole('group', { name: 'Anthropic Claude' })).getByRole('radio', { name: /Claude Sonnet 5\.5/ }));
+    expect(within(settings).getByRole('radio', { name: voiceLabel })).toBeChecked();
+  });
+
   it('has the interviewer’s questions spoken, offers the voice service’s sentence only for a voice service, and saves the choice', async () => {
     const { study } = open();
     unfold('Settings');

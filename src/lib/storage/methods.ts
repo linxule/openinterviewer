@@ -869,8 +869,14 @@ export type SessionStateReply = Reply<
   | NotFound
 >;
 
-/** Today's transcription budgets and checks, keyed by session. */
-export type AdmitTranscriptionInput = { sessionDigest: string; budget: Budget; now: number };
+/**
+ * Today's transcription budgets and checks, keyed by session.
+ * Deploy skew: `v8: true` marks a 6.6+ Worker that knows how to route `'provider'`
+ * transcription over AI Gateway; an older 6.5 Worker omits `v8`, so the DO fails
+ * closed with `unavailable` for `'provider'` sessions rather than misrouting audio
+ * to Workers AI, while still admitting `'installation'` sessions.
+ */
+export type AdmitTranscriptionInput = { sessionDigest: string; budget: Budget; now: number; v8?: boolean };
 export type AdmitTranscriptionReply = Reply<
   /** The language the session runs in, for the speech model. */
   | { status: 'admitted'; language: InterviewLanguage; mode?: 'installation' | 'provider'; interviewProvider?: AIProviderType }

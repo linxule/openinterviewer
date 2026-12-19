@@ -106,7 +106,7 @@ test('v6.6 HTML observation, consent sentences, 375px prototype pointing snapsho
   await expect(participant.getByText(/interactive artifact or prototype is shown alongside/i)).toBeVisible();
   await expect(participant.getByText(/Text you type into fields inside the prototype is not recorded/i)).toBeVisible();
   await participant.getByRole('button', { name: 'I consent — begin the interview', exact: true }).click();
-  await expect(participant.getByText(GREETING, { exact: true })).toBeVisible();
+  await expect(participant.getByRole('log').getByText(GREETING, { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(participant);
 
   // Spoken interviewer controls render and work cleanly; /p/api/speak hits gpt-audio-1.5 via AI Gateway.
@@ -119,6 +119,7 @@ test('v6.6 HTML observation, consent sentences, 375px prototype pointing snapsho
   }).toBe(1);
 
   await hearAgain.click();
+  await expect(participant.locator('p.sr-only[aria-live="polite"]')).toHaveText('');
   await mute.click();
   const unmute = participant.getByRole('button', { name: 'Unmute', exact: true });
   await expect(unmute).toBeVisible();
@@ -152,7 +153,7 @@ test('v6.6 HTML observation, consent sentences, 375px prototype pointing snapsho
   await expectNoHorizontalScroll(participant);
   await participant.getByLabel('Your response', { exact: true }).fill('I pointed at Continue checkout.');
   await participant.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(participant.getByText(FOLLOWUP, { exact: true })).toBeVisible();
+  await expect(participant.getByRole('log').getByText(FOLLOWUP, { exact: true })).toBeVisible();
   await expect(participant.getByText('Attached the pointed area to your next answer.', { exact: true })).toHaveCount(0);
 
   // Finish the interview cleanly.

@@ -180,15 +180,19 @@ export function PracticeInterview({
         ) : null}
 
         {stage !== 'consent' ? (
-          <div role="log" aria-live="polite" className="space-y-7">
-            {turns.map((turn, index) => (
-              <Turn key={index} speaker={turn.role}>
-                <span className="sr-only">{turn.role === 'interviewer' ? messages.interview.srInterviewer : messages.interview.srYou} </span>
-                <span className="whitespace-pre-wrap">{turn.text}</span>
-              </Turn>
-            ))}
-            {waiting ? <p className="font-sans text-meta text-ink-500" lang="en">{S.practice.waiting}</p> : null}
-          </div>
+          <>
+            {/* A question being spoken is not also announced: two voices at once help nobody. */}
+            <div role="log" aria-live={speech.speaking ? 'off' : 'polite'} className="space-y-7">
+              {turns.map((turn, index) => (
+                <Turn key={index} speaker={turn.role}>
+                  <span className="sr-only">{turn.role === 'interviewer' ? messages.interview.srInterviewer : messages.interview.srYou} </span>
+                  <span className="whitespace-pre-wrap">{turn.text}</span>
+                </Turn>
+              ))}
+              {waiting ? <p className="font-sans text-meta text-ink-500" lang="en">{S.practice.waiting}</p> : null}
+            </div>
+            <p className="sr-only" aria-live="polite">{speech.fallbackAnnouncement ?? ''}</p>
+          </>
         ) : null}
 
         {voiceMode !== 'off' && lastQuestion !== undefined ? (
@@ -285,7 +289,7 @@ export function PracticeInterview({
                 inlineHtml={stimulusHtml}
                 loadHtml={loadSavedStimulus}
                 onMilestone={recordMilestone}
-                onStimulusImage={keepImage}
+                onStimulusImage={protocol.stimulus.source.kind === 'html' ? keepImage : undefined}
                 pointedAttached={hasPendingImage}
               />
             </div>

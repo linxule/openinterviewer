@@ -45,6 +45,7 @@ export function useInterviewerSpeech(options: {
   const [playing, setPlaying] = useState(false);
   /** The newest question whose speech has ended, failed, been stopped or been declined. */
   const [handled, setHandled] = useState<number | null>(null);
+  const [fallbackAnnouncement, setFallbackAnnouncement] = useState<string | null>(null);
 
   const playback = useRef<Playback | null>(null);
   const audio = useRef<{ seq: number; blob: Blob } | null>(null);
@@ -89,7 +90,7 @@ export function useInterviewerSpeech(options: {
     return subscribeSpeechVoices(read);
   }, [mode, language]);
 
-  const play = useCallback((seq: number, text: string) => {
+  const play = useCallback((seq: number, text: string, automatic = false) => {
     halt();
     const { api: speechApi, handle: sessionHandle, voice: deviceVoice } = latest.current;
     let live = true;
@@ -108,10 +109,13 @@ export function useInterviewerSpeech(options: {
       current = { stop: () => { live = false; synth.cancel(); } };
       playback.current = current;
       setPlaying(true);
+      if (!automatic) setFallbackAnnouncement(null);
       synth.cancel();
       speakLocalChunks(synth, deviceVoice, text, {
         onEnd: settle,
-        onError: () => {
+        onError: (event) => {
+          if (!live || event.error === 'canceled' || event.error === 'interrupted') return;
+          if (automatic) setFallbackAnnouncement(text);
           settle();
           synth.cancel();
         },
@@ -139,10 +143,19 @@ export function useInterviewerSpeech(options: {
     void (async () => {
       let blob = audio.current?.seq === seq ? audio.current.blob : null;
       if (!blob) {
-        const reply = await (speechApi.speak?.(sessionHandle, seq, controller.signal) ?? Promise.resolve({ status: 'unreachable' as const }));
+        let reply: Awaited<ReturnType<NonNullable<ParticipantApi['speak']>>>;
+        try {
+          reply = await (speechApi.speak?.(sessionHandle, seq, controller.signal) ?? Promise.resolve({ status: 'unreachable' as const }));
+        } catch {
+          if (!live) return;
+          if (automatic) setFallbackAnnouncement(text);
+          settle();
+          return;
+        }
         if (!live) return;
         if (reply.status !== 'audio') {
           if (PERMANENT.includes(reply.status)) setRefused(true);
+          if (automatic) setFallbackAnnouncement(text);
           settle();
           return;
         }
@@ -152,16 +165,28 @@ export function useInterviewerSpeech(options: {
       url = URL.createObjectURL(blob);
       element = new Audio(url);
       element.onended = () => { release(); settle(); };
-      element.onerror = () => { release(); settle(); };
+      element.onerror = () => {
+        if (!live) return;
+        if (automatic) setFallbackAnnouncement(text);
+        release();
+        settle();
+      };
       try {
         await element.play();
+        if (live && !automatic) setFallbackAnnouncement(null);
       } catch {
         // The browser held back sound nobody asked for (mobile Safari): Hear it again, pressed, plays it.
+        if (!live) return;
+        if (automatic) setFallbackAnnouncement(text);
         release();
         settle();
       }
     })();
   }, [halt, markHandled, mode]);
+
+  useEffect(() => {
+    setFallbackAnnouncement(null);
+  }, [turnSeq]);
 
   // The newest question is spoken as it arrives, unless the participant has muted.
   useEffect(() => {
@@ -169,7 +194,7 @@ export function useInterviewerSpeech(options: {
     if (turnSeq === openedWith || started.current === turnSeq || handledSeq.current === turnSeq) return;
     started.current = turnSeq;
     if (muted) markHandled(turnSeq);
-    else play(turnSeq, turnText);
+    else play(turnSeq, turnText, true);
   }, [ready, turnSeq, turnText, muted, openedWith, play, markHandled]);
 
   useEffect(() => () => {
@@ -202,6 +227,8 @@ export function useInterviewerSpeech(options: {
     available: ready && turnSeq !== null,
     /** A question is being fetched, spoken, or about to be: the page does not read it out a second time. */
     speaking: playing || waiting,
+    /** Text for a polite live region when automatic playback of a new turn fails or is blocked. */
+    fallbackAnnouncement,
     muted,
     hearAgain,
     mute,

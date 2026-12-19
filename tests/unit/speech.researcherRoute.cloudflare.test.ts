@@ -122,7 +122,11 @@ describe('POST /api/studies/[id]/speak', () => {
     };
     expect(body.model).toBe('gpt-audio-1.5');
     expect(body.store).toBe(false);
-    expect(body.messages[1]).toEqual({ role: 'user', content: 'Une question à voix haute.' });
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: expect.stringContaining('not a conversational assistant'),
+    });
+    expect(body.messages[1]).toEqual({ role: 'user', content: '<verbatim>Une question à voix haute.</verbatim>' });
     expect(workspace.inputs('admitResearcherAiRequest')).toEqual([
       expect.objectContaining({ operation: 'greeting' }),
     ]);
@@ -168,6 +172,8 @@ describe('POST /api/studies/[id]/speak', () => {
   it.each([
     {},
     { text: '' },
+    { text: '   ' },
+    { text: '\n\t ' },
     { text: 'x'.repeat(4_001) },
     { text: 'ok', language: 'de' },
     { text: 'ok', provider: 'workers-ai' },

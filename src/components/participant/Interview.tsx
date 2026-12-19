@@ -172,6 +172,7 @@ function OpenInterview({ api, handle, open, conversation }: {
   const submit = () => {
     if (!canSend) return;
     atEnd.current = true;
+    speech.stop();
     send();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -219,6 +220,7 @@ function OpenInterview({ api, handle, open, conversation }: {
           <p role="status" className="font-sans text-meta text-ink-500">{turns.length === 0 ? messages.entry.loading : m.replying}</p>
         ) : null}
       </div>
+      <p className="sr-only" aria-live="polite">{speech.fallbackAnnouncement ?? ''}</p>
 
       {speech.available ? (
         <div className="flex flex-wrap items-center gap-x-5">
@@ -374,7 +376,7 @@ function OpenInterview({ api, handle, open, conversation }: {
             language={language}
             loadHtml={loadStimulusHtml}
             onMilestone={recordStimulusEvent}
-            onStimulusImage={recordStimulusImage}
+            onStimulusImage={page.stimulus.source.kind === 'html' ? recordStimulusImage : undefined}
             pointedAttached={hasPendingImage}
           />
         </aside>

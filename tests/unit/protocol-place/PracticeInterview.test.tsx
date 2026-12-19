@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PracticeInterview } from '@/components/protocol/PracticeInterview';
 import {
   requestPracticeSpeech,
@@ -165,6 +165,8 @@ describe('the practice interview with spoken questions', () => {
     await waitFor(() => expect(FakeAudio.made).toHaveLength(1));
     expect(requestSpeech).toHaveBeenCalledExactlyOnceWith({ studyId: STUDY_ID, text: 'Question 1', language: 'en', provider: 'gemini' });
     expect(FakeAudio.made[0].play).toHaveBeenCalledOnce();
+    expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'off');
+    expect(document.querySelector('p.sr-only[aria-live="polite"]')).toHaveTextContent('');
 
     // The same audio, started inside the press.
     fireEvent.click(screen.getByRole('button', { name: 'Hear it again' }));
@@ -192,16 +194,34 @@ describe('the practice interview with spoken questions', () => {
     expect(mute).toHaveAttribute('aria-pressed', 'false');
     next = { status: 'unavailable' };
     answer('And another thing.');
-    expect(await screen.findByText('Question 3')).toBeInTheDocument();
+    expect(await within(screen.getByRole('log')).findByText('Question 3')).toBeInTheDocument();
     expect(await screen.findByText('The question could not be spoken just now.')).toBeInTheDocument();
+    expect(document.querySelector('p.sr-only[aria-live="polite"]')).toHaveTextContent('Question 3');
+    expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'polite');
     expect(FakeAudio.made).toHaveLength(3);
 
     next = { status: 'audio', blob: new Blob(['audio'], { type: 'audio/mpeg' }) };
     fireEvent.click(screen.getByRole('button', { name: 'Hear it again' }));
     await waitFor(() => expect(FakeAudio.made).toHaveLength(4));
     expect(screen.queryByText('The question could not be spoken just now.')).toBeNull();
+    expect(document.querySelector('p.sr-only[aria-live="polite"]')).toHaveTextContent('');
     unmount();
     expect(FakeAudio.made[3].pause).toHaveBeenCalled();
+  });
+
+  it('populates the sr-only aria-live fallback when autoplay is rejected in PracticeInterview', async () => {
+    stubPlayer();
+    FakeAudio.made = [];
+    vi.stubGlobal('Audio', class extends FakeAudio {
+      override play = vi.fn(async () => { throw new DOMException('Blocked', 'NotAllowedError'); });
+    });
+    const requestSpeech = vi.fn<RequestPracticeSpeech>(async () => ({ status: 'audio', blob: new Blob(['audio'], { type: 'audio/mpeg' }) }));
+    practise(spokenBy('provider'), requestSpeech);
+
+    expect(await within(screen.getByRole('log')).findByText('Question 1')).toBeInTheDocument();
+    expect(await screen.findByText('The question could not be spoken just now.')).toBeInTheDocument();
+    expect(document.querySelector('p.sr-only[aria-live="polite"]')).toHaveTextContent('Question 1');
+    expect(screen.getByRole('log')).toHaveAttribute('aria-live', 'polite');
   });
 
   it('does not speak a reply that arrives after Finish', async () => {

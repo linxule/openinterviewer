@@ -485,8 +485,9 @@ function claimTurn(ws: WorkspaceContext, input: Methods.BeginTurnInput): { reply
     `INSERT INTO turn_attempts (session_digest, for_seq, attempt, claimed_at, outcome, request_id) VALUES (?, ?, ?, ?, 'pending', ?)`,
     sessionDigest, forSeq, attempt, now, requestId,
   );
+  const hasHtmlStimulus = protocol.stimulus?.source.kind === 'html';
   const validatedImage =
-    request.kind === 'answer' && request.stimulusImage !== undefined
+    hasHtmlStimulus && request.kind === 'answer' && request.stimulusImage !== undefined
       ? (validateStimulusImage(request.stimulusImage) ?? undefined)
       : undefined;
   return {
@@ -837,7 +838,12 @@ export const readParticipantStimulus: OpenStep<'readParticipantStimulus'> = asyn
 /** A transcription is admitted for an open session whose version takes voice through the installation or the interview provider. */
 export const admitTranscription: OpenStep<'admitTranscription'> = async (ws, input) => {
   try {
-    if (!isHex64(input?.sessionDigest) || !isValidCounterList(input.budget?.counters) || !isSafeTime(input.now)) return invalid;
+    if (
+      !isHex64(input?.sessionDigest)
+      || !isValidCounterList(input.budget?.counters)
+      || !isSafeTime(input.now)
+      || (input.v8 !== undefined && typeof input.v8 !== 'boolean')
+    ) return invalid;
     return ws.storage.transactionSync((): ObjectReply<'admitTranscription'> => {
       const held = holdFor(ws, METHODS.admitTranscription.operationClass);
       if (held) return held;
@@ -847,6 +853,7 @@ export const admitTranscription: OpenStep<'admitTranscription'> = async (ws, inp
       const protocol = readStoredRevision(ws, session.study_id, session.revision)?.protocol;
       if (!protocol) return unavailable;
       if (protocol.voice !== 'installation' && protocol.voice !== 'provider') return { status: 'not-offered' };
+      if (protocol.voice === 'provider' && input.v8 !== true) return unavailable;
       const charged = chargeBudgetWindows(ws, input.budget.counters, input.now);
       if (charged.status === 'corrupt') {
         logCorruptRecord('admitTranscription');

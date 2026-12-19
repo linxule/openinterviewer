@@ -522,12 +522,9 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         && protocol.stimulus !== undefined
         && protocol.stimulus !== null;
 
-      let missingV8 = false;
       try {
         const target = openStub();
-        if (typeof target.saveRevisionV8 !== 'function') {
-          missingV8 = true;
-        } else {
+        if (typeof target.saveRevisionV8 === 'function') {
           const result = await target.saveRevisionV8(input);
           if (acceptMethod('saveRevision', input)(result)) return result as MethodReply<'saveRevision'>;
           logRequestEvent({ event: 'workspace.store', operation: 'saveRevisionV8', reason: 'unknown-outcome' });
@@ -535,14 +532,14 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         }
       } catch (error) {
         if (!isMissingRpcMethod(error, 'saveRevisionV8')) return ambiguous;
-        missingV8 = true;
       }
 
-      if (!missingV8) return unavailable;
       if (needsV8) return unavailable;
       if (hasStimulus) return sendV8('saveRevision', 'saveRevisionV7', input);
       return send('saveRevision', input);
     },
+
+    admitTranscription: (input) => send('admitTranscription', { ...input, v8: true }),
 
     admitSpeech: (input) => send('admitSpeech', input),
 

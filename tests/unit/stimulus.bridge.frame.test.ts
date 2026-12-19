@@ -190,7 +190,7 @@ describe('automatic milestones', () => {
   });
 
   it('records a step for hash and history changes with the path only, never a query string', async () => {
-    const frame = openFrame(PAGE, { observeInteractions: true });
+    const frame = openFrame(`<nav>app cart review checkout done</nav>${PAGE}`, { observeInteractions: true });
     await frame.settled();
     frame.window.history.pushState({}, '', '/app/cart?coupon=SECRET-42#/review?email=jane@example.com');
     frame.later(1_000);
@@ -205,6 +205,30 @@ describe('automatic milestones', () => {
       'Moved to /app/checkout#/done',
     ]);
     expect(JSON.stringify(frame.posts)).not.toMatch(/SECRET|jane/);
+  });
+
+  it('redacts navigation hashes containing non-allowlisted words or numbers to "Moved to another view", while keeping static words', async () => {
+    const frame = openFrame(`<nav><a href="#/tasks">tasks</a></nav>${PAGE}`, { observeInteractions: true });
+    await frame.settled();
+    frame.window.history.pushState({}, '', '/srcdoc#/search/JaneDoeSecret');
+    frame.later(1_000);
+    frame.window.history.pushState({}, '', '/srcdoc#/user/994821');
+    frame.later(1_000);
+    frame.window.history.pushState({}, '', '/srcdoc#/');
+    frame.later(1_000);
+    frame.window.history.pushState({}, '', '/srcdoc#/tasks');
+    frame.later(1_000);
+    frame.window.history.pushState({}, '', '/srcdoc#/planner');
+    await frame.settled();
+
+    expect(frame.events().filter((event) => event.kind === 'step').map((event) => event.label)).toEqual([
+      'Moved to another view',
+      'Moved to another view',
+      'Moved to another view',
+      'Moved to #/tasks',
+      'Moved to #/planner',
+    ]);
+    expect(JSON.stringify(frame.posts)).not.toMatch(/JaneDoeSecret|994821/);
   });
 
   it('records a step when a dialog opens, named by its static heading', async () => {
@@ -515,6 +539,23 @@ describe('pointing', () => {
     none.click(none.document.getElementById('save')!);
     expect(none.posts.at(-1)).toEqual({ openinterviewer: 'stimulus-pick-cancelled' });
     expect(none.posts.map((post) => post.openinterviewer)).not.toContain('stimulus-image');
+  });
+
+  it('rejects failed canvas data URLs ("data:,") or empty payloads instead of sending an invalid PNG', async () => {
+    const emptyPng = openFrame(PAGE, { pointing: true }, { toDataURL: () => 'data:,' });
+    await emptyPng.settled();
+    emptyPng.tell(pick);
+    emptyPng.click(emptyPng.document.getElementById('save')!);
+    expect(emptyPng.posts.at(-1)).toEqual({ openinterviewer: 'stimulus-pick-cancelled' });
+    expect(emptyPng.posts.map((post) => post.openinterviewer)).not.toContain('stimulus-image');
+
+    const fallbackToJpeg = openFrame(PAGE, { pointing: true }, {
+      toDataURL: (type) => (type === 'image/png' ? 'data:image/png;base64,' : JPEG),
+    });
+    await fallbackToJpeg.settled();
+    fallbackToJpeg.tell(pick);
+    fallbackToJpeg.click(fallbackToJpeg.document.getElementById('save')!);
+    expect(fallbackToJpeg.posts.at(-1)).toMatchObject({ openinterviewer: 'stimulus-image', mediaType: 'image/jpeg' });
   });
 
   it('scales the view down to fit 960 by 720', async () => {

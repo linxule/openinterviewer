@@ -121,9 +121,12 @@ describe('Try it with stimulusImage', () => {
 });
 
 describe('validateTryDraft stimulusImage validation', () => {
-  it('returns validated stimulusImage on valid input and { status: invalid } on malformed input', () => {
+  it('returns validated stimulusImage when stimulus is configured, omits it when absent, and returns { status: invalid } on malformed input', () => {
+    const withStimulus = makeProtocol({
+      stimulus: { title: 'Proto', task: 'Click', source: { kind: 'url', url: 'https://example.test' } },
+    });
     const ok = validateTryDraft({
-      protocol: makeProtocol(),
+      protocol: withStimulus,
       language: 'en',
       turns: [],
       minutesSinceStart: 0,
@@ -133,6 +136,18 @@ describe('validateTryDraft stimulusImage validation', () => {
       ok: true,
       value: expect.objectContaining({ stimulusImage: { mediaType: 'image/png', data: PNG_DATA } }),
     });
+
+    const withoutStimulus = validateTryDraft({
+      protocol: makeProtocol(),
+      language: 'en',
+      turns: [],
+      minutesSinceStart: 0,
+      stimulusImage: { mediaType: 'image/png', data: PNG_DATA },
+    });
+    expect(withoutStimulus.ok).toBe(true);
+    if (withoutStimulus.ok) {
+      expect(withoutStimulus.value.stimulusImage).toBeUndefined();
+    }
 
     const bad = validateTryDraft({
       protocol: makeProtocol(),

@@ -24,8 +24,12 @@ export interface PracticeSpeechControls {
   /** False where nothing can be spoken: the setting is off, or the browser has no voice of its own for the language. */
   available: boolean;
   muted: boolean;
+  /** A question is being fetched or spoken: the page does not read it out a second time. */
+  speaking: boolean;
   /** The last question asked for could not be spoken. */
   failed: boolean;
+  /** Text for a polite live region when automatic playback of a new turn fails or is blocked. */
+  fallbackAnnouncement: string | null;
   /** A question as it arrives: spoken unless muted. */
   speakNew: (text: string) => void;
   /** A question the person asks to hear: spoken whether or not new questions are muted. */
@@ -41,7 +45,9 @@ export function usePracticeSpeech({ mode, language, request }: {
   request: (text: string) => Promise<PracticeSpeech>;
 }): PracticeSpeechControls {
   const [muted, setMuted] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [fallbackAnnouncement, setFallbackAnnouncement] = useState<string | null>(null);
   const mutedNow = useRef(false);
   const shown = useRef(false);
   // Advanced by every stop, so a reply or an error from before it is ignored.
@@ -63,6 +69,7 @@ export function usePracticeSpeech({ mode, language, request }: {
       URL.revokeObjectURL(current.url);
       playing.current = null;
     }
+    setSpeaking(false);
     if (mode === 'device') browserSpeechSynthesis()?.cancel();
   }, [mode]);
 
@@ -74,24 +81,35 @@ export function usePracticeSpeech({ mode, language, request }: {
     };
   }, [stop]);
 
-  const speakAgain = useCallback((text: string) => {
+  const start = useCallback((text: string, automatic: boolean) => {
     // A reply that arrives after the practice was left is not spoken.
     if (!shown.current) return;
     stop();
     setFailed(false);
+    if (automatic) setFallbackAnnouncement(null);
     const mine = generation.current;
-    const fail = () => { if (generation.current === mine) setFailed(true); };
+    const fail = () => {
+      if (generation.current !== mine) return;
+      setSpeaking(false);
+      setFailed(true);
+      if (automatic) setFallbackAnnouncement(text);
+    };
 
     if (mode === 'device') {
       const voice = localVoice(language);
       const synth = browserSpeechSynthesis();
       if (!voice || !synth) return;
+      setSpeaking(true);
+      if (!automatic) setFallbackAnnouncement(null);
       speakLocalChunks(synth, voice, text, {
+        onEnd: () => { if (generation.current === mine) setSpeaking(false); },
         onError: (event) => { if (event.error !== 'canceled' && event.error !== 'interrupted') fail(); },
       });
       return;
     }
     if (mode !== 'provider') return;
+
+    setSpeaking(true);
 
     // With the audio already here, play() runs inside the press that asked for it, which some browsers require.
     const play = (blob: Blob) => {
@@ -101,16 +119,30 @@ export function usePracticeSpeech({ mode, language, request }: {
         if (playing.current?.audio !== audio) return;
         URL.revokeObjectURL(url);
         playing.current = null;
+        if (generation.current === mine) setSpeaking(false);
       };
       playing.current = { audio, url };
       audio.addEventListener('ended', done);
-      audio.play().catch((error: unknown) => {
+      audio.addEventListener('error', () => {
         if (generation.current !== mine) return;
         done();
-        // A browser that refused to start it can play the same audio on a press; audio it cannot play is asked for again.
-        if (!(error instanceof DOMException && error.name === 'NotAllowedError')) kept.current = null;
+        kept.current = null;
         setFailed(true);
+        if (automatic) setFallbackAnnouncement(text);
       });
+      audio.play().then(
+        () => {
+          if (generation.current === mine && !automatic) setFallbackAnnouncement(null);
+        },
+        (error: unknown) => {
+          if (generation.current !== mine) return;
+          done();
+          // A browser that refused to start it can play the same audio on a press; audio it cannot play is asked for again.
+          if (!(error instanceof DOMException && error.name === 'NotAllowedError')) kept.current = null;
+          setFailed(true);
+          if (automatic) setFallbackAnnouncement(text);
+        },
+      );
     };
 
     if (kept.current?.text === text) return play(kept.current.blob);
@@ -122,9 +154,14 @@ export function usePracticeSpeech({ mode, language, request }: {
     }, fail);
   }, [language, mode, request, stop]);
 
+  const speakAgain = useCallback((text: string) => {
+    start(text, false);
+  }, [start]);
+
   const speakNew = useCallback((text: string) => {
-    if (!mutedNow.current) speakAgain(text);
-  }, [speakAgain]);
+    setFallbackAnnouncement(null);
+    if (!mutedNow.current) start(text, true);
+  }, [start]);
 
   const toggleMuted = useCallback(() => {
     mutedNow.current = !mutedNow.current;
@@ -135,7 +172,9 @@ export function usePracticeSpeech({ mode, language, request }: {
   return {
     available: mode === 'provider' || (mode === 'device' && deviceVoice !== null),
     muted,
+    speaking,
     failed,
+    fallbackAnnouncement,
     speakNew,
     speakAgain,
     toggleMuted,

@@ -10,7 +10,7 @@ import { NextResponse } from 'next/server';
 import { RESEARCHER_WORKSPACE_HELD_COPY, workspaceHeldResponse } from '@/lib/canonicalStudy';
 import { noStoreJson } from '@/lib/noStoreJson';
 import { isProviderType } from '@/lib/providerRegistry';
-import { isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
+import { isInterviewLanguage } from '@/lib/i18n/languages';
 import type { AIProviderType } from '@/types';
 import { researcherAiLimitedResponse, researcherAiUnavailableResponse } from '@/lib/researcherAiBudget';
 import { chargePersonAiBudget, withResearcherRoute } from '@/lib/reading/routeActor';
@@ -21,7 +21,7 @@ import { PAID_CALL_STATES } from '@/lib/storeResponses';
 const ROUTE = '/api/studies/[id]/speak';
 const MAX_SPEECH_BODY_BYTES = 32_768;
 
-type SpeechInput = { text: string; language?: InterviewLanguage; provider?: AIProviderType };
+type SpeechInput = { text: string; provider?: AIProviderType };
 
 export const POST = withResearcherRoute<SpeechInput>({
   route: ROUTE,
@@ -32,7 +32,7 @@ export const POST = withResearcherRoute<SpeechInput>({
   maxBytes: MAX_SPEECH_BODY_BYTES,
   invalidBody: (status) => (status === 413 ? 'This request is too large.' : 'This request is malformed.'),
   parse(body) {
-    if (typeof body.text !== 'string' || body.text.length < 1 || body.text.length > MAX_SPEECH_TEXT_CHARS) {
+    if (typeof body.text !== 'string' || body.text.trim().length < 1 || body.text.length > MAX_SPEECH_TEXT_CHARS) {
       return noStoreJson({ error: 'Text must be between 1 and 4,000 characters.' }, 400);
     }
     if (body.language !== undefined && !isInterviewLanguage(body.language)) {
@@ -43,7 +43,6 @@ export const POST = withResearcherRoute<SpeechInput>({
     }
     return {
       text: body.text,
-      ...(body.language !== undefined ? { language: body.language } : {}),
       ...(body.provider !== undefined ? { provider: body.provider } : {}),
     };
   },

@@ -95,7 +95,7 @@ export function validateTryDraft(body: Record<string, unknown>): { ok: true; val
   if (body.stimulusImage !== undefined) {
     const parsedImage = validateStimulusImage(body.stimulusImage);
     if (!parsedImage) return invalid('This request is malformed.');
-    stimulusImage = parsedImage;
+    if (protocol.stimulus) stimulusImage = parsedImage;
   }
   if (renderTurns(turns).length > MODEL_INPUT_CHARS) {
     return invalid('This practice interview has reached its length limit. Start it again to keep trying.', 413);

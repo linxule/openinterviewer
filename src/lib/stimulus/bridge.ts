@@ -195,7 +195,7 @@ if(p==="srcdoc"||p==="/srcdoc"||p==="blank")p="";
 var v=(p.split(/[?&=;]/)[0])+(String(W.location.hash||"").split(/[?&=]/)[0]);
 return v.replace(/\s+/g," ").slice(0,100);
 }
-function moved(){var w=where();emit("step",w?"Moved to "+w:"Moved to another view",null);}
+function moved(){var w=where(),ws=w?words(w):[];emit("step",ws.length>0&&stat(ws.join(" "),80,10)?"Moved to "+w:"Moved to another view",null);}
 W.addEventListener("hashchange",moved);
 W.addEventListener("popstate",moved);
 ["pushState","replaceState"].forEach(function(m){
@@ -307,9 +307,9 @@ prev=null;
 function bytes(u){return Math.floor((u.length-u.indexOf(",")-1)*3/4);}
 function encode(cv){
 var u=cv.toDataURL("image/png");
-if(bytes(u)<=C.maxBytes)return{mediaType:"image/png",data:u};
+if(u.indexOf("data:image/png;base64,")===0&&bytes(u)>0&&bytes(u)<=C.maxBytes)return{mediaType:"image/png",data:u};
 u=cv.toDataURL("image/jpeg",0.75);
-if(u.indexOf("data:image/jpeg")===0&&bytes(u)<=C.maxBytes)return{mediaType:"image/jpeg",data:u};
+if(u.indexOf("data:image/jpeg;base64,")===0&&bytes(u)>0&&bytes(u)<=C.maxBytes)return{mediaType:"image/jpeg",data:u};
 return null;
 }
 function color(g,v,fallback){g.fillStyle="rgba(0,0,0,0)";g.fillStyle=v||fallback;}

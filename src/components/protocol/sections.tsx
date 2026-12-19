@@ -568,6 +568,13 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
   const notOffered = INTERVIEW_LANGUAGES.filter((language) => !draft.languages.includes(language));
   const offerProps = { draft, used: usedOffers, onUse: onUseOffer, added: addedOffer };
 
+  const voiceModes =
+    draft.models.interview.provider === 'gemini'
+    || draft.models.interview.provider === 'openai'
+    || draft.voice === 'provider'
+      ? VOICE_INPUT_MODES
+      : VOICE_INPUT_MODES.filter((mode) => mode !== 'provider');
+
   if (!canEdit) {
     return (
       <Section id="settings" title={s.title} fold={fold}>
@@ -639,7 +646,7 @@ export function SettingsSection({ draft, change, canEdit, list, usedOffers, onUs
         <ChoiceList
           legend={s.voice}
           value={draft.voice}
-          groups={[{ options: VOICE_INPUT_MODES.map((mode) => ({ value: mode, label: s.voiceMode[mode] })) }]}
+          groups={[{ options: voiceModes.map((mode) => ({ value: mode, label: s.voiceMode[mode] })) }]}
           onChange={(voice) => change((d) => ({ ...d, voice }))}
         />
         <SentenceOfferLine {...offerProps} setting="voice" />

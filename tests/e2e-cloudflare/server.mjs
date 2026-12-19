@@ -87,8 +87,14 @@ function operationOf(body, raw) {
 }
 
 const OPENAI_CHAT_COMPLETIONS_GATEWAY_URL = OPENAI_GATEWAY_URL.replace(/\/responses$/, '/chat/completions');
-// Minimal 417-byte MPEG-1 Layer III (128 kbps, 44.1 kHz) frame so <audio> decodes cleanly.
-const SILENT_MP3_BASE64 = Buffer.from([0xff, 0xfb, 0x90, 0x64, ...Array(413).fill(0)]).toString('base64');
+// Four consecutive 417-byte MPEG-1 Layer III (128 kbps, 44.1 kHz) frames so FFmpegDemuxer in Chromium decodes cleanly.
+const SILENT_MP3_FRAME = [0xff, 0xfb, 0x90, 0x64, ...Array(413).fill(0)];
+const SILENT_MP3_BASE64 = Buffer.from([
+  ...SILENT_MP3_FRAME,
+  ...SILENT_MP3_FRAME,
+  ...SILENT_MP3_FRAME,
+  ...SILENT_MP3_FRAME,
+]).toString('base64');
 
 function extractObservations(text) {
   const idx = text.indexOf('STIMULUS OBSERVATIONS');

@@ -809,6 +809,37 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
     expect(await count('session_stimulus_events', 'label = ?', 'Must not persist this event')).toBe(0);
     expect(await sql('SELECT 1 FROM budget_windows WHERE scope_key = ?', badBudget.counters[0].key)).toEqual([]);
     expect(structuredRequests).toHaveLength(2);
+
+    // Non-HTML studies (text-only or external URL) drop stimulusImage before calling the provider.
+    for (const [revIndex, nonHtmlStimulus] of [
+      [3, null],
+      [4, { title: 'External', task: 'Look', source: { kind: 'url' as const, url: 'https://proto.example/app' } }],
+    ] as const) {
+      expect(await client.saveRevision({
+        actor: EDITOR,
+        studyId: STUDY,
+        expectedRevision: revIndex - 1,
+        idempotencyKey: `save-non-html-study-rev-${revIndex}`,
+        protocol: protocol({ stimulus: nonHtmlStimulus }),
+        now: T0 + 10 + revIndex,
+      })).toEqual({ status: 'saved', revision: revIndex });
+      const nonHtmlSitting = await opened(provider, STUDY, { revision: revIndex, now: T0 + 20 + revIndex });
+      const countBefore = structuredRequests.length;
+      expect((await turn(
+        nonHtmlSitting,
+        {
+          kind: 'answer',
+          messageId: `msg-drop-image-${revIndex}`,
+          text: 'Text or URL answer.',
+          stimulusImage: normalizedImage,
+        },
+        T0 + 30 + revIndex,
+      )).status).toBe('recorded');
+      expect(structuredRequests).toHaveLength(countBefore + 1);
+      expect(structuredRequests.at(-1)?.images).toBeUndefined();
+      expect(structuredRequests.at(-1)?.input).not.toContain('STIMULUS SNAPSHOT');
+    }
+
     expect(await restoreRefuses()).toEqual({});
   });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Label, TEXT_LINK, Verbatim } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
@@ -147,7 +147,7 @@ export function StimulusFrame({
 }: StimulusFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const pointTrigger = useRef<HTMLButtonElement>(null);
-  const live = useRef({ onMilestone, onStimulusImage, origin: null as string | null });
+  const live = useRef({ onMilestone, onStimulusImage, origin: null as string | null, picking: false });
 
   const words = STIMULUS_VIEW_WORDS[language];
   const pointingWords = messagesFor(language).interview.pointing;
@@ -161,7 +161,7 @@ export function StimulusFrame({
     ? Boolean(observeInteractions ?? stimulus.source.observeInteractions)
     : false;
   // Only an HTML prototype has a document of ours to point at: a URL's page is another site's.
-  const pointing = onStimulusImage !== undefined;
+  const pointing = stimulus.source.kind === 'html' && onStimulusImage !== undefined;
 
   const [htmlState, setHtmlState] = useState<HtmlLoadState | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -224,19 +224,22 @@ export function StimulusFrame({
     () => (rawHtml === null ? null : injectStimulusBootstrap(rawHtml, { observeInteractions: observe, pointing })),
     [rawHtml, observe, pointing],
   );
-  const picking = pickingIn !== null && pickingIn === resolvedSrcDoc;
+  const picking = pointing && pickingIn !== null && pickingIn === resolvedSrcDoc;
 
-  // What a frame may say, and from where: `null` for a sandboxed srcdoc, the
-  // prototype's own host for a URL. A frame that navigated itself elsewhere
-  // is neither, and a message from it is dropped.
+  // Both `srcdoc` and external URL frames render inside `sandbox="allow-scripts allow-forms"`
+  // without `allow-same-origin`, so their unique opaque origin always reports
+  // `event.origin === 'null'`. Checking `event.source === frameWindow && event.origin === 'null'`
+  // verifies the message came from our sandboxed frame window and not an arbitrary external
+  // opener/popup origin.
   const frameOrigin = stimulus.source.kind === 'html'
     ? 'null'
-    : safeUrl !== null ? new URL(safeUrl).origin : null;
-  useEffect(() => {
-    live.current = { onMilestone, onStimulusImage, origin: frameOrigin };
-  }, [onMilestone, onStimulusImage, frameOrigin]);
+    : safeUrl !== null ? 'null' : null;
+  useLayoutEffect(() => {
+    live.current = { onMilestone, onStimulusImage, origin: frameOrigin, picking };
+  }, [onMilestone, onStimulusImage, frameOrigin, picking]);
 
   const stopPicking = useCallback((tellFrame: boolean) => {
+    live.current.picking = false;
     setPickingIn(null);
     if (tellFrame) iframeRef.current?.contentWindow?.postMessage({ openinterviewer: 'stimulus-pick', active: false }, '*');
     pointTrigger.current?.focus();
@@ -249,11 +252,13 @@ export function StimulusFrame({
       if (live.current.origin === null || event.origin !== live.current.origin) return;
       const image = parseStimulusImagePostMessage(event.data);
       if (image) {
+        if (!live.current.picking) return;
         stopPicking(false);
         live.current.onStimulusImage?.(image);
         return;
       }
       if (isStimulusPickCancelled(event.data)) {
+        if (!live.current.picking) return;
         stopPicking(false);
         return;
       }
@@ -276,7 +281,8 @@ export function StimulusFrame({
 
   const startPicking = () => {
     const frame = iframeRef.current;
-    if (!frame || resolvedSrcDoc === null) return;
+    if (!frame || !pointing || resolvedSrcDoc === null) return;
+    live.current.picking = true;
     setPickingIn(resolvedSrcDoc);
     frame.contentWindow?.postMessage({ openinterviewer: 'stimulus-pick', active: true }, '*');
     frame.focus();

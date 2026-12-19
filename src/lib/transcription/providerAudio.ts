@@ -49,8 +49,6 @@ function resolveTranscriptionBackend(
   const openaiKey = nonEmptyKey(keys.openaiApiKey);
   if (interviewProvider === 'gemini' && geminiKey) return { ok: true, provider: 'gemini', apiKey: geminiKey };
   if (interviewProvider === 'openai' && openaiKey) return { ok: true, provider: 'openai', apiKey: openaiKey };
-  if (geminiKey) return { ok: true, provider: 'gemini', apiKey: geminiKey };
-  if (openaiKey) return { ok: true, provider: 'openai', apiKey: openaiKey };
   return { ok: false, reason: 'unavailable' };
 }
 
@@ -73,7 +71,11 @@ export function providerAudioKeysFromEnv(env?: WorkerEnv): ProviderAudioKeys {
 /** Whether a gateway route and a provider STT key usable for `interviewProvider` are configured. */
 export function providerAudioAvailable(env?: WorkerEnv, interviewProvider?: AIProviderType): boolean {
   const keys = providerAudioKeysFromEnv(env);
-  return Boolean(keys.route) && resolveTranscriptionBackend(interviewProvider, keys).ok;
+  if (!keys.route) return false;
+  if (interviewProvider === undefined) {
+    return Boolean(nonEmptyKey(keys.geminiApiKey) || nonEmptyKey(keys.openaiApiKey));
+  }
+  return resolveTranscriptionBackend(interviewProvider, keys).ok;
 }
 
 function base64(bytes: Uint8Array): string {
@@ -123,9 +125,20 @@ async function transcribeWithGemini(
       maxRetries: 0,
     },
   );
-  return typeof response.output_text === 'string'
-    ? { ok: true, text: response.output_text.trim() }
-    : { ok: false, reason: 'provider-failure' };
+  if (response.status !== undefined && response.status !== 'completed') {
+    return { ok: false, reason: 'provider-failure' };
+  }
+  if (typeof response.output_text === 'string') {
+    return { ok: true, text: response.output_text.trim() };
+  }
+  const outputs = (response as { outputs?: unknown }).outputs;
+  if (
+    response.output_text === undefined
+    && (response.status === 'completed' || Array.isArray(response.steps) || Array.isArray(outputs))
+  ) {
+    return { ok: true, text: '' };
+  }
+  return { ok: false, reason: 'provider-failure' };
 }
 
 async function transcribeWithOpenAI(

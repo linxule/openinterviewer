@@ -225,4 +225,21 @@ describe('POST /p/api/transcribe mode routing', () => {
     expect(await response.json()).toEqual({ status: 'voice-unavailable' });
     expect(workspace.inputs('admitTranscription')).toHaveLength(0);
   });
+
+  it.each(['claude', 'openrouter'] as const)(
+    "returns 503 voice-unavailable with zero network calls when interviewProvider is %s under mode 'provider'",
+    async (interviewProvider) => {
+      const headers = await sessionHeaders();
+      scriptMethod(workspace, 'admitTranscription', () => ({
+        status: 'admitted', language: 'fr', mode: 'provider', interviewProvider,
+      }));
+
+      const response = await transcribePOST(clipRequest(headers));
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ status: 'voice-unavailable' });
+      expect(aiRun).not.toHaveBeenCalled();
+      expect(gatewayBodies).toEqual([]);
+    },
+  );
 });

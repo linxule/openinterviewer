@@ -116,7 +116,7 @@ describe('transcribeProviderAudio over Cloudflare AI Gateway', () => {
     expect(ISO_639_1).toEqual({ en: 'en', zh: 'zh', fr: 'fr', ja: 'ja', ko: 'ko', es: 'es' });
   });
 
-  it('chooses Gemini for gemini, OpenAI for openai, and Gemini-then-OpenAI fallback for claude/openrouter', async () => {
+  it('chooses Gemini for gemini, OpenAI for openai, and refuses cross-provider fallback for claude/openrouter/undefined with zero requests', async () => {
     const calls: string[] = [];
     respond = (request) => {
       calls.push(new URL(request.url).pathname);
@@ -129,17 +129,47 @@ describe('transcribeProviderAudio over Cloudflare AI Gateway', () => {
       return Response.json({ text: 'ok' });
     };
 
-    await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'gemini', env: ENV });
-    await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'openai', env: ENV });
-    await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'claude', env: ENV });
-    await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'openrouter', env: { ...ENV, GEMINI_API_KEY: undefined } });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'gemini', env: ENV })).toEqual({ ok: true, text: 'ok' });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'openai', env: ENV })).toEqual({ ok: true, text: 'ok' });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'claude', env: ENV })).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'openrouter', env: ENV })).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await transcribeProviderAudio(CLIP, 'en', { env: ENV })).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'gemini', env: { ...ENV, GEMINI_API_KEY: undefined } })).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'openai', env: { ...ENV, OPENAI_API_KEY: undefined } })).toEqual({ ok: false, reason: 'unavailable' });
 
     expect(calls).toEqual([
       '/v1/0123456789abcdef0123456789abcdef/stt-test/google-ai-studio/v1beta/interactions',
       '/v1/0123456789abcdef0123456789abcdef/stt-test/openai/audio/transcriptions',
-      '/v1/0123456789abcdef0123456789abcdef/stt-test/google-ai-studio/v1beta/interactions',
-      '/v1/0123456789abcdef0123456789abcdef/stt-test/openai/audio/transcriptions',
     ]);
+  });
+
+  it('treats completed Gemini responses with undefined output_text as empty transcript, and rejects failed/incomplete status', async () => {
+    respond = () => Response.json({
+      id: 'i-silent',
+      model: DEFAULT_GEMINI_TRANSCRIBE_MODEL,
+      status: 'completed',
+      outputs: [],
+    });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'gemini', env: ENV })).toEqual({ ok: true, text: '' });
+
+    respond = () => Response.json({
+      id: 'i-silent-steps',
+      model: DEFAULT_GEMINI_TRANSCRIBE_MODEL,
+      status: 'completed',
+      steps: [],
+    });
+    expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'gemini', env: ENV })).toEqual({ ok: true, text: '' });
+
+    for (const badStatus of ['failed', 'incomplete', 'in_progress']) {
+      respond = () => Response.json({
+        id: `i-${badStatus}`,
+        model: DEFAULT_GEMINI_TRANSCRIBE_MODEL,
+        status: badStatus,
+        steps: [{ type: 'model_output', content: [{ type: 'text', text: 'partial' }] }],
+      });
+      expect(await transcribeProviderAudio(CLIP, 'en', { interviewProvider: 'gemini', env: ENV }), badStatus)
+        .toEqual({ ok: false, reason: 'provider-failure' });
+    }
   });
 
   it('makes one attempt on a 500 failure and never falls back to another provider after a failed paid call', async () => {
@@ -157,10 +187,16 @@ describe('transcribeProviderAudio over Cloudflare AI Gateway', () => {
     expect(captured[0].url).toContain('google-ai-studio');
   });
 
-  it('reports unavailable before any request when no STT key or gateway route is configured', async () => {
+  it('reports unavailable before any request when no matching STT key or gateway route is configured', async () => {
     expect(providerAudioAvailable({ ...ENV, GEMINI_API_KEY: undefined, OPENAI_API_KEY: undefined })).toBe(false);
     expect(providerAudioAvailable({ ...ENV, CF_AI_GATEWAY_TOKEN: undefined })).toBe(false);
     expect(providerAudioAvailable(ENV)).toBe(true);
+    expect(providerAudioAvailable(ENV, 'gemini')).toBe(true);
+    expect(providerAudioAvailable(ENV, 'openai')).toBe(true);
+    expect(providerAudioAvailable({ ...ENV, GEMINI_API_KEY: undefined }, 'gemini')).toBe(false);
+    expect(providerAudioAvailable({ ...ENV, OPENAI_API_KEY: undefined }, 'openai')).toBe(false);
+    expect(providerAudioAvailable(ENV, 'claude')).toBe(false);
+    expect(providerAudioAvailable(ENV, 'openrouter')).toBe(false);
     expect(await transcribeProviderAudio(CLIP, 'en', { env: { ...ENV, GEMINI_API_KEY: undefined, OPENAI_API_KEY: undefined } }))
       .toEqual({ ok: false, reason: 'unavailable' });
     expect(captured).toEqual([]);

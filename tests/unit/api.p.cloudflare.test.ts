@@ -526,7 +526,7 @@ describe('POST /p/api/transcribe', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ text: 'une réponse dictée' });
     expect(workspace.inputs('admitTranscription')).toEqual([
-      { sessionDigest: sha256(handle), budget: await budgetOf('transcribe', handle), now: expect.any(Number) },
+      { sessionDigest: sha256(handle), budget: await budgetOf('transcribe', handle), now: expect.any(Number), v8: true },
     ]);
     expect(aiRun).toHaveBeenCalledTimes(1);
     expect(aiRun).toHaveBeenCalledWith(WORKERS_AI_TRANSCRIPTION_MODEL, expect.objectContaining({ language: 'fr' }));

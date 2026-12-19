@@ -304,7 +304,7 @@ describe('participant StimulusFrame and split-pane Interview', () => {
     }
   });
 
-  it('takes messages from a URL prototype only from the origin of its address', async () => {
+  it('takes messages from a URL prototype only from the opaque sandbox origin ("null")', async () => {
     const onMilestone = vi.fn();
     render(
       <StimulusFrame
@@ -321,13 +321,14 @@ describe('participant StimulusFrame and split-pane Interview', () => {
     }));
 
     await act(async () => {
-      say('null', 'From a sandboxed document');
+      say('https://figma.example.com', 'Forged external origin');
       say('https://figma.example.com.evil.example', 'From a look-alike host');
       say('https://other.example.com', 'From elsewhere');
       say('http://figma.example.com', 'From the same host over http');
-      say('https://figma.example.com', 'From the prototype');
+      say('', 'Empty origin');
+      say('null', 'From the sandboxed prototype');
     });
-    expect(onMilestone.mock.calls.map(([event]) => event.label)).toEqual(['From the prototype']);
+    expect(onMilestone.mock.calls.map(([event]) => event.label)).toEqual(['From the sandboxed prototype']);
   });
 });
 
@@ -435,6 +436,26 @@ describe('pointing at part of a prototype', () => {
     expect(onStimulusImage).toHaveBeenCalledExactlyOnceWith({ mediaType: 'image/png', data: PNG });
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
     expect(point).toHaveFocus();
+  });
+
+  it('ignores unsolicited stimulus-image and stimulus-pick-cancelled messages when picking is not active and never moves focus', async () => {
+    const { contentWindow, onStimulusImage } = renderFrame();
+    const otherButton = document.createElement('button');
+    otherButton.textContent = 'Other control';
+    document.body.appendChild(otherButton);
+    otherButton.focus();
+    expect(otherButton).toHaveFocus();
+
+    const unsolicitedView = { openinterviewer: 'stimulus-image', mediaType: 'image/png', data: `data:image/png;base64,${PNG}` };
+    await act(async () => {
+      post(contentWindow, unsolicitedView);
+      post(contentWindow, { openinterviewer: 'stimulus-pick-cancelled' });
+    });
+
+    expect(onStimulusImage).not.toHaveBeenCalled();
+    expect(otherButton).toHaveFocus();
+    expect(screen.getByRole('button', { name: POINT })).not.toHaveFocus();
+    otherButton.remove();
   });
 
   it('says what happens to the view while one is waiting for the next answer', () => {

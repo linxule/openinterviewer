@@ -773,4 +773,35 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
       sessionDigest: 'd'.repeat(64), turnSeq: 1, budget: { counters: [{ key: rawKey, maximum: 10, windowSeconds: 3600 }] }, now: T0,
     })).toEqual({ status: 'ambiguous' });
   });
+
+  it('sends v8: true and salted budget keys on admitTranscription so rolling-deploy skew guards provider voice', async () => {
+    const rawKey = 'rate-limit:transcribe:session:secret-session-value';
+    const calls: Array<{ method: string; input: unknown }> = [];
+    const namespace = {
+      getByName() {
+        return new Proxy({}, {
+          get(_target, method: string) {
+            return async (input: unknown) => {
+              calls.push({ method, input });
+              return { status: 'admitted', language: 'fr', mode: 'provider', interviewProvider: 'gemini' };
+            };
+          },
+        });
+      },
+    };
+    const methods = clientOver(namespace);
+
+    expect(await methods.admitTranscription({
+      sessionDigest: 'e'.repeat(64),
+      budget: { counters: [{ key: rawKey, maximum: 5, windowSeconds: 3600 }] },
+      now: T0,
+    })).toEqual({ status: 'admitted', language: 'fr', mode: 'provider', interviewProvider: 'gemini' });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('admitTranscription');
+    const sent = calls[0].input as { v8?: boolean; budget: { counters: Array<{ key: string }> } };
+    expect(sent.v8).toBe(true);
+    expect(sent.budget.counters[0].key).toBe(createHmac('sha256', SALT).update(rawKey).digest('hex'));
+    expect(JSON.stringify(sent)).not.toContain(rawKey);
+  });
 });

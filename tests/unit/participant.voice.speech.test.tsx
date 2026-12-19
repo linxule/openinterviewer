@@ -263,13 +263,14 @@ describe('provider speech', () => {
     expect(view.result.current.muted).toBe(false);
   });
 
-  it('leaves Hear it again ready when the browser holds back sound nobody asked for', async () => {
+  it('leaves Hear it again ready when the browser holds back sound nobody asked for, and exposes fallbackAnnouncement until Hear it again succeeds', async () => {
     const speak = vi.fn(async () => audio());
     FakeAudio.onPlay = async () => { throw new DOMException('play() failed', 'NotAllowedError'); };
     const view = provider(speak);
     await next(view, 3);
     expect(view.result.current.speaking).toBe(false);
     expect(view.result.current.available).toBe(true);
+    expect(view.result.current.fallbackAnnouncement).toBe('Question 3?');
     expect(urls.revoked).toEqual(urls.made);
 
     FakeAudio.onPlay = async () => {};
@@ -277,6 +278,25 @@ describe('provider speech', () => {
     expect(speak).toHaveBeenCalledOnce();
     expect(FakeAudio.all).toHaveLength(2);
     expect(view.result.current.speaking).toBe(true);
+    expect(view.result.current.fallbackAnnouncement).toBeNull();
+  });
+
+  it('sets fallbackAnnouncement when automatic speech fails and keeps it null when playback succeeds or a new turn begins', async () => {
+    let reply: SpeakBody | Unreachable = { status: 'unreachable' };
+    const speak = vi.fn(async () => reply);
+    const view = provider(speak);
+    await next(view, 3);
+    expect(view.result.current.fallbackAnnouncement).toBe('Question 3?');
+
+    reply = audio();
+    await next(view, 5);
+    expect(view.result.current.fallbackAnnouncement).toBeNull();
+
+    // Playback failure via element.onerror during an automatic turn also populates fallbackAnnouncement.
+    await next(view, 7);
+    expect(view.result.current.fallbackAnnouncement).toBeNull();
+    await act(async () => FakeAudio.all.at(-1)!.onerror?.());
+    expect(view.result.current.fallbackAnnouncement).toBe('Question 7?');
   });
 
   it('offers nothing more once the route says there is no speech for this session', async () => {
@@ -474,7 +494,7 @@ describe('device speech', () => {
     expect(synth.speak).toHaveBeenCalledTimes(spoken);
   });
 
-  it('leaves the rest of a question unspoken after a piece fails, and Hear it again stays', async () => {
+  it('leaves the rest of a question unspoken after a piece fails, sets fallbackAnnouncement on automatic turns, and Hear it again stays', async () => {
     const synth = stubSynth([voice('en-US', true)]);
     const view = device({ turnSeq: 1, turnText: 'Q?' });
     await act(async () => {});
@@ -483,7 +503,29 @@ describe('device speech', () => {
     const [piece] = synth.speak.mock.calls.map(([utterance]) => utterance as unknown as FakeUtterance);
     await act(async () => piece.onerror?.({ error: 'synthesis-failed' }));
     expect(synth.cancel).toHaveBeenCalled();
-    expect(view.result.current).toMatchObject({ speaking: false, available: true });
+    expect(view.result.current).toMatchObject({ speaking: false, available: true, fallbackAnnouncement: 'One. Two.' });
+  });
+
+  it('ignores the cancelled utterance error when Hear it again is pressed mid-speech in device mode', async () => {
+    const synth = stubSynth([voice('en-US', true)]);
+    const view = device({ turnSeq: 1, turnText: 'Q?' });
+    await act(async () => {});
+    view.rerender({ turnSeq: 3, turnText: 'First question?' });
+    await act(async () => {});
+    const [firstUtterance] = synth.speak.mock.calls.map(([utterance]) => utterance as unknown as FakeUtterance);
+
+    await act(async () => view.result.current.hearAgain());
+    const cancelsAfterReplay = synth.cancel.mock.calls.length;
+    const [, secondUtterance] = synth.speak.mock.calls.map(([utterance]) => utterance as unknown as FakeUtterance);
+    expect(secondUtterance).toBeDefined();
+
+    // The previous utterance fires `canceled` after the new utterances were queued: it must not cancel the new ones.
+    await act(async () => firstUtterance.onerror?.({ error: 'canceled' }));
+    expect(synth.cancel).toHaveBeenCalledTimes(cancelsAfterReplay);
+    expect(view.result.current.speaking).toBe(true);
+
+    await act(async () => secondUtterance.onend?.());
+    expect(view.result.current.speaking).toBe(false);
   });
 
   it('cancels speech when the page goes', async () => {
@@ -643,5 +685,63 @@ describe('spoken questions in the interview', () => {
     await open('device', speak);
     expect(screen.queryByRole('button', { name: 'Hear it again' })).toBeNull();
     expect(log()).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('announces the question in a polite sr-only fallback when speech fails or autoplay is blocked, and stays empty when playback succeeds', async () => {
+    const fallbackNode = () => document.querySelector('p.sr-only[aria-live="polite"]');
+    let nextReply: SpeakBody = audio();
+    const speak = vi.fn(async () => nextReply);
+    const session = await open('provider', speak);
+    expect(fallbackNode()).toHaveTextContent('');
+
+    // Successful playback keeps the fallback empty.
+    await answer('First answer.');
+    expect(fallbackNode()).toHaveTextContent('');
+
+    // Speech route failure populates the fallback announcement.
+    nextReply = { status: 'limited' };
+    await answer('Second answer.');
+    expect(fallbackNode()).toHaveTextContent(session.turns.at(-1)!.text);
+
+    // Hear it again succeeding clears the fallback announcement.
+    nextReply = audio();
+    fireEvent.click(screen.getByRole('button', { name: 'Hear it again' }));
+    await tick();
+    expect(fallbackNode()).toHaveTextContent('');
+
+    // Autoplay rejection on a new turn also populates the fallback announcement.
+    FakeAudio.onPlay = async () => { throw new DOMException('Blocked', 'NotAllowedError'); };
+    await answer('Third answer.');
+    expect(fallbackNode()).toHaveTextContent(session.turns.at(-1)!.text);
+  });
+
+  it('stops audio immediately when Send is clicked or Cmd+Enter is pressed after Hear it again', async () => {
+    const speak = vi.fn(async () => audio());
+    await open('provider', speak);
+    await answer();
+    await act(async () => FakeAudio.all[0].onended?.());
+
+    const box = screen.getByRole('textbox', { name: 'Your response' });
+    fireEvent.change(box, { target: { value: 'Already typed this' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Hear it again' }));
+    await tick();
+    expect(FakeAudio.all).toHaveLength(2);
+    expect(FakeAudio.all[1].pause).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(FakeAudio.all[1].pause).toHaveBeenCalledOnce();
+    await tick();
+
+    // Also on Cmd+Enter after Hear it again.
+    await act(async () => FakeAudio.all[2].onended?.());
+    fireEvent.change(box, { target: { value: 'Shortcut answer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Hear it again' }));
+    await tick();
+    expect(FakeAudio.all).toHaveLength(4);
+    expect(FakeAudio.all[3].pause).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+    expect(FakeAudio.all[3].pause).toHaveBeenCalledOnce();
+    await tick();
   });
 });

@@ -441,12 +441,21 @@ describe('a session and its study', () => {
       expect(await stub.admitTranscription({ sessionDigest: refused.sessionDigest, budget: budget(0), now: T0 })).toEqual({ status: 'not-offered' });
     }
 
-    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(), now: T0 }))
+    // Rolling-deploy skew guard: a legacy 6.5 Worker without v8: true fails closed as unavailable with zero budget charged.
+    const skewCounter = { key: randomHex64(), maximum: 5, windowSeconds: 3600 };
+    expect(await stub.admitTranscription({
+      sessionDigest: providerSession.sessionDigest,
+      budget: { counters: [skewCounter] },
+      now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(await sql('SELECT 1 FROM budget_windows WHERE scope_key = ?', skewCounter.key)).toEqual([]);
+
+    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(), now: T0, v8: true }))
       .toEqual({ status: 'admitted', language: 'fr', mode: 'provider', interviewProvider: 'claude' });
-    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(0), now: T0 }))
+    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(0), now: T0, v8: true }))
       .toMatchObject({ status: 'limited' });
     await stub.finishSession({ sessionDigest: providerSession.sessionDigest, now: T0 });
-    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(), now: T0 }))
+    expect(await stub.admitTranscription({ sessionDigest: providerSession.sessionDigest, budget: budget(), now: T0, v8: true }))
       .toEqual({ status: 'ended' });
   });
 

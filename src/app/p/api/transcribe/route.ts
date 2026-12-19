@@ -43,7 +43,7 @@ export function POST(request: Request) {
 
     const providerMode = reply.mode === 'provider';
     const available = providerMode
-      ? providerAudioAvailable(env, reply.interviewProvider)
+      ? reply.interviewProvider !== undefined && providerAudioAvailable(env, reply.interviewProvider)
       : voiceTranscriptionAvailable();
     if (!available) return refusal(503, 'voice-unavailable');
 
