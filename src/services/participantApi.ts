@@ -61,6 +61,11 @@ export type StateBody =
 export type FinishBody = Own<FinishSessionReply> | NoSession;
 export type LeaveBody = Own<LeaveSessionReply> | NoSession;
 export type StimulusBody = Own<ReadParticipantStimulusReply> | NoSession;
+/** The interviewer's question as speech, or why the route has none: the version offers none, the session is over, or the speak limit is reached. */
+export type SpeakBody =
+  | { status: 'audio'; blob: Blob }
+  | { status: 'not-offered' | 'ended' | 'not-found' | 'limited' }
+  | NoSession;
 
 export type Unreachable = { status: 'unreachable' };
 
@@ -72,31 +77,57 @@ export interface ParticipantApi {
   finish(handle: string): Promise<FinishBody | Unreachable>;
   leave(handle: string): Promise<LeaveBody | Unreachable>;
   stimulus?(handle: string, stimulusId: string): Promise<StimulusBody | Unreachable>;
+  /** Speech for the interviewer's turn `turnSeq`; an `AbortSignal` ends a request the participant no longer waits for. */
+  speak?(handle: string, turnSeq: number, signal?: AbortSignal): Promise<SpeakBody | Unreachable>;
 }
 
 const UNREACHABLE: Unreachable = { status: 'unreachable' };
+
+type RequestOptions = { handle?: string; body?: unknown; method?: 'GET'; signal?: AbortSignal };
+
+function send(path: string, init: RequestOptions): Promise<Response> {
+  const requestInit: RequestInit & { referrerPolicy: 'no-referrer' } = {
+    method: init.method ?? 'POST',
+    // A link's page never names itself to another request.
+    referrerPolicy: 'no-referrer',
+    headers: {
+      ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(init.handle === undefined ? {} : { [PARTICIPANT_SESSION_HEADER]: init.handle }),
+    },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    ...(init.signal === undefined ? {} : { signal: init.signal }),
+  };
+  return fetch(path, requestInit);
+}
 
 /** `known` names every status the route can answer with; the type refuses a missing or extra one. */
 async function call<Body extends { status: string }>(
   path: string,
   known: Record<Body['status'], true>,
-  init: { handle?: string; body?: unknown; method?: 'GET' },
+  init: RequestOptions,
 ): Promise<Body | Unreachable> {
   try {
-    const requestInit: RequestInit & { referrerPolicy: 'no-referrer' } = {
-      method: init.method ?? 'POST',
-      // A link's page never names itself to another request.
-      referrerPolicy: 'no-referrer',
-      headers: {
-        ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(init.handle === undefined ? {} : { [PARTICIPANT_SESSION_HEADER]: init.handle }),
-      },
-      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-    };
-    const response = await fetch(path, requestInit);
+    const response = await send(path, init);
     const body: unknown = await response.json();
     const status = (body as { status?: unknown } | null)?.status;
     return typeof status === 'string' && Object.hasOwn(known, status) ? body as Body : UNREACHABLE;
+  } catch {
+    return UNREACHABLE;
+  }
+}
+
+const SPEAK_REFUSALS: Record<Exclude<SpeakBody['status'], 'audio'>, true> = {
+  'not-offered': true, ended: true, 'not-found': true, limited: true, 'no-session': true,
+};
+
+async function speakCall(handle: string, turnSeq: number, signal: AbortSignal | undefined): Promise<SpeakBody | Unreachable> {
+  try {
+    const response = await send('/p/api/speak', { handle, body: { turnSeq }, signal });
+    if (response.status === 200 && response.headers.get('Content-Type')?.toLowerCase().startsWith('audio/')) {
+      return { status: 'audio', blob: await response.blob() };
+    }
+    const status = ((await response.json()) as { status?: unknown } | null)?.status;
+    return typeof status === 'string' && Object.hasOwn(SPEAK_REFUSALS, status) ? { status } as SpeakBody : UNREACHABLE;
   } catch {
     return UNREACHABLE;
   }
@@ -132,4 +163,5 @@ export const participantApi: ParticipantApi = {
     { found: true, ...NO_SESSION },
     { handle, method: 'GET' },
   ),
+  speak: speakCall,
 };

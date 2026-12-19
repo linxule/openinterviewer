@@ -32,6 +32,17 @@ export const ja: Messages = {
       limited: '短時間に多くの回答を録音しました。少し時間をおいてから再度お試しいただくか、回答を入力してください。',
       unavailable: '現在、音声入力は使用できません。回答を入力してください。',
     },
+    speech: {
+      hearAgain: 'もう一度聞く',
+      mute: 'ミュート',
+      unmute: 'ミュートを解除',
+    },
+    pointing: {
+      pointToPrototype: 'プロトタイプの一部を指し示す',
+      cancelPointing: 'キャンセル',
+      pointedNote: '指し示した部分を次の回答に添付しました。',
+      pointingHelp: 'プロトタイプの一部をクリックまたはタップして選びます。キーボードでは、Tab で移動、Enter で選択、Esc でキャンセルします。',
+    },
   },
   entry: {
     loading: 'インタビューを開いています…',

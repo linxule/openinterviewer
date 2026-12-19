@@ -9,9 +9,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionEnd } from '@/lib/conversation/types';
 import { appendBoundedStimulusEvent, type StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
+import type { StimulusImage } from '@/lib/stimulus/image';
 import type { SessionPage } from '@/lib/storage/methods';
 import type { ParticipantApi, ShownTurn, StateBody, TurnBody, Unreachable } from '@/services/participantApi';
-import { keepDraft, keepOutgoing, readUnsent, type Answer } from './unsent';
+import { keepDraft, keepOutgoing, readUnsent, type Answer as KeptAnswer } from './unsent';
+
+/** An answer on its way: its words, what the prototype did, and the view the participant pointed at. */
+type Answer = KeptAnswer & { stimulusImage?: StimulusImage };
 
 /** How long after a delivery got no answer the same answer is sent again; also retried when the browser comes back online. */
 const REDELIVERY_DELAYS_MS = [2_000, 5_000, 15_000];
@@ -66,10 +70,19 @@ export function useConversation(api: ParticipantApi, handle: string) {
   const closing = useRef<string | undefined>(undefined);
   const redelivery = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingStimulus = useRef<StimulusMilestoneEvent[]>([]);
+  /** The view the participant pointed at, until the next answer takes it. */
+  const pendingImage = useRef<StimulusImage | null>(null);
+  const [hasPendingImage, setHasPendingImage] = useState(false);
   const alive = useRef(true);
 
   const recordStimulusEvent = useCallback((event: StimulusMilestoneEvent) => {
     pendingStimulus.current = appendBoundedStimulusEvent(pendingStimulus.current, event);
+  }, []);
+
+  /** Pointing again replaces the view waiting for the next answer. */
+  const keepStimulusImage = useCallback((image: StimulusImage | null) => {
+    pendingImage.current = image;
+    setHasPendingImage(image !== null);
   }, []);
 
   const show = useCallback((next: Conversation) => {
@@ -97,10 +110,12 @@ export function useConversation(api: ParticipantApi, handle: string) {
       }
       pendingStimulus.current = restored;
     }
+    // A view pointed at since is the newer one.
+    if (answer.stimulusImage && !pendingImage.current) keepStimulusImage(answer.stimulusImage);
     setDraft((now) => (now.trim() === '' ? answer.text : `${answer.text}\n\n${now}`));
     keepOutgoing(handle, null);
     patch({ outgoing: null });
-  }, [handle, patch, setDraft]);
+  }, [handle, keepStimulusImage, patch, setDraft]);
 
   /** The store has the answer that was on its way. */
   const stored = useCallback(() => keepOutgoing(handle, null), [handle]);
@@ -118,6 +133,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
       // The session is over: nothing of it stays in the browser.
       if (redelivery.current) clearTimeout(redelivery.current);
       pendingStimulus.current = [];
+      keepStimulusImage(null);
       keepOutgoing(handle, null);
       keepDraft(handle, '');
       return show({ phase: 'ended', page: state.page, how: state.how, reference: state.reference, closing: state.closing ?? closing.current });
@@ -139,7 +155,7 @@ export function useConversation(api: ParticipantApi, handle: string) {
       outgoing: delivered ? null : was?.outgoing ?? null,
       notice: was?.notice ?? null,
     });
-  }, [handle, show, stored]);
+  }, [handle, keepStimulusImage, show, stored]);
 
   const sync = useCallback(async () => apply(await api.state(handle)), [api, apply, handle]);
 
@@ -241,15 +257,18 @@ export function useConversation(api: ParticipantApi, handle: string) {
     if (open.phase !== 'open' || open.interviewer !== 'idle' || open.outgoing || text.trim() === '') return;
     const stimulusEvents = pendingStimulus.current;
     pendingStimulus.current = [];
+    const stimulusImage = pendingImage.current;
+    keepStimulusImage(null);
     const answer: Answer = {
       messageId: crypto.randomUUID(),
       text,
       ...(stimulusEvents.length > 0 ? { stimulusEvents } : {}),
+      ...(stimulusImage ? { stimulusImage } : {}),
     };
     keepOutgoing(handle, answer);
     setDraft('');
     void deliver(answer, 0);
-  }, [deliver, handle, setDraft]);
+  }, [deliver, handle, keepStimulusImage, setDraft]);
 
   /** Sends the answer that could not be delivered once more, from the first delay. */
   const sendAgain = useCallback(() => {
@@ -336,5 +355,8 @@ export function useConversation(api: ParticipantApi, handle: string) {
     };
   }, [sendAgain, sync]);
 
-  return { conversation, draft, setDraft, send, sendAgain, askAgain, finish, leave, recordStimulusEvent, reload: load };
+  return {
+    conversation, draft, setDraft, send, sendAgain, askAgain, finish, leave,
+    recordStimulusEvent, recordStimulusImage: keepStimulusImage, hasPendingImage, reload: load,
+  };
 }

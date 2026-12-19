@@ -6,10 +6,12 @@ import {
   hasLoneSurrogate,
   injectStimulusBootstrap,
   isSafeExternalStimulusUrl,
+  isStimulusPickCancelled,
   MAX_STIMULUS_DETAIL_CHARS,
   MAX_STIMULUS_EVENTS_PER_TURN,
   MAX_STIMULUS_LABEL_CHARS,
   MAX_STIMULUS_TURN_BYTES,
+  parseStimulusImagePostMessage,
   parseStimulusPostMessage,
   STIMULUS_MILESTONE_KINDS,
   validateStimulusMilestoneEvents,
@@ -416,6 +418,82 @@ describe('injectStimulusBootstrap', () => {
     expect(
       (hostWindow.localStorage as Storage).getItem('__oi_storage_probe__')
     ).toBeNull();
+  });
+});
+
+describe('injectStimulusBootstrap around comments and scripts', () => {
+  const tagCount = (html: string) => html.match(/<script data-oi-stimulus-bootstrap>/g)?.length ?? 0;
+
+  it('injects into the real <head>, not one a comment or a script mentions first', () => {
+    const html = '<!-- <head> --><html><head lang="en"></head><body><script>var s = "<head>";</script></body></html>';
+    const injected = injectStimulusBootstrap(html);
+    expect(injected.indexOf('<script data-oi-stimulus-bootstrap>')).toBe(
+      html.indexOf('<head lang="en">') + '<head lang="en">'.length
+    );
+    expect(tagCount(injected)).toBe(1);
+  });
+
+  it('injects when only a comment or script names the head or the html element', () => {
+    expect(injectStimulusBootstrap('<!-- <html><head> --><p>Hi</p>')).toMatch(/^<script data-oi-stimulus-bootstrap>[\s\S]+<\/script><!-- <html><head> --><p>Hi<\/p>$/);
+    expect(injectStimulusBootstrap('<p>Hi</p><script>var s = "<html><head>";</script>')).toMatch(/^<script data-oi-stimulus-bootstrap>[\s\S]+<\/script><p>Hi<\/p><script>var s = "<html><head>";<\/script>$/);
+  });
+
+  it('is not fooled into skipping by a comment or a script that mentions the bootstrap', () => {
+    const html = '<head><!-- <script data-oi-stimulus-bootstrap> --><script>var a = "data-oi-stimulus-bootstrap";</script></head>';
+    const injected = injectStimulusBootstrap(html);
+    expect(injected.startsWith('<head><script data-oi-stimulus-bootstrap>(function')).toBe(true);
+    expect(injectStimulusBootstrap(injected)).toBe(injected);
+  });
+
+  it('keeps the doctype first, also behind a comment', () => {
+    expect(injectStimulusBootstrap('<!-- note --><!DOCTYPE html><div>x</div>')).toMatch(
+      /^<!-- note --><!DOCTYPE html><script data-oi-stimulus-bootstrap>[\s\S]+<\/script><div>x<\/div>$/
+    );
+  });
+
+  it('is the same one-argument script as before unless interactions or pointing are asked for', () => {
+    const html = '<head></head><button>Save draft</button>';
+    const plain = injectStimulusBootstrap(html);
+    expect(injectStimulusBootstrap(html, undefined)).toBe(plain);
+    expect(injectStimulusBootstrap(html, {})).toBe(plain);
+    expect(injectStimulusBootstrap(html, { observeInteractions: false })).toBe(plain);
+    expect(plain).not.toContain('stimulus-pick');
+    expect(plain).not.toContain('save');
+
+    const observing = injectStimulusBootstrap(html, { observeInteractions: true });
+    const pointing = injectStimulusBootstrap(html, { pointing: true });
+    expect(observing).toContain('"observe":true');
+    expect(pointing).toContain('"observe":false');
+    for (const injected of [observing, pointing]) {
+      expect(injected).toContain('stimulus-pick');
+      expect(injected).toContain('"allow":["save","draft"]');
+      expect(tagCount(injected)).toBe(1);
+    }
+  });
+});
+
+describe('what a stimulus frame posts back after pointing', () => {
+  it('accepts a snapshot only when it is a valid image, bare or as a data URL', () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+    expect(parseStimulusImagePostMessage({ openinterviewer: 'stimulus-image', mediaType: 'image/png', data: png })).toEqual({ mediaType: 'image/png', data: png });
+    expect(parseStimulusImagePostMessage({ openinterviewer: 'stimulus-image', mediaType: 'image/png', data: `data:image/png;base64,${png}` })).toEqual({ mediaType: 'image/png', data: png });
+    for (const bad of [
+      { openinterviewer: 'stimulus-event', mediaType: 'image/png', data: png },
+      { openinterviewer: 'stimulus-image', mediaType: 'image/gif', data: png },
+      { openinterviewer: 'stimulus-image', mediaType: 'image/jpeg', data: png },
+      { openinterviewer: 'stimulus-image', mediaType: 'image/png', data: 'not base64' },
+      { openinterviewer: 'stimulus-image', mediaType: 'image/png' },
+      null,
+      'stimulus-image',
+    ]) {
+      expect(parseStimulusImagePostMessage(bad)).toBeNull();
+    }
+  });
+
+  it('knows when pointing ended without one', () => {
+    expect(isStimulusPickCancelled({ openinterviewer: 'stimulus-pick-cancelled' })).toBe(true);
+    expect(isStimulusPickCancelled({ openinterviewer: 'stimulus-pick' })).toBe(false);
+    expect(isStimulusPickCancelled(null)).toBe(false);
   });
 });
 

@@ -32,6 +32,17 @@ export const ko: Messages = {
       limited: '짧은 시간에 많은 응답을 녹음하셨습니다. 잠시 후 다시 시도하시거나 응답을 입력해 주세요.',
       unavailable: '지금은 음성 입력을 사용할 수 없습니다. 응답을 입력해 주세요.',
     },
+    speech: {
+      hearAgain: '다시 듣기',
+      mute: '음소거',
+      unmute: '음소거 해제',
+    },
+    pointing: {
+      pointToPrototype: '프로토타입의 일부 가리키기',
+      cancelPointing: '취소',
+      pointedNote: '가리킨 부분을 다음 응답에 첨부했습니다.',
+      pointingHelp: '프로토타입의 일부를 클릭하거나 탭하여 선택해 주세요. 키보드에서는 Tab으로 이동하고, Enter로 선택하고, Esc로 취소합니다.',
+    },
   },
   entry: {
     loading: '인터뷰를 여는 중…',

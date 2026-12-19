@@ -53,6 +53,22 @@ export function stimulusUploadErrorWords(status: Exclude<UploadStudyStimulusRepl
   }
 }
 
+type HtmlSource = Extract<ProtocolStimulusSource, { kind: 'html' }>;
+
+/**
+ * The source a newly attached HTML file gives a draft. The file is new; what
+ * the researcher chose about the prototype it replaces (observing
+ * interactions) stays as they left it.
+ */
+export function htmlSourceAfterUpload(previous: HtmlSource, stored: { stimulusId: string; sha256: string }): HtmlSource {
+  return {
+    kind: 'html',
+    stimulusId: stored.stimulusId,
+    sha256: stored.sha256,
+    ...(previous.observeInteractions ? { observeInteractions: true } : {}),
+  };
+}
+
 export function stimulusSummary(draft: Protocol): ReactNode {
   const stimulus = draft.stimulus;
   if (!stimulus) return S.stimulus.none;
@@ -121,7 +137,7 @@ export function StimulusSection({
     title: string;
     task: string;
     url: string;
-    html: Extract<ProtocolStimulusSource, { kind: 'html' }>;
+    html: HtmlSource;
   }>({
     title: draft.stimulus?.title ?? '',
     task: draft.stimulus?.task ?? '',
@@ -169,6 +185,15 @@ export function StimulusSection({
                 />
               )}
             </dd>
+            {stimulus.source.kind === 'html' ? (
+              <>
+                <dt><Label>{s.observeLabel}</Label></dt>
+                <dd className={body}>
+                  {stimulus.source.observeInteractions ? s.observeState.on : s.observeState.off}
+                  {stimulus.source.observeInteractions ? <span className={`block ${muted}`}>{s.observeHint}</span> : null}
+                </dd>
+              </>
+            ) : null}
           </dl>
         )}
       </Section>
@@ -239,13 +264,8 @@ export function StimulusSection({
     }
 
     const defaultTitle = file.name.replace(/\.html?$/i, '').trim();
-
-    if (!studyStored) {
-      const sha256 = await sha256Hex(html);
-      const localId = `stim-${sha256.slice(0, 32)}`;
-      const nextSource = { kind: 'html' as const, stimulusId: localId, sha256 };
-      remembered.current.html = nextSource;
-      onInlineHtml(localId, html);
+    // The draft as it stands when the file lands: a choice made while it uploaded is kept.
+    const attach = (stored: { stimulusId: string; sha256: string }) => {
       setAttachedFileName(file.name);
       change((d) => ({
         ...d,
@@ -254,10 +274,17 @@ export function StimulusSection({
             ? defaultTitle
             : (d.stimulus?.title ?? remembered.current.title),
           task: d.stimulus?.task ?? remembered.current.task,
-          source: nextSource,
+          source: htmlSourceAfterUpload(d.stimulus?.source.kind === 'html' ? d.stimulus.source : remembered.current.html, stored),
         },
       }));
       sayOutcome({ words: s.attached(file.name), failed: false });
+    };
+
+    if (!studyStored) {
+      const sha256 = await sha256Hex(html);
+      const localId = `stim-${sha256.slice(0, 32)}`;
+      onInlineHtml(localId, html);
+      attach({ stimulusId: localId, sha256 });
       return;
     }
 
@@ -271,21 +298,8 @@ export function StimulusSection({
       return;
     }
 
-    const nextSource = { kind: 'html' as const, stimulusId: reply.stimulusId, sha256: reply.sha256 };
-    remembered.current.html = nextSource;
     onInlineHtml(reply.stimulusId, html);
-    setAttachedFileName(file.name);
-    change((d) => ({
-      ...d,
-      stimulus: {
-        title: (d.stimulus?.title ?? remembered.current.title).trim() === ''
-          ? defaultTitle
-          : (d.stimulus?.title ?? remembered.current.title),
-        task: d.stimulus?.task ?? remembered.current.task,
-        source: nextSource,
-      },
-    }));
-    sayOutcome({ words: s.attached(file.name), failed: false });
+    attach(reply);
   };
 
   const stimulus = draft.stimulus;
@@ -365,6 +379,34 @@ export function StimulusSection({
                   {said.words}
                 </Outcome>
               ) : null}
+              <div>
+                <label className={`flex min-h-11 items-center gap-2 md:min-h-9 ${body}`}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(stimulus.source.observeInteractions)}
+                    aria-describedby="stimulus-observe-hint"
+                    onChange={(event) => {
+                      const observe = event.target.checked;
+                      setStimulus((current) => {
+                        if (current.source.kind !== 'html') return current;
+                        // Off is the absence of the setting, as a stored version reads it.
+                        const { observeInteractions: _previous, ...source } = current.source;
+                        return { ...current, source: observe ? { ...source, observeInteractions: true } : source };
+                      });
+                    }}
+                    className="size-4 accent-action"
+                  />
+                  {s.observeLabel}
+                </label>
+                <p id="stimulus-observe-hint" className="font-sans text-meta text-ink-500">{s.observeHint}</p>
+                <SentenceOfferLine
+                  draft={draft}
+                  setting="observeInteractions"
+                  used={usedOffers}
+                  onUse={onUseOffer}
+                  added={addedOffer}
+                />
+              </div>
             </div>
           )}
 

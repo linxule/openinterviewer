@@ -336,10 +336,10 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return this.researcher('saveRevision', input, saveTarget, revisions.saveRevision);
   }
   async saveRevisionV7(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
-    return this.saveRevision(input);
+    return this.researcher('saveRevision', input, saveTarget, revisions.saveRevision);
   }
   async saveRevisionV8(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
-    return this.saveRevision(input);
+    return this.researcher('saveRevision', input, saveTarget, revisions.saveRevisionV8);
   }
   async putStudyStimulus(input: M.PutStudyStimulusInput): Promise<ObjectReply<'putStudyStimulus'>> {
     return this.researcher('putStudyStimulus', input, study, revisions.putStudyStimulus);
@@ -483,7 +483,7 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
     return this.open(input, conversation.admitTranscription);
   }
   async admitSpeech(input: M.AdmitSpeechInput): Promise<ObjectReply<'admitSpeech'>> {
-    return this.open(input, async () => ({ status: 'not-offered' }));
+    return this.open(input, conversation.admitSpeech);
   }
 
   // Exploration notebook

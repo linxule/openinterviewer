@@ -1,13 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Label, TEXT_LINK, Verbatim } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
+import { messagesFor } from '@/lib/i18n/messages';
 import type { ProtocolStimulus } from '@/lib/protocol/types';
 import {
   injectStimulusBootstrap,
   isSafeExternalStimulusUrl,
+  isStimulusPickCancelled,
+  parseStimulusImagePostMessage,
   parseStimulusPostMessage,
   type StimulusMilestoneEvent,
 } from '@/lib/stimulus/bridge';
@@ -95,8 +98,13 @@ export interface StimulusFrameProps {
   onMilestone?: (event: StimulusMilestoneEvent) => void;
   /** Overrides `stimulus.source.observeInteractions` when set (HTML prototypes only). */
   observeInteractions?: boolean;
-  /** Receives an ephemeral visual snapshot of the prototype when shared for the current turn. */
+  /**
+   * Receives a redacted view of the prototype when the participant points at part of it.
+   * Offered only for an HTML prototype, and only when this is given.
+   */
   onStimulusImage?: (image: StimulusImage) => void;
+  /** A pointed view is waiting to travel with the participant's next answer. */
+  pointedAttached?: boolean;
   className?: string;
 }
 
@@ -115,14 +123,16 @@ function resolveSafeExternalUrl(rawUrl: string, appOrigin: string | undefined): 
 
 type HtmlLoadState =
   | { kind: 'loading'; forId: string }
-  | { kind: 'ready'; forId: string; srcDoc: string }
+  | { kind: 'ready'; forId: string; html: string }
   | { kind: 'failed'; forId: string };
 
 /**
  * Renders a study's interactive prototype or artifact on Paper inside a strict
  * sandboxed iframe (never `allow-same-origin` on `srcdoc`, and dynamically
  * refusing any non-HTTPS or same-origin URL), listening for `postMessage`
- * milestone events exclusively from `iframeRef.current?.contentWindow`.
+ * events exclusively from `iframeRef.current?.contentWindow` and only from
+ * the origin that frame can have. An HTML prototype also offers the
+ * participant a way to point at part of it, which shares a redacted view of it.
  */
 export function StimulusFrame({
   stimulus,
@@ -130,24 +140,32 @@ export function StimulusFrame({
   inlineHtml,
   loadHtml,
   onMilestone,
+  observeInteractions,
+  onStimulusImage,
+  pointedAttached = false,
   className,
 }: StimulusFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const onMilestoneRef = useRef(onMilestone);
-  useEffect(() => {
-    onMilestoneRef.current = onMilestone;
-  }, [onMilestone]);
+  const pointTrigger = useRef<HTMLButtonElement>(null);
+  const live = useRef({ onMilestone, onStimulusImage, origin: null as string | null });
 
   const words = STIMULUS_VIEW_WORDS[language];
+  const pointingWords = messagesFor(language).interview.pointing;
   const frameTitle = stimulus.title.trim() || words.prototype;
   const task = stimulus.task.trim();
 
   const htmlSourceId = stimulus.source.kind === 'html' ? stimulus.source.stimulusId : null;
   const htmlExpectedSha = stimulus.source.kind === 'html' ? stimulus.source.sha256 : null;
   const hasInlineHtml = typeof inlineHtml === 'string' && inlineHtml.trim() !== '';
+  const observe = observeInteractions
+    ?? (stimulus.source.kind === 'html' && stimulus.source.observeInteractions === true);
+  // Only an HTML prototype has a document of ours to point at: a URL's page is another site's.
+  const pointing = onStimulusImage !== undefined;
 
   const [htmlState, setHtmlState] = useState<HtmlLoadState | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  /** The document the participant is choosing a part of; a frame that reloaded is no longer being pointed at. */
+  const [pickingIn, setPickingIn] = useState<string | null>(null);
 
   const retryLoad = useCallback(() => {
     setReloadToken((n) => n + 1);
@@ -173,11 +191,7 @@ export function StimulusFrame({
           setHtmlState({ kind: 'failed', forId: htmlSourceId });
           return;
         }
-        setHtmlState({
-          kind: 'ready',
-          forId: htmlSourceId,
-          srcDoc: injectStimulusBootstrap(reply.html),
-        });
+        setHtmlState({ kind: 'ready', forId: htmlSourceId, html: reply.html });
       } catch {
         if (active) setHtmlState({ kind: 'failed', forId: htmlSourceId });
       }
@@ -186,18 +200,6 @@ export function StimulusFrame({
       active = false;
     };
   }, [hasInlineHtml, htmlExpectedSha, htmlSourceId, loadHtml, reloadToken]);
-
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (!onMilestoneRef.current) return;
-      const frameWindow = iframeRef.current?.contentWindow;
-      if (!frameWindow || event.source !== frameWindow) return;
-      const parsed = parseStimulusPostMessage(event.data, Date.now());
-      if (parsed) onMilestoneRef.current(parsed);
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, []);
 
   const appOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
   const safeUrl = stimulus.source.kind === 'url'
@@ -210,13 +212,74 @@ export function StimulusFrame({
       ? { kind: 'loading' as const, forId: htmlSourceId }
       : null;
 
-  const resolvedSrcDoc = stimulus.source.kind === 'html'
-    ? hasInlineHtml
-      ? injectStimulusBootstrap(inlineHtml)
+  const rawHtml = stimulus.source.kind !== 'html'
+    ? null
+    : hasInlineHtml
+      ? inlineHtml
       : activeHtmlState?.kind === 'ready'
-        ? activeHtmlState.srcDoc
-        : null
-    : null;
+        ? activeHtmlState.html
+        : null;
+  const resolvedSrcDoc = useMemo(
+    () => (rawHtml === null ? null : injectStimulusBootstrap(rawHtml, { observeInteractions: observe, pointing })),
+    [rawHtml, observe, pointing],
+  );
+  const picking = pickingIn !== null && pickingIn === resolvedSrcDoc;
+
+  // What a frame may say, and from where: `null` for a sandboxed srcdoc, the
+  // prototype's own host for a URL. A frame that navigated itself elsewhere
+  // is neither, and a message from it is dropped.
+  const frameOrigin = stimulus.source.kind === 'html'
+    ? 'null'
+    : safeUrl !== null ? new URL(safeUrl).origin : null;
+  useEffect(() => {
+    live.current = { onMilestone, onStimulusImage, origin: frameOrigin };
+  }, [onMilestone, onStimulusImage, frameOrigin]);
+
+  const stopPicking = useCallback((tellFrame: boolean) => {
+    setPickingIn(null);
+    if (tellFrame) iframeRef.current?.contentWindow?.postMessage({ openinterviewer: 'stimulus-pick', active: false }, '*');
+    pointTrigger.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+      if (live.current.origin === null || event.origin !== live.current.origin) return;
+      const image = parseStimulusImagePostMessage(event.data);
+      if (image) {
+        stopPicking(false);
+        live.current.onStimulusImage?.(image);
+        return;
+      }
+      if (isStimulusPickCancelled(event.data)) {
+        stopPicking(false);
+        return;
+      }
+      const parsed = parseStimulusPostMessage(event.data, Date.now());
+      if (parsed) live.current.onMilestone?.(parsed);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [stopPicking]);
+
+  // Escape ends pointing from the page too; inside the frame the frame sends it.
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') stopPicking(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picking, stopPicking]);
+
+  const startPicking = () => {
+    const frame = iframeRef.current;
+    if (!frame || resolvedSrcDoc === null) return;
+    setPickingIn(resolvedSrcDoc);
+    frame.contentWindow?.postMessage({ openinterviewer: 'stimulus-pick', active: true }, '*');
+    frame.focus();
+  };
 
   return (
     <div
@@ -244,6 +307,21 @@ export function StimulusFrame({
           <Verbatim size="prose" className="max-w-measure whitespace-pre-wrap text-ink-700">
             {task}
           </Verbatim>
+        ) : null}
+        {pointing && resolvedSrcDoc !== null ? (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-x-5">
+              <Button ref={pointTrigger} type="button" variant="text" aria-disabled={picking || undefined} onClick={startPicking}>
+                {pointingWords.pointToPrototype}
+              </Button>
+              {picking ? (
+                <Button type="button" variant="text" onClick={() => stopPicking(true)}>{pointingWords.cancelPointing}</Button>
+              ) : null}
+            </div>
+            <p role="status" className="max-w-measure font-sans text-meta text-ink-500">
+              {picking ? pointingWords.pointingHelp : pointedAttached ? pointingWords.pointedNote : null}
+            </p>
+          </div>
         ) : null}
       </div>
 

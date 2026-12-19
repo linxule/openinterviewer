@@ -85,7 +85,7 @@ export function clearDraft(storage: Storage | null, key: DraftKey): void {
  * An offer is made once: after the sentence is added, removing it never
  * brings the offer back.
  */
-export type SentenceOffer = `voice:${string}` | 'unfinished:keep' | 'stimulus';
+export type SentenceOffer = `voice:${string}` | 'interviewerVoice:provider' | 'unfinished:keep' | 'stimulus' | 'stimulus:observed';
 
 const offersName = (personId: string, studyId: string) => `oi:protocol-offers:${personId}:${studyId}`;
 

@@ -84,9 +84,12 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
         ? [
             `${S.stimulus.titleField}: ${protocol.stimulus.title}`,
             `${S.stimulus.taskField}: ${protocol.stimulus.task}`,
-            protocol.stimulus.source.kind === 'url'
-              ? `${S.stimulus.modeOption.url}: ${protocol.stimulus.source.url}`
-              : `${S.stimulus.modeOption.html}: ${protocol.stimulus.source.stimulusId} (${protocol.stimulus.source.sha256.slice(0, 12)})`,
+            ...(protocol.stimulus.source.kind === 'url'
+              ? [`${S.stimulus.modeOption.url}: ${protocol.stimulus.source.url}`]
+              : [
+                  `${S.stimulus.modeOption.html}: ${protocol.stimulus.source.stimulusId} (${protocol.stimulus.source.sha256.slice(0, 12)})`,
+                  `${S.stimulus.observeLabel}: ${S.stimulus.observeState[protocol.stimulus.source.observeInteractions ? 'on' : 'off']}`,
+                ]),
           ]
         : [S.stimulus.none],
       position: unlisted,
@@ -108,6 +111,7 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
         ...JOBS.map((job) => S.models.one[job](`${modelName(protocol.models[job])} (${protocol.models[job].model})`)),
         `${s.reasoning}: ${s.reasoningLevel[protocol.conversationReasoning]}`,
         `${s.voice}: ${s.voiceMode[protocol.voice]}`,
+        `${s.interviewerVoice}: ${s.interviewerVoiceMode[protocol.interviewerVoice ?? 'off']}`,
         `${s.unfinished}: ${s.unfinishedMode[protocol.unfinished]}`,
         `${S.thankYou.contact}: ${protocol.researcherContact ?? ''}`,
         `${s.focus}: ${protocol.reading.focus}`,
