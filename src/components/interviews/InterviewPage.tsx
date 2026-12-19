@@ -11,6 +11,7 @@ import { segments, shownPassages, type PassageDecision } from '@/components/pass
 import { S as P } from '@/components/passages/strings';
 import { nearestUnits, units, type Chosen } from '@/components/passages/words';
 import { Announcer, useAnnounce, useFocusNext } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { formatRecordingOffset } from '@/lib/import/timestamps';
 import type { TranscriptTurn } from '@/lib/reading/locate';
@@ -170,7 +171,7 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
     tabIndex: -1,
     onBlur: () => setTraced((current) => (current === turn ? null : current)),
     traced: traced === turn,
-    className: 'outline-offset-4',
+    className: 'group/turn outline-offset-4',
   });
 
   // An address that names a turn opens on it.
@@ -483,7 +484,10 @@ function Interview({ frame, person, found: { current }, refresh, port, href, num
                             data-mark-turn={turn}
                             aria-label={selected ? P.mark.openSelectedIn(turn) : P.mark.openIn(turn)}
                             onClick={() => startMarking(turn, entry.text)}
-                            className="-ml-1"
+                            className={cn(
+                              '-ml-1',
+                              !selected && '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/turn:opacity-100 focus-visible:opacity-100 group-focus-within/turn:opacity-100 transition-opacity',
+                            )}
                           >
                             {selected ? P.mark.openSelected : P.mark.open}
                           </Button>

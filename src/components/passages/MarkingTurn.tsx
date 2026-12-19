@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Label, Outcome, Turn, Verbatim, useFocusNext, type TurnProps } from '@/components/ui';
 import type { PassagesPort } from '@/components/interviews/port';
 import { useAnnounce } from '@/components/ui';
@@ -62,7 +62,7 @@ export function MarkingTurn({
   const span = chosen ? { turn, ...chosenSpan(words, chosen) } : null;
   const chosenWords = span ? text.slice(span.start, span.end) : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     pickerRef.current?.focus();
   }, []);
 
@@ -132,7 +132,7 @@ export function MarkingTurn({
       }}
       notes={
         <>
-          <div role="group" aria-label={S.mark.openIn(turn)} className="space-y-4 border-l-2 border-ink-900 pl-3 font-sans">
+          <div role="group" aria-label={S.mark.openIn(turn)} className="space-y-4 border-l-[6px] border-ink-900 pl-3 font-sans">
             <div>
               <Label>{S.mark.chosen}</Label>
               {chosenWords === null ? (

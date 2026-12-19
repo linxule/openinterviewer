@@ -113,14 +113,43 @@ describe('the interview page', () => {
 
   it('takes words selected with a pointer in the transcript into the same action', async () => {
     await open('day10', 7);
+    const markButton = screen.getByRole('button', { name: 'Mark a passage in turn 2' });
+    expect(markButton.closest('li')).toHaveClass('group/turn', 'outline-offset-4');
+    expect(markButton.className).toContain('[@media(hover:hover)]:opacity-0');
+    expect(markButton.className).toContain('[@media(hover:hover)]:group-hover/turn:opacity-100');
+    expect(markButton.className).toContain('focus-visible:opacity-100');
+    expect(markButton.className).toContain('group-focus-within/turn:opacity-100');
+
     const answer = document.querySelector('[data-turn-words="2"] [data-offset]')!.firstChild!;
     const from = answer.textContent!.indexOf('eleven to sixteen');
     window.getSelection()!.setBaseAndExtent(answer, from + 3, answer, from + 'eleven to sixteen'.length - 2);
     fireEvent(document, new Event('selectionchange'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark the selected words in turn 2' }));
+    const selectedButton = await screen.findByRole('button', { name: 'Mark the selected words in turn 2' });
+    expect(selectedButton.className).not.toContain('opacity-0');
+    fireEvent.click(selectedButton);
     // Part of a word was selected at each end: the passage is whole words.
     expect(chosen(2)).toBe('eleven to sixteen');
     expect(window.getSelection()!.isCollapsed).toBe(true);
+  });
+
+  it('moves focus synchronously when opening Mark a passage and Change on a passage note, and frames the open marking form with a 6px bar', async () => {
+    await open('day60', 12);
+    const focusedOnMark = await focusWhenDrawn(
+      () => screen.queryByRole('listbox', { name: 'Words of turn 10' }) !== null,
+      () => fireEvent.click(screen.getByRole('button', { name: 'Mark a passage in turn 10' })),
+    );
+    expect(focusedOnMark).toBe(words(10));
+    const formGroup = screen.getByRole('group', { name: 'Mark a passage in turn 10' });
+    expect(formGroup).toHaveClass('border-l-[6px]', 'border-ink-900');
+    expect(formGroup).not.toHaveClass('border-l-2');
+    fireEvent.click(within(formGroup).getByRole('button', { name: 'Cancel' }));
+
+    const ana = note(/^Passage in turn 4: “It was for marking essays, honestly/);
+    const focusedOnChange = await focusWhenDrawn(
+      () => within(ana).queryByRole('radio', { name: /^Origin of use/ }) !== null,
+      () => fireEvent.click(within(ana).getByRole('button', { name: 'Change' })),
+    );
+    expect(focusedOnChange).toBe(within(ana).getByRole('radio', { name: /^Origin of use/ }));
   });
 
   it('puts a phrase said twice where it was chosen, by the first word and then the last', async () => {

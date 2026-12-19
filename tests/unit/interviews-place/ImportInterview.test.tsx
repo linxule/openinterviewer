@@ -76,6 +76,7 @@ describe('human transcript import in the Interviews place', () => {
     expect(returnedOnCancel).toBe(screen.getByRole('button', { name: 'Import transcript' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    expect(screen.getByLabelText('Transcript file').closest('form')).not.toHaveClass('border-l-2');
 
     // Upload a WebVTT transcript with 3 speakers: moderator, side note to leave out, and two cues from the nurse.
     const vtt = [
