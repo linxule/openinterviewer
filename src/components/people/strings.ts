@@ -30,6 +30,7 @@ export const S = {
     inProgress: (count: number) => `${count} in progress`,
     interviews: (count: number) =>
       count === 0 ? 'No interviews yet' : count === 1 ? '1 interview' : `${count} interviews`,
+    moveHeading: 'Move a study',
     moveTrigger: 'Move study',
     moveDestination: 'Move to project',
     moveConfirm: 'Move study',
@@ -43,8 +44,8 @@ export const S = {
   people: {
     heading: 'People',
     listLabel: 'People in this project',
-    changeRoleTo: (role: Exclude<ProjectRole, 'owner'>) => ROLE_WORDS[role],
-    changeRoleAria: (role: Exclude<ProjectRole, 'owner'>) => `Change role to ${ROLE_WORDS[role]} for`,
+    changeRoleTo: (role: Exclude<ProjectRole, 'owner'>) => `Change to ${ROLE_WORDS[role]}`,
+    changeRoleAria: (role: Exclude<ProjectRole, 'owner'>) => `Change to ${ROLE_WORDS[role]} for`,
     roleChanged: (person: string, role: Exclude<ProjectRole, 'owner'>) =>
       `${person} now has ${ROLE_WORDS[role].toLowerCase()} access.`,
 
@@ -61,12 +62,10 @@ export const S = {
     roleLegend: 'Access in this project',
     addSubmit: 'Add person',
     adding: 'Adding…',
-    inviteSentCopy: (email: string, url: string) =>
-      `Send ${email} this address: ${url}. They sign in with that email address.`,
-    inviteAddressLabel: (email: string) => `Project address for ${email}`,
+    cancel: 'Cancel',
+    inviteSentCopy: (email: string) =>
+      `Send ${email} this address. They sign in with that email address.`,
     copyAddress: 'Copy address',
-    copied: 'Copied.',
-    copyFailed: 'This browser would not copy. Select the address and copy it.',
     done: 'Done',
     alreadyMember: 'That email address is already in this project.',
   },
@@ -99,7 +98,6 @@ export const S = {
 
   leave: {
     heading: 'Leave project',
-    ownerMustHandOver: 'Hand over ownership to another person before leaving this project.',
     trigger: 'Leave this project',
     question: (project: string) => `Leave ${project}?`,
     consequence:
@@ -112,15 +110,15 @@ export const S = {
 
   settings: {
     heading: 'Project settings',
+    summaryRename: 'Rename project',
+    summaryMove: 'Move a study',
+    summaryHandover: 'Hand over ownership',
+    summaryDelete: 'Delete empty project',
     nameLabel: 'Project name',
     renameSubmit: 'Save name',
     renaming: 'Saving…',
     renamed: (name: string) => `Renamed project to ${name}.`,
 
-    deleteNotEmpty: (count: number) =>
-      count === 1
-        ? 'To delete this project, delete or move its 1 study first.'
-        : `To delete this project, delete or move its ${count} studies first.`,
     deleteTrigger: 'Delete empty project',
     deleteQuestion: (project: string) => `Delete ${project}?`,
     deleteConsequence: 'This project holds no studies. Its people list will be removed.',

@@ -80,10 +80,10 @@ export function FirstVisitNamePrompt() {
 
   if (savedOutcome) {
     return (
-      <Sheet className="mb-8 max-w-measure px-4 py-4">
+      <Sheet className="mb-8 max-w-measure py-4">
         <section
           aria-label={S.firstVisit.heading}
-          className="border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
+          className="font-sans"
         >
           <Outcome ref={outcomeRef}>
             {savedOutcome}
@@ -107,10 +107,10 @@ export function FirstVisitNamePrompt() {
   }
 
   return (
-    <Sheet className="mb-8 max-w-measure px-4 py-4">
+    <Sheet className="mb-8 max-w-measure py-4">
       <section
         aria-labelledby={`${inputId}-title`}
-        className="border-l-[6px] border-ink-900 py-1 pl-4 font-sans motion-safe:animate-settle"
+        className="font-sans motion-safe:animate-settle"
       >
         <p id={`${inputId}-title`} className="text-heading font-bold text-ink-900">
           {S.firstVisit.heading}

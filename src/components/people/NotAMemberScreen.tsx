@@ -110,7 +110,7 @@ export function NotAMemberScreen({
     <div className="font-sans">
       <PageHeading title={heading} />
       {createdProject ? (
-        <div className="mt-7 max-w-measure space-y-3 border-l-[6px] border-ink-900 py-1 pl-4 motion-safe:animate-settle">
+        <div className="mt-7 max-w-measure space-y-3">
           <Outcome ref={outcomeRef}>
             {S.createProject.created(createdProject.name)}
           </Outcome>

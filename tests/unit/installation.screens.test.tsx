@@ -107,22 +107,29 @@ describe('Installation owner page & Copy study (Slice 24)', () => {
     expect(screen.getByText('The sample study is not loaded.')).toBeInTheDocument();
   });
 
-  it('adds and removes installation owners and hides Remove when one owner remains', async () => {
+  it('adds installation owners on demand and removes installation owners without a Law-5 lecture when one remains', async () => {
     renderInstallation('ready');
     const ownersSection = await screen.findByRole('region', { name: 'Installation owners' });
     expect(within(ownersSection).getByText('Ana Silva')).toBeInTheDocument();
     expect(within(ownersSection).getByText('Elena Rostova')).toBeInTheDocument();
+    expect(within(ownersSection).queryByLabelText('Email address')).not.toBeInTheDocument();
 
-    // Remove Elena Rostova -> only Ana Silva remains, so Remove disappears and last-owner note shows.
+    // Remove Elena Rostova -> only Ana Silva remains, so Remove disappears cleanly.
     fireEvent.click(within(ownersSection).getByRole('button', { name: 'Remove Elena Rostova' }));
     fireEvent.click(within(ownersSection).getByRole('button', { name: 'Remove installation owner' }));
 
     const removedOutcome = await screen.findByText('Removed Elena Rostova as an installation owner.');
     expect(removedOutcome).toHaveFocus();
     expect(within(ownersSection).queryByRole('button', { name: /Remove/i })).not.toBeInTheDocument();
-    expect(within(ownersSection).getByText('At least one installation owner is kept.')).toBeInTheDocument();
+    expect(within(ownersSection).queryByText('At least one installation owner is kept.')).not.toBeInTheDocument();
 
-    // Add a new installation owner by email.
+    // Open "Add an installation owner" on demand, verify cancel returns focus, then add by email.
+    fireEvent.click(within(ownersSection).getByRole('button', { name: 'Add an installation owner' }));
+    expect(within(ownersSection).getByLabelText('Email address')).toHaveFocus();
+    fireEvent.click(within(ownersSection).getByRole('button', { name: 'Cancel' }));
+    expect(within(ownersSection).getByRole('button', { name: 'Add an installation owner' })).toHaveFocus();
+
+    fireEvent.click(within(ownersSection).getByRole('button', { name: 'Add an installation owner' }));
     fireEvent.change(within(ownersSection).getByLabelText('Email address'), {
       target: { value: 'ops.lead@uni.example' },
     });
@@ -131,12 +138,15 @@ describe('Installation owner page & Copy study (Slice 24)', () => {
     const addedOutcome = await screen.findByText('Added ops.lead@uni.example as an installation owner.');
     expect(addedOutcome).toHaveFocus();
     expect(within(ownersSection).getByText('ops.lead@uni.example')).toBeInTheDocument();
+    expect(within(ownersSection).queryByLabelText('Email address')).not.toBeInTheDocument();
   });
 
-  it('copies an existing study protocol into a chosen project without copying interviews or links', async () => {
+  it('copies an existing study protocol into a chosen project after opening folded Copy a study', async () => {
     const { copiedStudies } = renderInstallation('ready');
     const copySection = await screen.findByRole('region', { name: 'Copy a study' });
+    expect(within(copySection).queryByLabelText('New study name')).not.toBeInTheDocument();
 
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Show Copy a study' }));
     fireEvent.change(within(copySection).getByLabelText('Destination project'), {
       target: { value: 'doctoral-supervision' },
     });
@@ -193,6 +203,7 @@ describe('Installation owner page & Copy study (Slice 24)', () => {
     );
 
     const copySection = await screen.findByRole('region', { name: 'Copy a study' });
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Show Copy a study' }));
     fireEvent.change(within(copySection).getByLabelText('New study name'), {
       target: { value: 'Idempotent copy' },
     });

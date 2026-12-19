@@ -96,6 +96,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleOutcome, setSampleOutcome] = useState<string | null>(null);
 
+  const [copyOpen, setCopyOpen] = useState(false);
   const [sourceStudyId, setSourceStudyId] = useState('');
   const [destinationProjectId, setDestinationProjectId] = useState('');
   const [copyName, setCopyName] = useState('');
@@ -108,6 +109,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
     protocol: Protocol;
   } | null>(null);
 
+  const [addOwnerOpen, setAddOwnerOpen] = useState(false);
   const [ownerEmail, setOwnerEmail] = useState('');
   const [addingOwner, setAddingOwner] = useState(false);
   const [ownerOutcome, setOwnerOutcome] = useState<string | null>(null);
@@ -121,8 +123,16 @@ export function InstallationPage({ port }: InstallationPageProps) {
   const sampleOutcomeRef = useRef<HTMLParagraphElement>(null);
   const copiedOutcomeRef = useRef<HTMLParagraphElement>(null);
   const ownerOutcomeRef = useRef<HTMLParagraphElement>(null);
+  const addOwnerTriggerRef = useRef<HTMLButtonElement>(null);
+  const ownerEmailRef = useRef<HTMLInputElement>(null);
 
-  type FocusTarget = 'error' | 'sample-outcome' | 'copied-outcome' | 'owner-outcome';
+  type FocusTarget =
+    | 'error'
+    | 'sample-outcome'
+    | 'copied-outcome'
+    | 'owner-outcome'
+    | 'add-owner-trigger'
+    | 'owner-email';
   const focusNext = useFocusNext((to: FocusTarget) => {
     switch (to) {
       case 'error':
@@ -133,6 +143,10 @@ export function InstallationPage({ port }: InstallationPageProps) {
         return copiedOutcomeRef.current;
       case 'owner-outcome':
         return ownerOutcomeRef.current;
+      case 'add-owner-trigger':
+        return addOwnerTriggerRef.current;
+      case 'owner-email':
+        return ownerEmailRef.current;
     }
   });
 
@@ -487,9 +501,17 @@ export function InstallationPage({ port }: InstallationPageProps) {
     }
 
     setOwnerEmail('');
+    setAddOwnerOpen(false);
     focusNext('owner-outcome');
     setOwnerOutcome(S.owners.addedOutcome(wantedEmail));
     await load(person);
+  };
+
+  const closeAddOwner = () => {
+    focusNext('add-owner-trigger');
+    setAddOwnerOpen(false);
+    setOwnerEmail('');
+    setPageError(null);
   };
 
   const handleRemoveOwner = async (target: Person) => {
@@ -621,7 +643,21 @@ export function InstallationPage({ port }: InstallationPageProps) {
         ) : null}
       </Section>
 
-      <Section id="copy-study" title={S.copy.heading} intro={S.copy.intro}>
+      <Section
+        id="copy-study"
+        title={S.copy.heading}
+        intro={S.copy.intro}
+        fold={{
+          open: copyOpen,
+          onToggle: () => setCopyOpen((prev) => !prev),
+          summary:
+            sourceStudies.length === 0
+              ? S.copy.noStudies
+              : writableProjects.length === 0
+                ? S.copy.noWritableProject
+                : S.copy.summary,
+        }}
+      >
         {sourceStudies.length === 0 ? (
           <Empty>{S.copy.noStudies}</Empty>
         ) : writableProjects.length === 0 ? (
@@ -689,7 +725,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
         ) : null}
 
         {copiedStudy ? (
-          <div className="max-w-measure space-y-2 border-l-[6px] border-ink-900 py-1 pl-4 motion-safe:animate-settle">
+          <div className="max-w-measure space-y-2">
             <Outcome ref={copiedOutcomeRef}>
               {copiedStudy.message}
             </Outcome>
@@ -702,7 +738,28 @@ export function InstallationPage({ port }: InstallationPageProps) {
         ) : null}
       </Section>
 
-      <Section id="installation-owners" title={S.owners.heading} intro={S.owners.intro}>
+      <Section
+        id="installation-owners"
+        title={S.owners.heading}
+        intro={S.owners.intro}
+        actions={
+          !addOwnerOpen ? (
+            <Button
+              ref={addOwnerTriggerRef}
+              type="button"
+              variant="text"
+              onClick={() => {
+                setPageError(null);
+                setOwnerOutcome(null);
+                focusNext('owner-email');
+                setAddOwnerOpen(true);
+              }}
+            >
+              {S.owners.addHeading}
+            </Button>
+          ) : undefined
+        }
+      >
         <ul aria-label={S.owners.listLabel}>
           {owners.map((owner) => {
             const label = personLabel(owner);
@@ -738,9 +795,6 @@ export function InstallationPage({ port }: InstallationPageProps) {
             );
           })}
         </ul>
-        {owners.length <= 1 ? (
-          <p className="text-meta text-ink-500">{S.owners.lastOwnerNote}</p>
-        ) : null}
 
         {ownerOutcome ? (
           <Outcome ref={ownerOutcomeRef}>
@@ -748,11 +802,20 @@ export function InstallationPage({ port }: InstallationPageProps) {
           </Outcome>
         ) : null}
 
-        <div className="max-w-measure pt-4">
-          <h3 className="text-body font-bold text-ink-900">{S.owners.addHeading}</h3>
-          <form onSubmit={(event) => void handleAddOwner(event)} className="mt-3 space-y-3">
+        {addOwnerOpen ? (
+          <form
+            onSubmit={(event) => void handleAddOwner(event)}
+            className="max-w-measure space-y-3 pt-2"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !addingOwner) {
+                event.stopPropagation();
+                closeAddOwner();
+              }
+            }}
+          >
             <Field label={S.owners.emailLabel} htmlFor={ownerEmailId}>
               <input
+                ref={ownerEmailRef}
                 type="email"
                 value={ownerEmail}
                 maxLength={320}
@@ -763,11 +826,16 @@ export function InstallationPage({ port }: InstallationPageProps) {
                 }}
               />
             </Field>
-            <Button type="submit" variant="quiet" disabled={ownerEmail.trim() === ''} pending={addingOwner && S.owners.adding}>
-              {S.owners.addSubmit}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="primary" disabled={ownerEmail.trim() === ''} pending={addingOwner && S.owners.adding}>
+                {S.owners.addSubmit}
+              </Button>
+              <Button type="button" disabled={addingOwner} onClick={closeAddOwner}>
+                {S.owners.addCancel}
+              </Button>
+            </div>
           </form>
-        </div>
+        ) : null}
       </Section>
       </div>
     </>
