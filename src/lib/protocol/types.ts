@@ -1,4 +1,4 @@
-import type { AIProviderType, ProfileField, VoiceInputMode } from '@/types';
+import type { AIProviderType, InterviewerVoiceMode, ProfileField, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { ReasoningEffort } from '@/lib/providers/effort';
 import type { Ground } from './ground';
@@ -37,7 +37,7 @@ export const MAX_STIMULUS_HTML_BYTES = 1_048_576;
 
 export type ProtocolStimulusSource =
   | { kind: 'url'; url: string }
-  | { kind: 'html'; stimulusId: string; sha256: string };
+  | { kind: 'html'; stimulusId: string; sha256: string; observeInteractions?: boolean };
 
 export interface ProtocolStimulus {
   title: string;
@@ -81,6 +81,8 @@ export interface Protocol {
   researcherContact?: string;
   /** The participant's microphone; the consent page names its processor. */
   voice: VoiceInputMode;
+  /** Spoken interviewer questions; absent or 'off' means silent text only. */
+  interviewerVoice?: InterviewerVoiceMode;
   /** Whether an interview that ends incomplete is kept. Sessions follow their own revision's setting. */
   unfinished: (typeof UNFINISHED_RETENTION)[number];
   models: Record<Job, ModelChoice>;

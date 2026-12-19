@@ -6,7 +6,7 @@
 import { languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { Job } from '@/lib/protocol/types';
 import type { GuideItem } from '@/lib/protocol/types';
-import type { VoiceInputMode } from '@/types';
+import type { InterviewerVoiceMode, VoiceInputMode } from '@/types';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -206,6 +206,8 @@ export const S = {
     uploadForbidden: 'Your role in this project does not let you upload a prototype.',
     uploadHeld: 'The installation is not taking changes right now. Try again in a few minutes.',
     uploadFailed: 'The HTML file could not be stored just now. Try again.',
+    observeLabel: 'Observe prototype interactions',
+    observeHint: 'Shares button presses, screen changes, pauses, and pointed-out regions with the interviewer. Typed field values are never recorded.',
   },
 
   codebook: {
@@ -233,15 +235,23 @@ export const S = {
     voiceShort: {
       off: 'participants type',
       installation: 'speech turned into text by Cloudflare',
+      provider: 'speech turned into text by the study’s AI provider',
       browser: 'speech turned into text by the browser',
       device: 'speech turned into text on the computer',
     } satisfies Record<VoiceInputMode, string>,
     voiceMode: {
       off: 'Off: participants type',
       installation: 'Cloudflare turns speech into text',
+      provider: 'The study’s AI provider turns speech into text',
       browser: 'The participant’s browser turns speech into text',
       device: 'Speech is turned into text on the participant’s computer',
     } satisfies Record<VoiceInputMode, string>,
+    interviewerVoice: 'Spoken interviewer questions',
+    interviewerVoiceMode: {
+      off: 'Off: text only',
+      provider: 'Spoken aloud by an AI voice service',
+      device: 'Spoken aloud by the participant’s browser',
+    } satisfies Record<InterviewerVoiceMode, string>,
     unfinished: 'Unfinished interviews',
     unfinishedMode: {
       discard: 'Discard what was said if someone stops partway',

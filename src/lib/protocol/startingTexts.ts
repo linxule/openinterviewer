@@ -88,9 +88,32 @@ export const STARTING_CONSENT_BLOCKS = {
 /** The sentence that names who turns a participant's speech into text, for each voice mode. */
 export const VOICE_SENTENCES: Record<Exclude<VoiceInputMode, 'off'>, StartingText> = {
   installation: everyLanguage((language) => V5_CONSENT[language].voice.installation),
+  provider: everyLanguage((language) => V5_CONSENT[language].voice.provider),
   browser: everyLanguage((language) => V5_CONSENT[language].voice.browser),
   device: everyLanguage((language) => V5_CONSENT[language].voice.device),
 };
+
+/** The sentence that names speech synthesis when interviewer questions are spoken by a remote AI service. */
+export const INTERVIEWER_VOICE_SENTENCES: Record<'provider', StartingText> = {
+  provider: {
+    en: 'The interviewer\'s questions may be spoken aloud using speech synthesis from an AI service chosen by the researcher. The spoken audio is not stored.',
+    zh: '访谈员的问题可能会使用研究人员选择的 AI 服务的语音合成功能朗读出来。朗读音频不会被保存。',
+    fr: 'Les questions de l’intervieweur peuvent être lues à voix haute à l’aide de la synthèse vocale d’un service d’IA choisi par la personne responsable de l’étude. L’audio généré n’est pas conservé.',
+    ja: 'インタビュアーの質問は、研究者が選んだ AI サービスの音声合成を使って読み上げられることがあります。読み上げられた音声は保管されません。',
+    ko: '인터뷰어의 질문은 연구자가 선택한 AI 서비스의 음성 합성을 통해 소리 내어 읽힐 수 있습니다. 생성된 음성은 보관되지 않습니다.',
+    es: 'Las preguntas de quien conduce la entrevista pueden leerse en voz alta mediante síntesis de voz de un servicio de IA elegido por la persona responsable del estudio. El audio generado no se guarda.',
+  } satisfies Record<InterviewLanguage, string>,
+};
+
+/** Consent disclosure when an HTML prototype shares observed interactions and pointed-out regions with the interviewer. */
+export const aboutObservedStimulus: StartingText = {
+  en: 'While you use the prototype, button presses, screen changes, pauses, and parts you point out on screen are shared with the interviewer. Text you type into fields inside the prototype is not recorded.',
+  zh: '在您使用原型时，按钮点击、界面切换、停顿以及您在屏幕上指出的区域会同步给访谈员。您在原型输入框中键入的文字不会被记录。',
+  fr: 'Lorsque vous utilisez le prototype, les pressions sur les boutons, les changements d’écran, les pauses et les zones que vous désignez à l’écran sont partagés avec l’intervieweur. Le texte que vous saisissez dans les champs du prototype n’est pas enregistré.',
+  ja: 'プロトタイプを操作している間、ボタンの押下、画面の切り替わり、操作の止まった時間、画面上で指し示した箇所がインタビュアーに共有されます。プロトタイプ内の入力欄に入力した文字は記録されません。',
+  ko: '프로토타입을 사용하는 동안 버튼 클릭, 화면 전환, 멈춤, 그리고 화면에서 가리킨 부분이 인터뷰어에게 공유됩니다. 프로토타입 안의 입력란에 작성한 텍스트는 기록되지 않습니다.',
+  es: 'Mientras utilizas el prototipo, las pulsaciones de botones, los cambios de pantalla, las pausas y las zonas que señales en la pantalla se comparten con quien conduce la entrevista. No se registra el texto que escribas en los campos del prototipo.',
+} satisfies Record<InterviewLanguage, string>;
 
 export const STARTING_CONSENT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].label);
 export const STARTING_ACCEPT_LABEL: StartingText = everyLanguage((language) => V5_CONSENT[language].accept);

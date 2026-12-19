@@ -1,4 +1,4 @@
-import { VOICE_INPUT_MODES } from '@/types';
+import { INTERVIEWER_VOICE_MODES, VOICE_INPUT_MODES } from '@/types';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 import { REASONING_EFFORTS } from '@/lib/providers/effort';
 import { isProviderType, isWellFormedModelId } from '@/lib/providerRegistry';
@@ -186,6 +186,9 @@ export function validateProtocol(value: unknown): ProtocolValidation {
   localized(p.thankYou, ['thankYou'], PROTOCOL_LIMITS.thankYou);
   if (p.researcherContact !== undefined) text(p.researcherContact, ['researcherContact'], PROTOCOL_LIMITS.researcherContact);
   oneOf(p.voice, ['voice'], VOICE_INPUT_MODES);
+  if (p.interviewerVoice !== undefined) {
+    oneOf(p.interviewerVoice, ['interviewerVoice'], INTERVIEWER_VOICE_MODES);
+  }
   oneOf(p.unfinished, ['unfinished'], UNFINISHED_RETENTION);
   record(p.models, ['models'], (models) => {
     for (const job of JOBS) {
@@ -215,6 +218,9 @@ export function validateProtocol(value: unknown): ProtocolValidation {
           if (typeof src.url === 'string' && !isSafeExternalStimulusUrl(src.url)) {
             invalid(['stimulus', 'source', 'url']);
           }
+          if (src.observeInteractions !== undefined && src.observeInteractions !== false) {
+            invalid(['stimulus', 'source', 'observeInteractions']);
+          }
         } else if (src.kind === 'html') {
           text(src.stimulusId, ['stimulus', 'source', 'stimulusId'], PROTOCOL_LIMITS.stimulusId);
           if (typeof src.stimulusId === 'string' && !ID_PATTERN.test(src.stimulusId)) {
@@ -222,6 +228,9 @@ export function validateProtocol(value: unknown): ProtocolValidation {
           }
           if (typeof src.sha256 !== 'string' || !HEX64.test(src.sha256)) {
             invalid(['stimulus', 'source', 'sha256']);
+          }
+          if (src.observeInteractions !== undefined && typeof src.observeInteractions !== 'boolean') {
+            invalid(['stimulus', 'source', 'observeInteractions']);
           }
         } else {
           invalid(['stimulus', 'source', 'kind']);

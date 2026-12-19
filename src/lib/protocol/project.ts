@@ -29,6 +29,7 @@ const PROTOCOL_KEYS = {
   thankYou: true,
   researcherContact: true,
   voice: true,
+  interviewerVoice: true,
   unfinished: true,
   models: true,
   conversationReasoning: true,
@@ -47,7 +48,7 @@ const READING_KEYS = { focus: true, codebook: true, language: true } as const sa
 const CODE_KEYS = { id: true, label: true, definition: true, addedBy: true } as const satisfies Record<keyof Code, true>;
 const STIMULUS_KEYS = { title: true, task: true, source: true } as const satisfies Record<keyof ProtocolStimulus, true>;
 const STIMULUS_URL_KEYS = { kind: true, url: true } as const satisfies Record<keyof Extract<ProtocolStimulusSource, { kind: 'url' }>, true>;
-const STIMULUS_HTML_KEYS = { kind: true, stimulusId: true, sha256: true } as const satisfies Record<keyof Extract<ProtocolStimulusSource, { kind: 'html' }>, true>;
+const STIMULUS_HTML_KEYS = { kind: true, stimulusId: true, sha256: true, observeInteractions: true } as const satisfies Record<keyof Extract<ProtocolStimulusSource, { kind: 'html' }>, true>;
 
 type Stored = Record<string, unknown>;
 
@@ -72,7 +73,9 @@ function projectStimulus(raw: unknown): Stored | null {
     return stim;
   }
   if (kind === 'html') {
-    stim.source = pick(src, STIMULUS_HTML_KEYS);
+    const htmlSource = pick(src, STIMULUS_HTML_KEYS);
+    if (htmlSource.observeInteractions !== true) delete htmlSource.observeInteractions;
+    stim.source = htmlSource;
     return stim;
   }
   return null;
@@ -83,6 +86,10 @@ export function projectProtocol(stored: object): Protocol {
   const protocol = pick(stored, PROTOCOL_KEYS);
   // A colour this release does not offer is read as none: the study takes the one its id gives it.
   if (!isGround(protocol.ground)) delete protocol.ground;
+  // Absent or 'off' means silent text only; unknown values from another release are dropped.
+  if (protocol.interviewerVoice !== 'provider' && protocol.interviewerVoice !== 'device') {
+    delete protocol.interviewerVoice;
+  }
   const consent = pick(protocol.consent, CONSENT_KEYS);
   consent.blocks = (consent.blocks as unknown[]).map((block) => pick(block, CONSENT_BLOCK_KEYS));
   protocol.consent = consent;

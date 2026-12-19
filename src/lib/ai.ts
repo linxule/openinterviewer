@@ -11,11 +11,14 @@ import type { ReasoningEffort } from './providers/effort';
 import { interviewerReplySchema, type ProviderJsonSchema } from './providerSchemas';
 import { buildInterviewerPrompt, type InterviewerInput } from './prompts/interview';
 import { INTERVIEW_DEADLINE_MS } from './providers/shared';
+import type { StimulusImage } from './stimulus/image';
 
 /** One call for a JSON reply. The adapter sends it in its provider's dialect, to the model it was built for. */
 export interface StructuredRequest {
   system: string;
   input: string;
+  /** Ephemeral image snapshots attached as visual context for this call; never stored. */
+  images?: readonly StimulusImage[];
   /** Provider-neutral; the adapter shapes it for its provider (toWireSchema). */
   schema: ProviderJsonSchema;
   schemaName: string;
@@ -50,6 +53,7 @@ const INTERVIEWER_MAX_OUTPUT_TOKENS = 4096;
 export async function interviewerTurn(adapter: AIProvider, input: InterviewerInput): Promise<Served<InterviewerReply> & { asks: string | null }> {
   const { value, execution } = await adapter.structured({
     ...buildInterviewerPrompt(input),
+    ...(input.stimulusImage ? { images: [input.stimulusImage] } : {}),
     schema: interviewerReplySchema,
     schemaName: 'interviewer_reply',
     effort: input.protocol.conversationReasoning,

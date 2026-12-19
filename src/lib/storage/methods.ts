@@ -6,7 +6,7 @@
 // object sees, such as a link's digested id, lives in cloudflare/workspace/rpcTypes.ts.
 
 import type { Ground } from '@/lib/protocol/ground';
-import type { StoredAggregateSynthesis, StoredInterview, VoiceInputMode } from '@/types';
+import type { AIProviderType, InterviewerVoiceMode, StoredAggregateSynthesis, StoredInterview, VoiceInputMode } from '@/types';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Action } from '../people/actions';
@@ -15,6 +15,7 @@ import type { Code, ModelChoice, Protocol, ProtocolStimulus, StudyRevision } fro
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import type { Execution, ImportedTurn, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
 import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
+import type { StimulusImage } from '@/lib/stimulus/image';
 import type {
   ComparisonGroup,
   CrossCaseReading,
@@ -194,11 +195,14 @@ export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revision
 /**
  * Creating a study is saving its first version (`expectedRevision: 0`) in a project.
  * Deploy skew:
- * - New Worker -> Old DO: saves carrying a non-null `protocol.stimulus` invoke `saveRevisionV7`
- *   so an older 6.3 object (whose `projectProtocol` knew no `stimulus` field) fails closed with
- *   `unavailable` before executing instead of silently stripping `protocol.stimulus`; stimulus-free
- *   saves continue using `saveRevision`.
- * - Old Worker -> New DO: Old Worker calls `saveRevision` without `protocol.stimulus`, which New DO accepts.
+ * - New Worker -> Old DO: saves carrying `interviewerVoice` (other than `'off'`), `voice: 'provider'`, or
+ *   `stimulus.source.kind === 'html' && stimulus.source.observeInteractions === true` invoke `saveRevisionV8`
+ *   so an older 6.4/6.5 object fails closed with `unavailable` instead of silently stripping those fields or
+ *   rejecting `'provider'` voice; remaining saves carrying a non-null `protocol.stimulus` invoke `saveRevisionV7`
+ *   so an older 6.3 object fails closed with `unavailable` instead of silently stripping `protocol.stimulus`;
+ *   all other saves continue using `saveRevision`.
+ * - Old Worker -> New DO: Old Worker calls `saveRevision` or `saveRevisionV7` without the newer fields,
+ *   which New DO accepts.
  */
 export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Protocol; idempotencyKey: string; now: number } & (
   | { expectedRevision: 0; projectId: string }
@@ -785,7 +789,7 @@ export type StartSessionReply = Reply<
 
 export type TurnRequest =
   | { kind: 'opening' }
-  | { kind: 'answer'; messageId: string; text: string; stimulusEvents?: StimulusMilestoneEvent[] }
+  | { kind: 'answer'; messageId: string; text: string; stimulusEvents?: StimulusMilestoneEvent[]; stimulusImage?: StimulusImage }
   | { kind: 'ask-again'; forSeq: number; requestId: string };
 
 /**
@@ -835,6 +839,8 @@ export type SessionPage = {
   ground: Ground;
   language: InterviewLanguage;
   voice: VoiceInputMode;
+  /** Spoken interviewer questions; absent or 'off' means silent text only. */
+  interviewerVoice?: InterviewerVoiceMode;
   /** Null when the version has no thank-you text in this language. */
   thankYou: string | null;
   researcherContact?: string;
@@ -867,12 +873,28 @@ export type SessionStateReply = Reply<
 export type AdmitTranscriptionInput = { sessionDigest: string; budget: Budget; now: number };
 export type AdmitTranscriptionReply = Reply<
   /** The language the session runs in, for the speech model. */
-  | { status: 'admitted'; language: InterviewLanguage }
-  /** The session's version does not take voice through the installation. */
+  | { status: 'admitted'; language: InterviewLanguage; mode?: 'installation' | 'provider'; interviewProvider?: AIProviderType }
+  /** The session's version does not take voice through the installation or provider. */
   | { status: 'not-offered' }
   | Limited
   | { status: 'ended' }
   | NotFound
+>;
+
+/**
+ * Spoken interviewer turn synthesis: admits an open session whose version offers
+ * remote speech synthesis and charges the participant's speak budget.
+ * Deploy skew: an older DO lacks `admitSpeech`, so a New Worker maps the missing
+ * RPC to `ambiguous` / unavailable before calling any provider; an Old Worker never
+ * calls `admitSpeech`.
+ */
+export type AdmitSpeechInput = { sessionDigest: string; turnSeq: number; budget: Budget; now: number };
+export type AdmitSpeechReply = Reply<
+  | { status: 'admitted'; text: string; language: InterviewLanguage; interviewProvider: AIProviderType }
+  | { status: 'not-offered' }
+  | { status: 'ended' }
+  | NotFound
+  | Limited
 >;
 
 // ---------- The port ----------
@@ -942,6 +964,7 @@ export type MethodTypes = {
   sessionState: { input: SessionStateInput; reply: SessionStateReply };
   readParticipantStimulus: { input: ReadParticipantStimulusInput; reply: ReadParticipantStimulusReply };
   admitTranscription: { input: AdmitTranscriptionInput; reply: AdmitTranscriptionReply };
+  admitSpeech: { input: AdmitSpeechInput; reply: AdmitSpeechReply };
 };
 export type MethodName = keyof MethodTypes;
 export type MethodInput<M extends MethodName> = MethodTypes[M]['input'];
@@ -1026,6 +1049,7 @@ export const METHODS = {
   sessionState: { audience: 'participant', writes: false, operationClass: 'read' },
   readParticipantStimulus: { audience: 'participant', writes: false, operationClass: 'read' },
   admitTranscription: { audience: 'participant', writes: true, operationClass: 'participant-session' },
+  admitSpeech: { audience: 'participant', writes: true, operationClass: 'participant-session' },
 } as const satisfies { [M in MethodName]: MethodDefinition<M> };
 
 type Registry = typeof METHODS;

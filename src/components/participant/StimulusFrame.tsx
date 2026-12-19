@@ -11,6 +11,7 @@ import {
   parseStimulusPostMessage,
   type StimulusMilestoneEvent,
 } from '@/lib/stimulus/bridge';
+import type { StimulusImage } from '@/lib/stimulus/image';
 
 export interface StimulusWords {
   prototype: string;
@@ -92,6 +93,10 @@ export interface StimulusFrameProps {
   loadHtml?: (stimulusId: string) => Promise<LoadedStimulusHtml>;
   /** Receives validated milestone events emitted by this iframe's contentWindow only. */
   onMilestone?: (event: StimulusMilestoneEvent) => void;
+  /** Overrides `stimulus.source.observeInteractions` when set (HTML prototypes only). */
+  observeInteractions?: boolean;
+  /** Receives an ephemeral visual snapshot of the prototype when shared for the current turn. */
+  onStimulusImage?: (image: StimulusImage) => void;
   className?: string;
 }
 

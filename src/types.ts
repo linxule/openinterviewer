@@ -70,6 +70,7 @@ export const CLAUDE_MODELS: AIModelOption[] = [
 // Available OpenAI Responses API models
 export const OPENAI_MODELS: AIModelOption[] = [
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', desc: 'Newest balanced quality and cost' },
+  { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', desc: 'Highest capability GPT-6 model' },
   { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', desc: 'Balanced quality and cost' },
   { id: 'gpt-6-sol', label: 'GPT-6 Sol', desc: 'Balanced capability and cost' },
   { id: 'gpt-6-luna', label: 'GPT-6 Luna', desc: 'Lowest-cost option; validate on your study' },
@@ -79,12 +80,15 @@ export const OPENAI_MODELS: AIModelOption[] = [
 // by self-hosters, but automatic model routing is intentionally not supported.
 export const OPENROUTER_MODELS: AIModelOption[] = [
   { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', desc: 'Newest balanced quality and cost' },
+  { id: 'openai/gpt-6.3-astra', label: 'GPT-6.3 Astra', desc: 'Highest capability GPT-6 model' },
   { id: 'openai/gpt-6.1-sol', label: 'GPT-6.1 Sol', desc: 'Balanced quality and cost' },
   { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', desc: 'Cost-efficient' },
   { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', desc: 'Balanced capability and speed' },
   { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', desc: 'Fastest and lowest cost' },
   { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon', desc: 'Balanced Gemini 4 capability and speed' },
   { id: 'google/gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', desc: 'Fastest Gemini 4 model' },
+  { id: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', desc: 'Fast, cost-efficient DeepSeek model' },
+  { id: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', desc: 'Higher capability DeepSeek model' },
   { id: 'anthropic/claude-sonnet-5', label: 'Claude Sonnet 5', desc: 'Previous Sonnet' },
   { id: 'anthropic/claude-opus-5', label: 'Claude Opus 5', desc: 'Previous Opus' },
   { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash', desc: 'Previous generation' },
@@ -102,13 +106,25 @@ export type LinkExpirationOption = (typeof LINK_EXPIRATION_OPTIONS)[number];
 
 /**
  * Participant voice input. 'installation': recordings are transcribed by this
- * installation's Cloudflare account (Workers AI) and not stored. 'browser':
- * the browser's own speech service (Google in Chrome, Apple in Safari).
- * 'device': the browser's on-device recognition, with no server fallback.
- * Absent or 'off': no microphone. The consent notice names the processor.
+ * installation's Cloudflare account (Workers AI) and not stored. 'provider':
+ * audio clips are transcribed through the study's AI provider via Cloudflare AI
+ * Gateway and not stored as audio. 'browser': the browser's own speech service
+ * (Google in Chrome, Apple in Safari). 'device': the browser's on-device
+ * recognition, with no server fallback. Absent or 'off': no microphone. The
+ * consent notice names the processor.
  */
-export const VOICE_INPUT_MODES = ['off', 'installation', 'browser', 'device'] as const;
+export const VOICE_INPUT_MODES = ['off', 'installation', 'provider', 'browser', 'device'] as const;
 export type VoiceInputMode = (typeof VOICE_INPUT_MODES)[number];
+
+/**
+ * Spoken interviewer questions. 'provider': interviewer questions are spoken
+ * aloud by neural speech synthesis through the installation's Cloudflare AI
+ * Gateway and not stored as audio. 'device': spoken on-device using local
+ * browser speech synthesis with no remote service. Absent or 'off': silent text
+ * only.
+ */
+export const INTERVIEWER_VOICE_MODES = ['off', 'provider', 'device'] as const;
+export type InterviewerVoiceMode = (typeof INTERVIEWER_VOICE_MODES)[number];
 
 export interface StudyConfig {
   id: string;

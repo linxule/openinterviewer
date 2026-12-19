@@ -350,6 +350,7 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   sessionState: openReplies<Methods.SessionStateReply>({ open: true, ended: true, 'not-found': true }),
   readParticipantStimulus: openReplies<Methods.ReadParticipantStimulusReply>({ found: true, 'not-found': true }),
   admitTranscription: openReplies<Methods.AdmitTranscriptionReply>({ admitted: true, 'not-offered': true, limited: true, ended: true, 'not-found': true }),
+  admitSpeech: openReplies<Methods.AdmitSpeechReply>({ admitted: true, 'not-offered': true, limited: true, ended: true, 'not-found': true }),
 };
 
 /** The object's link-creation reply: the port's, with the link alone, plus the digest collision the client retries. */
@@ -482,27 +483,46 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     },
 
     async saveRevision(input) {
+      const protocol =
+        input !== null
+        && typeof input === 'object'
+        && input.protocol !== null
+        && typeof input.protocol === 'object'
+          ? input.protocol
+          : null;
+      // Deploy skew (New Worker -> Old 6.4/6.5 DO): saves carrying 6.6 protocol features
+      // (`interviewerVoice` other than `'off'`, `voice: 'provider'`, or HTML `observeInteractions: true`)
+      // route through `saveRevisionV8` so an older DO fails closed with `unavailable` instead of
+      // silently stripping fields or rejecting `'provider'` voice.
+      const needsV8 =
+        protocol !== null
+        && (
+          (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off')
+          || protocol.voice === 'provider'
+          || (
+            protocol.stimulus !== undefined
+            && protocol.stimulus !== null
+            && typeof protocol.stimulus === 'object'
+            && protocol.stimulus.source !== undefined
+            && protocol.stimulus.source !== null
+            && typeof protocol.stimulus.source === 'object'
+            && protocol.stimulus.source.kind === 'html'
+            && protocol.stimulus.source.observeInteractions === true
+          )
+        );
+      if (needsV8) return sendV8('saveRevision', 'saveRevisionV8', input);
       // Deploy skew (New Worker -> Old 6.3 DO): an older DO's `saveRevision` projected away
       // `protocol.stimulus` and committed `{ status: 'saved' }`. Routing non-null stimulus saves
       // through `saveRevisionV7` fails with a missing-method `TypeError` before the old DO runs.
       const hasStimulus =
-        input.protocol !== null
-        && typeof input.protocol === 'object'
-        && input.protocol.stimulus !== undefined
-        && input.protocol.stimulus !== null;
-      if (!hasStimulus) return send('saveRevision', input);
-      let result: unknown;
-      try {
-        const target = openStub();
-        if (typeof target.saveRevisionV7 !== 'function') return unavailable;
-        result = await target.saveRevisionV7(input);
-      } catch (error) {
-        return isMissingRpcMethod(error, 'saveRevisionV7') ? unavailable : ambiguous;
-      }
-      if (acceptMethod('saveRevision', input)(result)) return result as Methods.SaveRevisionReply;
-      logRequestEvent({ event: 'workspace.store', operation: 'saveRevisionV7', reason: 'unknown-outcome' });
-      return ambiguous;
+        protocol !== null
+        && protocol.stimulus !== undefined
+        && protocol.stimulus !== null;
+      if (hasStimulus) return sendV8('saveRevision', 'saveRevisionV7', input);
+      return send('saveRevision', input);
     },
+
+    admitSpeech: (input) => send('admitSpeech', input),
 
     async readInterview(input) {
       const reply = await send('readInterview', input);

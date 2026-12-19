@@ -1,10 +1,11 @@
 'use client';
 
-// Participant voice input (study setting voiceInput). 'installation' records
-// a clip of at most 60 seconds, converts it to 16 kHz WAV in the browser and
-// sends it to the page's transcription route (Workers AI); 'browser' uses the browser's own
-// SpeechRecognition; device mode requires local processing with no fallback.
-// The text lands in the answer box to check; nothing is sent automatically.
+// Participant voice input (study setting voiceInput). 'installation' and
+// 'provider' record a clip of at most 60 seconds, convert it to 16 kHz WAV in
+// the browser and send it to the page's transcription route; 'browser' uses the
+// browser's own SpeechRecognition; device mode requires local processing with
+// no fallback. The text lands in the answer box to check; nothing is sent
+// automatically.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceInputMode } from '@/types';
@@ -67,7 +68,7 @@ function speechRecognitionClass(): SpeechRecognitionClass | null {
 
 export function voiceInputSupported(mode: VoiceInputMode | undefined): boolean {
   if (typeof window === 'undefined') return false;
-  if (mode === 'installation') {
+  if (mode === 'installation' || mode === 'provider') {
     return typeof navigator !== 'undefined'
       && typeof navigator.mediaDevices?.getUserMedia === 'function'
       && typeof window.MediaRecorder === 'function';
@@ -91,7 +92,7 @@ export function useVoiceInput(options: {
   studyId: string | undefined;
   researcherPreview: boolean;
   participantSessionHandle: string | null;
-  /** Where an 'installation' clip is sent: the page that records it knows its route. */
+  /** Where an 'installation' or 'provider' clip is sent: the page that records it knows its route. */
   transcribeUrl: string;
   onText: (text: string) => void;
 }) {
@@ -426,7 +427,7 @@ export function useVoiceInput(options: {
       return;
     }
     if (state.kind === 'stopping' || state.kind === 'transcribing' || preparing.current || !supported) return;
-    if (mode === 'installation') void startRecording();
+    if (mode === 'installation' || mode === 'provider') void startRecording();
     else if (mode === 'browser') startListening();
     else if (mode === 'device' && !deviceDisabled.current) {
       if (deviceAvailability.current === 'available') startListening();
@@ -434,5 +435,5 @@ export function useVoiceInput(options: {
     }
   }, [mode, startListening, startRecording, prepareDevice, state.kind, supported]);
 
-  return { enabled: mode === 'installation' || mode === 'browser' || mode === 'device', supported, state, preview, speechTag, toggle };
+  return { enabled: mode === 'installation' || mode === 'provider' || mode === 'browser' || mode === 'device', supported, state, preview, speechTag, toggle };
 }

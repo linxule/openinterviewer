@@ -338,6 +338,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async saveRevisionV7(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
     return this.saveRevision(input);
   }
+  async saveRevisionV8(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
+    return this.saveRevision(input);
+  }
   async putStudyStimulus(input: M.PutStudyStimulusInput): Promise<ObjectReply<'putStudyStimulus'>> {
     return this.researcher('putStudyStimulus', input, study, revisions.putStudyStimulus);
   }
@@ -478,6 +481,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   }
   async admitTranscription(input: M.AdmitTranscriptionInput): Promise<ObjectReply<'admitTranscription'>> {
     return this.open(input, conversation.admitTranscription);
+  }
+  async admitSpeech(input: M.AdmitSpeechInput): Promise<ObjectReply<'admitSpeech'>> {
+    return this.open(input, async () => ({ status: 'not-offered' }));
   }
 
   // Exploration notebook

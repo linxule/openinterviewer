@@ -71,6 +71,7 @@ export const V5_CONSENT: Record<InterviewLanguage, V5ConsentWords> = {
     voice: {
       device: 'If you use the microphone, your browser turns your speech into text on this computer and says the recording stays there. This study receives only the text you choose to send, never the recording. The first time, your browser may download a speech pack (about 60 MB).',
       installation: 'If you use the microphone, your recording is sent to Cloudflare to be turned into text by Cloudflare Workers AI. This study does not keep the recording, and you can edit the text before sending it.',
+      provider: 'If you use the microphone, your audio recording is sent to the AI provider chosen for this study to turn it into text in the answer box. It is not stored as audio, and you can edit the text before sending it.',
       browser: 'If you use the microphone, your browser\'s speech service turns your speech into text: in Chrome this is Google, in Safari Apple, under their own terms. You can edit the text before sending it.',
     },
     controller: 'The researcher is the study\'s data controller and controls its storage and retention settings. Do not include information you do not want to share. Contact the researcher for retention, access, and deletion details.',
@@ -105,6 +106,7 @@ export const V5_CONSENT: Record<InterviewLanguage, V5ConsentWords> = {
     voice: {
       device: '如果您使用麦克风，浏览器会在这台电脑上将您的语音转为文字，并表示录音不会离开这台电脑。本研究只会收到您选择发送的文字，不会收到录音。首次使用时，浏览器可能需要下载语音包（约 60 MB）。',
       installation: '如果您使用麦克风，您的录音将发送至 Cloudflare，由 Cloudflare Workers AI 转换为文字。本研究不会保留录音，发送前您可以编辑文字。',
+      provider: '如果您使用麦克风，您的语音录音将发送至本研究选择的 AI 服务商，转换为回答框中的文字。录音不会被保存为音频，发送前您可以编辑文字。',
       browser: '如果您使用麦克风，您的浏览器的语音服务会将语音转换为文字：在 Chrome 中由 Google 提供，在 Safari 中由 Apple 提供，并适用其各自的条款。发送前您可以编辑文字。',
     },
     controller: '研究人员是本研究的数据控制者，负责管理数据的存储和保留设置。请不要填写您不希望分享的信息。如需了解数据保留、查阅和删除的详情，请联系研究人员。',
@@ -139,6 +141,7 @@ export const V5_CONSENT: Record<InterviewLanguage, V5ConsentWords> = {
     voice: {
       device: 'Si vous utilisez le microphone, votre navigateur transcrit votre voix en texte sur cet ordinateur et indique que l’enregistrement y reste. Cette étude ne reçoit que le texte que vous choisissez d’envoyer, jamais l’enregistrement. Lors de la première utilisation, votre navigateur peut télécharger un pack vocal (environ 60 Mo).',
       installation: 'Si vous utilisez le microphone, votre enregistrement est envoyé à Cloudflare pour être transcrit en texte par Cloudflare Workers AI. Cette étude ne conserve pas l’enregistrement, et vous pouvez modifier le texte avant de l’envoyer.',
+      provider: 'Si vous utilisez le microphone, votre enregistrement audio est envoyé au fournisseur d’IA choisi pour cette étude afin d’être transcrit en texte dans la zone de réponse. Il n’est pas conservé sous forme audio, et vous pouvez modifier le texte avant de l’envoyer.',
       browser: 'Si vous utilisez le microphone, le service vocal de votre navigateur transcrit votre voix en texte : Google dans Chrome, Apple dans Safari, selon leurs propres conditions. Vous pouvez modifier le texte avant de l’envoyer.',
     },
     controller: 'La personne responsable de l’étude est responsable du traitement des données et en contrôle les paramètres de stockage et de conservation. N’indiquez pas d’informations que vous ne souhaitez pas partager. Contactez-la pour connaître les modalités de conservation, d’accès et de suppression.',
@@ -173,6 +176,7 @@ export const V5_CONSENT: Record<InterviewLanguage, V5ConsentWords> = {
     voice: {
       device: 'マイクを使用すると、ブラウザがこのコンピューター上で音声を文字に変換し、録音はこのコンピューターの外に出ないとしています。この研究が受け取るのは、送信を選択した文字だけで、録音は受け取りません。初回は、ブラウザが音声パック（約60 MB）をダウンロードすることがあります。',
       installation: 'マイクを使用すると、録音は Cloudflare に送信され、Cloudflare Workers AI によって文字に変換されます。この研究では録音を保管せず、送信前に文字を編集できます。',
+      provider: 'マイクを使用すると、音声録音はこの研究で選ばれた AI プロバイダーに送信され、回答欄のテキストに変換されます。音声として保管されることはなく、送信前に文字を編集できます。',
       browser: 'マイクを使用すると、ブラウザの音声サービスが音声を文字に変換します。Chrome では Google、Safari では Apple が、それぞれの規約に基づいて処理します。送信前に文字を編集できます。',
     },
     controller: 'この研究のデータ管理者は研究者であり、データの保存および保管期間の設定を管理します。共有したくない情報は記入しないでください。保管期間、データの閲覧、削除の詳細については研究者にお問い合わせください。',
@@ -207,6 +211,7 @@ export const V5_CONSENT: Record<InterviewLanguage, V5ConsentWords> = {
     voice: {
       device: '마이크를 사용하면 브라우저가 이 컴퓨터에서 음성을 텍스트로 변환하며, 녹음은 이 컴퓨터를 벗어나지 않는다고 안내합니다. 이 연구는 참여자님이 보내기로 선택한 텍스트만 받으며 녹음은 받지 않습니다. 처음 사용할 때 브라우저가 음성 팩(약 60 MB)을 다운로드할 수 있습니다.',
       installation: '마이크를 사용하면 녹음이 Cloudflare로 전송되어 Cloudflare Workers AI가 텍스트로 변환합니다. 이 연구는 녹음을 보관하지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다.',
+      provider: '마이크를 사용하면 음성 녹음이 이 연구에서 선택한 AI 제공업체로 전송되어 답변 입력란의 텍스트로 변환됩니다. 오디오로 보관되지 않으며, 보내기 전에 텍스트를 수정할 수 있습니다.',
       browser: '마이크를 사용하면 브라우저의 음성 서비스가 말을 텍스트로 변환합니다. Chrome에서는 Google, Safari에서는 Apple이 각자의 약관에 따라 처리합니다. 보내기 전에 텍스트를 수정할 수 있습니다.',
     },
     controller: '연구자는 이 연구의 데이터 관리자(데이터 컨트롤러)로서 데이터의 저장 및 보관 설정을 관리합니다. 공유하고 싶지 않은 정보는 입력하지 마세요. 보관, 열람, 삭제에 관한 자세한 내용은 연구자에게 문의해 주세요.',
@@ -241,6 +246,7 @@ export const V5_CONSENT: Record<InterviewLanguage, V5ConsentWords> = {
     voice: {
       device: 'Si usas el micrófono, tu navegador convierte tu voz en texto en este ordenador e indica que la grabación no sale de él. Este estudio solo recibe el texto que decidas enviar, nunca la grabación. La primera vez, tu navegador puede descargar un paquete de voz (unos 60 MB).',
       installation: 'Si usas el micrófono, tu grabación se envía a Cloudflare para que Cloudflare Workers AI la convierta en texto. Este estudio no guarda la grabación y puedes editar el texto antes de enviarlo.',
+      provider: 'Si usas el micrófono, tu grabación de audio se envía al proveedor de IA elegido para este estudio para convertirla en texto en el cuadro de respuesta. No se guarda como audio y puedes editar el texto antes de enviarlo.',
       browser: 'Si usas el micrófono, el servicio de voz de tu navegador convierte tu voz en texto: en Chrome lo hace Google y en Safari, Apple, según sus propias condiciones. Puedes editar el texto antes de enviarlo.',
     },
     controller: 'La persona responsable del estudio es la responsable del tratamiento de los datos del estudio y controla su configuración de almacenamiento y conservación. No incluyas información que no quieras compartir. Ponte en contacto con ella para conocer los detalles de conservación, acceso y eliminación.',

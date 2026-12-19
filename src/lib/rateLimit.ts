@@ -4,7 +4,7 @@ import { logRequestEvent } from './requestLog';
 import { currentWorkerInvocation, type AdmissionIdentity } from './runtime/workerInvocation';
 import type { ParticipantRateLimitCounter } from './storage/types';
 
-export type ParticipantOperation = 'greeting' | 'interview' | 'transcribe' | 'save';
+export type ParticipantOperation = 'greeting' | 'interview' | 'transcribe' | 'speak' | 'save';
 
 type ParticipantAuthority = { sessionId?: string; linkId?: string };
 
@@ -28,12 +28,19 @@ const LIMITS: Record<ParticipantOperation, Limit[]> = {
     { scope: 'link', maximum: 5_000, windowSeconds: 86_400 },
     { scope: 'study', maximum: 10_000, windowSeconds: 86_400 },
   ],
-  // One voice clip (at most 60 seconds) per request, transcribed by Workers AI.
+  // One voice clip (at most 60 seconds) per request, transcribed by Workers AI or the study's provider.
   transcribe: [
     { scope: 'session', maximum: 40, windowSeconds: 3_600 },
     { scope: 'client', maximum: 2_000, windowSeconds: 3_600 },
     { scope: 'link', maximum: 3_000, windowSeconds: 86_400 },
     { scope: 'study', maximum: 5_000, windowSeconds: 86_400 },
+  ],
+  // Spoken interviewer questions synthesized per turn.
+  speak: [
+    { scope: 'session', maximum: 60, windowSeconds: 3_600 },
+    { scope: 'client', maximum: 3_000, windowSeconds: 3_600 },
+    { scope: 'link', maximum: 5_000, windowSeconds: 86_400 },
+    { scope: 'study', maximum: 10_000, windowSeconds: 86_400 },
   ],
   save: [
     { scope: 'session', maximum: 2, windowSeconds: 86_400 },
