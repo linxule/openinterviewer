@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Label, TEXT_LINK, Verbatim } from '@/components/ui';
+import { Button, TEXT_LINK, Verbatim } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import { messagesFor } from '@/lib/i18n/messages';
@@ -295,10 +295,7 @@ export function StimulusFrame({
     >
       <div className="space-y-2 bg-paper-1 px-5 py-4 sm:px-8">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <div className="space-y-0.5">
-            <Label>{words.prototype}</Label>
-            <h2 className="font-sans text-heading text-ink-900">{frameTitle}</h2>
-          </div>
+          <h2 className="font-sans text-heading text-ink-900">{frameTitle}</h2>
           {stimulus.source.kind === 'url' && safeUrl !== null ? (
             <a
               href={safeUrl}

@@ -1,18 +1,16 @@
 import { INSTALL_GUIDE, InstallRequirements } from '@/components/InstallRequirements';
-import { Label, Page, QUIET_LINK, TextLink, WordmarkLink } from '@/components/ui';
+import { Page, QUIET_LINK, WordmarkLink } from '@/components/ui';
 
 export default function SelfHostPage() {
   return (
     <main className="min-h-dvh bg-paper-0">
       <Page className="py-8 md:py-10">
-        <header className="flex flex-wrap items-center justify-between gap-4">
+        <header>
           <WordmarkLink href="/" />
-          <TextLink href="/">Back home</TextLink>
         </header>
 
         <div className="max-w-measure space-y-16 pb-16 pt-20 md:pt-28">
           <section className="space-y-5">
-            <Label className="block">Self-host OpenInterviewer</Label>
             <h1 className="max-w-[18ch] text-balance font-sans text-title text-ink-900">
               Run OpenInterviewer on your own Cloudflare account
             </h1>

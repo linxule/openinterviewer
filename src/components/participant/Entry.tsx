@@ -113,15 +113,12 @@ export function Entry({ api, code, open }: {
   return (
     <Sheet language={language} title={title} ground={ground}>
       {languages.length > 1 ? (
-        <div className="space-y-2">
-          <Choice
-            legend={messagesFor(language).language.label}
-            value={language}
-            options={languages.map((option) => ({ value: option, label: LANGUAGE_NATIVE_NAMES[option], lang: LANGUAGE_TAGS[option] }))}
-            onChange={setChosen}
-          />
-          <p className="font-sans text-meta text-ink-500">{messagesFor(language).language.hint}</p>
-        </div>
+        <Choice
+          legend={messagesFor(language).language.label}
+          value={language}
+          options={languages.map((option) => ({ value: option, label: LANGUAGE_NATIVE_NAMES[option], lang: LANGUAGE_TAGS[option] }))}
+          onChange={setChosen}
+        />
       ) : null}
       {trouble === 'read-again' ? <Notice live>{m.readAgain}</Notice> : null}
       <ConsentPage heading="h1" page={page.find((view) => view.language === language)!} onAccept={() => void accept()} accepting={accepting} />

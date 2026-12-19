@@ -1,4 +1,4 @@
-import { TextLink } from '@/components/ui';
+import { InlineLink } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 export const REPOSITORY = 'https://github.com/linxule/openinterviewer';
@@ -13,7 +13,7 @@ export function InstallRequirements({ className }: { className?: string }) {
       <li>an API key from Google Gemini, Anthropic Claude, OpenAI, or OpenRouter</li>
       <li>
         2 Cloudflare AI Gateway tokens, as{' '}
-        <TextLink href={`${INSTALL_GUIDE}#the-2-ai-gateway-tokens`}>the install guide describes</TextLink>
+        <InlineLink href={`${INSTALL_GUIDE}#the-2-ai-gateway-tokens`}>the install guide describes</InlineLink>
       </li>
       <li>the email address of the first installation owner</li>
       <li>git and Node.js 24.22+ (24.x) or 26.12+ (26.x) on your computer</li>
