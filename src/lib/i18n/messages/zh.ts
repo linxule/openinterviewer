@@ -32,6 +32,17 @@ export const zh: Messages = {
       limited: '您在短时间内录制了较多回答。请稍候再试，或直接输入您的回答。',
       unavailable: '语音输入暂时不可用。请直接输入您的回答。',
     },
+    speech: {
+      hearAgain: '再听一遍',
+      mute: '静音',
+      unmute: '取消静音',
+    },
+    pointing: {
+      pointToPrototype: '指向原型的某一部分',
+      cancelPointing: '取消',
+      pointedNote: '已将您指向的区域附在下一条回答中。',
+      pointingHelp: '点击或轻触原型中的某一部分即可选择。使用键盘时，按 Tab 移动，按 Enter 选择，按 Esc 取消。',
+    },
   },
   entry: {
     loading: '正在打开访谈……',

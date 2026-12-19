@@ -32,6 +32,17 @@ export const fr: Messages = {
       limited: 'Vous avez enregistré de nombreuses réponses en peu de temps. Patientez un peu ou saisissez votre réponse.',
       unavailable: 'La saisie vocale n’est pas disponible pour le moment. Veuillez saisir votre réponse.',
     },
+    speech: {
+      hearAgain: 'Réécouter',
+      mute: 'Couper le son',
+      unmute: 'Rétablir le son',
+    },
+    pointing: {
+      pointToPrototype: 'Désigner une partie du prototype',
+      cancelPointing: 'Annuler',
+      pointedNote: 'La zone désignée est jointe à votre prochaine réponse.',
+      pointingHelp: 'Cliquez ou touchez une partie du prototype pour la choisir. Au clavier, Tab pour vous déplacer, Entrée pour choisir, Échap pour annuler.',
+    },
   },
   entry: {
     loading: 'Ouverture de l’entretien…',

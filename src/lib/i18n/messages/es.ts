@@ -32,6 +32,17 @@ export const es: Messages = {
       limited: 'Has grabado muchas respuestas en poco tiempo. Espera un poco o escribe tu respuesta.',
       unavailable: 'La entrada de voz no está disponible en este momento. Escribe tu respuesta.',
     },
+    speech: {
+      hearAgain: 'Volver a escuchar',
+      mute: 'Silenciar',
+      unmute: 'Activar el sonido',
+    },
+    pointing: {
+      pointToPrototype: 'Señalar una parte del prototipo',
+      cancelPointing: 'Cancelar',
+      pointedNote: 'Se ha adjuntado la zona señalada a tu próxima respuesta.',
+      pointingHelp: 'Haz clic o toca una parte del prototipo para elegirla. Con el teclado, usa Tab para moverte, Intro para elegir y Esc para cancelar.',
+    },
   },
   entry: {
     loading: 'Abriendo la entrevista…',

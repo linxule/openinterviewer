@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Interview } from '@/components/participant/Interview';
-import { STIMULUS_VIEW_WORDS } from '@/components/participant/StimulusFrame';
+import { STIMULUS_VIEW_WORDS, StimulusFrame } from '@/components/participant/StimulusFrame';
 import { sha256Hex } from '@/lib/digest';
 import type { ProtocolStimulus } from '@/lib/protocol/types';
 import type { ParticipantApi } from '@/services/participantApi';
@@ -93,19 +93,32 @@ describe('participant StimulusFrame and split-pane Interview', () => {
       window.dispatchEvent(
         new MessageEvent('message', {
           source: iframeWindow,
+          origin: 'null',
           data: { openinterviewer: 'not-stimulus', label: 'Wrong tag' },
         }),
       );
+      // The frame's own window, but not a sandboxed srcdoc's origin: a frame that navigated itself away is no longer the prototype.
+      for (const origin of ['', 'https://evil.example', window.location.origin]) {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: iframeWindow,
+            origin,
+            data: { openinterviewer: 'stimulus-event', kind: 'action', label: `Forged from ${origin || 'nowhere'}` },
+          }),
+        );
+      }
       // Valid messages from iframe.contentWindow are queued!
       window.dispatchEvent(
         new MessageEvent('message', {
           source: iframeWindow,
+          origin: 'null',
           data: { openinterviewer: 'stimulus-event', kind: 'ready', label: 'Checkout loaded' },
         }),
       );
       window.dispatchEvent(
         new MessageEvent('message', {
           source: iframeWindow,
+          origin: 'null',
           data: { openinterviewer: 'stimulus-event', kind: 'stuck', label: 'Promo code modal', detail: 'dismissed twice' },
         }),
       );
@@ -169,6 +182,7 @@ describe('participant StimulusFrame and split-pane Interview', () => {
       window.dispatchEvent(
         new MessageEvent('message', {
           source: iframeWindow,
+          origin: 'null',
           data: { openinterviewer: 'stimulus-event', kind: 'completed', label: 'Finished checkout' },
         }),
       );
@@ -288,5 +302,236 @@ describe('participant StimulusFrame and split-pane Interview', () => {
     } finally {
       Object.defineProperty(window, 'location', { value: originalLocation, configurable: true });
     }
+  });
+
+  it('takes messages from a URL prototype only from the origin of its address', async () => {
+    const onMilestone = vi.fn();
+    render(
+      <StimulusFrame
+        stimulus={{ title: 'Figma prototype', task: '', source: { kind: 'url', url: 'https://figma.example.com/proto/onboarding' } }}
+        language="en"
+        onMilestone={onMilestone}
+      />,
+    );
+    const iframe = screen.getByTitle('Figma prototype') as HTMLIFrameElement;
+    const iframeWindow = {} as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: iframeWindow, configurable: true });
+    const say = (origin: string, label: string) => window.dispatchEvent(new MessageEvent('message', {
+      source: iframeWindow, origin, data: { openinterviewer: 'stimulus-event', kind: 'action', label },
+    }));
+
+    await act(async () => {
+      say('null', 'From a sandboxed document');
+      say('https://figma.example.com.evil.example', 'From a look-alike host');
+      say('https://other.example.com', 'From elsewhere');
+      say('http://figma.example.com', 'From the same host over http');
+      say('https://figma.example.com', 'From the prototype');
+    });
+    expect(onMilestone.mock.calls.map(([event]) => event.label)).toEqual(['From the prototype']);
+  });
+});
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+
+describe('pointing at part of a prototype', () => {
+  const htmlStimulus: ProtocolStimulus = {
+    title: 'Checkout flow',
+    task: '',
+    source: { kind: 'html', stimulusId: 'stim-checkout', sha256: 'unused' },
+  };
+  const POINT = 'Point to part of the prototype';
+
+  /** A frame whose window records what the page tells it. */
+  function frameWindow(iframe: HTMLElement) {
+    const told: unknown[] = [];
+    const contentWindow = { postMessage: (message: unknown) => { told.push(message); } } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+    return { contentWindow, told };
+  }
+  const post = (source: Window, data: unknown, origin = 'null') =>
+    window.dispatchEvent(new MessageEvent('message', { source, origin, data }));
+
+  function renderFrame(extra: Partial<React.ComponentProps<typeof StimulusFrame>> = {}) {
+    const onStimulusImage = vi.fn();
+    const view = render(
+      <StimulusFrame stimulus={htmlStimulus} language="en" inlineHtml={SAMPLE_HTML} onStimulusImage={onStimulusImage} {...extra} />,
+    );
+    const iframe = screen.getByTitle('Checkout flow');
+    return { ...view, onStimulusImage, iframe, ...frameWindow(iframe) };
+  }
+
+  it('is offered on an HTML prototype that can receive a view, and on nothing else', () => {
+    const { unmount } = renderFrame();
+    expect(screen.getByRole('button', { name: POINT })).toBeInTheDocument();
+    unmount();
+
+    render(<StimulusFrame stimulus={htmlStimulus} language="en" inlineHtml={SAMPLE_HTML} />);
+    expect(screen.queryByRole('button', { name: POINT })).toBeNull();
+    cleanup();
+
+    render(
+      <StimulusFrame
+        stimulus={{ title: 'Figma prototype', task: '', source: { kind: 'url', url: 'https://figma.example.com/x' } }}
+        language="en"
+        onStimulusImage={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: POINT })).toBeNull();
+  });
+
+  it('asks the frame to choose, with a Cancel and a line saying how, and Cancel gives focus back', async () => {
+    const { contentWindow, told } = renderFrame();
+    const point = screen.getByRole('button', { name: POINT });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+
+    fireEvent.click(point);
+    expect(told).toEqual([{ openinterviewer: 'stimulus-pick', active: true }]);
+    expect(point).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent(/Tab to move, Enter to choose and Escape to cancel/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(told.at(-1)).toEqual({ openinterviewer: 'stimulus-pick', active: false });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(point).toHaveFocus();
+    expect(point).not.toHaveAttribute('aria-disabled');
+    expect(contentWindow).toBeDefined();
+  });
+
+  it('ends on Escape, from the page or from the frame, with focus on the way in', async () => {
+    const { contentWindow, told } = renderFrame();
+    const point = screen.getByRole('button', { name: POINT });
+
+    fireEvent.click(point);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(told.at(-1)).toEqual({ openinterviewer: 'stimulus-pick', active: false });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(point).toHaveFocus();
+
+    fireEvent.click(point);
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => post(contentWindow, { openinterviewer: 'stimulus-pick-cancelled' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(point).toHaveFocus();
+    // The frame ended it itself: the page does not tell it again.
+    expect(told.filter((message) => (message as { active: boolean }).active === false)).toHaveLength(1);
+  });
+
+  it('hands over a view only when it is a valid image from the prototype\'s own frame', async () => {
+    const { contentWindow, onStimulusImage } = renderFrame();
+    const point = screen.getByRole('button', { name: POINT });
+    fireEvent.click(point);
+    const view = { openinterviewer: 'stimulus-image', mediaType: 'image/png', data: `data:image/png;base64,${PNG}` };
+
+    await act(async () => {
+      post(contentWindow, view, 'https://evil.example');
+      post({} as Window, view);
+      post(contentWindow, { ...view, mediaType: 'image/jpeg' });
+      post(contentWindow, { ...view, data: 'AAAA' });
+    });
+    expect(onStimulusImage).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+
+    await act(async () => post(contentWindow, view));
+    expect(onStimulusImage).toHaveBeenCalledExactlyOnceWith({ mediaType: 'image/png', data: PNG });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(point).toHaveFocus();
+  });
+
+  it('says what happens to the view while one is waiting for the next answer', () => {
+    const { rerender } = renderFrame({ pointedAttached: false });
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+    rerender(<StimulusFrame stimulus={htmlStimulus} language="en" inlineHtml={SAMPLE_HTML} onStimulusImage={vi.fn()} pointedAttached />);
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent('Attached the pointed area to your next answer.');
+  });
+
+  it('asks the frame to watch what the participant does only when the study or the page says so', () => {
+    const source = (observeInteractions?: boolean) => ({ kind: 'html' as const, stimulusId: 's', sha256: 'x', ...(observeInteractions === undefined ? {} : { observeInteractions }) });
+    const frame = (stimulus: ProtocolStimulus, observeInteractions?: boolean) => {
+      const { unmount } = render(<StimulusFrame stimulus={stimulus} language="en" inlineHtml={SAMPLE_HTML} observeInteractions={observeInteractions} />);
+      const srcdoc = screen.getByTitle('Checkout flow').getAttribute('srcdoc') ?? '';
+      unmount();
+      return srcdoc;
+    };
+    const base = { title: 'Checkout flow', task: '' };
+    expect(frame({ ...base, source: source() })).not.toContain('"observe":true');
+    expect(frame({ ...base, source: source(true) })).toContain('"observe":true');
+    expect(frame({ ...base, source: source(true) }, false)).not.toContain('"observe":true');
+    expect(frame({ ...base, source: source(false) }, true)).toContain('"observe":true');
+  });
+
+  describe('in the interview', () => {
+    async function interview(steps: Step[] = []) {
+      const sha256 = await sha256Hex(SAMPLE_HTML);
+      const session = sessionWithStimulus({ ...htmlStimulus, source: { kind: 'html', stimulusId: 'stim-checkout', sha256 } }, steps);
+      const api: ParticipantApi = {
+        ...scriptedApi(scriptedLink(offered()), session),
+        stimulus: async () => ({ status: 'found', html: SAMPLE_HTML, sha256 }),
+      };
+      render(<Interview api={api} handle={HANDLE} />);
+      await tick();
+      const iframe = screen.getByTitle('Checkout flow');
+      return { session, iframe, ...frameWindow(iframe) };
+    }
+    const send = async (text: string) => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Your response' }), { target: { value: text } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await tick();
+    };
+    const view = { openinterviewer: 'stimulus-image', mediaType: 'image/png', data: `data:image/png;base64,${PNG}` };
+
+    it('travels with the next answer only, and the note under the button goes with it', async () => {
+      const { session, contentWindow, iframe } = await interview();
+      expect(iframe.getAttribute('srcdoc')).toContain('stimulus-pick');
+
+      fireEvent.click(screen.getByRole('button', { name: POINT }));
+      await act(async () => post(contentWindow, view));
+      expect(screen.getByRole('status')).toHaveTextContent('Attached the pointed area to your next answer.');
+
+      await send('This part confused me.');
+      expect(session.requests.filter((r) => r.kind === 'answer')[0]).toEqual({
+        kind: 'answer',
+        messageId: expect.any(String),
+        text: 'This part confused me.',
+        stimulusImage: { mediaType: 'image/png', data: PNG },
+      });
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+      await send('Otherwise it was fine.');
+      expect(session.requests.filter((r) => r.kind === 'answer')[1]).toEqual({
+        kind: 'answer',
+        messageId: expect.any(String),
+        text: 'Otherwise it was fine.',
+      });
+    });
+
+    it('is kept when the answer is handed back, unless the participant has pointed again since', async () => {
+      const JPEG = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+      const { session, contentWindow } = await interview(['limited', 'reply', 'limited', 'reply']);
+      const note = () => screen.queryByText('Attached the pointed area to your next answer.');
+      fireEvent.click(screen.getByRole('button', { name: POINT }));
+      await act(async () => post(contentWindow, view));
+      await send('This part confused me.');
+      // The store limited the answer and handed it back, with its view.
+      expect(note()).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await tick();
+      expect(session.requests.filter((r) => r.kind === 'answer').at(-1)).toMatchObject({ text: 'This part confused me.', stimulusImage: { mediaType: 'image/png', data: PNG } });
+      expect(note()).toBeNull();
+
+      // Handed back again, but the participant has pointed somewhere else meanwhile: the newer view stays.
+      fireEvent.click(screen.getByRole('button', { name: POINT }));
+      await act(async () => post(contentWindow, view));
+      const box = screen.getByRole('textbox', { name: 'Your response' });
+      fireEvent.change(box, { target: { value: 'And this one.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      fireEvent.click(screen.getByRole('button', { name: POINT }));
+      await act(async () => post(contentWindow, { ...view, mediaType: 'image/jpeg', data: JPEG }));
+      await tick();
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await tick();
+      expect(session.requests.filter((r) => r.kind === 'answer').at(-1)).toMatchObject({ text: 'And this one.', stimulusImage: { mediaType: 'image/jpeg', data: JPEG } });
+    });
   });
 });

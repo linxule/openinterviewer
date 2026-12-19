@@ -30,6 +30,10 @@ export interface Messages {
       limited: string;
       unavailable: string;
     };
+    /** Spoken interviewer questions: replay, and silence for the rest of the interview. */
+    speech: { hearAgain: string; mute: string; unmute: string };
+    /** Pointing at part of an HTML prototype to share a redacted view of it with the next answer. */
+    pointing: { pointToPrototype: string; cancelPointing: string; pointedNote: string; pointingHelp: string };
   };
   /** The link's page: what a link answers, and the choice to continue an interview begun in this browser. */
   entry: {
@@ -137,6 +141,17 @@ export const en: Messages = {
       unsupported: 'Voice input does not work in this browser. Please type your answer.',
       limited: 'You have recorded many answers in a short time. Please wait a little, or type your answer.',
       unavailable: 'Voice input is not available right now. Please type your answer.',
+    },
+    speech: {
+      hearAgain: 'Hear it again',
+      mute: 'Mute',
+      unmute: 'Unmute',
+    },
+    pointing: {
+      pointToPrototype: 'Point to part of the prototype',
+      cancelPointing: 'Cancel',
+      pointedNote: 'Attached the pointed area to your next answer.',
+      pointingHelp: 'Click or tap a part of the prototype to choose it. With a keyboard, press Tab to move, Enter to choose and Escape to cancel.',
     },
   },
   entry: {

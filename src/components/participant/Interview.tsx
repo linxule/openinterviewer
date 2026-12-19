@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import { LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { messagesFor, type Messages } from '@/lib/i18n/messages';
+import { useInterviewerSpeech } from '@/lib/voice/useInterviewerSpeech';
 import { speechJoiner, useVoiceInput } from '@/lib/voice/useVoiceInput';
 import type { ParticipantApi } from '@/services/participantApi';
 import { Ending } from './Ending';
@@ -75,7 +76,7 @@ function OpenInterview({ api, handle, open, conversation }: {
   open: Open;
   conversation: Omit<ReturnType<typeof useConversation>, 'conversation' | 'reload'>;
 }) {
-  const { draft, setDraft, send, sendAgain, askAgain, finish, leave, recordStimulusEvent } = conversation;
+  const { draft, setDraft, send, sendAgain, askAgain, finish, leave, recordStimulusEvent, recordStimulusImage, hasPendingImage } = conversation;
   const { page, turns, outgoing, interviewer } = open;
   const [mobilePane, setMobilePane] = useState<'stimulus' | 'interview'>('interview');
   const loadStimulusHtml = useCallback(
@@ -121,6 +122,7 @@ function OpenInterview({ api, handle, open, conversation }: {
   const messages = messagesFor(language);
   const m = messages.conversation;
   const voiceWords = messages.interview.voice;
+  const speechWords = messages.interview.speech;
 
   const voice = useVoiceInput({
     mode: page.voice,
@@ -136,6 +138,17 @@ function OpenInterview({ api, handle, open, conversation }: {
   const recording = voice.state.kind === 'recording' || speaking;
   const voiceBusy = recording || voice.state.kind === 'transcribing';
   const showVoice = voice.enabled && voice.supported;
+
+  // The question is on the page as text; speech only adds to it, and stops the moment the participant starts to answer.
+  const question = turns.findLast((turn) => turn.role === 'interviewer');
+  const speech = useInterviewerSpeech({
+    mode: page.interviewerVoice,
+    language,
+    api,
+    handle,
+    turnSeq: question?.seq ?? null,
+    turnText: question?.text ?? null,
+  });
 
   // New words are followed only by someone already reading the end of the page.
   const end = useRef<HTMLDivElement>(null);
@@ -180,7 +193,8 @@ function OpenInterview({ api, handle, open, conversation }: {
         <Verbatim as="h1" size="display" className="mt-2 text-ink-900 @5xl:sr-only">{page.name}</Verbatim>
       </header>
 
-      <div role="log" aria-live="polite" className="relative space-y-7">
+      {/* A question being spoken is not also announced: two voices at once help nobody. */}
+      <div role="log" aria-live={speech.speaking ? 'off' : 'polite'} className="relative space-y-7">
         {turns.map((turn) => (turn.role === 'interviewer' ? (
           <Turn key={turn.seq} speaker="interviewer">
             <span className="sr-only">{messages.interview.srInterviewer} </span>
@@ -206,6 +220,15 @@ function OpenInterview({ api, handle, open, conversation }: {
         ) : null}
       </div>
 
+      {speech.available ? (
+        <div className="flex flex-wrap items-center gap-x-5">
+          <Button type="button" variant="text" onClick={speech.hearAgain}>{speechWords.hearAgain}</Button>
+          <Button type="button" variant="text" onClick={speech.muted ? speech.unmute : speech.mute}>
+            {speech.muted ? speechWords.unmute : speechWords.mute}
+          </Button>
+        </div>
+      ) : null}
+
       <Stopped open={open} m={m} tryAgain={messages.entry.tryAgain} askAgain={askAgainHere} finish={finish} hasDraft={draft.length > 0} carryOn={carryOn} />
 
       {interviewer === 'full' && draft.length > 0 ? (
@@ -221,7 +244,10 @@ function OpenInterview({ api, handle, open, conversation }: {
             <textarea
               ref={answerBox}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                speech.stop();
+                setDraft(event.target.value);
+              }}
               onKeyDown={onKeyDown}
               placeholder={messages.interview.placeholder}
               rows={3}
@@ -237,7 +263,11 @@ function OpenInterview({ api, handle, open, conversation }: {
             {showVoice ? (
               <Button
                 type="button"
-                onClick={voice.toggle}
+                onClick={() => {
+                  // The question stops before the microphone opens, or the microphone would hear it.
+                  speech.stop();
+                  voice.toggle();
+                }}
                 pending={voice.state.kind === 'transcribing' || voice.state.kind === 'preparing' || voice.state.kind === 'stopping'}
                 aria-pressed={recording}
               >
@@ -344,6 +374,8 @@ function OpenInterview({ api, handle, open, conversation }: {
             language={language}
             loadHtml={loadStimulusHtml}
             onMilestone={recordStimulusEvent}
+            onStimulusImage={recordStimulusImage}
+            pointedAttached={hasPendingImage}
           />
         </aside>
         <div className={cn(mobilePane === 'interview' ? 'block' : 'hidden', 'lg:relative lg:block lg:min-w-0')}>
