@@ -19,6 +19,8 @@ import { parseArgs } from 'node:util';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-transcribe-diarize';
+export const OPENAI_AUDIO_CHAT_MODEL = 'gpt-audio-1.5';
+export const OPENAI_DIARIZE_SUNSET_ISO = '2027-02-26';
 export const OPENAI_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_ANSWER_CHARS = 20_000;
@@ -72,6 +74,10 @@ Transcription options (audio input only)
                               is set, else openai when OPENAI_API_KEY is set)
   --model <modelId>           Override provider model
                               (defaults: gemini=${DEFAULT_GEMINI_MODEL}, openai=${DEFAULT_OPENAI_MODEL})
+                              Note: OpenAI ${DEFAULT_OPENAI_MODEL} has an announced sunset / shutdown
+                              date of February 26, 2027 (${OPENAI_DIARIZE_SUNSET_ISO}). After that date (or
+                              today), pass --provider openai --model ${OPENAI_AUDIO_CHAT_MODEL} with a WAV
+                              or MP3 file to transcribe via OpenAI chat input_audio into diarized JSON.
 
 Output & import modes
   --dry-run                   Print detected speakers, turn counts, offsets, and sample turns
@@ -783,15 +789,25 @@ export function buildGeminiDiarizationRequest({
   };
 }
 
-export function parseGeminiDiarizationResponse(rawText) {
+function parseDiarizedJsonText(rawText, providerLabel) {
   if (typeof rawText !== 'string' || rawText.trim().length === 0) {
-    throw new Error('Gemini returned an empty transcription response.');
+    throw new Error(`${providerLabel} returned an empty transcription response.`);
   }
+  const trimmed = rawText.trim();
   let parsed;
   try {
-    parsed = JSON.parse(rawText.trim());
+    parsed = JSON.parse(trimmed);
   } catch {
-    throw new Error('Gemini returned malformed JSON for diarized utterances.');
+    const start = trimmed.search(/[\[{]/);
+    const end = Math.max(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'));
+    if (start === -1 || end <= start) {
+      throw new Error(`${providerLabel} returned malformed JSON for diarized utterances.`);
+    }
+    try {
+      parsed = JSON.parse(trimmed.slice(start, end + 1));
+    } catch {
+      throw new Error(`${providerLabel} returned malformed JSON for diarized utterances.`);
+    }
   }
   const list = extractJsonList(parsed);
   const segments = [];
@@ -800,9 +816,13 @@ export function parseGeminiDiarizationResponse(rawText) {
     if (turn) segments.push(turn);
   }
   if (segments.length === 0) {
-    throw new Error('Gemini transcription contained no non-empty speaker utterances.');
+    throw new Error(`${providerLabel} transcription contained no non-empty speaker utterances.`);
   }
   return segments;
+}
+
+export function parseGeminiDiarizationResponse(rawText) {
+  return parseDiarizedJsonText(rawText, 'Gemini');
 }
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -959,6 +979,65 @@ export function parseOpenAIDiarizationResponse(response) {
 }
 
 /**
+ * @param {{ base64Audio: string; mimeType: string; model?: string; language?: string }} options
+ */
+export function buildOpenAIAudioChatRequest({
+  base64Audio,
+  mimeType,
+  model = OPENAI_AUDIO_CHAT_MODEL,
+  language,
+}) {
+  const format =
+    mimeType === 'audio/wav' ? 'wav' : mimeType === 'audio/mpeg' || mimeType === 'audio/mp3' ? 'mp3' : null;
+  if (!format) {
+    throw new Error(
+      `--model ${model} reads WAV or MP3 audio via input_audio (received "${mimeType}"). ` +
+        `Convert the recording to WAV or MP3, or use --model ${DEFAULT_OPENAI_MODEL}.`,
+    );
+  }
+  const languageNote = language
+    ? ` The interview is primarily in language code "${language}", though speakers may code-switch; keep every utterance verbatim in its original spoken language.`
+    : ' Keep every utterance verbatim in its original spoken language without translating, summarizing, or cleaning up wording.';
+
+  return {
+    model,
+    store: false,
+    modalities: ['text'],
+    response_format: { type: 'json_object' },
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You transcribe and diarize interview audio into JSON utterances with exact verbatim speaker text.',
+      },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text:
+              'Transcribe and diarize this interview audio recording into JSON of the form {"turns": [...]} with one chronological utterance per item.' +
+              languageNote +
+              ' Assign consistent speaker labels ("Speaker 1", "Speaker 2", etc.).' +
+              ' Each item must be a JSON object with "speaker" (speaker label), "timestamp" (recording start offset from "00:00" in MM:SS or HH:MM:SS format), and "text" (exact verbatim words).' +
+              ' Omit silent pauses; do not merge distinct speakers; output JSON only.',
+          },
+          { type: 'input_audio', input_audio: { data: base64Audio, format } },
+        ],
+      },
+    ],
+  };
+}
+
+export function parseOpenAIAudioChatResponse(response) {
+  if (!isPlainRecord(response) || !Array.isArray(response.choices)) {
+    throw new Error('OpenAI audio chat response did not include a choices array.');
+  }
+  const content = response.choices[0]?.message?.content;
+  return parseDiarizedJsonText(content, 'OpenAI audio chat');
+}
+
+/**
  * @param {{
  *   audioPath: string;
  *   mimeType: string;
@@ -993,23 +1072,45 @@ export async function transcribeWithOpenAI({
   assertOpenAIAudioSize(resolvedSize, audioPath);
 
   let openaiClient = client;
-  let makeUploadFile = toFileImpl;
-  if (!openaiClient || !makeUploadFile) {
+  if (!openaiClient) {
+    const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+    if (!key) {
+      throw new Error('OPENAI_API_KEY is required when transcribing with --provider openai.');
+    }
     const openaiModule = await import('openai');
-    if (!makeUploadFile) {
-      makeUploadFile = openaiModule.toFile;
-    }
-    if (!openaiClient) {
-      const key = typeof apiKey === 'string' ? apiKey.trim() : '';
-      if (!key) {
-        throw new Error('OPENAI_API_KEY is required when transcribing with --provider openai.');
-      }
-      const OpenAI = openaiModule.default ?? openaiModule.OpenAI;
-      openaiClient = new OpenAI({ apiKey: key, maxRetries: 0 });
-    }
+    const OpenAI = openaiModule.default ?? openaiModule.OpenAI;
+    openaiClient = new OpenAI({ apiKey: key, maxRetries: 0 });
   }
 
   const bytes = audioBytes ?? (await readFile(audioPath));
+
+  if (model === OPENAI_AUDIO_CHAT_MODEL) {
+    const request = buildOpenAIAudioChatRequest({
+      base64Audio: Buffer.from(bytes).toString('base64'),
+      mimeType,
+      model,
+      language,
+    });
+    const response = await openaiClient.chat.completions.create(request);
+    const segments = parseOpenAIAudioChatResponse(response);
+    const servedModel =
+      typeof response?.model === 'string' && response.model.trim().length > 0
+        ? response.model.trim()
+        : null;
+
+    return {
+      provider: 'openai',
+      requestedModel: model,
+      servedModel,
+      segments,
+    };
+  }
+
+  let makeUploadFile = toFileImpl;
+  if (!makeUploadFile) {
+    const openaiModule = await import('openai');
+    makeUploadFile = openaiModule.toFile;
+  }
   const uploadFile = await makeUploadFile(bytes, path.basename(audioPath), { type: mimeType });
   const request = buildOpenAIDiarizationRequest({ file: uploadFile, model, language });
   const response = await openaiClient.audio.transcriptions.create(request);

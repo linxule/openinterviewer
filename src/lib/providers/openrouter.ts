@@ -80,7 +80,18 @@ export class OpenRouterProvider extends StructuredProvider<SchemaDialect> {
         model,
         messages: [
           ...(request.system ? [{ role: 'system' as const, content: request.system }] : []),
-          { role: 'user', content: request.input },
+          {
+            role: 'user',
+            content: request.images?.length
+              ? [
+                  { type: 'text' as const, text: request.input },
+                  ...request.images.map((img) => ({
+                    type: 'image_url' as const,
+                    imageUrl: { url: `data:${img.mediaType};base64,${img.data}` },
+                  })),
+                ]
+              : request.input,
+          },
         ],
         stream: false,
         maxCompletionTokens: request.maxOutputTokens,

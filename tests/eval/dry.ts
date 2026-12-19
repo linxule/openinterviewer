@@ -37,10 +37,23 @@ function providerFromUrl(url: string): AIProviderType {
   return 'claude';
 }
 
+function textFromContent(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : ''))
+    .join('');
+}
+
 function extractWirePrompt(body: Record<string, unknown>): { system: string; input: string; model: string } {
   const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
   const systemMessage = messages.find((entry) => entry && entry.role === 'system');
   const userMessage = messages.findLast((entry) => entry && entry.role === 'user');
+  const inputItems = Array.isArray(body.input)
+    ? (body.input as Array<{ role?: unknown; content?: unknown } | null>)
+    : [];
+  const inputMessages = inputItems.filter((entry) => entry && typeof entry === 'object' && ('role' in entry || Array.isArray(entry.content)));
+  const inputUserMessage = inputMessages.findLast((entry) => entry && entry.role === 'user') ?? inputMessages.at(-1);
   const system = typeof body.system === 'string'
     ? body.system
     : typeof body.instructions === 'string'
@@ -49,14 +62,12 @@ function extractWirePrompt(body: Record<string, unknown>): { system: string; inp
         ? body.system_instruction
         : typeof body.systemInstruction === 'string'
           ? body.systemInstruction
-          : typeof systemMessage?.content === 'string'
-            ? systemMessage.content
-            : '';
+          : textFromContent(systemMessage?.content);
   const input = typeof body.input === 'string'
     ? body.input
-    : typeof userMessage?.content === 'string'
-      ? userMessage.content
-      : '';
+    : inputUserMessage
+      ? textFromContent(inputUserMessage.content)
+      : textFromContent(body.input) || textFromContent(userMessage?.content);
   const model = typeof body.model === 'string' && body.model.trim() ? body.model : DRY_INTERVIEWER.model;
   return { system, input, model };
 }

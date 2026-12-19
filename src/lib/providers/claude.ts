@@ -47,7 +47,18 @@ export class ClaudeProvider extends StructuredProvider<'claude'> {
     const response = await this.client.messages.create({
       model,
       max_tokens: request.maxOutputTokens,
-      messages: [{ role: 'user', content: request.input }],
+      messages: [{
+        role: 'user',
+        content: request.images?.length
+          ? [
+              ...request.images.map((img) => ({
+                type: 'image' as const,
+                source: { type: 'base64' as const, media_type: img.mediaType, data: img.data },
+              })),
+              { type: 'text' as const, text: request.input },
+            ]
+          : request.input,
+      }],
       ...(request.system ? { system: request.system } : {}),
       ...reasoning,
       output_config: {

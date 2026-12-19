@@ -27,7 +27,19 @@ export class OpenAIProvider extends StructuredProvider<'strict'> {
   protected async request(model: string, request: WireRequest<'strict'>, signal: AbortSignal) {
     const response = await this.client.responses.create({
       model,
-      input: request.input,
+      input: request.images?.length
+        ? [{
+            role: 'user' as const,
+            content: [
+              { type: 'input_text' as const, text: request.input },
+              ...request.images.map((img) => ({
+                type: 'input_image' as const,
+                image_url: `data:${img.mediaType};base64,${img.data}`,
+                detail: 'auto' as const,
+              })),
+            ],
+          }]
+        : request.input,
       store: false,
       max_output_tokens: request.maxOutputTokens,
       ...(request.system ? { instructions: request.system } : {}),

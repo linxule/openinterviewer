@@ -23,6 +23,7 @@ import {
   validateStimulusMilestoneEvents,
   type StimulusMilestoneEvent,
 } from '@/lib/stimulus/bridge';
+import { validateStimulusImage, type StimulusImage } from '@/lib/stimulus/image';
 import type { PersonBudgetOutcome } from './routeActor';
 
 const MAX_MINUTES = 7 * 24 * 60;
@@ -36,6 +37,7 @@ export type ValidatedTryDraft = {
   turns: PromptTurn[];
   minutes: number;
   stimulusEvents?: StimulusMilestoneEvent[];
+  stimulusImage?: StimulusImage;
 };
 
 /** Wire input for the MCP `tryStudy` operation; validated by `validateTryDraft` at runtime. */
@@ -46,6 +48,7 @@ export type TryDraftRequest = {
   turns: PromptTurn[];
   minutesSinceStart: number;
   stimulusEvents?: StimulusMilestoneEvent[];
+  stimulusImage?: StimulusImage;
 };
 
 export type TryDraftOutcome =
@@ -88,10 +91,64 @@ export function validateTryDraft(body: Record<string, unknown>): { ok: true; val
     if (!parsedEvents) return invalid('This request is malformed.');
     if (parsedEvents.length > 0 && protocol.stimulus) stimulusEvents = parsedEvents;
   }
+  let stimulusImage: StimulusImage | undefined;
+  if (body.stimulusImage !== undefined) {
+    const parsedImage = validateStimulusImage(body.stimulusImage);
+    if (!parsedImage) return invalid('This request is malformed.');
+    stimulusImage = parsedImage;
+  }
   if (renderTurns(turns).length > MODEL_INPUT_CHARS) {
     return invalid('This practice interview has reached its length limit. Start it again to keep trying.', 413);
   }
-  return { ok: true, value: { protocol, language, turns, minutes, ...(stimulusEvents ? { stimulusEvents } : {}) } };
+  return {
+    ok: true,
+    value: {
+      protocol,
+      language,
+      turns,
+      minutes,
+      ...(stimulusEvents ? { stimulusEvents } : {}),
+      ...(stimulusImage ? { stimulusImage } : {}),
+    },
+  };
+}
+
+export type PracticeAccessFailure =
+  | { status: 'forbidden'; error: string }
+  | { status: 'held'; reason: WorkspaceHoldReason }
+  | { status: 'unavailable'; kind: 'storage' };
+
+/**
+ * Edit/practice authority shared by `tryDraft` and researcher practice speech:
+ * edit (`write`/`owner`) on the study's project, or edit on at least one project
+ * for an unsaved new study. Checks storage replies without charging budget.
+ */
+export async function checkPracticeAccess(
+  methods: Pick<WorkspaceMethods, 'readStudy' | 'listProjects'>,
+  actor: PersonActor,
+  studyId?: string,
+): Promise<{ ok: true } | { ok: false; failure: PracticeAccessFailure }> {
+  const [studyReply, projectsReply] = await Promise.all([
+    studyId !== undefined ? methods.readStudy({ actor, studyId }) : Promise.resolve({ status: 'not-found' } as const),
+    methods.listProjects({ actor }),
+  ]);
+  if (studyReply.status === 'held') return { ok: false, failure: { status: 'held', reason: studyReply.reason } };
+  if (projectsReply.status === 'held') return { ok: false, failure: { status: 'held', reason: projectsReply.reason } };
+  if (studyReply.status === 'unavailable' || projectsReply.status !== 'projects') {
+    return { ok: false, failure: { status: 'unavailable', kind: 'storage' } };
+  }
+  if (studyReply.status === 'forbidden') {
+    return { ok: false, failure: { status: 'forbidden', error: 'You cannot edit this study.' } };
+  }
+  if (studyReply.status === 'found') {
+    const project = projectsReply.projects.find((entry) => entry.id === studyReply.study.projectId);
+    if (!hasProjectRole(project?.role, 'write')) {
+      return { ok: false, failure: { status: 'forbidden', error: 'You cannot edit this study.' } };
+    }
+  } else if (!projectsReply.projects.some((entry) => hasProjectRole(entry.role, 'write'))) {
+    return { ok: false, failure: { status: 'forbidden', error: 'You cannot start a study in this workspace.' } };
+  }
+  return { ok: true };
 }
 
 export async function tryDraft(input: {
@@ -108,27 +165,13 @@ export async function tryDraft(input: {
   signal?: AbortSignal;
 }): Promise<TryDraftOutcome> {
   const { actor, methods, keys, chargeBudget, draft } = input;
-  const { protocol, language, turns, minutes, stimulusEvents } = draft;
+  const { protocol, language, turns, minutes, stimulusEvents, stimulusImage } = draft;
   const studyId = typeof input.studyId === 'string' && input.studyId.length > 0 ? input.studyId : undefined;
   const expired = () => (input.deadlineAt !== undefined && Date.now() >= input.deadlineAt) || Boolean(input.signal?.aborted);
   if (expired()) return { status: 'timeout' };
 
-  const [studyReply, projectsReply] = await Promise.all([
-    studyId !== undefined ? methods.readStudy({ actor, studyId }) : Promise.resolve({ status: 'not-found' } as const),
-    methods.listProjects({ actor }),
-  ]);
-  if (studyReply.status === 'held') return { status: 'held', reason: studyReply.reason };
-  if (projectsReply.status === 'held') return { status: 'held', reason: projectsReply.reason };
-  if (studyReply.status === 'unavailable' || projectsReply.status !== 'projects') {
-    return { status: 'unavailable', kind: 'storage' };
-  }
-  if (studyReply.status === 'forbidden') return { status: 'forbidden', error: 'You cannot edit this study.' };
-  if (studyReply.status === 'found') {
-    const project = projectsReply.projects.find((entry) => entry.id === studyReply.study.projectId);
-    if (!hasProjectRole(project?.role, 'write')) return { status: 'forbidden', error: 'You cannot edit this study.' };
-  } else if (!projectsReply.projects.some((entry) => hasProjectRole(entry.role, 'write'))) {
-    return { status: 'forbidden', error: 'You cannot start a study in this workspace.' };
-  }
+  const access = await checkPracticeAccess(methods, actor, studyId);
+  if (!access.ok) return access.failure;
   if (expired()) return { status: 'timeout' };
 
   // An opening is a restart: it is charged as a preview greeting, which allows more.
@@ -180,6 +223,7 @@ export async function tryDraft(input: {
       turns,
       minutesSinceConsent: minutes,
       ...(stimulusEvents ? { stimulusEvents } : {}),
+      ...(stimulusImage ? { stimulusImage } : {}),
     });
     const { value, execution } = input.signal ? await Promise.race([turn, stop]) : await turn;
     return { status: 'reply', reply: value, execution };

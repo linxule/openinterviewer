@@ -1,35 +1,45 @@
 // POST /p/api/turn - the opening, one answer, or "Ask again". The store keeps
 // the answer before any model call, makes the one call itself and replies when
-// the interviewer's turn is recorded, or the call failed or may have run.
+// the interviewer's turn is recorded, or the call failed or may have run. An
+// answer may carry an ephemeral prototype snapshot validated here and never stored.
 
 export const dynamic = 'force-dynamic';
 
 import { readBoundedJsonObject } from '@/lib/requestBody';
-import { validateStimulusMilestoneEvents } from '@/lib/stimulus/bridge';
+import { validateStimulusMilestoneEvents, type StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
+import { validateStimulusImage, type StimulusImage } from '@/lib/stimulus/image';
 import type { TurnRequest } from '@/lib/storage/methods';
 import type { TurnBody } from '@/services/participantApi';
 import { budgetFor, isShared, malformed, noSession, participantRoute, participantSession, replied, sharedResponse, shown } from '../participant';
 
 const ROUTE = '/p/api/turn';
-/** Above any answer the store accepts, however its characters are escaped in JSON. */
-const MAX_BODY_BYTES = 256 * 1024;
+/** Fits a <=256 KiB base64 prototype snapshot, a 20,000-char answer and milestones in JSON. */
+const MAX_BODY_BYTES = 524_288;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 function turnRequest(body: Record<string, unknown>): TurnRequest | null {
   const isId = (value: unknown): value is string => typeof value === 'string' && REQUEST_ID.test(value);
   if (body.kind === 'opening') return { kind: 'opening' };
   if (body.kind === 'answer' && isId(body.messageId) && typeof body.text === 'string' && body.text.trim() !== '') {
+    let stimulusEvents: StimulusMilestoneEvent[] | undefined;
     if (body.stimulusEvents !== undefined) {
-      const stimulusEvents = validateStimulusMilestoneEvents(body.stimulusEvents);
-      if (!stimulusEvents) return null;
-      return {
-        kind: 'answer',
-        messageId: body.messageId,
-        text: body.text,
-        ...(stimulusEvents.length > 0 ? { stimulusEvents } : {}),
-      };
+      const parsedEvents = validateStimulusMilestoneEvents(body.stimulusEvents);
+      if (!parsedEvents) return null;
+      stimulusEvents = parsedEvents;
     }
-    return { kind: 'answer', messageId: body.messageId, text: body.text };
+    let stimulusImage: StimulusImage | undefined;
+    if (body.stimulusImage !== undefined) {
+      const parsedImage = validateStimulusImage(body.stimulusImage);
+      if (!parsedImage) return null;
+      stimulusImage = parsedImage;
+    }
+    return {
+      kind: 'answer',
+      messageId: body.messageId,
+      text: body.text,
+      ...(stimulusEvents && stimulusEvents.length > 0 ? { stimulusEvents } : {}),
+      ...(stimulusImage ? { stimulusImage } : {}),
+    };
   }
   if (body.kind === 'ask-again' && Number.isSafeInteger(body.forSeq) && (body.forSeq as number) >= 0 && isId(body.requestId)) {
     return { kind: 'ask-again', forSeq: body.forSeq as number, requestId: body.requestId };

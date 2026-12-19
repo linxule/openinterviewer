@@ -31,7 +31,12 @@ export class GeminiProvider extends StructuredProvider<'gemini'> {
   protected async request(model: string, request: WireRequest<'gemini'>, signal: AbortSignal) {
     const response = await this.ai.interactions.create({
       model,
-      input: request.input,
+      input: request.images?.length
+        ? [
+            { type: 'text', text: request.input },
+            ...request.images.map((img) => ({ type: 'image' as const, mime_type: img.mediaType, data: img.data })),
+          ]
+        : request.input,
       store: false,
       automatic_continuation: false,
       ...(request.system ? { system_instruction: request.system } : {}),
