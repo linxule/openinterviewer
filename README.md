@@ -70,7 +70,7 @@ Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md), the [contributor roadma
 
 ## Acknowledgments
 
-Thank you to [@8888oukaouka-spec](https://github.com/8888oukaouka-spec) for the [openinterviewerver02 fork](https://github.com/8888oukaouka-spec/openinterviewerver02), which inspired study deletion, historical comparisons, and transcript exploration. Her fork and workflow notes also shaped interview languages, voice input, `Markdown` exports, and projects. Read the [full acknowledgments](docs/acknowledgments.md) for the history of each contribution and source commit.
+Thank you to Yinghua Zhang ([@8888oukaouka-spec](https://github.com/8888oukaouka-spec)) for the [openinterviewerver02 fork](https://github.com/8888oukaouka-spec/openinterviewerver02), and to Yinghua Zhang and Karl Xiong for fieldwork and prototype-testing notes that shaped multilingual and spoken interviews, interactive stimuli, field transcript imports, projects, and cross-version analysis. Read the [project acknowledgments](docs/acknowledgments.md) for every contribution and source reference.
 
 ## License
 
