@@ -4,7 +4,6 @@ import type { Messages } from './en';
 export const es: Messages = {
   language: {
     label: 'Idioma',
-    hint: 'El texto de consentimiento, la entrevista y esta página se mostrarán en el idioma que elijas.',
   },
   interview: {
     srInterviewer: 'Entrevistador:',

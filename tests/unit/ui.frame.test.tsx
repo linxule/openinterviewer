@@ -79,9 +79,14 @@ describe('StudyFrame', () => {
     expect(echoHeading).toHaveFocus();
     expect(screen.getByText('Body').parentElement).not.toHaveClass('mt-8');
 
-    // Keep visible whenever actions sit beside the place heading.
+    // Keep focus on the same h1 DOM node when actions arrive asynchronously for the same place title.
+    rerender(frame({ place: 'overview', heading: 'Overview' }));
+    const loadingHeading = screen.getByRole('heading', { level: 1, name: 'Overview' });
+    expect(loadingHeading).toHaveClass('sr-only');
+    expect(loadingHeading).toHaveFocus();
     rerender(frame({ place: 'overview', heading: 'Overview', actions: <Button>Pause</Button> }));
     const withActions = screen.getByRole('heading', { level: 1, name: 'Overview' });
+    expect(withActions).toBe(loadingHeading);
     expect(withActions).not.toHaveClass('sr-only');
     expect(withActions).toHaveFocus();
     expect(screen.getByText('Body').parentElement).toHaveClass('mt-8');

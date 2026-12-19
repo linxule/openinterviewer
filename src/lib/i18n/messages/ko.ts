@@ -4,7 +4,6 @@ import type { Messages } from './en';
 export const ko: Messages = {
   language: {
     label: '언어',
-    hint: '동의서, 인터뷰, 이 페이지가 선택하신 언어로 표시됩니다.',
   },
   interview: {
     srInterviewer: '인터뷰어:',

@@ -4,7 +4,6 @@ import type { Messages } from './en';
 export const ja: Messages = {
   language: {
     label: '言語',
-    hint: '同意文書、インタビュー、このページは、選択した言語で表示されます。',
   },
   interview: {
     srInterviewer: 'インタビュアー：',

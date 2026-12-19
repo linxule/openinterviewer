@@ -3,7 +3,7 @@
 // are AI-reviewed, not certified (docs/translations/).
 
 export interface Messages {
-  language: { label: string; hint: string };
+  language: { label: string };
   interview: {
     srInterviewer: string;
     srYou: string;
@@ -114,7 +114,6 @@ export interface Messages {
 export const en: Messages = {
   language: {
     label: 'Language',
-    hint: 'The consent text, the interview and this page use the language you choose.',
   },
   interview: {
     srInterviewer: 'Interviewer:',

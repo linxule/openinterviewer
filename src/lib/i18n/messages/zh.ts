@@ -4,7 +4,6 @@ import type { Messages } from './en';
 export const zh: Messages = {
   language: {
     label: '语言',
-    hint: '知情同意书、访谈和本页面将使用您选择的语言。',
   },
   interview: {
     srInterviewer: '访谈者：',

@@ -32,19 +32,16 @@ export function PageHeading({ title, actions, level = 'page', srOnly = false }: 
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true })
   }, [title])
-  if (srOnly) {
-    return (
-      <h1 ref={ref} tabIndex={-1} className="sr-only">
-        {title}
-      </h1>
-    )
-  }
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 font-sans">
-      <h1 ref={ref} tabIndex={-1} className={cn('text-ink-900', level === 'place' ? 'text-place-heading' : 'text-title')}>
+    <div className={srOnly ? undefined : 'flex flex-wrap items-end justify-between gap-x-6 gap-y-4 font-sans'}>
+      <h1
+        ref={ref}
+        tabIndex={-1}
+        className={srOnly ? 'sr-only' : cn('text-ink-900', level === 'place' ? 'text-place-heading' : 'text-title')}
+      >
         {title}
       </h1>
-      {actions ? <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{actions}</div> : null}
+      {!srOnly && actions ? <div className="flex flex-wrap items-center gap-x-5 gap-y-2">{actions}</div> : null}
     </div>
   )
 }
