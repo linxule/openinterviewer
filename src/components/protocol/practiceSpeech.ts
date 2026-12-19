@@ -8,30 +8,17 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
-import { SPEECH_TAGS } from '@/lib/voice/useVoiceInput';
+import {
+  browserSpeechSynthesis,
+  localVoiceFor,
+  speakLocalChunks,
+  subscribeSpeechVoices,
+} from '@/lib/voice/localSpeech';
 import type { InterviewerVoiceMode } from '@/types';
 import type { PracticeSpeech } from './practiceApi';
 
-const synthesis = (): SpeechSynthesis | undefined => (typeof window === 'undefined' ? undefined : window.speechSynthesis);
-
-const tagOf = (voice: SpeechSynthesisVoice) => voice.lang.replace('_', '-').toLowerCase();
-
-/** A voice on this computer for the language: the speech tag's own region first, then any region of the language. */
-function localVoice(language: InterviewLanguage): SpeechSynthesisVoice | null {
-  const local = (synthesis()?.getVoices() ?? []).filter((voice) => voice.localService === true);
-  const tag = SPEECH_TAGS[language].toLowerCase();
-  return local.find((voice) => tagOf(voice) === tag)
-    ?? local.find((voice) => tagOf(voice).split('-')[0] === language)
-    ?? null;
-}
-
-// A browser lists its voices some time after the page loads.
-function onVoicesChanged(notify: () => void): () => void {
-  const synth = synthesis();
-  if (!synth || typeof synth.addEventListener !== 'function') return () => undefined;
-  synth.addEventListener('voiceschanged', notify);
-  return () => synth.removeEventListener('voiceschanged', notify);
-}
+const localVoice = (language: InterviewLanguage): SpeechSynthesisVoice | null =>
+  localVoiceFor(browserSpeechSynthesis()?.getVoices() ?? [], language);
 
 export interface PracticeSpeechControls {
   /** False where nothing can be spoken: the setting is off, or the browser has no voice of its own for the language. */
@@ -63,7 +50,7 @@ export function usePracticeSpeech({ mode, language, request }: {
   // The audio of the question last spoken: hearing it again asks the service for nothing.
   const kept = useRef<{ text: string; blob: Blob } | null>(null);
   const deviceVoice = useSyncExternalStore(
-    onVoicesChanged,
+    subscribeSpeechVoices,
     () => (mode === 'device' ? localVoice(language)?.voiceURI ?? null : null),
     () => null,
   );
@@ -76,7 +63,7 @@ export function usePracticeSpeech({ mode, language, request }: {
       URL.revokeObjectURL(current.url);
       playing.current = null;
     }
-    if (mode === 'device') synthesis()?.cancel();
+    if (mode === 'device') browserSpeechSynthesis()?.cancel();
   }, [mode]);
 
   useEffect(() => {
@@ -97,13 +84,11 @@ export function usePracticeSpeech({ mode, language, request }: {
 
     if (mode === 'device') {
       const voice = localVoice(language);
-      const synth = synthesis();
+      const synth = browserSpeechSynthesis();
       if (!voice || !synth) return;
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-      utterance.onerror = (event) => { if (event.error !== 'canceled' && event.error !== 'interrupted') fail(); };
-      synth.speak(utterance);
+      speakLocalChunks(synth, voice, text, {
+        onError: (event) => { if (event.error !== 'canceled' && event.error !== 'interrupted') fail(); },
+      });
       return;
     }
     if (mode !== 'provider') return;

@@ -157,8 +157,9 @@ export function StimulusFrame({
   const htmlSourceId = stimulus.source.kind === 'html' ? stimulus.source.stimulusId : null;
   const htmlExpectedSha = stimulus.source.kind === 'html' ? stimulus.source.sha256 : null;
   const hasInlineHtml = typeof inlineHtml === 'string' && inlineHtml.trim() !== '';
-  const observe = observeInteractions
-    ?? (stimulus.source.kind === 'html' && stimulus.source.observeInteractions === true);
+  const observe = stimulus.source.kind === 'html'
+    ? Boolean(observeInteractions ?? stimulus.source.observeInteractions)
+    : false;
   // Only an HTML prototype has a document of ours to point at: a URL's page is another site's.
   const pointing = onStimulusImage !== undefined;
 

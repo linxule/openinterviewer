@@ -71,7 +71,7 @@ Under **Interview guide** and **Interviewer instructions** in **Protocol**:
   > Ask one short question at a time and let the participant do the talking. Ask the question directly, or bridge a shift in thread with a few of their own words: do not thank them after each answer, praise or judge ("great point", "interesting"), sum up what they said, or announce the next question. Stay with a topic while there is more to learn; when an answer is general, ask about one specific time. Use their words. Follow feelings, frustrations, or tensions that bear on the study rather than mundane surface details in the same answer; when they mention something relevant in passing, come back to it in their words once the current topic is done. Leave off-topic personal grief, health, or private hardship alone unless they raise it again. Follow the guide, but do not ask about something they have already explained. If they decline, move on. If they want to finish, finish.
 
 - **Add instructions** lets you insert starting templates into your draft — such as planned probes, structured order, reflecting back, closing summary, debrief, support information, neutral stance, concrete incidents, plain language, `In-depth discovery`, `Prototype observation`, `Workshop or sprint debrief`, or the 5.x `QUESTION CRAFT` block — which you can then edit freely.
-- **Prototype or stimulus** lets you pair an interactive artifact with the interview: upload a single-file HTML prototype (up to 1 MiB, rendered in a sandboxed `srcdoc` frame with an in-memory storage polyfill) or provide an external cross-origin `https:` URL, along with a short title and optional participant task. When enabled, **Protocol** offers **Add this sentence** for the stimulus consent disclosure. Participants see the prototype beside the interview at desktop widths (or switch between **Prototype** and **Interview** on narrow screens without resetting the prototype), and bounded milestone events posted via `window.openinterviewer.milestone(...)` are recorded per turn for the interviewer and exported in `interviews.jsonl`.
+- **Prototype or stimulus** lets you pair an interactive artifact with the interview: upload a single-file HTML prototype (up to 1 MiB, rendered in a sandboxed `srcdoc` frame with an in-memory storage polyfill) or provide an external cross-origin `https:` URL, along with a short title and optional participant task. For HTML prototypes, you can also enable **Observe prototype interactions** (`observeInteractions`) to record static button clicks, route/dialog changes, and 25-second pauses as milestones without recording values typed into form fields (using only static words present in the prototype's HTML). Participants can also select **Point to part of the prototype** to highlight an element and share a privacy-redacted single-turn visual snapshot (form fields redacted as `[field]`, non-static text masked) sent once with their next answer and never stored. When enabled, **Protocol** offers **Add this sentence** for the stimulus consent disclosure and the interaction-observation disclosure. Participants see the prototype beside the interview at desktop widths (or switch between **Prototype** and **Interview** on narrow screens without resetting the prototype), and bounded milestone events posted via `window.openinterviewer.milestone(...)` or automatic observation are recorded per turn for the interviewer and exported in `interviews.jsonl`.
 
 ## Choose models, reasoning, languages and voice
 
@@ -202,18 +202,29 @@ Studies can offer English, Simplified Chinese, French, Japanese, Korean and Span
 - Readings and comparisons write their summaries in `protocol.reading.language` while keeping quotations in the participant's language.
 - Participant UI translations were drafted and reviewed with AI models and are not certified human translations; see the [translation review record](translations/REVIEW-2026-10.md).
 
-## Let participants speak their answers
+## Let participants speak their answers and hear questions
 
 **Voice input** lets participants speak an answer into their reply box, where they can read and edit the text before sending:
 
 | Option | Who turns speech into text | Where it works |
 | --- | --- | --- |
 | **Off** (default) | Nobody: participants type | Everywhere |
-| **Transcribed by this installation (Cloudflare Workers AI)** (`installation`) | Cloudflare Workers AI in your account; clips up to 1 minute are transcribed once and never stored by OpenInterviewer | Current phone and desktop browsers |
+| **Cloudflare turns speech into text** (`installation`) | Cloudflare Workers AI in your account (never AI Gateway); clips up to 1 minute are transcribed once and never stored by OpenInterviewer | Current phone and desktop browsers |
+| **The study's AI provider turns speech into text** (`provider`) | Your configured Gemini (`gemini-3.5-transcribe`) or OpenAI (`gpt-transcribe`) key through Cloudflare AI Gateway; clips up to 1 minute are transcribed once and never stored | Current phone and desktop browsers |
 | **On the participant's computer (desktop Chrome only)** (`device`) | Local browser recognition (`processLocally = true`) after an ~60 MB language pack download; never falls back to a remote service | Desktop Chrome only |
-| **The browser's own dictation** (`browser`) | Google in Chrome, Apple in Safari, under their terms | Chrome and Safari (not Firefox) |
+| **The participant's browser turns speech into text** (`browser`) | Google in Chrome, Apple in Safari, under their terms | Chrome and Safari (not Firefox) |
 
-Installation transcription admits up to 40 clips per participant session per hour and 1,500 per study per day.
+Installation and provider transcription admit up to 40 clips per participant session per hour and 5,000 per study per day.
+
+**Spoken interviewer questions** (`interviewerVoice`) lets participants hear each new question spoken aloud as it arrives, with **Hear it again** and **Mute** / **Unmute** controls (speech stops immediately when the participant types or opens the microphone):
+
+| Option | How questions are spoken | Where it works |
+| --- | --- | --- |
+| **Off: text only** (default) | Text only | Everywhere |
+| **Spoken aloud by an AI voice service** (`provider`) | Synthesized on demand for stored interviewer turns (`gemini-3.8-flash-lite-tts` WAV or `gpt-audio-1.5` MP3) through Cloudflare AI Gateway and never stored | Current phone and desktop browsers |
+| **Spoken aloud by the participant's browser** (`device`) | Local browser `SpeechSynthesis` using only voices installed on the device (`localService = true`); offers no speech controls when the browser has none | Browsers with an installed local voice for the language |
+
+When `interviewerVoice` is `provider`, **Protocol** offers a matching one-click consent sentence stating that questions may be spoken aloud by an AI service and that generated audio is not stored.
 
 ## Limits on the AI requests you start
 

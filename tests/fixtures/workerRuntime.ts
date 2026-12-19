@@ -104,6 +104,11 @@ export function scriptedWorkspace(options: { onCall?: (method: string) => void }
   const stub = new Proxy({}, {
     get(_target, property) {
       if (typeof property !== 'string' || property === 'then') return undefined;
+      if (property === 'saveRevisionV8' && !handlers.saveRevisionV8 && (handlers.saveRevision || handlers.saveRevisionV7)) {
+        return async () => {
+          throw new TypeError('saveRevisionV8 is not a function');
+        };
+      }
       return async (input?: Record<string, unknown>) => {
         calls.push({ method: property, input: input as Record<string, unknown> });
         options.onCall?.(property);

@@ -50,6 +50,7 @@ export function PracticeInterview({
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   const [answer, setAnswer] = useState('');
   const [mobilePane, setMobilePane] = useState<'stimulus' | 'interview'>('interview');
+  const [hasPendingImage, setHasPendingImage] = useState(false);
   const stimulusEvents = useRef<StimulusMilestoneEvent[]>([]);
   // The prototype as last shared from its frame, for the next turn asked.
   const pendingImage = useRef<StimulusImage | null>(null);
@@ -65,7 +66,10 @@ export function PracticeInterview({
     stimulusEvents.current = appendBoundedStimulusEvent(stimulusEvents.current, event);
   }, []);
 
-  const keepImage = useCallback((image: StimulusImage) => { pendingImage.current = image; }, []);
+  const keepImage = useCallback((image: StimulusImage) => {
+    pendingImage.current = image;
+    setHasPendingImage(true);
+  }, []);
 
   const voiceMode = protocol.interviewerVoice ?? 'off';
   const speechProvider = protocol.models.interview.provider;
@@ -102,7 +106,10 @@ export function PracticeInterview({
     setWaiting(false);
     // A turn that failed keeps its image for "Ask again"; one shared while the reply ran waits for the next turn.
     if (result.status !== 'reply') return setTrouble(result.status);
-    if (pendingImage.current === image) pendingImage.current = null;
+    if (pendingImage.current === image) {
+      pendingImage.current = null;
+      setHasPendingImage(false);
+    }
     const { text, covered, revisit, profile, concludes } = result.reply;
     setTurns([...sofar, { role: 'interviewer', text, covered, revisit, profile }]);
     if (concludes) setStage('ended');
@@ -113,6 +120,7 @@ export function PracticeInterview({
     startedAt.current = Date.now();
     stimulusEvents.current = [];
     pendingImage.current = null;
+    setHasPendingImage(false);
     setMobilePane('interview');
     setStage('interview');
     void ask([]);
@@ -141,6 +149,7 @@ export function PracticeInterview({
     setTrouble(null);
     stimulusEvents.current = [];
     pendingImage.current = null;
+    setHasPendingImage(false);
     setMobilePane('interview');
     setStage('consent');
   };
@@ -277,6 +286,7 @@ export function PracticeInterview({
                 loadHtml={loadSavedStimulus}
                 onMilestone={recordMilestone}
                 onStimulusImage={keepImage}
+                pointedAttached={hasPendingImage}
               />
             </div>
             <div className={cn(mobilePane === 'interview' ? 'block' : 'hidden', 'lg:block lg:min-w-0')}>

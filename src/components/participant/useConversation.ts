@@ -12,10 +12,7 @@ import { appendBoundedStimulusEvent, type StimulusMilestoneEvent } from '@/lib/s
 import type { StimulusImage } from '@/lib/stimulus/image';
 import type { SessionPage } from '@/lib/storage/methods';
 import type { ParticipantApi, ShownTurn, StateBody, TurnBody, Unreachable } from '@/services/participantApi';
-import { keepDraft, keepOutgoing, readUnsent, type Answer as KeptAnswer } from './unsent';
-
-/** An answer on its way: its words, what the prototype did, and the view the participant pointed at. */
-type Answer = KeptAnswer & { stimulusImage?: StimulusImage };
+import { keepDraft, keepOutgoing, readUnsent, type Answer } from './unsent';
 
 /** How long after a delivery got no answer the same answer is sent again; also retried when the browser comes back online. */
 const REDELIVERY_DELAYS_MS = [2_000, 5_000, 15_000];

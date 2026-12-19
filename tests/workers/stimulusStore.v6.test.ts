@@ -579,7 +579,7 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
       rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
     });
 
-    // Stimulus save on old 6.3 DO -> `unavailable` without ever calling `saveRevision`!
+    // Stimulus save on old 6.3 DO -> tries saveRevisionV8 (missing), falls back to saveRevisionV7 (missing) -> `unavailable` without ever calling `saveRevision`!
     expect(
       await skewedClient.saveRevision({
         actor: EDITOR,
@@ -590,9 +590,9 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
         now: T0 + 20,
       }),
     ).toEqual({ status: 'unavailable' });
-    expect(oldDoCalls).toEqual(['saveRevisionV7']);
+    expect(oldDoCalls).toEqual(['saveRevisionV8', 'saveRevisionV7']);
 
-    // Stimulus-free saves (`undefined` or `null`) route to `saveRevision` and succeed on 6.3 DO!
+    // Stimulus-free saves (`undefined` or `null`) try saveRevisionV8 (missing), fall back to `saveRevision` and succeed on 6.3 DO!
     oldDoCalls.length = 0;
     expect(
       await skewedClient.saveRevision({
@@ -604,7 +604,7 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
         now: T0 + 21,
       }),
     ).toEqual({ status: 'saved', revision: 3 });
-    expect(oldDoCalls).toEqual(['saveRevision']);
+    expect(oldDoCalls).toEqual(['saveRevisionV8', 'saveRevision']);
 
     // Transport error on `saveRevisionV7` -> `ambiguous` (write may have committed on a 6.4 DO).
     failTransport = true;
@@ -855,8 +855,8 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
         actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(overrides), idempotencyKey: `skew-client-v8-${index}-key`, now: T0 + 3,
       })).toEqual({ status: 'saved', revision: 3 });
 
-      // Intentional full replacement through saveRevisionV8 turns every V8 field off.
-      const cleared = await stub.saveRevisionV8({
+      // Intentional full replacement through the New 6.6 client (routing through saveRevisionV8) turns every V8 field off.
+      const cleared = await client.saveRevision({
         actor: EDITOR,
         studyId,
         expectedRevision: 3,
@@ -877,6 +877,37 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
         idempotencyKey: `skew-legacy-after-clear-${index}`, now: T0 + 5,
       })).toEqual({ status: 'saved', revision: 5 });
     }
+
+    // Explicit round-trip through createDurableWorkspaceMethods: turn interviewerVoice: 'provider' ON in v2, then BACK OFF in v3.
+    const roundTripStudy = crypto.randomUUID();
+    expect(await client.saveRevision({
+      actor: EDITOR,
+      studyId: roundTripStudy,
+      projectId: NIGHT,
+      expectedRevision: 0,
+      protocol: protocol(),
+      idempotencyKey: 'v8-roundtrip-rev1',
+      now: T0 + 10,
+    })).toEqual({ status: 'saved', revision: 1 });
+    expect(await client.saveRevision({
+      actor: EDITOR,
+      studyId: roundTripStudy,
+      expectedRevision: 1,
+      protocol: protocol({ interviewerVoice: 'provider' }),
+      idempotencyKey: 'v8-roundtrip-rev2-on',
+      now: T0 + 11,
+    })).toEqual({ status: 'saved', revision: 2 });
+    expect(await client.saveRevision({
+      actor: EDITOR,
+      studyId: roundTripStudy,
+      expectedRevision: 2,
+      protocol: protocol({ interviewerVoice: 'off' }),
+      idempotencyKey: 'v8-roundtrip-rev3-off',
+      now: T0 + 12,
+    })).toEqual({ status: 'saved', revision: 3 });
+    const roundTripRead = await client.readStudy({ actor: EDITOR, studyId: roundTripStudy });
+    if (roundTripRead.status !== 'found') throw new Error('expected found');
+    expect('interviewerVoice' in roundTripRead.current.protocol).toBe(false);
 
     expect(await restoreRefuses()).toEqual({});
   });

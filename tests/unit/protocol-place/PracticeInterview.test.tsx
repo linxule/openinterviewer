@@ -19,8 +19,17 @@ const SNAPSHOT = vi.hoisted(() => ({ mediaType: 'image/png', data: 'iVBORw0KGgo=
 // button that hands the practice an image, which is all the practice knows of it.
 vi.mock('@/components/participant/StimulusFrame', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/participant/StimulusFrame')>()),
-  StimulusFrame: ({ onStimulusImage }: { onStimulusImage?: (image: StimulusImage) => void }) => (
-    <button type="button" onClick={() => onStimulusImage?.(SNAPSHOT)}>Share this view</button>
+  StimulusFrame: ({
+    onStimulusImage,
+    pointedAttached,
+  }: {
+    onStimulusImage?: (image: StimulusImage) => void;
+    pointedAttached?: boolean;
+  }) => (
+    <div>
+      <button type="button" onClick={() => onStimulusImage?.(SNAPSHOT)}>Share this view</button>
+      {pointedAttached ? <p>Pointed view ready</p> : null}
+    </div>
   ),
 }));
 
@@ -110,15 +119,18 @@ describe('the practice interview with a prototype', () => {
     expect(screen.queryByRole('button', { name: 'Mute' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Share this view' }));
+    expect(screen.getByText('Pointed view ready')).toBeInTheDocument();
     state.failing = true;
     answer('I pressed Assign.');
     expect(await screen.findByText('The interviewer could not reply.')).toBeInTheDocument();
     expect(calls[1].stimulusImage).toEqual(SNAPSHOT);
+    expect(screen.getByText('Pointed view ready')).toBeInTheDocument();
 
     state.failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Ask again' }));
     expect(await screen.findByText('Question 2')).toBeInTheDocument();
     expect(calls[2].stimulusImage).toEqual(SNAPSHOT);
+    expect(screen.queryByText('Pointed view ready')).toBeNull();
 
     answer('Then I looked at the second bay.');
     expect(await screen.findByText('Question 3')).toBeInTheDocument();

@@ -86,12 +86,41 @@ function operationOf(body, raw) {
   return 'unclassified';
 }
 
+const OPENAI_CHAT_COMPLETIONS_GATEWAY_URL = OPENAI_GATEWAY_URL.replace(/\/responses$/, '/chat/completions');
+// Minimal 417-byte MPEG-1 Layer III (128 kbps, 44.1 kHz) frame so <audio> decodes cleanly.
+const SILENT_MP3_BASE64 = Buffer.from([0xff, 0xfb, 0x90, 0x64, ...Array(413).fill(0)]).toString('base64');
+
+function extractObservations(text) {
+  const idx = text.indexOf('STIMULUS OBSERVATIONS');
+  if (idx === -1) return null;
+  const tail = text.slice(idx);
+  const end = tail.indexOf('\n\n');
+  return end === -1 ? tail : tail.slice(0, end);
+}
+
 async function openAiResponse(request) {
   const raw = await request.text();
   const body = JSON.parse(raw);
   const operation = operationOf(body, raw);
   const failure = operation === 'reading' ? fixture.readingFailures.shift() : undefined;
-  const call = { operation, model: body.model, at: Date.now(), status: QUEUED_FAILURES[failure]?.status ?? 200 };
+  const inputText = typeof body.input === 'string'
+    ? body.input
+    : Array.isArray(body.input) && Array.isArray(body.input[0]?.content)
+      ? (body.input[0].content.find((part) => part?.type === 'input_text')?.text ?? '')
+      : '';
+  const hasImage = Array.isArray(body.input)
+    && Array.isArray(body.input[0]?.content)
+    && body.input[0].content.some((part) => part?.type === 'input_image' && typeof part.image_url === 'string');
+  const observations = inputText ? extractObservations(inputText) : null;
+  const call = {
+    operation,
+    model: body.model,
+    at: Date.now(),
+    status: QUEUED_FAILURES[failure]?.status ?? 200,
+    ...(hasImage ? { hasImage: true } : {}),
+    ...(observations ? { observations } : {}),
+    ...(raw.includes('SECRET_PII_') ? { leakedSecretInput: true } : {}),
+  };
   fixture.calls.push(call);
   if (operation === 'reading') {
     if (fixture.holdReading) {
@@ -130,6 +159,33 @@ async function openAiResponse(request) {
   });
 }
 
+async function openAiSpeechResponse(request) {
+  const raw = await request.text();
+  const body = parseJson(raw) ?? {};
+  fixture.calls.push({ operation: 'speech', model: body.model ?? 'gpt-audio-1.5', at: Date.now(), status: 200 });
+  return Response.json({
+    id: 'chatcmpl_speech_synthetic',
+    object: 'chat.completion',
+    created: 1,
+    model: body.model ?? 'gpt-audio-1.5',
+    choices: [{
+      index: 0,
+      finish_reason: 'stop',
+      message: {
+        role: 'assistant',
+        content: null,
+        audio: {
+          id: 'audio_synthetic',
+          expires_at: 2_000_000_000,
+          data: SILENT_MP3_BASE64,
+          transcript: '',
+        },
+      },
+    }],
+    usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+  });
+}
+
 const realFetch = globalThis.fetch;
 let harnessOrigin = '';
 globalThis.fetch = async (input, init) => {
@@ -139,6 +195,7 @@ globalThis.fetch = async (input, init) => {
   const endpoint = `${url.origin}${url.pathname}`;
   if (request.method === 'GET' && endpoint === ACCESS_CERTS_URL) return Response.json(accessIssuer.jwks);
   if (request.method === 'POST' && endpoint === OPENAI_GATEWAY_URL) return openAiResponse(request);
+  if (request.method === 'POST' && endpoint === OPENAI_CHAT_COMPLETIONS_GATEWAY_URL) return openAiSpeechResponse(request);
   fixture.refused.push(`${request.method} ${endpoint}`);
   return new Response('refused by e2e outbound guard', { status: 599 });
 };

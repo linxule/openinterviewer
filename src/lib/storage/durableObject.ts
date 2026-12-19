@@ -492,8 +492,12 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
           : null;
       // Deploy skew (New Worker -> Old 6.4/6.5 DO): saves carrying 6.6 protocol features
       // (`interviewerVoice` other than `'off'`, `voice: 'provider'`, or HTML `observeInteractions: true`)
-      // route through `saveRevisionV8` so an older DO fails closed with `unavailable` instead of
+      // require `saveRevisionV8` so an older DO fails closed with `unavailable` instead of
       // silently stripping fields or rejecting `'provider'` voice.
+      // Against a New 6.6 DO, even saves without V8 fields try `saveRevisionV8` first so a
+      // researcher can intentionally turn V8 fields back off (a 6.6 DO rejects `saveRevision`/
+      // `saveRevisionV7` whenever the current revision holds V8 fields); only a missing-method
+      // error on `saveRevisionV8` falls back cleanly to `saveRevisionV7` / `saveRevision`.
       const needsV8 =
         protocol !== null
         && (
@@ -510,7 +514,6 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
             && protocol.stimulus.source.observeInteractions === true
           )
         );
-      if (needsV8) return sendV8('saveRevision', 'saveRevisionV8', input);
       // Deploy skew (New Worker -> Old 6.3 DO): an older DO's `saveRevision` projected away
       // `protocol.stimulus` and committed `{ status: 'saved' }`. Routing non-null stimulus saves
       // through `saveRevisionV7` fails with a missing-method `TypeError` before the old DO runs.
@@ -518,6 +521,25 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         protocol !== null
         && protocol.stimulus !== undefined
         && protocol.stimulus !== null;
+
+      let missingV8 = false;
+      try {
+        const target = openStub();
+        if (typeof target.saveRevisionV8 !== 'function') {
+          missingV8 = true;
+        } else {
+          const result = await target.saveRevisionV8(input);
+          if (acceptMethod('saveRevision', input)(result)) return result as MethodReply<'saveRevision'>;
+          logRequestEvent({ event: 'workspace.store', operation: 'saveRevisionV8', reason: 'unknown-outcome' });
+          return ambiguous;
+        }
+      } catch (error) {
+        if (!isMissingRpcMethod(error, 'saveRevisionV8')) return ambiguous;
+        missingV8 = true;
+      }
+
+      if (!missingV8) return unavailable;
+      if (needsV8) return unavailable;
       if (hasStimulus) return sendV8('saveRevision', 'saveRevisionV7', input);
       return send('saveRevision', input);
     },

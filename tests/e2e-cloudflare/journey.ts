@@ -16,7 +16,14 @@ export type RpcExchange = {
 };
 
 export type FixtureState = {
-  calls: Array<{ operation: string; model: string; status: number }>;
+  calls: Array<{
+    operation: string;
+    model: string;
+    status: number;
+    hasImage?: boolean;
+    observations?: string;
+    leakedSecretInput?: boolean;
+  }>;
   refused: string[];
   pendingReadingFailures: number;
   heldReading: number;

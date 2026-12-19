@@ -4,11 +4,13 @@
 // The conversation itself is read from the store.
 
 import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
+import type { StimulusImage } from '@/lib/stimulus/image';
 
 export type Answer = {
   messageId: string;
   text: string;
   stimulusEvents?: StimulusMilestoneEvent[];
+  stimulusImage?: StimulusImage;
 };
 
 const OUTGOING = 'oi:outgoing:';

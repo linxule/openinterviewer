@@ -647,7 +647,7 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     }
   });
 
-  it('keeps non-V8 saves on legacy saveRevision/saveRevisionV7 and maps transport drop on saveRevisionV8 to ambiguous without fallback', async () => {
+  it('falls back to legacy saveRevision/saveRevisionV7 only when saveRevisionV8 is missing on an old DO and maps transport drop on saveRevisionV8 to ambiguous without fallback', async () => {
     const calls: string[] = [];
     let dropV8Transport = false;
     const target = new Proxy({}, {
@@ -668,14 +668,14 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'plain-save-key-00000001', now: T0,
     })).toEqual({ status: 'saved', revision: 2 });
-    expect(calls).toEqual(['saveRevision']);
+    expect(calls).toEqual(['saveRevisionV8', 'saveRevision']);
 
     calls.length = 0;
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol({ interviewerVoice: 'off' }),
       idempotencyKey: 'voice-off-save-key-000001', now: T0,
     })).toEqual({ status: 'saved', revision: 2 });
-    expect(calls).toEqual(['saveRevision']);
+    expect(calls).toEqual(['saveRevisionV8', 'saveRevision']);
 
     calls.length = 0;
     expect(await methods.saveRevision({
@@ -690,8 +690,9 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
       idempotencyKey: 'html-v7-save-key-0000001',
       now: T0,
     })).toEqual({ status: 'saved', revision: 2 });
-    expect(calls).toEqual(['saveRevisionV7']);
+    expect(calls).toEqual(['saveRevisionV8', 'saveRevisionV7']);
 
+    // Transport error on saveRevisionV8 -> ambiguous without falling back, even for a non-V8 save.
     calls.length = 0;
     dropV8Transport = true;
     expect(await methods.saveRevision({
@@ -699,9 +700,16 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
       idempotencyKey: 'v8-drop-save-key-00000001', now: T0,
     })).toEqual({ status: 'ambiguous' });
     expect(calls).toEqual(['saveRevisionV8']);
+
+    calls.length = 0;
+    expect(await methods.saveRevision({
+      actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(),
+      idempotencyKey: 'non-v8-drop-save-key-0001', now: T0,
+    })).toEqual({ status: 'ambiguous' });
+    expect(calls).toEqual(['saveRevisionV8']);
   });
 
-  it('passes through a DO unavailable reply on legacy saveRevision rather than mapping it to ambiguous', async () => {
+  it('passes through a DO unavailable reply on saveRevisionV8 without mapping to ambiguous or falling back', async () => {
     const fake = fakeNamespace(() => ({ status: 'unavailable' }));
     const methods = createDurableWorkspaceMethods({
       namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT,
@@ -709,7 +717,7 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'held-save-key-000000001', now: T0,
     })).toEqual({ status: 'unavailable' });
-    expect(fake.calls.map((call) => call.method)).toEqual(['saveRevision']);
+    expect(fake.calls.map((call) => call.method)).toEqual(['saveRevisionV8']);
   });
 
   it('salts admitSpeech budget keys and keeps replies inside admitSpeech closed union', async () => {

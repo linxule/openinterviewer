@@ -141,6 +141,7 @@ describe('StimulusSection in the Protocol place', () => {
       window.dispatchEvent(
         new MessageEvent('message', {
           source: fakeFrameWindow,
+          origin: 'null',
           data: { openinterviewer: 'stimulus-event', kind: 'action', label: 'Clicked Assign', detail: 'Bay 2' },
         }),
       );

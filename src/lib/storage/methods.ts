@@ -195,14 +195,14 @@ export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revision
 /**
  * Creating a study is saving its first version (`expectedRevision: 0`) in a project.
  * Deploy skew:
- * - New Worker -> Old DO: saves carrying `interviewerVoice` (other than `'off'`), `voice: 'provider'`, or
- *   `stimulus.source.kind === 'html' && stimulus.source.observeInteractions === true` invoke `saveRevisionV8`
- *   so an older 6.4/6.5 object fails closed with `unavailable` instead of silently stripping those fields or
- *   rejecting `'provider'` voice; remaining saves carrying a non-null `protocol.stimulus` invoke `saveRevisionV7`
- *   so an older 6.3 object fails closed with `unavailable` instead of silently stripping `protocol.stimulus`;
- *   all other saves continue using `saveRevision`.
- * - Old Worker -> New DO: Old Worker calls `saveRevision` or `saveRevisionV7` without the newer fields,
- *   which New DO accepts.
+ * - New Worker -> New/Old DO: `saveRevision` tries `saveRevisionV8` first so a New DO can both enable
+ *   6.6 fields (`interviewerVoice`, `voice: 'provider'`, HTML `observeInteractions`) and intentionally turn
+ *   them back off. When `saveRevisionV8` is missing (Old 6.4/6.5 DO), saves carrying 6.6 fields fail closed
+ *   with `unavailable`, remaining saves with `protocol.stimulus` fall back to `saveRevisionV7` (failing
+ *   closed on Old 6.3 DO), and all other saves fall back to `saveRevision`.
+ * - Old Worker -> New DO: Old Worker calls `saveRevision` or `saveRevisionV7` without 6.6 fields; New DO
+ *   accepts them when the current revision has no 6.6 fields and returns `unavailable` if it does so an Old
+ *   Worker cannot silently strip them.
  */
 export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Protocol; idempotencyKey: string; now: number } & (
   | { expectedRevision: 0; projectId: string }
