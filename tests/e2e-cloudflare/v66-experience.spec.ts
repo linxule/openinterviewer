@@ -59,7 +59,7 @@ test('v6.6 HTML observation, consent sentences, 375px prototype pointing snapsho
   // 1. Configure interviewerVoice: 'provider' and add its consent sentence.
   const settingsRegion = page.getByRole('region', { name: 'Settings', exact: true });
   await settingsRegion.getByRole('button', { name: 'Show Settings', exact: true }).click();
-  await settingsRegion.getByRole('radio', { name: 'Spoken aloud by an AI voice service', exact: true }).check();
+  await settingsRegion.getByRole('radio', { name: /^AI voice service/ }).check();
   await expect(settingsRegion.getByText(/questions may be spoken aloud using speech synthesis from an AI service/i)).toBeVisible();
   await settingsRegion.getByRole('button', { name: 'Add this sentence to the consent page', exact: true }).click();
   await expect(settingsRegion.getByText(/Added as block \d+\./)).toBeVisible();

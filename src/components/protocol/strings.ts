@@ -256,7 +256,7 @@ export const S = {
     interviewerVoice: 'Spoken interviewer questions',
     interviewerVoiceMode: {
       off: { label: 'Off', description: 'Text only' },
-      provider: { label: 'AI voice service', description: 'Spoken aloud by the study’s AI provider' },
+      provider: { label: 'AI voice service', description: 'Spoken aloud by an AI voice service' },
       device: { label: 'Participant’s browser', description: 'Spoken aloud on their computer' },
     } satisfies Record<InterviewerVoiceMode, OptionCopy>,
     interviewerVoiceShort: {
