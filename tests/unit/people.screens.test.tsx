@@ -13,7 +13,8 @@ import {
 } from '@/app/dev/people/fixtures';
 import { fixturePorts as shellFixturePorts } from '@/app/dev/shell/fixtures';
 import OverviewPage from '@/app/(researcher)/studies/[id]/page';
-import ProtocolPage from '@/app/(researcher)/studies/[id]/protocol/page';
+import InterviewProtocolPage from '@/app/(researcher)/studies/[id]/interview-protocol/page';
+import AnalysisProtocolPage from '@/app/(researcher)/studies/[id]/analysis-protocol/page';
 import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
 import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
 import AnalysisPage from '@/app/(researcher)/studies/[id]/analysis/page';
@@ -354,7 +355,7 @@ describe('Projects & People screens (Slice 17)', () => {
     const readerShellPorts = shellFixturePorts('one', 'reader');
     const studyPlaces = [
       { label: 'Overview', node: <OverviewPage /> },
-      { label: 'Protocol', node: <ProtocolPage /> },
+      { label: 'Interview protocol', node: <InterviewProtocolPage /> },
       { label: 'Interviews', node: <InterviewsPage /> },
       {
         label: 'Interview 12',
@@ -364,6 +365,7 @@ describe('Projects & People screens (Slice 17)', () => {
           </Suspense>
         ),
       },
+      { label: 'Analysis protocol', node: <AnalysisProtocolPage /> },
       { label: 'Analysis', node: <AnalysisPage /> },
       { label: 'Files', node: <FilesPage /> },
     ];
@@ -383,6 +385,8 @@ describe('Projects & People screens (Slice 17)', () => {
       for (const forbidden of [
         /Save/i,
         /Try it/i,
+        /Try interview/i,
+        /Run test reading/i,
         /Pause/i,
         /End .* in progress/i,
         /Make a link/i,
