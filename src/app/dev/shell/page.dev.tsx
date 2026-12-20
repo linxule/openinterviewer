@@ -18,6 +18,7 @@ import FilesPage from '@/app/(researcher)/studies/[id]/files/page';
 import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
 import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
 import InterviewProtocolPage from '@/app/(researcher)/studies/[id]/interview-protocol/page';
+import AnalysisProtocolPage from '@/app/(researcher)/studies/[id]/analysis-protocol/page';
 import StudiesPage from '@/app/(researcher)/studies/page';
 import { NewStudy } from '@/components/shell/NewStudy';
 import ResearcherShell from '@/components/shell/ResearcherShell';
@@ -30,12 +31,13 @@ const PLACE_PAGES: Record<string, ReactNode> = {
   '': <OverviewPage />,
   '/interview-protocol': <InterviewProtocolPage />,
   '/interviews': <InterviewsPage />,
+  '/analysis-protocol': <AnalysisProtocolPage />,
   '/analysis': <AnalysisPage />,
   '/files': <FilesPage />,
 };
 
 /** The page the researcher layout would render at a 6.0 address. */
-function Address({ at, project, onNewStudySaved }: { at: string; project: string | null; onNewStudySaved: (studyId: string) => void }) {
+function Address({ at, project, onNewStudySaved }: { at: string; project: string | null; onNewStudySaved: (studyId: string, destinationPath?: string) => void }) {
   const interview = useMemo(() => {
     const number = /^\/studies\/[^/]+\/interviews\/([^/]+)$/.exec(at)?.[1];
     return number === undefined ? null : Promise.resolve({ n: number });
@@ -73,8 +75,9 @@ function DevShell() {
 
   // A link to another researcher address shows that address here.
   const stayHere = (event: MouseEvent) => {
-    const href = (event.target as Element).closest('a')?.getAttribute('href');
-    if (!href?.startsWith('/')) return;
+    const anchor = (event.target as Element).closest('a');
+    const href = anchor?.getAttribute('href');
+    if (!href?.startsWith('/') || href.startsWith('/api/') || anchor?.hasAttribute('download')) return;
     event.preventDefault();
     go(href);
   };
