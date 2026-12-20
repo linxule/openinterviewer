@@ -49,6 +49,12 @@ describe('6.0 Analysis place UI', () => {
     await screen.findByRole('region', { name: 'Codes' });
 
     const codesRegion = screen.getByRole('region', { name: 'Codes' });
+    const modeSwitcher = screen.getByRole('group', { name: 'Across interviews' });
+    const comparisonsRegion = screen.getByRole('region', { name: 'Comparisons' });
+    // Mode switcher and active across-interview workspace sit near the top of AnalysisPlace, before Codes and Matrix!
+    expect(modeSwitcher.compareDocumentPosition(comparisonsRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(comparisonsRegion.compareDocumentPosition(codesRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     // Folded by default when the matrix is rendered below it, with codebook + proposed summary.
     expect(within(codesRegion).getByText('3 codes in the codebook · 1 proposed by a reading.')).toBeTruthy();
     expect(within(codesRegion).queryByText('Origin of use')).toBeNull();

@@ -34,10 +34,10 @@ export function buildAnalysisProtocolSetup(
   const dataset = buildDataset(fixture === 'empty' ? 'empty' : 'day60');
   const listedClaude = { provider: 'claude' as const, model: DEFAULT_MODEL_BY_PROVIDER.claude };
   dataset.found.current.protocol.models = {
-    interview: { ...listedClaude },
-    reading: { ...listedClaude },
-    crossCase: { ...listedClaude },
-    explore: { ...listedClaude },
+    interview: { ...listedClaude, effort: 'low' },
+    reading: { ...listedClaude, effort: 'medium' },
+    crossCase: { ...listedClaude, effort: 'medium' },
+    explore: { ...listedClaude, effort: 'medium' },
   };
   if (fixture === 'imported') {
     dataset.found.current.protocol.reading.codebook = [];

@@ -538,6 +538,63 @@ export function AnalysisPlace({
               </div>
             ) : null}
 
+            {interviewsData.length > 0 ? (
+              <>
+                <div>
+                  <Choice
+                    legend={S.mode.legend}
+                    value={mode}
+                    options={[
+                      { value: 'compare', label: S.mode.compare },
+                      { value: 'ask', label: S.mode.ask },
+                    ]}
+                    onChange={setMode}
+                  />
+                </div>
+
+                {mode === 'compare' ? (
+                  <ComparisonsSection
+                    studyId={frame.studyId}
+                    projectId={projectId}
+                    interviewsHref={interviewsHref}
+                    studyHrefPrefix={studyHrefPrefix}
+                    person={person}
+                    people={people}
+                    codebook={codebook}
+                    interviews={comparable}
+                    totalInterviews={interviewsData.length}
+                    readingLens={readingLens}
+                    studyModel={found.current.protocol.models.crossCase}
+                    interviewNumberById={interviewNumberById}
+                    passageContextById={passageContextById}
+                    hasPassages={totalEffectivePassages > 0}
+                    readings={comparisons}
+                    runs={comparisonRuns}
+                    decisions={allDecisions}
+                    canWrite={canWrite}
+                    port={port}
+                    onReload={reloadComparisons}
+                    onPatternDecision={handlePatternDecision}
+                  />
+                ) : (
+                  <AskSection
+                    studyId={frame.studyId}
+                    interviewsHref={interviewsHref}
+                    interviews={askable}
+                    transcriptsById={transcriptsById}
+                    answers={answers}
+                    loadFailed={questionsLoadFailed}
+                    canWrite={canWrite}
+                    port={port}
+                    onAnswered={(answer, saveReceipt) => {
+                      setAnswers((prev) => [{ answer, saveReceipt }, ...prev.filter((entry) => entry.answer.id !== answer.id)]);
+                    }}
+                    onReloadQuestions={reloadQuestions}
+                  />
+                )}
+              </>
+            ) : null}
+
             <CodesSection
               studyId={frame.studyId}
               codebook={codebook}
@@ -591,59 +648,6 @@ export function AnalysisPlace({
                   onDecision={handlePassageDecision}
                   onReloadInterview={reloadOneInterview}
                 />
-
-                <div className="pt-4">
-                  <Choice
-                    legend={S.mode.legend}
-                    value={mode}
-                    options={[
-                      { value: 'compare', label: S.mode.compare },
-                      { value: 'ask', label: S.mode.ask },
-                    ]}
-                    onChange={setMode}
-                  />
-                </div>
-
-                {mode === 'compare' ? (
-                  <ComparisonsSection
-                    studyId={frame.studyId}
-                    projectId={projectId}
-                    interviewsHref={interviewsHref}
-                    studyHrefPrefix={studyHrefPrefix}
-                    person={person}
-                    people={people}
-                    codebook={codebook}
-                    interviews={comparable}
-                    totalInterviews={interviewsData.length}
-                    readingLens={readingLens}
-                    studyModel={found.current.protocol.models.crossCase}
-                    interviewNumberById={interviewNumberById}
-                    passageContextById={passageContextById}
-                    hasPassages={totalEffectivePassages > 0}
-                    readings={comparisons}
-                    runs={comparisonRuns}
-                    decisions={allDecisions}
-                    canWrite={canWrite}
-                    port={port}
-                    onReload={reloadComparisons}
-                    onPatternDecision={handlePatternDecision}
-                  />
-                ) : (
-                  <AskSection
-                    studyId={frame.studyId}
-                    interviewsHref={interviewsHref}
-                    interviews={askable}
-                    transcriptsById={transcriptsById}
-                    answers={answers}
-                    loadFailed={questionsLoadFailed}
-                    canWrite={canWrite}
-                    port={port}
-                    onAnswered={(answer, saveReceipt) => {
-                      setAnswers((prev) => [{ answer, saveReceipt }, ...prev.filter((entry) => entry.answer.id !== answer.id)]);
-                    }}
-                    onReloadQuestions={reloadQuestions}
-                  />
-                )}
               </>
             )}
 
