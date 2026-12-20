@@ -412,6 +412,7 @@ describe('speaker mapping, merging, provenance, diarized JSON round-trip, and id
     expect(reparsed).toEqual({
       ok: true,
       format: 'json',
+      sourceLabel: 'Field audio · transcribed by gemini:gemini-4-neon',
       speakers: ['Speaker 1', 'Speaker 2'],
       segments: [
         { speaker: 'Speaker 1', timestamp: '0:00', offsetMs: 0, text: 'Tell me about your morning.' },

@@ -1,10 +1,10 @@
-import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
+import { MAX_ANSWER_CHARS } from '../conversation/types.ts';
 import {
   formatRecordingOffset,
   millisToRecordingOffsetMs,
   parseRecordingTimestampMs,
   secondsToRecordingOffsetMs,
-} from './timestamps';
+} from './timestamps.ts';
 
 export const TRANSCRIPT_FORMATS = ['vtt', 'srt', 'markdown', 'json', 'jsonl'] as const;
 export type TranscriptFormat = (typeof TRANSCRIPT_FORMATS)[number];
@@ -13,6 +13,8 @@ export const SPEAKER_ROLES = ['interviewer', 'participant', 'omit'] as const;
 export type SpeakerRole = (typeof SPEAKER_ROLES)[number];
 export type MappedTurnRole = Exclude<SpeakerRole, 'omit'>;
 export type SpeakerMapping = Readonly<Record<string, SpeakerRole>>;
+
+export const MAX_SOURCE_LABEL_CHARS = 500;
 
 export interface TranscriptSegment {
   speaker: string;
@@ -25,6 +27,7 @@ export interface ParsedTranscript {
   format: TranscriptFormat;
   speakers: string[];
   segments: TranscriptSegment[];
+  sourceLabel: string | null;
 }
 
 export interface ParseTranscriptOptions {
@@ -86,8 +89,23 @@ export type MergeImportedSegmentsResult =
       turnIndex?: number;
     };
 
+export interface ResolveSpeakerRolesOptions {
+  fallbackPositional?: boolean;
+}
+
+export type ResolveSpeakerRolesResult =
+  | { ok: true; mapping: Record<string, SpeakerRole> }
+  | { ok: false; unmappedSpeakers: string[] };
+
 const MAX_SPEAKER_LABEL_CHARS = 200;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
+
+const INTERVIEWER_ROLE_RE =
+  /^(?:interviewer|researcher|moderator|facilitator|host|question|q|访谈者|访谈员|采访者|主持人|研究员|enquêteur|enquêtrice|intervieweur|intervieweuse|entrevistador|entrevistadora|インタビュアー|질문자|진행자)(?:[\s#_-]*\d+)?$/i;
+const PARTICIPANT_ROLE_RE =
+  /^(?:participant|respondent|interviewee|guest|informant|answer|a|p|受访者|参与者|被访者|interviewé|interviewée|entrevistado|entrevistada|参加者|回答者|참여자|응답자)(?:[\s#_-]*\d+)?$/i;
+const OMIT_ROLE_RE =
+  /^(?:system|note|notes|transcriber|narrator|observer)(?:[\s#_-]*\d+)?$/i;
 
 const CUE_TIMING_RE =
   /^((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})[ \t]*-->[ \t]*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})(?:[ \t]+.*)?$/;
@@ -219,6 +237,111 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isTranscriptFormat(value: unknown): value is TranscriptFormat {
   return typeof value === 'string' && (TRANSCRIPT_FORMATS as readonly string[]).includes(value);
+}
+
+function isSpeakerRole(value: unknown): value is SpeakerRole {
+  return typeof value === 'string' && (SPEAKER_ROLES as readonly string[]).includes(value);
+}
+
+/**
+ * Infers a transcript format hint from a file name's extension, or `undefined`
+ * for unknown extensions so the parser falls back to content auto-detection.
+ */
+export function formatHintFromFileName(fileName: string): TranscriptFormat | undefined {
+  const lower = fileName.trim().toLowerCase();
+  if (lower.endsWith('.vtt')) return 'vtt';
+  if (lower.endsWith('.srt')) return 'srt';
+  if (lower.endsWith('.jsonl')) return 'jsonl';
+  if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
+    return 'markdown';
+  }
+  return undefined;
+}
+
+/**
+ * Maps unambiguous multilingual role labels (with optional trailing numbering)
+ * to a canonical speaker role, returning `null` for opaque names or generic
+ * labels such as `"Speaker 1"` or `"Alice"`.
+ */
+export function recognizedSpeakerRole(speaker: string): SpeakerRole | null {
+  const trimmed = speaker.trim();
+  if (OMIT_ROLE_RE.test(trimmed)) return 'omit';
+  if (INTERVIEWER_ROLE_RE.test(trimmed)) return 'interviewer';
+  if (PARTICIPANT_ROLE_RE.test(trimmed)) return 'participant';
+  return null;
+}
+
+/**
+ * Resolves roles for detected speakers in order of first appearance:
+ * 1. Valid explicit mapping entry (`explicitMapping[speaker]`),
+ * 2. Unambiguous multilingual role label (`recognizedSpeakerRole`),
+ * 3. Positional fallback only when `options?.fallbackPositional === true`,
+ * 4. Otherwise fails closed with the ordered list of `unmappedSpeakers`.
+ */
+export function resolveSpeakerRoles(
+  speakers: readonly string[],
+  explicitMapping?: SpeakerMapping | null,
+  options?: ResolveSpeakerRolesOptions
+): ResolveSpeakerRolesResult {
+  const uniqueSpeakers: string[] = [];
+  const seen = new Set<string>();
+  for (const speaker of speakers) {
+    if (!seen.has(speaker)) {
+      seen.add(speaker);
+      uniqueSpeakers.push(speaker);
+    }
+  }
+
+  const assigned: Record<string, SpeakerRole> = {};
+  const unmatched: string[] = [];
+
+  for (const speaker of uniqueSpeakers) {
+    const hasExplicit =
+      explicitMapping != null && Object.prototype.hasOwnProperty.call(explicitMapping, speaker);
+    const explicitRole = hasExplicit ? explicitMapping[speaker] : undefined;
+    if (explicitRole !== undefined) {
+      if (isSpeakerRole(explicitRole)) {
+        assigned[speaker] = explicitRole;
+      } else {
+        unmatched.push(speaker);
+      }
+      continue;
+    }
+
+    const recognized = recognizedSpeakerRole(speaker);
+    if (recognized !== null) {
+      assigned[speaker] = recognized;
+    } else {
+      unmatched.push(speaker);
+    }
+  }
+
+  if (unmatched.length === 0) {
+    return { ok: true, mapping: assigned };
+  }
+
+  if (options?.fallbackPositional !== true) {
+    return { ok: false, unmappedSpeakers: unmatched };
+  }
+
+  if (uniqueSpeakers.length === 1) {
+    assigned[unmatched[0]] = 'participant';
+    return { ok: true, mapping: assigned };
+  }
+
+  const hasInterviewer = Object.values(assigned).includes('interviewer');
+  for (let index = 0; index < unmatched.length; index += 1) {
+    const speaker = unmatched[index];
+    assigned[speaker] = hasInterviewer ? 'participant' : index === 0 ? 'interviewer' : 'participant';
+  }
+  return { ok: true, mapping: assigned };
+}
+
+/** Smart default role assignments for detected speakers in order of first appearance. */
+export function defaultSpeakerRoles(speakers: readonly string[]): Record<string, SpeakerRole> {
+  const resolved = resolveSpeakerRoles(speakers, null, { fallbackPositional: true });
+  return resolved.ok ? resolved.mapping : {};
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -537,7 +660,8 @@ function appendCueUtterances(
 
 function finalizeParsed(
   format: TranscriptFormat,
-  items: TranscriptSegment[]
+  items: TranscriptSegment[],
+  sourceLabel: string | null = null
 ): ParseTranscriptResult {
   if (items.length === 0) {
     return {
@@ -559,6 +683,7 @@ function finalizeParsed(
     format,
     speakers,
     segments: items,
+    sourceLabel,
   };
 }
 
@@ -1029,6 +1154,15 @@ function extractJsonTurns(
   return 'Transcript JSON must be an array of turn objects or an object with a "turns", "messages", "utterances", or "segments" array.';
 }
 
+function extractJsonSourceLabel(parsed: unknown): string | null {
+  if (!isRecord(parsed) || typeof parsed.sourceLabel !== 'string') return null;
+  const cleaned = parsed.sourceLabel
+    .replace(CONTROL_CHARS_RE, ' ')
+    .trim()
+    .slice(0, MAX_SOURCE_LABEL_CHARS);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function parseJson(trimmed: string): ParseTranscriptResult {
   let parsed: unknown;
   try {
@@ -1046,7 +1180,7 @@ function parseJson(trimmed: string): ParseTranscriptResult {
   if (err !== null) {
     return { ok: false, reason: 'invalid-format', error: err };
   }
-  return finalizeParsed('json', out);
+  return finalizeParsed('json', out, extractJsonSourceLabel(parsed));
 }
 
 function parseJsonl(trimmed: string): ParseTranscriptResult {
@@ -1171,7 +1305,7 @@ export function applySpeakerMapping(
     const role = Object.prototype.hasOwnProperty.call(mapping, item.speaker)
       ? mapping[item.speaker]
       : undefined;
-    if (role !== 'interviewer' && role !== 'participant' && role !== 'omit') {
+    if (!isSpeakerRole(role)) {
       return {
         ok: false,
         reason: 'unmapped-speaker',

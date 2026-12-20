@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import {
+  MAX_SOURCE_LABEL_CHARS,
   applySpeakerMapping,
+  defaultSpeakerRoles,
+  formatHintFromFileName,
   mergeImportedSegments,
   parseTranscriptSource,
+  recognizedSpeakerRole,
+  resolveSpeakerRoles,
 } from '@/lib/import/parseTranscript';
 
 describe('parseTranscriptSource', () => {
@@ -223,6 +228,7 @@ The main issue was: our notes lived in three separate tools, https://example.org
     expect(parsedArray).toEqual({
       ok: true,
       format: 'json',
+      sourceLabel: null,
       speakers: ['Moderator', 'participant'],
       segments: [
         { speaker: 'Moderator', text: 'How do you organize field notes?', timestamp: '00:00:10', offsetMs: 10_000 },
@@ -336,6 +342,7 @@ The main issue was: our notes lived in three separate tools, https://example.org
     expect(parsed).toEqual({
       ok: true,
       format: 'markdown',
+      sourceLabel: null,
       speakers: ['Alice', 'Bob'],
       segments: [
         { speaker: 'Alice', text: 'Hello, thanks for making time today.', timestamp: null, offsetMs: null },
@@ -351,6 +358,7 @@ Bob: Hello.`;
     expect(parsedShort).toEqual({
       ok: true,
       format: 'markdown',
+      sourceLabel: null,
       speakers: ['Alice', 'Bob'],
       segments: [
         { speaker: 'Alice', text: 'Hi.', timestamp: null, offsetMs: null },
@@ -367,6 +375,7 @@ Basically: the system crashed.`;
     expect(parsedTestimony).toEqual({
       ok: true,
       format: 'markdown',
+      sourceLabel: null,
       speakers: ['Interviewer', 'Participant'],
       segments: [
         { speaker: 'Interviewer', text: 'How was the rollout?', timestamp: null, offsetMs: null },
@@ -389,6 +398,7 @@ Verdict: we rolled back before midnight.`;
     expect(parsedRecurring).toEqual({
       ok: true,
       format: 'markdown',
+      sourceLabel: null,
       speakers: ['Alice', 'Bob'],
       segments: [
         { speaker: 'Alice', text: 'What happened on Friday?', timestamp: null, offsetMs: null },
@@ -422,6 +432,7 @@ Still thinking about it.
     expect(parsedVtt).toEqual({
       ok: true,
       format: 'vtt',
+      sourceLabel: null,
       speakers: ['Alice', 'Bob'],
       segments: [
         { speaker: 'Alice', text: 'I stayed. I regret that.', timestamp: '00:00:01.000', offsetMs: 1_000 },
@@ -446,6 +457,7 @@ Participant: Exhausting.
     expect(parsedSrt).toEqual({
       ok: true,
       format: 'srt',
+      sourceLabel: null,
       speakers: ['Interviewer', 'Participant'],
       segments: [
         { speaker: 'Interviewer', text: 'How was it?', timestamp: '00:00:01,000', offsetMs: 1_000 },
@@ -470,6 +482,7 @@ Participant: Exhausting.
     expect(parsedWhisperX).toEqual({
       ok: true,
       format: 'json',
+      sourceLabel: null,
       speakers: ['SPEAKER_00', 'Unknown', 'SPEAKER_01'],
       segments: [
         { speaker: 'SPEAKER_00', text: 'Thanks for joining today.', timestamp: '0:00', offsetMs: 0 },
@@ -492,6 +505,7 @@ Participant: Exhausting.
     expect(parsedOpenAI).toEqual({
       ok: true,
       format: 'json',
+      sourceLabel: null,
       speakers: ['A', 'B'],
       segments: [
         { speaker: 'A', text: 'Hello.', timestamp: '0:00', offsetMs: 0 },
@@ -518,6 +532,7 @@ Participant: Exhausting.
     expect(parsed).toEqual({
       ok: true,
       format: 'json',
+      sourceLabel: null,
       speakers: ['S1', 'S2'],
       segments: [
         { speaker: 'S1', text: 'Zero ms offset.', timestamp: '0:00', offsetMs: 0 },
@@ -530,6 +545,229 @@ Participant: Exhausting.
         { speaker: 'S2', text: 'Wall-clock ISO date only.', timestamp: '2026-12-18T10:00:00Z', offsetMs: null },
         { speaker: 'S1', text: 'Negative start ignored.', timestamp: null, offsetMs: null },
       ],
+    });
+  });
+
+  it('extracts, cleans, and bounds sourceLabel from top-level JSON objects and returns null for other formats', () => {
+    const withLabel = JSON.stringify({
+      sourceLabel: '  \tWard\u0000night\nshift\u007Fcall  ',
+      turns: [
+        { speaker: 'Interviewer', text: 'How did the night go?' },
+        { speaker: 'Participant', text: 'Busy until 3am.' },
+      ],
+    });
+    const parsedLabel = parseTranscriptSource(withLabel);
+    expect(parsedLabel.ok).toBe(true);
+    if (!parsedLabel.ok) return;
+    expect(parsedLabel.sourceLabel).toBe('Ward night shift call');
+
+    const oversized = JSON.stringify({
+      sourceLabel: 'x'.repeat(MAX_SOURCE_LABEL_CHARS + 50),
+      turns: [{ speaker: 'Participant', text: 'Recorded.' }],
+    });
+    const parsedOversized = parseTranscriptSource(oversized);
+    expect(parsedOversized.ok).toBe(true);
+    if (!parsedOversized.ok) return;
+    expect(parsedOversized.sourceLabel).toBe('x'.repeat(MAX_SOURCE_LABEL_CHARS));
+
+    const controlOnly = JSON.stringify({
+      sourceLabel: ' \n\t\u0000\u001F ',
+      turns: [{ speaker: 'Participant', text: 'Recorded.' }],
+    });
+    const parsedControlOnly = parseTranscriptSource(controlOnly);
+    expect(parsedControlOnly.ok).toBe(true);
+    if (!parsedControlOnly.ok) return;
+    expect(parsedControlOnly.sourceLabel).toBeNull();
+
+    const jsonlWithLabel = JSON.stringify({
+      sourceLabel: 'Ignored in JSONL',
+      turns: [{ speaker: 'Participant', text: 'Line one.' }],
+    });
+    const parsedJsonl = parseTranscriptSource(jsonlWithLabel, { formatHint: 'jsonl' });
+    expect(parsedJsonl.ok).toBe(true);
+    if (!parsedJsonl.ok) return;
+    expect(parsedJsonl.sourceLabel).toBeNull();
+  });
+});
+
+describe('formatHintFromFileName', () => {
+  it('maps canonical transcript extensions case-insensitively and returns undefined otherwise', () => {
+    expect(formatHintFromFileName('zoom-call.vtt')).toBe('vtt');
+    expect(formatHintFromFileName('  CALL.VTT  ')).toBe('vtt');
+    expect(formatHintFromFileName('/path/to/captions.srt')).toBe('srt');
+    expect(formatHintFromFileName('stream.JSONL')).toBe('jsonl');
+    expect(formatHintFromFileName('diarized.json')).toBe('json');
+    expect(formatHintFromFileName('notes.md')).toBe('markdown');
+    expect(formatHintFromFileName('interview.MARKDOWN')).toBe('markdown');
+    expect(formatHintFromFileName('wispr.txt')).toBe('markdown');
+    expect(formatHintFromFileName('recording.pdf')).toBeUndefined();
+    expect(formatHintFromFileName('transcript')).toBeUndefined();
+    expect(formatHintFromFileName('')).toBeUndefined();
+  });
+});
+
+describe('recognizedSpeakerRole', () => {
+  it('recognizes multilingual interviewer, participant, and omit role labels with optional numbering', () => {
+    const interviewers = [
+      'Interviewer',
+      'Interviewer 2',
+      'Researcher',
+      'Moderator #1',
+      'Facilitator_3',
+      'Host',
+      'Question',
+      'Q',
+      'Q1',
+      '访谈者',
+      '访谈员',
+      '采访者 1',
+      '主持人',
+      '研究员',
+      'Enquêteur',
+      'Enquêtrice',
+      'Intervieweur',
+      'Intervieweuse',
+      'Entrevistador',
+      'Entrevistadora',
+      'インタビュアー',
+      '질문자',
+      '진행자',
+    ];
+    for (const label of interviewers) {
+      expect(recognizedSpeakerRole(label), label).toBe('interviewer');
+    }
+
+    const participants = [
+      'Participant',
+      'Participant 4',
+      'Respondent #2',
+      'Interviewee',
+      'Guest',
+      'Informant',
+      'Answer',
+      'A',
+      'P',
+      'P04',
+      'P-12',
+      '受访者',
+      '参与者 2',
+      '被访者',
+      'Interviewé',
+      'Interviewée',
+      'Entrevistado',
+      'Entrevistada',
+      '参加者',
+      '回答者',
+      '참여자',
+      '응답자',
+    ];
+    for (const label of participants) {
+      expect(recognizedSpeakerRole(label), label).toBe('participant');
+    }
+
+    const omitted = ['System', 'Note', 'Notes', 'Transcriber', 'Narrator', 'Observer', 'Observer 1'];
+    for (const label of omitted) {
+      expect(recognizedSpeakerRole(label), label).toBe('omit');
+    }
+  });
+
+  it('returns null for opaque names and generic numbered speaker labels', () => {
+    for (const opaque of [
+      'Speaker 1',
+      'Speaker 2',
+      'SPEAKER_00',
+      'Alice',
+      'Karl',
+      'Dr. Lin',
+      'Nurse Maya',
+      'Solo Informant',
+      'Participant A',
+      'Observer Bot',
+      'Unknown',
+      '',
+    ]) {
+      expect(recognizedSpeakerRole(opaque), opaque).toBeNull();
+    }
+  });
+});
+
+describe('resolveSpeakerRoles and defaultSpeakerRoles', () => {
+  it('resolves explicit mappings and recognized roles in strict mode while failing closed on unmapped opaque speakers', () => {
+    expect(resolveSpeakerRoles(['Interviewer', 'Participant', 'Observer'])).toEqual({
+      ok: true,
+      mapping: {
+        Interviewer: 'interviewer',
+        Participant: 'participant',
+        Observer: 'omit',
+      },
+    });
+
+    // Explicit mapping overrides recognized role and resolves opaque speakers.
+    expect(
+      resolveSpeakerRoles(
+        ['Interviewer', 'Speaker 1', 'Speaker 2'],
+        { Interviewer: 'omit', 'Speaker 1': 'interviewer', 'Speaker 2': 'participant' }
+      )
+    ).toEqual({
+      ok: true,
+      mapping: {
+        Interviewer: 'omit',
+        'Speaker 1': 'interviewer',
+        'Speaker 2': 'participant',
+      },
+    });
+
+    // Partial explicit mapping combines with recognized roles.
+    expect(resolveSpeakerRoles(['访谈员', 'Alice'], { Alice: 'participant' })).toEqual({
+      ok: true,
+      mapping: { 访谈员: 'interviewer', Alice: 'participant' },
+    });
+
+    // Strict mode never guesses opaque speakers, preserving order and deduplicating.
+    expect(resolveSpeakerRoles(['Speaker 1', 'Speaker 2', 'Alice', 'Speaker 1'])).toEqual({
+      ok: false,
+      unmappedSpeakers: ['Speaker 1', 'Speaker 2', 'Alice'],
+    });
+
+    // Invalid explicit role values fail closed rather than silently falling back.
+    expect(
+      resolveSpeakerRoles(['Interviewer', 'Alice'], {
+        Interviewer: 'invalid' as unknown as 'interviewer',
+        Alice: 'participant',
+      })
+    ).toEqual({
+      ok: false,
+      unmappedSpeakers: ['Interviewer'],
+    });
+  });
+
+  it('applies exact positional fallback when fallbackPositional is true and matches defaultSpeakerRoles parity', () => {
+    expect(defaultSpeakerRoles(['Solo Informant'])).toEqual({ 'Solo Informant': 'participant' });
+    expect(defaultSpeakerRoles(['Alice', 'Bob', 'Cara'])).toEqual({
+      Alice: 'interviewer',
+      Bob: 'participant',
+      Cara: 'participant',
+    });
+    expect(defaultSpeakerRoles(['Interviewer', 'Nurse Maya', 'Transcriber'])).toEqual({
+      Interviewer: 'interviewer',
+      'Nurse Maya': 'participant',
+      Transcriber: 'omit',
+    });
+    expect(defaultSpeakerRoles(['Dr. Lin', 'Observer', 'Nurse Maya'])).toEqual({
+      'Dr. Lin': 'interviewer',
+      Observer: 'omit',
+      'Nurse Maya': 'participant',
+    });
+    expect(defaultSpeakerRoles(['Participant 1', 'Alice', 'Bob'])).toEqual({
+      'Participant 1': 'participant',
+      Alice: 'interviewer',
+      Bob: 'participant',
+    });
+    expect(
+      resolveSpeakerRoles(['Speaker 1', 'Speaker 2'], { 'Speaker 1': 'interviewer' }, { fallbackPositional: true })
+    ).toEqual({
+      ok: true,
+      mapping: { 'Speaker 1': 'interviewer', 'Speaker 2': 'participant' },
     });
   });
 });
