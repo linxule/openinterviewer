@@ -1,3 +1,4 @@
+import { utf8Bytes } from '@/lib/byteSize';
 import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 import {
@@ -6,6 +7,7 @@ import {
   parseTranscriptSource,
   resolveSpeakerRoles,
   SPEAKER_ROLES,
+  truncateUtf16,
   type SpeakerMapping,
   type SpeakerRole,
   type TranscriptFormat,
@@ -25,6 +27,7 @@ import type {
 } from '@/lib/storage/methods';
 import { WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
 import type { WorkspaceHoldReason } from '@/lib/storage/types';
+import { MAX_RESULT_BYTES } from './limits';
 import type { OperationCallOptions } from './sandbox';
 import { isRecord } from './values';
 
@@ -35,6 +38,10 @@ const MAX_IMPORT_KEY_CHARS = 256;
 const MAX_SPEAKER_LABEL_CHARS = 200;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const MAX_DIAGNOSTIC_SPEAKERS = 32;
+const MAX_DIAGNOSTIC_SPEAKER_CHARS = 200;
+const MAX_ERROR_TEXT_CHARS = 500;
+const MAX_INVALID_ITEMS_BYTES = MAX_RESULT_BYTES - 16_384;
 
 export const IMPORT_BATCH_ERROR_REASONS = [
   'duplicate-key',
@@ -142,7 +149,46 @@ function isValidSpeakerMapping(value: unknown): value is SpeakerMapping {
 
 function errorKeyOf(value: unknown): string {
   if (typeof value !== 'string' || hasLoneSurrogate(value)) return '';
-  return value.trim();
+  return truncateUtf16(value.trim(), MAX_IMPORT_KEY_CHARS);
+}
+
+function diagnosticSpeakers(
+  speakers: readonly string[],
+  maxItems = MAX_DIAGNOSTIC_SPEAKERS,
+  maxChars = MAX_DIAGNOSTIC_SPEAKER_CHARS,
+): string[] {
+  return speakers.slice(0, maxItems).map((label) => truncateUtf16(label, maxChars));
+}
+
+function boundInvalidItemErrors(errors: ImportBatchItemError[]): ImportBatchItemError[] {
+  let current = errors.map((entry) => ({
+    ...entry,
+    error: truncateUtf16(entry.error, MAX_ERROR_TEXT_CHARS),
+  }));
+  const fits = (list: ImportBatchItemError[]) =>
+    utf8Bytes(JSON.stringify({ status: 'invalid-items', errors: list })) <= MAX_INVALID_ITEMS_BYTES;
+
+  if (fits(current)) return current;
+
+  for (const [maxItems, maxChars] of [[8, 80], [4, 48], [2, 32], [0, 0]] as const) {
+    current = current.map((entry) => {
+      const { detectedSpeakers, unmappedSpeakers, ...base } = entry;
+      if (maxItems === 0) return base;
+      return {
+        ...base,
+        ...(detectedSpeakers ? { detectedSpeakers: diagnosticSpeakers(detectedSpeakers, maxItems, maxChars) } : {}),
+        ...(unmappedSpeakers ? { unmappedSpeakers: diagnosticSpeakers(unmappedSpeakers, maxItems, maxChars) } : {}),
+      };
+    });
+    if (fits(current)) return current;
+  }
+
+  return current.map((entry) => ({
+    ...entry,
+    idempotencyKey: truncateUtf16(entry.idempotencyKey, 120),
+    sourceLabel: entry.sourceLabel !== null ? truncateUtf16(entry.sourceLabel, 120) : null,
+    error: truncateUtf16(entry.error, 200),
+  }));
 }
 
 function errorLabelOf(value: unknown): string | null {
@@ -493,6 +539,10 @@ function validateAndPrepareItem(
 
   const roles = resolveSpeakerRoles(parsed.speakers, speakerMapping, { fallbackPositional: false });
   if (!roles.ok) {
+    const detected = diagnosticSpeakers(parsed.speakers);
+    const unmapped = diagnosticSpeakers(roles.unmappedSpeakers);
+    const preview = unmapped.slice(0, 8).join(', ');
+    const extra = roles.unmappedSpeakers.length > 8 ? ` (+${roles.unmappedSpeakers.length - 8} more)` : '';
     return {
       ok: false,
       error: {
@@ -500,9 +550,12 @@ function validateAndPrepareItem(
         idempotencyKey: safeKey,
         sourceLabel: resolvedSourceLabel,
         reason: 'unmapped-speaker',
-        error: `Unmapped speaker(s): ${roles.unmappedSpeakers.join(', ')}. Provide speakerMapping with interviewer, participant, or omit.`,
-        detectedSpeakers: parsed.speakers,
-        unmappedSpeakers: roles.unmappedSpeakers,
+        error: truncateUtf16(
+          `Unmapped speaker(s): ${preview}${extra}. Provide speakerMapping with interviewer, participant, or omit.`,
+          MAX_ERROR_TEXT_CHARS,
+        ),
+        detectedSpeakers: detected,
+        unmappedSpeakers: unmapped,
       },
     };
   }
@@ -621,7 +674,7 @@ export async function importInterviewBatch(
   }
 
   if (errors.length > 0) {
-    return { status: 'invalid-items', errors };
+    return { status: 'invalid-items', errors: boundInvalidItemErrors(errors) };
   }
 
   const results: ImportBatchItemResult[] = [];
@@ -632,7 +685,7 @@ export async function importInterviewBatch(
   };
 
   for (let index = 0; index < prepared.length; index += 1) {
-    if (index > 0 && (options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt))) {
+    if (options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt)) {
       appendSkippedFrom(index);
       break;
     }

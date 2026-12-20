@@ -253,6 +253,28 @@ function isSpeakerRole(value: unknown): value is SpeakerRole {
   return typeof value === 'string' && (SPEAKER_ROLES as readonly string[]).includes(value);
 }
 
+/** Truncates `value` to at most `maxChars` UTF-16 code units without splitting a surrogate pair. */
+export function truncateUtf16(value: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (value.length <= maxChars) return value;
+  let end = maxChars;
+  const last = value.charCodeAt(end - 1);
+  const next = value.charCodeAt(end);
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+function setSpeakerRole(target: Record<string, SpeakerRole>, speaker: string, role: SpeakerRole): void {
+  Object.defineProperty(target, speaker, {
+    value: role,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 /**
  * True when `fileName` has one of `TRANSCRIPT_FILE_EXTENSIONS` (case-insensitive,
  * ignoring dotfiles without a filename stem).
@@ -324,7 +346,7 @@ export function resolveSpeakerRoles(
     const explicitRole = hasExplicit ? explicitMapping[speaker] : undefined;
     if (explicitRole !== undefined) {
       if (isSpeakerRole(explicitRole)) {
-        assigned[speaker] = explicitRole;
+        setSpeakerRole(assigned, speaker, explicitRole);
       } else {
         unmatched.push(speaker);
       }
@@ -333,7 +355,7 @@ export function resolveSpeakerRoles(
 
     const recognized = recognizedSpeakerRole(speaker);
     if (recognized !== null) {
-      assigned[speaker] = recognized;
+      setSpeakerRole(assigned, speaker, recognized);
     } else {
       unmatched.push(speaker);
     }
@@ -348,14 +370,14 @@ export function resolveSpeakerRoles(
   }
 
   if (uniqueSpeakers.length === 1) {
-    assigned[unmatched[0]] = 'participant';
+    setSpeakerRole(assigned, unmatched[0], 'participant');
     return { ok: true, mapping: assigned };
   }
 
   const hasInterviewer = Object.values(assigned).includes('interviewer');
   for (let index = 0; index < unmatched.length; index += 1) {
     const speaker = unmatched[index];
-    assigned[speaker] = hasInterviewer ? 'participant' : index === 0 ? 'interviewer' : 'participant';
+    setSpeakerRole(assigned, speaker, hasInterviewer ? 'participant' : index === 0 ? 'interviewer' : 'participant');
   }
   return { ok: true, mapping: assigned };
 }
@@ -1178,10 +1200,10 @@ function extractJsonTurns(
 
 function extractJsonSourceLabel(parsed: unknown): string | null {
   if (!isRecord(parsed) || typeof parsed.sourceLabel !== 'string') return null;
-  const cleaned = parsed.sourceLabel
-    .replace(CONTROL_CHARS_RE, ' ')
-    .trim()
-    .slice(0, MAX_SOURCE_LABEL_CHARS);
+  const cleaned = truncateUtf16(
+    parsed.sourceLabel.replace(CONTROL_CHARS_RE, ' ').trim(),
+    MAX_SOURCE_LABEL_CHARS,
+  ).trim();
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -1403,10 +1425,10 @@ export function mergeImportedSegments(
     const text = segment.text.trim();
     if (text.length === 0) continue;
 
-    const cleanedSpeaker = segment.speaker
-      .replace(CONTROL_CHARS_RE, ' ')
-      .trim()
-      .slice(0, MAX_SPEAKER_LABEL_CHARS);
+    const cleanedSpeaker = truncateUtf16(
+      segment.speaker.replace(CONTROL_CHARS_RE, ' ').trim(),
+      MAX_SPEAKER_LABEL_CHARS,
+    ).trim();
     const speaker = cleanedSpeaker.length > 0 ? cleanedSpeaker : null;
     const offsetMs = resolveSegmentOffsetMs(segment);
     const previous = turns[turns.length - 1];

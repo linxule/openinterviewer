@@ -4,7 +4,9 @@ import { POST } from '@/app/mcp/route';
 import { createDevAccessJwks } from '@/lib/accessDevJwks';
 import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { importInterviewBatch, MAX_BATCH_IMPORT_ITEMS } from '@/lib/mcp/importBatch';
+import { MAX_RESULT_BYTES } from '@/lib/mcp/limits';
 import { resolveResearcherActor } from '@/lib/researcherActor';
+import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
 import type { ImportInterviewInput, ImportInterviewReply, InterviewListItem } from '@/lib/storage/methods';
 import {
   ADA,
@@ -484,4 +486,103 @@ it('enforces deployment readiness and maintenance open-only gating on importInte
     }),
   ).toEqual({ status: 'unavailable', code: 'DEPLOYMENT_NOT_READY' });
   expect(ws.calls).toHaveLength(0);
+});
+
+it('skips item 0 without writing when signal is already aborted or deadline has already expired', async () => {
+  const writes: string[] = [];
+  const methods = {
+    importInterview: async (input: ImportInterviewInput) => {
+      writes.push(input.idempotencyKey);
+      return { status: 'imported' as const, interview: makeInterviewItem(input.studyId, 1, null), replayed: false };
+    },
+  };
+  const payload = {
+    studyId: 'study-1',
+    language: 'en',
+    items: [
+      { idempotencyKey: 'k0', text: SAMPLE_MD_RECOGNIZED },
+      { idempotencyKey: 'k1', text: SAMPLE_MD_RECOGNIZED },
+    ],
+  };
+
+  const aborted = new AbortController();
+  aborted.abort();
+  expect(await importInterviewBatch(methods, ADA, payload, { signal: aborted.signal })).toEqual({
+    status: 'completed',
+    importedCount: 0,
+    replayedCount: 0,
+    failedCount: 2,
+    results: [
+      { index: 0, idempotencyKey: 'k0', status: 'skipped' },
+      { index: 1, idempotencyKey: 'k1', status: 'skipped' },
+    ],
+  });
+
+  expect(await importInterviewBatch(methods, ADA, payload, { deadlineAt: Date.now() })).toEqual({
+    status: 'completed',
+    importedCount: 0,
+    replayedCount: 0,
+    failedCount: 2,
+    results: [
+      { index: 0, idempotencyKey: 'k0', status: 'skipped' },
+      { index: 1, idempotencyKey: 'k1', status: 'skipped' },
+    ],
+  });
+  expect(writes).toEqual([]);
+});
+
+it('bounds invalid-items speaker diagnostics surrogate-safely so adversarial batches stay within MAX_RESULT_BYTES', async () => {
+  scriptMethod(ws, 'importInterview', () => {
+    throw new Error('Must not write');
+  });
+
+  // Single item with a 90 KiB speaker label containing an emoji across code unit 200.
+  const hugeSpeaker = 'x'.repeat(199) + '🧪' + 'z'.repeat(90_000);
+  const singleText = await tool('call_operation', {
+    operation: 'importInterviews',
+    input: {
+      studyId: 'study-1',
+      language: 'en',
+      items: [
+        {
+          idempotencyKey: 'huge-speaker',
+          text: JSON.stringify({ turns: [{ speaker: hugeSpeaker, text: 'hello' }] }),
+        },
+      ],
+    },
+  });
+  expect(Buffer.byteLength(singleText, 'utf8')).toBeLessThanOrEqual(MAX_RESULT_BYTES);
+  const singleParsed = JSON.parse(singleText);
+  expect(singleParsed.status).toBe('invalid-items');
+  expect(singleParsed.errors[0].unmappedSpeakers[0]).toBe('x'.repeat(199));
+  expect(hasLoneSurrogate(singleParsed.errors[0].unmappedSpeakers[0])).toBe(false);
+
+  // 50 items each with 40 distinct 200-char CJK speaker labels (unbounded would be >2 MiB).
+  const manySpeakersText = JSON.stringify({
+    turns: Array.from({ length: 40 }, (_, s) => ({
+      speaker: `猫${String(s).padStart(2, '0')}${'语'.repeat(197)}`,
+      text: 'ok',
+    })),
+  });
+  const batchText = await tool('call_operation', {
+    operation: 'importInterviews',
+    input: {
+      studyId: 'study-1',
+      language: 'en',
+      items: Array.from({ length: MAX_BATCH_IMPORT_ITEMS }, (_, i) => ({
+        idempotencyKey: `many-${i}`,
+        text: manySpeakersText,
+      })),
+    },
+  });
+  expect(Buffer.byteLength(batchText, 'utf8')).toBeLessThanOrEqual(MAX_RESULT_BYTES);
+  const batchParsed = JSON.parse(batchText);
+  expect(batchParsed.status).toBe('invalid-items');
+  expect(batchParsed.errors).toHaveLength(MAX_BATCH_IMPORT_ITEMS);
+  for (const entry of batchParsed.errors) {
+    expect(entry.reason).toBe('unmapped-speaker');
+    if (entry.detectedSpeakers) expect(entry.detectedSpeakers.length).toBeLessThanOrEqual(32);
+    if (entry.unmappedSpeakers) expect(entry.unmappedSpeakers.length).toBeLessThanOrEqual(32);
+  }
+  expect(ws.methods()).not.toContain('importInterview');
 });
