@@ -180,6 +180,13 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   );
   await expect(page.getByLabel('analysis-protocol.md preview')).toContainText('**Reading cue**');
   await expect(page.getByLabel('analysis-protocol.md preview')).toContainText('(high reasoning)');
+  await page.getByText('readings.csv', { exact: true }).click();
+  await expect(page.getByLabel('readings.csv preview')).toContainText(
+    '"interview","reference","source","requested_provider","requested_model","requested_effort","theme","evidence_turn"',
+  );
+  await expect(page.getByLabel('readings.csv preview')).toContainText(
+    '"4","4f8a2c91","live","gemini","gemini-4-hydrogen","medium","Lost context creates re-entry work","4"',
+  );
   await page.getByText('passages.csv', { exact: true }).click();
   await expect(page.getByLabel('passages.csv preview')).toContainText('Intent at save time');
   await page.getByText('consent-en.md', { exact: true }).click();
@@ -208,44 +215,98 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   expect((await fixtureState(request)).inbound).toEqual(['GET /api/health/ready']);
 });
 
-test('a researcher opens a study, imports and reads a transcript, compares two readings, and asks across transcripts, in memory at 375 px', async ({ page, request, baseURL }) => {
+test('researcher-first demo walkthrough covers docx import, model comparison, codebook promotion, and transcript Q&A without network or storage', async ({ page, request, baseURL }) => {
   await control(request, 'reset');
   const traffic = await recordDemoTraffic(page, baseURL!);
   await page.goto('/demo');
   const studyNav = page.getByRole('navigation', { name: 'Study' });
   const place = (name: string) => studyNav.getByRole('button', { name, exact: true }).click();
 
-  await page.getByTestId('demo-open-researcher').click();
+  await page.getByRole('button', { name: 'Or open a study as its researcher', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeFocused();
+  await expect(page.getByRole('group', { name: 'Demo perspective' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reset demo', exact: true })).toBeVisible();
   expect(await fitsWidth(page)).toBe(true);
+  await expect(page.locator('svg')).toHaveCount(0);
 
   await place('Interviews');
-  await page.getByTestId('demo-import-sample').click();
-  await expect(page.getByText(/^Imported Interview 5/)).toBeFocused();
-  await page.getByRole('button', { name: /Interview 5 · English department chair/ }).click();
-  await page.getByRole('button', { name: 'Get pre-written reading' }).click();
-  await expect(page.getByRole('heading', { level: 3, name: 'One hallway needed shared habits, not one rule' })).toBeFocused();
-  await page.getByTestId('demo-compare-reading').click();
-  await expect(page.getByRole('heading', { level: 3, name: 'Compared with claude-sonnet-5-5' })).toBeFocused();
+  await page.getByRole('button', { name: 'Import sample transcript (.docx)', exact: true }).click();
+  await expect(
+    page.getByText('Imported Interview 5 · English department chair (dept-chair-interview.docx). No reading yet.'),
+  ).toBeFocused();
   expect(await fitsWidth(page)).toBe(true);
-  await page.getByRole('button', { name: 't.4, trace in transcript' }).click();
-  const traced = page.getByTestId('demo-evidence-turn');
-  await expect(traced).toBeFocused();
-  await expect(traced.locator('.trace-draw')).toBeInViewport();
+  await page.getByRole('button', { name: 'Get reading for 1 unread interview', exact: true }).click();
+  await expect(page.getByText('Interview 5 now has a reading, pre-written for this demo.')).toBeFocused();
+  expect(await fitsWidth(page)).toBe(true);
+  await page.getByRole('button', { name: /Interview 5 · English department chair/ }).click();
+
+  await page.getByRole('button', { name: 'Compare with claude-sonnet-5-5', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 3, name: 'Compared with claude-sonnet-5-5' })).toBeFocused();
+  await expect(page.getByText('Pre-written for this demo. No model wrote this reading.')).toHaveCount(2);
+  expect(await fitsWidth(page)).toBe(true);
+
+  await page.getByRole('button', { name: 't.4, trace in transcript', exact: true }).click();
+  const tracedContrast = page.getByTestId('demo-evidence-turn');
+  await expect(tracedContrast).toBeFocused();
+  await expect(tracedContrast.locator('.trace-draw')).toBeInViewport();
+
+  await page.getByRole('button', { name: 'Keep', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Undo keep', exact: true })).toBeFocused();
   await page.getByRole('button', { name: 'Add to codebook', exact: true }).click();
   await expect(page.getByText('Added “Department norm” to the codebook. Saved as version 2.')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Add to codebook', exact: true })).toHaveCount(0);
 
   await place('Analysis protocol');
   await page.getByRole('button', { name: 'Change Analysis models', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Use the same model and thinking level for all analysis tasks' }).uncheck();
-  await expect(page.locator('#demo-analysis-explore-effort')).toBeVisible();
+  await page.locator('#demo-analysis-reading-effort').selectOption('high');
+  await page.locator('#demo-analysis-crosscase-effort').selectOption('xhigh');
+  await page.locator('#demo-analysis-explore-effort').selectOption('low');
   expect(await fitsWidth(page)).toBe(true);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved as version 3.')).toBeFocused();
 
   await place('Analysis');
+  const matrix = page.getByRole('table', { name: 'Codes across interviews' });
+  await expect(matrix.getByRole('rowheader', { name: /· proposed/ })).toHaveCount(0);
+  await expect(matrix.getByRole('row', { name: /^Department norm/ }).getByRole('cell').last()).toHaveText('1');
   await page.getByText('Ask about whole transcripts', { exact: true }).click();
   const question = 'How do teachers decide where generative AI stops in their classes?';
-  await page.getByRole('button', { name: question }).click();
+  await page.getByRole('button', { name: question, exact: true }).click();
   await expect(page.getByRole('heading', { level: 3, name: question })).toBeFocused();
+  await expect(page.getByText(/Pre-written for this demo\. No model answered this question\./)).toBeVisible();
+  expect(await fitsWidth(page)).toBe(true);
+
+  await page.getByRole('button', { name: 'Interview 5 · t.6', exact: true }).click();
+  const askCitation = page.getByRole('region', { name: 'Interview 5 · t.6' });
+  await askCitation.getByRole('button', { name: 'Trace in interview', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Interview 5' })).toBeVisible();
+  const tracedAsk = page.getByTestId('demo-evidence-turn');
+  await expect(tracedAsk).toBeFocused();
+  await expect(tracedAsk.locator('.trace-draw')).toBeInViewport();
+
+  await place('Files');
+  await page.getByText('analysis-protocol.md', { exact: true }).click();
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText('**Department norm**');
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText(
+    '- Reading model: gemini:gemini-4-hydrogen (high reasoning)',
+  );
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText(
+    '- Comparison model: gemini:gemini-4-hydrogen (xhigh reasoning)',
+  );
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText(
+    '- Explore model: gemini:gemini-4-hydrogen (low reasoning)',
+  );
+  await page.getByText('readings.csv', { exact: true }).click();
+  await expect(page.getByLabel('readings.csv preview')).toContainText(
+    '"interview","reference","source","requested_provider","requested_model","requested_effort","theme","evidence_turn"',
+  );
+  await expect(page.getByLabel('readings.csv preview')).toContainText(
+    '"5","b47c1e93","imported","gemini","gemini-4-hydrogen","medium","One hallway needed shared habits, not one rule","4"',
+  );
+  await expect(page.getByLabel('readings.csv preview')).toContainText(
+    '"5","b47c1e93","imported","claude","claude-sonnet-5-5","high","Assignment-level expectations replace blanket policy","6"',
+  );
   expect(await fitsWidth(page)).toBe(true);
 
   await expect(page.locator('svg')).toHaveCount(0);
@@ -254,4 +315,5 @@ test('a researcher opens a study, imports and reads a transcript, compares two r
   const state = await fixtureState(request);
   expect(state.inbound).toEqual([]);
   expect(state.calls).toEqual([]);
+  expect(state.refused).toEqual([]);
 });

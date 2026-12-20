@@ -19,6 +19,7 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
   const { script } = demo;
   const { tracedTurn } = demo.researcher;
   const { protocol: { codebook }, version } = demo.study;
+  const heldCodebook = new Set(codebook.map((entry) => entry.trim()));
   const visitor = script.participant.number;
   const readingHeading = useRef<HTMLHeadingElement>(null);
   const focusReading = useFocusNext(() => readingHeading.current);
@@ -82,7 +83,7 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
                     script={script}
                     passage={passage}
                     by={by}
-                    proposed={!codebook.includes(passage.code)}
+                    proposed={!heldCodebook.has(passage.code.trim())}
                     added={`${APS.codebook.promoted(passage.code)} Saved as version ${version.number + 1}.`}
                     onToggle={() => demo.toggleSuggestion(number, turnNumber)}
                     onAdd={() => demo.promoteCodeToCodebook(passage.code)}
@@ -222,6 +223,7 @@ function MarkedByEach({ demo, interview, contrast }: {
   contrast: DemoContrastingReading;
 }) {
   const { codebook } = demo.study.protocol;
+  const heldCodebook = new Set(codebook.map((entry) => entry.trim()));
   const firstModel = interview.readingMeta?.model ?? 'the first reading';
   // Two readings by one model are told apart by their order.
   const [first, second] = firstModel === contrast.model
@@ -230,7 +232,7 @@ function MarkedByEach({ demo, interview, contrast }: {
   const firstMarks = new Map(interview.passages.flatMap((passage) => passage.source === 'model' ? [[passage.turn, passage.code] as const] : []));
   const secondMarks = new Map([[contrast.markedTurn, contrast.markedCode]]);
   const turns = [...new Set([...firstMarks.keys(), ...secondMarks.keys()])].sort((a, b) => a - b);
-  const code = (label: string) => <Code key={label} label={label} proposed={!codebook.includes(label)} />;
+  const code = (label: string) => <Code key={label} label={label} proposed={!heldCodebook.has(label.trim())} />;
 
   return (
     <ul aria-label="Passages each reading suggested" className="space-y-2">

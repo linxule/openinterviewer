@@ -123,7 +123,7 @@ function ImportSample({ demo }: { demo: DemoSession }) {
               demo.runUnreadReadings();
             }}
           >
-            Get a reading for each interview without one
+            {IS.list.getUnreadReadings(unread.length)}
           </Button>
         ) : null}
         {said ? <Outcome ref={ref}>{said.words}</Outcome> : null}

@@ -109,7 +109,7 @@ function AskTranscripts({ demo }: { demo: DemoSession }) {
             <p className="text-prose text-ink-900">{asked.answer}</p>
             <ul aria-label={`Citations: ${asked.question}`} className="space-y-4">
               {answerCitations(asked, interviews, script.participant.number, script.sampleImport.number).map(({ interview, turn, note }) => (
-                <li key={`${interview.number}-${turn}`} className="space-y-1">
+                <li key={`${asked.id}-${interview.number}-${turn}`} className="space-y-1">
                   <p>{note}</p>
                   <EvidenceCitation
                     interview={interview}

@@ -548,4 +548,137 @@ describe('DemoSimulation', () => {
     expect(within(kept()).queryByRole('heading', { name: 'Reading' })).not.toBeInTheDocument();
     expect(kept()).toHaveTextContent('Nothing is kept yet.');
   });
+
+  it('opens Teachers directly on the researcher side, switches to its consent page, and resets cleanly to the chooser', () => {
+    render(<DemoSimulation />);
+    click('Or open a study as its researcher');
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toHaveFocus();
+    expect(screen.getAllByText('Teachers bringing generative AI into their lessons').length).toBeGreaterThan(0);
+    expect(screen.getByRole('group', { name: 'Demo perspective' })).toContainElement(
+      screen.getByRole('button', { name: 'Researcher side', current: 'page' }),
+    );
+    expect(screen.getByRole('button', { name: 'Reset demo' })).toBeVisible();
+
+    switchSide('participant');
+    expect(screen.getByRole('heading', { level: 1, name: 'Teachers bringing generative AI into their lessons' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'I agree — start interview' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Studies in this demo' })).not.toBeInTheDocument();
+
+    click('Reset demo');
+    expect(screen.getByRole('heading', { level: 1, name: 'See an interview from both sides' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Reset demo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Demo perspective' })).not.toBeInTheDocument();
+  });
+
+  it('imports the sample .docx transcript and gets its unread reading with synchronous Outcome focus', () => {
+    render(<DemoSimulation />);
+    click('Or open a study as its researcher');
+    place('Interviews');
+
+    click('Import sample transcript (.docx)');
+    const importOutcome = screen.getByText('Imported Interview 5 · English department chair (dept-chair-interview.docx). No reading yet.');
+    expect(importOutcome).toHaveAttribute('data-outcome', 'done');
+    expect(importOutcome).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+
+    click('Get reading for 1 unread interview');
+    const readingOutcome = screen.getByText('Interview 5 now has a reading, pre-written for this demo.');
+    expect(readingOutcome).toHaveAttribute('data-outcome', 'done');
+    expect(readingOutcome).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByRole('button', { name: 'Get reading for 1 unread interview' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Interviews' })).getByRole('button', { name: /Interview 5 · English department chair/ }))
+      .not.toHaveTextContent('No reading yet');
+  });
+
+  it('compares two readings and promotes a proposed code explicitly without dropping focus', () => {
+    render(<DemoSimulation />);
+    click('Or open a study as its researcher');
+    place('Interviews');
+    click('Import sample transcript (.docx)');
+    click('Get reading for 1 unread interview');
+    click(/Interview 5 · English department chair/);
+
+    click('Compare with claude-sonnet-5-5');
+    expect(screen.getByRole('heading', { level: 3, name: 'Compared with claude-sonnet-5-5' })).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getAllByText('Pre-written for this demo. No model wrote this reading.')).toHaveLength(2);
+    expect(screen.getByRole('list', { name: 'Passages each reading suggested' })).toHaveTextContent('Department norm · proposed');
+
+    // Keeping the suggested passage puts the code in the matrix as proposed, without altering the codebook.
+    click('Keep');
+    expect(screen.getByRole('button', { name: 'Undo keep' })).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+
+    place('Analysis');
+    const beforeMatrix = screen.getByRole('table', { name: 'Codes across interviews' });
+    const proposedHeader = within(beforeMatrix).getByRole('rowheader', { name: /Department norm.*proposed/ });
+    expect(proposedHeader).toHaveTextContent('Department norm · proposed');
+    expect(proposedHeader.querySelector('span')).toHaveClass('text-ink-500');
+
+    // Explicit promotion removes the proposed styling in both the comparison and matrix, and records it in analysis-protocol.md.
+    place('Interviews');
+    click(/Interview 5 · English department chair/);
+    click('Add to codebook');
+    const promotedOutcome = screen.getByText('Added “Department norm” to the codebook. Saved as version 2.');
+    expect(promotedOutcome).toHaveAttribute('data-outcome', 'done');
+    expect(promotedOutcome).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByRole('button', { name: 'Add to codebook' })).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Passages each reading suggested' })).not.toHaveTextContent('· proposed');
+
+    place('Analysis');
+    const afterMatrix = screen.getByRole('table', { name: 'Codes across interviews' });
+    expect(within(afterMatrix).queryByRole('rowheader', { name: /· proposed/ })).not.toBeInTheDocument();
+    const promotedHeader = within(afterMatrix).getByRole('rowheader', { name: 'Department norm' });
+    expect(promotedHeader.querySelector('span')).toHaveClass('font-bold', 'text-ink-900');
+    expect(within(promotedHeader.closest('tr')!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['0', '0', '0', '1']);
+
+    place('Files');
+    select('analysis-protocol.md');
+    expect(screen.getByLabelText('analysis-protocol.md preview')).toHaveTextContent('- **Department norm** (added by Kofi Mensah)');
+    select('readings.csv');
+    const readingsCsv = screen.getByLabelText('readings.csv preview').textContent!;
+    expect(readingsCsv).toContain(
+      '"interview","reference","source","requested_provider","requested_model","requested_effort","theme","evidence_turn"',
+    );
+    expect(readingsCsv).toContain(
+      '"5","b47c1e93","imported","gemini","gemini-4-hydrogen","medium","One hallway needed shared habits, not one rule","4"',
+    );
+    expect(readingsCsv).toContain(
+      '"5","b47c1e93","imported","claude","claude-sonnet-5-5","high","Assignment-level expectations replace blanket policy","6"',
+    );
+  });
+
+  it('splits analysis models per task without nested Change/Done buttons and exports each thinking level in analysis-protocol.md', () => {
+    render(<DemoSimulation />);
+    click('Or open a study as its researcher');
+    place('Analysis protocol');
+    click('Change Analysis models');
+    expect(screen.getByRole('heading', { level: 2, name: /Analysis models/ })).toHaveFocus();
+
+    const openModelsStage = document.getElementById('demo-analysis-models')!;
+    expect(within(openModelsStage).queryByRole('button', { name: /^(Change|Done)/ })).not.toBeInTheDocument();
+
+    const sameCheckbox = screen.getByRole('checkbox', { name: 'Use the same model and thinking level for all analysis tasks' });
+    expect(sameCheckbox).toBeChecked();
+    fireEvent.click(sameCheckbox);
+    expect(sameCheckbox).not.toBeChecked();
+
+    fireEvent.change(document.getElementById('demo-analysis-reading-effort')!, { target: { value: 'high' } });
+    fireEvent.change(document.getElementById('demo-analysis-crosscase-effort')!, { target: { value: 'xhigh' } });
+    fireEvent.change(document.getElementById('demo-analysis-explore-effort')!, { target: { value: 'low' } });
+    expect(within(openModelsStage).queryByRole('button', { name: /^(Change|Done)/ })).not.toBeInTheDocument();
+
+    click('Save');
+    expect(screen.getByText('Saved as version 2.')).toHaveFocus();
+
+    place('Files');
+    select('analysis-protocol.md');
+    const preview = screen.getByLabelText('analysis-protocol.md preview').textContent!;
+    expect(preview).toContain('- Reading model: gemini:gemini-4-hydrogen (high reasoning)');
+    expect(preview).toContain('- Comparison model: gemini:gemini-4-hydrogen (xhigh reasoning)');
+    expect(preview).toContain('- Explore model: gemini:gemini-4-hydrogen (low reasoning)');
+  });
 });

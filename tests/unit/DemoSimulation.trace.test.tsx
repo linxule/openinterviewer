@@ -118,4 +118,67 @@ describe('DemoSimulation trace grammar', () => {
       noIcons();
     }
   });
+
+  it('traces citations from Ask about whole transcripts straight to the cited turn with synchronous focus', () => {
+    render(<DemoSimulation />);
+    click('Or open a study as its researcher');
+    place('Interviews');
+    click('Import sample transcript (.docx)');
+
+    place('Analysis');
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    const question = 'How do teachers decide where generative AI stops in their classes?';
+    click(question);
+
+    expect(screen.getByRole('heading', { level: 3, name: question })).toHaveFocus();
+    expect(screen.getByText(/Pre-written for this demo\. No model answered this question\./)).toBeInTheDocument();
+
+    click('Interview 5 · t.6');
+    const citation = screen.getByRole('region', { name: 'Interview 5 · t.6' });
+    expect(citation).toHaveTextContent(/every teacher states on the assignment sheet what is allowed/i);
+    fireEvent.click(within(citation).getByRole('button', { name: 'Trace in interview' }));
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Interview 5' })).toBeInTheDocument();
+    const traced = screen.getByTestId('demo-evidence-turn');
+    expect(traced).toHaveFocus();
+    expect(traced.querySelector('.trace-draw')).toBeInTheDocument();
+    expect(traced).toHaveTextContent('t. 6');
+    expect(traced).toHaveTextContent(/shared habit mattered more than a single department rule/i);
+  });
+
+  it('traces contrasting-reading turns to the transcript and renders zero SVGs across researcher-first v6.10 screens', () => {
+    const { container } = render(<DemoSimulation />);
+    const noIcons = () => expect(container.querySelectorAll('svg')).toHaveLength(0);
+
+    click('Or open a study as its researcher');
+    noIcons();
+    place('Interviews');
+    click('Import sample transcript (.docx)');
+    noIcons();
+    click('Get reading for 1 unread interview');
+    noIcons();
+    click(/Interview 5 · English department chair/);
+    click('Compare with claude-sonnet-5-5');
+    noIcons();
+    click('t.4, trace in transcript');
+
+    const traced = screen.getByTestId('demo-evidence-turn');
+    expect(traced).toHaveFocus();
+    expect(traced.querySelector('.trace-draw')).toBeInTheDocument();
+    expect(traced).toHaveTextContent('t. 4');
+    expect(traced).toHaveTextContent(/Drafting one rule for every grade fell apart/i);
+    noIcons();
+
+    place('Analysis protocol');
+    click('Change Analysis models');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use the same model and thinking level for all analysis tasks' }));
+    noIcons();
+    place('Analysis');
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask about whole transcripts' }));
+    click('Where did checking AI output create extra work for teachers?');
+    noIcons();
+    place('Files');
+    fireEvent.click(screen.getByRole('radio', { name: 'readings.csv' }));
+    noIcons();
+  });
 });
