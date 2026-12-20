@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Button, PageHeading, StudyFrame } from '@/components/ui';
+import { Button, PLACES, PageHeading, StudyFrame } from '@/components/ui';
 
 function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
   return (
@@ -19,21 +19,35 @@ function frame(props: Partial<Parameters<typeof StudyFrame>[0]> = {}) {
 }
 
 describe('StudyFrame', () => {
-  it('offers only the Protocol for a study not saved yet, and says so', () => {
-    render(frame({ place: 'protocol', heading: 'Protocol', unsaved: true }));
+  it('defines the six study places in frame order', () => {
+    expect(PLACES).toEqual([
+      { id: 'overview', label: 'Overview', segment: '' },
+      { id: 'interview-protocol', label: 'Interview protocol', segment: '/interview-protocol' },
+      { id: 'interviews', label: 'Interviews', segment: '/interviews' },
+      { id: 'analysis-protocol', label: 'Analysis protocol', segment: '/analysis-protocol' },
+      { id: 'analysis', label: 'Analysis', segment: '/analysis' },
+      { id: 'files', label: 'Files', segment: '/files' },
+    ]);
+  });
+
+  it('offers only the Interview protocol for a study not saved yet, and says so', () => {
+    render(frame({ place: 'interview-protocol', heading: 'Interview protocol', unsaved: true }));
     const nav = screen.getByRole('navigation', { name: 'Study' });
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Protocol']);
+    expect(within(nav).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Interview protocol', '/studies/s1/interview-protocol'],
+    ]);
     expect(screen.getByText('Not saved yet')).toBeInTheDocument();
   });
 
-  it('links the five places, marks the current one, and lands focus on the heading', () => {
+  it('links the six places, marks the current one, and lands focus on the heading', () => {
     render(frame());
     const nav = screen.getByRole('navigation', { name: 'Study' });
     const links = within(nav).getAllByRole('link');
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['Overview', '/studies/s1'],
-      ['Protocol', '/studies/s1/protocol'],
+      ['Interview protocol', '/studies/s1/interview-protocol'],
       ['Interviews', '/studies/s1/interviews'],
+      ['Analysis protocol', '/studies/s1/analysis-protocol'],
       ['Analysis', '/studies/s1/analysis'],
       ['Files', '/studies/s1/files'],
     ]);
@@ -72,9 +86,9 @@ describe('StudyFrame', () => {
     expect(screen.queryByText(/You can read/)).not.toBeInTheDocument();
   });
 
-  it('collapses a pure single-word place echo heading to sr-only without extra top gap, while keeping focus', () => {
-    const { rerender } = render(frame({ place: 'analysis', heading: 'Analysis' }));
-    const echoHeading = screen.getByRole('heading', { level: 1, name: 'Analysis' });
+  it('collapses a place echo heading to sr-only without extra top gap, while keeping focus', () => {
+    const { rerender } = render(frame({ place: 'interview-protocol', heading: 'Interview protocol' }));
+    const echoHeading = screen.getByRole('heading', { level: 1, name: 'Interview protocol' });
     expect(echoHeading).toHaveClass('sr-only');
     expect(echoHeading).toHaveFocus();
     expect(screen.getByText('Body').parentElement).not.toHaveClass('mt-8');

@@ -34,6 +34,7 @@ export {
   type ChoiceListOption,
 } from './Choice'
 export { Section, type SectionProps, type SectionFold } from './Section'
+export { Stage, type StageProps } from './Stage'
 export { Changes, compareWords, type ChangesProps } from './Changes'
 export { SearchField, type SearchFieldProps } from './Search'
 

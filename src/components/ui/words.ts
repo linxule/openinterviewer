@@ -1,11 +1,12 @@
 import type { Ending } from '@/lib/conversation/types';
 import type { ProjectRole } from '@/lib/people/types';
 
-/** A study's five places, in the order the frame shows them. `segment` is the path after `/studies/[id]`. */
+/** A study's six places, in the order the frame shows them. `segment` is the path after `/studies/[id]`. */
 export const PLACES = [
   { id: 'overview', label: 'Overview', segment: '' },
-  { id: 'protocol', label: 'Protocol', segment: '/protocol' },
+  { id: 'interview-protocol', label: 'Interview protocol', segment: '/interview-protocol' },
   { id: 'interviews', label: 'Interviews', segment: '/interviews' },
+  { id: 'analysis-protocol', label: 'Analysis protocol', segment: '/analysis-protocol' },
   { id: 'analysis', label: 'Analysis', segment: '/analysis' },
   { id: 'files', label: 'Files', segment: '/files' },
 ] as const;
