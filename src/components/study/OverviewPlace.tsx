@@ -245,6 +245,7 @@ function Shown({
   const [framingNameError, setFramingNameError] = useState<string | null>(null);
   const [savingFraming, setSavingFraming] = useState(false);
   const savingFramingRef = useRef(false);
+  const framingEditSeqRef = useRef(0);
   const framingAttemptRef = useRef<{ key: string; body: string } | null>(null);
   const [framingOutcome, setFramingOutcome] = useState<Said | null>(null);
   const [staleConflict, setStaleConflict] = useState<StaleFramingConflict | null>(null);
@@ -320,6 +321,7 @@ function Shown({
 
   const openFraming = () => {
     const currentSlice = extractStudyFraming(activeCurrent.protocol);
+    framingEditSeqRef.current += 1;
     setBaseFraming(currentSlice);
     setDraftFraming(currentSlice);
     setFramingNameError(null);
@@ -338,6 +340,7 @@ function Shown({
   };
 
   const updateFramingDraft = (updater: (prev: StudyFraming) => StudyFraming) => {
+    framingEditSeqRef.current += 1;
     setDraftFraming((prev) => updater(prev));
     setFramingNameError(null);
     setFramingOutcome(null);
@@ -363,9 +366,10 @@ function Shown({
     }
   };
 
-  const saveFramingAgainst = async (base: StudyFraming) => {
+  const saveFramingAgainst = async (base: StudyFraming, draft: StudyFraming = draftFraming) => {
     if (savingFramingRef.current) return;
-    const submitted = normalizeSubmittedFraming(draftFraming);
+    const savedEditSeq = framingEditSeqRef.current;
+    const submitted = normalizeSubmittedFraming(draft);
     if (submitted.name.length === 0) {
       setFramingNameError(S.framing.nameRequired);
       focusNext({ kind: 'framing-name' });
@@ -397,13 +401,17 @@ function Shown({
     if (reply.status === 'saved') {
       framingAttemptRef.current = null;
       const updatedSlice = extractStudyFraming(reply.current.protocol);
+      const nextBaseSlice = reply.current.revision === reply.revision ? updatedSlice : submitted;
+      const untouchedDuringSave = framingEditSeqRef.current === savedEditSeq;
       setConfirmedRevision({ current: reply.current, people: reply.people, since: found });
-      setBaseFraming(updatedSlice);
-      setDraftFraming(updatedSlice);
+      setBaseFraming(nextBaseSlice);
       setStaleConflict(null);
-      setFramingOpen(false);
-      setFramingOutcome({ words: S.framing.saved, failed: false });
-      focusNext({ kind: 'framing-outcome' });
+      if (untouchedDuringSave) {
+        setDraftFraming(updatedSlice);
+        setFramingOpen(false);
+        setFramingOutcome({ words: S.framing.saved, failed: false });
+        focusNext({ kind: 'framing-outcome' });
+      }
       refresh();
       return;
     }
@@ -434,6 +442,7 @@ function Shown({
   const useSavedFraming = () => {
     if (!staleConflict || savingFramingRef.current) return;
     const latestSlice = extractStudyFraming(staleConflict.current.protocol);
+    framingEditSeqRef.current += 1;
     framingAttemptRef.current = null;
     setConfirmedRevision({ current: staleConflict.current, people: staleConflict.people, since: found });
     setBaseFraming(latestSlice);
@@ -448,8 +457,14 @@ function Shown({
   const keepMineAndSaveFraming = () => {
     if (!staleConflict || savingFramingRef.current) return;
     const nextBase = extractStudyFraming(staleConflict.current.protocol);
+    const { parentStudyId: _staleParentStudyId, ...draftWithoutParent } = draftFraming;
+    const rebasedDraft: StudyFraming = {
+      ...draftWithoutParent,
+      ...(nextBase.parentStudyId !== undefined ? { parentStudyId: nextBase.parentStudyId } : {}),
+    };
     setBaseFraming(nextBase);
-    void saveFramingAgainst(nextBase);
+    setDraftFraming(rebasedDraft);
+    void saveFramingAgainst(nextBase, rebasedDraft);
   };
 
   // Only show the top-right Pause / Resume toggle when collection is already open or at least one link exists.

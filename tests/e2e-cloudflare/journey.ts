@@ -101,9 +101,15 @@ export async function createStudy(
   await page.getByLabel(/^Research question/).fill('How do people resume research after a break?');
 
   if (options.startWith === 'import') {
-    await page.getByRole('radio', { name: /^Import transcripts/ }).check();
+    await page
+      .locator('label.segment', { has: page.getByRole('radio', { name: 'Import transcripts', exact: true }) })
+      .click();
+    await expect(page.getByRole('radio', { name: 'Import transcripts', exact: true })).toBeChecked();
   } else if (options.startWith === 'analysis-protocol') {
-    await page.getByRole('radio', { name: /^Design analysis protocol/ }).check();
+    await page
+      .locator('label.segment', { has: page.getByRole('radio', { name: 'Design analysis protocol', exact: true }) })
+      .click();
+    await expect(page.getByRole('radio', { name: 'Design analysis protocol', exact: true })).toBeChecked();
   }
 
   const submitButton = page

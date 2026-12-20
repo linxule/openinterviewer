@@ -10,6 +10,7 @@ import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Code, GuideItem, Protocol, StudyRevision } from '@/lib/protocol/types';
 import type { InterviewListItem, InterviewReadingStatus, LinkListItem } from '@/lib/storage/methods';
 import { defaultLinkLabel } from '@/lib/storage/types';
+import { DEFAULT_CLAUDE_MODEL } from '@/types';
 import type { MemoryStudyStart } from './memoryStudy';
 
 export const FIXTURES = ['day1', 'day10', 'day60', 'paused', 'imported'] as const;
@@ -80,7 +81,7 @@ function protocol(
     name: FRAME.studyName,
     researchQuestion: 'How do secondary teachers decide when an AI tool has a place in a lesson?',
     languages: options.languages ?? ['en', 'fr'],
-    model: { provider: 'claude', model: 'claude-haiku-5-5' },
+    model: { provider: 'claude', model: DEFAULT_CLAUDE_MODEL },
     readingLanguage: 'en',
   });
   return {

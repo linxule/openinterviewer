@@ -611,8 +611,8 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   }
 
   const runs = sql
-    .exec<{ id: string; generation: number; state: Methods.RunState; model_json: string }>(
-      `SELECT id, generation, state, model_json FROM analysis_runs WHERE interview_id = ? AND kind = 'reading' ORDER BY generation DESC`,
+    .exec<{ id: string; generation: number; spec_revision: number; state: Methods.RunState; model_json: string }>(
+      `SELECT id, generation, spec_revision, state, model_json FROM analysis_runs WHERE interview_id = ? AND kind = 'reading' ORDER BY generation DESC`,
       interview.id,
     )
     .toArray();
@@ -622,6 +622,21 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
     if (input.expectedGeneration === active.generation || input.expectedGeneration === active.generation - 1) {
       const activeModel = readStoredRunModel(active.model_json);
       if (!activeModel || !sameModelChoice(activeModel, chosenModel)) return { status: 'state-changed' };
+      const activeRevision =
+        active.spec_revision === found.study.revision
+          ? found.current
+          : readStoredRevision(ws, interview.study_id, active.spec_revision);
+      const sameSpec =
+        active.spec_revision === found.study.revision
+        || (
+          activeRevision !== null
+          && sameAnalysisProtocol(
+            extractAnalysisProtocol(activeRevision.protocol),
+            extractAnalysisProtocol(found.current.protocol),
+          )
+          && activeRevision.protocol.researchQuestion.trim() === found.current.protocol.researchQuestion.trim()
+        );
+      if (!sameSpec) return { status: 'state-changed' };
       storeRunReceipt(sql, READING_RECEIPT_FAMILY, keyDigest, fingerprint, interview.id, 'existing', { runId: active.id, generation: active.generation }, input.now);
       await restoreLostWakeUp(ws);
       return { status: 'existing', runId: active.id, generation: active.generation };

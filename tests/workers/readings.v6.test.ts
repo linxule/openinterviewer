@@ -373,6 +373,145 @@ describe('6.0 single-interview readings', () => {
     await assertCleanReferences();
   });
 
+  it('deduplicates an active reading across unrelated study edits, and returns state-changed when the analysis protocol or research question changed', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-spec-1', [
+      { i: 'How did the handover go?' },
+      { p: 'We kept a paper checklist beside the phone.' },
+    ]);
+
+    const started = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-spec-1',
+      expectedGeneration: 0,
+      idempotencyKey: 'spec_active_reading_start_001',
+      budget: BUDGET,
+      now: T0,
+    });
+    expect(started).toEqual({ status: 'accepted', runId: expect.any(String), generation: 1 });
+    if (started.status !== 'accepted') throw new Error('expected accepted');
+
+    // Renaming the study advances study.revision to 2 without changing AnalysisProtocolSlice or researchQuestion -> still deduplicates as existing.
+    const rev1 = await stub.readStudy({ actor: OWNER, studyId: STUDY });
+    if (rev1.status !== 'found') throw new Error(rev1.status);
+    const rev1Framing = {
+      name: rev1.current.protocol.name,
+      ...(rev1.current.protocol.ground ? { ground: rev1.current.protocol.ground } : {}),
+      researchQuestion: rev1.current.protocol.researchQuestion,
+      description: rev1.current.protocol.description,
+      topicAreas: [...rev1.current.protocol.topicAreas],
+    };
+    const renamed = await stub.saveStudyFraming({
+      actor: OWNER,
+      studyId: STUDY,
+      base: rev1Framing,
+      framing: { ...rev1Framing, name: 'Renamed While Reading Active' },
+      idempotencyKey: 'spec_rename_study_key_000001',
+      now: T0 + 1,
+    });
+    expect(renamed).toMatchObject({ status: 'saved', revision: 2 });
+
+    expect(
+      await stub.requestReading({
+        actor: OWNER,
+        interviewId: 'int-spec-1',
+        expectedGeneration: 0,
+        idempotencyKey: 'spec_after_rename_dedup_00001',
+        budget: BUDGET,
+        now: T0 + 2,
+      }),
+    ).toEqual({ status: 'existing', runId: started.runId, generation: 1 });
+
+    // Adding a code advances study.revision to 3 and changes AnalysisProtocolSlice -> active run no longer matches current spec!
+    expect(
+      await stub.addCode({
+        actor: EDITOR,
+        studyId: STUDY,
+        label: 'Paper checklist',
+        definition: 'Physical fallback artifact.',
+        now: T0 + 3,
+      }),
+    ).toMatchObject({ status: 'added', revision: 3 });
+
+    const staleActive = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-spec-1',
+      expectedGeneration: 0,
+      idempotencyKey: 'spec_after_code_change_key_01',
+      budget: BUDGET,
+      now: T0 + 4,
+    });
+    expect(staleActive).toEqual({ status: 'state-changed' });
+
+    // Also returns state-changed when expectedGeneration === active.generation (1) while spec differs, without consuming the idempotency key.
+    expect(
+      await stub.requestReading({
+        actor: EDITOR,
+        interviewId: 'int-spec-1',
+        expectedGeneration: 1,
+        idempotencyKey: 'spec_after_code_change_gen1_1',
+        budget: BUDGET,
+        now: T0 + 5,
+      }),
+    ).toEqual({ status: 'state-changed' });
+
+    // Once generation 1 completes, the unconsumed key cleanly starts generation 2 on revision 3.
+    installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        summary: 'First reading on rev 1.',
+        passages: [{ turn: 2, quote: 'paper checklist', codeId: CODE.id, proposedCode: null, reason: 'Artifact.' }],
+      },
+    });
+    await makeDueNow(started.runId);
+    await deliver([await dispatchNextRun()]);
+
+    const gen2 = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-spec-1',
+      expectedGeneration: 1,
+      idempotencyKey: 'spec_after_code_change_gen1_1',
+      budget: BUDGET,
+      now: T0 + 10,
+    });
+    expect(gen2).toEqual({ status: 'accepted', runId: expect.any(String), generation: 2 });
+    if (gen2.status !== 'accepted') throw new Error('expected accepted');
+
+    // Changing researchQuestion while generation 2 is active also refuses deduplication as state-changed.
+    const rev3 = await stub.readStudy({ actor: OWNER, studyId: STUDY });
+    if (rev3.status !== 'found') throw new Error(rev3.status);
+    const rev3Framing = {
+      name: rev3.current.protocol.name,
+      ...(rev3.current.protocol.ground ? { ground: rev3.current.protocol.ground } : {}),
+      researchQuestion: rev3.current.protocol.researchQuestion,
+      description: rev3.current.protocol.description,
+      topicAreas: [...rev3.current.protocol.topicAreas],
+    };
+    expect(
+      await stub.saveStudyFraming({
+        actor: OWNER,
+        studyId: STUDY,
+        base: rev3Framing,
+        framing: { ...rev3Framing, researchQuestion: 'How do paper checklists shape phone handovers?' },
+        idempotencyKey: 'spec_rq_change_while_gen2_001',
+        now: T0 + 11,
+      }),
+    ).toMatchObject({ status: 'saved', revision: 4 });
+
+    expect(
+      await stub.requestReading({
+        actor: EDITOR,
+        interviewId: 'int-spec-1',
+        expectedGeneration: 1,
+        idempotencyKey: 'spec_rq_change_request_000001',
+        budget: BUDGET,
+        now: T0 + 12,
+      }),
+    ).toEqual({ status: 'state-changed' });
+
+    await assertCleanReferences();
+  });
+
   it('honors an explicit reading model in model_json and RunInput model, refuses mismatched active models as state-changed without receipts, and returns model on listReadings', async () => {
     const stub = workspaceStub();
     await seedCleanInterview('int-mm-1', [{ i: 'What changed?' }, { p: 'We changed the handoff sheet.' }], { number: 1 });

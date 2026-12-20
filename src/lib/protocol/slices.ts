@@ -1,5 +1,6 @@
 import type { InterviewerVoiceMode, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
+import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
 import type { ReasoningEffort } from '@/lib/providers/effort';
 import { renderConsentPage } from './consentPage';
 import { isGround, type Ground } from './ground';
@@ -470,6 +471,9 @@ export function isLiveInterviewConfigured(protocol: ReadableProtocol, hasLinksOr
   if (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off') return true;
   if (protocol.unfinished !== 'discard') return true;
   if (protocol.researcherContact !== undefined && protocol.researcherContact.trim() !== '') return true;
+  if (protocol.models.interview.model !== DEFAULT_MODEL_BY_PROVIDER[protocol.models.interview.provider]) {
+    return true;
+  }
 
   const defaults = startingProtocol({
     name: protocol.name,

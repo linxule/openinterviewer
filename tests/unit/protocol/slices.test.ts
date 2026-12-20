@@ -22,7 +22,7 @@ function makeStartingStudy(researchQuestion = '') {
     name: 'Handover field study',
     researchQuestion,
     languages: ['en'],
-    model: { provider: 'gemini', model: 'gemini-4-carbon' },
+    model: { provider: 'gemini', model: 'gemini-4-neon' },
     readingLanguage: 'en',
   });
 }
@@ -228,6 +228,24 @@ describe('protocol slices', () => {
     expect(isLiveInterviewConfigured(reframedRq)).toBe(false);
 
     // Customizing any live AI interviewer / participant setting turns it true.
+    expect(
+      isLiveInterviewConfigured({
+        ...documented,
+        models: {
+          ...documented.models,
+          interview: { provider: 'gemini', model: 'gemini-4-hydrogen' },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isLiveInterviewConfigured({
+        ...documented,
+        models: {
+          ...documented.models,
+          interview: { provider: 'claude', model: 'claude-opus-5' },
+        },
+      }),
+    ).toBe(true);
     expect(isLiveInterviewConfigured({ ...documented, voice: 'provider' })).toBe(true);
     expect(isLiveInterviewConfigured({ ...documented, interviewerVoice: 'device' })).toBe(true);
     expect(isLiveInterviewConfigured({ ...documented, unfinished: 'keep' })).toBe(true);

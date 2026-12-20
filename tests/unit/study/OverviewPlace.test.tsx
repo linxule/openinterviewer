@@ -237,6 +237,97 @@ describe('the Overview place', () => {
     expect(within(framing()).getByText('Colleague updated the description.')).toBeInTheDocument();
   });
 
+  it('preserves edits typed while saveStudyFraming is in flight without collapsing the editor, and preserves parentStudyId on Keep mine and save', async () => {
+    const base = memoryStudy(fixtureStudy('day1', NOW).start);
+    const raw = base.port('owner');
+    let resolveFirstSave!: () => void;
+    let calls = 0;
+    const port: OverviewPort = {
+      ...raw,
+      async saveStudyFraming(input) {
+        calls += 1;
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            resolveFirstSave = resolve;
+          });
+        }
+        return raw.saveStudyFraming(input);
+      },
+    };
+
+    function Harness() {
+      const { found, refresh } = useShell(base);
+      return (
+        <OverviewPlace
+          frame={{ ...FRAME, role: 'owner' }}
+          found={found}
+          refresh={() => {
+            shellRefreshed();
+            refresh();
+          }}
+          port={port}
+          memos={null}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await screen.findByRole('region', { name: 'Participant links' });
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    const rqInput = within(framing()).getByRole('textbox', { name: 'Research question' });
+    fireEvent.change(rqInput, { target: { value: 'First in-flight question?' } });
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+
+    // While the first save is pending, the researcher continues typing in Research question.
+    rqInput.focus();
+    fireEvent.change(rqInput, { target: { value: 'First in-flight question? Plus late refinement.' } });
+
+    resolveFirstSave();
+    await waitFor(() => expect(shellRefreshed).toHaveBeenCalledTimes(1));
+
+    // The editor stays open with the newer draft and updated baseFraming, without stealing focus from rqInput.
+    expect(within(framing()).getByRole('textbox', { name: 'Research question' })).toHaveValue(
+      'First in-flight question? Plus late refinement.',
+    );
+    expect(within(framing()).getByRole('textbox', { name: 'Research question' })).toHaveFocus();
+    expect(base.found().study.revision).toBe(2);
+
+    // Pressing Save again commits cleanly against revision-2 baseFraming without a self-inflicted stale conflict.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+    const saved = await screen.findByText('Study framing saved.');
+    await waitFor(() => expect(saved).toHaveFocus());
+    expect(base.found().study.revision).toBe(3);
+    expect(base.found().current.protocol.researchQuestion).toBe('First in-flight question? Plus late refinement.');
+
+    // Now test #17: a concurrent revision sets parentStudyId (which Overview has no control for) + description; Keep mine and save preserves parentStudyId.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    const baseAt3 = extractStudyFraming(base.found().current.protocol);
+    await raw.saveStudyFraming({
+      studyId: STUDY_ID,
+      base: baseAt3,
+      framing: {
+        ...baseAt3,
+        description: 'Linked follow-up from wave 1.',
+        parentStudyId: 'parent-wave-1',
+      },
+      idempotencyKey: 'concurrent-parent-link-0001',
+    });
+    expect(base.found().current.protocol.parentStudyId).toBe('parent-wave-1');
+
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Description' }), {
+      target: { value: 'My local description on Overview.' },
+    });
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+    await within(framing()).findByText(/saved version 4 while you were editing/);
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Keep mine and save' }));
+    await screen.findByText('Study framing saved.');
+    expect(base.found().study.revision).toBe(5);
+    expect(base.found().current.protocol.description).toBe('My local description on Overview.');
+    expect(base.found().current.protocol.parentStudyId).toBe('parent-wave-1');
+  });
+
   it('reports cross-case comparison counts when present and omits them when listCrossCaseReadings is unavailable', async () => {
     const base = memoryStudy(fixtureStudy('day10', NOW).start);
     const found = base.found();

@@ -28,6 +28,7 @@ import { UNSERVED_ANALYSIS_PORT } from '@/components/studyAnalysis/port';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { startingProtocol } from '@/lib/protocol/startingTexts';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
+import { DEFAULT_CLAUDE_MODEL } from '@/types';
 import type { Collecting, ProjectView, StudySummary } from '@/lib/storage/methods';
 
 export const FIXTURES = ['none', 'one', 'three', 'empty', 'stranger', 'signed-out'] as const;
@@ -413,7 +414,7 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
           name: trimmedName,
           researchQuestion: input.researchQuestion ?? '',
           languages: ['en'],
-          model: { provider: 'claude', model: 'claude-haiku-5-5' },
+          model: { provider: 'claude', model: DEFAULT_CLAUDE_MODEL },
           readingLanguage: 'en',
         });
         const validated = validateProtocol({

@@ -205,12 +205,20 @@ function NewStudyForm({
   const [failure, setFailure] = useState<FailureState | null>(null);
   const [saving, setSaving] = useState(false);
   const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const attemptRef = useRef<StoredAttempt | null>(readPendingAttempt(project.id));
   const nameInputRef = useRef<HTMLInputElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const focusNext = useFocusNext<'name' | 'notice'>((to) =>
     to === 'name' ? nameInputRef.current : noticeRef.current,
   );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const finish = (destination: string) => {
     forgetPending(project.id);
@@ -256,6 +264,12 @@ function NewStudyForm({
       idempotencyKey: attempt.key,
     });
     busyRef.current = false;
+    if (!mountedRef.current) {
+      if (reply.status === 'created') {
+        forgetPending(project.id);
+      }
+      return;
+    }
     setSaving(false);
 
     if (reply.status === 'signed-out') {

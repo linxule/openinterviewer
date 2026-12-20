@@ -471,7 +471,7 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
         name: 'Ward Handover Transcripts',
         researchQuestion: 'How do nurses coordinate shift handovers?',
         languages: ['en'],
-        model: { provider: 'gemini', model: 'gemini-4-carbon' },
+        model: { provider: 'gemini', model: 'gemini-4-neon' },
         readingLanguage: 'en',
       }),
       description: 'Offline ward interviews transcribed from audio.',

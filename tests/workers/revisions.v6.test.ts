@@ -775,11 +775,12 @@ describe('createStudy, scoped protocol slice saves, and revision change flags', 
       now: T0 + 3_000,
     })).toMatchObject({ status: 'added', revision: 4 });
 
-    // 4. Owner saves study framing (renaming study) from rev-1 baseFraming -> revision 5 (interviewChanged: false, consentChanged: true because heading changed!).
+    // 4. Owner saves study framing (renaming study + colour + parentStudyId) from rev-1 baseFraming -> revision 5 (interviewChanged: false, consentChanged: true because heading changed!).
     const nextFraming = {
       ...baseFraming,
       name: 'Renamed Handover Study',
-      description: 'Updated description on Overview.',
+      ground: 'teal' as const,
+      parentStudyId: 'parent-study-001',
     };
     const savedFraming = await stub.saveStudyFraming({
       actor: OWNER,
@@ -794,6 +795,8 @@ describe('createStudy, scoped protocol slice saves, and revision change flags', 
 
     // Every slice's concurrent work is preserved together in revision 5.
     expect(savedFraming.current.protocol.name).toBe('Renamed Handover Study');
+    expect(savedFraming.current.protocol.ground).toBe('teal');
+    expect(savedFraming.current.protocol.parentStudyId).toBe('parent-study-001');
     expect(savedFraming.current.protocol.guide.map((g) => g.id)).toEqual(['opening', 'q-shift', 'closing']);
     expect(savedFraming.current.protocol.reading.focus).toBe('Focus on unspoken handover assumptions.');
     expect(savedFraming.current.protocol.reading.codebook.map((c) => c.label)).toEqual(['Handoff gap', 'Workaround']);
@@ -836,6 +839,50 @@ describe('createStudy, scoped protocol slice saves, and revision change flags', 
       current: { revision: 5 },
     });
 
+    // 5-8. Prompt-bearing framing edits (researchQuestion, description, topicAreas) mark interviewChanged: true, while ground-only stays false.
+    const rev6 = await stub.saveStudyFraming({
+      actor: OWNER,
+      studyId,
+      base: nextFraming,
+      framing: { ...nextFraming, researchQuestion: 'Refined RQ for wave 2?' },
+      idempotencyKey: 'slice-fr-rq-00000000001',
+      now: T0 + 7_100,
+    });
+    expect(rev6).toMatchObject({ status: 'saved', revision: 6 });
+
+    const framingAt6 = { ...nextFraming, researchQuestion: 'Refined RQ for wave 2?' };
+    const rev7 = await stub.saveStudyFraming({
+      actor: OWNER,
+      studyId,
+      base: framingAt6,
+      framing: { ...framingAt6, description: 'Updated study context sent to interviewer.' },
+      idempotencyKey: 'slice-fr-desc-000000001',
+      now: T0 + 7_200,
+    });
+    expect(rev7).toMatchObject({ status: 'saved', revision: 7 });
+
+    const framingAt7 = { ...framingAt6, description: 'Updated study context sent to interviewer.' };
+    const rev8 = await stub.saveStudyFraming({
+      actor: OWNER,
+      studyId,
+      base: framingAt7,
+      framing: { ...framingAt7, topicAreas: ['Night shift', 'Escalation'] },
+      idempotencyKey: 'slice-fr-topics-0000001',
+      now: T0 + 7_300,
+    });
+    expect(rev8).toMatchObject({ status: 'saved', revision: 8 });
+
+    const framingAt8 = { ...framingAt7, topicAreas: ['Night shift', 'Escalation'] };
+    const rev9 = await stub.saveStudyFraming({
+      actor: OWNER,
+      studyId,
+      base: framingAt8,
+      framing: { ...framingAt8, ground: 'plum' },
+      idempotencyKey: 'slice-fr-ground-0000001',
+      now: T0 + 7_400,
+    });
+    expect(rev9).toMatchObject({ status: 'saved', revision: 9 });
+
     // listRevisions reports exact interviewChanged and consentChanged flags newest-first.
     const listedRevs = await stub.listRevisions({ actor: READER, studyId, now: T0 + 8_000 });
     if (listedRevs.status !== 'revisions') throw new Error(listedRevs.status);
@@ -846,6 +893,10 @@ describe('createStudy, scoped protocol slice saves, and revision change flags', 
         consentChanged: r.consentChanged,
       })),
     ).toEqual([
+      { revision: 9, interviewChanged: false, consentChanged: false },
+      { revision: 8, interviewChanged: true, consentChanged: false },
+      { revision: 7, interviewChanged: true, consentChanged: false },
+      { revision: 6, interviewChanged: true, consentChanged: false },
       { revision: 5, interviewChanged: false, consentChanged: true },
       { revision: 4, interviewChanged: false, consentChanged: false },
       { revision: 3, interviewChanged: false, consentChanged: false },

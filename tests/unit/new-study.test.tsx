@@ -211,4 +211,41 @@ describe('NewStudy 20-second doorway', () => {
     renderPage(<NewStudy projectId="someone-elses" onSaved={() => {}} />, fixturePorts('empty', 'editor'));
     expect(await screen.findByText(sentence)).toBeInTheDocument();
   });
+
+  it('does not redirect or call onSaved when NewStudy unmounts before an in-flight createStudy resolves', async () => {
+    const ports = fixturePorts('empty', 'owner');
+    let resolveCreation!: (reply: Awaited<ReturnType<typeof ports.studies.createStudy>>) => void;
+    const createStudy = vi.fn<typeof ports.studies.createStudy>().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreation = resolve;
+        }),
+    );
+    const onSaved = vi.fn();
+
+    const { unmount } = renderPage(
+      <NewStudy projectId="teachers-and-ai" onSaved={onSaved} />,
+      { ...ports, studies: { ...ports.studies, createStudy } },
+    );
+    await landedOnNewStudy();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), {
+      target: { value: 'Cancelled mid-flight' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
+    expect(createStudy).toHaveBeenCalledTimes(1);
+    const sent = createStudy.mock.calls[0][0];
+
+    // Researcher clicks Cancel / navigates away before createStudy resolves.
+    unmount();
+
+    resolveCreation({ status: 'created', studyId: sent.studyId, revision: 1 });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('oi:new-study:teachers-and-ai')).toBeNull();
+    expect(window.sessionStorage.getItem('oi:new-study-attempt:teachers-and-ai')).toBeNull();
+  });
 });

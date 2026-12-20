@@ -20,6 +20,7 @@ import {
   extractStudyFraming,
   sameInterviewProtocol,
   sameRenderedConsentPages,
+  sameStudyFraming,
 } from '../../src/lib/protocol/slices';
 import { startingProtocol } from '../../src/lib/protocol/startingTexts';
 import { serializedBytes, utf8Bytes } from '../../src/lib/byteSize';
@@ -137,9 +138,25 @@ export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input
   const revisions = rows
     .map((row): Methods.RevisionSummary => {
       const protocol = projectProtocol(JSON.parse(row.protocol_json) as object);
+      const previousFraming = previous ? extractStudyFraming(previous) : null;
+      const currentFraming = extractStudyFraming(protocol);
       const interviewChanged =
         previous === null
-        || !sameInterviewProtocol(extractInterviewProtocol(previous), extractInterviewProtocol(protocol));
+        || !sameInterviewProtocol(extractInterviewProtocol(previous), extractInterviewProtocol(protocol))
+        || !sameStudyFraming(
+          {
+            name: '',
+            researchQuestion: previousFraming!.researchQuestion,
+            description: previousFraming!.description,
+            topicAreas: previousFraming!.topicAreas,
+          },
+          {
+            name: '',
+            researchQuestion: currentFraming.researchQuestion,
+            description: currentFraming.description,
+            topicAreas: currentFraming.topicAreas,
+          },
+        );
       const consentChanged = previous === null || !sameRenderedConsentPages(previous, protocol);
       previous = protocol;
       return {
