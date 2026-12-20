@@ -9,6 +9,16 @@ import {
 export const TRANSCRIPT_FORMATS = ['vtt', 'srt', 'markdown', 'json', 'jsonl'] as const;
 export type TranscriptFormat = (typeof TRANSCRIPT_FORMATS)[number];
 
+export const TRANSCRIPT_FILE_EXTENSIONS = [
+  '.vtt',
+  '.srt',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  '.jsonl',
+] as const;
+
 export const SPEAKER_ROLES = ['interviewer', 'participant', 'omit'] as const;
 export type SpeakerRole = (typeof SPEAKER_ROLES)[number];
 export type MappedTurnRole = Exclude<SpeakerRole, 'omit'>;
@@ -244,8 +254,23 @@ function isSpeakerRole(value: unknown): value is SpeakerRole {
 }
 
 /**
- * Infers a transcript format hint from a file name's extension, or `undefined`
- * for unknown extensions so the parser falls back to content auto-detection.
+ * True when `fileName` has one of `TRANSCRIPT_FILE_EXTENSIONS` (case-insensitive,
+ * ignoring dotfiles without a filename stem).
+ */
+export function isTranscriptFileName(fileName: string): boolean {
+  const trimmed = fileName.trim();
+  const base = trimmed
+    .slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1)
+    .toLowerCase();
+  return TRANSCRIPT_FILE_EXTENSIONS.some((ext) => base.length > ext.length && base.endsWith(ext));
+}
+
+/**
+ * Infers an explicit format hint for structured transcript extensions
+ * (`.vtt`, `.srt`, `.jsonl`, `.json`), returning `undefined` for `.md`,
+ * `.markdown`, `.txt`, and unknown extensions so content auto-detection can
+ * recognize WebVTT/SRT/JSON stored in `.txt` files before falling back to
+ * `'markdown'`.
  */
 export function formatHintFromFileName(fileName: string): TranscriptFormat | undefined {
   const lower = fileName.trim().toLowerCase();
@@ -253,9 +278,6 @@ export function formatHintFromFileName(fileName: string): TranscriptFormat | und
   if (lower.endsWith('.srt')) return 'srt';
   if (lower.endsWith('.jsonl')) return 'jsonl';
   if (lower.endsWith('.json')) return 'json';
-  if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
-    return 'markdown';
-  }
   return undefined;
 }
 

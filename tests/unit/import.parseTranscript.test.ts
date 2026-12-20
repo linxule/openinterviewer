@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
 import {
   MAX_SOURCE_LABEL_CHARS,
+  TRANSCRIPT_FILE_EXTENSIONS,
   applySpeakerMapping,
   defaultSpeakerRoles,
   formatHintFromFileName,
+  isTranscriptFileName,
   mergeImportedSegments,
   parseTranscriptSource,
   recognizedSpeakerRole,
@@ -590,19 +592,70 @@ Participant: Exhausting.
   });
 });
 
-describe('formatHintFromFileName', () => {
-  it('maps canonical transcript extensions case-insensitively and returns undefined otherwise', () => {
+describe('formatHintFromFileName and isTranscriptFileName', () => {
+  it('returns explicit format hints only for structured extensions and lets .txt/.md/.markdown auto-detect', () => {
     expect(formatHintFromFileName('zoom-call.vtt')).toBe('vtt');
     expect(formatHintFromFileName('  CALL.VTT  ')).toBe('vtt');
     expect(formatHintFromFileName('/path/to/captions.srt')).toBe('srt');
     expect(formatHintFromFileName('stream.JSONL')).toBe('jsonl');
     expect(formatHintFromFileName('diarized.json')).toBe('json');
-    expect(formatHintFromFileName('notes.md')).toBe('markdown');
-    expect(formatHintFromFileName('interview.MARKDOWN')).toBe('markdown');
-    expect(formatHintFromFileName('wispr.txt')).toBe('markdown');
+    expect(formatHintFromFileName('notes.md')).toBeUndefined();
+    expect(formatHintFromFileName('interview.MARKDOWN')).toBeUndefined();
+    expect(formatHintFromFileName('zoom-export.txt')).toBeUndefined();
     expect(formatHintFromFileName('recording.pdf')).toBeUndefined();
     expect(formatHintFromFileName('transcript')).toBeUndefined();
     expect(formatHintFromFileName('')).toBeUndefined();
+
+    // A .txt file containing WebVTT auto-detects as 'vtt' when passed formatHintFromFileName.
+    const vttInTxt = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<v Interviewer>Ready?</v>\n\n00:00:04.000 --> 00:00:06.000\n<v Participant>Yes.</v>\n';
+    const parsedVtt = parseTranscriptSource(vttInTxt, {
+      formatHint: formatHintFromFileName('zoom-export.txt'),
+    });
+    expect(parsedVtt.ok).toBe(true);
+    if (!parsedVtt.ok) return;
+    expect(parsedVtt.format).toBe('vtt');
+    expect(parsedVtt.speakers).toEqual(['Interviewer', 'Participant']);
+
+    // A speaker-labeled .md/.txt file still falls back to 'markdown'.
+    const parsedMd = parseTranscriptSource('Interviewer: Ready?\nParticipant: Yes.', {
+      formatHint: formatHintFromFileName('notes.md'),
+    });
+    expect(parsedMd.ok).toBe(true);
+    if (!parsedMd.ok) return;
+    expect(parsedMd.format).toBe('markdown');
+  });
+
+  it('identifies supported transcript file extensions for directory scanning', () => {
+    expect(TRANSCRIPT_FILE_EXTENSIONS).toEqual([
+      '.vtt',
+      '.srt',
+      '.md',
+      '.markdown',
+      '.txt',
+      '.json',
+      '.jsonl',
+    ]);
+    for (const name of [
+      'call.vtt',
+      'CALL.SRT',
+      'notes.md',
+      'field.MARKDOWN',
+      'zoom-export.txt',
+      '/dir/diarized.json',
+      'C:\\dir\\stream.jsonl',
+    ]) {
+      expect(isTranscriptFileName(name), name).toBe(true);
+    }
+    for (const name of [
+      'audio.m4a',
+      'slides.pdf',
+      'transcript',
+      '.json',
+      '/dir/.txt',
+      '',
+    ]) {
+      expect(isTranscriptFileName(name), name).toBe(false);
+    }
   });
 });
 
