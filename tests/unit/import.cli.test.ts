@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { createZipStream } from '@/lib/export/zipStream';
 import { parseTranscriptSource } from '@/lib/import/parseTranscript';
 import {
   assertOpenAIAudioSize,
@@ -14,6 +15,7 @@ import {
   buildOpenAIDiarizationRequest,
   buildSourceLabel,
   chunkBatchImportItems,
+  CLI_TRANSCRIPT_FILE_EXTENSIONS,
   computeImportIdempotencyKey,
   computeReadingIdempotencyKey,
   DEFAULT_GEMINI_MODEL,
@@ -29,6 +31,7 @@ import {
   parseConductedAt,
   parsePreDiarizedTranscript,
   parseSpeakerMapSpec,
+  parseTranscriptFileBytes,
   pushBatchImportViaMcp,
   pushImportViaMcp,
   requestReadingsViaMcp,
@@ -1947,5 +1950,433 @@ describe('review gauntlet regressions (#2, #4, #5, #6, #10, #11, #14, #15)', () 
     expect(errMsg).toContain('2 MiB');
     expect(errMsg).toContain('Split');
     expect(errMsg).not.toContain('Import transcript" form');
+  });
+});
+
+async function buildSyntheticDocx(bodyXml: string): Promise<Uint8Array> {
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    `<w:body>${bodyXml}</w:body></w:document>`;
+  const zip = createZipStream();
+  const chunks: Uint8Array[] = [];
+  const reading = (async () => {
+    const reader = zip.readable.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+  })();
+  await zip.addFile(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+  );
+  await zip.addFile('word/document.xml', xml);
+  await zip.finish();
+  await reading;
+  return Buffer.concat(chunks);
+}
+
+function wordParagraph(text: string): string {
+  return `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+}
+
+function wordTable(rows: string[][]): string {
+  return (
+    '<w:tbl>' +
+    rows
+      .map(
+        (cells) =>
+          '<w:tr>' +
+          cells.map((cell) => `<w:tc>${wordParagraph(cell)}</w:tc>`).join('') +
+          '</w:tr>',
+      )
+      .join('') +
+    '</w:tbl>'
+  );
+}
+
+describe('scripts/transcribe-import.mjs .docx support', () => {
+  it('recognizes .docx in USAGE, parseCliArgs, positional inputs, --input-transcript, and directory flat-scans', async () => {
+    expect(CLI_TRANSCRIPT_FILE_EXTENSIONS).toContain('.docx');
+    expect(USAGE).toContain('.docx');
+
+    const singleParsed = parseCliArgs(['field-interview.docx', '--dry-run'], {});
+    expect(singleParsed).toMatchObject({
+      help: false,
+      audioPath: null,
+      inputTranscriptPath: 'field-interview.docx',
+      provider: null,
+      model: null,
+      dryRun: true,
+    });
+
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-docx-scan-'));
+    try {
+      const docxA = path.join(dir, '01-ward.docx');
+      const vttB = path.join(dir, '02-clinic.vtt');
+      const mdC = path.join(dir, '03-home.md');
+      const audioD = path.join(dir, '04-audio.m4a');
+      const ignoredPdf = path.join(dir, 'notes.pdf');
+      const nestedDir = path.join(dir, 'nested');
+      await mkdir(nestedDir, { recursive: true });
+      const explicitDocx = path.join(nestedDir, 'extra-session.docx');
+
+      await writeFile(docxA, await buildSyntheticDocx(wordParagraph('Interviewer: Hello')));
+      await writeFile(vttB, 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Participant>Hi</v>\n', 'utf8');
+      await writeFile(mdC, 'Interviewer: Hi\nParticipant: Hello\n', 'utf8');
+      await writeFile(audioD, Buffer.from('synthetic-audio'));
+      await writeFile(ignoredPdf, Buffer.from('%PDF-1.4'));
+      await writeFile(explicitDocx, await buildSyntheticDocx(wordParagraph('Participant: Extra')));
+
+      const scanned = await resolveInputFiles([dir]);
+      expect(scanned).toEqual([
+        { kind: 'transcript', path: docxA },
+        { kind: 'transcript', path: vttB },
+        { kind: 'transcript', path: mdC },
+        { kind: 'audio', path: audioD, mimeType: 'audio/mp4' },
+      ]);
+
+      const positionalAndExplicit = await resolveInputFiles([
+        docxA,
+        { path: explicitDocx, explicitTranscript: true },
+      ]);
+      expect(positionalAndExplicit).toEqual([
+        { kind: 'transcript', path: docxA },
+        { kind: 'transcript', path: explicitDocx },
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('processes a timed 3-column Word speaker table through --dry-run, --out-dir, and --import preserving offsetMs', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-docx-table-'));
+    try {
+      const docxPath = path.join(dir, 'p01-clinic.docx');
+      const outDir = path.join(dir, 'diarized-out');
+      const tableDocx = await buildSyntheticDocx(
+        wordTable([
+          ['Time', 'Speaker', 'Transcript'],
+          ['00:00', 'Interviewer', 'Walk me through your morning handoff.'],
+          ['00:18', 'Participant', 'We review the night log together at the desk.'],
+          ['01:05', 'Interviewer', 'What usually slows it down?'],
+          ['01:14', 'Participant', 'Missing discharge notes from the evening shift.'],
+        ]),
+      );
+      await writeFile(docxPath, tableDocx);
+
+      // Direct byte parser round-trip (both named .docx and ZIP-magic extensionless).
+      const direct = await parseTranscriptFileBytes(tableDocx, docxPath);
+      expect(direct.speakers).toEqual(['Interviewer', 'Participant']);
+      expect(direct.segments).toEqual([
+        {
+          speaker: 'Interviewer',
+          text: 'Walk me through your morning handoff.',
+          timestamp: '00:00',
+          offsetMs: 0,
+        },
+        {
+          speaker: 'Participant',
+          text: 'We review the night log together at the desk.',
+          timestamp: '00:18',
+          offsetMs: 18_000,
+        },
+        {
+          speaker: 'Interviewer',
+          text: 'What usually slows it down?',
+          timestamp: '01:05',
+          offsetMs: 65_000,
+        },
+        {
+          speaker: 'Participant',
+          text: 'Missing discharge notes from the evening shift.',
+          timestamp: '01:14',
+          offsetMs: 74_000,
+        },
+      ]);
+      const byZipMagic = await parseTranscriptFileBytes(tableDocx, '');
+      expect(byZipMagic.segments).toEqual(direct.segments);
+
+      // --dry-run prints offsets and auto-resolved speakers without calling providers.
+      let dryStdout = '';
+      const dryRes = await runCli([docxPath, '--dry-run'], {
+        stdout: { write: (chunk: string) => { dryStdout += chunk; } },
+        stderr: { write: () => {} },
+      });
+      expect(dryRes.exitCode).toBe(0);
+      expect(dryStdout).toContain('0:00 – 1:14 (4/4 timed)');
+      expect(dryStdout).toContain('Interviewer (2 turns -> interviewer (auto))');
+      expect(dryStdout).toContain('Participant (2 turns -> participant (auto))');
+
+      // --out-dir + --import writes <stem>.diarized.json (stripping .docx) and pushes offsetMs via /mcp.
+      const sentBodies: unknown[] = [];
+      let importStdout = '';
+      let importStderr = '';
+      const importRes = await runCli(
+        [
+          docxPath,
+          '--out-dir',
+          outDir,
+          '--import',
+          '--url',
+          'https://interviews.example.org',
+          '--study',
+          'study-clinic',
+          '--language',
+          'en',
+        ],
+        {
+          env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+          stdout: { write: (chunk: string) => { importStdout += chunk; } },
+          stderr: { write: (chunk: string) => { importStderr += chunk; } },
+          fetchImpl: async (_url: string, init?: RequestInit) => {
+            sentBodies.push(JSON.parse(String(init?.body ?? '{}')));
+            return {
+              status: 200,
+              ok: true,
+              headers: new Headers(),
+              json: async () => ({
+                jsonrpc: '2.0',
+                id: 1,
+                result: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({
+                        status: 'imported',
+                        interview: { id: 'int-docx-1', number: 12 },
+                        replayed: false,
+                      }),
+                    },
+                  ],
+                },
+              }),
+            };
+          },
+        },
+      );
+
+      expect(importRes.exitCode).toBe(0);
+      expect(importStdout).toContain('Imported Interview 12 (int-docx-1).');
+      expect(importStderr).toContain('p01-clinic.diarized.json');
+
+      const outJson = JSON.parse(await readFile(path.join(outDir, 'p01-clinic.diarized.json'), 'utf8'));
+      expect(outJson.sourceLabel).toBe('p01-clinic.docx');
+      expect(outJson.turns).toEqual([
+        {
+          speaker: 'Interviewer',
+          timestamp: '00:00',
+          offsetMs: 0,
+          text: 'Walk me through your morning handoff.',
+        },
+        {
+          speaker: 'Participant',
+          timestamp: '00:18',
+          offsetMs: 18_000,
+          text: 'We review the night log together at the desk.',
+        },
+        {
+          speaker: 'Interviewer',
+          timestamp: '01:05',
+          offsetMs: 65_000,
+          text: 'What usually slows it down?',
+        },
+        {
+          speaker: 'Participant',
+          timestamp: '01:14',
+          offsetMs: 74_000,
+          text: 'Missing discharge notes from the evening shift.',
+        },
+      ]);
+
+      expect(sentBodies).toHaveLength(1);
+      const sentReq = sentBodies[0] as {
+        params: {
+          arguments: {
+            operation: string;
+            input: {
+              turns: Array<{ role: string; speaker: string; text: string; offsetMs: number | null }>;
+            };
+          };
+        };
+      };
+      expect(sentReq.params.arguments.operation).toBe('importInterview');
+      expect(sentReq.params.arguments.input.turns).toEqual([
+        {
+          role: 'interviewer',
+          speaker: 'Interviewer',
+          text: 'Walk me through your morning handoff.',
+          offsetMs: 0,
+        },
+        {
+          role: 'participant',
+          speaker: 'Participant',
+          text: 'We review the night log together at the desk.',
+          offsetMs: 18_000,
+        },
+        {
+          role: 'interviewer',
+          speaker: 'Interviewer',
+          text: 'What usually slows it down?',
+          offsetMs: 65_000,
+        },
+        {
+          role: 'participant',
+          speaker: 'Participant',
+          text: 'Missing discharge notes from the evening shift.',
+          offsetMs: 74_000,
+        },
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('batch-imports a mixed directory of .docx and .md files via importInterviews and --request-reading', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-docx-batch-'));
+    try {
+      const docxPath = path.join(dir, '01-table.docx');
+      const mdPath = path.join(dir, '02-notes.md');
+      const outDir = path.join(dir, 'out');
+
+      await writeFile(
+        docxPath,
+        await buildSyntheticDocx(
+          wordTable([
+            ['Timestamp', 'Speaker', 'Dialogue'],
+            ['00:05', 'Interviewer', 'How did onboarding feel?'],
+            ['00:12', 'Participant', 'Fast once the checklist arrived.'],
+          ]),
+        ),
+      );
+      await writeFile(mdPath, 'Interviewer: Any snags?\nParticipant: Printer setup took ten minutes.\n', 'utf8');
+
+      const requests: unknown[] = [];
+      let stdoutText = '';
+      const res = await runCli(
+        [
+          dir,
+          '--out-dir',
+          outDir,
+          '--import',
+          '--request-reading',
+          '--url',
+          'https://interviews.example.org',
+          '--study',
+          'study-batch',
+          '--language',
+          'en',
+        ],
+        {
+          env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+          stdout: { write: (chunk: string) => { stdoutText += chunk; } },
+          stderr: { write: () => {} },
+          fetchImpl: async (_url: string, init?: RequestInit) => {
+            const parsedBody = JSON.parse(String(init?.body ?? '{}'));
+            requests.push(parsedBody);
+            if (Array.isArray(parsedBody)) {
+              return {
+                status: 200,
+                ok: true,
+                headers: new Headers(),
+                json: async () =>
+                  parsedBody.map((msg: { id: number }) => ({
+                    jsonrpc: '2.0',
+                    id: msg.id,
+                    result: {
+                      content: [
+                        {
+                          type: 'text',
+                          text: JSON.stringify({ status: 'accepted', runId: `run-${msg.id}`, generation: 1 }),
+                        },
+                      ],
+                    },
+                  })),
+              };
+            }
+            return {
+              status: 200,
+              ok: true,
+              headers: new Headers(),
+              json: async () => ({
+                jsonrpc: '2.0',
+                id: 1,
+                result: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({
+                        status: 'completed',
+                        importedCount: 2,
+                        replayedCount: 0,
+                        failedCount: 0,
+                        results: [
+                          { index: 0, idempotencyKey: 'k0', status: 'imported', interview: { id: 'i-docx', number: 1 }, replayed: false },
+                          { index: 1, idempotencyKey: 'k1', status: 'imported', interview: { id: 'i-md', number: 2 }, replayed: false },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              }),
+            };
+          },
+        },
+      );
+
+      expect(res.exitCode).toBe(0);
+      expect(stdoutText).toContain('Imported 2/2 interviews.');
+      expect(stdoutText).toContain('Readings: queued 2 readings.');
+
+      const diarizedDocx = JSON.parse(await readFile(path.join(outDir, '01-table.diarized.json'), 'utf8'));
+      expect(diarizedDocx.turns[0].offsetMs).toBe(5_000);
+      expect(diarizedDocx.turns[1].offsetMs).toBe(12_000);
+
+      const batchCall = requests[0] as {
+        params: {
+          arguments: {
+            operation: string;
+            input: { items: Array<{ sourceLabel: string; turns: Array<{ offsetMs: number | null }> }> };
+          };
+        };
+      };
+      expect(batchCall.params.arguments.operation).toBe('importInterviews');
+      expect(batchCall.params.arguments.input.items).toHaveLength(2);
+      expect(batchCall.params.arguments.input.items[0].sourceLabel).toBe('01-table.docx');
+      expect(batchCall.params.arguments.input.items[0].turns.map((t) => t.offsetMs)).toEqual([5_000, 12_000]);
+      expect(batchCall.params.arguments.input.items[1].sourceLabel).toBe('02-notes.md');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects legacy OLE2 .doc files with an actionable re-save message', async () => {
+    const ole2Bytes = Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+
+    await expect(parseTranscriptFileBytes(ole2Bytes)).rejects.toThrow(
+      /Legacy \.doc files are not supported\. Save the document as \.docx or \.txt in Word and try again\./,
+    );
+
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-legacy-doc-'));
+    try {
+      const legacyDoc = path.join(dir, 'old-interview.doc');
+      const misnamedDocx = path.join(dir, 'renamed-legacy.docx');
+      await writeFile(legacyDoc, ole2Bytes);
+      await writeFile(misnamedDocx, ole2Bytes);
+
+      await expect(runCli(['--input-transcript', legacyDoc, '--dry-run'])).rejects.toThrow(
+        /Legacy \.doc files are not supported\. Save the document as \.docx or \.txt in Word and try again\./,
+      );
+      await expect(runCli([misnamedDocx, '--dry-run'])).rejects.toThrow(
+        /Legacy \.doc files are not supported\. Save the document as \.docx or \.txt in Word and try again\./,
+      );
+      await expect(runCli([legacyDoc, '--dry-run'])).rejects.toThrow(
+        /Legacy \.doc files are not supported\. Save the document as \.docx or \.txt in Word and try again\./,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
