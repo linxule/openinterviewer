@@ -56,6 +56,7 @@ export const S = {
     addedBy: (name: string) => `added by ${name}`,
     interviewsCount: (withCode: number, total: number) =>
       `${withCode} of ${total} ${total === 1 ? 'interview' : 'interviews'}`,
+    editProtocol: 'Edit analysis protocol',
     openForm: 'Add a code',
     labelField: 'Code name',
     definitionField: 'Definition',

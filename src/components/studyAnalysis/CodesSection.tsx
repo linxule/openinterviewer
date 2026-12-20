@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { personName } from '@/components/interviews/port';
-import { Button, Code as CodePart, Empty, Facts, Field, Outcome, Section, useFocusNext } from '@/components/ui';
+import { Button, Code as CodePart, Empty, Facts, Field, Outcome, Section, TextLink, useFocusNext } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import type { CodeRow } from '@/lib/reading/passages';
@@ -93,19 +93,26 @@ export function CodesSection({
     focusNext('outcome');
   };
 
-  const openAction = canWrite && !adding ? (
-    <Button
-      ref={openButtonRef}
-      variant="text"
-      onClick={() => {
-        setMessage(null);
-        setOpen(true);
-        setAdding(true);
-        focusNext('input');
-      }}
-    >
-      {S.codes.openForm}
-    </Button>
+  const openAction = canWrite ? (
+    <>
+      <TextLink href={`/studies/${studyId}/analysis-protocol#codebook`}>
+        {S.codes.editProtocol}
+      </TextLink>
+      {!adding ? (
+        <Button
+          ref={openButtonRef}
+          variant="text"
+          onClick={() => {
+            setMessage(null);
+            setOpen(true);
+            setAdding(true);
+            focusNext('input');
+          }}
+        >
+          {S.codes.openForm}
+        </Button>
+      ) : null}
+    </>
   ) : undefined;
 
   return (

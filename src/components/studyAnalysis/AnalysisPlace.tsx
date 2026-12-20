@@ -157,6 +157,7 @@ export function AnalysisPlace({
   const [codebook, setCodebook] = useState<Code[]>(() => [...found.current.protocol.reading.codebook]);
   const [people, setPeople] = useState<Person[]>(() => withPeople([person], found.people));
   const [interviewsData, setInterviewsData] = useState<LoadedInterviewAnalysis[]>([]);
+  const [interviewChangedRevisions, setInterviewChangedRevisions] = useState<ReadonlySet<number> | undefined>(undefined);
   const [comparisons, setComparisons] = useState<CrossCaseView[]>([]);
   const [comparisonRuns, setComparisonRuns] = useState<CrossCaseRunStatus[]>([]);
   const [patternDecisions, setPatternDecisions] = useState<ResearcherDecision[]>([]);
@@ -202,11 +203,12 @@ export function AnalysisPlace({
   const loadAll = useCallback(async () => {
     setStatus('loading');
     const reloadSeq = ++comparisonsReloadSeq.current;
-    const [interviewsReply, crossCaseReply, questionsReply, studyMemosReply] = await Promise.all([
+    const [interviewsReply, crossCaseReply, questionsReply, studyMemosReply, revisionsReply] = await Promise.all([
       listAllInterviews(port, frame.studyId),
       port.listCrossCaseReadings({ studyId: frame.studyId }),
       port.listQuestions({ studyId: frame.studyId }),
       port.listMemos({ studyId: frame.studyId, target: { kind: 'study' } }),
+      port.listRevisions({ studyId: frame.studyId }).catch(() => ({ status: 'unavailable' as const })),
     ]);
 
     if (interviewsReply.status !== 'interviews') {
@@ -268,6 +270,25 @@ export function AnalysisPlace({
       setPassageMemos({ memos: allMemos, people: mergedPeople });
     } else {
       setPassageMemos(null);
+    }
+
+    if (revisionsReply.status === 'revisions') {
+      mergedPeople = withPeople(mergedPeople, revisionsReply.people);
+      const listedRevisions = new Set(revisionsReply.revisions.map((rev) => rev.revision));
+      const changed = new Set(
+        revisionsReply.revisions
+          .filter((rev) => rev.interviewChanged !== false)
+          .map((rev) => rev.revision),
+      );
+      for (const entry of validInterviews) {
+        const rev = entry.interview.revision;
+        if (rev !== null && rev !== undefined && !listedRevisions.has(rev)) {
+          changed.add(rev);
+        }
+      }
+      setInterviewChangedRevisions(changed);
+    } else {
+      setInterviewChangedRevisions(undefined);
     }
 
     setPeople(mergedPeople);
@@ -460,11 +481,14 @@ export function AnalysisPlace({
       interviewNumberById: numberMap,
       transcriptsById: transcriptsMap,
       unreadByLens: unread,
-      comparable: comparableInterviews.map(groupableInterview),
+      comparable: comparableInterviews.map((item) => groupableInterview(item, interviewChangedRevisions)),
     };
-  }, [codebook, decidedHere, interviewsData, patternDecisions, people, readingLens]);
+  }, [codebook, decidedHere, interviewChangedRevisions, interviewsData, patternDecisions, people, readingLens]);
 
-  const askable = useMemo(() => interviewsData.map((entry) => groupableInterview(entry.interview)), [interviewsData]);
+  const askable = useMemo(
+    () => interviewsData.map((entry) => groupableInterview(entry.interview, interviewChangedRevisions)),
+    [interviewChangedRevisions, interviewsData],
+  );
 
   const totalEffectivePassages = effectiveByInterview.reduce((sum, entry) => sum + entry.passages.length, 0);
 

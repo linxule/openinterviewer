@@ -33,7 +33,7 @@ export function DevAnalysis({ fixture, as }: { fixture: Fixture; as: As }) {
           projectId={dataset.projectId}
           port={controller.port}
           interviewsHref={`/dev/interviews/day60/${as}`}
-          studyHrefPrefix="/dev/protocol"
+          studyHrefPrefix="/dev/interview-protocol"
         />
       </Page>
     </ResearcherScope>
