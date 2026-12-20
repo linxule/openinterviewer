@@ -52,6 +52,8 @@ const PROTOCOL: DemoProtocol = {
     es: 'Gracias por contarnos cómo llegó la IA generativa a tus clases y dónde pones el límite.',
     zh: '感谢你分享生成式人工智能如何走进你的教学，以及你如何划定它的使用界限。',
   },
+  readingFocus:
+    'Mark passages where teachers describe checking AI output before class and deciding where AI belongs in teaching.',
   codebook: [
     'Verification labor',
     'Responding to suspected use',

@@ -33,6 +33,7 @@ export interface DemoProtocol {
   topicGuide: readonly string[];
   instructions: string;
   thankYou: Record<DemoLanguage, string>;
+  readingFocus: string;
   codebook: readonly string[];
   models: { interview: ModelSetting; readingAndComparison: ModelSetting };
   voice: 'Off';

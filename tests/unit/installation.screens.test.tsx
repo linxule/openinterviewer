@@ -174,7 +174,7 @@ describe('Installation owner page & Copy study (Slice 24)', () => {
     ]);
     expect(screen.getByRole('link', { name: 'Open new study protocol' })).toHaveAttribute(
       'href',
-      `/studies/${copiedStudies[0].studyId}/protocol`,
+      `/studies/${copiedStudies[0].studyId}/interview-protocol`,
     );
   });
 

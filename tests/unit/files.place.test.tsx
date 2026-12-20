@@ -4,6 +4,7 @@ import { buildFilesFixture, type FixtureRole } from '@/app/dev/files/fixtures';
 import { S as ProtocolS } from '@/components/protocol/strings';
 import {
   downloadExportFromApi,
+  exportUrlFor,
   FilesPlace,
   S,
   type DownloadHandler,
@@ -64,6 +65,9 @@ describe('the 6.0 Files place', () => {
     expect(await screen.findByRole('button', { name: 'View Français, version 3' })).toBeInTheDocument();
 
     // All downloads are available to Can read
+    expect(screen.getByRole('heading', { level: 3, name: S.studyFiles.protocolsTitle })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.interviewProtocolAction })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: S.studyFiles.analysisProtocolAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.archiveAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.transcriptsAction })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: S.studyFiles.interviewsCsvAction })).toBeInTheDocument();
@@ -260,5 +264,133 @@ describe('the 6.0 Files place', () => {
     expect(within(consentRegion).queryByText('1 saved version.')).toBeNull();
     expect(within(consentRegion).queryByRole('button', { name: 'Show Consent pages' })).toBeNull();
     expect(within(consentRegion).getByRole('button', { name: 'View Français, version 3' })).toBeInTheDocument();
+  });
+
+  it('downloads standalone interview and analysis protocol Markdown files with Outcome focus', async () => {
+    expect(
+      exportUrlFor({ scope: 'study', studyId: 'study-classroom', format: 'interview-protocol' }),
+    ).toBe('/api/export/studies/study-classroom?format=interview-protocol');
+    expect(
+      exportUrlFor({ scope: 'study', studyId: 'study-classroom', format: 'analysis-protocol' }),
+    ).toBe('/api/export/studies/study-classroom?format=analysis-protocol');
+
+    const calls: DownloadTarget[] = [];
+    openFilesPlace('reader', {
+      download: async (target) => {
+        calls.push(target);
+        const filename =
+          target.scope === 'study' && target.format === 'interview-protocol'
+            ? 'classroom-ai-spring-interview-protocol.md'
+            : 'classroom-ai-spring-analysis-protocol.md';
+        return { status: 'downloaded', filename };
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download interview protocol (.md)' }));
+    const ipOutcome = await screen.findByText('Downloaded classroom-ai-spring-interview-protocol.md.');
+    expect(ipOutcome).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download analysis protocol (.md)' }));
+    const apOutcome = await screen.findByText('Downloaded classroom-ai-spring-analysis-protocol.md.');
+    expect(apOutcome).toHaveFocus();
+
+    expect(calls).toEqual([
+      { scope: 'study', studyId: 'study-classroom', format: 'interview-protocol' },
+      { scope: 'study', studyId: 'study-classroom', format: 'analysis-protocol' },
+    ]);
+
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('# Classroom AI, spring — interview protocol\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
+      }),
+    );
+    expect(
+      await downloadExportFromApi({ scope: 'study', studyId: 'study-classroom', format: 'interview-protocol' }),
+    ).toEqual({
+      status: 'downloaded',
+      filename: 'study-classroom-interview-protocol.md',
+    });
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('   ', { status: 200 }));
+    expect(
+      await downloadExportFromApi({ scope: 'study', studyId: 'study-classroom', format: 'analysis-protocol' }),
+    ).toEqual({ status: 'changed' });
+  });
+
+  it('deduplicates unchanged consent versions in Consent pages while keeping total interview counts for Delete study', async () => {
+    const base = buildFilesFixture('day10', 'owner', NOW);
+    const currentRev = base.found.current;
+    const revisionsWithCodebookSaves = [
+      {
+        revision: 4,
+        createdAt: NOW - 86_400_000,
+        createdBy: { by: base.found.people[1].id },
+        interviews: 5,
+        inProgress: 0,
+        interviewChanged: false,
+        consentChanged: false,
+      },
+      {
+        revision: 3,
+        createdAt: NOW - 2 * 86_400_000,
+        createdBy: { by: base.found.people[0].id },
+        interviews: 12,
+        inProgress: 0,
+        interviewChanged: false,
+        consentChanged: false,
+      },
+      {
+        revision: 2,
+        createdAt: NOW - 5 * 86_400_000,
+        createdBy: { by: base.found.people[0].id },
+        interviews: 14,
+        inProgress: 0,
+        interviewChanged: true,
+        consentChanged: true,
+      },
+      {
+        revision: 1,
+        createdAt: NOW - 10 * 86_400_000,
+        createdBy: { by: base.found.people[0].id },
+        interviews: 10,
+        inProgress: 0,
+        interviewChanged: true,
+        consentChanged: true,
+      },
+    ];
+
+    openFilesPlace('owner', {
+      port: {
+        listRevisions: async () => ({
+          status: 'revisions',
+          revisions: revisionsWithCodebookSaves,
+          people: base.found.people,
+        }),
+        readRevision: async ({ revision }) => ({
+          status: 'found',
+          revision: { ...currentRev, revision },
+          people: base.found.people,
+        }),
+      },
+    });
+
+    const consentRegion = screen.getByRole('region', { name: S.consent.title });
+    expect(await within(consentRegion).findByText('2 saved versions.')).toBeInTheDocument();
+    fireEvent.click(within(consentRegion).getByRole('button', { name: 'Show Consent pages' }));
+
+    expect(await within(consentRegion).findByText(/Version 2/)).toBeInTheDocument();
+    expect(within(consentRegion).getByText(/Version 1/)).toBeInTheDocument();
+    expect(within(consentRegion).queryByText(/Version 3/)).toBeNull();
+    expect(within(consentRegion).queryByText(/Version 4/)).toBeNull();
+
+    // Delete study still sums all 41 interviews across versions 1..4!
+    const deleteRegion = screen.getByRole('region', { name: S.deleteStudy.title });
+    fireEvent.click(within(deleteRegion).getByRole('button', { name: S.deleteStudy.trigger }));
+    expect(within(deleteRegion).getByText('Delete Classroom AI, spring and its 41 interviews?')).toBeInTheDocument();
   });
 });

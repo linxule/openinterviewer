@@ -33,6 +33,8 @@ export interface InterviewsListProps {
   href: string;
   /** The study's primary language, pre-selected when importing a transcript. */
   defaultLanguage?: InterviewLanguage;
+  /** Opens transcript import on arrival (`?import=1` from New study or Overview) when the person can edit. */
+  initialImportOpen?: boolean;
 }
 
 type Loaded = { status: 'loading' } | { status: 'interviews'; interviews: InterviewListItem[] } | { status: keyof typeof S.load };
@@ -50,6 +52,7 @@ function interviewFacts(interview: InterviewListItem) {
     <Time key="at" at={interview.completedAt} />,
     endingWords(interview),
     interview.imported?.sourceLabel ?? null,
+    interview.readingStatus ? S.list.readingStatus[interview.readingStatus] : null,
   ];
 }
 
@@ -59,16 +62,25 @@ function interviewFacts(interview: InterviewListItem) {
  * number, a participant's reference or words that were said. Search shows
  * every match and never opens one by itself.
  */
-export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_INTERVIEW_LANGUAGE }: InterviewsListProps) {
+export function InterviewsList({
+  frame,
+  port,
+  href,
+  defaultLanguage = DEFAULT_INTERVIEW_LANGUAGE,
+  initialImportOpen = false,
+}: InterviewsListProps) {
   const { studyId } = frame;
   const canWrite = frame.role !== 'read';
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' });
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState(() => canWrite && initialImportOpen);
+  const [batchReadingProgress, setBatchReadingProgress] = useState<{ current: number; total: number } | null>(null);
   const [query, setQuery] = useState('');
   const [words, setWords] = useState<Words>({ status: 'none' });
   // Clearing the search empties the field, which keeps its own text.
   const [cleared, setCleared] = useState(0);
   const latest = useRef(0);
+  const prevInitialImportOpen = useRef(initialImportOpen);
+  const readingKeysRef = useRef<Map<string, string>>(new Map());
 
   const importTriggerRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -81,6 +93,22 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
     clear: clearImported,
     ref: importedRef,
   } = useOutcome<{ words: string; number: number | null }>();
+  const {
+    said: batchReadingOutcome,
+    say: sayBatchReading,
+    clear: clearBatchReading,
+    ref: batchReadingRef,
+  } = useOutcome<{ words: string; failed: boolean }>();
+
+  useEffect(() => {
+    if (!prevInitialImportOpen.current && initialImportOpen && canWrite) {
+      clearImported();
+      clearBatchReading();
+      focusNext('file');
+      setImporting(true);
+    }
+    prevInitialImportOpen.current = initialImportOpen;
+  }, [initialImportOpen, canWrite, clearImported, clearBatchReading, focusNext]);
 
   const load = useCallback(async (background = false) => {
     const reply = await listAllInterviews(port, studyId);
@@ -122,6 +150,7 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
 
   const openImport = () => {
     clearImported();
+    clearBatchReading();
     focusNext('file');
     setImporting(true);
   };
@@ -137,7 +166,11 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
       const existing = current.status === 'interviews' ? current.interviews : [];
       const incomingIds = new Set(completed.map((entry) => entry.interview.id));
       const merged = [
-        ...completed.map((entry) => entry.interview),
+        ...completed.map((entry) =>
+          entry.reading === 'requested' && entry.interview.readingStatus !== undefined
+            ? { ...entry.interview, readingStatus: 'running' as const }
+            : entry.interview,
+        ),
         ...existing.filter((entry) => !incomingIds.has(entry.id)),
       ].sort((a, b) => b.number - a.number);
       return { status: 'interviews', interviews: merged };
@@ -149,6 +182,7 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
     if (items.length === 0) return;
     mergeImportedInterviews(items);
     setImporting(false);
+    clearBatchReading();
 
     if (items.length === 1) {
       const [{ interview, reading }] = items;
@@ -192,6 +226,137 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
   };
 
   const interviews = loaded.status === 'interviews' ? loaded.interviews : null;
+  const unreadInterviews = useMemo(
+    () => (interviews ? interviews.filter((interview) => interview.readingStatus === 'none') : []),
+    [interviews],
+  );
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const requestUnreadReadings = async () => {
+    if (!canWrite || batchReadingProgress !== null || unreadInterviews.length === 0) return;
+    const targets = [...unreadInterviews];
+    clearImported();
+    clearBatchReading();
+
+    let requestedCount = 0;
+    let failedCount = 0;
+    let limited: { retryAfterSeconds: number; remaining: number } | null = null;
+    let held = false;
+    let forbidden = false;
+    let needReload = false;
+
+    for (let index = 0; index < targets.length; index += 1) {
+      if (!mountedRef.current) return;
+      const target = targets[index];
+      setBatchReadingProgress({ current: index + 1, total: targets.length });
+
+      let idempotencyKey = readingKeysRef.current.get(target.id);
+      if (!idempotencyKey) {
+        idempotencyKey = crypto.randomUUID();
+        readingKeysRef.current.set(target.id, idempotencyKey);
+      }
+
+      const reply = await port.requestReading({
+        interviewId: target.id,
+        expectedGeneration: 0,
+        idempotencyKey,
+      });
+      if (!mountedRef.current) return;
+
+      if (reply.status === 'accepted' || reply.status === 'existing') {
+        readingKeysRef.current.delete(target.id);
+        requestedCount += 1;
+        setLoaded((current) =>
+          current.status === 'interviews'
+            ? {
+                status: 'interviews',
+                interviews: current.interviews.map((entry) =>
+                  entry.id === target.id ? { ...entry, readingStatus: 'running' } : entry,
+                ),
+              }
+            : current,
+        );
+        continue;
+      }
+
+      if (reply.status === 'limited') {
+        limited = {
+          retryAfterSeconds: reply.retryAfterSeconds,
+          remaining: targets.length - index,
+        };
+        break;
+      }
+
+      if (reply.status === 'held') {
+        held = true;
+        break;
+      }
+
+      if (reply.status === 'forbidden') {
+        readingKeysRef.current.delete(target.id);
+        forbidden = true;
+        break;
+      }
+
+      if (reply.status === 'state-changed') {
+        readingKeysRef.current.delete(target.id);
+        needReload = true;
+        continue;
+      }
+
+      if (reply.status === 'ambiguous') {
+        failedCount += 1;
+        needReload = true;
+        continue;
+      }
+
+      if (reply.status !== 'unavailable') {
+        readingKeysRef.current.delete(target.id);
+      }
+      failedCount += 1;
+    }
+
+    if (!mountedRef.current) return;
+    setBatchReadingProgress(null);
+    if (needReload) void load(true);
+
+    if (forbidden) {
+      sayBatchReading({ words: S.list.readingsForbidden, failed: true });
+      return;
+    }
+    if (held) {
+      sayBatchReading({ words: S.list.readingsHeld(requestedCount), failed: true });
+      return;
+    }
+    if (limited) {
+      sayBatchReading({
+        words: S.list.readingsLimited(requestedCount, limited.remaining, limited.retryAfterSeconds),
+        failed: true,
+      });
+      return;
+    }
+    if (failedCount > 0) {
+      sayBatchReading({
+        words: S.list.readingsFailed(requestedCount, failedCount),
+        failed: true,
+      });
+      return;
+    }
+    if (requestedCount > 0) {
+      sayBatchReading({
+        words: S.list.readingsRequested(requestedCount),
+        failed: false,
+      });
+    }
+  };
+
   const searching = query !== '';
   const matches = useMemo(
     () => (interviews && searching ? searchInterviews(query, interviews, words.status === 'found' ? words.said : null) : null),
@@ -204,6 +369,7 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
       {S.import.open}
     </Button>
   ) : undefined;
+  const showBatchReadings = canWrite && (unreadInterviews.length > 0 || batchReadingProgress !== null);
 
   return (
     <StudyFrame {...frame} actions={interviews && interviews.length > 0 ? importTrigger : undefined}>
@@ -271,7 +437,32 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
                 </>
               ) : (
                 <>
-                  <p className="mt-6 font-sans text-meta text-ink-500">{S.list.count(interviews.length)}</p>
+                  {batchReadingOutcome ? (
+                    <Outcome ref={batchReadingRef} failed={batchReadingOutcome.failed} className="mt-6 max-w-measure">
+                      {batchReadingOutcome.words}
+                    </Outcome>
+                  ) : null}
+                  <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+                    <p className="font-sans text-meta text-ink-500">{S.list.count(interviews.length)}</p>
+                    {showBatchReadings ? (
+                      <Button
+                        type="button"
+                        variant="quiet"
+                        pending={
+                          batchReadingProgress
+                            ? S.list.requestingReadings(batchReadingProgress.current, batchReadingProgress.total)
+                            : false
+                        }
+                        onClick={() => void requestUnreadReadings()}
+                      >
+                        {S.list.getUnreadReadings(
+                          unreadInterviews.length > 0
+                            ? unreadInterviews.length
+                            : batchReadingProgress?.total ?? 1,
+                        )}
+                      </Button>
+                    ) : null}
+                  </div>
                   <Register label={S.list.label} className="mt-2">
                     {interviews.map((interview) => (
                       <RegisterRow

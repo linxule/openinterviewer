@@ -51,6 +51,35 @@ export const S = {
     wordsFailed: 'What was said could not be searched. Matches by number and reference are shown.',
     wordsTooLong: (most: number) => `Words to search for can be at most ${most} characters. Matches by number and reference are shown.`,
     clear: 'Show all interviews',
+    readingStatus: {
+      ready: 'Reading ready',
+      running: 'Reading running',
+      failed: 'Reading failed',
+      none: 'No reading yet',
+    },
+    getUnreadReadings: (count: number) =>
+      count === 1 ? 'Get reading for 1 unread interview' : `Get readings for ${count} unread interviews`,
+    requestingReadings: (current: number, total: number) => `Requesting ${current} of ${total}…`,
+    readingsRequested: (count: number) =>
+      count === 1 ? 'Asked for a reading for 1 interview.' : `Asked for readings for ${count} interviews.`,
+    readingsLimited: (requested: number, remaining: number, seconds: number) => {
+      const minutes = plural(Math.max(1, Math.ceil(seconds / 60)), 'minute', 'minutes');
+      if (requested > 0) {
+        return `Asked for ${plural(requested, 'reading', 'readings')}. The installation’s limit on AI requests was reached, so ${plural(remaining, 'reading was', 'readings were')} not started — try again in ${minutes}.`;
+      }
+      return `The installation’s limit on AI requests is reached, so ${remaining === 1 ? 'no reading was' : 'no readings were'} started — try again in ${minutes}.`;
+    },
+    readingsFailed: (requested: number, failed: number) => {
+      if (requested > 0) {
+        return `Asked for ${plural(requested, 'reading', 'readings')}. ${plural(failed, 'reading', 'readings')} could not be started yet — try again in a moment.`;
+      }
+      return `${failed === 1 ? 'A reading' : 'Readings'} could not be started yet — try again in a moment.`;
+    },
+    readingsHeld: (requested: number) =>
+      requested > 0
+        ? `Asked for ${plural(requested, 'reading', 'readings')} before the installation paused for maintenance. Try again in a few minutes.`
+        : 'The installation is not taking changes at the moment. Try again in a few minutes.',
+    readingsForbidden: 'Your role in this project does not let you ask for readings.',
   },
 
   import: {

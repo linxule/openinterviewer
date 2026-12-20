@@ -113,7 +113,7 @@ describe('DemoSimulation trace grammar', () => {
     noIcons();
     click('Trace the quotation to turn 4');
     noIcons();
-    for (const name of ['Overview', 'Protocol', 'Interviews', 'Analysis', 'Files']) {
+    for (const name of ['Overview', 'Interview protocol', 'Interviews', 'Analysis protocol', 'Analysis', 'Files']) {
       place(name);
       noIcons();
     }

@@ -114,10 +114,11 @@ test('opening /p/interview without a handle says how to recover, and reopening t
   await context.close();
 });
 
-test('Protocol "Try it" runs a practice interview against the real model route without creating stored interviews or runs', async ({ page, request }) => {
+test('Interview protocol rehearsal runs a practice interview against the real model route without creating stored interviews or runs', async ({ page, request }) => {
   const { studyId } = await createStudy(page);
-  await page.goto(`/studies/${studyId}/protocol`);
-  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await page.goto(`/studies/${studyId}/interview-protocol`);
+  const tryButton = page.getByRole('button', { name: /^Try (it|interview)$/ }).first();
+  await tryButton.click();
   await expect(page.getByText('This is a practice interview. It uses the study’s model and won’t appear in Interviews.', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'I consent — begin the interview', exact: true }).click();
@@ -126,8 +127,8 @@ test('Protocol "Try it" runs a practice interview against the real model route w
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Start the practice again', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Back to the protocol', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: /^Back to (the )?(interview )?protocol$/i }).click();
+  await expect(page.getByRole('button', { name: /^Try (it|interview)$/ }).first()).toBeEnabled();
 
   expect(await count(request, 'opening')).toBe(1);
   expect(await count(request, 'answer')).toBe(1);

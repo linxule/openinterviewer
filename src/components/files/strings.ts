@@ -23,8 +23,12 @@ export const S = {
     intro: 'Everything collected and made in this study leaves in open formats that need no OpenInterviewer code to read.',
     archiveTitle: 'Everything in one archive',
     archiveDetail:
-      'Transcripts, readings, passages, codes, memos, every version’s consent page and interviewer instructions, a data dictionary, and an integrity manifest. ZIP.',
+      'Transcripts, readings, passages, codes, memos, every version’s interview protocol, analysis protocol, consent page and interviewer instructions, a data dictionary, and an integrity manifest. ZIP.',
     archiveAction: 'Download study archive',
+    protocolsTitle: 'Protocols',
+    protocolsDetail: 'The current interview protocol and analysis protocol as standalone Markdown files.',
+    interviewProtocolAction: 'Download interview protocol (.md)',
+    analysisProtocolAction: 'Download analysis protocol (.md)',
     formatsLabel: 'Individual open formats',
     transcriptsTitle: 'Transcripts',
     transcriptsDetail: 'One Markdown file with every kept interview in permanent number order.',

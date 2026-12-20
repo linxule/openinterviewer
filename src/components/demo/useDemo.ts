@@ -11,11 +11,15 @@ export type DemoSide = 'participant' | 'researcher';
 export type ParticipantView = 'choose' | 'consent' | 'interview' | 'complete' | 'thank-you' | 'deleted';
 export type DemoFocus = 'heading' | 'choices' | 'kept-reading' | 'file-visitor' | 'participant-row' | 'evidence';
 export type DemoBlockList = 'consent' | 'guide';
+export type DemoInterviewStage = 'guide' | 'interviewer' | 'consent';
+export type DemoAnalysisStage = 'focus' | 'codebook' | 'models';
 
 interface WorkspaceView {
   search: string;
   file: DemoFile;
   protocolLanguage: DemoLanguage;
+  interviewStage: DemoInterviewStage | null;
+  analysisStage: DemoAnalysisStage | null;
   editor: { list: DemoBlockList; index: number } | null;
   codeDraft: string;
   memoDrafts: Record<number, string | undefined>;
@@ -36,6 +40,8 @@ const INITIAL_WORKSPACE: WorkspaceView = {
   search: '',
   file: 'transcripts.md',
   protocolLanguage: DEFAULT_LANGUAGE,
+  interviewStage: 'guide',
+  analysisStage: 'focus',
   editor: null,
   codeDraft: '',
   memoDrafts: {},

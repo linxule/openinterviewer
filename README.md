@@ -1,12 +1,12 @@
 # OpenInterviewer
 
-OpenInterviewer runs qualitative research interviews in which an AI interviewer asks your questions and follows up on participants' answers. You run it on your own Cloudflare account, share participant links, and read, code, compare, and export the transcripts.
+OpenInterviewer runs qualitative research interviews where an AI interviewer asks your questions and follows up on participants' answers. You can also import human-conducted transcripts and analyze them in the same workspace. You host the app on your own Cloudflare account, share participant links, and read, code, compare, and export every record.
 
-We built it for researchers who run adaptive interviews under their own ethics approval and keep every record in their own account. You do not need to write code to install it or run a study.
+We built OpenInterviewer for researchers who run studies under their own ethics approval and keep all data in their own account. You do not need to write code to install it or run a study.
 
 ## Try the demo
 
-[Try the live scripted demo](https://open-interview.linxule.com/demo) in your browser with no sign-in and no AI requests. You pick one of 2 fictional studies and answer its interview as the participant. Beside the conversation you see what the researcher keeps: each turn as it is saved, then a pre-written reading that cites your answer. You can write the last answer in your own words. It is kept word for word in the record and the exported files, and no model reads it. You can then open all 5 study places (Overview, Protocol, Interviews, Analysis, and Files) in Paper and Night. Every installation serves this same walkthrough at `/demo`.
+[Try the live scripted demo](https://open-interview.linxule.com/demo) in your browser with no sign-in and no AI requests. Pick one of 2 fictional studies and take the interview as a participant. Beside the conversation, you see each saved turn and a pre-written reading that cites your answer. You can type the last answer in your own words to see it kept word for word in the exported files. You can then explore all 6 study places (Overview, Interview protocol, Interviews, Analysis protocol, Analysis, and Files) in Paper and Night, including standalone protocol Markdown previews. Every installation serves this walkthrough at `/demo`.
 
 To test the full app on your computer without accounts or API keys, [run OpenInterviewer locally with simulated replies](docs/development.md#run-the-application-locally).
 
@@ -14,18 +14,20 @@ To test the full app on your computer without accounts or API keys, [run OpenInt
 
 With OpenInterviewer, you can:
 
-- compose a study from blocks, including consent clauses, question- or aspect-led interview guides, interviewer instructions, prototype stimuli, the thank-you page, the codebook, and models
-- preview the exact participant consent page beside the editor in up to 6 languages (English, Chinese, French, Japanese, Korean, and Spanish)
-- practice an unsaved draft in your browser without recording an interview
-- pair a sandboxed HTML prototype or external `https:` test URL with the interview so participants can try an artifact while answering follow-ups, with opt-in HTML interaction observation (`observeInteractions`) and **"Point to part of the prototype"** privacy-redacted single-turn visual snapshots
-- let participants type or speak their answers (`installation` Workers AI, `provider` via AI Gateway, browser dictation, or on-device speech) and optionally hear interviewer questions read aloud (`provider` neural speech via AI Gateway or `device` local synthesis) while the server saves each turn before the interviewer replies
-- let participants finish from the first turn, resume in the same browser, or leave and delete their answers immediately
-- import one or many human-conducted or field transcripts (`.vtt`, `.srt`, `.md`, `.txt`, `.docx` Word paragraphs and speaker tables, `.json`, and `.jsonl`) in **Interviews** or via `/mcp` (`oi.interviews.importBatch`), or batch-process local audio files, transcripts, and folders with your own Gemini or OpenAI key via `scripts/transcribe-import.mjs` (`--out-dir`, `--import`, `--request-reading`), keeping turn recording offsets (`offsetMs`) and seeking attached browser-local audio from timestamps without uploading audio
-- mark and code passages by hand and attach memos to studies, interviews, passages, codes, and findings
-- request single-interview readings across contrasting models, compare readings side by side (`Both marked` / `Only <model>`), pin a reading-model lens in **Analysis**, run cross-interview comparisons and **Ask** across origin, version, or participant-link groups with timed quote citations
-- work in projects with teammates as Owner, Can edit, or Can read through Cloudflare Access email sign-in
-- connect Claude Code or Codex to `/mcp` (up to `2 MiB` JSON-RPC request bodies) to compose studies, batch-import transcripts (`oi.interviews.importBatch`), upload and inspect HTML prototype stimuli (`oi.stimuli.put`, `oi.stimuli.read`), rehearse drafts turn by turn (`oi.studies.try`), manage participant links, and read exports with 4 built-in skills
-- export everything in open formats (`Markdown`, `CSV`, `JSON`, and `JSON Lines`) with no limit on interview count
+- create a study in seconds and start right away with importing transcripts, designing the interview protocol, or designing the analysis protocol
+- compose the interview protocol in 5 progressive stages on one sheet, covering the guide, prototype stimulus, live AI interviewer, consent and thank-you pages, and voice settings
+- preview the live protocol Markdown beside the guide and the participant consent page on paper in up to 6 languages (English, Chinese, French, Japanese, Korean, and Spanish)
+- rehearse an unsaved interview draft in your browser without recording an interview
+- pair a sandboxed HTML prototype or external `https:` address with an interview, including optional interaction milestones and privacy-redacted single-turn visual snapshots
+- let participants type or speak answers and optionally hear questions spoken aloud while the server saves each turn before calling the model
+- let participants finish from the first turn, resume in the same browser, or leave and delete their answers at once
+- import one or many human-conducted transcripts (`.vtt`, `.srt`, `.md`, `.txt`, `.docx`, `.json`, and `.jsonl`) in Interviews, over `/mcp`, or from local audio and folders with `scripts/transcribe-import.mjs`
+- check reading readiness across Interviews and queue readings in batch for all unread interviews with one action
+- compose the analysis protocol on one sheet with reading focus, a full codebook editor with starter-code paste and proposed-code promotion, analysis model choices, and a single-interview test reading panel
+- mark and code passages by hand, attach memos, compare readings across contrasting models, and run cross-interview comparisons or whole-transcript questions across study groups
+- work in projects with teammates as Owner, Can edit, or Can read through Cloudflare Access email sign-in, saving interview and analysis protocol slices without overwriting each other
+- connect Claude Code or Codex to `/mcp` to create studies, save scoped protocol slices, batch-import transcripts, upload HTML stimuli, rehearse drafts, and read exports
+- download standalone interview and analysis protocol Markdown files (`-interview-protocol.md` and `-analysis-protocol.md`) or export the complete study in open formats (`Markdown`, `CSV`, `JSON`, and `JSON Lines`) with no interview cap
 
 ## What happens to participants' data
 
@@ -36,7 +38,7 @@ When you run a study:
 - studies, turns, passages, readings, comparisons, and memos stay in one SQLite Durable Object in your Cloudflare account
 - each turn, reading, and comparison records the provider, requested model, and served model for your methods section
 
-Read [what happens to participants' data in the research guide](docs/research-guide.md#what-happens-to-participants-data) for storage jurisdictions, provider retention flags, and voice input options.
+Read [what happens to participants' data in the research guide](docs/research-guide.md#what-happens-to-participants-data) for storage jurisdictions, provider retention flags, and voice options.
 
 ## What you need to install it
 
@@ -54,7 +56,7 @@ To install OpenInterviewer, you need:
 Follow the guide for your task:
 
 - [install OpenInterviewer](docs/install.md) to set up a new installation on your Cloudflare account
-- [run a study with the research guide](docs/research-guide.md) to write consent clauses, collect interviews, analyze transcripts, and export files
+- [run a study with the research guide](docs/research-guide.md) to design protocols, collect or import interviews, analyze transcripts, and export files
 - [maintain an installation with the operator runbook](docs/operations/runbook.md) to verify readiness, update releases, and run backups or restores
 - [check the installer reference](docs/operations/installer.md) for every installer command, option, exit code, and refusal
 - [upgrade from 5.4.x to 6.0.0](docs/operations/upgrade-to-6.md) for the one-way migration from 5.4.6
@@ -66,7 +68,7 @@ Read the [release notes](docs/releases/), including [OpenInterviewer 6.9.0](docs
 
 ## Contribute
 
-Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md), the [contributor roadmap](docs/contributor-roadmap.md), and the architecture map in [`AGENTS.md`](AGENTS.md). Read the [development and verification guide](docs/development.md) for the test lanes, local preview, and release steps.
+Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md), the [contributor roadmap](docs/contributor-roadmap.md), and the architecture map in [`AGENTS.md`](AGENTS.md). Read the [development and verification guide](docs/development.md) for test lanes, local preview, and release steps.
 
 ## Acknowledgments
 

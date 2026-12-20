@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { expect, test } from '@playwright/test';
 import { ANSWER, GREETING } from './fixtureData.mjs';
-import { control, createStudy, fixtureState, generateLink } from './journey';
+import { control, createStudy, fixtureState, generateLink, openStage } from './journey';
 
 const PROTOTYPE_HTML = `<!doctype html>
 <html>
@@ -38,10 +38,9 @@ test('researcher attaches an HTML prototype, rehearses in Try it, participant us
   request,
 }) => {
   const { studyId } = await createStudy(page, `Stimulus workflow ${Date.now()}`);
-  await page.goto(`/studies/${studyId}/protocol`);
+  await page.goto(`/studies/${studyId}/interview-protocol`);
 
-  const stimulusSection = page.getByRole('region', { name: 'Prototype or artifact', exact: true });
-  await stimulusSection.getByRole('button', { name: 'Show Prototype or artifact', exact: true }).click();
+  const stimulusSection = await openStage(page, 'stimulus');
   await stimulusSection
     .locator('label', { has: page.getByRole('radio', { name: 'HTML prototype', exact: true }) })
     .click();
@@ -58,8 +57,8 @@ test('researcher attaches an HTML prototype, rehearses in Try it, participant us
   await stimulusSection.getByRole('button', { name: 'Add this sentence to the consent page', exact: true }).click();
   await expect(stimulusSection.getByText(/Added as block \d+\./)).toBeVisible();
 
-  // Rehearse unsaved draft HTML prototype in Try it before saving version 2.
-  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  // Rehearse unsaved draft HTML prototype in Try interview before saving version 2.
+  await page.getByRole('button', { name: /^Try (it|interview)$/ }).first().click();
   await page.getByRole('button', { name: 'I consent — begin the interview', exact: true }).click();
   await expect(page.getByText(GREETING, { exact: true })).toBeVisible();
 
@@ -67,7 +66,7 @@ test('researcher attaches an HTML prototype, rehearses in Try it, participant us
   await tryFrame.getByRole('button', { name: 'Assign patient', exact: true }).click();
   await expect(tryFrame.locator('#state')).toHaveText('Assigned 1');
 
-  await page.getByRole('button', { name: 'Back to the protocol', exact: true }).click();
+  await page.getByRole('button', { name: /^Back to (the )?(interview )?protocol$/i }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText(/Saved as version 2\./)).toBeVisible();
 

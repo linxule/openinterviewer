@@ -730,7 +730,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
               {copiedStudy.message}
             </Outcome>
             <p>
-              <TextLink href={`/studies/${encodeURIComponent(copiedStudy.studyId)}/protocol`}>
+              <TextLink href={`/studies/${encodeURIComponent(copiedStudy.studyId)}/interview-protocol`}>
                 {S.copy.openCopiedProtocol}
               </TextLink>
             </p>

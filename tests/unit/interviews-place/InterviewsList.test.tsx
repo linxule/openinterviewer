@@ -131,4 +131,120 @@ describe('the Interviews list', () => {
     expect(screen.getByText('59 interviews')).toBeInTheDocument();
     expect(cursors).toEqual([undefined, '25']);
   });
+
+  it('opens Import transcript immediately on arrival with initialImportOpen when the person can edit, and keeps it absent for readers', async () => {
+    const study = STUDIES.day1();
+    const editorPort = memoryPort(study, { person: ROLES.editor.me, role: 'write' });
+    const { unmount } = render(
+      <InterviewsList
+        frame={shellFor(study, 'editor', null).frame}
+        port={editorPort}
+        href={HREF}
+        initialImportOpen
+      />,
+    );
+    const importRegion = await screen.findByRole('region', { name: 'Import a transcript' });
+    expect(importRegion).toBeInTheDocument();
+    fireEvent.click(within(importRegion).getByRole('button', { name: 'Cancel' }));
+    const openBtn = await screen.findByRole('button', { name: 'Import transcript' });
+    expect(openBtn).toHaveFocus();
+    unmount();
+
+    const readerPort = memoryPort(study, { person: ROLES.reader.me, role: 'read' });
+    render(
+      <InterviewsList
+        frame={shellFor(study, 'reader', null).frame}
+        port={readerPort}
+        href={HREF}
+        initialImportOpen
+      />,
+    );
+    expect(await screen.findByText('No interviews yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Import a transcript' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Import transcript' })).toBeNull();
+  });
+
+  it('displays quiet reading readiness facts and queues sequential readings for unread interviews with pending progress, rate-limit stop, and Outcome focus', async () => {
+    const study = STUDIES.day10();
+    const items = study.interviews.slice(0, 4).map((entry, idx) => ({
+      ...entry.item,
+      readingStatus: (['ready', 'failed', 'none', 'none'] as const)[idx],
+    }));
+
+    const requested: Array<{ interviewId: string; expectedGeneration: number; idempotencyKey: string }> = [];
+    let releaseFirst: (() => void) | null = null;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let limitSecond = true;
+
+    const basePort = memoryPort(study, { person: ROLES.editor.me, role: 'write' });
+    const port: InterviewsPort = {
+      ...basePort,
+      listInterviews: async () => ({ status: 'interviews', interviews: items }),
+      requestReading: async (input) => {
+        requested.push({
+          interviewId: input.interviewId,
+          expectedGeneration: input.expectedGeneration,
+          idempotencyKey: input.idempotencyKey,
+        });
+        if (requested.length === 1) {
+          await firstGate;
+          return { status: 'accepted', runId: 'run-1', generation: 1 };
+        }
+        if (limitSecond) {
+          return { status: 'limited', retryAfterSeconds: 120 };
+        }
+        return { status: 'accepted', runId: 'run-2', generation: 1 };
+      },
+    };
+
+    // Readers see the reading facts but never see the batch request action (Law 6).
+    const { unmount: unmountReader } = render(
+      <InterviewsList frame={shellFor(study, 'reader', null).frame} port={port} href={HREF} />,
+    );
+    await screen.findByRole('list', { name: 'Interviews' });
+    const readerLinks = rows('Interviews');
+    expect(readerLinks[0]).toHaveTextContent('No reading yet');
+    expect(readerLinks[1]).toHaveTextContent('No reading yet');
+    expect(readerLinks[2]).toHaveTextContent('Reading failed');
+    expect(readerLinks[3]).toHaveTextContent('Reading ready');
+    expect(screen.queryByRole('button', { name: /Get reading/ })).toBeNull();
+    unmountReader();
+
+    // Editors see "Get readings for 2 unread interviews" and sequential pending progress.
+    render(<InterviewsList frame={shellFor(study, 'editor', null).frame} port={port} href={HREF} />);
+    const batchButton = await screen.findByRole('button', { name: 'Get readings for 2 unread interviews' });
+    fireEvent.click(batchButton);
+
+    expect(await screen.findByRole('button', { name: 'Requesting 1 of 2…' })).toHaveAttribute('aria-busy', 'true');
+    expect(requested).toHaveLength(1);
+    expect(requested[0].expectedGeneration).toBe(0);
+
+    // Release first reading; second hits rate limit and stops cleanly with focused Outcome.
+    releaseFirst!();
+    const limitedOutcome = await screen.findByText(
+      'Asked for 1 reading. The installation’s limit on AI requests was reached, so 1 reading was not started — try again in 2 minutes.',
+    );
+    expect(limitedOutcome).toHaveFocus();
+    expect(requested).toHaveLength(2);
+
+    // First unread row updated to "Reading running"; remaining unread row stays "No reading yet" with singular button!
+    const afterLimitLinks = rows('Interviews');
+    expect(afterLimitLinks[0]).toHaveTextContent('Reading running');
+    expect(afterLimitLinks[1]).toHaveTextContent('No reading yet');
+
+    const singularButton = screen.getByRole('button', { name: 'Get reading for 1 unread interview' });
+    const savedSecondKey = requested[1].idempotencyKey;
+    limitSecond = false;
+    fireEvent.click(singularButton);
+
+    const doneOutcome = await screen.findByText('Asked for a reading for 1 interview.');
+    expect(doneOutcome).toHaveFocus();
+    expect(requested).toHaveLength(3);
+    // Retrying after rate limit reuses the exact idempotencyKey for that unread interview.
+    expect(requested[2].idempotencyKey).toBe(savedSecondKey);
+    expect(screen.queryByRole('button', { name: /Get reading/ })).toBeNull();
+    expect(rows('Interviews')[1]).toHaveTextContent('Reading running');
+  });
 });
