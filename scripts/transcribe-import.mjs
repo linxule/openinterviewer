@@ -274,8 +274,13 @@ export function parseConductedAt(raw) {
   return parsed;
 }
 
+/**
+ * @param {string | string[] | null | undefined} specs
+ * @returns {Record<string, 'interviewer' | 'participant' | 'omit'>}
+ */
 export function parseSpeakerMapSpec(specs) {
   const list = Array.isArray(specs) ? specs : typeof specs === 'string' ? [specs] : [];
+  /** @type {Record<string, 'interviewer' | 'participant' | 'omit'>} */
   const mapping = {};
   for (const rawSpec of list) {
     if (typeof rawSpec !== 'string') continue;
