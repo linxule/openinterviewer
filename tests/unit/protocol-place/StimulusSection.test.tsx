@@ -193,20 +193,24 @@ describe('StimulusSection in the Interview protocol place', () => {
 
     expect(within(stimulusRegion()).getByText(STARTING_CONSENT_BLOCKS.aboutStimulus.text.en)).toBeInTheDocument();
     fireEvent.click(within(stimulusRegion()).getByRole('button', { name: 'Add this sentence to the consent page' }));
+    expect(within(stimulusRegion()).getByText('Added as block 6.')).toBeInTheDocument();
 
     openConsentStage();
-    const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
-    expect(blocks.at(-1)).toHaveTextContent(STARTING_CONSENT_BLOCKS.aboutStimulus.text.en);
-    expect(within(stimulusRegion()).getByText(`Added as block ${blocks.length}.`)).toBeInTheDocument();
+    // Single open stage: opening Stage 4 settles Stage 2 with a "Changed" badge.
+    expect(stimulusRegion()).toHaveAttribute('data-stage', 'settled');
+    expect(within(stimulusRegion()).getByText('Changed')).toBeInTheDocument();
+    const textboxes = within(consent()).getAllByRole('textbox', { name: 'Block text (English)' });
+    expect(textboxes.at(-1)).toHaveValue(STARTING_CONSENT_BLOCKS.aboutStimulus.text.en);
 
     // Also populated in French, the study's second language!
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
-    const frBlocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
-    expect(frBlocks.at(-1)).toHaveTextContent(STARTING_CONSENT_BLOCKS.aboutStimulus.text.fr);
+    const frTextboxes = within(consent()).getAllByRole('textbox', { name: 'Block text (French)' });
+    expect(frTextboxes.at(-1)).toHaveValue(STARTING_CONSENT_BLOCKS.aboutStimulus.text.fr);
 
     // Removing the block never brings the one-time offer back.
-    fireEvent.click(within(frBlocks.at(-1)!).getByRole('button'));
-    fireEvent.click(screen.getByRole('button', { name: `Remove, consent block ${frBlocks.length}` }));
+    fireEvent.focus(frTextboxes.at(-1)!);
+    fireEvent.click(screen.getByRole('button', { name: `Remove, consent block ${frTextboxes.length}` }));
+    openStimulus();
     expect(within(stimulusRegion()).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
   });
 
@@ -232,10 +236,12 @@ describe('StimulusSection in the Interview protocol place', () => {
     const add = within(stimulusRegion()).getAllByRole('button', { name: 'Add this sentence to the consent page' });
     expect(add).toHaveLength(2);
     fireEvent.click(add[0]);
+    expect(within(stimulusRegion()).getAllByRole('button', { name: 'Add this sentence to the consent page' })).toHaveLength(1);
     openConsentStage();
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
-    expect(within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem').at(-1))
-      .toHaveTextContent(aboutObservedStimulus.fr!);
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' }).at(-1))
+      .toHaveValue(aboutObservedStimulus.fr!);
+    openStimulus();
     expect(within(stimulusRegion()).getAllByRole('button', { name: 'Add this sentence to the consent page' })).toHaveLength(1);
 
     // Unticked, it is the absence of the setting; a web address has none.
@@ -262,9 +268,11 @@ describe('StimulusSection in the Interview protocol place', () => {
     fireEvent.click(within(stimulusRegion()).getByRole('checkbox', { name: 'Observe prototype interactions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(stimulusRegion()).toHaveAttribute('data-stage', 'settled');
     const first = study.current().protocol.stimulus!.source;
     expect(first).toMatchObject({ kind: 'html', observeInteractions: true });
 
+    openStimulus();
     attachFile('board-2.html', '<p>Second build</p>');
     await within(stimulusRegion()).findByText('Attached board-2.html.');
     expect(within(stimulusRegion()).getByRole('checkbox', { name: 'Observe prototype interactions' })).toBeChecked();

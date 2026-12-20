@@ -7,6 +7,12 @@ import type { Person, ProjectRole } from '@/lib/people/types';
 import { extractStudyFraming } from '@/lib/protocol/slices';
 import { INTERVIEWER_VOICE_SENTENCES, VOICE_SENTENCES } from '@/lib/protocol/startingTexts';
 import type { StudyRevision } from '@/lib/protocol/types';
+import {
+  fallbackProviderCatalog,
+  resetProviderCatalogCache,
+  type ProviderCatalog,
+} from '@/lib/providers/catalogTypes';
+import { liveResearcherPorts } from '@/services/researcherRpc';
 import { ANA, BEN, MEI, newProtocol, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
 
 const region = (name: string | RegExp) => screen.getByRole('region', { name });
@@ -24,7 +30,16 @@ const closeStage = (title: string) =>
   fireEvent.keyDown(region(new RegExp(`^\\d+\\.\\s+${title}$`)), { key: 'Escape' });
 
 /** The place as the shell renders it, with its frame, for one person in one tab. */
-function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start, refresh }: {
+function open({
+  who = ANA,
+  role = 'owner',
+  study = sharedStudy(),
+  drafts = tabStorage(),
+  viewing = null,
+  start,
+  refresh,
+  loadCatalog,
+}: {
   who?: Person;
   role?: ProjectRole;
   study?: ReturnType<typeof sharedStudy>;
@@ -32,6 +47,7 @@ function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabSt
   viewing?: number | null;
   start?: StudyRevision;
   refresh?: () => void;
+  loadCatalog?: () => Promise<ProviderCatalog | null>;
 } = {}) {
   const utils = render(
     <ProtocolPlace
@@ -50,25 +66,36 @@ function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabSt
       port={study.portFor(who)}
       versionHref={versionHref}
       viewing={viewing}
+      loadCatalog={loadCatalog}
       drafts={drafts}
     />,
   );
   return { study, drafts, ...utils };
 }
 
-/** Opens Stage 4 if settled, opens a consent block by the words it shows, and types new words into its field. */
+/** Opens Stage 4 if settled, locates the direct inline consent block textarea matching `shown`, and types `words`. */
 function rewriteConsentBlock(shown: RegExp, words: string) {
   const changeBtn = screen.queryByRole('button', { name: 'Change Participant consent and ending' });
   if (changeBtn) fireEvent.click(changeBtn);
-  fireEvent.click(within(consent()).getByRole('button', { name: shown }));
-  fireEvent.change(within(consent()).getByRole('textbox', { name: /^Block text/ }), { target: { value: words } });
+  const boxes = within(consent()).getAllByRole('textbox', { name: /^Block text/ }) as HTMLTextAreaElement[];
+  const target = boxes.find((box) => shown.test(box.value));
+  if (!target) {
+    throw new Error(`No consent block textarea matched ${String(shown)}`);
+  }
+  fireEvent.focus(target);
+  fireEvent.change(target, { target: { value: words } });
 }
 
 function rewriteFirstQuestion(words: string) {
   const changeBtn = screen.queryByRole('button', { name: 'Change Interview guide' });
   if (changeBtn) fireEvent.click(changeBtn);
-  fireEvent.click(within(guideStage()).getByRole('button', { name: /How did you first use AI in a lesson\?/ }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'What to ask' }), { target: { value: words } });
+  const boxes = within(guideStage()).getAllByRole('textbox', { name: 'What to ask' }) as HTMLTextAreaElement[];
+  const target = boxes.find((box) => /How did you first use AI in a lesson\?/.test(box.value)) ?? boxes[0];
+  if (!target) {
+    throw new Error('No question textarea found in Interview guide');
+  }
+  fireEvent.focus(target);
+  fireEvent.change(target, { target: { value: words } });
 }
 
 /** The text under one label of a `Changes` pair: what that side says, with its marked words. */
@@ -77,6 +104,7 @@ const sideOf = (container: HTMLElement, label: string) => within(container).getB
 const unfold = (title: string) => fireEvent.click(within(region(title)).getByRole('button', { name: `Show ${title}` }));
 
 afterEach(() => {
+  resetProviderCatalogCache();
   vi.unstubAllGlobals();
   window.localStorage.clear();
   window.history.replaceState(null, '', '/');
@@ -99,17 +127,19 @@ describe('the Interview protocol place', () => {
     expect(downloadLink).toHaveAttribute('href', `/api/export/studies/${STUDY_ID}?format=interview-protocol`);
     expect(downloadLink).toHaveAttribute('download');
 
-    // Stage 1 starts open with live Protocol preview; Stages 2–5 start settled.
+    // Stage 1 starts open with live Protocol preview; Stages 2–5 start settled; zero Done buttons anywhere (Law 7).
     expect(guideStage()).toHaveAttribute('data-stage', 'open');
     expect(stimulusStage()).toHaveAttribute('data-stage', 'settled');
     expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
     expect(consentStage()).toHaveAttribute('data-stage', 'settled');
     expect(voiceStage()).toHaveAttribute('data-stage', 'settled');
+    expect(screen.queryByRole('button', { name: /Done/ })).toBeNull();
 
-    // Add a question with a probe and verify the live Protocol preview updates in place.
-    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Add to the guide' }));
-    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Question' }));
-    fireEvent.change(within(guideStage()).getByRole('textbox', { name: 'What to ask' }), {
+    // 1-click "+ Add question" adds a question, focuses its textarea synchronously, and updates Protocol preview live.
+    fireEvent.click(within(guideStage()).getByRole('button', { name: '+ Add question' }));
+    const questionInput = within(guideStage()).getByRole('textbox', { name: 'What to ask' });
+    expect(document.activeElement).toBe(questionInput);
+    fireEvent.change(questionInput, {
       target: { value: 'Walk me through the last lesson where you checked an AI draft.' },
     });
     fireEvent.change(within(guideStage()).getByRole('textbox', { name: 'Probes' }), {
@@ -121,9 +151,10 @@ describe('the Interview protocol place', () => {
     expect(within(protocolPreview).getByText('1. [Question] Walk me through the last lesson where you checked an AI draft.')).toBeInTheDocument();
     expect(within(protocolPreview).getByText('Probes: What made you pause?')).toBeInTheDocument();
 
-    // Continue 1 -> 2 settles Stage 1 (quoting item count + first question!) and focuses Stage 2 heading synchronously.
+    // Continue 1 -> 2 settles Stage 1 (showing Changed + quoting item count + first question!) and focuses Stage 2 heading synchronously.
     fireEvent.click(within(guideStage()).getByRole('button', { name: 'Continue' }));
     expect(guideStage()).toHaveAttribute('data-stage', 'settled');
+    expect(within(guideStage()).getByText('Changed')).toBeInTheDocument();
     expect(within(guideStage()).getByText(/1 item/)).toBeInTheDocument();
     expect(within(guideStage()).getByText(/Walk me through the last lesson where you checked an AI draft\./)).toBeInTheDocument();
     expect(stimulusStage()).toHaveAttribute('data-stage', 'open');
@@ -132,6 +163,7 @@ describe('the Interview protocol place', () => {
     // Continue 2 -> 3
     fireEvent.click(within(stimulusStage()).getByRole('button', { name: 'Continue' }));
     expect(stimulusStage()).toHaveAttribute('data-stage', 'settled');
+    expect(within(stimulusStage()).queryByText('Changed')).toBeNull();
     expect(interviewerStage()).toHaveAttribute('data-stage', 'open');
     expect(within(interviewerStage()).getByRole('heading', { level: 2, name: '3. Live AI interviewer' })).toHaveFocus();
 
@@ -149,7 +181,7 @@ describe('the Interview protocol place', () => {
     expect(within(voiceStage()).queryByRole('button', { name: 'Continue' })).toBeNull();
   });
 
-  it('starts all 5 stages settled with crisp summaries for returning configured studies, and honors #hash deep-links', () => {
+  it('starts all 5 stages settled with crisp summaries for returning configured studies, keeps at most one stage open, and honors #hash deep-links (including #instructions)', () => {
     open();
     expect(guideStage()).toHaveAttribute('data-stage', 'settled');
     expect(within(guideStage()).getByText(/6 items/)).toBeInTheDocument();
@@ -159,9 +191,10 @@ describe('the Interview protocol place', () => {
     expect(within(stimulusStage()).getByText('None.')).toBeInTheDocument();
 
     expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
-    expect(within(interviewerStage()).getByText(/Gemini 3\.8 Flash/)).toBeInTheDocument();
-    expect(within(interviewerStage()).getByText(/brief thinking/)).toBeInTheDocument();
+    expect(within(interviewerStage()).getByText('gemini-3.8-flash')).toBeInTheDocument();
+    expect(within(interviewerStage()).getByText('Thinking: Low')).toBeInTheDocument();
     expect(within(interviewerStage()).getByText(/3 instructions/)).toBeInTheDocument();
+    expect(within(interviewerStage()).getByText(/participants type/)).toBeInTheDocument();
 
     expect(consentStage()).toHaveAttribute('data-stage', 'settled');
     expect(within(consentStage()).getByText(/English and French/)).toBeInTheDocument();
@@ -173,36 +206,281 @@ describe('the Interview protocol place', () => {
     expect(within(voiceStage()).getByText(/questions shown as text/)).toBeInTheDocument();
     expect(within(voiceStage()).getByText(/unfinished interviews discarded/)).toBeInTheDocument();
 
-    // Zero version clutter on version 1!
+    // Zero version clutter on version 1, and zero analysis fields on Interview protocol.
     expect(screen.queryByRole('region', { name: 'Versions' })).toBeNull();
-    // Analysis fields (Codebook, Reading instructions) are absent from Interview protocol.
     expect(screen.queryByText('Codebook')).toBeNull();
     expect(screen.queryByText('Reading instructions')).toBeNull();
+
+    // Opening Stage 1 then opening Stage 4 automatically settles Stage 1 (single open stage).
+    openStage('Interview guide');
+    expect(guideStage()).toHaveAttribute('data-stage', 'open');
+    openStage('Participant consent and ending');
+    expect(guideStage()).toHaveAttribute('data-stage', 'settled');
+    expect(consentStage()).toHaveAttribute('data-stage', 'open');
     cleanup();
 
-    // Initial #consent hash opens Stage 4 directly, and hashchange to #voice opens and focuses Stage 5.
-    window.history.replaceState(null, '', '/studies/study-classroom/interview-protocol#consent');
+    // Initial #instructions hash opens Stage 3 directly, and hashchange to #voice settles Stage 3 and focuses Stage 5.
+    window.history.replaceState(null, '', '/studies/study-classroom/interview-protocol#instructions');
     open();
-    expect(consentStage()).toHaveAttribute('data-stage', 'open');
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'open');
     expect(guideStage()).toHaveAttribute('data-stage', 'settled');
 
     act(() => {
       window.history.replaceState(null, '', '/studies/study-classroom/interview-protocol#voice');
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     });
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
     expect(voiceStage()).toHaveAttribute('data-stage', 'open');
     expect(within(voiceStage()).getByRole('heading', { level: 2, name: '5. Voice and unfinished interviews' })).toHaveFocus();
+  });
+
+  it('shows Changed on modified settled stages and auto-collapses the open stage on Save', async () => {
+    open();
+    rewriteFirstQuestion('How did AI first enter your lesson preparation?');
+    expect(guideStage()).toHaveAttribute('data-stage', 'open');
+
+    // Moving to Stage 3 settles Stage 1 with a visible Changed indicator while unmodified stages show no Changed label.
+    openStage('Live AI interviewer');
+    expect(guideStage()).toHaveAttribute('data-stage', 'settled');
+    expect(within(guideStage()).getByText('Changed')).toBeInTheDocument();
+    expect(within(stimulusStage()).queryByText('Changed')).toBeNull();
+    expect(within(consentStage()).queryByText('Changed')).toBeNull();
+    expect(within(voiceStage()).queryByText('Changed')).toBeNull();
+
+    // Saving auto-collapses Stage 3 to settled, clears Changed on Stage 1, and focuses the Outcome synchronously.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
+    expect(guideStage()).toHaveAttribute('data-stage', 'settled');
+    expect(screen.queryByText('Changed')).toBeNull();
+    expect(document.activeElement).toHaveTextContent(/^Saved as version 2\./);
+  });
+
+  it('opens Stage 3 and focuses #interviewer-model or #interviewer-effort synchronously from settled summary shortcuts', () => {
+    open();
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
+
+    // 1-click model coordinate shortcut opens Stage 3 and focuses #interviewer-model.
+    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Interviewer model: gemini-3.8-flash' }));
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'open');
+    const modelSelect = within(interviewerStage()).getByLabelText('Interviewer model');
+    expect(modelSelect).toHaveAttribute('id', 'interviewer-model');
+    expect(document.activeElement).toBe(modelSelect);
+
+    // Escape settles Stage 3 back to summary.
+    closeStage('Live AI interviewer');
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
+
+    // 1-click thinking shortcut opens Stage 3 and focuses #interviewer-effort.
+    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Interviewer thinking: Low' }));
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'open');
+    const effortSelect = within(interviewerStage()).getByLabelText('Thinking');
+    expect(effortSelect).toHaveAttribute('id', 'interviewer-effort');
+    expect(document.activeElement).toBe(effortSelect);
+  });
+
+  it('updates official thinking levels and live /models catalog capabilities in 1 click, keeping models.interview.effort and conversationReasoning in lockstep', async () => {
+    const customCatalog = fallbackProviderCatalog();
+    customCatalog.providers.claude = {
+      provider: 'claude',
+      label: 'Anthropic Claude',
+      configured: true,
+      live: true,
+      models: [
+        {
+          id: 'claude-opus-4-7',
+          label: 'Claude Opus 4.7',
+          desc: 'Frontier live-discovered model',
+          supportedEfforts: ['none', 'low', 'medium', 'high', 'max'],
+          defaultEffort: 'medium',
+          live: true,
+        },
+      ],
+    };
+
+    const initial = upgradedProtocol();
+    initial.models.reading = { provider: 'openai', model: 'gpt-6-mini', effort: 'medium' };
+    initial.models.crossCase = { provider: 'openai', model: 'gpt-6', effort: 'medium' };
+    initial.models.explore = { provider: 'gemini', model: 'gemini-4-neon', effort: 'medium' };
+    const study = sharedStudy([upgradedRevision(initial)]);
+
+    open({ study, loadCatalog: async () => customCatalog });
+    openStage('Live AI interviewer');
+
+    const modelSelect = await within(interviewerStage()).findByLabelText('Interviewer model') as HTMLSelectElement;
+    await waitFor(() => expect(within(modelSelect).getByRole('option', { name: 'Claude Opus 4.7' })).toBeInTheDocument());
+
+    // Change Gemini effort to 'xhigh' in 1 click.
+    const effortSelect = within(interviewerStage()).getByLabelText('Thinking') as HTMLSelectElement;
+    fireEvent.change(effortSelect, { target: { value: 'xhigh' } });
+    expect(effortSelect.value).toBe('xhigh');
+
+    // Switch to live-discovered Claude Opus 4.7 (whose supportedEfforts omits 'xhigh' and has defaultEffort 'medium'):
+    // effort coerces deterministically to 'medium' and updates Thinking options to ['none', 'low', 'medium', 'high', 'max'].
+    fireEvent.change(modelSelect, { target: { value: 'claude\u0000claude-opus-4-7' } });
+    expect(effortSelect.value).toBe('medium');
+    const optionValues = Array.from(effortSelect.options).map((opt) => opt.value);
+    expect(optionValues).toEqual(['none', 'low', 'medium', 'high', 'max']);
+
+    // Pick 'max' thinking effort in 1 click and save.
+    fireEvent.change(effortSelect, { target: { value: 'max' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
+    expect(within(interviewerStage()).getByText('claude-opus-4-7')).toBeInTheDocument();
+    expect(within(interviewerStage()).getByText('Thinking: Max')).toBeInTheDocument();
+
+    const saved = study.current().protocol;
+    expect(saved.conversationReasoning).toBe('max');
+    expect(saved.models).toEqual({
+      interview: { provider: 'claude', model: 'claude-opus-4-7', effort: 'max' },
+      reading: { provider: 'openai', model: 'gpt-6-mini', effort: 'medium' },
+      crossCase: { provider: 'openai', model: 'gpt-6', effort: 'medium' },
+      explore: { provider: 'gemini', model: 'gemini-4-neon', effort: 'medium' },
+    });
+  });
+
+  it('inserts new questions, aspects, background fields, and pasted questions before trailing closing items, and inserts next question on Enter', async () => {
+    const study = sharedStudy([upgradedRevision(newProtocol())]);
+    open({ study });
+    // Starting protocol has [opening, closing] -> Stage 1 starts open!
+    expect(guideStage()).toHaveAttribute('data-stage', 'open');
+
+    // 1. "+ Add question" inserts BEFORE the trailing closing item and focuses the new textarea directly.
+    fireEvent.click(within(guideStage()).getByRole('button', { name: '+ Add question' }));
+    const firstQuestion = within(guideStage()).getByRole('textbox', { name: 'What to ask' });
+    expect(document.activeElement).toBe(firstQuestion);
+    fireEvent.change(firstQuestion, { target: { value: 'First core question?' } });
+
+    // 2. Pressing Enter (without Shift, not composing) inside a question inserts a new question right after it and focuses it!
+    fireEvent.keyDown(firstQuestion, { key: 'Enter', shiftKey: true });
+    expect(within(guideStage()).getAllByRole('textbox', { name: 'What to ask' })).toHaveLength(1);
+
+    // Composing Enter (IME) does not insert a new question.
+    const composingEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    Object.defineProperty(composingEnter, 'isComposing', { value: true });
+    act(() => {
+      firstQuestion.dispatchEvent(composingEnter);
+    });
+    expect(within(guideStage()).getAllByRole('textbox', { name: 'What to ask' })).toHaveLength(1);
+
+    // Plain Enter inserts a second question right after the first and focuses it synchronously.
+    fireEvent.keyDown(firstQuestion, { key: 'Enter' });
+    const questionBoxes = within(guideStage()).getAllByRole('textbox', { name: 'What to ask' });
+    expect(questionBoxes).toHaveLength(2);
+    expect(document.activeElement).toBe(questionBoxes[1]);
+    fireEvent.change(questionBoxes[1], { target: { value: 'Second core question?' } });
+
+    // 3. "Aspect" and "Background field" and bulk paste ALSO insert before trailing closing, while "Opening" goes to opening head and "Closing" appends at end!
+    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Aspect' }));
+    const aspectInput = within(guideStage()).getByRole('textbox', { name: 'What to explore' });
+    expect(document.activeElement).toBe(aspectInput);
+    fireEvent.change(aspectInput, { target: { value: 'Peer verification habits' } });
+
+    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Background field' }));
+    const profileInput = within(guideStage()).getByRole('textbox', { name: 'What to find out' });
+    expect(document.activeElement).toBe(profileInput);
+    fireEvent.change(profileInput, { target: { value: 'Subject taught' } });
+
+    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Paste your interview guide' }));
+    fireEvent.change(within(guideStage()).getByRole('textbox', { name: 'Paste your interview guide' }), {
+      target: { value: 'Pasted question before closing?' },
+    });
+    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Add to this section' }));
+
+    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Opening' }));
+    const openingBoxes = within(guideStage()).getAllByRole('textbox', { name: 'Opening' });
+    expect(openingBoxes).toHaveLength(2);
+    expect(document.activeElement).toBe(openingBoxes[1]);
+    fireEvent.change(openingBoxes[1], { target: { value: 'Second opening warm-up.' } });
+
+    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Closing' }));
+    const closingBoxes = within(guideStage()).getAllByRole('textbox', { name: 'Closing' });
+    expect(closingBoxes).toHaveLength(2);
+    expect(document.activeElement).toBe(closingBoxes[1]);
+    fireEvent.change(closingBoxes[1], { target: { value: 'Final thank-you wrap-up.' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+
+    const savedGuide = study.current().protocol.guide;
+    expect(savedGuide.map((item) => [item.kind, item.kind === 'profile' ? item.field.label : item.text])).toEqual([
+      ['opening', 'Invite them to describe their own situation.'],
+      ['opening', 'Second opening warm-up.'],
+      ['question', 'First core question?'],
+      ['question', 'Second core question?'],
+      ['aspect', 'Peer verification habits'],
+      ['profile', 'Subject taught'],
+      ['question', 'Pasted question before closing?'],
+      ['closing', 'Ask whether there is anything else they want to add.'],
+      ['closing', 'Final thank-you wrap-up.'],
+    ]);
+  });
+
+  it('supports 1-click "+ Add instruction", 1-click "+ Add clause", and 1-click "Add translation…" language select', async () => {
+    const { study } = open();
+
+    // 1. 1-click "+ Add instruction" in Stage 3 focuses the new instruction's Title input synchronously.
+    openStage('Live AI interviewer');
+    const instructionsRegion = within(interviewerStage()).getByRole('region', { name: 'Interviewer instructions' });
+    const initialTitleCount = within(instructionsRegion).getAllByRole('textbox', { name: 'Title' }).length;
+    fireEvent.click(within(instructionsRegion).getByRole('button', { name: '+ Add instruction' }));
+    const titleInputs = within(instructionsRegion).getAllByRole('textbox', { name: 'Title' });
+    expect(titleInputs).toHaveLength(initialTitleCount + 1);
+    expect(document.activeElement).toBe(titleInputs.at(-1));
+    fireEvent.change(titleInputs.at(-1)!, { target: { value: 'Concrete examples' } });
+    const bodyInputs = within(instructionsRegion).getAllByRole('textbox', { name: 'Instruction' });
+    fireEvent.change(bodyInputs.at(-1)!, { target: { value: 'Ask for one recent classroom example.' } });
+
+    // 2. 1-click language addition in Stage 4 via <select id="language-to-add"> ("Add translation…") with zero separate button.
+    openStage('Participant consent and ending');
+    const languagesRegion = region('Languages');
+    expect(within(languagesRegion).queryByRole('button', { name: /Add .*language/i })).toBeNull();
+    const addLangSelect = within(languagesRegion).getByLabelText('Language to add') as HTMLSelectElement;
+    expect(addLangSelect).toHaveAttribute('id', 'language-to-add');
+    expect(addLangSelect.options[0]?.textContent).toBe('Add translation…');
+    fireEvent.change(addLangSelect, { target: { value: 'es' } });
+    expect(addLangSelect.value).toBe('');
+    expect(within(languagesRegion).getByText('Spanish')).toBeInTheDocument();
+
+    // Remove Spanish so we can save English + French cleanly after adding a consent clause.
+    fireEvent.click(within(languagesRegion).getByRole('button', { name: 'Remove, Spanish' }));
+
+    // 3. 1-click "+ Add clause" focuses the new consent block textarea immediately.
+    const beforeClauses = within(consent()).getAllByRole('textbox', { name: 'Block text (English)' }).length;
+    fireEvent.click(within(consent()).getByRole('button', { name: '+ Add clause' }));
+    const enClauses = within(consent()).getAllByRole('textbox', { name: 'Block text (English)' });
+    expect(enClauses).toHaveLength(beforeClauses + 1);
+    expect(document.activeElement).toBe(enClauses.at(-1));
+    fireEvent.change(enClauses.at(-1)!, { target: { value: 'Participation is voluntary.' } });
+
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    const frClauses = within(consent()).getAllByRole('textbox', { name: 'Block text (French)' });
+    fireEvent.change(frClauses.at(-1)!, { target: { value: 'La participation est volontaire.' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(study.current().protocol.instructions.at(-1)).toEqual({
+      title: 'Concrete examples',
+      text: 'Ask for one recent classroom example.',
+    });
+    expect(study.current().protocol.consent.blocks.at(-1)?.text).toMatchObject({
+      en: 'Participation is voluntary.',
+      fr: 'La participation est volontaire.',
+    });
   });
 
   it('opens an upgraded 5.4 study’s consent and thank-you previews in English and French inside Stage 4', () => {
     open();
     openStage('Participant consent and ending');
-    expect(within(consent()).getByRole('button', { name: /This study asks teachers how they use AI in lessons/ })).toBeInTheDocument();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' })[0])
+      .toHaveValue('This study asks teachers how they use AI in lessons.\n\nYou may stop at any time.');
     expect(within(preview()).getByText(/This study asks teachers how they use AI in lessons/)).toBeInTheDocument();
     expect(within(preview()).getByRole('heading', { name: 'Classroom AI, spring' })).toBeInTheDocument();
 
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
-    expect(within(consent()).getByRole('button', { name: /Cette étude demande aux enseignants/ })).toBeInTheDocument();
+    expect((within(consent()).getAllByRole('textbox', { name: 'Block text (French)' })[0] as HTMLTextAreaElement).value)
+      .toMatch(/Cette étude demande aux enseignants/);
     expect(within(preview()).getByText('Consentement à la recherche')).toBeInTheDocument();
     expect(within(preview()).getByText(/Vous pouvez arrêter à tout moment/)).toBeInTheDocument();
   });
@@ -214,7 +492,6 @@ describe('the Interview protocol place', () => {
     rewriteConsentBlock(/Cette étude demande/, '');
     expect(within(preview()).getByText('No French text for this block (1)')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     closeStage('Participant consent and ending');
     expect(consentStage()).toHaveAttribute('data-stage', 'settled');
 
@@ -224,7 +501,7 @@ describe('the Interview protocol place', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(consentStage()).toHaveAttribute('data-stage', 'open');
-    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Block text (French)' }));
+    expect(document.activeElement).toBe(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' })[0]);
   });
 
   it('opens a settled stage to focus the problem inside it, and focuses an already-mounted field immediately without arming deferred focus theft', async () => {
@@ -259,15 +536,17 @@ describe('the Interview protocol place', () => {
     openStage('Voice and unfinished interviews');
     fireEvent.click(within(voiceStage()).getByRole('radio', { name: /Browser turns speech into text/ }));
     fireEvent.click(within(voiceStage()).getByRole('button', { name: 'Add this sentence to the consent page' }));
+    expect(within(voiceStage()).getByText('Added as block 6.')).toBeInTheDocument();
 
     openStage('Participant consent and ending');
-    const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
-    expect(blocks.at(-1)).toHaveTextContent(VOICE_SENTENCES.browser.en!);
-    expect(within(voiceStage()).getByText(`Added as block ${blocks.length}.`)).toBeInTheDocument();
+    const blocks = within(consent()).getAllByRole('textbox', { name: 'Block text (English)' });
+    expect(blocks.at(-1)).toHaveValue(VOICE_SENTENCES.browser.en!);
 
-    fireEvent.click(within(blocks.at(-1)!).getByRole('button'));
+    fireEvent.focus(blocks.at(-1)!);
     fireEvent.click(screen.getByRole('button', { name: `Remove, consent block ${blocks.length}` }));
-    expect(within(consent()).queryByText(VOICE_SENTENCES.browser.en!)).toBeNull();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' })).toHaveLength(blocks.length - 1);
+
+    openStage('Voice and unfinished interviews');
     expect(within(voiceStage()).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
   });
 
@@ -277,31 +556,42 @@ describe('the Interview protocol place', () => {
     fireEvent.click(within(voiceStage()).getByRole('radio', { name: /^Study’s AI provider/ }));
     expect(within(voiceStage()).getByText(VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
     fireEvent.click(within(voiceStage()).getByRole('button', { name: 'Add this sentence to the consent page' }));
+    expect(within(voiceStage()).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
 
     openStage('Participant consent and ending');
-    const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
-    expect(blocks.at(-1)).toHaveTextContent(VOICE_SENTENCES.provider.en!);
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' }).at(-1))
+      .toHaveValue(VOICE_SENTENCES.provider.en!);
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
-    expect(within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem').at(-1))
-      .toHaveTextContent(VOICE_SENTENCES.provider.fr!);
-    expect(within(voiceStage()).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' }).at(-1))
+      .toHaveValue(VOICE_SENTENCES.provider.fr!);
   });
 
   it('hides “Study’s AI provider” voice option when the interviewer is Claude or OpenRouter, unless already selected', () => {
     open();
-    openStage('Live AI interviewer');
     openStage('Voice and unfinished interviews');
     const voiceLabel = /^Study’s AI provider/;
     expect(within(voiceStage()).getByRole('radio', { name: voiceLabel })).toBeInTheDocument();
 
-    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' }));
-    fireEvent.click(within(within(interviewerStage()).getByRole('group', { name: 'Anthropic Claude' })).getByRole('radio', { name: /Claude Sonnet 5\.5/ }));
+    openStage('Live AI interviewer');
+    fireEvent.change(within(interviewerStage()).getByLabelText('Interviewer model'), {
+      target: { value: 'claude\u0000claude-sonnet-5-5' },
+    });
+
+    openStage('Voice and unfinished interviews');
     expect(within(voiceStage()).queryByRole('radio', { name: voiceLabel })).toBeNull();
 
     // If a study already has voice: 'provider' when switched to Claude, the active choice stays visible.
-    fireEvent.click(within(within(interviewerStage()).getByRole('group', { name: 'Google Gemini' })).getByRole('radio', { name: /Gemini 3\.8 Flash/ }));
+    openStage('Live AI interviewer');
+    fireEvent.change(within(interviewerStage()).getByLabelText('Interviewer model'), {
+      target: { value: 'gemini\u0000gemini-3.8-flash' },
+    });
+    openStage('Voice and unfinished interviews');
     fireEvent.click(within(voiceStage()).getByRole('radio', { name: voiceLabel }));
-    fireEvent.click(within(within(interviewerStage()).getByRole('group', { name: 'Anthropic Claude' })).getByRole('radio', { name: /Claude Sonnet 5\.5/ }));
+    openStage('Live AI interviewer');
+    fireEvent.change(within(interviewerStage()).getByLabelText('Interviewer model'), {
+      target: { value: 'claude\u0000claude-sonnet-5-5' },
+    });
+    openStage('Voice and unfinished interviews');
     expect(within(voiceStage()).getByRole('radio', { name: voiceLabel })).toBeChecked();
   });
 
@@ -322,25 +612,26 @@ describe('the Interview protocol place', () => {
     fireEvent.click(within(spoken).getByRole('radio', { name: /^AI voice service\b.*Questions spoken aloud/ }));
     expect(within(voiceStage()).getByText(INTERVIEWER_VOICE_SENTENCES.provider.en!)).toBeInTheDocument();
     fireEvent.click(within(voiceStage()).getByRole('button', { name: 'Add this sentence to the consent page' }));
+    expect(within(voiceStage()).getByText('Added as block 6.')).toBeInTheDocument();
 
     openStage('Participant consent and ending');
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
-    const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
-    expect(blocks.at(-1)).toHaveTextContent(INTERVIEWER_VOICE_SENTENCES.provider.fr!);
-    expect(within(voiceStage()).getByText(`Added as block ${blocks.length}.`)).toBeInTheDocument();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' }).at(-1))
+      .toHaveValue(INTERVIEWER_VOICE_SENTENCES.provider.fr!);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
     expect(study.current().protocol.interviewerVoice).toBe('provider');
     cleanup();
 
-    // Someone who can only read sees all stages open as words with zero radios or edit buttons (Law 6).
+    // Someone who can only read sees all stages open as words with zero radios, selects, or edit buttons (Law 6).
     open({ who: MEI, role: 'read', study });
     expect(within(voiceStage()).getByText('AI voice service · Questions spoken aloud')).toBeInTheDocument();
     expect(within(voiceStage()).queryAllByRole('radio')).toHaveLength(0);
+    expect(within(interviewerStage()).queryAllByRole('combobox')).toHaveLength(0);
   });
 
-  it('configures ONLY models.interview in Stage 3 without touching reading, crossCase, or explore models', async () => {
+  it('configures ONLY models.interview in Stage 3 in 1 selection without touching reading, crossCase, or explore models', async () => {
     const initial = upgradedProtocol();
     initial.models.reading = { provider: 'openai', model: 'gpt-6-mini' };
     initial.models.crossCase = { provider: 'openai', model: 'gpt-6' };
@@ -348,19 +639,17 @@ describe('the Interview protocol place', () => {
     const study = sharedStudy([upgradedRevision(initial)]);
 
     open({ study });
-    expect(within(interviewerStage()).getByText(/Gemini 3\.8 Flash/)).toBeInTheDocument();
+    expect(within(interviewerStage()).getByText('gemini-3.8-flash')).toBeInTheDocument();
 
     openStage('Live AI interviewer');
-    expect(within(interviewerStage()).getByText('The interviewer uses Gemini 3.8 Flash.')).toBeInTheDocument();
+    const modelSelect = within(interviewerStage()).getByLabelText('Interviewer model') as HTMLSelectElement;
+    expect(modelSelect.value).toBe('gemini\u0000gemini-3.8-flash');
     expect(within(interviewerStage()).getByText('gemini-3.8-flash')).toBeInTheDocument();
     expect(within(interviewerStage()).queryByText(/Choose a model for each part/)).toBeNull();
     expect(within(interviewerStage()).queryByText(/Comparing interviews uses/)).toBeNull();
 
-    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' }));
-    fireEvent.click(within(within(interviewerStage()).getByRole('group', { name: 'Anthropic Claude' })).getByRole('radio', { name: /Claude Sonnet 5\.5/ }));
-    expect(within(interviewerStage()).getByText('The interviewer uses Claude Sonnet 5.5.')).toBeInTheDocument();
+    fireEvent.change(modelSelect, { target: { value: 'claude\u0000claude-sonnet-5-5' } });
     expect(within(interviewerStage()).getByText('claude-sonnet-5-5')).toBeInTheDocument();
-    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Done' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
@@ -397,7 +686,8 @@ describe('the Interview protocol place', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to the protocol' }));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try interview' }));
-    expect(within(consent()).getByRole('textbox', { name: 'Block text (English)' })).toHaveValue('A draft sentence nobody has saved.');
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' })[0])
+      .toHaveValue('A draft sentence nobody has saved.');
 
     // Opening Try interview from Stage 3's inline button returns focus to Stage 3's inline button on Back.
     openStage('Live AI interviewer');
@@ -511,7 +801,7 @@ describe('the Interview protocol place', () => {
     const a2 = open({ study, start, drafts: tabA });
     expect(screen.getByText(/Restored your unsaved changes/)).toBeInTheDocument();
     openStage('Interview guide');
-    expect(within(guideStage()).queryByText('Written in tab B.')).toBeNull();
+    expect(within(guideStage()).getAllByRole('textbox', { name: 'What to ask' }).some((b) => (b as HTMLTextAreaElement).value === 'Written in tab B.')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
     a2.unmount();
@@ -519,9 +809,9 @@ describe('the Interview protocol place', () => {
     // Tab B still has only its own draft, from version 1.
     open({ study, start, drafts: tabB });
     openStage('Interview guide');
-    expect(within(guideStage()).getByText('Written in tab B.')).toBeInTheDocument();
+    expect(within(guideStage()).getAllByRole('textbox', { name: 'What to ask' })[0]).toHaveValue('Written in tab B.');
     openStage('Participant consent and ending');
-    expect(within(consent()).queryByText('Written in tab A.')).toBeNull();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' })[0]).not.toHaveValue('Written in tab A.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const stale = await screen.findByRole('region', { name: 'You saved version 2 in another tab while you were editing here; this draft is still here.' });
     expect(sideOf(within(stale).getByText('Consent page (English)').parentElement!, 'Saved version (2), block 1'))
@@ -560,6 +850,7 @@ describe('the Interview protocol place', () => {
     expect(screen.queryByRole('link', { name: /Edit on Overview|Add on Overview/ })).toBeNull();
     expect(within(within(consent()).getByRole('list')).getByText(/This study asks teachers how they use AI in lessons/)).toBeInTheDocument();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryAllByRole('combobox')).toHaveLength(0);
     const buttons = screen.queryAllByRole('button').map((button) => button.textContent ?? '');
     expect(buttons.filter((label) => !/what a participant reads/.test(label))).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -590,6 +881,7 @@ describe('the Interview protocol place', () => {
       .toHaveAttribute('href', `/api/export/studies/${STUDY_ID}?format=interview-protocol&version=1`);
     expect(within(within(consent()).getByRole('list')).getByText(/This study asks teachers how they use AI in lessons/)).toBeInTheDocument();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryAllByRole('combobox')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to the current version' })).toHaveAttribute('href', '/interview-protocol');
   });
@@ -623,24 +915,25 @@ describe('the Interview protocol place', () => {
     await screen.findByText(/Add French text for 1 part/);
     expect(refresh).not.toHaveBeenCalled();
 
-    fireEvent.change(within(consent()).getByRole('textbox', { name: 'Block text (French)' }), { target: { value: 'Une phrase.' } });
+    fireEvent.change(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' })[0], { target: { value: 'Une phrase.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText(/^Saved as version 2\./);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('after a save, and after “Use saved version”, puts focus on the sentence that says what happened', async () => {
+  it('after a save, and after “Use saved version”, settles open stages and puts focus on the sentence that says what happened', async () => {
     const study = sharedStudy();
     const start = study.current();
     const ana = open({ study, start });
     rewriteConsentBlock(/This study asks teachers/, 'Ana’s first block.');
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(consentStage()).toHaveAttribute('data-stage', 'open');
     const save = screen.getByRole('button', { name: 'Save' });
     save.focus();
     fireEvent.click(save);
     await waitFor(() => expect(document.activeElement).toHaveTextContent(
       'Saved as version 2. Anyone opening the participant link now will see this version.',
     ));
+    expect(consentStage()).toHaveAttribute('data-stage', 'settled');
     expect(document.activeElement?.closest('[role="status"], [aria-live]')).toBeNull();
     ana.unmount();
 
@@ -650,8 +943,9 @@ describe('the Interview protocol place', () => {
     const stale = await screen.findByRole('region', { name: /^Ana Silva saved version 2/ });
     fireEvent.click(within(stale).getByRole('button', { name: 'Use saved version' }));
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Showing version 2 as it was saved. Your draft was discarded.'));
+    expect(guideStage()).toHaveAttribute('data-stage', 'settled');
     openStage('Participant consent and ending');
-    expect(within(consent()).getByRole('button', { name: /Ana’s first block\./ })).toBeInTheDocument();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' })[0]).toHaveValue('Ana’s first block.');
   });
 
   it('says so in place when a version cannot be found', async () => {
@@ -660,20 +954,23 @@ describe('the Interview protocol place', () => {
     await act(async () => {});
   });
 
-  it('adds an aspect to the interview guide, switches a question to an aspect, and saves both', async () => {
+  it('adds an aspect in 1 click, switches a focused question to an aspect inline, and saves both', async () => {
     const { study } = open();
     openStage('Interview guide');
 
-    fireEvent.click(within(guideStage()).getByRole('button', { name: /Add to the guide/ }));
     fireEvent.click(within(guideStage()).getByRole('button', { name: 'Aspect' }));
-    fireEvent.change(within(guideStage()).getByRole('textbox', { name: 'What to explore' }), {
+    const addedAspect = within(guideStage()).getByRole('textbox', { name: 'What to explore' });
+    expect(document.activeElement).toBe(addedAspect);
+    fireEvent.change(addedAspect, {
       target: { value: 'How teachers decide what to check by hand' },
     });
-    fireEvent.click(within(guideStage()).getByRole('button', { name: 'Done' }));
 
-    fireEvent.click(within(guideStage()).getByRole('button', { name: /How did you first use AI in a lesson\?/ }));
+    const firstQuestion = within(guideStage()).getAllByRole('textbox', { name: 'What to ask' })[0];
+    fireEvent.focus(firstQuestion);
     fireEvent.click(within(guideStage()).getByRole('radio', { name: 'Aspect' }));
-    expect(within(guideStage()).getByRole('textbox', { name: 'What to explore' })).toHaveValue('How did you first use AI in a lesson?');
+    const aspectBoxes = within(guideStage()).getAllByRole('textbox', { name: 'What to explore' });
+    expect(aspectBoxes[0]).toHaveValue('How did you first use AI in a lesson?');
+    expect(aspectBoxes[1]).toHaveValue('How teachers decide what to check by hand');
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
@@ -725,20 +1022,17 @@ describe('the Interview protocol place', () => {
     expect(within(languagesList).getByText('English')).toBeInTheDocument();
   });
 
-  it('renders Consent Page label and Accept button as click-to-edit rows and focuses them deterministically on “Show me”', async () => {
+  it('renders Consent Page label and Accept button directly side-by-side without EditRow Done buttons and focuses them deterministically on “Show me”', async () => {
     open();
     openStage('Participant consent and ending');
-    expect(within(consent()).queryByRole('textbox', { name: 'Page label' })).toBeNull();
-    expect(within(consent()).queryByRole('textbox', { name: 'Accept button' })).toBeNull();
-
-    // Open Page label, clear French translation, close row and Stage 4, then verify "Show me" reopens Stage 4 and focuses #consent-label.
-    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
-    fireEvent.click(within(consent()).getByRole('button', { name: /Page label/ }));
     const labelInput = within(consent()).getByRole('textbox', { name: 'Page label' });
-    expect(document.activeElement).toBe(labelInput);
-    fireEvent.change(labelInput, { target: { value: '' } });
-    fireEvent.click(within(consent()).getByRole('button', { name: 'Done' }));
-    expect(document.activeElement).toBe(within(consent()).getByRole('button', { name: /Page label/ }));
+    const acceptInput = within(consent()).getByRole('textbox', { name: 'Accept button' });
+    expect(labelInput).toHaveAttribute('id', 'consent-label');
+    expect(acceptInput).toHaveAttribute('id', 'consent-accept');
+
+    // Clear French Page label, switch back to English, settle Stage 4, then verify "Show me" reopens Stage 4 in French and focuses #consent-label.
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
+    fireEvent.change(within(consent()).getByRole('textbox', { name: 'Page label' }), { target: { value: '' } });
 
     fireEvent.click(within(consent()).getByRole('radio', { name: 'English' }));
     closeStage('Participant consent and ending');
@@ -747,10 +1041,10 @@ describe('the Interview protocol place', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(consentStage()).toHaveAttribute('data-stage', 'open');
-    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Page label' }));
     expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
+    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Page label' }));
 
-    // Clicking Save again while #consent-label is already open still focuses #consent-label on "Show me".
+    // Clicking Save again while #consent-label is already mounted still focuses #consent-label immediately on "Show me".
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText(/Add French text for 1 part/);
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
@@ -763,7 +1057,6 @@ describe('the Interview protocol place', () => {
     const languagesRegion = region('Languages');
     const languagesList = within(languagesRegion).getByRole('list', { name: 'Languages' });
 
-    fireEvent.click(within(languagesList).getByRole('button', { name: /French/ }));
     fireEvent.click(within(languagesList).getByRole('button', { name: 'Remove, French' }));
 
     const undo = within(languagesRegion).getByRole('button', { name: 'Undo' });
@@ -771,7 +1064,7 @@ describe('the Interview protocol place', () => {
     expect(document.activeElement).toBe(undo);
   });
 
-  it('preserves edits typed while saveInterviewProtocol is in flight, advances base, keeps ActionBar dirty without stealing focus, and saves post-flight edits as the next version', async () => {
+  it('preserves edits typed while saveInterviewProtocol is in flight, keeps the stage open without stealing focus, and auto-collapses once post-flight edits are saved', async () => {
     const study = sharedStudy();
     const drafts = tabStorage();
     const basePort = study.portFor(ANA);
@@ -821,12 +1114,12 @@ describe('the Interview protocol place', () => {
     fireEvent.change(contactInput, { target: { value: 'v3@uni.edu' } });
     expect(document.activeElement).toBe(contactInput);
 
-    // Resolve version 2 save.
+    // Resolve version 2 save: because draftEditSeq advanced, Stage 4 stays open with focus intact!
     await act(async () => {
       releaseFirstSave!();
     });
 
-    // Base advanced to version 2, post-flight draft is preserved, focus stays on the input, and ActionBar remains dirty.
+    expect(consentStage()).toHaveAttribute('data-stage', 'open');
     expect(within(region('Versions')).getByText('2 versions.')).toBeInTheDocument();
     expect(contactInput).toHaveValue('v3@uni.edu');
     expect(document.activeElement).toBe(contactInput);
@@ -840,9 +1133,10 @@ describe('the Interview protocol place', () => {
     expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 2 })?.protocol.researcherContact)
       .toBe('v3@uni.edu');
 
-    // Saving again sends v2's slice as base and stores version 3 with the post-flight edits.
+    // Saving again sends v2's slice as base, commits version 3, and auto-collapses Stage 4!
     fireEvent.click(within(bar).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 3\./)).toBeInTheDocument();
+    expect(consentStage()).toHaveAttribute('data-stage', 'settled');
     expect(saveCalls).toBe(2);
     expect(study.current().revision).toBe(3);
     expect(study.current().protocol.researcherContact).toBe('v3@uni.edu');
@@ -906,16 +1200,16 @@ describe('the Interview protocol place', () => {
     expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
-    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Block text (French)' }));
+    expect(document.activeElement).toBe(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' })[0]);
 
-    // Leave block 0 open, switch back to English, click Save -> Show me: switches back to French and refocuses block 0.
+    // Switch back to English while Stage 4 remains open, click Save -> Show me: switches back to French and focuses block 0.
     fireEvent.click(within(consent()).getByRole('radio', { name: 'English' }));
-    expect(within(consent()).getByRole('textbox', { name: 'Block text (English)' })).toBeInTheDocument();
+    expect(within(consent()).getAllByRole('textbox', { name: 'Block text (English)' })[0]).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
-    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Block text (French)' }));
+    expect(document.activeElement).toBe(within(consent()).getAllByRole('textbox', { name: 'Block text (French)' })[0]);
   });
 
   it('clears the restored notice on save, disables Use saved version while saving, and prevents overlapping retry/check calls', async () => {
@@ -1190,7 +1484,8 @@ describe('the Interview protocol place', () => {
     expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 2 })).not.toBeNull();
 
     openStage('Interview guide');
-    expect(within(guideStage()).getByText('How do you verify AI lesson drafts before class?')).toBeInTheDocument();
+    expect(within(guideStage()).getAllByRole('textbox', { name: 'What to ask' })[0])
+      .toHaveValue('How do you verify AI lesson drafts before class?');
 
     // Saving commits version 3 cleanly with zero stale conflict, preserving both the v2 research question and the guide edit.
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1226,34 +1521,115 @@ describe('the Interview protocol place', () => {
     expect(await screen.findByRole('region', { name: /^Ben Okafor saved version 4 while you were editing/ })).toBeInTheDocument();
   });
 
-  it('focuses #interviewer-model-id on Show me when an unlisted custom interviewer model is invalid while ModelPicker is open, and restores focus to Change on Done', async () => {
+  it('focuses #interviewer-model-id on Show me when an unlisted custom interviewer model is invalid, both while Stage 3 is open and when settled', async () => {
     open();
     openStage('Live AI interviewer');
 
-    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' }));
-    fireEvent.click(within(interviewerStage()).getByRole('radio', { name: 'A model not listed' }));
+    const modelSelect = within(interviewerStage()).getByLabelText('Interviewer model');
+    fireEvent.change(modelSelect, { target: { value: '__custom__' } });
     const modelIdInput = within(interviewerStage()).getByRole('textbox', { name: 'Model identifier' });
     expect(modelIdInput).toHaveAttribute('id', 'interviewer-model-id');
     fireEvent.change(modelIdInput, { target: { value: '' } });
 
-    // Leave ModelPicker open (#interviewer-model-change is unmounted) and click Save -> Show me focuses #interviewer-model-id!
+    // With Stage 3 open, Save -> Show me focuses #interviewer-model-id immediately.
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(document.activeElement).toBe(modelIdInput);
 
-    // Clicking Done on ModelPicker restores focus synchronously to #interviewer-model-change (Law 14).
-    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Done' }));
-    const changeBtn = within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' });
-    expect(changeBtn).toHaveAttribute('id', 'interviewer-model-change');
-    expect(document.activeElement).toBe(changeBtn);
-
-    // With Stage 3 settled and ModelPicker closed, Show me reopens Stage 3 and focuses #interviewer-model-change.
+    // With Stage 3 settled via Escape, Save -> Show me reopens Stage 3 and focuses #interviewer-model-id synchronously!
     closeStage('Live AI interviewer');
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'settled');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/);
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(interviewerStage()).toHaveAttribute('data-stage', 'open');
-    expect(document.activeElement).toBe(within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' }));
+    expect(document.activeElement).toBe(within(interviewerStage()).getByRole('textbox', { name: 'Model identifier' }));
+  });
+
+  it('fetches /api/providers/models automatically in a live workspace and falls back cleanly on catalog failure', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/providers/models') {
+        const live = fallbackProviderCatalog();
+        live.providers.openrouter = {
+          provider: 'openrouter',
+          label: 'OpenRouter',
+          configured: true,
+          live: true,
+          models: [
+            {
+              id: 'deepseek/deepseek-r2',
+              label: 'DeepSeek R2 (Live)',
+              desc: 'Live gateway listing',
+              supportedEfforts: ['low', 'medium', 'high'],
+              defaultEffort: 'medium',
+              live: true,
+            },
+          ],
+        };
+        return Response.json(live);
+      }
+      return Response.json({ status: 'revisions', revisions: [], people: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const study = sharedStudy();
+    const { unmount } = render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'interview-protocol',
+          heading: 'Interview protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study.start()}
+        port={liveResearcherPorts.protocol}
+        versionHref={versionHref}
+        drafts={tabStorage()}
+      />,
+    );
+
+    openStage('Live AI interviewer');
+    const modelSelect = within(interviewerStage()).getByLabelText('Interviewer model');
+    await waitFor(() =>
+      expect(within(modelSelect).getByRole('option', { name: 'DeepSeek R2 (Live)' })).toBeInTheDocument(),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/providers/models',
+      expect.objectContaining({ method: 'GET' }),
+    );
+    unmount();
+
+    // Rejected loadCatalog falls back quietly to static SDK_PROVIDER_EFFORTS with zero console noise.
+    open({ loadCatalog: () => Promise.reject(new Error('offline')) });
+    openStage('Live AI interviewer');
+    const effortSelect = within(interviewerStage()).getByLabelText('Thinking') as HTMLSelectElement;
+    expect(Array.from(effortSelect.options).map((o) => o.value)).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ]);
+  });
+
+  it('closes an open PasteTarget on Escape and restores focus to its trigger without collapsing the parent Stage', () => {
+    open();
+    openStage('Interview guide');
+    expect(guideStage()).toHaveAttribute('data-stage', 'open');
+
+    const pasteTrigger = within(guideStage()).getByRole('button', { name: 'Paste your interview guide' });
+    fireEvent.click(pasteTrigger);
+    const pasteBox = within(guideStage()).getByRole('textbox', { name: 'Paste your interview guide' });
+    expect(document.activeElement).toBe(pasteBox);
+
+    fireEvent.keyDown(pasteBox, { key: 'Escape' });
+    expect(guideStage()).toHaveAttribute('data-stage', 'open');
+    expect(within(guideStage()).queryByRole('textbox', { name: 'Paste your interview guide' })).toBeNull();
+    expect(document.activeElement).toBe(within(guideStage()).getByRole('button', { name: 'Paste your interview guide' }));
   });
 });

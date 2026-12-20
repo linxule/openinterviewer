@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Stage, useAnnounce, useFocusNext } from '@/components/ui';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
+import { canonicalValue, extractInterviewProtocol, type InterviewProtocolSlice } from '@/lib/protocol/slices';
 import { inLanguages } from '@/lib/protocol/startingTexts';
-import type { GuideItem, Protocol } from '@/lib/protocol/types';
+import type { GuideItem, LocalizedText, Protocol } from '@/lib/protocol/types';
+import type { ProviderCatalog } from '@/lib/providers/catalogTypes';
 import type { SentenceOffer } from './draftStore';
 import {
   ConsentSection,
@@ -21,7 +23,6 @@ import {
   VoiceStageContent,
   voiceStageSummary,
   type Change,
-  type ListFocus,
 } from './sections';
 import type { UploadStudyStimulus } from './stimulusApi';
 import { StimulusSection } from './StimulusSection';
@@ -32,6 +33,7 @@ export type StageId = (typeof STAGE_IDS)[number];
 
 export function stageFromHash(hash: string): StageId | null {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (raw === 'instructions') return 'interviewer';
   return (STAGE_IDS as readonly string[]).includes(raw) ? (raw as StageId) : null;
 }
 
@@ -57,39 +59,95 @@ export function isInitialGuideUnconfigured(guide: readonly GuideItem[]): boolean
   );
 }
 
-export type ConsentRow = 'consent-label' | 'consent-accept';
-export type ActiveRow = { list: string; index: number } | { row: ConsentRow };
+function projectLocalized(words: LocalizedText, languages: readonly InterviewLanguage[]): Record<string, string | undefined> {
+  const projected: Record<string, string | undefined> = {};
+  for (const lang of languages) {
+    if (words[lang] !== undefined) projected[lang] = words[lang];
+  }
+  return projected;
+}
+
+function normalizedStimulus(slice: InterviewProtocolSlice) {
+  if (!slice.stimulus) return undefined;
+  return {
+    title: slice.stimulus.title,
+    task: slice.stimulus.task,
+    source:
+      slice.stimulus.source.kind === 'url'
+        ? { kind: 'url' as const, url: slice.stimulus.source.url.trim() }
+        : {
+            kind: 'html' as const,
+            stimulusId: slice.stimulus.source.stimulusId,
+            sha256: slice.stimulus.source.sha256,
+            ...(slice.stimulus.source.observeInteractions === true ? { observeInteractions: true } : {}),
+          },
+  };
+}
+
+function normalizedConsent(slice: InterviewProtocolSlice) {
+  const contact =
+    typeof slice.researcherContact === 'string' && slice.researcherContact.trim() !== ''
+      ? slice.researcherContact
+      : undefined;
+  return {
+    languages: slice.languages,
+    consent: {
+      label: projectLocalized(slice.consent.label, slice.languages),
+      blocks: slice.consent.blocks.map((block) => ({ text: projectLocalized(block.text, slice.languages) })),
+      acceptLabel: projectLocalized(slice.consent.acceptLabel, slice.languages),
+    },
+    thankYou: projectLocalized(slice.thankYou, slice.languages),
+    ...(contact !== undefined ? { researcherContact: contact } : {}),
+  };
+}
+
+const canonicalJson = (value: unknown): string => JSON.stringify(canonicalValue(value));
+
+/** Per-stage dirty flags comparing `draft` against `saved` across all 5 progressive stages. */
+export function computeStageDirty(draft: Protocol, saved: Protocol | undefined): Record<StageId, boolean> {
+  if (!saved) {
+    return { guide: false, stimulus: false, interviewer: false, consent: false, voice: false };
+  }
+  const d = extractInterviewProtocol(draft);
+  const s = extractInterviewProtocol(saved);
+  return {
+    guide: canonicalJson(d.guide) !== canonicalJson(s.guide),
+    stimulus: canonicalJson(normalizedStimulus(d)) !== canonicalJson(normalizedStimulus(s)),
+    interviewer:
+      canonicalJson({ instructions: d.instructions, model: d.model, conversationReasoning: d.conversationReasoning })
+      !== canonicalJson({ instructions: s.instructions, model: s.model, conversationReasoning: s.conversationReasoning }),
+    consent: canonicalJson(normalizedConsent(d)) !== canonicalJson(normalizedConsent(s)),
+    voice:
+      canonicalJson({ voice: d.voice, interviewerVoice: d.interviewerVoice, unfinished: d.unfinished })
+      !== canonicalJson({ voice: s.voice, interviewerVoice: s.interviewerVoice, unfinished: s.unfinished }),
+  };
+}
 
 export interface DocumentState {
-  active: ActiveRow | null;
-  setActive: (next: ActiveRow | null) => void;
   consentLanguage: InterviewLanguage;
   setConsentLanguage: (language: InterviewLanguage) => void;
   thankYouLanguage: InterviewLanguage;
   setThankYouLanguage: (language: InterviewLanguage) => void;
-  opened: ReadonlySet<StageId>;
-  setOpened: (next: ReadonlySet<StageId>) => void;
+  openStage: StageId | null;
+  setOpenStage: (next: StageId | null) => void;
 }
 
-/** The state a document keeps while it is shown: the open row, the languages shown, and the open progressive stages. */
+/** The state a document keeps while it is shown: the languages shown and the single open progressive stage. */
 export function useDocumentState(initialProtocol: Pick<Protocol, 'languages' | 'guide'>): DocumentState {
-  const [active, setActive] = useState<ActiveRow | null>(null);
   const [consentLanguage, setConsentLanguage] = useState<InterviewLanguage>(initialProtocol.languages[0]);
   const [thankYouLanguage, setThankYouLanguage] = useState<InterviewLanguage>(initialProtocol.languages[0]);
-  const [opened, setOpened] = useState<ReadonlySet<StageId>>(() => {
+  const [openStage, setOpenStage] = useState<StageId | null>(() => {
     const hashed = typeof window !== 'undefined' ? stageFromHash(window.location.hash) : null;
-    if (hashed !== null) return new Set([hashed]);
-    return isInitialGuideUnconfigured(initialProtocol.guide) ? new Set<StageId>(['guide']) : new Set<StageId>();
+    if (hashed !== null) return hashed;
+    return isInitialGuideUnconfigured(initialProtocol.guide) ? 'guide' : null;
   });
   return {
-    active,
-    setActive,
     consentLanguage,
     setConsentLanguage,
     thankYouLanguage,
     setThankYouLanguage,
-    opened,
-    setOpened,
+    openStage,
+    setOpenStage,
   };
 }
 
@@ -98,8 +156,9 @@ export function useDocumentState(initialProtocol: Pick<Protocol, 'languages' | '
  * shared study framing context at top, followed by 5 numbered stages
  * (1. Interview guide with live protocol preview, 2. Prototype or stimulus,
  * 3. Live AI interviewer, 4. Participant consent and ending with PaperFrame
- * previews, 5. Voice and unfinished interviews). Readers and historical
- * versions render all stages open without edit controls (Law 6).
+ * previews, 5. Voice and unfinished interviews). At most one stage is open at
+ * a time while editing (Law 7); readers and historical versions render all
+ * stages open without edit controls (Law 6).
  */
 export function ProtocolDocument({
   studyId,
@@ -107,9 +166,11 @@ export function ProtocolDocument({
   historical = false,
   draftResetEpoch = 0,
   draft,
+  saved,
   change,
   canEdit,
   state,
+  catalog = null,
   offers,
   onTry,
   stageTryRef,
@@ -121,9 +182,11 @@ export function ProtocolDocument({
   historical?: boolean;
   draftResetEpoch?: number;
   draft: Protocol;
+  saved?: Protocol;
   change: Change;
   canEdit: boolean;
   state: DocumentState;
+  catalog?: ProviderCatalog | null;
   /** The consent sentences settings may offer; absent for a reader. */
   offers?: {
     used: readonly SentenceOffer[];
@@ -136,7 +199,7 @@ export function ProtocolDocument({
 }) {
   const announce = useAnnounce();
   const [addedOffer, setAddedOffer] = useState<{ offer: SentenceOffer; index: number; blocks: Protocol['consent']['blocks'] } | null>(null);
-  const { active, setActive, opened, setOpened } = state;
+  const { openStage, setOpenStage } = state;
 
   const headingRefs = useRef<Record<StageId, HTMLHeadingElement | null>>({
     guide: null,
@@ -146,6 +209,9 @@ export function ProtocolDocument({
     voice: null,
   });
   const focusStage = useFocusNext<StageId>((id) => headingRefs.current[id]);
+  const focusControl = useFocusNext<'interviewer-model' | 'interviewer-effort'>((id) =>
+    typeof document !== 'undefined' ? document.getElementById(id) : null,
+  );
 
   useEffect(() => {
     if (!canEdit || typeof window === 'undefined') return;
@@ -153,51 +219,38 @@ export function ProtocolDocument({
       const target = stageFromHash(window.location.hash);
       if (!target) return;
       focusStage(target);
-      setOpened(new Set([...opened, target]));
+      setOpenStage(target);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [canEdit, focusStage, opened, setOpened]);
+  }, [canEdit, focusStage, setOpenStage]);
 
-  const isStageOpen = (id: StageId): boolean => (!canEdit ? true : opened.has(id));
+  const isStageOpen = (id: StageId): boolean => (!canEdit ? true : openStage === id);
 
-  const openStage = (id: StageId) => {
-    if (opened.has(id)) return;
-    setOpened(new Set([...opened, id]));
+  const handleOpenStage = (id: StageId) => {
+    setOpenStage(id);
   };
 
-  const closeStage = (id: StageId) => {
-    if (!opened.has(id)) return;
-    const next = new Set(opened);
-    next.delete(id);
-    setActive(null);
-    setOpened(next);
+  const handleCloseStage = (id: StageId) => {
+    if (openStage === id) setOpenStage(null);
   };
 
-  const continueTo = (from: StageId, to: StageId) => {
+  const continueTo = (to: StageId) => {
     focusStage(to);
-    const next = new Set(opened);
-    next.delete(from);
-    next.add(to);
-    setActive(null);
-    setOpened(next);
+    setOpenStage(to);
   };
 
-  const list = (name: string): ListFocus => ({
-    active: active && 'list' in active && active.list === name ? active.index : null,
-    onActive: (index) => setActive(
-      index === null
-        ? (active && 'list' in active && active.list === name ? null : active)
-        : { list: name, index },
-    ),
-  });
+  const jumpToInterviewerControl = (controlId: 'interviewer-model' | 'interviewer-effort') => {
+    focusControl(controlId);
+    setOpenStage('interviewer');
+  };
 
-  const activeConsentRow = active && 'row' in active ? active.row : null;
-  const setActiveConsentRow = (row: ConsentRow | null) => setActive(
-    row === null ? (active && 'row' in active ? null : active) : { row },
+  const stageDirty = useMemo(
+    () => (canEdit ? computeStageDirty(draft, saved) : { guide: false, stimulus: false, interviewer: false, consent: false, voice: false }),
+    [canEdit, draft, saved],
   );
 
-  const common = { draft, change, canEdit, list };
+  const common = { draft, change, canEdit };
   // Language choices must name a language the draft still offers.
   const consentLanguage = draft.languages.includes(state.consentLanguage) ? state.consentLanguage : draft.languages[0];
   const thankYouLanguage = draft.languages.includes(state.thankYouLanguage) ? state.thankYouLanguage : draft.languages[0];
@@ -231,12 +284,13 @@ export function ProtocolDocument({
           title={S.guide.title}
           intro={S.guide.intro}
           open={isStageOpen('guide')}
-          onOpen={() => openStage('guide')}
-          onClose={() => closeStage('guide')}
-          onContinue={() => continueTo('guide', 'stimulus')}
+          onOpen={() => handleOpenStage('guide')}
+          onClose={() => handleCloseStage('guide')}
+          onContinue={() => continueTo('stimulus')}
           continueLabel={S.actions.continue}
           headingRef={(node) => { headingRefs.current.guide = node; }}
           summary={guideSummary(draft)}
+          dirty={stageDirty.guide}
           canEdit={canEdit}
           aside={<ProtocolPreview draft={draft} />}
         >
@@ -250,10 +304,11 @@ export function ProtocolDocument({
           draft={draft}
           change={change}
           canEdit={canEdit}
+          dirty={stageDirty.stimulus}
           open={isStageOpen('stimulus')}
-          onOpen={() => openStage('stimulus')}
-          onClose={() => closeStage('stimulus')}
-          onContinue={() => continueTo('stimulus', 'interviewer')}
+          onOpen={() => handleOpenStage('stimulus')}
+          onClose={() => handleCloseStage('stimulus')}
+          onContinue={() => continueTo('interviewer')}
           headingRef={(node) => { headingRefs.current.stimulus = node; }}
           uploadStimulus={uploadStimulus ?? (async () => ({ status: 'unavailable' }))}
           onInlineHtml={onInlineHtml ?? (() => undefined)}
@@ -268,16 +323,18 @@ export function ProtocolDocument({
           title={S.interviewerStage.title}
           intro={S.interviewerStage.intro}
           open={isStageOpen('interviewer')}
-          onOpen={() => openStage('interviewer')}
-          onClose={() => closeStage('interviewer')}
-          onContinue={() => continueTo('interviewer', 'consent')}
+          onOpen={() => handleOpenStage('interviewer')}
+          onClose={() => handleCloseStage('interviewer')}
+          onContinue={() => continueTo('consent')}
           continueLabel={S.actions.continue}
           headingRef={(node) => { headingRefs.current.interviewer = node; }}
-          summary={interviewerSummary(draft)}
+          summary={interviewerSummary(draft, { canEdit, onJump: jumpToInterviewerControl })}
+          dirty={stageDirty.interviewer}
           canEdit={canEdit}
         >
           <InterviewerStageContent
             {...common}
+            catalog={catalog}
             onTry={onTry}
             tryButtonRef={stageTryRef}
           />
@@ -289,12 +346,13 @@ export function ProtocolDocument({
           title={S.consentStage.title}
           intro={S.consentStage.intro}
           open={isStageOpen('consent')}
-          onOpen={() => openStage('consent')}
-          onClose={() => closeStage('consent')}
-          onContinue={() => continueTo('consent', 'voice')}
+          onOpen={() => handleOpenStage('consent')}
+          onClose={() => handleCloseStage('consent')}
+          onContinue={() => continueTo('voice')}
           continueLabel={S.actions.continue}
           headingRef={(node) => { headingRefs.current.consent = node; }}
           summary={consentStageSummary(draft)}
+          dirty={stageDirty.consent}
           canEdit={canEdit}
           aside={(
             <ParticipantPagesAside
@@ -310,8 +368,6 @@ export function ProtocolDocument({
               {...common}
               language={consentLanguage}
               setLanguage={state.setConsentLanguage}
-              activeRow={activeConsentRow}
-              onActiveRow={setActiveConsentRow}
             />
             <ThankYouSection {...common} language={thankYouLanguage} setLanguage={state.setThankYouLanguage} />
           </div>
@@ -323,10 +379,11 @@ export function ProtocolDocument({
           title={S.voiceStage.title}
           intro={S.voiceStage.intro}
           open={isStageOpen('voice')}
-          onOpen={() => openStage('voice')}
-          onClose={() => closeStage('voice')}
+          onOpen={() => handleOpenStage('voice')}
+          onClose={() => handleCloseStage('voice')}
           headingRef={(node) => { headingRefs.current.voice = node; }}
           summary={voiceStageSummary(draft)}
+          dirty={stageDirty.voice}
           canEdit={canEdit}
         >
           <VoiceStageContent

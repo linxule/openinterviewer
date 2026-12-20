@@ -1,15 +1,16 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import {
   Button,
   Choice,
   ChoiceList,
-  EditRow,
+  Coordinate,
   Facts,
   Gap,
   Ground,
   Label,
+  ModelEffortField,
   TextLink,
   Verbatim,
   useAnnounce,
@@ -28,28 +29,30 @@ import {
   type StartingText,
 } from '@/lib/protocol/startingTexts';
 import { GUIDE_PROMPT_KINDS, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
-import { REASONING_EFFORTS } from '@/lib/providers/effort';
+import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
+import {
+  buildEffortOptions,
+  buildModelGroupsWithCatalog,
+  coerceEffortForModel,
+  resolveModelDefaultEffort,
+  resolveSupportedEfforts,
+  type ProviderCatalog,
+  type ReasoningEffort,
+} from '@/lib/providers/catalogTypes';
+import { INTERVIEW_DEFAULT_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
 import { INTERVIEWER_VOICE_MODES, VOICE_INPUT_MODES } from '@/types';
 import { BlockList } from './BlockList';
-import { AddMenu, LanguageSwitch, PasteTarget, Select, TextArea, TextField } from './controls';
+import { LanguageSwitch, PasteTarget, Select, TextArea, TextField } from './controls';
 import type { SentenceOffer } from './draftStore';
-import { modelName, Models } from './Models';
 import { ConsentPage, Preview, ThankYouPage } from './ParticipantPages';
-import type { ConsentRow } from './ProtocolDocument';
 import { optionWords, S } from './strings';
 
 export type Change = (update: (draft: Protocol) => Protocol) => void;
-
-export interface ListFocus {
-  active: number | null;
-  onActive: (index: number | null) => void;
-}
 
 interface Common {
   draft: Protocol;
   change: Change;
   canEdit: boolean;
-  list: (name: string) => ListFocus;
 }
 
 const muted = 'font-sans text-body text-ink-500';
@@ -63,6 +66,40 @@ export function freeId(prefix: string, taken: readonly { id: string }[]): string
   let n = taken.length + 1;
   while (ids.has(`${prefix}-${n}`)) n++;
   return `${prefix}-${n}`;
+}
+
+/** Index right before any trailing `closing` items so new questions stay ahead of the closing. */
+export function beforeTrailingClosingIndex(guide: readonly GuideItem[]): number {
+  let index = guide.length;
+  while (index > 0 && guide[index - 1]?.kind === 'closing') {
+    index -= 1;
+  }
+  return index;
+}
+
+export type GuideInsertPlacement = 'before-closing' | 'opening-head' | 'end';
+
+/**
+ * Inserts guide items according to their structural role: questions, aspects,
+ * background fields, and bulk-pasted items insert before any trailing `closing`
+ * item(s); openings insert at the opening head; closings append at the end.
+ */
+export function insertGuideItems(
+  guide: readonly GuideItem[],
+  newItems: readonly GuideItem[],
+  placement: GuideInsertPlacement,
+): { guide: GuideItem[]; firstInsertedIndex: number } {
+  let at = guide.length;
+  if (placement === 'before-closing') {
+    at = beforeTrailingClosingIndex(guide);
+  } else if (placement === 'opening-head') {
+    const firstNonOpening = guide.findIndex((item) => item.kind !== 'opening');
+    at = firstNonOpening === -1 ? guide.length : firstNonOpening;
+  }
+  return {
+    guide: [...guide.slice(0, at), ...newItems, ...guide.slice(at)],
+    firstInsertedIndex: at,
+  };
 }
 
 function oneLine(raw: string, maxLength = 96): string {
@@ -285,52 +322,144 @@ function GuideItemView({ item }: { item: GuideItem }) {
   );
 }
 
-function GuideItemEditor({ item, update }: { item: GuideItem; update: (next: GuideItem) => void }) {
+function guidePromptLabel(kind: Exclude<GuideItem['kind'], 'profile'>): string {
+  switch (kind) {
+    case 'aspect':
+      return S.guide.aspectTextField;
+    case 'opening':
+      return S.guide.openingTextField;
+    case 'closing':
+      return S.guide.closingTextField;
+    case 'question':
+      return S.guide.textField;
+  }
+}
+
+function GuideItemEditor({
+  item,
+  focused,
+  update,
+  onInsertQuestionAfter,
+}: {
+  item: GuideItem;
+  focused: boolean;
+  update: (next: GuideItem) => void;
+  onInsertQuestionAfter: () => void;
+}) {
   if (item.kind === 'profile') {
     const field = item.field;
     const set = (next: Partial<typeof field>) => update({ ...item, field: { ...field, ...next } });
+    const showDetail =
+      focused
+      || field.extractionHint.trim() !== ''
+      || field.required
+      || (field.options ?? []).some((opt) => opt.trim() !== '');
     return (
       <div className="space-y-3">
-        <TextField label={S.guide.profileLabel} value={field.label} onChange={(label) => set({ label })} />
-        <TextArea label={S.guide.profileHint} value={field.extractionHint} onChange={(extractionHint) => set({ extractionHint })} />
-        <label className={`flex min-h-11 items-center gap-2 md:min-h-9 ${body}`}>
-          <input type="checkbox" checked={field.required} onChange={(event) => set({ required: event.target.checked })} className="size-4 accent-action" />
-          {S.guide.profileRequired}
-        </label>
-        <TextArea
-          label={S.guide.profileOptions}
-          hint={S.guide.profileOptionsHint}
-          value={(field.options ?? []).join('\n')}
-          onChange={(text) => {
-            const options = text.split('\n');
-            set({ options: options.some((option) => option.trim() !== '') ? options : undefined });
-          }}
+        <TextField
+          dataItemInput={item.id}
+          label={S.guide.profileLabel}
+          value={field.label}
+          onChange={(label) => set({ label })}
         />
+        {showDetail ? (
+          <>
+            <TextArea
+              label={S.guide.profileHint}
+              rows={1}
+              value={field.extractionHint}
+              onChange={(extractionHint) => set({ extractionHint })}
+            />
+            <label className={`flex min-h-11 items-center gap-2 md:min-h-9 ${body}`}>
+              <input
+                type="checkbox"
+                checked={field.required}
+                onChange={(event) => set({ required: event.target.checked })}
+                className="size-4 accent-action"
+              />
+              {S.guide.profileRequired}
+            </label>
+            <TextArea
+              label={S.guide.profileOptions}
+              hint={S.guide.profileOptionsHint}
+              rows={2}
+              value={(field.options ?? []).join('\n')}
+              onChange={(text) => {
+                const options = text.split('\n');
+                set({ options: options.some((option) => option.trim() !== '') ? options : undefined });
+              }}
+            />
+          </>
+        ) : null}
       </div>
     );
   }
+
+  const showProbes = focused || item.probes.length > 0;
+
   return (
-    <div className="space-y-3">
-      <Choice
-        legend={S.guide.kindField}
-        value={item.kind}
-        options={GUIDE_PROMPT_KINDS.map((kind) => ({ value: kind, label: S.guide.kind[kind] }))}
-        onChange={(kind) => update({ ...item, kind })}
+    <div className="space-y-2.5">
+      <TextArea
+        dataItemInput={item.id}
+        label={guidePromptLabel(item.kind)}
+        rows={1}
+        value={item.text}
+        onChange={(text) => update({ ...item, text })}
+        onKeyDown={(event) => {
+          if (item.kind !== 'question' || event.key !== 'Enter') return;
+          if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          onInsertQuestionAfter();
+        }}
       />
-      <TextArea label={item.kind === 'aspect' ? S.guide.aspectTextField : S.guide.textField} value={item.text} onChange={(text) => update({ ...item, text })} />
-      <TextArea label={S.guide.probesField} hint={S.guide.oneLine} value={item.probes.join('\n')} onChange={(text) => update({ ...item, probes: text === '' ? [] : text.split('\n') })} />
+      {showProbes ? (
+        <TextArea
+          label={S.guide.probesField}
+          hint={S.guide.oneLine}
+          rows={1}
+          value={item.probes.join('\n')}
+          onChange={(text) => update({ ...item, probes: text === '' ? [] : text.split('\n') })}
+        />
+      ) : null}
     </div>
   );
 }
 
-export function GuideSection({ draft, change, canEdit, list, consentLanguage }: Common & { consentLanguage: InterviewLanguage }) {
+export function GuideSection({ draft, change, canEdit, consentLanguage }: Common & { consentLanguage: InterviewLanguage }) {
   const announce = useAnnounce();
-  const focus = list('guide');
-  const add = (item: GuideItem) => {
-    change((d) => ({ ...d, guide: [...d.guide, item] }));
-    focus.onActive(draft.guide.length);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusItem = useFocusNext<string>((itemId) =>
+    rootRef.current?.querySelector<HTMLElement>(`[data-item-input="${itemId}"]`),
+  );
+
+  const addPlaced = (item: GuideItem, placement: GuideInsertPlacement) => {
+    focusItem(item.id);
+    change((d) => ({
+      ...d,
+      guide: insertGuideItems(d.guide, [item], placement).guide,
+    }));
   };
-  const prompt = (kind: (typeof GUIDE_PROMPT_KINDS)[number]): GuideItem => ({ id: freeId(kind, draft.guide), kind, text: '', probes: [] });
+
+  const addPrompt = (kind: (typeof GUIDE_PROMPT_KINDS)[number], placement: GuideInsertPlacement) => {
+    addPlaced({ id: freeId(kind, draft.guide), kind, text: '', probes: [] }, placement);
+  };
+
+  const addProfile = () => {
+    addPlaced(
+      { id: freeId('profile', draft.guide), kind: 'profile', field: { label: '', extractionHint: '', required: false } },
+      'before-closing',
+    );
+  };
+
+  const insertQuestionAfter = (index: number) => {
+    const item: GuideItem = { id: freeId('question', draft.guide), kind: 'question', text: '', probes: [] };
+    focusItem(item.id);
+    change((d) => ({
+      ...d,
+      guide: [...d.guide.slice(0, index + 1), item, ...d.guide.slice(index + 1)],
+    }));
+  };
 
   const toConsent = (index: number) => {
     const item = draft.guide[index];
@@ -344,35 +473,57 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="space-y-4">
       {draft.guide.length === 0 ? <p className={muted}>{S.guide.empty}</p> : null}
       <BlockList
         name="guide"
         label={S.guide.title}
         items={draft.guide}
+        getKey={(item) => item.id}
         onChange={(guide) => change((d) => ({ ...d, guide }))}
         canEdit={canEdit}
-        {...focus}
         describe={(_item, index) => S.guide.item(index)}
         renderView={(item) => <GuideItemView item={item} />}
-        renderEditor={({ item, update }) => <GuideItemEditor item={item} update={update} />}
+        renderEditor={({ item, index, focused, update }) => (
+          <GuideItemEditor
+            item={item}
+            focused={focused}
+            update={update}
+            onInsertQuestionAfter={() => insertQuestionAfter(index)}
+          />
+        )}
+        renderControls={({ item, update }) =>
+          item.kind !== 'profile' ? (
+            <Choice
+              legend={S.guide.kindField}
+              hideLegend
+              value={item.kind}
+              options={GUIDE_PROMPT_KINDS.map((kind) => ({ value: kind, label: S.guide.kind[kind] }))}
+              onChange={(kind) => update({ ...item, kind })}
+            />
+          ) : null
+        }
         transfer={{ label: S.guide.toConsent, onTransfer: toConsent }}
       />
       {canEdit ? (
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-1">
-          <AddMenu
-            label={S.guide.add}
-            options={[
-              { label: S.guide.kind.question, onSelect: () => add(prompt('question')) },
-              { label: S.guide.kind.aspect, onSelect: () => add(prompt('aspect')) },
-              { label: S.guide.kind.opening, onSelect: () => add(prompt('opening')) },
-              { label: S.guide.kind.closing, onSelect: () => add(prompt('closing')) },
-              {
-                label: `${S.guide.kind.profile} (${S.guide.profileLabel.toLowerCase()})`,
-                onSelect: () => add({ id: freeId('profile', draft.guide), kind: 'profile', field: { label: '', extractionHint: '', required: false } }),
-              },
-            ]}
-          />
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Button variant="quiet" onClick={() => addPrompt('question', 'before-closing')}>
+              {S.guide.addQuestion}
+            </Button>
+            <Button variant="quiet" onClick={() => addPrompt('aspect', 'before-closing')}>
+              {S.guide.addAspect}
+            </Button>
+            <Button variant="quiet" onClick={addProfile}>
+              {S.guide.addProfile}
+            </Button>
+            <Button variant="quiet" onClick={() => addPrompt('opening', 'opening-head')}>
+              {S.guide.addOpening}
+            </Button>
+            <Button variant="quiet" onClick={() => addPrompt('closing', 'end')}>
+              {S.guide.addClosing}
+            </Button>
+          </div>
           <div>
             <PasteTarget
               label={S.paste.guide}
@@ -380,9 +531,14 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
               split={splitGuide}
               onAdd={(lines) => {
                 change((d) => {
-                  const guide = [...d.guide];
-                  for (const text of lines) guide.push({ id: freeId('question', guide), kind: 'question', text, probes: [] });
-                  return { ...d, guide };
+                  const taken = [...d.guide];
+                  const created: GuideItem[] = [];
+                  for (const text of lines) {
+                    const nextItem: GuideItem = { id: freeId('question', taken), kind: 'question', text, probes: [] };
+                    taken.push(nextItem);
+                    created.push(nextItem);
+                  }
+                  return { ...d, guide: insertGuideItems(d.guide, created, 'before-closing').guide };
                 });
                 announce(S.paste.addedGuide(lines.length));
               }}
@@ -394,28 +550,80 @@ export function GuideSection({ draft, change, canEdit, list, consentLanguage }: 
   );
 }
 
-/** The settled one-line summary for Stage 3 (Live AI interviewer): model label, reasoning effort, and instruction count. */
-export function interviewerSummary(draft: Protocol): ReactNode {
+/**
+ * The settled one-line summary for Stage 3 (Live AI interviewer): model
+ * coordinate, official thinking effort label, instruction count, and voice
+ * status — with 1-click inline shortcuts onto `#interviewer-model` and
+ * `#interviewer-effort` when editable.
+ */
+export function interviewerSummary(
+  draft: Protocol,
+  options?: {
+    canEdit?: boolean;
+    onJump?: (controlId: 'interviewer-model' | 'interviewer-effort') => void;
+  },
+): ReactNode {
+  const choice = draft.models.interview;
+  const effort: ReasoningEffort = choice.effort ?? draft.conversationReasoning ?? INTERVIEW_DEFAULT_EFFORT;
+  const effortLabel = REASONING_EFFORT_LABELS[effort];
+  const thinkingWords = S.models.thinkingSummary(effortLabel);
+  const voiceSummary =
+    draft.interviewerVoice && draft.interviewerVoice !== 'off'
+      ? `${S.settings.voiceShort[draft.voice]}, ${S.settings.interviewerVoiceSummary[draft.interviewerVoice]}`
+      : S.settings.voiceShort[draft.voice];
+  const jump = options?.canEdit ? options.onJump : undefined;
+
   return (
     <Facts
       className="text-body"
       items={[
-        modelName(draft.models.interview),
-        S.settings.reasoningShort[draft.conversationReasoning],
+        jump ? (
+          <Button
+            key="model"
+            type="button"
+            variant="text"
+            aria-label={S.models.shortcutModel(choice.model)}
+            onClick={() => jump('interviewer-model')}
+          >
+            <Coordinate>{choice.model}</Coordinate>
+          </Button>
+        ) : (
+          <Coordinate key="model">{choice.model}</Coordinate>
+        ),
+        jump ? (
+          <Button
+            key="effort"
+            type="button"
+            variant="text"
+            aria-label={S.models.shortcutThinking(effortLabel)}
+            onClick={() => jump('interviewer-effort')}
+          >
+            {thinkingWords}
+          </Button>
+        ) : (
+          thinkingWords
+        ),
         S.interviewerStage.instructionsCount(draft.instructions.length),
+        voiceSummary,
       ]}
     />
   );
 }
 
-export function InstructionsSection({ draft, change, canEdit, list }: Common) {
-  const focus = list('instructions');
+export function InstructionsSection({ draft, change, canEdit }: Common) {
+  const rootRef = useRef<HTMLElement>(null);
+  const focusInstruction = useFocusNext<number>((index) =>
+    rootRef.current?.querySelector<HTMLElement>(`[data-item-input="instruction-${index}"]`),
+  );
+
   const add = (block: { title: string; text: string }) => {
+    const targetIndex = draft.instructions.length;
+    focusInstruction(targetIndex);
     change((d) => ({ ...d, instructions: [...d.instructions, { ...block }] }));
-    focus.onActive(draft.instructions.length);
   };
+
   return (
-    <section id="instructions" aria-labelledby="instructions-heading" className="space-y-3">
+    <section ref={rootRef} id="instructions" aria-labelledby="instructions-heading" className="space-y-3">
       <div>
         <h3 id="instructions-heading" className="font-sans text-body font-semibold text-ink-900">
           {S.instructions.title}
@@ -428,29 +636,48 @@ export function InstructionsSection({ draft, change, canEdit, list }: Common) {
         items={draft.instructions}
         onChange={(instructions) => change((d) => ({ ...d, instructions }))}
         canEdit={canEdit}
-        {...focus}
         describe={(_block, index) => S.instructions.block(index)}
         renderView={(block) => (
           <span className="block space-y-0.5">
             <span className={`block font-semibold ${body}`}>{block.title}</span>
-            <span className={`line-clamp-2 whitespace-pre-wrap ${muted}`}>{block.text}</span>
+            <span className={`whitespace-pre-wrap ${muted}`}>{block.text}</span>
           </span>
         )}
-        renderEditor={({ item, update }) => (
-          <div className="space-y-3">
-            <TextField label={S.instructions.titleField} value={item.title} onChange={(title) => update({ ...item, title })} />
-            <TextArea label={S.instructions.textField} rows={4} value={item.text} onChange={(text) => update({ ...item, text })} />
+        renderEditor={({ item, index, update }) => (
+          <div className="space-y-2.5">
+            <TextField
+              dataItemInput={`instruction-${index}`}
+              label={S.instructions.titleField}
+              value={item.title}
+              onChange={(title) => update({ ...item, title })}
+            />
+            <TextArea
+              label={S.instructions.textField}
+              rows={3}
+              value={item.text}
+              onChange={(text) => update({ ...item, text })}
+            />
           </div>
         )}
       />
       {canEdit ? (
-        <AddMenu
-          label={S.instructions.add}
-          options={[
-            { label: S.instructions.ownText, onSelect: () => add({ title: '', text: '' }) },
-            ...STARTING_INSTRUCTIONS.map((start) => ({ label: start.title, onSelect: () => add(start) })),
-          ]}
-        />
+        <div className="flex flex-wrap items-end gap-x-5 gap-y-2 pt-1">
+          <Button variant="quiet" onClick={() => add({ title: '', text: '' })}>
+            {S.instructions.add}
+          </Button>
+          <Select
+            label={S.instructions.starterLabel}
+            value=""
+            options={[
+              { value: '', label: S.instructions.starterPlaceholder },
+              ...STARTING_INSTRUCTIONS.map((start) => ({ value: start.title, label: start.title })),
+            ]}
+            onChange={(picked) => {
+              const found = STARTING_INSTRUCTIONS.find((entry) => entry.title === picked);
+              if (found) add(found);
+            }}
+          />
+        </div>
       ) : null}
     </section>
   );
@@ -460,31 +687,70 @@ export function InterviewerStageContent({
   draft,
   change,
   canEdit,
-  list,
+  catalog = null,
   onTry,
   tryButtonRef,
 }: Common & {
+  catalog?: ProviderCatalog | null;
   onTry?: () => void;
   tryButtonRef?: Ref<HTMLButtonElement>;
 }) {
-  const s = S.settings;
+  const choice = draft.models.interview;
+  const currentEffort: ReasoningEffort = choice.effort ?? draft.conversationReasoning ?? INTERVIEW_DEFAULT_EFFORT;
+  const groups = useMemo(() => buildModelGroupsWithCatalog(catalog), [catalog]);
+  const supportedEfforts = useMemo(
+    () => resolveSupportedEfforts(catalog, choice.provider, choice.model),
+    [catalog, choice.model, choice.provider],
+  );
+  const effortOptions = useMemo(() => buildEffortOptions(supportedEfforts), [supportedEfforts]);
+
   return (
     <div className="space-y-6">
-      <InstructionsSection draft={draft} change={change} canEdit={canEdit} list={list} />
-      <Models draft={draft} change={change} canEdit={canEdit} />
-      {canEdit ? (
-        <ChoiceList
-          legend={s.reasoning}
-          value={draft.conversationReasoning}
-          groups={[{ options: REASONING_EFFORTS.map((effort) => ({ value: effort, ...s.reasoningLevel[effort] })) }]}
-          onChange={(conversationReasoning) => change((d) => ({ ...d, conversationReasoning }))}
-        />
-      ) : (
-        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
-          <dt><Label>{s.reasoning}</Label></dt>
-          <dd className={body}>{optionWords(s.reasoningLevel[draft.conversationReasoning])}</dd>
-        </dl>
-      )}
+      <InstructionsSection draft={draft} change={change} canEdit={canEdit} />
+      <ModelEffortField<ReasoningEffort>
+        idPrefix="interviewer"
+        modelLabel={S.models.chooseFor.interview}
+        effortLabel={S.models.thinking}
+        provider={choice.provider}
+        model={choice.model}
+        effort={currentEffort}
+        groups={groups}
+        efforts={effortOptions}
+        defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
+        customLabel={S.models.custom}
+        customProviderLabel={S.models.otherProvider}
+        customModelIdLabel={S.models.otherId}
+        unlistedLabel={S.models.unlisted}
+        canEdit={canEdit}
+        onModelChange={({ provider, model }) => {
+          const nextSupported = resolveSupportedEfforts(catalog, provider, model);
+          const providerDefault = resolveModelDefaultEffort(catalog, provider, model);
+          const coerced = coerceEffortForModel(
+            currentEffort,
+            nextSupported,
+            INTERVIEW_DEFAULT_EFFORT,
+            providerDefault,
+          );
+          change((d) => ({
+            ...d,
+            models: {
+              ...d.models,
+              interview: { provider, model, effort: coerced },
+            },
+            conversationReasoning: coerced,
+          }));
+        }}
+        onEffortChange={(effort) => {
+          change((d) => ({
+            ...d,
+            models: {
+              ...d.models,
+              interview: { ...d.models.interview, effort },
+            },
+            conversationReasoning: effort,
+          }));
+        }}
+      />
       {canEdit && onTry ? (
         <div>
           <Button ref={tryButtonRef} onClick={onTry}>{S.actions.tryIt}</Button>
@@ -513,9 +779,7 @@ export function consentStageSummary(draft: Protocol): ReactNode {
   );
 }
 
-export function LanguagesSection({ draft, change, canEdit, list }: Common) {
-  const [adding, setAdding] = useState<InterviewLanguage | ''>('');
-  const focus = list('languages');
+export function LanguagesSection({ draft, change, canEdit }: Common) {
   const s = S.settings;
   const notOffered = INTERVIEW_LANGUAGES.filter((language) => !draft.languages.includes(language));
 
@@ -539,118 +803,72 @@ export function LanguagesSection({ draft, change, canEdit, list }: Common) {
         onChange={(languages) => change((d) => ({ ...d, languages: languages as Protocol['languages'] }))}
         canEdit={draft.languages.length > 1}
         canRemove={draft.languages.length > 1}
-        {...focus}
+        alwaysShowControls
         describe={(language) => languageName(language)}
         renderView={(language) => <span className={body}>{languageName(language)}</span>}
         renderEditor={({ item }) => <p className={body}>{languageName(item)}</p>}
       />
       {notOffered.length > 0 ? (
-        <div className="flex flex-wrap items-end gap-3 pt-2">
-          <Select
+        <div className="pt-2">
+          <Select<InterviewLanguage>
             id="language-to-add"
             label={s.chooseLanguage}
-            value={adding}
-            options={[{ value: '', label: '—' }, ...notOffered.map((language) => ({ value: language, label: languageName(language) }))]}
-            onChange={(language) => setAdding(language)}
-          />
-          <Button
-            disabled={adding === ''}
-            onClick={() => {
-              if (adding === '') return;
-              change((d) => ({ ...d, languages: [...d.languages, adding] }));
-              setAdding('');
+            value=""
+            options={[
+              { value: '', label: s.addTranslationPlaceholder },
+              ...notOffered.map((language) => ({ value: language, label: languageName(language) })),
+            ]}
+            onChange={(language) => {
+              if (!language) return;
+              change((d) => (d.languages.includes(language) ? d : { ...d, languages: [...d.languages, language] }));
             }}
-          >
-            {s.addLanguage}
-          </Button>
+          />
         </div>
       ) : null}
     </section>
   );
 }
 
-/** One short participant-facing consent text (page label or accept button): reads as a document row at rest, opens in place on click or "Show me". */
-function ConsentTextRow({ id, label, language, text, open, onOpen, onClose, onChange }: {
-  id: ConsentRow;
-  label: string;
-  language: InterviewLanguage;
-  text: LocalizedText;
-  open: boolean;
-  onOpen: () => void;
-  onClose: () => void;
-  onChange: (words: string) => void;
-}) {
-  const tag = LANGUAGE_TAGS[language];
-  const shown = textIn(text, language);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const focusTrigger = useFocusNext((_to: 'trigger') => triggerRef.current);
-  const wasOpen = useRef(false);
+const STANDARD_CONSENT_OPTIONS = Object.entries(STARTING_CONSENT_BLOCKS) as readonly [
+  keyof typeof STARTING_CONSENT_BLOCKS,
+  (typeof STARTING_CONSENT_BLOCKS)[keyof typeof STARTING_CONSENT_BLOCKS],
+][];
 
-  useLayoutEffect(() => {
-    if (open && !wasOpen.current) {
-      document.getElementById(id)?.focus();
-    }
-    wasOpen.current = open;
-  }, [open, id]);
-
-  return (
-    <EditRow
-      ref={triggerRef}
-      label={label}
-      open={open}
-      onOpen={onOpen}
-      controls={<Button variant="text" onClick={() => { focusTrigger('trigger'); onClose(); }}>{S.actions.done}</Button>}
-    >
-      {open ? (
-        <TextField
-          id={id}
-          label={label}
-          voice="words"
-          lang={tag}
-          value={text[language] ?? ''}
-          onChange={onChange}
-        />
-      ) : (
-        <>
-          <Label className="block">{label}</Label>
-          {shown === null
-            ? <Gap lang="en">{S.consent.noText(language)}</Gap>
-            : <Verbatim as="span" lang={tag} size="prose" className="block text-ink-900">{shown}</Verbatim>}
-        </>
-      )}
-    </EditRow>
-  );
-}
-
-export function ConsentSection({ draft, change, canEdit, list, language, setLanguage, activeRow, onActiveRow }: Common & {
+export function ConsentSection({ draft, change, canEdit, language, setLanguage }: Common & {
   language: InterviewLanguage;
   setLanguage: (language: InterviewLanguage) => void;
-  activeRow: ConsentRow | null;
-  onActiveRow: (row: ConsentRow | null) => void;
 }) {
   const announce = useAnnounce();
+  const rootRef = useRef<HTMLElement>(null);
   const { consent } = draft;
-  const focus = list('consent');
   const tag = LANGUAGE_TAGS[language];
+  const focusClause = useFocusNext<number>((index) =>
+    rootRef.current?.querySelector<HTMLElement>(`[data-item-input="consent-${index}"]`),
+  );
 
   const addBlock = (text: LocalizedText) => {
+    const targetIndex = consent.blocks.length;
+    focusClause(targetIndex);
     change((d) => ({ ...d, consent: { ...d.consent, blocks: [...d.consent.blocks, { text }] } }));
-    focus.onActive(consent.blocks.length);
   };
 
   const toGuide = (index: number) => {
     const block = consent.blocks[index];
     const words = textIn(block.text, language) ?? draft.languages.map((l) => textIn(block.text, l)).find(Boolean) ?? '';
-    change((d) => ({
-      ...d,
-      consent: { ...d.consent, blocks: d.consent.blocks.filter((_, i) => i !== index) },
-      guide: [...d.guide, { id: freeId('question', d.guide), kind: 'question', text: words, probes: [] }],
-    }));
-    announce(`Moved to the guide as item ${draft.guide.length + 1}.`);
+    const insertedAt = beforeTrailingClosingIndex(draft.guide);
+    change((d) => {
+      const movedItem: GuideItem = { id: freeId('question', d.guide), kind: 'question', text: words, probes: [] };
+      return {
+        ...d,
+        consent: { ...d.consent, blocks: d.consent.blocks.filter((_, i) => i !== index) },
+        guide: insertGuideItems(d.guide, [movedItem], 'before-closing').guide,
+      };
+    });
+    announce(`Moved to the guide as item ${insertedAt + 1}.`);
   };
 
   return (
-    <section id="consent-page" aria-labelledby="consent-page-heading" className="space-y-4">
+    <section ref={rootRef} id="consent-page" aria-labelledby="consent-page-heading" className="space-y-4">
       <div>
         <h3 id="consent-page-heading" className="font-sans text-body font-semibold text-ink-900">
           {S.consent.title}
@@ -659,25 +877,21 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
       </div>
       <LanguageSwitch languages={draft.languages} value={language} onChange={setLanguage} />
       {canEdit ? (
-        <div className="space-y-1">
-          <ConsentTextRow
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField
             id="consent-label"
             label={S.consent.label}
-            language={language}
-            text={consent.label}
-            open={activeRow === 'consent-label'}
-            onOpen={() => onActiveRow('consent-label')}
-            onClose={() => onActiveRow(null)}
+            voice="words"
+            lang={tag}
+            value={consent.label[language] ?? ''}
             onChange={(words) => change((d) => ({ ...d, consent: { ...d.consent, label: withText(d.consent.label, language, words) } }))}
           />
-          <ConsentTextRow
+          <TextField
             id="consent-accept"
             label={S.consent.accept}
-            language={language}
-            text={consent.acceptLabel}
-            open={activeRow === 'consent-accept'}
-            onOpen={() => onActiveRow('consent-accept')}
-            onClose={() => onActiveRow(null)}
+            voice="words"
+            lang={tag}
+            value={consent.acceptLabel[language] ?? ''}
             onChange={(words) => change((d) => ({ ...d, consent: { ...d.consent, acceptLabel: withText(d.consent.acceptLabel, language, words) } }))}
           />
         </div>
@@ -688,7 +902,6 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
         items={consent.blocks}
         onChange={(blocks) => change((d) => ({ ...d, consent: { ...d.consent, blocks } }))}
         canEdit={canEdit}
-        {...focus}
         describe={(_block, index) => S.consent.block(index)}
         renderView={(block) => {
           const words = textIn(block.text, language);
@@ -696,12 +909,13 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
             ? <Gap lang="en">{S.consent.noText(language)}</Gap>
             : <Verbatim lang={tag} size="prose" className="whitespace-pre-wrap text-ink-900">{words}</Verbatim>;
         }}
-        renderEditor={({ item, update }) => (
+        renderEditor={({ item, index, update }) => (
           <TextArea
+            dataItemInput={`consent-${index}`}
             label={`${S.consent.blockField} (${languageName(language)})`}
             lang={tag}
             voice="words"
-            rows={3}
+            rows={2}
             value={item.text[language] ?? ''}
             onChange={(words) => update({ ...item, text: withText(item.text, language, words) })}
           />
@@ -709,17 +923,24 @@ export function ConsentSection({ draft, change, canEdit, list, language, setLang
         transfer={{ label: S.consent.toGuide, onTransfer: toGuide }}
       />
       {canEdit ? (
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-1">
-          <AddMenu
-            label={S.consent.add}
-            options={[
-              { label: S.consent.ownText, onSelect: () => addBlock({}) },
-              ...Object.values(STARTING_CONSENT_BLOCKS).map((start) => ({
-                label: start.title,
-                onSelect: () => addBlock(inLanguages(start.text, draft.languages)),
-              })),
-            ]}
-          />
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
+            <Button variant="quiet" onClick={() => addBlock({})}>
+              {S.consent.add}
+            </Button>
+            <Select
+              label={S.consent.standardLabel}
+              value=""
+              options={[
+                { value: '', label: S.consent.standardPlaceholder },
+                ...STANDARD_CONSENT_OPTIONS.map(([key, entry]) => ({ value: key, label: entry.title })),
+              ]}
+              onChange={(picked) => {
+                const found = STANDARD_CONSENT_OPTIONS.find(([key]) => key === picked)?.[1];
+                if (found) addBlock(inLanguages(found.text, draft.languages));
+              }}
+            />
+          </div>
           <div>
             <PasteTarget
               label={S.paste.consent}

@@ -37,6 +37,26 @@ describe('what a saved version and an interview protocol draft say differently',
     expect(protocolDifferences(withPrototype(true), withPrototype(true))).toEqual([]);
   });
 
+  it('names official thinking level changes on models.interview', () => {
+    const saved = upgradedProtocol();
+    const highEffort: Protocol = {
+      ...saved,
+      models: {
+        ...saved.models,
+        interview: { ...saved.models.interview, effort: 'xhigh' },
+      },
+      conversationReasoning: 'xhigh',
+    };
+    expect(protocolDifferences(saved, highEffort)).toEqual([{
+      section: 'Live AI interviewer',
+      voice: 'interface',
+      lang: undefined,
+      noun: undefined,
+      saved: [{ position: null, text: 'Interviewer thinking: Low' }],
+      draft: [{ position: null, text: 'Interviewer thinking: XHigh' }],
+    }]);
+  });
+
   it('ignores non-interview slice differences (study framing and analysis protocol) that saveInterviewProtocol preserves', () => {
     const saved = upgradedProtocol();
     const withOrthogonalEdits: Protocol = {

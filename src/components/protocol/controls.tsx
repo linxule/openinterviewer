@@ -1,7 +1,7 @@
 'use client';
 
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Choice, Field } from '@/components/ui';
+import { useLayoutEffect, useRef, useState, type KeyboardEventHandler } from 'react';
+import { Button, Choice, Field, useFocusNext } from '@/components/ui';
 import { languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import { S } from './strings';
 
@@ -9,11 +9,24 @@ import { S } from './strings';
  * A one-line field. `words` is text a participant reads (a page label, an
  * accept button): it keeps the serif while it is edited.
  */
-export function TextField({ id, label, value, onChange, hint, lang, voice = 'interface', mono = false }: {
+export function TextField({
+  id,
+  label,
+  value,
+  onChange,
+  onKeyDown,
+  dataItemInput,
+  hint,
+  lang,
+  voice = 'interface',
+  mono = false,
+}: {
   id?: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
+  dataItemInput?: string;
   hint?: string;
   lang?: string;
   voice?: 'interface' | 'words';
@@ -25,7 +38,9 @@ export function TextField({ id, label, value, onChange, hint, lang, voice = 'int
       <input
         lang={lang}
         value={value}
+        data-item-input={dataItemInput}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
         className={mono ? 'font-mono text-coord' : undefined}
       />
     </Field>
@@ -33,12 +48,25 @@ export function TextField({ id, label, value, onChange, hint, lang, voice = 'int
 }
 
 /** A text area that grows with its words. */
-export function TextArea({ id, label, hint, value, onChange, lang, voice = 'interface', rows = 2 }: {
+export function TextArea({
+  id,
+  label,
+  hint,
+  value,
+  onChange,
+  onKeyDown,
+  dataItemInput,
+  lang,
+  voice = 'interface',
+  rows = 2,
+}: {
   id?: string;
   label: string;
   hint?: string;
   value: string;
   onChange: (value: string) => void;
+  onKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
+  dataItemInput?: string;
   lang?: string;
   voice?: 'interface' | 'words';
   rows?: number;
@@ -49,7 +77,9 @@ export function TextArea({ id, label, hint, value, onChange, lang, voice = 'inte
         lang={lang}
         value={value}
         rows={rows}
+        data-item-input={dataItemInput}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
         className="field-sizing-content max-h-[36rem] resize-y"
       />
     </Field>
@@ -89,34 +119,7 @@ export function LanguageSwitch({ languages, value, onChange }: {
   );
 }
 
-/** A button that opens a short list of things to add, in place. */
-export function AddMenu({ label, options }: { label: string; options: readonly { label: string; onSelect: () => void }[] }) {
-  const [open, setOpen] = useState(false);
-  const menu = useId();
-  if (options.length === 1) {
-    return <Button variant="text" onClick={options[0].onSelect}>{label}</Button>;
-  }
-  return (
-    <div>
-      <Button variant="text" aria-expanded={open} aria-controls={menu} onClick={() => setOpen(!open)}>
-        {label}
-      </Button>
-      {open ? (
-        <ul id={menu} className="mt-1 max-w-measure pl-3">
-          {options.map((option) => (
-            <li key={option.label}>
-              <Button variant="text" className="text-body text-ink-900" onClick={() => { setOpen(false); option.onSelect(); }}>
-                {option.label}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-/** A place to paste text that `split` turns into rows, added to the end of a section. */
+/** A place to paste text that `split` turns into rows, added to a section. */
 export function PasteTarget({ label, hint, split, onAdd, voice = 'interface', lang }: {
   label: string;
   hint: string;
@@ -128,19 +131,44 @@ export function PasteTarget({ label, hint, split, onAdd, voice = 'interface', la
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const box = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const focusTrigger = useFocusNext<'trigger'>(() => triggerRef.current);
+
   useLayoutEffect(() => { if (open) box.current?.querySelector('textarea')?.focus(); }, [open]);
-  if (!open) return <Button variant="text" onClick={() => setOpen(true)}>{label}</Button>;
+
+  if (!open) {
+    return (
+      <Button ref={triggerRef} variant="text" onClick={() => setOpen(true)}>
+        {label}
+      </Button>
+    );
+  }
   const pieces = split(text);
+  const close = () => {
+    focusTrigger('trigger');
+    setText('');
+    setOpen(false);
+  };
   return (
-    <div ref={box} className="w-full space-y-2 pl-3">
+    <div
+      ref={box}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        close();
+      }}
+      className="w-full space-y-2 pl-3"
+    >
       <Field label={label} hint={hint} voice={voice}>
         <textarea lang={lang} value={text} rows={6} onChange={(event) => setText(event.target.value)} className="field-sizing-content max-h-[36rem] resize-y" />
       </Field>
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={pieces.length === 0} onClick={() => { onAdd(pieces); setText(''); setOpen(false); }}>
+        <Button variant="primary" disabled={pieces.length === 0} onClick={() => { onAdd(pieces); close(); }}>
           {S.paste.add}
         </Button>
-        <Button onClick={() => { setText(''); setOpen(false); }}>{S.paste.cancel}</Button>
+        <Button onClick={close}>{S.paste.cancel}</Button>
       </div>
     </div>
   );

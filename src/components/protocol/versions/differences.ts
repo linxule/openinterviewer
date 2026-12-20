@@ -6,6 +6,7 @@
 
 import { languageName, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { GuideItem, LocalizedText, Protocol } from '@/lib/protocol/types';
+import { INTERVIEW_DEFAULT_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
 import { modelName } from '../Models';
 import { optionWords, S } from '../strings';
 
@@ -90,7 +91,7 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
       section: S.interviewerStage.title,
       lines: [
         S.models.one.interview(`${modelName(protocol.models.interview)} (${protocol.models.interview.model})`),
-        `${s.reasoning}: ${optionWords(s.reasoningLevel[protocol.conversationReasoning])}`,
+        `${s.reasoning}: ${REASONING_EFFORT_LABELS[protocol.models.interview.effort ?? protocol.conversationReasoning ?? INTERVIEW_DEFAULT_EFFORT]}`,
       ],
       position: unlisted,
     },

@@ -1,9 +1,8 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Block, BlockList as BlockChrome, Button } from '@/components/ui';
+import { useRef, useState, type ReactNode } from 'react';
+import { BlockList as BlockChrome, Button, useAnnounce, useFocusNext } from '@/components/ui';
 import { S } from './strings';
-import { useAnnounce } from '@/components/ui';
 
 export interface BlockListProps<T> {
   /** Unique on the page; names the list's elements. */
@@ -12,30 +11,58 @@ export interface BlockListProps<T> {
   items: readonly T[];
   onChange: (next: T[]) => void;
   canEdit: boolean;
-  /** The open row; at most one row on the page has controls. */
-  active: number | null;
-  onActive: (index: number | null) => void;
+  /** Stable item key when items carry their own identity across insertions (e.g. guide item id). */
+  getKey?: (item: T, index: number) => string;
   /** How a row is named in controls and announcements, e.g. "consent block 3". */
   describe: (item: T, index: number) => string;
+  /** Read-only view rendered when `canEdit` is false (Law 6). */
   renderView: (item: T, index: number) => ReactNode;
-  renderEditor: (row: { item: T; index: number; update: (next: T) => void }) => ReactNode;
+  /** Direct inline editor rendered in place when `canEdit` is true (Law 7). */
+  renderEditor: (row: {
+    item: T;
+    index: number;
+    focused: boolean;
+    update: (next: T) => void;
+  }) => ReactNode;
+  /** Optional inline controls rendered beside Move up / Move down / Remove for the active row. */
+  renderControls?: (row: {
+    item: T;
+    index: number;
+    update: (next: T) => void;
+  }) => ReactNode;
   /** Moves a row to another section in one action; the parent places it there. */
   transfer?: { label: string; onTransfer: (index: number) => void };
   /** False when the list must keep the rows it has, such as a study's last language. */
   canRemove?: boolean;
+  /** Keep row controls visible on every row (for non-input rows such as offered languages). */
+  alwaysShowControls?: boolean;
 }
 
-type FocusTarget = 'open' | 'row' | 'up' | 'down' | 'field' | 'undo';
+type FocusRequest =
+  | { kind: 'control'; index: number; target: 'up' | 'down' }
+  | { kind: 'entry'; index: number }
+  | { kind: 'undo' };
 
 let nextKey = 0;
 const newKey = () => `row-${++nextKey}`;
 
+function findRowEntry(list: HTMLElement | null, index: number): HTMLElement | null {
+  const row = list?.querySelector<HTMLElement>(`li[data-index="${index}"]`);
+  if (!row) return null;
+  return (
+    row.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea, [data-focus="field"] select')
+    ?? row.querySelector<HTMLElement>('button')
+    ?? row.querySelector<HTMLElement>('[data-focus="row"]')
+  );
+}
+
 /**
- * The one ordered-list editor, drawn with the system's `BlockList` and `Block`:
- * every row shows its words; the open row has a field and its controls. Moving
- * keeps focus on the moved row and announces where it went; a removed row can
- * be brought back with Undo until the next change to the list. There is no
- * dragging: buttons work the same for keyboard, touch and screen readers.
+ * Direct ordered-list editor (`SYSTEM.md` Law 6 & Law 7): when `canEdit` is
+ * true, every row is directly editable in place with zero nested `Change` or
+ * `Done` buttons, and `Move up · Move down · Remove` appear for the focused
+ * row. When `canEdit` is false, rows render as read-only prose with zero
+ * controls. Moving and removing preserve deterministic keyboard focus via
+ * `useFocusNext` and offer one-step `Undo`.
  */
 export function BlockList<T>({
   name,
@@ -43,50 +70,50 @@ export function BlockList<T>({
   items,
   onChange,
   canEdit,
-  active,
-  onActive,
+  getKey,
   describe,
   renderView,
   renderEditor,
+  renderControls,
   transfer,
   canRemove = true,
+  alwaysShowControls = false,
 }: BlockListProps<T>) {
   const announce = useAnnounce();
   const root = useRef<HTMLDivElement>(null);
-  // React keys follow a row through moves, so an open editor keeps its element.
-  // A list replaced from outside (paste, a restored draft) gets new keys.
+  const pointerInControls = useRef(false);
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+
+  // Generated keys follow positional rows through moves and edits when items lack an explicit id.
   const [tracked, setTracked] = useState(() => ({ items, keys: items.map(newKey) }));
   let keys = tracked.keys;
-  if (items !== tracked.items) {
+  if (!getKey && items !== tracked.items) {
     keys = items.map(newKey);
     setTracked({ items, keys });
   }
+
   const [removed, setRemoved] = useState<{ item: T; index: number; key: string; after: readonly T[] } | null>(null);
   const undoable = removed !== null && removed.after === items ? removed : null;
 
-  const pendingFocus = useRef<{ index: number; target: FocusTarget } | null>(null);
-  // Null at first, so a list that mounts with a row to open (a section opened by "Show me") focuses it.
-  const previousActive = useRef<number | null>(null);
-
-  useLayoutEffect(() => {
+  const focusNext = useFocusNext<FocusRequest>((request) => {
     const list = root.current;
-    const find = (index: number, target: FocusTarget) =>
-      target === 'undo'
-        ? list?.querySelector<HTMLElement>('[data-focus="undo"]')
-        : list?.querySelector<HTMLElement>(`li[data-index="${index}"] [data-focus="${target}"]`);
-    const pending = pendingFocus.current;
-    pendingFocus.current = null;
-    if (pending) {
-      (find(pending.index, pending.target) ?? find(pending.index, 'row') ?? find(pending.index, 'open') ?? find(0, 'undo'))?.focus();
-    } else if (active !== null && active !== previousActive.current) {
-      const region = find(active, 'field');
-      (region?.querySelector<HTMLElement>('input, textarea, select') ?? find(active, 'row'))?.focus();
+    if (!list) return null;
+    if (request.kind === 'undo') {
+      return list.querySelector<HTMLElement>('[data-focus="undo"]');
     }
-    previousActive.current = active;
+    if (request.kind === 'control') {
+      return (
+        list.querySelector<HTMLElement>(`li[data-index="${request.index}"] [data-focus="${request.target}"]`)
+        ?? findRowEntry(list, request.index)
+      );
+    }
+    return findRowEntry(list, request.index) ?? list.querySelector<HTMLElement>('[data-focus="undo"]');
   });
 
   const emit = (next: T[], nextKeys: string[]) => {
-    setTracked({ items: next, keys: nextKeys });
+    if (!getKey) {
+      setTracked({ items: next, keys: nextKeys });
+    }
     onChange(next);
   };
 
@@ -94,25 +121,32 @@ export function BlockList<T>({
     const next = [...items];
     const nextKeys = [...keys];
     [next[index], next[to]] = [next[to], next[index]];
-    [nextKeys[index], nextKeys[to]] = [nextKeys[to], nextKeys[index]];
+    if (!getKey) {
+      [nextKeys[index], nextKeys[to]] = [nextKeys[to], nextKeys[index]];
+    }
     const control = to < index ? 'up' : 'down';
     const stillThere = control === 'up' ? to > 0 : to < next.length - 1;
-    pendingFocus.current = { index: to, target: stillThere ? control : 'row' };
+    setFocusedIndex(to);
+    focusNext(stillThere ? { kind: 'control', index: to, target: control } : { kind: 'entry', index: to });
     emit(next, nextKeys);
-    onActive(to);
     announce(S.list.moved(to, next.length));
   };
 
   const remove = (index: number) => {
     const what = describe(items[index], index);
     const next = items.filter((_, i) => i !== index);
-    const nextKeys = keys.filter((_, i) => i !== index);
-    setRemoved({ item: items[index], index, key: keys[index], after: next });
-    pendingFocus.current = next.length === 0
-      ? { index: 0, target: 'undo' }
-      : { index: Math.min(index, next.length - 1), target: 'open' };
+    const nextKeys = getKey ? [] : keys.filter((_, i) => i !== index);
+    const rowKey = getKey ? getKey(items[index], index) : keys[index];
+    setRemoved({ item: items[index], index, key: rowKey, after: next });
+    if (next.length === 0) {
+      setFocusedIndex(null);
+      focusNext({ kind: 'undo' });
+    } else {
+      const targetIndex = Math.min(index, next.length - 1);
+      setFocusedIndex(targetIndex);
+      focusNext({ kind: 'entry', index: targetIndex });
+    }
     emit(next, nextKeys);
-    onActive(null);
     announce(S.list.removedAnnounce(what));
   };
 
@@ -121,73 +155,142 @@ export function BlockList<T>({
     const next = [...items];
     const nextKeys = [...keys];
     next.splice(undoable.index, 0, undoable.item);
-    nextKeys.splice(undoable.index, 0, undoable.key);
+    if (!getKey) {
+      nextKeys.splice(undoable.index, 0, undoable.key);
+    }
+    const restoredIndex = undoable.index;
     setRemoved(null);
-    pendingFocus.current = { index: undoable.index, target: 'open' };
+    setFocusedIndex(restoredIndex);
+    focusNext({ kind: 'entry', index: restoredIndex });
     emit(next, nextKeys);
     announce(S.list.restored);
   };
 
   const update = (index: number, item: T) => {
+    setFocusedIndex(index);
     const next = [...items];
     next[index] = item;
     emit(next, keys);
-  };
-
-  const close = (index: number) => {
-    pendingFocus.current = { index, target: 'open' };
-    onActive(null);
   };
 
   return (
     <div ref={root} data-list={name}>
       <BlockChrome label={label}>
         {items.map((item, index) => {
-          const open = canEdit && active === index;
+          const rowKey = getKey ? getKey(item, index) : keys[index];
+          if (!canEdit) {
+            return (
+              <li key={rowKey} data-index={index} className="flex gap-2 py-3">
+                <span className="w-7 shrink-0 pt-px font-sans text-body font-bold tabular-nums text-ink-900">
+                  {index + 1}
+                </span>
+                <div className="min-w-0 flex-1">{renderView(item, index)}</div>
+              </li>
+            );
+          }
+
+          const focused = focusedIndex === index;
+          const showControls = alwaysShowControls || focused;
           const what = describe(item, index);
+          const extra = showControls ? renderControls?.({ item, index, update: (next) => update(index, next) }) : null;
+          const hasRowActions = index > 0 || index < items.length - 1 || canRemove || Boolean(transfer) || Boolean(extra);
+
           return (
-            <Block
-              key={keys[index]}
-              position={index + 1}
-              count={items.length}
-              open={open}
-              onOpen={canEdit ? () => onActive(index) : undefined}
-              controls={open ? (
-                <>
-                  {index > 0 ? (
-                    <Button variant="text" data-focus="up" aria-label={S.list.moveControl('up', what)} onClick={() => move(index, index - 1)}>
-                      {S.actions.moveUp}
-                    </Button>
-                  ) : null}
-                  {index < items.length - 1 ? (
-                    <Button variant="text" data-focus="down" aria-label={S.list.moveControl('down', what)} onClick={() => move(index, index + 1)}>
-                      {S.actions.moveDown}
-                    </Button>
-                  ) : null}
-                  {canRemove ? (
-                    <Button variant="text" aria-label={S.list.removeControl(what)} onClick={() => remove(index)}>
-                      {S.actions.remove}
-                    </Button>
-                  ) : null}
-                  {transfer ? (
-                    <Button
-                      variant="text"
-                      aria-label={`${transfer.label}, ${what}`}
-                      onClick={() => {
-                        pendingFocus.current = { index: Math.min(index, items.length - 2), target: 'open' };
-                        onActive(null);
-                        transfer.onTransfer(index);
-                      }}
-                    >
-                      {transfer.label}
-                    </Button>
-                  ) : null}
-                  <Button variant="text" className="ml-auto" onClick={() => close(index)}>{S.actions.done}</Button>
-                </>
-              ) : undefined}
+            <li
+              key={rowKey}
+              data-index={index}
+              onFocusCapture={() => setFocusedIndex(index)}
+              onBlurCapture={(event) => {
+                const nextTarget = event.relatedTarget as Node | null;
+                if (nextTarget && event.currentTarget.contains(nextTarget)) return;
+                if (!nextTarget && pointerInControls.current) return;
+                setFocusedIndex((current) => (current === index ? null : current));
+              }}
+              className="border-l-2 border-transparent py-2.5 pl-3 transition-colors focus-within:border-l-[6px] focus-within:border-ink-900 focus-within:pl-2"
             >
-              {open ? renderEditor({ item, index, update: (next) => update(index, next) }) : renderView(item, index)}
-            </Block>
+              <div className="flex gap-2">
+                <span
+                  data-focus="row"
+                  tabIndex={-1}
+                  className="w-7 shrink-0 pt-2 font-sans text-body font-bold tabular-nums text-ink-900"
+                >
+                  {index + 1}
+                </span>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div data-focus="field">
+                    {renderEditor({
+                      item,
+                      index,
+                      focused,
+                      update: (next) => update(index, next),
+                    })}
+                  </div>
+                  {showControls && hasRowActions ? (
+                    <div
+                      onMouseDownCapture={() => {
+                        pointerInControls.current = true;
+                      }}
+                      onMouseUpCapture={() => {
+                        pointerInControls.current = false;
+                      }}
+                      onClickCapture={() => {
+                        pointerInControls.current = false;
+                      }}
+                      className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
+                    >
+                      {extra}
+                      {index > 0 ? (
+                        <Button
+                          variant="text"
+                          data-focus="up"
+                          aria-label={S.list.moveControl('up', what)}
+                          onClick={() => move(index, index - 1)}
+                        >
+                          {S.actions.moveUp}
+                        </Button>
+                      ) : null}
+                      {index < items.length - 1 ? (
+                        <Button
+                          variant="text"
+                          data-focus="down"
+                          aria-label={S.list.moveControl('down', what)}
+                          onClick={() => move(index, index + 1)}
+                        >
+                          {S.actions.moveDown}
+                        </Button>
+                      ) : null}
+                      {canRemove ? (
+                        <Button
+                          variant="text"
+                          aria-label={S.list.removeControl(what)}
+                          onClick={() => remove(index)}
+                        >
+                          {S.actions.remove}
+                        </Button>
+                      ) : null}
+                      {transfer ? (
+                        <Button
+                          variant="text"
+                          aria-label={`${transfer.label}, ${what}`}
+                          onClick={() => {
+                            if (items.length > 1) {
+                              const nextIdx = Math.min(index, items.length - 2);
+                              setFocusedIndex(nextIdx);
+                              focusNext({ kind: 'entry', index: nextIdx });
+                            } else {
+                              setFocusedIndex(null);
+                            }
+                            transfer.onTransfer(index);
+                          }}
+                        >
+                          {transfer.label}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </li>
           );
         })}
       </BlockChrome>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useProvidedPorts } from '@/components/shell/ports';
 import {
   ActionBar,
   Announcer,
@@ -23,7 +24,9 @@ import {
 } from '@/lib/protocol/slices';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
+import { fetchProviderCatalog, type ProviderCatalog } from '@/lib/providers/catalogTypes';
 import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
+import { liveResearcherPorts } from '@/services/researcherRpc';
 import {
   clearDraft,
   clearSavedTabDrafts,
@@ -38,7 +41,7 @@ import {
 } from './draftStore';
 import { PracticeInterview } from './PracticeInterview';
 import { requestPracticeSpeech, requestPracticeTurn, type RequestPracticeSpeech, type RequestPracticeTurn } from './practiceApi';
-import { ProtocolDocument, useDocumentState, type ConsentRow, type DocumentState, type StageId } from './ProtocolDocument';
+import { ProtocolDocument, useDocumentState, type DocumentState, type StageId } from './ProtocolDocument';
 import { FramingContext, type Change } from './sections';
 import {
   fetchStudyStimulus,
@@ -78,6 +81,8 @@ export interface ProtocolPlaceProps {
   requestSpeech?: RequestPracticeSpeech;
   uploadStimulus?: UploadStudyStimulus;
   readStimulus?: ReadStudyStimulus;
+  /** Optional provider `/models` catalog loader; defaults to `fetchProviderCatalog` in a live workspace only. */
+  loadCatalog?: () => Promise<ProviderCatalog | null>;
   /** This tab's storage for the draft; sessionStorage when omitted. Two tabs never share it. */
   drafts?: Storage | null;
 }
@@ -143,25 +148,31 @@ function problemLanguage(problem: ProtocolProblem): { section: 'consent' | 'than
 
 function findListEditor(list: string, index: number): HTMLElement | null {
   const row = document.querySelector<HTMLElement>(`[data-list="${list}"] li[data-index="${index}"]`);
-  return row?.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea, [data-focus="field"] select')
+  return (
+    row?.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea, [data-focus="field"] select')
+    ?? row?.querySelector<HTMLElement>('button')
     ?? row?.querySelector<HTMLElement>('[data-focus="row"]')
-    ?? null;
+    ?? null
+  );
 }
 
 function findFieldTarget(id: string): HTMLElement | null {
-  if (id === 'interviewer-model-change') {
+  if (id === 'interviewer-model') {
     return (
       document.getElementById('interviewer-model-id')
-      ?? document.getElementById('interviewer-model-change')
+      ?? document.getElementById('interviewer-model')
       ?? document.getElementById('interviewer-heading')
     );
+  }
+  if (id === 'interviewer-effort') {
+    return document.getElementById('interviewer-effort') ?? document.getElementById('interviewer-heading');
   }
   return document.getElementById(id);
 }
 
 type ProblemDestination = {
   stage?: StageId;
-  target: { list: string; index: number } | { row: ConsentRow } | { field: string };
+  target: { list: string; index: number } | { field: string };
 };
 
 /** Where a validation problem lives across the 5 progressive stages. */
@@ -189,10 +200,13 @@ function problemTarget(problem: ProtocolProblem, languageCount: number): Problem
     return { stage: 'interviewer', target: { list: 'instructions', index: second } };
   }
   if (head === 'models') {
-    return { stage: 'interviewer', target: { field: 'interviewer-model-change' } };
+    return {
+      stage: 'interviewer',
+      target: { field: third === 'effort' ? 'interviewer-effort' : 'interviewer-model' },
+    };
   }
   if (head === 'conversationReasoning') {
-    return { stage: 'interviewer', target: { field: 'interviewer-heading' } };
+    return { stage: 'interviewer', target: { field: 'interviewer-effort' } };
   }
   if (head === 'languages') {
     return {
@@ -203,8 +217,8 @@ function problemTarget(problem: ProtocolProblem, languageCount: number): Problem
   if (head === 'consent' && second === 'blocks' && typeof third === 'number') {
     return { stage: 'consent', target: { list: 'consent', index: third } };
   }
-  if (head === 'consent' && second === 'label') return { stage: 'consent', target: { row: 'consent-label' } };
-  if (head === 'consent' && second === 'acceptLabel') return { stage: 'consent', target: { row: 'consent-accept' } };
+  if (head === 'consent' && second === 'label') return { stage: 'consent', target: { field: 'consent-label' } };
+  if (head === 'consent' && second === 'acceptLabel') return { stage: 'consent', target: { field: 'consent-accept' } };
   if (head === 'thankYou') return { stage: 'consent', target: { field: 'thank-you-text' } };
   if (head === 'researcherContact') return { stage: 'consent', target: { field: 'researcher-contact' } };
   if (head === 'voice' || head === 'interviewerVoice' || head === 'unfinished') {
@@ -267,10 +281,12 @@ function Place({
   requestSpeech = requestPracticeSpeech,
   uploadStimulus = uploadStudyStimulus,
   readStimulus = fetchStudyStimulus,
+  loadCatalog,
   drafts,
 }: ProtocolPlaceProps) {
   const { studyId, role } = frame;
   const canEdit = role !== 'read';
+  const providedPorts = useProvidedPorts();
   const headerTryRef = useRef<HTMLButtonElement>(null);
   const stageTryRef = useRef<HTMLButtonElement>(null);
   const focusTarget = useFocusNext<{ kind: 'field'; id: string } | { kind: 'list'; list: string; index: number }>((target) =>
@@ -294,6 +310,7 @@ function Place({
     draftRef.current = draft;
   }, [draft]);
   const documentState = useDocumentState(base.protocol);
+  const [catalog, setCatalog] = useState<ProviderCatalog | null>(null);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [kept, setKept] = useState<boolean | null>(null);
@@ -310,6 +327,30 @@ function Place({
         : [],
     ),
   );
+
+  // Fetch official provider `/models` capabilities only in a live workspace (or when an explicit `loadCatalog` is passed),
+  // skipping `/dev/shell`, `/dev/protocol`, and memory-port tests so no background network chatter occurs.
+  useEffect(() => {
+    if (!canEdit || viewing !== null) return;
+    const loader =
+      loadCatalog
+      ?? (providedPorts === null && port === liveResearcherPorts.protocol
+        ? fetchProviderCatalog
+        : null);
+    if (!loader) return;
+    let active = true;
+    void loader()
+      .then((loaded) => {
+        if (active && loaded) setCatalog(loaded);
+      })
+      .catch(() => {
+        // Static SDK_PROVIDER_EFFORTS fallback remains active.
+      });
+    return () => {
+      active = false;
+    };
+  }, [canEdit, loadCatalog, port, providedPorts, viewing]);
+
   const uploadAndRememberStimulus = useCallback<UploadStudyStimulus>(async (targetStudyId, html) => {
     const reply = await uploadStimulus(targetStudyId, html);
     if (reply.status === 'stored') {
@@ -474,22 +515,14 @@ function Place({
     }
     const found = problemTarget(problem, draft.languages.length);
     if (!found) return;
-    if (found.stage && !state.opened.has(found.stage)) {
-      state.setOpened(new Set([...state.opened, found.stage]));
+    if (found.stage && state.openStage !== found.stage) {
+      state.setOpenStage(found.stage);
       willRender = true;
     }
     const { target } = found;
     if ('list' in target) {
-      const alreadyOpen = state.active !== null && 'list' in state.active
-        && state.active.list === target.list && state.active.index === target.index;
-      if (!alreadyOpen) state.setActive(target);
-      else if (willRender) focusTarget({ kind: 'list', list: target.list, index: target.index });
+      if (willRender) focusTarget({ kind: 'list', list: target.list, index: target.index });
       else findListEditor(target.list, target.index)?.focus();
-    } else if ('row' in target) {
-      const alreadyOpen = state.active !== null && 'row' in state.active && state.active.row === target.row;
-      if (!alreadyOpen) state.setActive(target);
-      else if (willRender) focusTarget({ kind: 'field', id: target.row });
-      else document.getElementById(target.row)?.focus();
     } else if (willRender) {
       focusTarget({ kind: 'field', id: target.field });
     } else {
@@ -518,7 +551,6 @@ function Place({
     setDraft(serverProtocol);
     setNotice(null);
     setKept(null);
-    documentState.setActive(null);
     setSavedMessage(S.save.discarded);
     if (pendingCreatedRefresh.current) {
       pendingCreatedRefresh.current = false;
@@ -566,6 +598,7 @@ function Place({
     } else {
       setDraft(protocol);
       setKept(null);
+      documentState.setOpenStage(null);
       setSavedMessage(S.save.saved(number));
     }
     refresh?.();
@@ -858,7 +891,7 @@ function Place({
     setDraft(current.protocol);
     setNotice(null);
     setKept(null);
-    documentState.setActive(null);
+    documentState.setOpenStage(null);
     setSavedMessage(S.save.usingSaved(current.revision));
     refresh?.();
   };
@@ -976,9 +1009,11 @@ function Place({
               studyStored={studyStored}
               draftResetEpoch={draftResetEpoch}
               draft={draft}
+              saved={base.protocol}
               change={change}
               canEdit={canEdit}
               state={documentState}
+              catalog={catalog}
               onTry={canEdit ? () => tryIt('stage') : undefined}
               stageTryRef={stageTryRef}
               uploadStimulus={uploadAndRememberStimulus}

@@ -56,18 +56,20 @@ export const S = {
   },
 
   list: {
-    position: (index: number, count: number) => `${index + 1} of ${count}`,
     moved: (index: number, count: number) => `Moved to position ${index + 1} of ${count}.`,
     removed: (what: string) => `Removed ${what}.`,
     removedAnnounce: (what: string) => `Removed ${what}. Undo brings it back.`,
     moveControl: (direction: 'up' | 'down', what: string) => `${direction === 'up' ? 'Move up' : 'Move down'}, ${what}`,
     removeControl: (what: string) => `Remove, ${what}`,
-    open: (what: string) => `Edit ${what}`,
     restored: 'Brought back.',
   },
 
   models: {
     title: 'Interviewer model',
+    thinking: 'Thinking',
+    thinkingSummary: (label: string) => `Thinking: ${label}`,
+    shortcutModel: (model: string) => `Interviewer model: ${model}`,
+    shortcutThinking: (label: string) => `Interviewer thinking: ${label}`,
     one: {
       interview: (label: string) => `The interviewer uses ${label}.`,
       reading: (label: string) => `Reading each interview uses ${label}.`,
@@ -77,7 +79,7 @@ export const S = {
     chooseFor: {
       interview: 'Interviewer model',
     },
-    change: 'Change',
+    custom: 'Custom model ID…',
     other: 'A model not listed',
     otherProvider: 'Service',
     otherId: 'Model identifier',
@@ -98,8 +100,9 @@ export const S = {
     block: (index: number) => `consent block ${index + 1}`,
     blockField: 'Block text',
     noText: (language: InterviewLanguage) => `No ${languageName(language)} text yet`,
-    add: 'Add a block',
-    ownText: 'Your own text',
+    add: '+ Add clause',
+    standardLabel: 'Standard clause',
+    standardPlaceholder: 'Add standard clause…',
     toGuide: 'Move to the guide',
     preview: 'What a participant reads',
     showPreview: 'Show what a participant reads',
@@ -130,6 +133,8 @@ export const S = {
     kindField: 'Kind',
     textField: 'What to ask',
     aspectTextField: 'What to explore',
+    openingTextField: 'Opening',
+    closingTextField: 'Closing',
     probesField: 'Probes',
     oneLine: 'One per line.',
     probes: 'Probes',
@@ -138,7 +143,11 @@ export const S = {
     profileRequired: 'Ask before the interview ends',
     profileOptions: 'Answer options',
     profileOptionsHint: 'One per line. Leave empty for an open answer.',
-    add: 'Add to the guide',
+    addQuestion: '+ Add question',
+    addAspect: 'Aspect',
+    addProfile: 'Background field',
+    addOpening: 'Opening',
+    addClosing: 'Closing',
     toConsent: 'Move to the consent page',
   },
 
@@ -148,7 +157,6 @@ export const S = {
       `Each paragraph becomes a block, in ${languageName(language)}, in the order you pasted. Nothing is reworded.`,
     guide: 'Paste your interview guide',
     guideHint: 'Each line becomes a question, in the order you pasted. Nothing is reworded.',
-    field: 'Text to paste',
     add: 'Add to this section',
     cancel: 'Cancel',
     addedConsent: (count: number) => `Added ${plural(count, 'block', 'blocks')} to the consent page.`,
@@ -167,8 +175,9 @@ export const S = {
     block: (index: number) => `instruction ${index + 1}`,
     titleField: 'Title',
     textField: 'Instruction',
-    add: 'Add instructions',
-    ownText: 'Your own instruction',
+    add: '+ Add instruction',
+    starterLabel: 'Starter instruction',
+    starterPlaceholder: 'Add starter instruction…',
   },
 
   thankYou: {
@@ -183,9 +192,6 @@ export const S = {
   },
 
   about: {
-    title: 'About this study',
-    name: 'Study name',
-    color: 'Color',
     researchQuestion: 'Research question',
     description: 'Description',
     topics: 'Topics',
@@ -228,41 +234,17 @@ export const S = {
     observeState: { on: 'On', off: 'Off' },
   },
 
-  codebook: {
-    title: 'Codebook',
-  },
-
   voiceStage: {
     title: 'Voice and unfinished interviews',
     intro: 'How participants and the interviewer speak, and what happens when someone stops before the end.',
   },
 
   settings: {
-    title: 'Settings',
     languages: 'Languages',
     languagesIntro: 'The languages a participant can choose. The first is where the page opens.',
-    language: (index: number) => `language ${index + 1}`,
-    addLanguage: 'Add a language',
     chooseLanguage: 'Language to add',
+    addTranslationPlaceholder: 'Add translation…',
     reasoning: 'Interviewer thinking',
-    reasoningLevel: {
-      none: { label: 'None', description: 'No thinking before replying' },
-      minimal: { label: 'Minimal', description: 'Minimal thinking before replying' },
-      low: { label: 'Briefly', description: 'Quicker replies' },
-      medium: { label: 'Longer', description: 'Slower, more considered replies' },
-      high: { label: 'High', description: 'Deep thinking before replying' },
-      xhigh: { label: 'XHigh', description: 'Extra-high thinking before replying' },
-      max: { label: 'Max', description: 'Maximum thinking before replying' },
-    },
-    reasoningShort: {
-      none: 'no thinking',
-      minimal: 'minimal thinking',
-      low: 'brief thinking',
-      medium: 'longer thinking',
-      high: 'high thinking',
-      xhigh: 'xhigh thinking',
-      max: 'max thinking',
-    },
     voice: 'Speaking instead of typing',
     voiceShort: {
       off: 'participants type',

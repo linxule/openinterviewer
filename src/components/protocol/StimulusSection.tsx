@@ -109,6 +109,7 @@ export interface StimulusSectionProps {
   draft: Protocol;
   change: Change;
   canEdit: boolean;
+  dirty?: boolean;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -128,6 +129,7 @@ export function StimulusSection({
   draft,
   change,
   canEdit,
+  dirty = false,
   open,
   onOpen,
   onClose,
@@ -384,6 +386,7 @@ export function StimulusSection({
       continueLabel={S.actions.continue}
       headingRef={headingRef}
       summary={summary}
+      dirty={dirty}
       canEdit
     >
       <Choice
