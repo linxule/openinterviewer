@@ -5,7 +5,7 @@ import { createDevAccessJwks } from '@/lib/accessDevJwks';
 import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { createZipStream } from '@/lib/export/zipStream';
 import { MAX_DOCX_BYTES } from '@/lib/import/docx';
-import { importInterviewBatch, MAX_BATCH_IMPORT_ITEMS } from '@/lib/mcp/importBatch';
+import { importInterviewBatch, MAX_BATCH_DOCX_XML_BYTES, MAX_BATCH_IMPORT_ITEMS } from '@/lib/mcp/importBatch';
 import { MAX_RESULT_BYTES } from '@/lib/mcp/limits';
 import { resolveResearcherActor } from '@/lib/researcherActor';
 import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
@@ -858,4 +858,113 @@ it('rejects opaque docxBase64 speakers, bad base64, corrupt docx, oversize docx,
   expect(writes).toEqual([]);
   expect(ws.methods()).not.toContain('importInterview');
   expect(ws.methods()).not.toContain('importInterviewV8');
+});
+
+it('enforces the aggregate 16 MiB batch docx XML cap and stops upfront validation when aborted or past deadline (#13)', async () => {
+  const writes: string[] = [];
+  const methods = {
+    importInterview: async (input: ImportInterviewInput): Promise<ImportInterviewReply> => {
+      writes.push(input.idempotencyKey);
+      return { status: 'imported', interview: makeInterviewItem(input.studyId, 1, null), replayed: false };
+    },
+  };
+
+  // Three highly-compressible deflated .docx files (~6 MiB uncompressed XML each -> 18 MiB > 16 MiB batch budget).
+  // Each file is under the 8 MiB single-file limit, so item 2 must fail on the aggregate batch budget.
+  expect(MAX_BATCH_DOCX_XML_BYTES).toBe(16 * 1024 * 1024);
+  const sixMibPadding = ' '.repeat(6 * 1024 * 1024);
+  const sixMibDocxBase64 = await buildDocxBase64(
+    wordParagraph('Interviewer: Short question?')
+    + wordParagraph('Participant: Short answer.')
+    + `<!--${sixMibPadding}-->`,
+  );
+
+  const overBudget = await importInterviewBatch(methods, ADA, {
+    studyId: 'study-1',
+    language: 'en',
+    items: [
+      { idempotencyKey: 'xml-budget-0', docxBase64: sixMibDocxBase64 },
+      { idempotencyKey: 'xml-budget-1', docxBase64: sixMibDocxBase64 },
+      { idempotencyKey: 'xml-budget-2', docxBase64: sixMibDocxBase64 },
+    ],
+  });
+  expect(overBudget).toEqual({
+    status: 'invalid-items',
+    errors: [
+      {
+        index: 2,
+        idempotencyKey: 'xml-budget-2',
+        sourceLabel: null,
+        reason: 'invalid-format',
+        error: expect.stringContaining('uncompressed size limit'),
+      },
+    ],
+  });
+  expect(writes).toEqual([]);
+
+  // Already-aborted signal skips upfront docx decompression/validation immediately without returning invalid-items
+  // even when later items contain corrupt base64.
+  const aborted = new AbortController();
+  aborted.abort();
+  const skippedCorrupt = await importInterviewBatch(
+    methods,
+    ADA,
+    {
+      studyId: 'study-1',
+      language: 'en',
+      items: [
+        { idempotencyKey: 'aborted-0', docxBase64: 'not valid base64!!!' },
+        { idempotencyKey: 'aborted-1', docxBase64: 'also invalid!!!' },
+      ],
+    },
+    { signal: aborted.signal },
+  );
+  expect(skippedCorrupt).toEqual({
+    status: 'completed',
+    importedCount: 0,
+    replayedCount: 0,
+    failedCount: 2,
+    results: [
+      { index: 0, idempotencyKey: 'aborted-0', status: 'skipped' },
+      { index: 1, idempotencyKey: 'aborted-1', status: 'skipped' },
+    ],
+  });
+  expect(writes).toEqual([]);
+});
+
+it('preserves authoritative table speaker boundaries when a docxBase64 cell quotes a speaker-like line (#6)', async () => {
+  const recorded: ImportInterviewInput[] = [];
+  const handleImport = (input: ImportInterviewInput): ImportInterviewReply => {
+    recorded.push(input);
+    return { status: 'imported', interview: makeInterviewItem(input.studyId, 1, input.sourceLabel ?? null), replayed: false };
+  };
+  ws.reset({
+    readiness: () => ({ status: 'ready', maintenance: 'open' }),
+    importInterview: handleImport,
+    importInterviewV8: handleImport,
+  });
+
+  const quotedLineDocx = await buildDocxBase64(
+    '<w:tbl>'
+    + '<w:tr><w:tc>' + wordParagraph('Time') + '</w:tc><w:tc>' + wordParagraph('Speaker') + '</w:tc><w:tc>' + wordParagraph('Transcript') + '</w:tc></w:tr>'
+    + '<w:tr><w:tc>' + wordParagraph('1:05.250') + '</w:tc><w:tc>' + wordParagraph('Interviewer') + '</w:tc><w:tc>' + wordParagraph('What did you write?') + '</w:tc></w:tr>'
+    + '<w:tr><w:tc>' + wordParagraph('1:12.500') + '</w:tc><w:tc>' + wordParagraph('Participant') + '</w:tc><w:tc>' + wordParagraph('I wrote this down:') + wordParagraph('Interviewer: The exact wording.') + '</w:tc></w:tr>'
+    + '</w:tbl>',
+  );
+
+  const reply = await call('importInterviews', {
+    studyId: 'study-1',
+    language: 'en',
+    items: [{ idempotencyKey: 'docx-quoted-speaker', docxBase64: quotedLineDocx }],
+  });
+  expect(reply).toMatchObject({ status: 'completed', importedCount: 1, failedCount: 0 });
+  expect(recorded[0].turns).toEqual([
+    { role: 'interviewer', speaker: 'Interviewer', text: 'What did you write?', offsetMs: 65_250 },
+    {
+      role: 'participant',
+      speaker: 'Participant',
+      text: 'I wrote this down:\nInterviewer: The exact wording.',
+      offsetMs: 72_500,
+    },
+  ]);
 });

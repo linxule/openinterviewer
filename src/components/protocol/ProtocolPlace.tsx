@@ -216,6 +216,8 @@ function Place({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [kept, setKept] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [draftResetEpoch, setDraftResetEpoch] = useState(0);
   const [practice, setPractice] = useState<Protocol | null>(null);
   const [usedOffers, setUsedOffers] = useState<SentenceOffer[]>([]);
   const [inlineHtmlById, setInlineHtmlById] = useState<Record<string, string>>({});
@@ -234,7 +236,9 @@ function Place({
     }
     return reply;
   }, [uploadStimulus]);
-  const attempt = useRef<{ key: string; body: string } | null>(null);
+  const attempt = useRef<{ key: string; body: string; protocol: Protocol; editSeq: number } | null>(null);
+  const busyRef = useRef(false);
+  const requestSeq = useRef(0);
   const pendingCreatedRefresh = useRef(false);
   const noticeRef = useRef<HTMLDivElement>(null);
   // Counts what a person did that the status line now answers (a save, "Use saved version"); each one moves focus there.
@@ -324,7 +328,11 @@ function Place({
   };
 
   const discard = () => {
+    if (busyRef.current) return;
+    requestSeq.current += 1;
     draftEditSeq.current += 1;
+    attempt.current = null;
+    setDraftResetEpoch((n) => n + 1);
     clearDraft(storage, draftKey);
     setDraft(base.protocol);
     setNotice(null);
@@ -371,8 +379,9 @@ function Place({
   };
 
   const save = async (expectedRevision: number) => {
+    if (busyRef.current) return;
     const editSeqAtStart = draftEditSeq.current;
-    const checked = validateBrowserDraft(draft);
+    const checked = validateBrowserDraft(draftRef.current);
     if (!checked.ok) {
       setNotice({ kind: 'refused', problems: checked.problems });
       return;
@@ -386,114 +395,156 @@ function Place({
       : undefined;
 
     let targetRevision = expectedRevision;
+    const seq = ++requestSeq.current;
+    busyRef.current = true;
     setSaving(true);
+    setNotice((current) => (current?.kind === 'restored' ? null : current));
 
-    if (targetRevision === 0 && pendingHtml !== undefined) {
-      const { stimulus: _deferred, ...initialProtocol } = checked.protocol;
-      const initialBody = canonical(initialProtocol) + 0;
-      if (attempt.current?.body !== initialBody) {
-        attempt.current = { key: crypto.randomUUID(), body: initialBody };
-      }
-      const reply = await port.saveRevision({
-        studyId,
-        projectId,
-        expectedRevision: 0,
-        protocol: initialProtocol,
-        idempotencyKey: attempt.current.key,
-      });
-      if (reply.status !== 'saved') {
-        setSaving(false);
-        if (reply.status === 'stale') {
-          setNotice({ kind: 'stale', current: reply.current, people: reply.people });
+    try {
+      if (targetRevision === 0 && pendingHtml !== undefined) {
+        const { stimulus: _deferred, ...initialProtocol } = checked.protocol;
+        const initialBody = canonical(initialProtocol) + 0;
+        if (attempt.current?.body !== initialBody) {
+          attempt.current = { key: crypto.randomUUID(), body: initialBody, protocol: initialProtocol, editSeq: editSeqAtStart };
         } else {
-          if (reply.status === 'key-reused') attempt.current = null;
-          setNotice({ kind: 'reply', status: reply.status });
+          attempt.current = { ...attempt.current, protocol: initialProtocol, editSeq: editSeqAtStart };
         }
-        return;
+        const reply = await port.saveRevision({
+          studyId,
+          projectId,
+          expectedRevision: 0,
+          protocol: initialProtocol,
+          idempotencyKey: attempt.current.key,
+        });
+        if (requestSeq.current !== seq) return;
+        if (reply.status !== 'saved') {
+          if (reply.status === 'stale') {
+            setNotice({ kind: 'stale', current: reply.current, people: reply.people });
+          } else {
+            if (reply.status === 'key-reused') attempt.current = null;
+            setNotice({ kind: 'reply', status: reply.status });
+          }
+          return;
+        }
+        attempt.current = null;
+        clearDraft(storage, draftKey);
+        restoredFor.current = `${person.id}:${studyId}:${reply.revision}`;
+        const initialRevision: StudyRevision = {
+          studyId,
+          revision: reply.revision,
+          createdAt: Date.now(),
+          createdBy: { by: person.id },
+          protocol: initialProtocol,
+        };
+        setBase({ number: reply.revision, protocol: initialProtocol, revision: initialRevision, by: nameOf(person) });
+        // Defer `refresh` until the prototype is attached (or the draft is discarded): in `NewStudy`
+        // (`src/components/shell/NewStudy.tsx`), `refresh` navigates to `/studies/[id]/protocol`, which
+        // would unmount this page mid-save and drop `inlineHtmlById` before retry or attach completes.
+        pendingCreatedRefresh.current = true;
+        targetRevision = reply.revision;
       }
-      attempt.current = null;
-      clearDraft(storage, draftKey);
-      restoredFor.current = `${person.id}:${studyId}:${reply.revision}`;
-      const initialRevision: StudyRevision = {
-        studyId,
-        revision: reply.revision,
-        createdAt: Date.now(),
-        createdBy: { by: person.id },
-        protocol: initialProtocol,
-      };
-      setBase({ number: reply.revision, protocol: initialProtocol, revision: initialRevision, by: nameOf(person) });
-      // Defer `refresh` until the prototype is attached (or the draft is discarded): in `NewStudy`
-      // (`src/components/shell/NewStudy.tsx`), `refresh` navigates to `/studies/[id]/protocol`, which
-      // would unmount this page mid-save and drop `inlineHtmlById` before retry or attach completes.
-      pendingCreatedRefresh.current = true;
-      targetRevision = reply.revision;
-    }
 
-    let protocolToSave = checked.protocol;
-    if (pendingHtml !== undefined && htmlSource && checked.protocol.stimulus) {
-      const uploaded = await uploadAndRememberStimulus(studyId, pendingHtml);
-      if (uploaded.status !== 'stored') {
+      let protocolToSave = checked.protocol;
+      if (pendingHtml !== undefined && htmlSource && checked.protocol.stimulus) {
+        const uploaded = await uploadAndRememberStimulus(studyId, pendingHtml);
+        if (requestSeq.current !== seq) return;
+        if (uploaded.status !== 'stored') {
+          setNotice({ kind: 'upload', status: uploaded.status });
+          return;
+        }
+        protocolToSave = {
+          ...checked.protocol,
+          stimulus: {
+            ...checked.protocol.stimulus,
+            source: htmlSourceAfterUpload(htmlSource, uploaded),
+          },
+        };
+        setDraft((current) => {
+          if (draftEditSeq.current === editSeqAtStart) return protocolToSave;
+          if (current.stimulus?.source.kind === 'html' && current.stimulus.source.stimulusId === htmlSource.stimulusId) {
+            return {
+              ...current,
+              stimulus: {
+                ...current.stimulus,
+                source: htmlSourceAfterUpload(current.stimulus.source, uploaded),
+              },
+            };
+          }
+          return current;
+        });
+      }
+
+      const body = canonical(protocolToSave) + targetRevision;
+      if (attempt.current?.body !== body) {
+        attempt.current = { key: crypto.randomUUID(), body, protocol: protocolToSave, editSeq: editSeqAtStart };
+      } else {
+        attempt.current = { ...attempt.current, protocol: protocolToSave, editSeq: editSeqAtStart };
+      }
+      const reply = await port.saveRevision(targetRevision === 0
+        ? { studyId, projectId, expectedRevision: 0, protocol: protocolToSave, idempotencyKey: attempt.current.key }
+        : { studyId, expectedRevision: targetRevision, protocol: protocolToSave, idempotencyKey: attempt.current.key });
+      if (requestSeq.current !== seq) return;
+      if (reply.status === 'saved') {
+        attempt.current = null;
+        savedAs(reply.revision, protocolToSave, targetRevision, editSeqAtStart);
+      } else if (reply.status === 'stale') {
+        setNotice({ kind: 'stale', current: reply.current, people: reply.people });
+      } else {
+        if (reply.status === 'key-reused') attempt.current = null;
+        setNotice({ kind: 'reply', status: reply.status });
+      }
+    } finally {
+      if (requestSeq.current === seq) {
+        busyRef.current = false;
         setSaving(false);
-        setNotice({ kind: 'upload', status: uploaded.status });
-        return;
       }
-      protocolToSave = {
-        ...checked.protocol,
-        stimulus: {
-          ...checked.protocol.stimulus,
-          source: htmlSourceAfterUpload(htmlSource, uploaded),
-        },
-      };
-      setDraft((current) => {
-        if (draftEditSeq.current === editSeqAtStart) return protocolToSave;
-        if (current.stimulus?.source.kind === 'html' && current.stimulus.source.stimulusId === htmlSource.stimulusId) {
-          return {
-            ...current,
-            stimulus: {
-              ...current.stimulus,
-              source: htmlSourceAfterUpload(current.stimulus.source, uploaded),
-            },
-          };
-        }
-        return current;
-      });
-    }
-
-    const body = canonical(protocolToSave) + targetRevision;
-    if (attempt.current?.body !== body) {
-      attempt.current = { key: crypto.randomUUID(), body };
-    }
-    const reply = await port.saveRevision(targetRevision === 0
-      ? { studyId, projectId, expectedRevision: 0, protocol: protocolToSave, idempotencyKey: attempt.current.key }
-      : { studyId, expectedRevision: targetRevision, protocol: protocolToSave, idempotencyKey: attempt.current.key });
-    setSaving(false);
-    if (reply.status === 'saved') {
-      attempt.current = null;
-      savedAs(reply.revision, protocolToSave, targetRevision, editSeqAtStart);
-    } else if (reply.status === 'stale') {
-      setNotice({ kind: 'stale', current: reply.current, people: reply.people });
-    } else {
-      if (reply.status === 'key-reused') attempt.current = null;
-      setNotice({ kind: 'reply', status: reply.status });
     }
   };
 
   const check = async () => {
+    if (busyRef.current) return;
+    const seq = ++requestSeq.current;
     const editSeqAtStart = draftEditSeq.current;
-    const reply = await port.readStudy({ studyId });
-    if (reply.status !== 'found') return setNotice({ kind: 'reply', status: 'unavailable' });
-    const { current, people } = reply;
-    if (current.revision === base.number) return setNotice({ kind: 'not-saved' });
-    const checked = validateProtocol(draftRef.current);
-    if (checked.ok && canonical(current.protocol) === canonical(checked.protocol)) {
-      savedAs(current.revision, checked.protocol, undefined, editSeqAtStart);
-    } else {
-      setNotice({ kind: 'stale', current, people });
+    const attempted = attempt.current;
+    busyRef.current = true;
+    setChecking(true);
+    try {
+      const reply = await port.readStudy({ studyId });
+      if (requestSeq.current !== seq) return;
+      if (reply.status !== 'found') {
+        setNotice({ kind: 'reply', status: 'unavailable' });
+        return;
+      }
+      const { current, people } = reply;
+      if (current.revision === base.number) {
+        setNotice({ kind: 'not-saved' });
+        return;
+      }
+      if (attempted && canonical(current.protocol) === canonical(attempted.protocol)) {
+        attempt.current = null;
+        savedAs(current.revision, attempted.protocol, undefined, attempted.editSeq);
+        return;
+      }
+      const checked = validateProtocol(draftRef.current);
+      if (!attempted && checked.ok && canonical(current.protocol) === canonical(checked.protocol)) {
+        savedAs(current.revision, checked.protocol, undefined, editSeqAtStart);
+      } else {
+        setNotice({ kind: 'stale', current, people });
+      }
+    } finally {
+      if (requestSeq.current === seq) {
+        busyRef.current = false;
+        setChecking(false);
+      }
     }
   };
 
   const takeSaved = (current: StudyRevision, people: Person[]) => {
+    if (busyRef.current) return;
+    requestSeq.current += 1;
     draftEditSeq.current += 1;
+    attempt.current = null;
+    setDraftResetEpoch((n) => n + 1);
     if (current.protocol.stimulus?.source.kind === 'html') {
       storedStimulusIds.current.add(current.protocol.stimulus.source.stimulusId);
     }
@@ -592,6 +643,7 @@ function Place({
                 onUseSaved={takeSaved}
                 onSaveMine={() => void save(expected)}
                 saving={saving}
+                checking={checking}
               />
             </div>
           ) : null}
@@ -600,6 +652,7 @@ function Place({
             <ProtocolDocument
               studyId={studyId}
               studyStored={base.number > 0}
+              draftResetEpoch={draftResetEpoch}
               draft={draft}
               change={change}
               canEdit={canEdit}
@@ -621,12 +674,12 @@ function Place({
 
           {showActionBar ? (
             <ActionBar className="mt-12" status={status} outcome={savedMessage}>
-              {dirty && !saving && notice?.kind !== 'stale' ? (
+              {dirty && !saving && !checking && notice?.kind !== 'stale' ? (
                 <Button variant="text" onClick={discard}>{S.actions.discardChanges}</Button>
               ) : null}
               {/* During a conflict the choice is in the notice above; a second Save here would skip it. */}
               {notice?.kind === 'stale' ? null : (
-                <Button variant="primary" disabled={!dirty} pending={saving && S.actions.saving} onClick={() => void save(base.number)}>
+                <Button variant="primary" disabled={!dirty || checking} pending={saving && S.actions.saving} onClick={() => void save(base.number)}>
                   {S.actions.save}
                 </Button>
               )}
@@ -638,7 +691,7 @@ function Place({
   );
 }
 
-function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRetry, onUseSaved, onSaveMine, saving }: {
+function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRetry, onUseSaved, onSaveMine, saving, checking }: {
   notice: NoticeState;
   draft: Protocol;
   personId: string;
@@ -649,11 +702,12 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
   onUseSaved: (current: StudyRevision, people: Person[]) => void;
   onSaveMine: () => void;
   saving: boolean;
+  checking: boolean;
 }) {
   switch (notice.kind) {
     case 'restored':
       return (
-        <Notice actions={<Button variant="text" onClick={onDiscard}>{S.actions.discard}</Button>}>
+        <Notice actions={<Button variant="text" disabled={saving || checking} onClick={onDiscard}>{S.actions.discard}</Button>}>
           <p>{S.save.restored(when(notice.at))}</p>
         </Notice>
       );
@@ -668,7 +722,7 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
       return <Notice><p>{S.save.notSavedAfterCheck}</p></Notice>;
     case 'upload': {
       const action = notice.status === 'unavailable' || notice.status === 'signed-out'
-        ? <Button variant="text" onClick={onRetry}>{S.actions.tryAgain}</Button>
+        ? <Button variant="text" disabled={checking} pending={saving && S.actions.saving} onClick={onRetry}>{S.actions.tryAgain}</Button>
         : undefined;
       return <Notice tone="error" actions={action}><p>{stimulusUploadErrorWords(notice.status)}</p></Notice>;
     }
@@ -683,9 +737,9 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
         ambiguous: S.save.ambiguous,
       }[notice.status];
       const action = notice.status === 'ambiguous'
-        ? <Button variant="text" onClick={onCheck}>{S.actions.check}</Button>
+        ? <Button variant="text" disabled={saving} pending={checking} onClick={onCheck}>{S.actions.check}</Button>
         : notice.status === 'unavailable' || notice.status === 'key-reused'
-          ? <Button variant="text" onClick={onRetry}>{S.actions.tryAgain}</Button>
+          ? <Button variant="text" disabled={checking} pending={saving && S.actions.saving} onClick={onRetry}>{S.actions.tryAgain}</Button>
           : undefined;
       return <Notice tone="error" actions={action}><p>{words}</p></Notice>;
     }
@@ -701,7 +755,7 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
           draft={draft}
           onUseSaved={() => onUseSaved(current, people)}
           onSaveMine={onSaveMine}
-          saving={saving}
+          saving={saving || checking}
         />
       );
     }

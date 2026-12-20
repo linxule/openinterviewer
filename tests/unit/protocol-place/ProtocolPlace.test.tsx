@@ -756,4 +756,231 @@ describe('the Protocol place', () => {
     expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
     expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Block text (French)' }));
   });
+
+  it('clears the restored notice on save, disables Use saved version while saving, and prevents overlapping retry/check calls', async () => {
+    // 1. Restored notice clears when saving starts so Discard cannot race an in-flight save.
+    const study1 = sharedStudy();
+    const drafts1 = tabStorage();
+    const restoredDraft = upgradedProtocol();
+    restoredDraft.name = 'Restored name';
+    writeDraft(drafts1, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 }, restoredDraft, Date.UTC(2026, 10, 2));
+
+    let releaseSave1: (() => void) | null = null;
+    const basePort1 = study1.portFor(ANA);
+    const port1: ProtocolPort = {
+      ...basePort1,
+      async saveRevision(input) {
+        await new Promise<void>((resolve) => {
+          releaseSave1 = resolve;
+        });
+        return basePort1.saveRevision(input);
+      },
+    };
+
+    const first = render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study1.start()}
+        port={port1}
+        versionHref={versionHref}
+        drafts={drafts1}
+      />,
+    );
+
+    expect(screen.getByText(/Restored your unsaved changes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(releaseSave1).not.toBeNull());
+    // Restored notice and its Discard button are gone while saving.
+    expect(screen.queryByRole('button', { name: 'Discard them' })).toBeNull();
+    await act(async () => {
+      releaseSave1!();
+    });
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    first.unmount();
+
+    // 2. Stale conflict: Use saved version is disabled while Save my draft is in flight.
+    const study2 = sharedStudy();
+    const start2 = study2.current();
+    await study2.portFor(BEN).saveRevision({
+      studyId: STUDY_ID,
+      expectedRevision: 1,
+      protocol: { ...start2.protocol, name: 'Ben’s version' },
+      idempotencyKey: 'ben-v2',
+    });
+
+    let saveCalls2 = 0;
+    let releaseSave2: (() => void) | null = null;
+    const basePort2 = study2.portFor(ANA);
+    const port2: ProtocolPort = {
+      ...basePort2,
+      async saveRevision(input) {
+        saveCalls2 += 1;
+        if (saveCalls2 === 2) {
+          await new Promise<void>((resolve) => {
+            releaseSave2 = resolve;
+          });
+        }
+        return basePort2.saveRevision(input);
+      },
+    };
+
+    const second = render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study2.start(start2)}
+        port={port2}
+        versionHref={versionHref}
+        drafts={tabStorage()}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), { target: { value: 'Ana’s version' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const stale = await screen.findByRole('region', { name: /^Ben Okafor saved version 2/ });
+    fireEvent.click(within(stale).getByRole('button', { name: 'Save my draft as the next version' }));
+    await waitFor(() => expect(releaseSave2).not.toBeNull());
+
+    const useSavedBtn = within(stale).getByRole('button', { name: 'Use saved version' });
+    expect(useSavedBtn).toBeDisabled();
+    fireEvent.click(useSavedBtn);
+    await act(async () => {
+      releaseSave2!();
+    });
+    expect(await screen.findByText(/^Saved as version 3\./)).toBeInTheDocument();
+    expect(study2.current().protocol.name).toBe('Ana’s version');
+    second.unmount();
+
+    // 3. Overlapping Try again clicks while a save retry is in flight only issue one saveRevision call.
+    const study3 = sharedStudy();
+    let saveCalls3 = 0;
+    let releaseRetry: (() => void) | null = null;
+    const basePort3 = study3.portFor(ANA);
+    const port3: ProtocolPort = {
+      ...basePort3,
+      async saveRevision(input) {
+        saveCalls3 += 1;
+        if (saveCalls3 === 1) return { status: 'unavailable' };
+        await new Promise<void>((resolve) => {
+          releaseRetry = resolve;
+        });
+        return basePort3.saveRevision(input);
+      },
+    };
+
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study3.start()}
+        port={port3}
+        versionHref={versionHref}
+        drafts={tabStorage()}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), { target: { value: 'Retry once' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('That didn’t go through. Nothing was saved.')).toBeInTheDocument();
+
+    const tryAgain = screen.getByRole('button', { name: 'Try again' });
+    fireEvent.click(tryAgain);
+    await waitFor(() => expect(releaseRetry).not.toBeNull());
+    // Clicking Try again a second time while in flight must NOT start an overlapping save.
+    fireEvent.click(tryAgain);
+    expect(saveCalls3).toBe(2);
+
+    await act(async () => {
+      releaseRetry!();
+    });
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(saveCalls3).toBe(2);
+  });
+
+  it('confirms an ambiguous save via Check against the attempted protocol while preserving edits typed afterwards', async () => {
+    const study = sharedStudy();
+    const drafts = tabStorage();
+    const basePort = study.portFor(ANA);
+    let firstSave = true;
+
+    const port: ProtocolPort = {
+      ...basePort,
+      async saveRevision(input) {
+        const reply = await basePort.saveRevision(input);
+        if (firstSave) {
+          firstSave = false;
+          // Server committed version 2, but the reply was lost in transit.
+          return { status: 'ambiguous' };
+        }
+        return reply;
+      },
+    };
+
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study.start()}
+        port={port}
+        versionHref={versionHref}
+        drafts={drafts}
+      />,
+    );
+
+    const nameInput = screen.getByRole('textbox', { name: 'Study name' });
+    fireEvent.change(nameInput, { target: { value: 'Ambiguous v2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('We couldn’t confirm whether that was saved.')).toBeInTheDocument();
+
+    // Researcher types further edits before clicking Check.
+    fireEvent.change(nameInput, { target: { value: 'Follow-up v3' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+
+    // Check recognizes version 2 matched the attempted protocol (not a stale conflict!) and preserves v3 edits.
+    await waitFor(() => expect(screen.getByText(/Version 2/)).toBeInTheDocument());
+    expect(screen.queryByRole('region', { name: /saved version 2 while you were editing/ })).toBeNull();
+    expect(nameInput).toHaveValue('Follow-up v3');
+    expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 2 })?.protocol.name)
+      .toBe('Follow-up v3');
+
+    // Saving again saves v3 cleanly as version 3.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 3\./)).toBeInTheDocument();
+    expect(study.current().revision).toBe(3);
+    expect(study.current().protocol.name).toBe('Follow-up v3');
+  });
 });

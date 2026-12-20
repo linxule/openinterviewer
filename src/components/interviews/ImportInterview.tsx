@@ -26,7 +26,9 @@ import { MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { INTERVIEW_LANGUAGES, languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import {
   DOCX_MIME_TYPE,
-  extractDocxText,
+  MAX_DOCX_BYTES,
+  extractDocxTranscript,
+  hasOle2Magic,
   hasZipMagic,
   isDocxFileName,
 } from '@/lib/import/docx';
@@ -50,6 +52,8 @@ export { defaultSpeakerRoles };
 
 const SAMPLE_PREVIEW_CHARS = 88;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
+const MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024;
+const BATCH_READ_CONCURRENCY = 4;
 const TRANSCRIPT_FILE_ACCEPT = [
   '.vtt',
   '.srt',
@@ -107,6 +111,7 @@ type BatchFileItem =
       rawText: string;
       formatHint: TranscriptFormat | undefined;
       parsed: ParseTranscriptResult;
+      docxParsed: ParseTranscriptResult | null;
       sourceLabel: string;
       hasEmbeddedSourceLabel: boolean;
     }
@@ -194,22 +199,17 @@ export function buildImportedTurns(
 }
 
 type ReadTranscriptFileResult =
-  | { ok: true; text: string; formatHint: TranscriptFormat | undefined }
+  | {
+      ok: true;
+      text: string;
+      formatHint: TranscriptFormat | undefined;
+      parsedOverride?: ParseTranscriptResult;
+    }
   | { ok: false; error: string };
 
-function hasOle2Magic(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 4
-    && bytes[0] === 0xd0
-    && bytes[1] === 0xcf
-    && bytes[2] === 0x11
-    && bytes[3] === 0xe0
-  );
-}
-
-async function readFileBytes(file: File): Promise<Uint8Array> {
-  if (typeof file.arrayBuffer === 'function') {
-    return new Uint8Array(await file.arrayBuffer());
+async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
   }
   const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
@@ -218,23 +218,58 @@ async function readFileBytes(file: File): Promise<Uint8Array> {
       else reject(new Error('unreadable'));
     };
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
-    reader.readAsArrayBuffer(file);
+    reader.readAsArrayBuffer(blob);
   });
   return new Uint8Array(buffer);
 }
 
 async function readTranscriptFile(file: File): Promise<ReadTranscriptFileResult> {
+  const docxByName = isDocxFileName(file.name);
+  if (docxByName && file.size > MAX_DOCX_BYTES) {
+    return { ok: false, error: 'Word document exceeds the 4 MiB size limit.' };
+  }
+
+  if (!docxByName && file.size > MAX_DOCX_BYTES) {
+    let header: Uint8Array;
+    try {
+      header = typeof file.slice === 'function'
+        ? await readBlobBytes(file.slice(0, 4))
+        : new Uint8Array(0);
+    } catch {
+      return { ok: false, error: S.import.fileUnreadable };
+    }
+    if (hasOle2Magic(header)) {
+      const extracted = await extractDocxTranscript(header);
+      return { ok: false, error: extracted.ok ? S.import.fileUnreadable : extracted.error };
+    }
+    if (hasZipMagic(header)) {
+      return { ok: false, error: 'Word document exceeds the 4 MiB size limit.' };
+    }
+    if (file.size > MAX_TEXT_FILE_BYTES) {
+      return { ok: false, error: 'Transcript file exceeds the 8 MiB size limit.' };
+    }
+  }
+
   let bytes: Uint8Array;
   try {
-    bytes = await readFileBytes(file);
+    bytes = await readBlobBytes(file);
   } catch {
     return { ok: false, error: S.import.fileUnreadable };
   }
 
-  if (isDocxFileName(file.name) || hasZipMagic(bytes) || hasOle2Magic(bytes)) {
-    const extracted = await extractDocxText(bytes);
+  if (docxByName || hasZipMagic(bytes) || hasOle2Magic(bytes)) {
+    const extracted = await extractDocxTranscript(bytes);
     if (!extracted.ok) return { ok: false, error: extracted.error };
-    return { ok: true, text: extracted.text, formatHint: undefined };
+    return {
+      ok: true,
+      text: extracted.text,
+      formatHint: undefined,
+      parsedOverride: extracted.parsed,
+    };
+  }
+
+  if (bytes.byteLength > MAX_TEXT_FILE_BYTES) {
+    return { ok: false, error: 'Transcript file exceeds the 8 MiB size limit.' };
   }
 
   try {
@@ -243,6 +278,28 @@ async function readTranscriptFile(file: File): Promise<ReadTranscriptFileResult>
   } catch {
     return { ok: false, error: S.import.fileUnreadable };
   }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    for (;;) {
+      const current = nextIndex;
+      if (current >= items.length) return;
+      nextIndex += 1;
+      results[current] = await worker(items[current], current);
+    }
+  }
+
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
 }
 
 function summarizePartialReadings(committed: readonly ImportCompleted[]): string | null {
@@ -312,6 +369,7 @@ export function ImportInterview({
 }: ImportInterviewProps) {
   const [rawText, setRawText] = useState('');
   const [formatHint, setFormatHint] = useState<TranscriptFormat | undefined>(undefined);
+  const [docxParsed, setDocxParsed] = useState<ParseTranscriptResult | null>(null);
   const [fileError, setFileError] = useState<string | undefined>(undefined);
   const [batchFiles, setBatchFiles] = useState<BatchFileItem[]>([]);
   const [overrides, setOverrides] = useState<Record<string, SpeakerRole>>(() => createRoleRecord());
@@ -356,8 +414,9 @@ export function ImportInterview({
 
   const parsed = useMemo(() => {
     if (batchMode || rawText.trim() === '') return null;
+    if (docxParsed !== null) return docxParsed;
     return parseTranscriptSource(rawText, formatHint ? { formatHint } : undefined);
-  }, [batchMode, rawText, formatHint]);
+  }, [batchMode, rawText, formatHint, docxParsed]);
 
   const { activeSpeakers, speakerStats } = useMemo(() => {
     const stats = new Map<string, { count: number; fileCount: number; sample: string }>();
@@ -474,14 +533,16 @@ export function ImportInterview({
           setBatchFiles([]);
           setRawText('');
           setFormatHint(undefined);
+          setDocxParsed(null);
           setOverrides(createRoleRecord());
           setFileError(read.error);
           return;
         }
         const parsedFile =
-          read.text.trim() === ''
+          read.parsedOverride
+          ?? (read.text.trim() === ''
             ? null
-            : parseTranscriptSource(read.text, read.formatHint ? { formatHint: read.formatHint } : undefined);
+            : parseTranscriptSource(read.text, read.formatHint ? { formatHint: read.formatHint } : undefined));
         const suggestedLabel = cleanSingleLine(
           parsedFile?.ok && parsedFile.sourceLabel ? parsedFile.sourceLabel : file.name,
           MAX_SOURCE_LABEL_CHARS,
@@ -489,6 +550,7 @@ export function ImportInterview({
         batchKeyMapRef.current.clear();
         setBatchFiles([]);
         setFormatHint(read.formatHint);
+        setDocxParsed(read.parsedOverride ?? null);
         setRawText(read.text);
         setOverrides(createRoleRecord());
         setSourceLabel((current) => {
@@ -501,10 +563,14 @@ export function ImportInterview({
         return;
       }
 
-      const loaded = await Promise.all(
-        files.map(async (file): Promise<BatchFileItem> => {
+      const loaded = await mapWithConcurrency(
+        files,
+        BATCH_READ_CONCURRENCY,
+        async (file): Promise<BatchFileItem | null> => {
+          if (seq !== selectionSeqRef.current) return null;
           const id = `batch-file-${++batchIdSeqRef.current}`;
           const read = await readTranscriptFile(file);
+          if (seq !== selectionSeqRef.current) return null;
           if (!read.ok) {
             return {
               id,
@@ -516,10 +582,12 @@ export function ImportInterview({
               hasEmbeddedSourceLabel: false,
             };
           }
-          const parsedFile = parseTranscriptSource(
-            read.text,
-            read.formatHint ? { formatHint: read.formatHint } : undefined,
-          );
+          const parsedFile =
+            read.parsedOverride
+            ?? parseTranscriptSource(
+              read.text,
+              read.formatHint ? { formatHint: read.formatHint } : undefined,
+            );
           const embedded = parsedFile.ok ? parsedFile.sourceLabel : null;
           return {
             id,
@@ -528,10 +596,11 @@ export function ImportInterview({
             rawText: read.text,
             formatHint: read.formatHint,
             parsed: parsedFile,
+            docxParsed: read.parsedOverride ?? null,
             sourceLabel: cleanSingleLine(embedded ?? file.name, MAX_SOURCE_LABEL_CHARS),
             hasEmbeddedSourceLabel: embedded !== null,
           };
-        }),
+        },
       );
 
       if (seq !== selectionSeqRef.current) return;
@@ -539,10 +608,11 @@ export function ImportInterview({
       importKeyRef.current = null;
       setRawText('');
       setFormatHint(undefined);
+      setDocxParsed(null);
       setFileError(undefined);
       setConductedDate('');
       setOverrides(createRoleRecord());
-      setBatchFiles(loaded);
+      setBatchFiles(loaded.filter((item): item is BatchFileItem => item !== null));
     } finally {
       if (seq === selectionSeqRef.current) {
         setLoadingFiles(false);
@@ -578,6 +648,7 @@ export function ImportInterview({
       importKeyRef.current = batchKeyMapRef.current.get(only.id) ?? null;
       batchKeyMapRef.current.delete(only.id);
       setFormatHint(only.formatHint);
+      setDocxParsed(only.readable ? only.docxParsed : null);
       setRawText(only.readable ? only.rawText : '');
       setFileError(only.readable ? undefined : only.readError);
       setSourceLabel(only.sourceLabel);
@@ -585,6 +656,7 @@ export function ImportInterview({
       setOverrides(createRoleRecord());
       importKeyRef.current = null;
       setFormatHint(undefined);
+      setDocxParsed(null);
       setRawText('');
       setFileError(undefined);
       setSourceLabel('');
@@ -602,6 +674,7 @@ export function ImportInterview({
     setBatchFiles([]);
     setRawText('');
     setFormatHint(undefined);
+    setDocxParsed(null);
     setFileError(undefined);
     setOverrides(createRoleRecord());
     sourceLabelEditedRef.current = false;
@@ -614,6 +687,7 @@ export function ImportInterview({
     clearSaid();
     setFileError(undefined);
     setFormatHint(undefined);
+    setDocxParsed(null);
     setRawText(event.target.value);
   };
 
@@ -690,6 +764,10 @@ export function ImportInterview({
     if (reply.status === 'ambiguous') {
       onAmbiguous?.();
       say({ words: S.import.unconfirmed, failed: true });
+      return;
+    }
+    if (reply.status === 'unavailable') {
+      say({ words: S.import.reply.unavailable, failed: true });
       return;
     }
     importKeyRef.current = null;

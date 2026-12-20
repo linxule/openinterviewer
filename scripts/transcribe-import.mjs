@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -29,6 +29,7 @@ export const MCP_BATCH_TARGET_BODY_BYTES = Math.floor(1.6 * 1024 * 1024);
 export const MAX_BATCH_IMPORT_ITEMS = 50;
 export const MCP_MAX_JSONRPC_BATCH = 16;
 export const MAX_IMPORTED_TRANSCRIPT_CHARS = 400_000;
+export const MAX_TEXT_TRANSCRIPT_FILE_BYTES = 16 * 1024 * 1024;
 
 export const INTERVIEW_LANGUAGES = Object.freeze(['en', 'zh', 'fr', 'ja', 'ko', 'es']);
 export const SUPPORTED_PROVIDERS = Object.freeze(['gemini', 'openai']);
@@ -112,6 +113,8 @@ export const {
 } = PARSE_TRANSCRIPT_MOD;
 
 export const {
+  MAX_DOCX_BYTES,
+  hasOle2Magic,
   hasZipMagic,
   isDocxFileName,
   parseDocxTranscript,
@@ -209,16 +212,6 @@ function cleanSingleLine(raw, maxChars) {
 
 function isPlainRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasOle2Magic(bytes) {
-  return (
-    bytes.length >= 4 &&
-    bytes[0] === 0xd0 &&
-    bytes[1] === 0xcf &&
-    bytes[2] === 0x11 &&
-    bytes[3] === 0xe0
-  );
 }
 
 function isSupportedTranscriptFileName(filePath) {
@@ -689,6 +682,52 @@ export function parsePreDiarizedTranscript(rawText, filePath = '') {
     speakers: parsed.speakers,
     segments: parsed.segments,
   };
+}
+
+async function readLeadingMagicBytes(filePath) {
+  const handle = await open(filePath, 'r');
+  try {
+    const header = new Uint8Array(4);
+    const { bytesRead } = await handle.read(header, 0, 4, 0);
+    return header.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Checks transcript file size before reading the full file into memory,
+ * rejecting `.docx` (or ZIP-magic) files over `MAX_DOCX_BYTES` (4 MiB),
+ * oversized OLE2 `.doc` files, and plain-text transcripts over
+ * `MAX_TEXT_TRANSCRIPT_FILE_BYTES` (16 MiB).
+ *
+ * @param {string} filePath
+ */
+export async function assertTranscriptFileSize(filePath) {
+  const fileInfo = await stat(filePath);
+  if (isDocxFileName(filePath)) {
+    if (fileInfo.size > MAX_DOCX_BYTES) {
+      throw new Error(`Unable to parse transcript "${filePath}": Word document exceeds the 4 MiB size limit.`);
+    }
+    return fileInfo.size;
+  }
+  if (fileInfo.size > MAX_DOCX_BYTES) {
+    const header = await readLeadingMagicBytes(filePath);
+    if (hasOle2Magic(header)) {
+      throw new Error(
+        `Unable to parse transcript "${filePath}": Legacy .doc files are not supported. Save the document as .docx or .txt in Word and try again.`,
+      );
+    }
+    if (hasZipMagic(header)) {
+      throw new Error(`Unable to parse transcript "${filePath}": Word document exceeds the 4 MiB size limit.`);
+    }
+    if (fileInfo.size > MAX_TEXT_TRANSCRIPT_FILE_BYTES) {
+      throw new Error(
+        `Transcript file "${filePath}" is ${fileInfo.size.toLocaleString()} bytes, exceeding the 16 MiB local file size limit (imported transcripts are limited to ${MAX_IMPORTED_TRANSCRIPT_CHARS.toLocaleString()} characters).`,
+      );
+    }
+  }
+  return fileInfo.size;
 }
 
 /**
@@ -2361,15 +2400,18 @@ export async function runCli(argv, deps = {}) {
     ? (opts.model ?? (provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL))
     : opts.model;
 
-  // Pre-check audio files (non-empty and OpenAI 25 MB limit) before auth or paid calls.
+  // Pre-check audio and transcript file sizes before auth, paid calls, or buffering full files.
   for (const file of resolvedFiles) {
-    if (file.kind !== 'audio') continue;
-    const fileInfo = await stat(file.path);
-    if (fileInfo.size === 0) {
-      throw new Error(`Audio file is empty: ${file.path}.`);
-    }
-    if (provider === 'openai') {
-      assertOpenAIAudioSize(fileInfo.size, file.path);
+    if (file.kind === 'audio') {
+      const fileInfo = await stat(file.path);
+      if (fileInfo.size === 0) {
+        throw new Error(`Audio file is empty: ${file.path}.`);
+      }
+      if (provider === 'openai') {
+        assertOpenAIAudioSize(fileInfo.size, file.path);
+      }
+    } else {
+      await assertTranscriptFileSize(file.path);
     }
   }
 

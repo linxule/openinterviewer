@@ -900,6 +900,77 @@ describe('6.0 Analysis place UI', () => {
     expect(document.activeElement).toBe(queuedOutcome);
     expect(within(comparisons).queryByRole('button', { name: 'Run comparison' })).toBeNull();
   });
+
+  it('prevents an older in-flight reloadComparisons from clobbering newer patternDecisions or newer reload state, and moves focus cleanly when active Check status clears', async () => {
+    let listCalls = 0;
+    let releaseStaleReload: (() => void) | null = null;
+    let failNextReload = false;
+
+    const { dataset } = renderAnalysis('day60', 'editor', {
+      mutate: (ds) => {
+        ds.comparisonRuns = [
+          {
+            runId: 'run-active',
+            specRevision: 3,
+            state: 'pending',
+            allocatedAt: Date.now(),
+          },
+        ];
+      },
+      wrapPort: (base) => ({
+        ...base,
+        async listCrossCaseReadings(input) {
+          listCalls += 1;
+          if (failNextReload) {
+            failNextReload = false;
+            return { status: 'unavailable' };
+          }
+          const snapshot = await base.listCrossCaseReadings(input);
+          if (listCalls === 2) {
+            // Capture the pre-decision snapshot and hold it in flight.
+            const frozen = structuredClone(snapshot);
+            await new Promise<void>((resolve) => {
+              releaseStaleReload = resolve;
+            });
+            return frozen;
+          }
+          return snapshot;
+        },
+      }),
+    });
+
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+
+    // 1. Start Check status (holds pre-decision snapshot), then Keep pattern 0 while reload is in flight.
+    const checkBtn = within(comparisons).getByRole('button', { name: 'Check status' });
+    fireEvent.click(checkBtn);
+    await waitFor(() => expect(releaseStaleReload).not.toBeNull());
+
+    fireEvent.click(within(comparisons).getAllByRole('button', { name: 'Keep' })[0]);
+    await within(comparisons).findByText('Finding kept.');
+    expect(within(comparisons).getByText(/Kept by/)).toBeTruthy();
+
+    // Resolve the stale reload captured BEFORE Keep: it must NOT wipe the newer local decision!
+    releaseStaleReload!();
+    await waitFor(() => expect(checkBtn).not.toHaveAttribute('aria-busy', 'true'));
+    expect(within(comparisons).getByText(/Kept by/)).toBeTruthy();
+
+    // 2. Make Check status fail once (shows error Outcome), then complete the run and succeed on Check status:
+    //    stale error clears AND focus moves synchronously off the unmounting Check status button (never to body).
+    failNextReload = true;
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Check status' }));
+    await within(comparisons).findByText('Could not reach the study store. Try again.');
+
+    dataset.comparisonRuns = [];
+    const activeCheck = within(comparisons).getByRole('button', { name: 'Check status' });
+    activeCheck.focus();
+    fireEvent.click(activeCheck);
+
+    await waitFor(() => expect(within(comparisons).queryByRole('button', { name: 'Check status' })).toBeNull());
+    expect(within(comparisons).queryByText('Could not reach the study store. Try again.')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(within(comparisons).getByRole('heading', { level: 2, name: 'Comparisons' }));
+  });
 });
 
 describe('follow-up protocol and prompt helpers', () => {

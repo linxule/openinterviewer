@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
   Choice,
   Coordinate,
@@ -105,6 +105,8 @@ export interface StimulusSectionProps {
   studyId: string;
   /** True once at least one version of the study is saved on the server. */
   studyStored: boolean;
+  /** Bumped whenever the parent replaces the draft (Discard or Use saved version) so in-flight uploads are invalidated. */
+  draftResetEpoch: number;
   draft: Protocol;
   change: Change;
   canEdit: boolean;
@@ -119,6 +121,7 @@ export interface StimulusSectionProps {
 export function StimulusSection({
   studyId,
   studyStored,
+  draftResetEpoch,
   draft,
   change,
   canEdit,
@@ -138,6 +141,7 @@ export function StimulusSection({
   const uploadSeq = useRef(0);
   const mode: StimulusMode = !draft.stimulus ? 'off' : draft.stimulus.source.kind;
   const previousMode = useRef<StimulusMode>(mode);
+  const previousResetEpoch = useRef(draftResetEpoch);
   const remembered = useRef<{
     title: string;
     task: string;
@@ -156,7 +160,7 @@ export function StimulusSection({
     uploadSeq.current += 1;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (previousMode.current !== mode) {
       previousMode.current = mode;
       if (mode !== 'html') {
@@ -165,6 +169,16 @@ export function StimulusSection({
       }
     }
   }, [mode]);
+
+  useLayoutEffect(() => {
+    if (previousResetEpoch.current !== draftResetEpoch) {
+      previousResetEpoch.current = draftResetEpoch;
+      uploadSeq.current += 1;
+      setUploading(false);
+      setAttachedFileName(null);
+      clearOutcome();
+    }
+  }, [clearOutcome, draftResetEpoch]);
 
   useEffect(() => {
     if (!draft.stimulus) return;

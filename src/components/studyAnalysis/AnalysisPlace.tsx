@@ -83,6 +83,25 @@ interface TurnContext {
 
 const NO_CONTEXT: TurnContext = { questionText: null, turnText: null, offset: null };
 
+/** Keeps whichever decision has the higher server version per target so an older reload never reverts a newer local save. */
+function mergePatternDecisions(
+  current: readonly ResearcherDecision[],
+  incoming: readonly ResearcherDecision[],
+): ResearcherDecision[] {
+  const byTarget = new Map<string, ResearcherDecision>();
+  for (const decision of incoming) {
+    byTarget.set(targetKey(decision.target), decision);
+  }
+  for (const decision of current) {
+    const key = targetKey(decision.target);
+    const fetched = byTarget.get(key);
+    if (!fetched || decision.version > fetched.version) {
+      byTarget.set(key, decision);
+    }
+  }
+  return [...byTarget.values()];
+}
+
 /** One transcript's turns by number: the words, the question that drew them out, and the place in the recording. */
 function turnContextOf(transcript: Transcript | null): (turnNumber: number) => TurnContext {
   if (!transcript || transcript.kind === 'unreadable') return () => NO_CONTEXT;
@@ -154,6 +173,7 @@ export function AnalysisPlace({
   const [decidedHere, setDecidedHere] = useState<ReadonlySet<string>>(() => new Set());
 
   const passagesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const comparisonsReloadSeq = useRef(0);
   const focusNext = useFocusNext<'passages'>(() => passagesHeadingRef.current);
 
   const selectPassageFilter = useCallback(
@@ -181,6 +201,7 @@ export function AnalysisPlace({
 
   const loadAll = useCallback(async () => {
     setStatus('loading');
+    const reloadSeq = ++comparisonsReloadSeq.current;
     const [interviewsReply, crossCaseReply, questionsReply, studyMemosReply] = await Promise.all([
       listAllInterviews(port, frame.studyId),
       port.listCrossCaseReadings({ studyId: frame.studyId }),
@@ -227,11 +248,11 @@ export function AnalysisPlace({
 
     let mergedPeople = withPeople([person], found.people);
     for (const entry of validInterviews) mergedPeople = withPeople(mergedPeople, entry.namedPeople);
-    if (crossCaseReply.status === 'cross-case-readings') {
+    if (crossCaseReply.status === 'cross-case-readings' && comparisonsReloadSeq.current === reloadSeq) {
       mergedPeople = withPeople(mergedPeople, crossCaseReply.people);
       setComparisons(crossCaseReply.readings);
       setComparisonRuns(crossCaseReply.runs ?? []);
-      setPatternDecisions(crossCaseReply.decisions);
+      setPatternDecisions((prev) => mergePatternDecisions(prev, crossCaseReply.decisions));
     }
     if (questionsReply.status === 'answers') {
       showStoredAnswers(questionsReply.answers);
@@ -259,15 +280,15 @@ export function AnalysisPlace({
   }, [loadAll]);
 
   const reloadComparisons = useCallback(async (): Promise<boolean> => {
+    const seq = ++comparisonsReloadSeq.current;
     const reply = await port.listCrossCaseReadings({ studyId: frame.studyId });
-    if (reply.status === 'cross-case-readings') {
-      setPeople((prev) => withPeople(prev, reply.people));
-      setComparisons(reply.readings);
-      setComparisonRuns(reply.runs ?? []);
-      setPatternDecisions(reply.decisions);
-      return true;
-    }
-    return false;
+    if (comparisonsReloadSeq.current !== seq) return true;
+    if (reply.status !== 'cross-case-readings') return false;
+    setPeople((prev) => withPeople(prev, reply.people));
+    setComparisons(reply.readings);
+    setComparisonRuns(reply.runs ?? []);
+    setPatternDecisions((prev) => mergePatternDecisions(prev, reply.decisions));
+    return true;
   }, [frame.studyId, port]);
 
   const reloadQuestions = useCallback(async () => {
@@ -324,7 +345,11 @@ export function AnalysisPlace({
     (decision: Extract<ResearcherDecision, { target: { kind: 'pattern' } }>, named?: readonly Person[]) => {
       if (named) setPeople((prev) => withPeople(prev, named));
       const key = targetKey(decision.target);
-      setPatternDecisions((prev) => [...prev.filter((d) => targetKey(d.target) !== key), decision]);
+      setPatternDecisions((prev) => {
+        const existing = prev.find((d) => targetKey(d.target) === key);
+        if (existing && existing.version > decision.version) return prev;
+        return [...prev.filter((d) => targetKey(d.target) !== key), decision];
+      });
     },
     [],
   );

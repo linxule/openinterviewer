@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { createZipStream } from '@/lib/export/zipStream';
 import { parseTranscriptSource } from '@/lib/import/parseTranscript';
 import {
   assertOpenAIAudioSize,
+  assertTranscriptFileSize,
   assignOutDirPaths,
   buildDiarizedOutput,
   buildGeminiDiarizationRequest,
@@ -24,6 +25,8 @@ import {
   formatDryRunSummary,
   mapAndMergeSegments,
   MAX_BATCH_IMPORT_ITEMS,
+  MAX_DOCX_BYTES,
+  MAX_TEXT_TRANSCRIPT_FILE_BYTES,
   MCP_MAX_BODY_BYTES,
   MCP_MAX_JSONRPC_BATCH,
   OPENAI_MAX_AUDIO_BYTES,
@@ -2375,6 +2378,49 @@ describe('scripts/transcribe-import.mjs .docx support', () => {
       await expect(runCli([legacyDoc, '--dry-run'])).rejects.toThrow(
         /Legacy \.doc files are not supported\. Save the document as \.docx or \.txt in Word and try again\./,
       );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects oversized .docx, ZIP-magic, and plain-text transcript files via stat before buffering or calling paid audio providers', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-size-guard-'));
+    try {
+      const oversizedDocx = path.join(dir, 'huge.docx');
+      await writeFile(oversizedDocx, Buffer.alloc(0));
+      await truncate(oversizedDocx, MAX_DOCX_BYTES + 1);
+
+      const oversizedZipAsTxt = path.join(dir, 'disguised-docx.txt');
+      await writeFile(oversizedZipAsTxt, Uint8Array.from([0x50, 0x4b, 0x03, 0x04]));
+      await truncate(oversizedZipAsTxt, MAX_DOCX_BYTES + 1);
+
+      const oversizedText = path.join(dir, 'huge.txt');
+      await writeFile(oversizedText, 'Interviewer: hello\n', 'utf8');
+      await truncate(oversizedText, MAX_TEXT_TRANSCRIPT_FILE_BYTES + 1);
+
+      const audioClip = path.join(dir, 'clip.m4a');
+      await writeFile(audioClip, Buffer.from('synthetic-audio'));
+
+      await expect(assertTranscriptFileSize(oversizedDocx)).rejects.toThrow(
+        /Word document exceeds the 4 MiB size limit\./,
+      );
+      await expect(assertTranscriptFileSize(oversizedZipAsTxt)).rejects.toThrow(
+        /Word document exceeds the 4 MiB size limit\./,
+      );
+      await expect(assertTranscriptFileSize(oversizedText)).rejects.toThrow(
+        /exceeding the 16 MiB local file size limit/,
+      );
+
+      // In a mixed batch, oversized .docx fails pre-flight before any paid audio transcription runs.
+      const audioSpy = vi.fn();
+      await expect(
+        runCli([audioClip, oversizedDocx, '--dry-run'], {
+          env: { GEMINI_API_KEY: 'g-key' },
+          transcribeWithGemini: audioSpy,
+          transcribeWithOpenAI: audioSpy,
+        }),
+      ).rejects.toThrow(/Word document exceeds the 4 MiB size limit\./);
+      expect(audioSpy).not.toHaveBeenCalled();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
