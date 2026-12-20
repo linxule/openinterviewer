@@ -1,8 +1,9 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { personName, withPeople } from '@/components/interviews/port';
 import { codeLabel } from '@/components/passages/shown';
+import { useProvidedPorts } from '@/components/shell/ports';
 import {
   Button,
   Citation,
@@ -15,6 +16,7 @@ import {
   Label,
   MarkRail,
   MarkedName,
+  ModelEffortField,
   Outcome,
   Section,
   TextLink,
@@ -27,9 +29,23 @@ import {
 import { cn } from '@/lib/cn';
 import type { Person } from '@/lib/people/types';
 import type { Code, ModelChoice, Protocol } from '@/lib/protocol/types';
-import { PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
+import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
+import {
+  buildEffortOptions,
+  buildModelGroupsWithCatalog,
+  coerceEffortForModel,
+  fetchProviderCatalog,
+  resolveModelDefaultEffort,
+  resolveSupportedEfforts,
+  type ProviderCatalog,
+} from '@/lib/providers/catalogTypes';
+import {
+  ANALYSIS_EFFORT,
+  REASONING_EFFORT_LABELS,
+  type ReasoningEffort,
+} from '@/lib/providers/effort';
 import { groupPatternCounts, patternCounts } from '@/lib/reading/crossCase';
-import { sameModelChoice } from '@/lib/reading/passages';
+import { sameModelAndEffort } from '@/lib/reading/passages';
 import { targetKey, type PatternChange, type ResearcherDecision } from '@/lib/reading/types';
 import type { CrossCaseRunStatus, CrossCaseSourcePassage, CrossCaseView } from '@/lib/storage/methods';
 import { GroupChoice } from './GroupChoice';
@@ -43,16 +59,6 @@ export interface PassageCitationContext {
   questionText: string | null;
   /** The turn's place in the recording ("14:32"), when the transcript holds one. */
   offset: string | null;
-}
-
-/** The models the study form names, other than the one given: what a comparison can be run on instead. */
-function otherModels(studyModel: ModelChoice) {
-  return PROVIDER_OPTIONS.map((provider) => ({
-    label: provider.label,
-    models: PROVIDER_MODELS[provider.id]
-      .map((model) => ({ label: model.label, choice: { provider: provider.id, model: model.id } }))
-      .filter((model) => !sameModelChoice(model.choice, studyModel)),
-  })).filter((provider) => provider.models.length > 0);
 }
 
 type PatternDecision = Extract<ResearcherDecision, { target: { kind: 'pattern' } }>;
@@ -127,8 +133,22 @@ export function ComparisonsSection({
   const [runBusy, setRunBusy] = useState(false);
   const [refreshBusy, setRefreshBusy] = useState(false);
   const [message, setMessage] = useState<{ words: string; failed: boolean; canRefresh?: boolean } | null>(null);
+  const providedPorts = useProvidedPorts();
+  const [catalog, setCatalog] = useState<ProviderCatalog | null>(null);
   const [grouping, setGrouping] = useState<Grouping | null>(null);
   const [runModel, setRunModel] = useState<ModelChoice | null>(null);
+
+  useEffect(() => {
+    if (!canWrite || providedPorts) return;
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/dev/')) return;
+    let cancelled = false;
+    void fetchProviderCatalog().then((loaded) => {
+      if (!cancelled && loaded) setCatalog(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canWrite, providedPorts]);
   // One key for one request: other interviews, groups or models are another request, and take another key.
   const runKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
@@ -253,14 +273,50 @@ export function ComparisonsSection({
   };
 
   const selection = groupedSelection(grouping, interviews);
-  const modelChoices = otherModels(studyModel);
+  const modelGroups = useMemo(() => {
+    const baseGroups = buildModelGroupsWithCatalog(catalog);
+    return baseGroups.map((group) => {
+      if (group.provider !== studyModel.provider || !studyModel.model.trim()) return group;
+      if (group.models.some((item) => item.id === studyModel.model)) return group;
+      return {
+        ...group,
+        models: [{ id: studyModel.model, label: studyModel.model }, ...group.models],
+      };
+    });
+  }, [catalog, studyModel.model, studyModel.provider]);
+  const activeRunChoice: ModelChoice = runModel ?? {
+    provider: studyModel.provider,
+    model: studyModel.model,
+    effort: studyModel.effort ?? ANALYSIS_EFFORT,
+  };
+  const activeRunEffort: ReasoningEffort = activeRunChoice.effort ?? ANALYSIS_EFFORT;
+  const activeEffortOptions = useMemo(
+    () =>
+      buildEffortOptions(
+        resolveSupportedEfforts(catalog, activeRunChoice.provider, activeRunChoice.model),
+      ),
+    [activeRunChoice.model, activeRunChoice.provider, catalog],
+  );
+  const effectiveModelOverride: ModelChoice | null = sameModelAndEffort(
+    activeRunChoice,
+    studyModel,
+    ANALYSIS_EFFORT,
+  )
+    ? null
+    : {
+        provider: activeRunChoice.provider,
+        model: activeRunChoice.model,
+        effort: activeRunEffort,
+      };
 
   const requestRun = async () => {
     const signature = JSON.stringify([
       [...selection.interviewIds].sort(),
       selection.groups?.map((group) => [group.id, group.label, [...group.interviewIds].sort()]) ?? null,
       readingLens ? modelKey(readingLens) : null,
-      runModel ? modelKey(runModel) : null,
+      effectiveModelOverride
+        ? `${modelKey(effectiveModelOverride)}:${effectiveModelOverride.effort ?? ANALYSIS_EFFORT}`
+        : null,
     ]);
     if (runKeyRef.current?.signature !== signature) runKeyRef.current = { signature, key: crypto.randomUUID() };
     setRunBusy(true);
@@ -271,7 +327,7 @@ export function ComparisonsSection({
         interviewIds: selection.interviewIds,
         ...(selection.groups ? { groups: selection.groups } : {}),
         ...(readingLens ? { readingModel: readingLens } : {}),
-        ...(runModel ? { model: runModel } : {}),
+        ...(effectiveModelOverride ? { model: effectiveModelOverride } : {}),
         idempotencyKey: runKeyRef.current.key,
       });
       if (reply.status === 'ambiguous') {
@@ -566,28 +622,38 @@ export function ComparisonsSection({
             </p>
           ) : null}
           <GroupChoice interviews={interviews} value={grouping} onChange={setGrouping} />
-          <Field label={S.comparisons.modelField}>
-            <select
-              value={runModel ? modelKey(runModel) : ''}
-              onChange={(event) => {
-                const chosen = modelChoices
-                  .flatMap((provider) => provider.models)
-                  .find((model) => modelKey(model.choice) === event.target.value);
-                setRunModel(chosen?.choice ?? null);
-              }}
-            >
-              <option value="">{S.comparisons.studyModel(modelKey(studyModel))}</option>
-              {modelChoices.map((provider) => (
-                <optgroup key={provider.label} label={provider.label}>
-                  {provider.models.map((model) => (
-                    <option key={modelKey(model.choice)} value={modelKey(model.choice)}>
-                      {model.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </Field>
+          <ModelEffortField<ReasoningEffort>
+            idPrefix="comparison-lens"
+            modelLabel={S.comparisons.modelField}
+            effortLabel={S.comparisons.thinkingField}
+            provider={activeRunChoice.provider}
+            model={activeRunChoice.model}
+            effort={activeRunEffort}
+            groups={modelGroups}
+            efforts={activeEffortOptions}
+            defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
+            unlistedLabel={S.comparisons.unlistedModel}
+            onModelChange={({ provider, model }) => {
+              const supported = resolveSupportedEfforts(catalog, provider, model);
+              const providerDefault = resolveModelDefaultEffort(catalog, provider, model);
+              const effort = coerceEffortForModel(
+                activeRunEffort,
+                supported,
+                ANALYSIS_EFFORT,
+                providerDefault,
+              );
+              const nextChoice: ModelChoice = { provider, model, effort };
+              setRunModel(sameModelAndEffort(nextChoice, studyModel, ANALYSIS_EFFORT) ? null : nextChoice);
+            }}
+            onEffortChange={(effort) => {
+              const nextChoice: ModelChoice = {
+                provider: activeRunChoice.provider,
+                model: activeRunChoice.model,
+                effort,
+              };
+              setRunModel(sameModelAndEffort(nextChoice, studyModel, ANALYSIS_EFFORT) ? null : nextChoice);
+            }}
+          />
           {open ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" pending={runBusy && S.comparisons.running} onClick={() => void requestRun()}>
@@ -666,6 +732,7 @@ export function ComparisonsSection({
                   open.model ? (
                     <>
                       {S.comparisons.requestedAs} <Coordinate>{modelKey(open.model)}</Coordinate>
+                      {open.model.effort ? ` (${REASONING_EFFORT_LABELS[open.model.effort]})` : null}
                     </>
                   ) : null,
                   open.readingModel ? (

@@ -122,7 +122,8 @@ export const S = {
     requestedAs: 'Requested as',
     readingsBy: 'Readings by',
     modelField: 'Comparison model',
-    studyModel: (model: string) => `The study’s model (${model})`,
+    thinkingField: 'Thinking',
+    unlistedModel: 'a model not in this list',
     lensScope: 'A new comparison reads passages from readings by',
     lensScopeTail: (selected: number, total: number) =>
       selected === total

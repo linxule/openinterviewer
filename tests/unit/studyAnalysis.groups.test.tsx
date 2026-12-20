@@ -394,10 +394,19 @@ describe('a comparison across groups and under a lens', () => {
     });
   });
 
-  it('keeps one request key across a retry of the same comparison and takes a new one when its groups, lens or model change', async () => {
+  it('keeps one request key across a retry of the same comparison and takes a new one when its groups, lens, model or thinking effort change', async () => {
     const ambiguous = { status: 'ambiguous' } as const;
-    const { calls, wrapPort } = recording([ambiguous, ambiguous, ambiguous, ambiguous, ambiguous]);
-    renderAnalysis('mixed', 'owner', { wrapPort });
+    const { calls, wrapPort } = recording([
+      ambiguous,
+      ambiguous,
+      ambiguous,
+      ambiguous,
+      ambiguous,
+      ambiguous,
+      ambiguous,
+    ]);
+    const { dataset } = renderAnalysis('mixed', 'owner', { wrapPort });
+    const studyModel = dataset.found.current.protocol.models.crossCase;
     const comparisons = await region('Comparisons');
     openComposer(comparisons);
     const again = async () => {
@@ -415,16 +424,38 @@ describe('a comparison across groups and under a lens', () => {
     await again();
     chooseLens(GEMINI);
     await again();
-    const other = PROVIDER_MODELS.openai[0];
-    fireEvent.change(within(comparisons).getByLabelText('Comparison model'), { target: { value: `openai:${other.id}` } });
+
+    // 1-click contrasting thinking effort on the study's own model passes `{ provider, model, effort: 'high' }` and rotates idempotencyKey!
+    const effortSelect = document.getElementById('comparison-lens-effort') as HTMLSelectElement;
+    expect(effortSelect).toBe(within(comparisons).getByLabelText('Thinking'));
+    fireEvent.change(effortSelect, { target: { value: 'high' } });
     await again();
-    expect(new Set(calls.map((call) => call.idempotencyKey)).size).toBe(4);
+
+    // 1-click contrasting model via ModelEffortField (`#comparison-lens-model`) passes `{ provider, model, effort }`!
+    const other = PROVIDER_MODELS.openai[0];
+    const modelSelect = document.getElementById('comparison-lens-model') as HTMLSelectElement;
+    expect(modelSelect).toBe(within(comparisons).getByLabelText('Comparison model'));
+    fireEvent.change(modelSelect, { target: { value: `openai\u0000${other.id}` } });
+    await again();
+
+    // Returning to the study's configured model & effort omits the `model` override cleanly.
+    fireEvent.change(modelSelect, { target: { value: `${studyModel.provider}\u0000${studyModel.model}` } });
+    fireEvent.change(effortSelect, { target: { value: studyModel.effort ?? 'medium' } });
+    await again();
+
     expect(calls[3]).toMatchObject({ readingModel: GEMINI_READER });
     expect(calls[3]).not.toHaveProperty('model');
-    expect(calls[4]).toMatchObject({ readingModel: GEMINI_READER, model: { provider: 'openai', model: other.id } });
-    // Back on the study's own model nothing is overridden.
-    expect((within(comparisons).getByLabelText('Comparison model') as HTMLSelectElement).options[0].textContent)
-      .toBe(`The study’s model (${CLAUDE})`);
+    expect(calls[4]).toMatchObject({
+      readingModel: GEMINI_READER,
+      model: { provider: studyModel.provider, model: studyModel.model, effort: 'high' },
+    });
+    expect(calls[5]).toMatchObject({
+      readingModel: GEMINI_READER,
+      model: { provider: 'openai', model: other.id, effort: 'high' },
+    });
+    expect(calls[6]).toMatchObject({ readingModel: GEMINI_READER });
+    expect(calls[6]).not.toHaveProperty('model');
+    expect(new Set([calls[0].idempotencyKey, calls[2].idempotencyKey, calls[3].idempotencyKey, calls[4].idempotencyKey, calls[5].idempotencyKey]).size).toBe(5);
   });
 
   it('names the interviews the chosen model has not read when the store refuses the comparison for them', async () => {

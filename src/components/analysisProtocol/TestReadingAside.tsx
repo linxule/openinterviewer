@@ -21,7 +21,8 @@ import {
 } from '@/components/ui';
 import type { AnalysisPlacePort } from '@/components/studyAnalysis/port';
 import type { Person } from '@/lib/people/types';
-import type { Code } from '@/lib/protocol/types';
+import type { Code, ModelChoice } from '@/lib/protocol/types';
+import { ANALYSIS_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
 import { selectPinnedReading, type ModelPassage } from '@/lib/reading/passages';
 import type { Passage, ResearcherDecision } from '@/lib/reading/types';
 import type { InterviewListItem, MethodReply } from '@/lib/storage/methods';
@@ -46,6 +47,8 @@ export interface TestReadingAsideProps {
   interviews: readonly InterviewListItem[];
   readingsByInterviewId: Readonly<Record<string, LoadedInterviewReadings>>;
   codebook: readonly Code[];
+  readingModel: ModelChoice;
+  dirty?: boolean;
   interviewsHref: string;
   ensureSaved: () => Promise<EnsureSavedForTestResult>;
   port: Pick<AnalysisPlacePort, 'listReadings' | 'requestReading'>;
@@ -60,6 +63,8 @@ export function TestReadingAside({
   interviews,
   readingsByInterviewId,
   codebook,
+  readingModel,
+  dirty = false,
   interviewsHref,
   ensureSaved,
   port,
@@ -389,6 +394,14 @@ export function TestReadingAside({
             {S.testReading.title}
           </h2>
           <p className="text-meta text-ink-700">{S.testReading.intro}</p>
+          <p>
+            <Facts
+              items={[
+                <Coordinate key="model">{readingModel.model}</Coordinate>,
+                S.models.thinkingFact(REASONING_EFFORT_LABELS[readingModel.effort ?? ANALYSIS_EFFORT]),
+              ]}
+            />
+          </p>
         </div>
 
         <div className="flex flex-wrap items-end gap-4">
@@ -415,7 +428,7 @@ export function TestReadingAside({
             pending={busy && S.testReading.running}
             onClick={() => void runTestReading()}
           >
-            {S.testReading.run}
+            {dirty ? S.testReading.saveAndRun : S.testReading.run}
           </Button>
         </div>
 

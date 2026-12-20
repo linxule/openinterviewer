@@ -34,9 +34,12 @@ import {
   extractStudyFraming,
 } from '@/lib/protocol/slices';
 import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS } from '@/lib/providerRegistry';
+import { resetProviderCatalogCache } from '@/lib/providers/catalogTypes';
 
 const CLAUDE_MODEL_ID = DEFAULT_MODEL_BY_PROVIDER.claude;
 const CLAUDE_LABEL = PROVIDER_MODELS.claude.find((m) => m.id === CLAUDE_MODEL_ID)!.label;
+const GEMINI_MODEL_ID = DEFAULT_MODEL_BY_PROVIDER.gemini;
+const GEMINI_LABEL = PROVIDER_MODELS.gemini.find((m) => m.id === GEMINI_MODEL_ID)!.label;
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -94,6 +97,8 @@ function renderPlace(
 
 afterEach(() => {
   window.location.hash = '';
+  resetProviderCatalogCache();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -163,19 +168,31 @@ describe('Analysis protocol place', () => {
       target: { value: 'fr' },
     });
 
-    // Step 1 -> Step 2 synchronously focuses Stage 2's heading
+    // Step 1 -> Step 2 synchronously focuses Stage 2's heading, and settled Stage 1 displays "Changed"
     fireEvent.click(within(focusStage).getByRole('button', { name: 'Continue' }));
     expect(focusStage).toHaveAttribute('data-stage', 'settled');
+    expect(within(focusStage).getByText('Changed')).toBeTruthy();
     expect(codebookStage).toHaveAttribute('data-stage', 'open');
     expect(document.activeElement?.id).toBe('codebook-heading');
     expect(focusStage.textContent).toContain('Notes in French');
     expect(focusStage.textContent).toContain('Attend to private paper verification versus peer group checks.');
 
-    // Step 2 -> Step 3 synchronously focuses Stage 3's heading
+    // Step 2 -> Step 3 synchronously focuses Stage 3's heading; untouched settled Stage 2 has no "Changed" badge
     fireEvent.click(within(codebookStage).getByRole('button', { name: 'Continue' }));
     expect(codebookStage).toHaveAttribute('data-stage', 'settled');
+    expect(within(codebookStage).queryByText('Changed')).toBeNull();
     expect(modelsStage).toHaveAttribute('data-stage', 'open');
     expect(document.activeElement?.id).toBe('models-heading');
+
+    // Saving while Stage 3 is open auto-collapses openStage to null, clears Changed badges, and focuses Outcome
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    return screen.findByText('Saved as version 4.').then((savedOutcome) => {
+      expect(document.activeElement).toBe(savedOutcome);
+      expect(focusStage).toHaveAttribute('data-stage', 'settled');
+      expect(codebookStage).toHaveAttribute('data-stage', 'settled');
+      expect(modelsStage).toHaveAttribute('data-stage', 'settled');
+      expect(within(focusStage).queryByText('Changed')).toBeNull();
+    });
   });
 
   it('starts settled on returning visits and opens #codebook directly with heading focus when linked by hash', async () => {
@@ -209,7 +226,7 @@ describe('Analysis protocol place', () => {
     expect(document.activeElement?.id).toBe('codebook-heading');
   });
 
-  it('edits, reorders, removes/undoes, bulk-pastes starter codes, and promotes model-proposed codes inside Stage 2', async () => {
+  it('edits codes directly inline with zero row Done buttons, adds on + Add code and Enter, reveals focus controls, and promotes proposed codes', async () => {
     window.location.hash = '#codebook';
     const { container, setup } = renderPlace('day60', 'editor');
 
@@ -217,6 +234,14 @@ describe('Analysis protocol place', () => {
     const codebookStage = document.getElementById('codebook')!;
     await within(codebookStage).findByText('Proposed by a reading');
     expect(within(codebookStage).getByText('Peer checking')).toBeTruthy();
+
+    // Direct inline inputs render immediately for all 3 existing codes with ZERO Change/Done buttons inside Stage 2!
+    expect(within(codebookStage).getAllByLabelText('Code name')).toHaveLength(3);
+    expect(within(codebookStage).queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(within(codebookStage).queryByRole('button', { name: /^Change/ })).toBeNull();
+    // Row move/remove controls are hidden until a row holds focus
+    expect(within(codebookStage).queryByRole('button', { name: /Move up/ })).toBeNull();
+    expect(within(codebookStage).queryByRole('button', { name: /Remove/ })).toBeNull();
 
     // Promote "Peer checking" in 1 click -> moves into codebook and focuses Law-14 Outcome without duplicate live region text
     fireEvent.click(within(codebookStage).getByRole('button', { name: 'Add to codebook' }));
@@ -242,23 +267,57 @@ describe('Analysis protocol place', () => {
     const pastedOutcome = within(codebookStage).getByText('Added 2 codes to the codebook.');
     expect(document.activeElement).toBe(pastedOutcome);
 
-    // Add a manual code, edit its label & definition, move it up, remove and undo
-    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Add a code' }));
-    const nameInput = within(codebookStage).getByLabelText('Code name') as HTMLInputElement;
-    expect(document.activeElement).toBe(nameInput);
-    fireEvent.change(nameInput, { target: { value: 'Citation audit' } });
-    fireEvent.change(within(codebookStage).getByLabelText('Definition (optional)'), {
+    // 1-click "+ Add code" appends a new row and focuses its Code name input synchronously via useFocusNext
+    fireEvent.click(within(codebookStage).getByRole('button', { name: '+ Add code' }));
+    const nameInputsAfterAdd = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(nameInputsAfterAdd).toHaveLength(7);
+    const seventhInput = nameInputsAfterAdd[6];
+    expect(document.activeElement).toBe(seventhInput);
+    fireEvent.change(seventhInput, { target: { value: 'Citation audit' } });
+    const defInputs = within(codebookStage).getAllByLabelText('Definition (optional)') as HTMLTextAreaElement[];
+    fireEvent.change(defInputs[6], {
       target: { value: 'Verifying every reference against the library catalogue.' },
     });
-    fireEvent.click(within(codebookStage).getByRole('button', { name: /Move up/ }));
-    fireEvent.click(within(codebookStage).getByRole('button', { name: /Remove, “Citation audit”/ }));
+
+    // Shift+Enter or IME isComposing in Code name does NOT add a new row; plain Enter appends and focuses a new row!
+    fireEvent.keyDown(seventhInput, { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(seventhInput, { key: 'Enter', isComposing: true });
+    expect(within(codebookStage).getAllByLabelText('Code name')).toHaveLength(7);
+
+    fireEvent.keyDown(seventhInput, { key: 'Enter' });
+    const nameInputsAfterEnter = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(nameInputsAfterEnter).toHaveLength(8);
+    expect(document.activeElement).toBe(nameInputsAfterEnter[7]);
+
+    // Removing the trailing blank row hands focus deterministically to the adjacent remaining row ("Citation audit")!
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Remove, code 8' }));
+    const inputsAfterBlankRemove = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(inputsAfterBlankRemove).toHaveLength(7);
+    expect(document.activeElement).toBe(inputsAfterBlankRemove[6]);
+    expect(inputsAfterBlankRemove[6].value).toBe('Citation audit');
+
+    // Move "Citation audit" up, remove it, and undo (focus returns to "Citation audit" input)
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Move up, “Citation audit”' }));
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Remove, “Citation audit”' }));
     expect(within(codebookStage).getByText('Removed “Citation audit”.')).toBeTruthy();
     fireEvent.click(within(codebookStage).getByRole('button', { name: 'Undo' }));
+    const inputsAfterUndo = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(document.activeElement).toBe(inputsAfterUndo[5]);
+    expect(inputsAfterUndo[5].value).toBe('Citation audit');
 
-    // Save via ActionBar and inspect persisted codebook
+    // Settling Stage 2 with Escape marks settled Stage 2 as "Changed"
+    fireEvent.keyDown(codebookStage, { key: 'Escape' });
+    expect(codebookStage).toHaveAttribute('data-stage', 'settled');
+    expect(within(codebookStage).getByText('Changed')).toBeTruthy();
+
+    // Reopen Stage 2, click Save -> auto-collapses openStage to null and persists codebook!
+    fireEvent.click(screen.getByRole('button', { name: 'Change Codebook' }));
+    expect(codebookStage).toHaveAttribute('data-stage', 'open');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const savedOutcome = await screen.findByText('Saved as version 4.');
     expect(document.activeElement).toBe(savedOutcome);
+    expect(codebookStage).toHaveAttribute('data-stage', 'settled');
+    expect(within(codebookStage).queryByText('Changed')).toBeNull();
 
     const savedCodebook = setup.dataset.found.current.protocol.reading.codebook;
     expect(savedCodebook.map((c) => c.label)).toEqual([
@@ -276,43 +335,166 @@ describe('Analysis protocol place', () => {
     expect(bench.id).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
-  it('configures unified and per-task analysis models and jumps directly to an invalid custom model via Show me', async () => {
-    window.location.hash = '#models';
+  it('configures shared and per-task ModelEffortField + official thinking levels, settled summary shortcuts, Show me jump, and live /models catalog', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          providers: {
+            claude: {
+              provider: 'claude',
+              label: 'Anthropic Claude',
+              configured: true,
+              live: true,
+              models: [
+                {
+                  id: CLAUDE_MODEL_ID,
+                  label: CLAUDE_LABEL,
+                  desc: 'Balanced capability and speed',
+                  supportedEfforts: ['none', 'low', 'medium', 'high', 'max'],
+                  live: true,
+                },
+              ],
+            },
+            gemini: {
+              provider: 'gemini',
+              label: 'Google Gemini',
+              configured: true,
+              live: true,
+              models: [
+                {
+                  id: GEMINI_MODEL_ID,
+                  label: GEMINI_LABEL,
+                  desc: 'Fast multimodal reasoning',
+                  supportedEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+                  defaultEffort: 'xhigh',
+                  live: true,
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
     const { setup } = renderPlace('empty', 'owner');
     const modelsStage = document.getElementById('models')!;
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
 
-    expect(within(modelsStage).getByText(`All analysis tasks use ${CLAUDE_LABEL}.`)).toBeTruthy();
+    // Stage 3 starts settled with model + thinking summary shortcuts
+    expect(modelsStage).toHaveAttribute('data-stage', 'settled');
+    expect(modelsStage.textContent).toContain(`All analysis tasks use ${CLAUDE_LABEL}`);
+    expect(modelsStage.textContent).toContain('Thinking: Medium');
 
-    // Split into per-task models
-    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Choose for each analysis task' }));
-    expect(within(modelsStage).getByText(`Reading each interview uses ${CLAUDE_LABEL}.`)).toBeTruthy();
-    expect(within(modelsStage).getByText(`Comparing interviews uses ${CLAUDE_LABEL}.`)).toBeTruthy();
-    expect(within(modelsStage).getByText(`Answering questions about transcripts uses ${CLAUDE_LABEL}.`)).toBeTruthy();
+    // Clicking the inline thinking shortcut opens Stage 3 and focuses #analysis-shared-effort synchronously!
+    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Change analysis thinking level (Medium)' }));
+    expect(modelsStage).toHaveAttribute('data-stage', 'open');
+    const sharedEffort = document.getElementById('analysis-shared-effort') as HTMLSelectElement;
+    expect(document.activeElement).toBe(sharedEffort);
+    // Live catalog filtered Claude efforts to ['none', 'low', 'medium', 'high', 'max'] (no 'xhigh')
+    await waitFor(() =>
+      expect([...sharedEffort.options].map((o) => o.value)).toEqual(['none', 'low', 'medium', 'high', 'max']),
+    );
 
-    // Set crossCase to a custom model ID, first invalid (empty) to test validation Show me jump!
-    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Change, comparison model' }));
-    fireEvent.click(within(modelsStage).getByRole('radio', { name: /A model not listed/ }));
-    const modelIdInput = within(modelsStage).getByLabelText('Model identifier') as HTMLInputElement;
-    fireEvent.change(modelIdInput, { target: { value: '' } });
-    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Done' }));
+    // 1-click shared thinking change updates reading, crossCase, and explore together to 'max'
+    fireEvent.change(sharedEffort, { target: { value: 'max' } });
+    fireEvent.keyDown(modelsStage, { key: 'Escape' });
+    expect(modelsStage).toHaveAttribute('data-stage', 'settled');
+    expect(within(modelsStage).getByText('Changed')).toBeTruthy();
+    expect(modelsStage.textContent).toContain('Thinking: Max');
+
+    // Clicking the inline model coordinate shortcut opens Stage 3 and focuses #analysis-shared-model!
+    fireEvent.click(within(modelsStage).getByRole('button', { name: `Change analysis model (${CLAUDE_MODEL_ID})` }));
+    expect(modelsStage).toHaveAttribute('data-stage', 'open');
+    const sharedModel = document.getElementById('analysis-shared-model') as HTMLSelectElement;
+    expect(document.activeElement).toBe(sharedModel);
+
+    // Switching shared model from Claude ('max') to Gemini coerces 'max' -> 'xhigh' across all 3 jobs!
+    fireEvent.change(sharedModel, { target: { value: `gemini\u0000${GEMINI_MODEL_ID}` } });
+    expect((document.getElementById('analysis-shared-effort') as HTMLSelectElement).value).toBe('xhigh');
+
+    // Uncheck "Use the same model and thinking level for all analysis tasks" -> 3 stacked ModelEffortFields!
+    const sameCheckbox = within(modelsStage).getByRole('checkbox', {
+      name: 'Use the same model and thinking level for all analysis tasks',
+    });
+    expect(sameCheckbox).toBeChecked();
+    fireEvent.click(sameCheckbox);
+    expect(sameCheckbox).not.toBeChecked();
+
+    const readingGroup = within(modelsStage).getByRole('group', { name: 'Interview readings' });
+    const crossCaseGroup = within(modelsStage).getByRole('group', { name: 'Cross-case comparison' });
+    const exploreGroup = within(modelsStage).getByRole('group', { name: 'Transcript Q&A' });
+    expect(readingGroup.querySelector('#analysis-reading-model')).toBeTruthy();
+    expect(crossCaseGroup.querySelector('#analysis-crosscase-model')).toBeTruthy();
+    expect(exploreGroup.querySelector('#analysis-explore-model')).toBeTruthy();
+
+    // Set Reading to Low, Explore to High, and Cross-case to an empty Custom model ID to test Show me jump!
+    fireEvent.change(within(readingGroup).getByLabelText('Thinking'), { target: { value: 'low' } });
+    fireEvent.change(within(exploreGroup).getByLabelText('Thinking'), { target: { value: 'high' } });
+    fireEvent.change(within(crossCaseGroup).getByLabelText('Model'), { target: { value: '__custom__' } });
+    const crossCaseModelId = document.getElementById('analysis-crosscase-model-id') as HTMLInputElement;
+    fireEvent.change(crossCaseModelId, { target: { value: '' } });
     fireEvent.keyDown(modelsStage, { key: 'Escape' });
     expect(modelsStage).toHaveAttribute('data-stage', 'settled');
 
-    // Attempt Save -> refused Notice -> Show me reopens Stage 3 & custom picker and focuses Model identifier!
+    // Per-task settled summary shortcut focuses #analysis-reading-effort when clicked
+    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Change interview readings thinking level (Low)' }));
+    expect(modelsStage).toHaveAttribute('data-stage', 'open');
+    expect(document.activeElement?.id).toBe('analysis-reading-effort');
+    fireEvent.keyDown(modelsStage, { key: 'Escape' });
+
+    // Attempt Save -> refused Notice -> Show me reopens Stage 3 and focuses #analysis-crosscase-model-id!
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText(/can’t be saved as written/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(modelsStage).toHaveAttribute('data-stage', 'open');
-    const reopenedInput = within(modelsStage).getByLabelText('Model identifier') as HTMLInputElement;
+    const reopenedInput = document.getElementById('analysis-crosscase-model-id') as HTMLInputElement;
     expect(document.activeElement).toBe(reopenedInput);
 
-    // Fix custom model identifier and save
+    // Fix custom model identifier + set Cross-case thinking to 'high', then Save -> auto-collapses to settled!
+    const reopenedCrossCaseGroup = within(modelsStage).getByRole('group', { name: 'Cross-case comparison' });
+    fireEvent.change(within(reopenedCrossCaseGroup).getByLabelText('Service'), { target: { value: 'claude' } });
     fireEvent.change(reopenedInput, { target: { value: 'claude-opus-custom' } });
+    fireEvent.change(within(reopenedCrossCaseGroup).getByLabelText('Thinking'), { target: { value: 'high' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved as version 4.');
-    expect(setup.dataset.found.current.protocol.models.reading.model).toBe(CLAUDE_MODEL_ID);
-    expect(setup.dataset.found.current.protocol.models.crossCase.model).toBe('claude-opus-custom');
-    expect(setup.dataset.found.current.protocol.models.explore.model).toBe(CLAUDE_MODEL_ID);
+    expect(modelsStage).toHaveAttribute('data-stage', 'settled');
+
+    expect(setup.dataset.found.current.protocol.models.reading).toEqual({
+      provider: 'gemini',
+      model: GEMINI_MODEL_ID,
+      effort: 'low',
+    });
+    expect(setup.dataset.found.current.protocol.models.crossCase).toEqual({
+      provider: 'claude',
+      model: 'claude-opus-custom',
+      effort: 'high',
+    });
+    expect(setup.dataset.found.current.protocol.models.explore).toEqual({
+      provider: 'gemini',
+      model: GEMINI_MODEL_ID,
+      effort: 'high',
+    });
+
+    // Re-checking the shared checkbox synchronizes crossCase and explore back to reading!
+    fireEvent.click(screen.getByRole('button', { name: 'Change Analysis models' }));
+    fireEvent.click(
+      within(modelsStage).getByRole('checkbox', {
+        name: 'Use the same model and thinking level for all analysis tasks',
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved as version 5.');
+    expect(setup.dataset.found.current.protocol.models.crossCase).toEqual({
+      provider: 'gemini',
+      model: GEMINI_MODEL_ID,
+      effort: 'low',
+    });
+    expect(setup.dataset.found.current.protocol.models.explore).toEqual({
+      provider: 'gemini',
+      model: GEMINI_MODEL_ID,
+      effort: 'low',
+    });
   });
 
   it('persists scoped sessionStorage drafts, succeeds across concurrent interview-slice saves, and preserves edits typed while saving', async () => {
@@ -492,11 +674,18 @@ describe('Analysis protocol place', () => {
     });
 
     const aside = await screen.findByRole('complementary', { name: 'Test on one interview' });
+    // Shows configured reading model coordinate + thinking level in Facts, and "Run test reading" while clean
+    expect(within(aside).getByText(CLAUDE_MODEL_ID)).toBeTruthy();
+    expect(aside.textContent).toContain('Thinking: Medium');
+    expect(within(aside).getByRole('button', { name: 'Run test reading' })).toBeTruthy();
 
-    // Edit Stage 1 focus so draft is dirty, pick Interview 12, and click Run test reading
+    // Edit Stage 1 focus so draft is dirty -> button switches truthfully to "Save and run test reading"
     fireEvent.change(screen.getByLabelText('Reading focus'), {
       target: { value: 'Focus specifically on lab partner demonstrations.' },
     });
+    expect(within(aside).queryByRole('button', { name: 'Run test reading' })).toBeNull();
+    expect(within(aside).getByRole('button', { name: 'Save and run test reading' })).toBeTruthy();
+
     fireEvent.change(within(aside).getByLabelText('Interview'), {
       target: { value: 'int-12' },
     });
@@ -505,13 +694,15 @@ describe('Analysis protocol place', () => {
       '/studies/study-classroom-spring/interviews/12',
     );
 
-    fireEvent.click(within(aside).getByRole('button', { name: 'Run test reading' }));
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save and run test reading' }));
     const immediateOutcome = await within(aside).findByText(
       'Saved protocol and completed a test reading for Interview 12.',
     );
     expect(document.activeElement).toBe(immediateOutcome);
-    // Protocol auto-saved to version 4 BEFORE requestReading ran, so the reading recorded specRevision 4!
+    // Protocol auto-saved to version 4 (auto-settling openStage to null) BEFORE requestReading ran, and button returned to "Run test reading"!
     expect(setup.dataset.found.study.revision).toBe(4);
+    expect(document.getElementById('focus')).toHaveAttribute('data-stage', 'settled');
+    expect(within(aside).getByRole('button', { name: 'Run test reading' })).toBeTruthy();
     expect(within(aside).getByText('Reading generation 2 under version 4.')).toBeTruthy();
 
     // Now test asynchronous pending -> bounded polling -> completion + unmount cleanup
@@ -558,15 +749,16 @@ describe('Analysis protocol place', () => {
     expect(screen.getByText(/You can read this project/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Download protocol (.md)' })).toBeTruthy();
     expect(screen.getByText('Origin of use')).toBeTruthy();
-    expect(screen.getByText(`All analysis tasks use ${CLAUDE_LABEL}.`)).toBeTruthy();
+    expect(screen.getByText('Model for all analysis tasks')).toBeTruthy();
+    expect(screen.getByText(CLAUDE_LABEL)).toBeTruthy();
+    expect(screen.getByText(CLAUDE_MODEL_ID)).toBeTruthy();
+    expect(document.getElementById('models')?.textContent).toContain('Thinking: Medium');
 
     expect(screen.queryByRole('link', { name: 'Edit on Overview' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Change/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Done/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add a code' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Paste starter codes' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('complementary')).toBeNull();
   });
 
@@ -652,6 +844,64 @@ describe('Analysis protocol place', () => {
     expect(document.title).toContain('Classroom AI, spring');
     const nav = screen.getByRole('navigation', { name: 'Study' });
     expect(within(nav).getByRole('link', { name: 'Analysis protocol' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('skips /api/providers/models fetch when mounted under PortsProvider and hands focus to Undo when removing the last code', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const setup = buildAnalysisProtocolSetup('empty', 'owner');
+    const unavailable = async () => ({ status: 'unavailable' as const });
+    const ports: ResearcherPorts = {
+      shell: { whoAmI: unavailable, readStudy: unavailable, listProjects: unavailable },
+      studies: { listProjects: unavailable, listStudies: unavailable, createProject: unavailable, createStudy: unavailable },
+      people: UNSERVED_PEOPLE_PORT,
+      installation: UNSERVED_INSTALLATION_PORT,
+      overview: {
+        countInProgress: unavailable,
+        listInterviews: unavailable,
+        listLinks: unavailable,
+        listCrossCaseReadings: unavailable,
+        setCollecting: unavailable,
+        endInProgress: unavailable,
+        revokeLink: unavailable,
+        saveStudyFraming: unavailable,
+        createLink: unavailable,
+      },
+      protocol: {
+        saveRevision: unavailable,
+        saveInterviewProtocol: unavailable,
+        saveStudyFraming: unavailable,
+        readStudy: unavailable,
+        listRevisions: unavailable,
+        readRevision: unavailable,
+      },
+      interviews: UNSERVED_INTERVIEWS_PORT,
+      analysis: setup.controller.port,
+      files: UNSERVED_FILES_PORT,
+      requestTurn: async () => ({ status: 'failed' as const }),
+    };
+
+    window.location.hash = '#codebook';
+    render(
+      <PortsProvider value={ports}>
+        <AnalysisProtocolPlace
+          frame={setup.frame}
+          person={ANA}
+          found={setup.initialFound}
+          port={setup.controller.port}
+          drafts={null}
+        />
+      </PortsProvider>,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const codebookStage = document.getElementById('codebook')!;
+    fireEvent.click(within(codebookStage).getByRole('button', { name: '+ Add code' }));
+    const onlyInput = within(codebookStage).getByLabelText('Code name') as HTMLInputElement;
+    expect(document.activeElement).toBe(onlyInput);
+    fireEvent.change(onlyInput, { target: { value: 'Sole code' } });
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Remove, “Sole code”' }));
+    expect(document.activeElement).toBe(within(codebookStage).getByRole('button', { name: 'Undo' }));
   });
 
   it('rebases an unsaved tab draft seamlessly when Study framing saves a new version on Overview, and preserves conflicts when the analysis slice changed', async () => {
@@ -858,11 +1108,12 @@ describe('Analysis protocol place', () => {
     fireEvent.change(screen.getByLabelText('Reading focus'), {
       target: { value: 'Updated focus for version 4.' },
     });
-    fireEvent.click(within(aside).getByRole('button', { name: 'Run test reading' }));
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save and run test reading' }));
     const olderRunning = await within(aside).findByText(
       'Saved as version 4. A reading from version 3 is still running; wait for it to finish, then run a test reading.',
     );
     expect(document.activeElement).toBe(olderRunning);
+    expect(document.getElementById('focus')).toHaveAttribute('data-stage', 'settled');
 
     // 4. (#2/#20) Background poll completion NEVER steals keyboard focus from the stage textarea being edited!
     vi.useFakeTimers();
@@ -877,6 +1128,7 @@ describe('Analysis protocol place', () => {
     });
     expect(within(aside).getByText('Reading running…')).toBeTruthy();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Change Reading focus and language' }));
     const focusTextarea = screen.getByLabelText('Reading focus') as HTMLTextAreaElement;
     focusTextarea.focus();
     fireEvent.change(focusTextarea, { target: { value: 'Typing mid-sentence while background reading finishes…' } });
@@ -958,7 +1210,7 @@ describe('Analysis protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use saved version' }));
     await screen.findByText('Showing version 5 as it was saved. Your draft was discarded.');
 
-    // 2. (+Kimi Law-14) Focus returns to `Paste starter codes` on `Cancel`, and to `#change-model-all` on `AnalysisModelPicker` `Done`.
+    // 2. (Law 14) Focus returns to `Paste starter codes` on `Cancel`, and Stage 3 Escape returns focus to `Change Analysis models`.
     fireEvent.click(screen.getByRole('button', { name: 'Change Codebook' }));
     const codebookStage = document.getElementById('codebook')!;
     const pasteOpenBtn = within(codebookStage).getByRole('button', { name: 'Paste starter codes' });
@@ -969,11 +1221,9 @@ describe('Analysis protocol place', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Change Analysis models' }));
     const modelsStage = document.getElementById('models')!;
-    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Change, model for all analysis tasks' }));
-    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Done' }));
-    const changeAllBtn = within(modelsStage).getByRole('button', { name: 'Change, model for all analysis tasks' });
-    expect(changeAllBtn).toHaveAttribute('id', 'change-model-all');
-    expect(document.activeElement).toBe(changeAllBtn);
+    expect(within(modelsStage).queryByRole('button', { name: 'Done' })).toBeNull();
+    fireEvent.keyDown(modelsStage, { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change Analysis models' }));
 
     // 3. (#13) Pasting starter codes over 200 / 2,000 chars keeps words verbatim (never silently `.slice`d) and flags them via Save -> Show me!
     fireEvent.click(screen.getByRole('button', { name: 'Change Codebook' }));
@@ -990,9 +1240,9 @@ describe('Analysis protocol place', () => {
     });
     fireEvent.click(within(codebookStage).getByRole('button', { name: 'Add codes' }));
     expect(within(codebookStage).getByText('Added 2 codes to the codebook.')).toBeTruthy();
-    expect(within(codebookStage).getByText(longLabelA)).toBeTruthy();
-    expect(within(codebookStage).getByText(longLabelB)).toBeTruthy();
-    expect(within(codebookStage).getByText(longDef)).toBeTruthy();
+    expect(within(codebookStage).getByDisplayValue(longLabelA)).toBeTruthy();
+    expect(within(codebookStage).getByDisplayValue(longLabelB)).toBeTruthy();
+    expect(within(codebookStage).getByDisplayValue(longDef)).toBeTruthy();
 
     // Settle Stage 2, click Save -> refused Notice -> Show me reopens Stage 2 and focuses the over-limit code input!
     fireEvent.keyDown(codebookStage, { key: 'Escape' });
@@ -1002,8 +1252,8 @@ describe('Analysis protocol place', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(codebookStage).toHaveAttribute('data-stage', 'open');
-    const codeNameInput = within(codebookStage).getByLabelText('Code name') as HTMLInputElement;
-    expect(document.activeElement).toBe(codeNameInput);
-    expect(codeNameInput.value).toBe(longLabelA);
+    const codeNameInputs = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(document.activeElement).toBe(codeNameInputs[0]);
+    expect(codeNameInputs[0].value).toBe(longLabelA);
   });
 });

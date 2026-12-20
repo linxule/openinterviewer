@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { listAllInterviews, personName, withPeople, type StudyFound } from '@/components/interviews/port';
+import { useProvidedPorts } from '@/components/shell/ports';
 import type { AnalysisPlacePort } from '@/components/studyAnalysis/port';
 import {
   ActionBar,
@@ -10,12 +11,12 @@ import {
   BlockList as BlockChrome,
   Button,
   Changes,
-  ChoiceList,
   Code as CodePart,
   Coordinate,
   Facts,
   Field,
   Label,
+  ModelEffortField,
   Notice,
   Outcome,
   QUIET_LINK,
@@ -27,11 +28,13 @@ import {
   useOutcome,
   type StudyFrameProps,
 } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage, languageName } from '@/lib/i18n/languages';
 import type { Person } from '@/lib/people/types';
 import {
   applyAnalysisProtocol,
   canonicalAnalysisProtocolJson,
+  canonicalValue,
   extractAnalysisProtocol,
   sameAnalysisProtocol,
   type AnalysisProtocolSlice,
@@ -42,19 +45,31 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   isProviderType,
   PROVIDER_MODELS,
-  PROVIDER_OPTIONS,
 } from '@/lib/providerRegistry';
+import {
+  buildEffortOptions,
+  buildModelGroupsWithCatalog,
+  coerceEffortForModel,
+  fetchProviderCatalog,
+  resolveModelDefaultEffort,
+  resolveSupportedEfforts,
+  type ProviderCatalog,
+} from '@/lib/providers/catalogTypes';
+import {
+  ANALYSIS_EFFORT,
+  REASONING_EFFORT_LABELS,
+  type ReasoningEffort,
+} from '@/lib/providers/effort';
 import {
   codeMatrix,
   effectivePassages,
-  sameModelChoice,
+  sameModelAndEffort,
   selectPinnedReading,
   type InterviewPassages,
   type ModelPassage,
   type PersonPassage,
 } from '@/lib/reading/passages';
 import type { InterviewListItem } from '@/lib/storage/methods';
-import type { AIProviderType } from '@/types';
 import { S, type AnalysisJob } from './strings';
 import {
   TestReadingAside,
@@ -64,6 +79,12 @@ import {
 
 export const ANALYSIS_JOBS: readonly AnalysisJob[] = ['reading', 'crossCase', 'explore'];
 export type StageId = 'focus' | 'codebook' | 'models';
+
+const JOB_ID_PREFIX: Readonly<Record<AnalysisJob, string>> = {
+  reading: 'analysis-reading',
+  crossCase: 'analysis-crosscase',
+  explore: 'analysis-explore',
+};
 
 export interface AnalysisDraftKey {
   personId: string;
@@ -260,18 +281,18 @@ export function parseStarterCodes(text: string): Array<{ label: string; definiti
   return results;
 }
 
-export function modelName(choice: ModelChoice): string {
-  return PROVIDER_MODELS[choice.provider].find((model) => model.id === choice.model)?.label ?? S.models.unlisted;
-}
-
-function providerName(provider: AIProviderType): string {
-  return PROVIDER_OPTIONS.find((option) => option.id === provider)?.label ?? provider;
+export function modelName(choice: ModelChoice, catalog?: ProviderCatalog | null): string {
+  return (
+    catalog?.providers?.[choice.provider]?.models.find((model) => model.id === choice.model)?.label
+    ?? PROVIDER_MODELS[choice.provider].find((model) => model.id === choice.model)?.label
+    ?? S.models.unlisted
+  );
 }
 
 function allAnalysisModelsSame(models: AnalysisProtocolSlice['models']): boolean {
   return (
-    sameModelChoice(models.reading, models.crossCase)
-    && sameModelChoice(models.reading, models.explore)
+    sameModelAndEffort(models.reading, models.crossCase, ANALYSIS_EFFORT)
+    && sameModelAndEffort(models.reading, models.explore, ANALYSIS_EFFORT)
   );
 }
 
@@ -322,15 +343,21 @@ function refusalWords(problems: readonly ProtocolProblem[]): string {
 
 type ProblemDestination =
   | { stage: 'focus'; fieldId: 'reading-focus' | 'reading-language' }
-  | { stage: 'codebook'; codeIndex: number }
+  | { stage: 'codebook'; codeIndex: number; field: 'label' | 'definition' }
   | { stage: 'models'; job: AnalysisJob };
 
 function locateAnalysisProblem(problem: ProtocolProblem): ProblemDestination | null {
   if (!('path' in problem)) return null;
-  const [head, second, third] = problem.path;
+  const [head, second, third, fourth] = problem.path;
   if (head === 'reading') {
     if (second === 'language') return { stage: 'focus', fieldId: 'reading-language' };
-    if (second === 'codebook' && typeof third === 'number') return { stage: 'codebook', codeIndex: third };
+    if (second === 'codebook' && typeof third === 'number') {
+      return {
+        stage: 'codebook',
+        codeIndex: third,
+        field: fourth === 'definition' ? 'definition' : 'label',
+      };
+    }
     return { stage: 'focus', fieldId: 'reading-focus' };
   }
   if (head === 'models') {
@@ -411,9 +438,22 @@ function AnalysisProtocolScreen({
     openStageRef.current = openStage;
   }, [openStage]);
 
+  const providedPorts = useProvidedPorts();
+  const [catalog, setCatalog] = useState<ProviderCatalog | null>(null);
   const [activeCodeIndex, setActiveCodeIndex] = useState<number | null>(null);
   const [perTaskModels, setPerTaskModels] = useState<boolean>(() => !allAnalysisModelsSame(draft.models));
-  const [choosingModelKey, setChoosingModelKey] = useState<AnalysisJob | 'all' | null>(null);
+
+  useEffect(() => {
+    if (!canEdit || providedPorts) return;
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/dev/')) return;
+    let cancelled = false;
+    void fetchProviderCatalog().then((loaded) => {
+      if (!cancelled && loaded) setCatalog(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canEdit, providedPorts]);
 
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -438,27 +478,29 @@ function AnalysisProtocolScreen({
   const restoredFor = useRef<string | null>(null);
   const skipNextPersistClearRef = useRef(false);
 
-  const focusStage = useFocusNext<StageId>((stage) => stageHeadingRefs.current[stage]);
-  const focusProblemTarget = useFocusNext<
+  type ProblemFocusTarget =
     | { kind: 'field'; id: string }
-    | { kind: 'code'; index: number }
-    | { kind: 'model'; key: AnalysisJob | 'all' }
-  >((target) => {
+    | { kind: 'code'; index: number; field: 'label' | 'definition' }
+    | { kind: 'model'; key: AnalysisJob | 'shared' };
+
+  const resolveProblemElement = useCallback((target: ProblemFocusTarget): HTMLElement | null => {
     if (target.kind === 'field') return document.getElementById(target.id);
     if (target.kind === 'code') {
       const row = document.querySelector<HTMLElement>(`[data-list="codebook"] li[data-index="${target.index}"]`);
-      return (
-        row?.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea')
-        ?? row?.querySelector<HTMLElement>('[data-focus="open"]')
-        ?? stageHeadingRefs.current.codebook
-      );
+      const selector = target.field === 'definition' ? '[data-focus="code-definition"]' : '[data-focus="code-label"]';
+      return row?.querySelector<HTMLElement>(selector) ?? stageHeadingRefs.current.codebook;
     }
+    const prefix = target.key === 'shared' ? 'analysis-shared' : JOB_ID_PREFIX[target.key];
     return (
-      document.getElementById(`model-id-${target.key}`)
-      ?? document.getElementById(`change-model-${target.key}`)
+      document.getElementById(`${prefix}-model-id`)
+      ?? document.getElementById(`${prefix}-model`)
       ?? stageHeadingRefs.current.models
     );
-  });
+  }, []);
+
+  const focusStage = useFocusNext<StageId>((stage) => stageHeadingRefs.current[stage]);
+  const focusElementById = useFocusNext<string>((id) => document.getElementById(id));
+  const focusProblemTarget = useFocusNext<ProblemFocusTarget>(resolveProblemElement);
 
   const openAndFocusStage = useCallback(
     (target: StageId) => {
@@ -501,6 +543,15 @@ function AnalysisProtocolScreen({
     [baseRevision, person.id, studyId],
   );
   const dirty = !sameAnalysisProtocol(draft, baseSlice);
+  const focusDirty =
+    draft.reading.focus !== baseSlice.reading.focus
+    || draft.reading.language !== baseSlice.reading.language;
+  const codebookDirty =
+    JSON.stringify(canonicalValue(draft.reading.codebook))
+    !== JSON.stringify(canonicalValue(baseSlice.reading.codebook));
+  const modelsDirty = !ANALYSIS_JOBS.every((job) =>
+    sameModelAndEffort(draft.models[job], baseSlice.models[job], ANALYSIS_EFFORT),
+  );
 
   // Restore this tab's working draft once for `(personId, studyId, baseRevision)`,
   // rebasing seamlessly when an orthogonal slice (such as Overview framing) bumped the revision.
@@ -723,35 +774,26 @@ function AnalysisProtocolScreen({
     if (stageWillChange) setOpenStage(dest.stage);
 
     if (dest.stage === 'focus') {
-      if (stageWillChange) focusProblemTarget({ kind: 'field', id: dest.fieldId });
-      else document.getElementById(dest.fieldId)?.focus();
+      const target: ProblemFocusTarget = { kind: 'field', id: dest.fieldId };
+      if (stageWillChange) focusProblemTarget(target);
+      else resolveProblemElement(target)?.focus();
       return;
     }
     if (dest.stage === 'codebook') {
       const rowWillChange = activeCodeIndex !== dest.codeIndex;
       if (rowWillChange) setActiveCodeIndex(dest.codeIndex);
-      if (stageWillChange || rowWillChange) {
-        focusProblemTarget({ kind: 'code', index: dest.codeIndex });
-      } else {
-        const row = document.querySelector<HTMLElement>(`[data-list="codebook"] li[data-index="${dest.codeIndex}"]`);
-        (
-          row?.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea')
-          ?? row?.querySelector<HTMLElement>('[data-focus="open"]')
-        )?.focus();
-      }
+      const target: ProblemFocusTarget = { kind: 'code', index: dest.codeIndex, field: dest.field };
+      if (stageWillChange || rowWillChange) focusProblemTarget(target);
+      else resolveProblemElement(target)?.focus();
       return;
     }
     const unified = !perTaskModels && allAnalysisModelsSame(draftRef.current.models);
-    const modelKey: AnalysisJob | 'all' = unified ? 'all' : dest.job;
+    const modelKey: AnalysisJob | 'shared' = unified ? 'shared' : dest.job;
     const perTaskWillChange = !unified && !perTaskModels;
-    const pickerWillChange = choosingModelKey !== modelKey;
     if (perTaskWillChange) setPerTaskModels(true);
-    if (pickerWillChange) setChoosingModelKey(modelKey);
-    if (stageWillChange || perTaskWillChange || pickerWillChange) {
-      focusProblemTarget({ kind: 'model', key: modelKey });
-    } else {
-      (document.getElementById(`model-id-${modelKey}`) ?? document.getElementById(`change-model-${modelKey}`))?.focus();
-    }
+    const target: ProblemFocusTarget = { kind: 'model', key: modelKey };
+    if (stageWillChange || perTaskWillChange) focusProblemTarget(target);
+    else resolveProblemElement(target)?.focus();
   };
 
   const discard = () => {
@@ -762,23 +804,24 @@ function AnalysisProtocolScreen({
     clearAnalysisDraft(storage, draftKey);
     clearSavedAnalysisDrafts(storage, person.id, studyId);
     const serverCurrent = latestServerCurrentRef.current;
+    let nextSlice = base.slice;
     if (serverCurrent.revision > base.revision) {
-      const serverSlice = extractAnalysisProtocol(serverCurrent.protocol);
+      nextSlice = extractAnalysisProtocol(serverCurrent.protocol);
       restoredFor.current = `${person.id}:${studyId}:${serverCurrent.revision}`;
       setBase({
         revision: serverCurrent.revision,
         protocol: serverCurrent.protocol,
-        slice: serverSlice,
+        slice: nextSlice,
         current: serverCurrent,
       });
-      setDraft(serverSlice);
+      setDraft(nextSlice);
     } else {
       setDraft(base.slice);
     }
+    setPerTaskModels(!allAnalysisModelsSame(nextSlice.models));
     setNotice(null);
     setKept(null);
     setActiveCodeIndex(null);
-    setChoosingModelKey(null);
     setSavedMessage(S.save.discarded);
   };
 
@@ -832,6 +875,9 @@ function AnalysisProtocolScreen({
       }
     } else {
       setDraft(nextSlice);
+      setPerTaskModels(!allAnalysisModelsSame(nextSlice.models));
+      setActiveCodeIndex(null);
+      setOpenStage(null);
       setKept(null);
       if (!silentOutcome) {
         setSavedMessage(S.save.saved(revisionNumber));
@@ -1017,10 +1063,10 @@ function AnalysisProtocolScreen({
       current,
     });
     setDraft(nextSlice);
+    setPerTaskModels(!allAnalysisModelsSame(nextSlice.models));
     setNotice(null);
     setKept(null);
     setActiveCodeIndex(null);
-    setChoosingModelKey(null);
     setSavedMessage(S.save.usingSaved(current.revision));
     onRefreshStudy?.();
   };
@@ -1069,19 +1115,84 @@ function AnalysisProtocolScreen({
       />
     );
 
+  const openModelsShortcut = (controlId: string) => {
+    if (!canEdit) return;
+    if (openStageRef.current === 'models') {
+      document.getElementById(controlId)?.focus();
+      return;
+    }
+    focusElementById(controlId);
+    setOpenStage('models');
+  };
+
   const modelsEqual = allAnalysisModelsSame(draft.models);
-  const modelsSummary = modelsEqual ? (
+  const effectivePerTaskModels = perTaskModels || !modelsEqual;
+  const sharedChoice = draft.models.reading;
+  const sharedEffortLabel = REASONING_EFFORT_LABELS[sharedChoice.effort ?? ANALYSIS_EFFORT];
+  const modelsSummary = !effectivePerTaskModels ? (
     <Facts
       className="text-body"
       items={[
-        S.models.allSame(modelName(draft.models.reading)),
-        <Coordinate key="id">{draft.models.reading.model}</Coordinate>,
+        S.models.allSame(modelName(sharedChoice, catalog)),
+        canEdit ? (
+          <Button
+            key="model"
+            variant="text"
+            aria-label={S.models.editModelShortcut('analysis', sharedChoice.model)}
+            onClick={() => openModelsShortcut('analysis-shared-model')}
+          >
+            <Coordinate>{sharedChoice.model}</Coordinate>
+          </Button>
+        ) : (
+          <Coordinate key="model">{sharedChoice.model}</Coordinate>
+        ),
+        canEdit ? (
+          <Button
+            key="effort"
+            variant="text"
+            aria-label={S.models.editThinkingShortcut('analysis', sharedEffortLabel)}
+            onClick={() => openModelsShortcut('analysis-shared-effort')}
+          >
+            {S.models.thinkingFact(sharedEffortLabel)}
+          </Button>
+        ) : (
+          S.models.thinkingFact(sharedEffortLabel)
+        ),
       ]}
     />
   ) : (
     <Facts
       className="text-body"
-      items={ANALYSIS_JOBS.map((job) => S.models.summaryTask[job](modelName(draft.models[job])))}
+      items={ANALYSIS_JOBS.map((job) => {
+        const choice = draft.models[job];
+        const effortLabel = REASONING_EFFORT_LABELS[choice.effort ?? ANALYSIS_EFFORT];
+        const prefix = JOB_ID_PREFIX[job];
+        const scope = S.models.taskHeading[job].toLowerCase();
+        return canEdit ? (
+          <span key={job}>
+            {S.models.summaryTaskPrefix[job]}:{' '}
+            <Button
+              variant="text"
+              aria-label={S.models.editModelShortcut(scope, choice.model)}
+              onClick={() => openModelsShortcut(`${prefix}-model`)}
+            >
+              {modelName(choice, catalog)} (<Coordinate>{choice.model}</Coordinate>)
+            </Button>
+            {' · '}
+            <Button
+              variant="text"
+              aria-label={S.models.editThinkingShortcut(scope, effortLabel)}
+              onClick={() => openModelsShortcut(`${prefix}-effort`)}
+            >
+              {effortLabel}
+            </Button>
+          </span>
+        ) : (
+          <span key={job}>
+            {S.models.summaryTaskPrefix[job]}: {modelName(choice, catalog)} (<Coordinate>{choice.model}</Coordinate>, {effortLabel})
+          </span>
+        );
+      })}
     />
   );
 
@@ -1172,10 +1283,10 @@ function AnalysisProtocolScreen({
               open={!canEdit || openStage === 'focus'}
               onOpen={canEdit ? () => setOpenStage('focus') : undefined}
               onClose={canEdit ? () => setOpenStage(null) : undefined}
-              closeLabel={S.actions.done}
               onContinue={canEdit ? () => advanceToStage('codebook') : undefined}
               continueLabel={S.actions.continue}
               summary={focusSummary}
+              dirty={canEdit && focusDirty}
               changeLabel={S.actions.change}
               canEdit={canEdit}
               headingRef={(node) => {
@@ -1249,10 +1360,10 @@ function AnalysisProtocolScreen({
               open={!canEdit || openStage === 'codebook'}
               onOpen={canEdit ? () => setOpenStage('codebook') : undefined}
               onClose={canEdit ? () => setOpenStage(null) : undefined}
-              closeLabel={S.actions.done}
               onContinue={canEdit ? () => advanceToStage('models') : undefined}
               continueLabel={S.actions.continue}
               summary={codebookSummary}
+              dirty={canEdit && codebookDirty}
               changeLabel={S.actions.change}
               canEdit={canEdit}
               headingRef={(node) => {
@@ -1284,8 +1395,8 @@ function AnalysisProtocolScreen({
               open={!canEdit || openStage === 'models'}
               onOpen={canEdit ? () => setOpenStage('models') : undefined}
               onClose={canEdit ? () => setOpenStage(null) : undefined}
-              closeLabel={S.actions.done}
               summary={modelsSummary}
+              dirty={canEdit && modelsDirty}
               changeLabel={S.actions.change}
               canEdit={canEdit}
               headingRef={(node) => {
@@ -1294,11 +1405,10 @@ function AnalysisProtocolScreen({
             >
               <ModelsStageContent
                 models={draft.models}
+                catalog={catalog}
                 canEdit={canEdit}
                 perTask={perTaskModels}
                 onPerTaskChange={setPerTaskModels}
-                choosing={choosingModelKey}
-                onChoosingChange={setChoosingModelKey}
                 onChange={(nextModels) =>
                   change((current) => ({
                     ...current,
@@ -1315,6 +1425,8 @@ function AnalysisProtocolScreen({
                 interviews={interviews}
                 readingsByInterviewId={readingsByInterviewId}
                 codebook={draft.reading.codebook}
+                readingModel={draft.models.reading}
+                dirty={dirty}
                 interviewsHref={interviewsHref}
                 ensureSaved={ensureSavedForTestReading}
                 port={port}
@@ -1350,7 +1462,10 @@ function AnalysisProtocolScreen({
 
 // ---------- Stage 2: Codebook ----------
 
-type ListFocusTarget = 'open' | 'row' | 'up' | 'down' | 'field' | 'undo';
+type CodeFocusRequest =
+  | { kind: 'label'; index: number }
+  | { kind: 'move'; index: number; dir: 'up' | 'down' }
+  | { kind: 'undo' };
 
 let nextCodeRowKey = 0;
 const mintCodeRowKey = () => `code-row-${++nextCodeRowKey}`;
@@ -1376,9 +1491,29 @@ function CodebookStageContent({
 }) {
   const announce = useAnnounce();
   const listRootRef = useRef<HTMLDivElement>(null);
+  const addCodeButtonRef = useRef<HTMLButtonElement>(null);
   const pasteBoxRef = useRef<HTMLDivElement>(null);
   const pasteTriggerRef = useRef<HTMLButtonElement>(null);
-  const focusPasteTrigger = useFocusNext<'paste'>(() => pasteTriggerRef.current);
+  const focusPasteTrigger = useFocusNext<'paste' | 'textarea'>((target) =>
+    target === 'textarea'
+      ? pasteBoxRef.current?.querySelector<HTMLTextAreaElement>('textarea')
+      : pasteTriggerRef.current,
+  );
+  const focusCode = useFocusNext<CodeFocusRequest>((req) => {
+    const list = listRootRef.current;
+    if (req.kind === 'undo') {
+      return list?.querySelector<HTMLElement>('[data-focus="undo"]') ?? addCodeButtonRef.current;
+    }
+    const row = list?.querySelector<HTMLElement>(`li[data-index="${req.index}"]`);
+    if (req.kind === 'label') {
+      return row?.querySelector<HTMLElement>('[data-focus="code-label"]');
+    }
+    return (
+      row?.querySelector<HTMLElement>(`[data-focus="${req.dir}"]`)
+      ?? row?.querySelector<HTMLElement>('[data-focus="up"], [data-focus="down"]')
+      ?? row?.querySelector<HTMLElement>('[data-focus="code-label"]')
+    );
+  });
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const { said: outcome, say, clear: clearOutcome, ref: outcomeRef } = useOutcome<{ words: string }>();
@@ -1389,7 +1524,18 @@ function CodebookStageContent({
   }));
   let keys = tracked.keys;
   if (codebook !== tracked.items) {
-    keys = codebook.map(mintCodeRowKey);
+    const previousById = new Map<string, string>();
+    tracked.items.forEach((entry, idx) => {
+      if (!previousById.has(entry.id)) previousById.set(entry.id, tracked.keys[idx]);
+    });
+    keys = codebook.map((entry) => {
+      const reused = previousById.get(entry.id);
+      if (reused) {
+        previousById.delete(entry.id);
+        return reused;
+      }
+      return mintCodeRowKey();
+    });
     setTracked({ items: codebook, keys });
   }
 
@@ -1400,37 +1546,6 @@ function CodebookStageContent({
     after: readonly Code[];
   } | null>(null);
   const undoable = removed !== null && removed.after === codebook ? removed : null;
-
-  const pendingFocus = useRef<{ index: number; target: ListFocusTarget } | null>(null);
-  const previousActive = useRef<number | null>(null);
-
-  useLayoutEffect(() => {
-    const list = listRootRef.current;
-    const find = (index: number, target: ListFocusTarget) =>
-      target === 'undo'
-        ? list?.querySelector<HTMLElement>('[data-focus="undo"]')
-        : list?.querySelector<HTMLElement>(`li[data-index="${index}"] [data-focus="${target}"]`);
-    const pending = pendingFocus.current;
-    pendingFocus.current = null;
-    if (pending) {
-      (
-        find(pending.index, pending.target)
-        ?? find(pending.index, 'row')
-        ?? find(pending.index, 'open')
-        ?? find(0, 'undo')
-      )?.focus();
-    } else if (activeIndex !== null && activeIndex !== previousActive.current) {
-      const fieldRegion = find(activeIndex, 'field');
-      (fieldRegion?.querySelector<HTMLElement>('input, textarea') ?? find(activeIndex, 'row'))?.focus();
-    }
-    previousActive.current = activeIndex;
-  });
-
-  useLayoutEffect(() => {
-    if (pasteOpen) {
-      pasteBoxRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
-    }
-  }, [pasteOpen]);
 
   const emit = (next: Code[], nextKeys: string[]) => {
     setTracked({ items: next, keys: nextKeys });
@@ -1446,9 +1561,8 @@ function CodebookStageContent({
     const nextKeys = [...keys];
     [next[index], next[to]] = [next[to], next[index]];
     [nextKeys[index], nextKeys[to]] = [nextKeys[to], nextKeys[index]];
-    const control = to < index ? 'up' : 'down';
-    const stillThere = control === 'up' ? to > 0 : to < next.length - 1;
-    pendingFocus.current = { index: to, target: stillThere ? control : 'row' };
+    const dir = to < index ? 'up' : 'down';
+    focusCode({ kind: 'move', index: to, dir });
     emit(next, nextKeys);
     onActiveIndex(to);
     announce(S.list.moved(to, next.length));
@@ -1460,12 +1574,15 @@ function CodebookStageContent({
     const next = codebook.filter((_, i) => i !== index);
     const nextKeys = keys.filter((_, i) => i !== index);
     setRemoved({ item: codebook[index], index, key: keys[index], after: next });
-    pendingFocus.current =
-      next.length === 0
-        ? { index: 0, target: 'undo' }
-        : { index: Math.min(index, next.length - 1), target: 'open' };
+    if (next.length === 0) {
+      focusCode({ kind: 'undo' });
+      onActiveIndex(null);
+    } else {
+      const nextIndex = Math.min(index, next.length - 1);
+      focusCode({ kind: 'label', index: nextIndex });
+      onActiveIndex(nextIndex);
+    }
     emit(next, nextKeys);
-    onActiveIndex(null);
     announce(S.list.removedAnnounce(what));
   };
 
@@ -1477,7 +1594,8 @@ function CodebookStageContent({
     next.splice(undoable.index, 0, undoable.item);
     nextKeys.splice(undoable.index, 0, undoable.key);
     setRemoved(null);
-    pendingFocus.current = { index: undoable.index, target: 'open' };
+    focusCode({ kind: 'label', index: undoable.index });
+    onActiveIndex(undoable.index);
     emit(next, nextKeys);
     announce(S.list.restored);
   };
@@ -1488,20 +1606,17 @@ function CodebookStageContent({
     emit(next, [...keys]);
   };
 
-  const closeCode = (index: number) => {
-    pendingFocus.current = { index, target: 'open' };
-    onActiveIndex(null);
-  };
-
   const addBlankCode = () => {
     clearOutcome();
+    const newIndex = codebook.length;
     const newCode: Code = {
       id: crypto.randomUUID(),
       label: '',
       addedBy: personId,
     };
+    focusCode({ kind: 'label', index: newIndex });
     emit([...codebook, newCode], [...keys, mintCodeRowKey()]);
-    onActiveIndex(codebook.length);
+    onActiveIndex(newIndex);
   };
 
   const parsedPaste = useMemo(() => parseStarterCodes(pasteText), [pasteText]);
@@ -1554,91 +1669,139 @@ function CodebookStageContent({
     <div className="space-y-4 font-sans">
       {codebook.length === 0 ? <p className="text-body text-ink-500">{S.codebook.empty}</p> : null}
 
-      <div ref={listRootRef} data-list="codebook">
-        <BlockChrome label={S.codebook.title}>
-          {codebook.map((item, index) => {
-            const open = canEdit && activeIndex === index;
-            const what = describeCode(item, index);
-            return (
-              <Block
-                key={keys[index]}
-                position={index + 1}
-                count={codebook.length}
-                open={open}
-                onOpen={canEdit ? () => onActiveIndex(index) : undefined}
-                controls={
-                  open ? (
-                    <>
-                      {index > 0 ? (
-                        <Button
-                          variant="text"
-                          data-focus="up"
-                          aria-label={S.list.moveControl('up', what)}
-                          onClick={() => moveCode(index, index - 1)}
-                        >
-                          {S.actions.moveUp}
-                        </Button>
-                      ) : null}
-                      {index < codebook.length - 1 ? (
-                        <Button
-                          variant="text"
-                          data-focus="down"
-                          aria-label={S.list.moveControl('down', what)}
-                          onClick={() => moveCode(index, index + 1)}
-                        >
-                          {S.actions.moveDown}
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="text"
-                        aria-label={S.list.removeControl(what)}
-                        onClick={() => removeCode(index)}
-                      >
-                        {S.actions.remove}
-                      </Button>
-                      <Button variant="text" className="ml-auto" onClick={() => closeCode(index)}>
-                        {S.actions.done}
-                      </Button>
-                    </>
-                  ) : undefined
+      <div
+        ref={listRootRef}
+        data-list="codebook"
+        onBlurCapture={
+          canEdit
+            ? (event) => {
+                const nextFocused = event.relatedTarget as Node | null;
+                if (nextFocused && !event.currentTarget.contains(nextFocused)) {
+                  onActiveIndex(null);
                 }
-              >
-                {open ? (
-                  <div className="space-y-3">
-                    <Field label={S.codebook.labelField}>
-                      <input
-                        type="text"
-                        maxLength={PROTOCOL_LIMITS.codeLabel}
-                        value={item.label}
-                        onChange={(event) => updateCode(index, { ...item, label: event.target.value })}
-                      />
-                    </Field>
-                    <Field label={S.codebook.definitionField}>
-                      <textarea
-                        rows={2}
-                        maxLength={PROTOCOL_LIMITS.codeDefinition}
-                        value={item.definition ?? ''}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          const { definition: _prev, ...rest } = item;
-                          updateCode(index, value === '' ? rest : { ...rest, definition: value });
-                        }}
-                        className="field-sizing-content max-h-[24rem] resize-y"
-                      />
-                    </Field>
-                  </div>
-                ) : (
-                  <span className="block space-y-0.5">
-                    <CodePart label={item.label.trim() || S.codebook.unnamed} />
-                    {item.definition ? (
-                      <span className="block text-meta text-ink-700">{item.definition}</span>
-                    ) : null}
-                  </span>
-                )}
+              }
+            : undefined
+        }
+      >
+        {canEdit ? (
+          codebook.length > 0 ? (
+            <ol aria-label={S.codebook.title} className="space-y-2">
+              {codebook.map((item, index) => {
+                const isActive = activeIndex === index;
+                const what = describeCode(item, index);
+                const where = `Code ${index + 1} of ${codebook.length}`;
+                return (
+                  <li
+                    key={keys[index]}
+                    data-index={index}
+                    onFocusCapture={() => {
+                      if (activeIndex !== index) onActiveIndex(index);
+                    }}
+                    className={cn(
+                      'group/code transition-colors',
+                      isActive ? 'border-l-[6px] border-ink-900 pl-3' : 'border-l-2 border-transparent pl-4',
+                    )}
+                  >
+                    <div role="group" aria-label={where} className="flex gap-2 py-2.5">
+                      <span className="w-7 shrink-0 pt-2 font-sans text-body font-bold tabular-nums text-ink-900">
+                        {index + 1}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-2" data-focus="field">
+                        <div className="grid gap-3 sm:grid-cols-[minmax(11rem,15rem)_minmax(0,1fr)] sm:items-start">
+                          <Field label={S.codebook.labelField} htmlFor={`code-label-${index}`}>
+                            <input
+                              type="text"
+                              data-focus="code-label"
+                              maxLength={PROTOCOL_LIMITS.codeLabel}
+                              value={item.label}
+                              onChange={(event) => {
+                                if (activeIndex !== index) onActiveIndex(index);
+                                updateCode(index, { ...item, label: event.target.value });
+                              }}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.key === 'Enter'
+                                  && !event.shiftKey
+                                  && !event.altKey
+                                  && !event.ctrlKey
+                                  && !event.metaKey
+                                  && !event.nativeEvent.isComposing
+                                ) {
+                                  event.preventDefault();
+                                  addBlankCode();
+                                }
+                              }}
+                              className="min-h-11 md:min-h-9"
+                            />
+                          </Field>
+                          <Field label={S.codebook.definitionField} htmlFor={`code-definition-${index}`}>
+                            <textarea
+                              rows={1}
+                              data-focus="code-definition"
+                              maxLength={PROTOCOL_LIMITS.codeDefinition}
+                              value={item.definition ?? ''}
+                              onChange={(event) => {
+                                if (activeIndex !== index) onActiveIndex(index);
+                                const value = event.target.value;
+                                const { definition: _prev, ...rest } = item;
+                                updateCode(index, value === '' ? rest : { ...rest, definition: value });
+                              }}
+                              className="field-sizing-content min-h-11 max-h-[24rem] resize-y md:min-h-9"
+                            />
+                          </Field>
+                        </div>
+                        {isActive ? (
+                          <div className="flex flex-wrap items-center gap-x-4">
+                            {index > 0 ? (
+                              <Button
+                                variant="text"
+                                data-focus="up"
+                                aria-label={S.list.moveControl('up', what)}
+                                onClick={() => moveCode(index, index - 1)}
+                              >
+                                {S.actions.moveUp}
+                              </Button>
+                            ) : null}
+                            {index < codebook.length - 1 ? (
+                              <Button
+                                variant="text"
+                                data-focus="down"
+                                aria-label={S.list.moveControl('down', what)}
+                                onClick={() => moveCode(index, index + 1)}
+                              >
+                                {S.actions.moveDown}
+                              </Button>
+                            ) : null}
+                            <Button
+                              variant="text"
+                              aria-label={S.list.removeControl(what)}
+                              onClick={() => removeCode(index)}
+                            >
+                              {S.actions.remove}
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null
+        ) : codebook.length > 0 ? (
+          <BlockChrome label={S.codebook.title}>
+            {codebook.map((item, index) => (
+              <Block key={keys[index]} position={index + 1} count={codebook.length}>
+                <span className="block space-y-0.5">
+                  <CodePart label={item.label.trim() || S.codebook.unnamed} />
+                  {item.definition ? (
+                    <span className="block text-meta text-ink-700">{item.definition}</span>
+                  ) : null}
+                </span>
               </Block>
-            );
-          })}
-        </BlockChrome>
+            ))}
+          </BlockChrome>
+        ) : null}
 
         {undoable ? (
           <p className="flex flex-wrap items-baseline gap-x-3 pt-2 text-meta text-ink-500">
@@ -1653,7 +1816,7 @@ function CodebookStageContent({
       {canEdit ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <Button variant="text" onClick={addBlankCode}>
+            <Button ref={addCodeButtonRef} variant="text" onClick={addBlankCode}>
               {S.codebook.add}
             </Button>
             {!pasteOpen ? (
@@ -1662,6 +1825,7 @@ function CodebookStageContent({
                 variant="text"
                 onClick={() => {
                   clearOutcome();
+                  focusPasteTrigger('textarea');
                   setPasteOpen(true);
                 }}
               >
@@ -1736,208 +1900,123 @@ function CodebookStageContent({
 
 // ---------- Stage 3: Analysis models ----------
 
-const OTHER_MODEL_VALUE = 'other';
-
 function ModelsStageContent({
   models,
+  catalog,
   canEdit,
   perTask,
   onPerTaskChange,
-  choosing,
-  onChoosingChange,
   onChange,
 }: {
   models: AnalysisProtocolSlice['models'];
+  catalog: ProviderCatalog | null;
   canEdit: boolean;
   perTask: boolean;
   onPerTaskChange: (next: boolean) => void;
-  choosing: AnalysisJob | 'all' | null;
-  onChoosingChange: (next: AnalysisJob | 'all' | null) => void;
   onChange: (next: AnalysisProtocolSlice['models']) => void;
 }) {
   const effectivePerTask = perTask || !allAnalysisModelsSame(models);
-  const focusChangeModel = useFocusNext<AnalysisJob | 'all'>((key) =>
-    document.getElementById(`change-model-${key}`),
-  );
+  const groups = useMemo(() => buildModelGroupsWithCatalog(catalog), [catalog]);
 
-  const rows: Array<{ key: AnalysisJob | 'all'; sentence: string; choice: ModelChoice }> =
-    effectivePerTask
-      ? ANALYSIS_JOBS.map((job) => ({
-          key: job,
-          sentence: S.models.one[job](modelName(models[job])),
-          choice: models[job],
-        }))
-      : [
-          {
-            key: 'all',
-            sentence: S.models.allSame(modelName(models.reading)),
-            choice: models.reading,
-          },
-        ];
+  const coerceChoice = (current: ModelChoice, next: { provider: ModelChoice['provider']; model: string }): ModelChoice => {
+    const supported = resolveSupportedEfforts(catalog, next.provider, next.model);
+    const providerDefault = resolveModelDefaultEffort(catalog, next.provider, next.model);
+    const effort = coerceEffortForModel(
+      current.effort ?? ANALYSIS_EFFORT,
+      supported,
+      ANALYSIS_EFFORT,
+      providerDefault,
+    );
+    return { provider: next.provider, model: next.model, effort };
+  };
 
-  const selectModel = (key: AnalysisJob | 'all', choice: ModelChoice) => {
-    if (key === 'all') {
-      onChange({
-        reading: { ...choice },
-        crossCase: { ...choice },
-        explore: { ...choice },
-      });
-    } else {
-      onChange({ ...models, [key]: { ...choice } });
-    }
+  const renderField = (
+    idPrefix: string,
+    choice: ModelChoice,
+    onChoiceChange: (next: ModelChoice) => void,
+    modelLabel?: string,
+  ) => {
+    const effort: ReasoningEffort = choice.effort ?? ANALYSIS_EFFORT;
+    const efforts = buildEffortOptions(resolveSupportedEfforts(catalog, choice.provider, choice.model));
+    return (
+      <ModelEffortField<ReasoningEffort>
+        idPrefix={idPrefix}
+        modelLabel={modelLabel}
+        provider={choice.provider}
+        model={choice.model}
+        effort={effort}
+        groups={groups}
+        efforts={efforts}
+        defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
+        onModelChange={(next) => onChoiceChange(coerceChoice(choice, next))}
+        onEffortChange={(nextEffort) => onChoiceChange({ ...choice, effort: nextEffort })}
+        canEdit={canEdit}
+        unlistedLabel={S.models.unlisted}
+      />
+    );
+  };
+
+  const applySharedChoice = (nextChoice: ModelChoice) => {
+    onChange({
+      reading: { ...nextChoice },
+      crossCase: { ...nextChoice },
+      explore: { ...nextChoice },
+    });
   };
 
   return (
-    <div className="space-y-4 font-sans">
-      <ul className="space-y-4">
-        {rows.map((row) => (
-          <li key={row.key} className="space-y-1">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <p className="text-body text-ink-900">{row.sentence}</p>
-              {canEdit && choosing !== row.key ? (
-                <Button
-                  id={`change-model-${row.key}`}
-                  variant="text"
-                  aria-label={`${S.actions.change}, ${S.models.chooseFor[row.key].toLowerCase()}`}
-                  onClick={() => onChoosingChange(row.key)}
-                >
-                  {S.actions.change}
-                </Button>
-              ) : null}
-            </div>
-            <p>
-              <Facts
-                items={[
-                  <Coordinate key="id">{row.choice.model}</Coordinate>,
-                  providerName(row.choice.provider),
-                ]}
-              />
-            </p>
-            {canEdit && choosing === row.key ? (
-              <AnalysisModelPicker
-                jobKey={row.key}
-                legend={S.models.chooseFor[row.key]}
-                value={row.choice}
-                onChoose={(choice) => selectModel(row.key, choice)}
-                onDone={() => {
-                  focusChangeModel(row.key);
-                  onChoosingChange(null);
-                }}
-              />
-            ) : null}
-          </li>
-        ))}
-      </ul>
-
+    <div className="space-y-5 font-sans">
       {canEdit ? (
-        <div>
-          <Button
-            variant="text"
-            onClick={() => {
-              onChoosingChange(null);
-              if (effectivePerTask) {
+        <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-body text-ink-900 md:min-h-9">
+          <input
+            id="analysis-same-model"
+            type="checkbox"
+            checked={!effectivePerTask}
+            onChange={(event) => {
+              const nextSame = event.target.checked;
+              if (nextSame) {
+                const shared: ModelChoice = {
+                  ...models.reading,
+                  effort: models.reading.effort ?? ANALYSIS_EFFORT,
+                };
                 if (!allAnalysisModelsSame(models)) {
-                  onChange({
-                    reading: { ...models.reading },
-                    crossCase: { ...models.reading },
-                    explore: { ...models.reading },
-                  });
+                  applySharedChoice(shared);
                 }
                 onPerTaskChange(false);
               } else {
                 onPerTaskChange(true);
               }
             }}
-          >
-            {effectivePerTask ? S.models.oneForAll : S.models.eachTask}
-          </Button>
-        </div>
+            className="size-4 accent-action"
+          />
+          <span>{S.models.sameCheckbox}</span>
+        </label>
       ) : null}
-    </div>
-  );
-}
 
-function AnalysisModelPicker({
-  jobKey,
-  legend,
-  value,
-  onChoose,
-  onDone,
-}: {
-  jobKey: AnalysisJob | 'all';
-  legend: string;
-  value: ModelChoice;
-  onChoose: (choice: ModelChoice) => void;
-  onDone: () => void;
-}) {
-  const listed = PROVIDER_MODELS[value.provider].some((model) => model.id === value.model);
-  const [other, setOther] = useState(!listed);
-  const encodeKey = (choice: ModelChoice) => `${choice.provider}\u0000${choice.model}`;
-
-  const handleChoose = (picked: string) => {
-    if (picked === OTHER_MODEL_VALUE) {
-      setOther(true);
-      return;
-    }
-    const [provider, model] = picked.split('\u0000') as [AIProviderType, string];
-    setOther(false);
-    onChoose({ provider, model });
-  };
-
-  return (
-    <div className="mt-2 space-y-3 pl-4">
-      <ChoiceList
-        legend={legend}
-        hideLegend
-        value={other ? OTHER_MODEL_VALUE : encodeKey(value)}
-        onChange={handleChoose}
-        groups={[
-          ...PROVIDER_OPTIONS.map((provider) => ({
-            label: provider.label,
-            options: PROVIDER_MODELS[provider.id].map((model) => ({
-              value: encodeKey({ provider: provider.id, model: model.id }),
-              label: model.label,
-              description: model.desc,
-            })),
-          })),
-          { options: [{ value: OTHER_MODEL_VALUE, label: S.models.other }] },
-        ]}
-      >
-        {other ? (
-          <div className="grid gap-3 pl-7 sm:grid-cols-[12rem_minmax(0,1fr)]">
-            <Field label={S.models.otherProvider} htmlFor={`model-provider-${jobKey}`}>
-              <select
-                id={`model-provider-${jobKey}`}
-                value={value.provider}
-                onChange={(event) => {
-                  const nextProvider = event.target.value;
-                  if (!isProviderType(nextProvider)) return;
-                  onChoose({ provider: nextProvider, model: DEFAULT_MODEL_BY_PROVIDER[nextProvider] });
-                }}
-                className="min-h-11 md:min-h-9"
-              >
-                {PROVIDER_OPTIONS.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={S.models.otherId} htmlFor={`model-id-${jobKey}`}>
-              <input
-                id={`model-id-${jobKey}`}
-                type="text"
-                value={value.model}
-                onChange={(event) => onChoose({ ...value, model: event.target.value })}
-                className="font-mono text-coord"
-              />
-            </Field>
-          </div>
-        ) : null}
-      </ChoiceList>
-      <Button variant="text" onClick={onDone}>
-        {S.actions.done}
-      </Button>
+      {!effectivePerTask ? (
+        renderField(
+          'analysis-shared',
+          models.reading,
+          applySharedChoice,
+          canEdit ? undefined : S.models.allTasksLabel,
+        )
+      ) : (
+        <div className="space-y-6">
+          {ANALYSIS_JOBS.map((job) => {
+            const headingId = `analysis-task-heading-${job}`;
+            return (
+              <div key={job} role="group" aria-labelledby={headingId} className="space-y-2">
+                <h3 id={headingId} className="text-body font-bold text-ink-900">
+                  {S.models.taskHeading[job]}
+                </h3>
+                {renderField(JOB_ID_PREFIX[job], models[job], (nextChoice) =>
+                  onChange({ ...models, [job]: nextChoice }),
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -2014,9 +2093,11 @@ function analysisSliceDifferences(
     },
     {
       section: S.models.title,
-      lines: ANALYSIS_JOBS.map((job) =>
-        S.models.one[job](`${modelName(slice.models[job])} (${slice.models[job].model})`),
-      ),
+      lines: ANALYSIS_JOBS.map((job) => {
+        const choice = slice.models[job];
+        const effortLabel = REASONING_EFFORT_LABELS[choice.effort ?? ANALYSIS_EFFORT];
+        return S.models.one[job](`${modelName(choice)} (${choice.model}, ${S.models.thinkingFact(effortLabel)})`);
+      }),
       numbered: false,
       noun: undefined,
     },
