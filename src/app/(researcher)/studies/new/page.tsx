@@ -7,7 +7,10 @@ import { NewStudy } from '@/components/shell/NewStudy';
 function NewStudyInProject() {
   const router = useRouter();
   const projectId = useSearchParams().get('project');
-  const onSaved = useCallback((studyId: string) => router.replace(`/studies/${studyId}/protocol`), [router]);
+  const onSaved = useCallback(
+    (_studyId: string, destinationPath: string) => router.replace(destinationPath),
+    [router],
+  );
   return <NewStudy projectId={projectId} onSaved={onSaved} />;
 }
 

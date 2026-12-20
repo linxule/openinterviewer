@@ -2,7 +2,7 @@
 
 // Development only: the Overview place on synthetic studies, for people to
 // look at and for scripts/dev/overview-screenshots.mjs.
-// `?fixture=day1|day10|day60|paused&as=owner|editor|reader`. Changes are kept
+// `?fixture=day1|day10|day60|paused|imported&as=owner|editor|reader`. Changes are kept
 // in this page's memory and gone on reload.
 
 import { useSearchParams } from 'next/navigation';

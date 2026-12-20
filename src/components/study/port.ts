@@ -38,6 +38,11 @@ export interface OverviewData {
   readAt: number;
 }
 
+export interface CrossCaseSummary {
+  comparisons: number;
+  running: number;
+}
+
 export type OverviewRead =
   | { status: 'read'; data: OverviewData }
   | { status: Exclude<MethodReply<CoreRead>['status'], 'counted' | 'interviews' | 'links'> };
@@ -71,4 +76,21 @@ export async function readOverview(port: OverviewPort, studyId: string): Promise
       readAt: Date.now(),
     },
   };
+}
+
+/**
+ * Reads cross-case comparison counts for the Overview living module summary.
+ * Returns `null` when unavailable so core Overview data is never blocked.
+ */
+export async function readCrossCaseSummary(port: OverviewPort, studyId: string): Promise<CrossCaseSummary | null> {
+  try {
+    const reply = await port.listCrossCaseReadings({ studyId });
+    if (reply.status !== 'cross-case-readings') return null;
+    const running = (reply.runs ?? []).filter(
+      (run) => run.state === 'pending' || run.state === 'claimed' || run.state === 'started',
+    ).length;
+    return { comparisons: reply.readings.length, running };
+  } catch {
+    return null;
+  }
 }

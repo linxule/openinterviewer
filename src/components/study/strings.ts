@@ -35,6 +35,8 @@ const REFUSED = {
   unavailable: 'That didn’t go through. Nothing was changed.',
   invalid: 'The installation did not accept that as it was entered. Nothing was changed.',
   ambiguous: 'We couldn’t confirm whether that went through, so this page read the study again. It shows the study as it is now.',
+  'key-reused': 'That save request expired. Press Save to try again.',
+  'signed-out': 'You’ve been signed out.',
 } as const;
 
 export const S = {
@@ -43,11 +45,82 @@ export const S = {
   collecting: {
     pause: 'Pause new interviews',
     resume: 'Take participants again',
+    openLive: 'Open for live interviews',
     paused: (inProgress: number) =>
       inProgress === 0
         ? 'New interviews are paused.'
         : `New interviews are paused; the ${inProgress} already in progress can finish.`,
     resumed: 'Taking participants again.',
+    openedLive: 'Taking participants.',
+  },
+
+  framing: {
+    title: 'Study framing',
+    intro: 'Shared with the interviewer and with readings across the study.',
+    edit: 'Edit',
+    noResearchQuestion: 'No research question yet.',
+    name: 'Study name',
+    nameRequired: 'Enter a name for this study.',
+    color: 'Color',
+    researchQuestion: 'Research question',
+    description: 'Description',
+    topics: 'Topics',
+    topicLabel: (index: number) => `Topic ${index + 1}`,
+    addTopic: 'Add a topic',
+    removeTopic: 'Remove',
+    removeTopicLabel: (index: number, value: string) =>
+      value.trim() ? `Remove topic ${value.trim()}` : `Remove topic ${index + 1}`,
+    save: 'Save',
+    saving: 'Saving…',
+    cancel: 'Cancel',
+    saved: 'Study framing saved.',
+    usingSaved: 'Showing the saved study framing.',
+    stale: {
+      lead: (by: string | null, version: number) =>
+        `${by ?? 'Someone'} saved version ${version} while you were editing; your changes are still here.`,
+      same: 'Your framing changes match what was just saved.',
+      savedVersion: (version: number) => `Saved version (${version})`,
+      yourEdit: 'Your edit',
+      useSaved: 'Use saved version',
+      saveMine: 'Keep mine and save',
+    },
+  },
+
+  modules: {
+    label: 'Study progress',
+    interviewProtocol: {
+      title: 'Interview protocol',
+      guide: (n: number) => (n === 0 ? 'No guide items yet' : count(n, 'guide item', 'guide items')),
+      live: 'Live interviewer configured',
+      documented: 'Documented guide',
+      write: 'Write interview guide',
+      edit: 'Edit interview protocol',
+      read: 'Read interview protocol',
+    },
+    interviews: {
+      title: 'Interviews',
+      none: 'None recorded or imported yet',
+      sources: (conducted: number, imported: number) => {
+        if (conducted > 0 && imported > 0) return `${conducted} conducted, ${imported} imported`;
+        if (imported > 0) return `${imported} imported`;
+        return `${conducted} conducted`;
+      },
+      readingsReady: (ready: number) => (ready === 0 ? 'No readings yet' : `${count(ready, 'reading', 'readings')} ready`),
+      readingsRunning: (running: number) => `${count(running, 'reading', 'readings')} running`,
+      readingsUnread: (unread: number) => `${unread} unread`,
+      import: 'Import transcripts',
+      open: 'Open interviews',
+    },
+    analysis: {
+      title: 'Analysis',
+      codes: (n: number) => (n === 0 ? 'No codes yet' : count(n, 'code', 'codes')),
+      comparisons: (n: number) => (n === 0 ? 'No comparisons yet' : count(n, 'comparison', 'comparisons')),
+      running: (n: number) => `${count(n, 'comparison', 'comparisons')} running`,
+      setupProtocol: 'Set up analysis protocol',
+      editProtocol: 'Edit analysis protocol',
+      readProtocol: 'Read analysis protocol',
+      open: 'Open analysis',
+    },
   },
 
   /** "41 interviews: 37 complete, 4 kept unfinished." A 5.x interview's ending was never stored. */

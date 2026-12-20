@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button, Choice, ConfirmInPlace, Empty, Field, LinkLine, LinkMade, Outcome, Section, Time, useFocusNext } from '@/components/ui';
 import type { LinkListItem } from '@/lib/storage/methods';
 import { MAX_LINK_LABEL_CHARS, defaultLinkLabel, type ParticipantLink } from '@/lib/storage/types';
@@ -22,6 +22,8 @@ export interface ParticipantLinksProps {
   onMade: (link: ParticipantLink) => void;
   /** Reads the study again after a change the page cannot know the whole of. */
   reread: () => Promise<void>;
+  /** Shown in section actions when collection is paused with no links yet, so live collection opens in one click without nagging at the top of the page. */
+  openLiveAction?: ReactNode;
 }
 
 /**
@@ -29,7 +31,16 @@ export interface ParticipantLinksProps {
  * which is shown once when the link is made. Someone who can edit makes a
  * link and revokes one where it is listed; a reader sees the list.
  */
-export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade, reread }: ParticipantLinksProps) {
+export function ParticipantLinks({
+  studyId,
+  links,
+  readAt,
+  canEdit,
+  port,
+  onMade,
+  reread,
+  openLiveAction,
+}: ParticipantLinksProps) {
   const sectionId = useId();
   /** The open form; `fallback` is the name the link gets if the field is left empty. */
   const [form, setForm] = useState<{ fallback: string } | null>(null);
@@ -91,9 +102,10 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
     ? <Button ref={makeRef} type="button" variant="text" onClick={start}>{S.links.make}</Button>
     : undefined;
   const newestFirst = [...links].sort((a, b) => b.createdAt - a.createdAt);
+  const headerActions = links.length > 0 ? makeLink : openLiveAction;
 
   return (
-    <Section id={sectionId} title={S.links.title} actions={links.length > 0 ? makeLink : undefined}>
+    <Section id={sectionId} title={S.links.title} actions={headerActions}>
       {form ? (
         <form
           onSubmit={(event) => void make(event, form.fallback)}

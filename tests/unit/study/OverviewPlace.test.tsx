@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { OverviewPlace } from '@/components/study/OverviewPlace';
+import type { OverviewPort } from '@/components/study/port';
 import { FIXTURES, FRAME, PROJECT_ROLE, ROLES, STUDY_ID, fixtureStudy, type Fixture, type FixtureRole } from '@/app/dev/overview/fixtures';
 import { memoryStudy, useShell } from '@/app/dev/overview/memoryStudy';
+import { extractStudyFraming } from '@/lib/protocol/slices';
 
 const NOW = Date.UTC(2026, 11, 2, 15, 20);
 
@@ -34,19 +36,46 @@ async function open(fixture: Fixture, as: FixtureRole = 'owner') {
 }
 
 const links = () => screen.getByRole('region', { name: 'Participant links' });
+const framing = () => screen.getByRole('region', { name: 'Study framing' });
+const modules = () => screen.getByRole('region', { name: 'Study progress' });
 
 beforeEach(() => {
+  shellRefreshed.mockReset();
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
 });
 
 describe('the Overview place', () => {
-  it('says where a study stands on day 10: its state, its interviews in words, those in progress by version, the latest as links', async () => {
+  it('says where a study stands on day 10: its framing, its state, its interviews in words, living module summary, and latest links', async () => {
     await open('day10');
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
     expect(screen.getByText('Taking participants')).toBeInTheDocument();
+    expect(within(framing()).getByText('How do secondary teachers decide when an AI tool has a place in a lesson?')).toBeInTheDocument();
+    expect(within(framing()).getByText(/Semi-structured conversations/)).toBeInTheDocument();
+    expect(within(framing()).getByText(/Lesson planning/)).toBeInTheDocument();
+
     expect(screen.getByText('41 interviews: 37 complete, 4 kept unfinished.')).toBeInTheDocument();
     expect(screen.getByText('3 in progress (2 on version 5, 1 on version 4).')).toBeInTheDocument();
     expect(screen.getByText(/saved by Ana Silva/)).toBeInTheDocument();
+
+    expect(within(modules()).getByText(/3 guide items/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/Live interviewer configured/)).toBeInTheDocument();
+    expect(within(modules()).getByRole('link', { name: 'Edit interview protocol' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interview-protocol`,
+    );
+    expect(within(modules()).getByText(/36 readings ready/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/1 reading running/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/4 unread/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/3 codes/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/No comparisons yet/)).toBeInTheDocument();
+    expect(within(modules()).getByRole('link', { name: 'Edit analysis protocol' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/analysis-protocol`,
+    );
+    expect(within(modules()).getByRole('link', { name: 'Open analysis' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/analysis`,
+    );
 
     const latest = within(screen.getByRole('list', { name: 'Latest interviews' })).getAllByRole('link');
     expect(latest).toHaveLength(5);
@@ -56,13 +85,206 @@ describe('the Overview place', () => {
     expect(screen.getByText('Memos go here')).toBeInTheDocument();
   });
 
-  it('opens on day 1 with no interview and no participant link, and says so', async () => {
+  it('opens on day 1 with no interview, no participant link, no version ceremony at version 1, and direct setup links', async () => {
     await open('day1');
     expect(screen.getByText('No interviews yet.')).toBeInTheDocument();
+    expect(screen.queryByText(/Version 1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/saved by Ana Silva/)).not.toBeInTheDocument();
     expect(screen.queryByText(/in progress/i)).not.toBeInTheDocument();
     expect(within(links()).getByText('No participant link yet.')).toBeInTheDocument();
+    expect(within(modules()).getByRole('link', { name: 'Write interview guide' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interview-protocol`,
+    );
+    expect(within(modules()).getByRole('link', { name: 'Import transcripts' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interviews?import=1`,
+    );
+    expect(within(modules()).getByRole('link', { name: 'Set up analysis protocol' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/analysis-protocol`,
+    );
     expect(screen.queryByRole('list', { name: 'Latest interviews' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End all interviews now' })).not.toBeInTheDocument();
+  });
+
+  it('keeps collection posture truthful when paused with zero links, and opens live collection from Participant links when asked', async () => {
+    await open('imported');
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+    expect(screen.queryByText('Taking participants')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take participants again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pause new interviews' })).not.toBeInTheDocument();
+
+    // Documented guide (not live interviewer) and imported reading counts are shown truthfully.
+    expect(within(modules()).getByText(/3 guide items/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/Documented guide/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/8 imported/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/5 readings ready/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/3 unread/)).toBeInTheDocument();
+
+    // Researcher explicitly chooses to open the study for live interviews.
+    fireEvent.click(within(links()).getByRole('button', { name: 'Open for live interviews' }));
+    expect(await screen.findByText('Taking participants')).toBeInTheDocument();
+    expect(screen.getByText('Taking participants.')).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Pause new interviews' })).toBeInTheDocument();
+    expect(shellRefreshed).toHaveBeenCalledTimes(1);
+  });
+
+  it('edits study framing in place (name, live colour preview, research question, description, topics), focuses Outcome, and refreshes the shell', async () => {
+    await open('day1');
+    const frameRoot = () => document.querySelector('[data-study]');
+    const initialGround = frameRoot()?.getAttribute('data-ground');
+    const picked = initialGround === 'cobalt' ? { label: 'Marigold', value: 'marigold' } : { label: 'Cobalt', value: 'cobalt' };
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    await waitFor(() => expect(within(framing()).getByRole('heading', { level: 2, name: 'Study framing' })).toHaveFocus());
+
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Study name' }), {
+      target: { value: 'Classroom AI, autumn' },
+    });
+    fireEvent.click(within(framing()).getByRole('radio', { name: picked.label }));
+    expect(frameRoot()).toHaveAttribute('data-ground', picked.value);
+
+    // Cancelling reverts the live colour preview and returns focus to Edit.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Cancel' }));
+    expect(frameRoot()).toHaveAttribute('data-ground', initialGround!);
+    await waitFor(() => expect(within(framing()).getByRole('button', { name: 'Edit Study framing' })).toHaveFocus());
+
+    // Re-open, edit all framing fields including topics, and save.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Study name' }), {
+      target: { value: '  Classroom AI, autumn  ' },
+    });
+    fireEvent.click(within(framing()).getByRole('radio', { name: picked.label }));
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Research question' }), {
+      target: { value: 'How do teachers review AI feedback before sharing it with students?' },
+    });
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Description' }), {
+      target: { value: 'Autumn term interviews across three departments.' },
+    });
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Add a topic' }));
+    const topic1 = within(framing()).getByRole('textbox', { name: 'Topic 1' });
+    await waitFor(() => expect(topic1).toHaveFocus());
+    fireEvent.change(topic1, { target: { value: 'Feedback review' } });
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Add a topic' }));
+    const topic2 = within(framing()).getByRole('textbox', { name: 'Topic 2' });
+    fireEvent.change(topic2, { target: { value: 'Temporary topic' } });
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Remove topic Temporary topic' }));
+    await waitFor(() => expect(within(framing()).getByRole('textbox', { name: 'Topic 1' })).toHaveFocus());
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+
+    const outcome = await screen.findByText('Study framing saved.');
+    await waitFor(() => expect(outcome).toHaveFocus());
+    expect(shellRefreshed).toHaveBeenCalledTimes(1);
+    expect(frameRoot()).toHaveAttribute('data-ground', picked.value);
+    expect(screen.getAllByText('Classroom AI, autumn').length).toBeGreaterThan(0);
+    expect(within(framing()).getByText('How do teachers review AI feedback before sharing it with students?')).toBeInTheDocument();
+    expect(within(framing()).getByText('Autumn term interviews across three departments.')).toBeInTheDocument();
+    expect(within(framing()).getByText('Feedback review')).toBeInTheDocument();
+  });
+
+  it('resolves slice-CAS stale conflicts on study framing with both Keep mine and save and Use saved version', async () => {
+    const study = await open('day10');
+
+    // Open framing editor, then simulate a concurrent framing save from another tab.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    const concurrentBase = extractStudyFraming(study.found().current.protocol);
+    await study.port('owner').saveStudyFraming({
+      studyId: STUDY_ID,
+      base: concurrentBase,
+      framing: { ...concurrentBase, researchQuestion: 'Saved in another tab first?' },
+      idempotencyKey: 'concurrent-framing-key-0001',
+    });
+
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Research question' }), {
+      target: { value: 'My updated research question?' },
+    });
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+
+    expect(
+      await within(framing()).findByText(/Ana Silva saved version 6 while you were editing; your changes are still here\./),
+    ).toBeInTheDocument();
+    expect(within(framing()).getByText('Saved version (6)')).toBeInTheDocument();
+
+    // Keep mine and save advances cleanly to version 7.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Keep mine and save' }));
+    const saved = await screen.findByText('Study framing saved.');
+    await waitFor(() => expect(saved).toHaveFocus());
+    expect(within(framing()).getByText('My updated research question?')).toBeInTheDocument();
+    expect(study.found().study.revision).toBe(7);
+
+    // Trigger another conflict and choose Use saved version.
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    const base7 = extractStudyFraming(study.found().current.protocol);
+    await study.port('owner').saveStudyFraming({
+      studyId: STUDY_ID,
+      base: base7,
+      framing: { ...base7, description: 'Colleague updated the description.' },
+      idempotencyKey: 'concurrent-framing-key-0002',
+    });
+    fireEvent.change(within(framing()).getByRole('textbox', { name: 'Description' }), {
+      target: { value: 'Local description draft.' },
+    });
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+    await within(framing()).findByText(/saved version 8 while you were editing/);
+
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Use saved version' }));
+    const adopted = await screen.findByText('Showing the saved study framing.');
+    await waitFor(() => expect(adopted).toHaveFocus());
+    expect(within(framing()).getByText('Colleague updated the description.')).toBeInTheDocument();
+  });
+
+  it('reports cross-case comparison counts when present and omits them when listCrossCaseReadings is unavailable', async () => {
+    const base = memoryStudy(fixtureStudy('day10', NOW).start);
+    const found = base.found();
+    const raw = base.port('owner');
+
+    const withComparisons: OverviewPort = {
+      ...raw,
+      async listCrossCaseReadings() {
+        return {
+          status: 'cross-case-readings',
+          readings: [
+            {
+              reading: { id: 'cc-1', studyId: STUDY_ID, runId: 'run-cc-1', patterns: [], divergences: [], limitations: [] },
+              sources: [],
+              specRevision: 5,
+            },
+            {
+              reading: { id: 'cc-2', studyId: STUDY_ID, runId: 'run-cc-2', patterns: [], divergences: [], limitations: [] },
+              sources: [],
+              specRevision: 5,
+            },
+          ],
+          runs: [{ runId: 'run-1', specRevision: 5, state: 'started', allocatedAt: NOW }],
+          decisions: [],
+          people: [],
+        };
+      },
+    };
+    const { unmount } = render(
+      <OverviewPlace frame={{ ...FRAME, role: 'owner' }} found={found} refresh={() => {}} port={withComparisons} memos={null} />,
+    );
+    await screen.findByRole('region', { name: 'Participant links' });
+    expect(within(modules()).getByText(/2 comparisons/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/1 comparison running/)).toBeInTheDocument();
+    unmount();
+
+    const unavailableComparisons = {
+      ...raw,
+      async listCrossCaseReadings() {
+        return { status: 'unavailable' as const };
+      },
+    };
+    render(
+      <OverviewPlace frame={{ ...FRAME, role: 'owner' }} found={found} refresh={() => {}} port={unavailableComparisons} memos={null} />,
+    );
+    await screen.findByRole('region', { name: 'Participant links' });
+    expect(within(modules()).getByText(/3 codes/)).toBeInTheDocument();
+    expect(within(modules()).queryByText(/comparison/i)).not.toBeInTheDocument();
   });
 
   it('counts a 5.x interview as one whose ending is unknown', async () => {
@@ -243,6 +465,12 @@ describe('the Overview place', () => {
       if (role === 'reader') {
         expect(actions).toHaveLength(0);
         expect(screen.getByText(/You can read this project/)).toBeInTheDocument();
+        expect(within(modules()).queryByRole('link', { name: /Edit|Write|Set up|Import/i })).not.toBeInTheDocument();
+      } else if (fixture === 'imported') {
+        expect(actions.map((button) => button.textContent)).not.toContain('Take participants again');
+        expect(actions.map((button) => button.textContent)).not.toContain('Pause new interviews');
+        expect(within(links()).getByRole('button', { name: 'Open for live interviews' })).toBeInTheDocument();
+        expect(within(links()).getByRole('button', { name: 'Make a link' })).toBeInTheDocument();
       } else {
         expect(actions.map((button) => button.textContent)).toContain(fixture === 'paused' ? 'Take participants again' : 'Pause new interviews');
         expect(within(links()).getByRole('button', { name: 'Make a link' })).toBeInTheDocument();
@@ -258,6 +486,42 @@ describe('the Overview place', () => {
       // Once, where focus lands.
       expect(await screen.findByText('Your role in this project no longer lets you change this study. Nothing was changed.')).toHaveFocus();
       expect(screen.getByText('Taking participants')).toBeInTheDocument();
+    });
+
+    it('preserves idempotencyKey when saving study framing fails with unavailable and succeeds on retry', async () => {
+      const base = memoryStudy(fixtureStudy('day1', NOW).start);
+      const found = base.found();
+      const raw = base.port('owner');
+      const keys: string[] = [];
+      let attempts = 0;
+      const port = {
+        ...raw,
+        async saveStudyFraming(input: Parameters<typeof raw.saveStudyFraming>[0]) {
+          keys.push(input.idempotencyKey);
+          attempts += 1;
+          if (attempts === 1) return { status: 'unavailable' as const };
+          return raw.saveStudyFraming(input);
+        },
+      };
+      render(
+        <OverviewPlace frame={{ ...FRAME, role: 'owner' }} found={found} refresh={shellRefreshed} port={port} memos={null} />,
+      );
+      await screen.findByRole('region', { name: 'Participant links' });
+
+      fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+      fireEvent.change(within(framing()).getByRole('textbox', { name: 'Study name' }), {
+        target: { value: 'Retried study name' },
+      });
+      fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+
+      const failed = await within(framing()).findByText('That didn’t go through. Nothing was changed.');
+      await waitFor(() => expect(failed).toHaveFocus());
+
+      fireEvent.click(within(framing()).getByRole('button', { name: 'Save' }));
+      const saved = await screen.findByText('Study framing saved.');
+      await waitFor(() => expect(saved).toHaveFocus());
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).toBe(keys[0]);
     });
 
     it('shows the study as the shell reads it again when a pause may or may not have happened', async () => {

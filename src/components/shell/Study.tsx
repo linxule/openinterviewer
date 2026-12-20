@@ -69,7 +69,7 @@ export interface StudyInPlace {
   person: Person;
   found: FoundStudy;
   project: ProjectView;
-  /** Reads the study again after the place changed what the frame shows: its name, or whether it takes participants. */
+  /** Reads the study again after the place changed what the frame shows: its name, its colour, or whether it takes participants. */
   refresh: () => void;
 }
 
@@ -79,7 +79,7 @@ export interface StudyPlaceProps {
   place: Place;
   /**
    * A heading the address decides beyond the place's name: "Interview 12", or
-   * one that depends on the study's current version, "Protocol, version 3".
+   * one that depends on the study's current version, "Interview protocol, version 3".
    */
   heading?: string | ((current: StudyRevision) => string);
   /** The place's screen. Until one is built the frame stands, and says so. */
