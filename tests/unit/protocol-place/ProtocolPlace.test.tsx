@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProtocolPlace } from '@/components/protocol/ProtocolPlace';
-import { writeDraft } from '@/components/protocol/draftStore';
+import { readDraft, writeDraft } from '@/components/protocol/draftStore';
+import type { ProtocolPort } from '@/components/protocol/store';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { studyGround } from '@/lib/protocol/ground';
 import { INTERVIEWER_VOICE_SENTENCES, VOICE_SENTENCES } from '@/lib/protocol/startingTexts';
@@ -608,5 +609,151 @@ describe('the Protocol place', () => {
 
     const returnedTryIt = screen.getByRole('button', { name: 'Try it' });
     expect(document.activeElement).toBe(returnedTryIt);
+  });
+
+  it('preserves edits typed while saveRevision is in flight, advances base, keeps ActionBar dirty without stealing focus, and saves post-flight edits as the next version', async () => {
+    const study = sharedStudy();
+    const drafts = tabStorage();
+    const basePort = study.portFor(ANA);
+    let releaseFirstSave: (() => void) | null = null;
+    const expectedRevisions: number[] = [];
+
+    const port: ProtocolPort = {
+      ...basePort,
+      async saveRevision(input) {
+        expectedRevisions.push(input.expectedRevision);
+        if (expectedRevisions.length === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirstSave = resolve;
+          });
+        }
+        return basePort.saveRevision(input);
+      },
+    };
+
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study.start()}
+        port={port}
+        versionHref={versionHref}
+        drafts={drafts}
+      />,
+    );
+
+    const nameInput = screen.getByRole('textbox', { name: 'Study name' });
+    fireEvent.change(nameInput, { target: { value: 'Classroom AI, spring v2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(releaseFirstSave).not.toBeNull());
+
+    // Type further edits while version 2 save is still in flight.
+    nameInput.focus();
+    fireEvent.change(nameInput, { target: { value: 'Classroom AI, spring v3' } });
+    expect(document.activeElement).toBe(nameInput);
+
+    // Resolve version 2 save.
+    await act(async () => {
+      releaseFirstSave!();
+    });
+
+    // Base advanced to version 2, post-flight draft is preserved, focus stays on the input, and ActionBar remains dirty.
+    expect(screen.getByText(/Version 2/)).toBeInTheDocument();
+    expect(nameInput).toHaveValue('Classroom AI, spring v3');
+    expect(document.activeElement).toBe(nameInput);
+    expect(screen.queryByText(/^Saved as version 2\./)).toBeNull();
+    const bar = document.querySelector('[data-action-bar]') as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(within(bar).getByText(/Unsaved changes/)).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: 'Save' })).not.toBeDisabled();
+    expect(within(bar).getByRole('button', { name: 'Discard changes' })).toBeInTheDocument();
+    expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 })).toBeNull();
+    expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 2 })?.protocol.name)
+      .toBe('Classroom AI, spring v3');
+
+    // Saving again sends expectedRevision: 2 and stores version 3 with the post-flight edits.
+    fireEvent.click(within(bar).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 3\./)).toBeInTheDocument();
+    expect(expectedRevisions).toEqual([1, 2]);
+    expect(study.current().revision).toBe(3);
+    expect(study.current().protocol.name).toBe('Classroom AI, spring v3');
+  });
+
+  it('switches to the offending language synchronously on “Show me” for localized too-long errors in thank-you, consent label, accept button, and consent block', async () => {
+    const thankYou = () => region('Thank-you page');
+
+    // 1. Thank-you text too long in French while viewing English.
+    const tyDraft = upgradedProtocol();
+    tyDraft.thankYou.fr = 'a'.repeat(4001);
+    const tyDrafts = tabStorage();
+    writeDraft(tyDrafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 }, tyDraft, Date.UTC(2026, 10, 2));
+    const ty = open({ drafts: tyDrafts });
+    expect(within(thankYou()).getByRole('radio', { name: 'English' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(within(thankYou()).getByRole('radio', { name: 'French' })).toBeChecked();
+    expect(document.activeElement).toBe(within(thankYou()).getByRole('textbox', { name: 'Thank-you text (French)' }));
+    ty.unmount();
+
+    // 2. Consent label too long in French while viewing English.
+    const labelDraft = upgradedProtocol();
+    labelDraft.consent.label.fr = 'b'.repeat(201);
+    const labelDrafts = tabStorage();
+    writeDraft(labelDrafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 }, labelDraft, Date.UTC(2026, 10, 2));
+    const lbl = open({ drafts: labelDrafts });
+    expect(within(consent()).getByRole('radio', { name: 'English' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
+    const labelInput = within(consent()).getByRole('textbox', { name: 'Page label' });
+    expect(labelInput).toHaveValue('b'.repeat(201));
+    expect(document.activeElement).toBe(labelInput);
+    lbl.unmount();
+
+    // 3. Consent accept button too long in French while viewing English.
+    const acceptDraft = upgradedProtocol();
+    acceptDraft.consent.acceptLabel.fr = 'c'.repeat(201);
+    const acceptDrafts = tabStorage();
+    writeDraft(acceptDrafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 }, acceptDraft, Date.UTC(2026, 10, 2));
+    const acc = open({ drafts: acceptDrafts });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
+    const acceptInput = within(consent()).getByRole('textbox', { name: 'Accept button' });
+    expect(acceptInput).toHaveValue('c'.repeat(201));
+    expect(document.activeElement).toBe(acceptInput);
+    acc.unmount();
+
+    // 4. Consent block too long in French while viewing English (both closed and already open).
+    const blockDraft = upgradedProtocol();
+    blockDraft.consent.blocks[0].text.fr = 'd'.repeat(20001);
+    const blockDrafts = tabStorage();
+    writeDraft(blockDrafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 }, blockDraft, Date.UTC(2026, 10, 2));
+    open({ drafts: blockDrafts });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
+    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Block text (French)' }));
+
+    // Leave block 0 open, switch back to English, click Save -> Show me: switches back to French and refocuses block 0.
+    fireEvent.click(within(consent()).getByRole('radio', { name: 'English' }));
+    expect(within(consent()).getByRole('textbox', { name: 'Block text (English)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(within(consent()).getByRole('radio', { name: 'French' })).toBeChecked();
+    expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Block text (French)' }));
   });
 });

@@ -183,6 +183,7 @@ export const S = {
     followupInProgress: 'A follow-up draft for this finding is still running. Try again shortly.',
     followupUncertain: 'The follow-up draft was interrupted before its outcome was confirmed. Start a follow-up study again when ready.',
     requested: 'Comparison queued.',
+    requestedNotRefreshed: 'Comparison queued, but this page could not refresh right now.',
     busy: 'Another comparison is already running for this study. Wait for it to finish before starting a new one.',
     limited: (seconds: number) => `Shared AI budget reached. Try again in ${seconds} seconds.`,
     unconfirmed: 'Could not confirm whether that change was saved.',

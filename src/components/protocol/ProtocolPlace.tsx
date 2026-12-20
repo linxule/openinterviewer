@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActionBar, Announcer, Button, Notice, StudyFrame, VersionLine, studyGround, useFocusNext, type StudyFrameProps } from '@/components/ui';
 import type { Person } from '@/lib/people/types';
+import { isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
 import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
@@ -77,6 +78,37 @@ function canonical(value: unknown): string {
 }
 
 const when = (at: number) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
+
+/** Which localized section and language a validation problem belongs to, if any. */
+function problemLanguage(problem: ProtocolProblem): { section: 'consent' | 'thankYou'; language: InterviewLanguage } | null {
+  if (problem.kind === 'missing-translation') {
+    return {
+      section: problem.path[0] === 'thankYou' ? 'thankYou' : 'consent',
+      language: problem.language,
+    };
+  }
+  if (!('path' in problem)) return null;
+  const [head, second, third, fourth, fifth] = problem.path;
+  if (head === 'thankYou' && isInterviewLanguage(second)) {
+    return { section: 'thankYou', language: second };
+  }
+  if (head === 'consent') {
+    if ((second === 'label' || second === 'acceptLabel') && isInterviewLanguage(third)) {
+      return { section: 'consent', language: third };
+    }
+    if (second === 'blocks' && typeof third === 'number' && fourth === 'text' && isInterviewLanguage(fifth)) {
+      return { section: 'consent', language: fifth };
+    }
+  }
+  return null;
+}
+
+function findListEditor(list: string, index: number): HTMLElement | null {
+  const row = document.querySelector<HTMLElement>(`[data-list="${list}"] li[data-index="${index}"]`);
+  return row?.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea, [data-focus="field"] select')
+    ?? row?.querySelector<HTMLElement>('[data-focus="row"]')
+    ?? null;
+}
 
 /** Where a problem is, as the place's lists and fields name it, and the folded section that holds it. */
 function problemTarget(problem: ProtocolProblem): { target: { list: string; index: number } | { row: ConsentRow } | { field: string }; section?: Folded } | null {
@@ -163,7 +195,9 @@ function Place({
   const { studyId, role } = frame;
   const canEdit = role !== 'read';
   const tryButtonRef = useRef<HTMLButtonElement>(null);
-  const focusField = useFocusNext((fieldId: string) => document.getElementById(fieldId));
+  const focusTarget = useFocusNext<{ kind: 'field'; id: string } | { kind: 'list'; list: string; index: number }>((target) =>
+    target.kind === 'field' ? document.getElementById(target.id) : findListEditor(target.list, target.index),
+  );
   const focusTry = useFocusNext<'try'>(() => tryButtonRef.current);
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
   // `by` is who saved the base version, named by the reply that carried it.
@@ -172,6 +206,11 @@ function Place({
       ? { number: start.current.revision, protocol: start.current.protocol, revision: start.current, by: savedBy(start.current.createdBy, start.people) }
       : { number: 0, protocol: start.protocol, revision: null, by: null });
   const [draft, setDraft] = useState<Protocol>(base.protocol);
+  const draftRef = useRef(draft);
+  const draftEditSeq = useRef(0);
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
   const documentState = useDocumentState(base.protocol.languages);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -239,6 +278,7 @@ function Place({
   }, [notice]);
 
   const change: Change = useCallback((update) => {
+    draftEditSeq.current += 1;
     setDraft((current) => update(current));
     setSavedMessage(null);
     setNotice((current) => (current?.kind === 'restored' || current?.kind === 'refused' ? null : current));
@@ -246,14 +286,15 @@ function Place({
 
   const showProblem = (problem: ProtocolProblem, state: DocumentState) => {
     let willRender = false;
-    if (problem.kind === 'missing-translation') {
-      if (problem.path[0] === 'thankYou') {
-        if (state.thankYouLanguage !== problem.language) {
-          state.setThankYouLanguage(problem.language);
+    const localized = problemLanguage(problem);
+    if (localized) {
+      if (localized.section === 'thankYou') {
+        if (state.thankYouLanguage !== localized.language) {
+          state.setThankYouLanguage(localized.language);
           willRender = true;
         }
-      } else if (state.consentLanguage !== problem.language) {
-        state.setConsentLanguage(problem.language);
+      } else if (state.consentLanguage !== localized.language) {
+        state.setConsentLanguage(localized.language);
         willRender = true;
       }
     }
@@ -265,20 +306,25 @@ function Place({
     }
     const { target } = found;
     if ('list' in target) {
-      state.setActive(target);
+      const alreadyOpen = state.active !== null && 'list' in state.active
+        && state.active.list === target.list && state.active.index === target.index;
+      if (!alreadyOpen) state.setActive(target);
+      else if (willRender) focusTarget({ kind: 'list', list: target.list, index: target.index });
+      else findListEditor(target.list, target.index)?.focus();
     } else if ('row' in target) {
       const alreadyOpen = state.active !== null && 'row' in state.active && state.active.row === target.row;
       if (!alreadyOpen) state.setActive(target);
-      else if (willRender) focusField(target.row);
+      else if (willRender) focusTarget({ kind: 'field', id: target.row });
       else document.getElementById(target.row)?.focus();
     } else if (willRender) {
-      focusField(target.field);
+      focusTarget({ kind: 'field', id: target.field });
     } else {
       document.getElementById(target.field)?.focus();
     }
   };
 
   const discard = () => {
+    draftEditSeq.current += 1;
     clearDraft(storage, draftKey);
     setDraft(base.protocol);
     setNotice(null);
@@ -291,7 +337,12 @@ function Place({
     }
   };
 
-  const savedAs = (number: number, protocol: Protocol, alsoClearStartingVersion?: number) => {
+  const savedAs = (
+    number: number,
+    protocol: Protocol,
+    alsoClearStartingVersion?: number,
+    preserveDraftIfEditedAfter?: number,
+  ) => {
     if (protocol.stimulus?.source.kind === 'html') {
       storedStimulusIds.current.add(protocol.stimulus.source.stimulusId);
     }
@@ -302,15 +353,25 @@ function Place({
     }
     restoredFor.current = `${person.id}:${studyId}:${number}`;
     const revision: StudyRevision = { studyId, revision: number, createdAt: Date.now(), createdBy: { by: person.id }, protocol };
+    const editedInFlight = preserveDraftIfEditedAfter !== undefined && draftEditSeq.current !== preserveDraftIfEditedAfter;
     setBase({ number, protocol, revision, by: nameOf(person) });
-    setDraft(protocol);
     setNotice(null);
-    setKept(null);
-    setSavedMessage(S.save.saved(number));
+    if (editedInFlight) {
+      if (canonical(draftRef.current) !== canonical(protocol)) {
+        setKept(writeDraft(storage, { personId: person.id, studyId, startingVersion: number }, draftRef.current, Date.now()));
+      } else {
+        setKept(null);
+      }
+    } else {
+      setDraft(protocol);
+      setKept(null);
+      setSavedMessage(S.save.saved(number));
+    }
     refresh?.();
   };
 
   const save = async (expectedRevision: number) => {
+    const editSeqAtStart = draftEditSeq.current;
     const checked = validateBrowserDraft(draft);
     if (!checked.ok) {
       setNotice({ kind: 'refused', problems: checked.problems });
@@ -383,7 +444,19 @@ function Place({
           source: htmlSourceAfterUpload(htmlSource, uploaded),
         },
       };
-      setDraft(protocolToSave);
+      setDraft((current) => {
+        if (draftEditSeq.current === editSeqAtStart) return protocolToSave;
+        if (current.stimulus?.source.kind === 'html' && current.stimulus.source.stimulusId === htmlSource.stimulusId) {
+          return {
+            ...current,
+            stimulus: {
+              ...current.stimulus,
+              source: htmlSourceAfterUpload(current.stimulus.source, uploaded),
+            },
+          };
+        }
+        return current;
+      });
     }
 
     const body = canonical(protocolToSave) + targetRevision;
@@ -396,7 +469,7 @@ function Place({
     setSaving(false);
     if (reply.status === 'saved') {
       attempt.current = null;
-      savedAs(reply.revision, protocolToSave, targetRevision);
+      savedAs(reply.revision, protocolToSave, targetRevision, editSeqAtStart);
     } else if (reply.status === 'stale') {
       setNotice({ kind: 'stale', current: reply.current, people: reply.people });
     } else {
@@ -406,16 +479,21 @@ function Place({
   };
 
   const check = async () => {
+    const editSeqAtStart = draftEditSeq.current;
     const reply = await port.readStudy({ studyId });
     if (reply.status !== 'found') return setNotice({ kind: 'reply', status: 'unavailable' });
     const { current, people } = reply;
     if (current.revision === base.number) return setNotice({ kind: 'not-saved' });
-    const checked = validateProtocol(draft);
-    if (checked.ok && canonical(current.protocol) === canonical(checked.protocol)) savedAs(current.revision, checked.protocol);
-    else setNotice({ kind: 'stale', current, people });
+    const checked = validateProtocol(draftRef.current);
+    if (checked.ok && canonical(current.protocol) === canonical(checked.protocol)) {
+      savedAs(current.revision, checked.protocol, undefined, editSeqAtStart);
+    } else {
+      setNotice({ kind: 'stale', current, people });
+    }
   };
 
   const takeSaved = (current: StudyRevision, people: Person[]) => {
+    draftEditSeq.current += 1;
     if (current.protocol.stimulus?.source.kind === 'html') {
       storedStimulusIds.current.add(current.protocol.stimulus.source.stimulusId);
     }

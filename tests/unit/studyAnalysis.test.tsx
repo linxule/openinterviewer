@@ -840,6 +840,66 @@ describe('6.0 Analysis place UI', () => {
     await waitFor(() => expect(document.activeElement).toBe(outcome));
     expect(within(comparisons).queryByRole('button', { name: 'Run comparison' })).toBeNull();
   });
+
+  it('clears the consumed idempotencyKey and announces a truthful Outcome with Check status when reload fails after requestCrossCase is accepted', async () => {
+    const requestKeys: string[] = [];
+    let reloadMode: 'ok' | 'unavailable' | 'throw' = 'ok';
+    let listCalls = 0;
+
+    renderAnalysis('day60', 'editor', {
+      wrapPort: (base) => ({
+        ...base,
+        async requestCrossCase(input) {
+          requestKeys.push(input.idempotencyKey);
+          return base.requestCrossCase(input);
+        },
+        async listCrossCaseReadings(input) {
+          listCalls += 1;
+          if (listCalls > 1) {
+            if (reloadMode === 'unavailable') return { status: 'unavailable' };
+            if (reloadMode === 'throw') throw new Error('network reset');
+          }
+          return base.listCrossCaseReadings(input);
+        },
+      }),
+    });
+
+    const comparisons = await screen.findByRole('region', { name: 'Comparisons' });
+
+    // 1. Transient unavailable reply on reload after requestCrossCase returns accepted.
+    reloadMode = 'unavailable';
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Get a new comparison' }));
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Run comparison' }));
+
+    const notRefreshed = await within(comparisons).findByText(
+      /Comparison queued, but this page could not refresh right now\./,
+    );
+    expect(notRefreshed).toHaveAttribute('data-outcome', 'done');
+    expect(document.activeElement).toBe(notRefreshed);
+    // Composer remains open until reload succeeds, and a fresh idempotencyKey is minted if run again.
+    expect(within(comparisons).getByRole('button', { name: 'Run comparison' })).toBeTruthy();
+
+    // Retrying Check status while reload throws does not reject unhandled and keeps the truthful Outcome focused.
+    reloadMode = 'throw';
+    fireEvent.click(within(notRefreshed).getByRole('button', { name: 'Check status' }));
+    await waitFor(() => expect(listCalls).toBe(3));
+    const stillNotRefreshed = within(comparisons).getByText(
+      /Comparison queued, but this page could not refresh right now\./,
+    );
+    expect(document.activeElement).toBe(stillNotRefreshed);
+
+    // Clicking Run comparison again before reload succeeds uses a fresh rotated idempotencyKey (not the consumed key).
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Run comparison' }));
+    await waitFor(() => expect(requestKeys).toHaveLength(2));
+    expect(requestKeys[1]).not.toBe(requestKeys[0]);
+
+    // When Check status succeeds, the composer closes and the queued status is shown.
+    reloadMode = 'ok';
+    fireEvent.click(within(comparisons).getByRole('button', { name: 'Check status' }));
+    const queuedOutcome = await within(comparisons).findByText('Comparison queued.');
+    expect(document.activeElement).toBe(queuedOutcome);
+    expect(within(comparisons).queryByRole('button', { name: 'Run comparison' })).toBeNull();
+  });
 });
 
 describe('follow-up protocol and prompt helpers', () => {

@@ -578,4 +578,119 @@ describe('StimulusSection in the Protocol place', () => {
       source: { kind: 'html' },
     });
   });
+
+  it('ignores stale HTML uploads after switching to Off or Web address and prevents an earlier upload from overwriting a newer file', async () => {
+    const study = sharedStudy();
+    const pending: Array<{
+      html: string;
+      resolve: (reply: Awaited<ReturnType<UploadStudyStimulus>>) => void;
+    }> = [];
+
+    const uploadStimulus: UploadStudyStimulus = (_studyId, html) =>
+      new Promise((resolve) => {
+        pending.push({ html, resolve });
+      });
+
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study.start()}
+        port={study.portFor(ANA)}
+        versionHref={versionHref}
+        uploadStimulus={uploadStimulus}
+        readStimulus={study.readStimulus}
+        drafts={tabStorage()}
+      />,
+    );
+
+    unfoldStimulus();
+
+    // 1. Start uploading first.html, then switch to Off before it resolves.
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    const firstHtml = '<!doctype html><html><body><p>First</p></body></html>';
+    fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+      target: { files: [new File([firstHtml], 'first.html', { type: 'text/html' })] },
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Off' }));
+    expect(within(stimulusRegion()).getByRole('radio', { name: 'Off' })).toBeChecked();
+
+    const firstStored = await study.uploadStimulus(STUDY_ID, firstHtml);
+    await act(async () => {
+      pending.shift()!.resolve(firstStored);
+    });
+
+    // Stimulus MUST stay Off — the stale upload must not re-attach an HTML stimulus or flash an Outcome.
+    expect(within(stimulusRegion()).getByRole('radio', { name: 'Off' })).toBeChecked();
+    expect(within(stimulusRegion()).queryByLabelText('HTML file')).toBeNull();
+    expect(within(stimulusRegion()).queryByText(/Attached first\.html/)).toBeNull();
+
+    // 2. Start uploading failing.html, switch to Web address (HTTPS), then fail the stale upload.
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    expect(within(stimulusRegion()).getByLabelText('HTML file')).not.toBeDisabled();
+    const failHtml = '<!doctype html><html><body><p>Failing</p></body></html>';
+    fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+      target: { files: [new File([failHtml], 'failing.html', { type: 'text/html' })] },
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Web address (HTTPS)' }));
+    await act(async () => {
+      pending.shift()!.resolve({ status: 'unavailable' });
+    });
+
+    expect(within(stimulusRegion()).getByRole('radio', { name: 'Web address (HTTPS)' })).toBeChecked();
+    expect(within(stimulusRegion()).queryByText('The HTML file could not be stored just now. Try again.')).toBeNull();
+
+    // 3. Start slow.html, toggle away and back to upload fast.html which finishes first, then settle slow.html.
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    expect(within(stimulusRegion()).queryByText('The HTML file could not be stored just now. Try again.')).toBeNull();
+    const slowHtml = '<!doctype html><html><body><p>Slow</p></body></html>';
+    const fastHtml = '<!doctype html><html><body><p>Fast</p></body></html>';
+    fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+      target: { files: [new File([slowHtml], 'slow.html', { type: 'text/html' })] },
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Off' }));
+    fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
+    fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+      target: { files: [new File([fastHtml], 'fast.html', { type: 'text/html' })] },
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    const fastStored = await study.uploadStimulus(STUDY_ID, fastHtml);
+    const slowStored = await study.uploadStimulus(STUDY_ID, slowHtml);
+    expect(fastStored.status).toBe('stored');
+    expect(slowStored.status).toBe('stored');
+
+    // Fast finishes first, then slow finishes second — fast MUST remain attached.
+    await act(async () => {
+      pending[1].resolve(fastStored);
+    });
+    expect(await within(stimulusRegion()).findByText('Attached fast.html.')).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0].resolve(slowStored);
+    });
+    expect(within(stimulusRegion()).getByText('Attached fast.html.')).toBeInTheDocument();
+    expect(within(stimulusRegion()).queryByText('Attached slow.html.')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
+    expect(study.current().protocol.stimulus?.source).toMatchObject({
+      kind: 'html',
+      stimulusId: fastStored.status === 'stored' ? fastStored.stimulusId : '',
+    });
+  });
 });

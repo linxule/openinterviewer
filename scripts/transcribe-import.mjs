@@ -3,7 +3,7 @@
 //
 // Transcribes and diarizes local interview audio with the researcher's own
 // Gemini or OpenAI API key, parses pre-diarized transcripts (.vtt, .srt, .md,
-// .txt, .json, .jsonl), writes browser-ready diarized JSON files (--out /
+// .txt, .docx, .json, .jsonl), writes browser-ready diarized JSON files (--out /
 // --out-dir), previews detected speakers and offsets (--dry-run), or pushes
 // single or batch imports directly into an OpenInterviewer study via /mcp
 // (--import, plus optional --request-reading).
@@ -60,7 +60,7 @@ const SECRET_CLI_FLAGS = new Set([
   '--client-secret',
 ]);
 
-// ---------- Shared import modules (src/lib/import/{timestamps,parseTranscript}.ts) ----------
+// ---------- Shared import modules (src/lib/import/{timestamps,parseTranscript,docx}.ts) ----------
 
 async function loadImportModules() {
   const listeners = process.listeners('warning');
@@ -71,11 +71,12 @@ async function loadImportModules() {
     for (const listener of listeners) listener(warning);
   });
   try {
-    const [timestamps, parseTranscript] = await Promise.all([
+    const [timestamps, parseTranscript, docx] = await Promise.all([
       import('../src/lib/import/timestamps.ts'),
       import('../src/lib/import/parseTranscript.ts'),
+      import('../src/lib/import/docx.ts'),
     ]);
-    return { timestamps, parseTranscript };
+    return { timestamps, parseTranscript, docx };
   } finally {
     await new Promise((resolve) => process.nextTick(resolve));
     process.removeAllListeners('warning');
@@ -83,7 +84,11 @@ async function loadImportModules() {
   }
 }
 
-const { timestamps: TIMESTAMPS_MOD, parseTranscript: PARSE_TRANSCRIPT_MOD } = await loadImportModules();
+const {
+  timestamps: TIMESTAMPS_MOD,
+  parseTranscript: PARSE_TRANSCRIPT_MOD,
+  docx: DOCX_MOD,
+} = await loadImportModules();
 
 export const {
   MAX_RECORDING_OFFSET_MS,
@@ -106,11 +111,22 @@ export const {
   resolveSpeakerRoles,
 } = PARSE_TRANSCRIPT_MOD;
 
+export const {
+  hasZipMagic,
+  isDocxFileName,
+  parseDocxTranscript,
+} = DOCX_MOD;
+
+export const CLI_TRANSCRIPT_FILE_EXTENSIONS = Object.freeze([
+  ...TRANSCRIPT_FILE_EXTENSIONS,
+  '.docx',
+]);
+
 export const USAGE = `Usage: node scripts/transcribe-import.mjs [path...] [options]
 
 Inputs (provide one or more audio files, transcript files, or directories)
   <path...>                   Audio files (${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}),
-                              transcript files (${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}),
+                              transcript files (${CLI_TRANSCRIPT_FILE_EXTENSIONS.join(', ')}),
                               or directories containing supported files (flat scan)
   --input-transcript <path>   Explicit pre-diarized transcript path (flag may be repeated;
                               skips paid audio transcription)
@@ -193,6 +209,25 @@ function cleanSingleLine(raw, maxChars) {
 
 function isPlainRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOle2Magic(bytes) {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0xd0 &&
+    bytes[1] === 0xcf &&
+    bytes[2] === 0x11 &&
+    bytes[3] === 0xe0
+  );
+}
+
+function isSupportedTranscriptFileName(filePath) {
+  return isTranscriptFileName(filePath) || isDocxFileName(filePath);
+}
+
+function isLegacyDocFileName(filePath) {
+  const base = path.basename(String(filePath ?? '').trim()).toLowerCase();
+  return base.length > 4 && base.endsWith('.doc');
 }
 
 export function isAudioFileName(filePath) {
@@ -419,7 +454,7 @@ export function parseCliArgs(argv, env = process.env) {
       : null;
   const audioMimeType = audioPath ? mimeTypeForAudioPath(audioPath) : null;
   const inputTranscriptPath =
-    singleInput && (singleInput.explicitTranscript || isTranscriptFileName(singleInput.path))
+    singleInput && (singleInput.explicitTranscript || isSupportedTranscriptFileName(singleInput.path))
       ? singleInput.path
       : inputTranscriptPaths.length === 1 && positionals.length === 0
         ? inputTranscriptPaths[0]
@@ -428,7 +463,7 @@ export function parseCliArgs(argv, env = process.env) {
   const mayContainAudio =
     Boolean(values.provider) ||
     Boolean(values.model) ||
-    inputs.some((item) => !item.explicitTranscript && !isTranscriptFileName(item.path));
+    inputs.some((item) => !item.explicitTranscript && !isSupportedTranscriptFileName(item.path));
   const provider = mayContainAudio ? resolveDefaultProvider(values.provider, env) : null;
   const model = mayContainAudio
     ? (values.model?.trim() || (provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL))
@@ -538,14 +573,14 @@ export async function resolveInputFiles(inputSpecs) {
         if (isAudioFileName(entry.name)) {
           pushUnique({ kind: 'audio', path: fullPath, mimeType: mimeTypeForAudioPath(fullPath) });
           matchedInDir += 1;
-        } else if (isTranscriptFileName(entry.name)) {
+        } else if (isSupportedTranscriptFileName(entry.name)) {
           pushUnique({ kind: 'transcript', path: fullPath });
           matchedInDir += 1;
         }
       }
       if (matchedInDir === 0) {
         throw new Error(
-          `Directory "${specPath}" contains no supported audio (${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}) or transcript (${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}) files.`,
+          `Directory "${specPath}" contains no supported audio (${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}) or transcript (${CLI_TRANSCRIPT_FILE_EXTENSIONS.join(', ')}) files.`,
         );
       }
       continue;
@@ -559,11 +594,15 @@ export async function resolveInputFiles(inputSpecs) {
       pushUnique({ kind: 'transcript', path: specPath });
     } else if (isAudioFileName(specPath)) {
       pushUnique({ kind: 'audio', path: specPath, mimeType: mimeTypeForAudioPath(specPath) });
-    } else if (isTranscriptFileName(specPath)) {
+    } else if (isSupportedTranscriptFileName(specPath)) {
       pushUnique({ kind: 'transcript', path: specPath });
+    } else if (isLegacyDocFileName(specPath)) {
+      throw new Error(
+        'Legacy .doc files are not supported. Save the document as .docx or .txt in Word and try again.',
+      );
     } else {
       throw new Error(
-        `Unsupported file "${specPath}". Supported audio: ${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}; supported transcripts: ${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}.`,
+        `Unsupported file "${specPath}". Supported audio: ${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}; supported transcripts: ${CLI_TRANSCRIPT_FILE_EXTENSIONS.join(', ')}.`,
       );
     }
   }
@@ -632,7 +671,7 @@ async function writeExclusiveOutDirFile(initialPath, content, inputPath) {
   throw new Error(`Unable to find an unused output filename in "${outDir}" for "${inputPath}".`);
 }
 
-// ---------- Pre-diarized transcript parsing (delegated to src/lib/import/parseTranscript.ts) ----------
+// ---------- Pre-diarized transcript parsing (delegated to src/lib/import/{parseTranscript,docx}.ts) ----------
 
 export function parsePreDiarizedTranscript(rawText, filePath = '') {
   const formatHint = formatHintFromFileName(filePath);
@@ -650,6 +689,41 @@ export function parsePreDiarizedTranscript(rawText, filePath = '') {
     speakers: parsed.speakers,
     segments: parsed.segments,
   };
+}
+
+/**
+ * Parses raw transcript file bytes, routing `.docx` archives (and ZIP/OLE2
+ * binary inputs) through `parseDocxTranscript` and UTF-8 text files through
+ * `parsePreDiarizedTranscript`.
+ *
+ * @param {Uint8Array} rawBytes
+ * @param {string} [filePath]
+ */
+export async function parseTranscriptFileBytes(rawBytes, filePath = '') {
+  const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+  if (isDocxFileName(filePath) || hasZipMagic(bytes) || hasOle2Magic(bytes)) {
+    const parsed = await parseDocxTranscript(bytes);
+    if (!parsed.ok) {
+      const prefix = filePath ? `Unable to parse transcript "${filePath}": ` : '';
+      throw new Error(`${prefix}${parsed.error}`);
+    }
+    return {
+      format: parsed.format,
+      fileSourceLabel: parsed.sourceLabel,
+      speakers: parsed.speakers,
+      segments: parsed.segments,
+    };
+  }
+  let decodedText;
+  try {
+    decodedText = UTF8_FATAL_DECODER.decode(bytes);
+  } catch {
+    const target = filePath ? ` "${filePath}"` : '';
+    throw new Error(
+      `Transcript file${target} is not valid UTF-8 text. Re-save the file as UTF-8 before importing.`,
+    );
+  }
+  return parsePreDiarizedTranscript(decodedText, filePath);
 }
 
 // ---------- Gemini BYOK Diarization ----------
@@ -2360,15 +2434,7 @@ export async function runCli(argv, deps = {}) {
     } else {
       const rawBytes = await readFile(file.path);
       sourceSha256 = createHash('sha256').update(rawBytes).digest('hex');
-      let decodedText;
-      try {
-        decodedText = UTF8_FATAL_DECODER.decode(rawBytes);
-      } catch {
-        throw new Error(
-          `Transcript file "${file.path}" is not valid UTF-8 text. Re-save the file as UTF-8 before importing.`,
-        );
-      }
-      const parsed = parsePreDiarizedTranscript(decodedText, file.path);
+      const parsed = await parseTranscriptFileBytes(rawBytes, file.path);
       format = parsed.format;
       fileSourceLabel = parsed.fileSourceLabel;
       segments = parsed.segments;

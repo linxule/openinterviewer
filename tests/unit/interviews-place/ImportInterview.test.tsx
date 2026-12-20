@@ -7,9 +7,52 @@ import { InterviewFacts } from '@/components/interviews/InterviewFacts';
 import { InterviewPage } from '@/components/interviews/InterviewPage';
 import { InterviewsList } from '@/components/interviews/InterviewsList';
 import type { InterviewsPort } from '@/components/interviews/port';
+import { createZipStream } from '@/lib/export/zipStream';
+import { DOCX_MIME_TYPE } from '@/lib/import/docx';
 import { focusWhenDrawn } from '../../fixtures/focus';
 
 const HREF = '/studies/study-classroom/interviews';
+const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+async function makeDocxFile(fileName: string, bodyXml: string): Promise<File> {
+  const xml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+    + `<w:document xmlns:w="${WORD_NS}"><w:body>${bodyXml}</w:body></w:document>`;
+  const zip = createZipStream();
+  const collect = (async () => {
+    const reader = zip.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  })();
+  await zip.addFile('[Content_Types].xml', '<Types/>');
+  await zip.addFile('word/document.xml', xml);
+  await zip.finish();
+  const bytes = await collect;
+  return new File([bytes], fileName, { type: DOCX_MIME_TYPE });
+}
+
+function wordParagraph(text: string): string {
+  return `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+}
+
+function wordTable(rows: ReadonlyArray<ReadonlyArray<string>>): string {
+  return `<w:tbl>${rows
+    .map((cells) => `<w:tr>${cells.map((cell) => `<w:tc>${wordParagraph(cell)}</w:tc>`).join('')}</w:tr>`)
+    .join('')}</w:tbl>`;
+}
 
 function openList(
   studyName: StudyName,
@@ -912,6 +955,225 @@ describe('human transcript import in the Interviews place', () => {
     expect(sent[0].sourceLabel).toHaveLength(499);
     expect(sent[0].sourceLabel).not.toMatch(/[\uD800-\uDFFF]/);
     expect(sent[0].turns[0]).toEqual({ role: 'interviewer', speaker: '__proto__', text: 'How did the switch go?' });
+  });
+
+  it('extracts a single .docx 3-column table into Transcript text and preserves offsetMs into port.importInterview', async () => {
+    const sentPayloads: Array<Parameters<InterviewsPort['importInterview']>[0]> = [];
+    openList('day1', 'editor', (port) => ({
+      ...port,
+      async importInterview(input) {
+        sentPayloads.push(input);
+        return port.importInterview(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const fileInput = screen.getByLabelText('Transcript file');
+    const accept = fileInput.getAttribute('accept') ?? '';
+    expect(accept).toContain('.docx');
+    expect(accept).toContain(DOCX_MIME_TYPE);
+    expect(
+      screen.getByText('Optional. Supports .vtt, .srt, .md, .txt, .docx, .json and .jsonl.'),
+    ).toBeInTheDocument();
+
+    const docxFile = await makeDocxFile(
+      'ward-table.docx',
+      wordTable([
+        ['Time', 'Speaker', 'Transcript'],
+        ['00:00:05', 'Dr. Lin', 'Walk me through what happened during the outage.'],
+        ['00:01:12.500', 'Nurse Maya', 'We moved to paper medication charts within five minutes.'],
+      ]),
+    );
+
+    fireEvent.change(fileInput, { target: { files: [docxFile] } });
+
+    const speakersList = await screen.findByRole('list', { name: 'Speakers found' });
+    expect(within(speakersList).getByText('Dr. Lin')).toBeInTheDocument();
+    expect(within(speakersList).getByText('Nurse Maya')).toBeInTheDocument();
+    expect(screen.getByLabelText('Source note')).toHaveValue('ward-table.docx');
+
+    const transcriptBox = screen.getByLabelText('Transcript text') as HTMLTextAreaElement;
+    expect(transcriptBox.value).toContain('[00:00:05] Dr. Lin: Walk me through what happened during the outage.');
+    expect(transcriptBox.value).toContain(
+      '[00:01:12.500] Nurse Maya: We moved to paper medication charts within five minutes.',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 1\./);
+
+    expect(sentPayloads).toHaveLength(1);
+    expect(sentPayloads[0].sourceLabel).toBe('ward-table.docx');
+    expect(sentPayloads[0].turns).toEqual([
+      {
+        role: 'interviewer',
+        speaker: 'Dr. Lin',
+        text: 'Walk me through what happened during the outage.',
+        offsetMs: 5_000,
+      },
+      {
+        role: 'participant',
+        speaker: 'Nurse Maya',
+        text: 'We moved to paper medication charts within five minutes.',
+        offsetMs: 72_500,
+      },
+    ]);
+  });
+
+  it('imports a mixed 3-file batch (.docx, .vtt, .md) with unified speaker mapping', async () => {
+    const sentPayloads: Array<Parameters<InterviewsPort['importInterview']>[0]> = [];
+    const { study } = openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        sentPayloads.push(input);
+        return port.importInterview(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const docxFile = await makeDocxFile(
+      'shift-01.docx',
+      wordTable([
+        ['Time', 'Speaker', 'Transcript'],
+        ['00:00:10', 'Dr. Lin', 'How did the ward handle the power cut?'],
+        ['00:00:25', 'Nurse Maya', 'We switched to paper medication charts immediately.'],
+      ]),
+    );
+    const vttFile = new File(
+      [
+        [
+          'WEBVTT',
+          '',
+          '00:00:02.000 --> 00:00:05.000',
+          '<v Dr. Lin>Did handover take longer?',
+          '',
+          '00:00:06.000 --> 00:00:11.000',
+          '<v Nurse Maya>Only for the first ten minutes.',
+        ].join('\n'),
+      ],
+      'shift-02.vtt',
+      { type: 'text/vtt' },
+    );
+    const mdFile = new File(
+      ['Dr. Lin: What helped most?\nNurse Kai: Pairing senior and junior nurses at each bay.'],
+      'shift-03.md',
+      { type: 'text/markdown' },
+    );
+
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [docxFile, vttFile, mdFile] },
+    });
+
+    const filesList = await screen.findByRole('list', { name: 'Selected files' });
+    expect(within(filesList).getByText('shift-01.docx')).toBeInTheDocument();
+    expect(within(filesList).getByText('shift-02.vtt')).toBeInTheDocument();
+    expect(within(filesList).getByText('shift-03.md')).toBeInTheDocument();
+
+    const speakersList = screen.getByRole('list', { name: 'Speakers found' });
+    const speakerRows = within(speakersList).getAllByRole('listitem');
+    expect(speakerRows.map((row) => row.querySelector('span')?.textContent)).toEqual([
+      'Dr. Lin',
+      'Nurse Maya',
+      'Nurse Kai',
+    ]);
+    expect(speakerRows[0]).toHaveTextContent('3 turns · 3 files');
+    expect(speakerRows[1]).toHaveTextContent('2 turns · 2 files');
+    expect(speakerRows[2]).toHaveTextContent('1 turn');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 transcripts' }));
+    expect(await screen.findByText('Imported 3 transcripts (Interviews 1, 2 and 3).')).toBeInTheDocument();
+
+    expect(study.interviews).toHaveLength(3);
+    expect(sentPayloads.map((payload) => payload.sourceLabel)).toEqual([
+      'shift-01.docx',
+      'shift-02.vtt',
+      'shift-03.md',
+    ]);
+    expect(sentPayloads[0].turns).toEqual([
+      {
+        role: 'interviewer',
+        speaker: 'Dr. Lin',
+        text: 'How did the ward handle the power cut?',
+        offsetMs: 10_000,
+      },
+      {
+        role: 'participant',
+        speaker: 'Nurse Maya',
+        text: 'We switched to paper medication charts immediately.',
+        offsetMs: 25_000,
+      },
+    ]);
+  });
+
+  it('surfaces actionable .docx and legacy .doc errors per row, allows removing bad files, and drops to single mode with .docx text', async () => {
+    const { study } = openList('day1', 'editor');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const fileInput = screen.getByLabelText('Transcript file');
+    const validDocx = await makeDocxFile(
+      'field-valid.docx',
+      [
+        wordParagraph('Interviewer: What changed first?'),
+        wordParagraph('Participant: Everyone wrote doses on clipboards.'),
+      ].join(''),
+    );
+    const legacyDoc = new File(
+      [new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])],
+      'legacy-notes.doc',
+      { type: 'application/msword' },
+    );
+    const corruptDocx = new File(
+      [new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00])],
+      'broken.docx',
+      { type: DOCX_MIME_TYPE },
+    );
+    const validMd = new File(
+      ['Interviewer: Any backup charts?\nParticipant: Two stacks at the main desk.'],
+      'field-notes.md',
+      { type: 'text/markdown' },
+    );
+
+    // Single mode surfaces OLE2 legacy .doc guidance cleanly.
+    fireEvent.change(fileInput, { target: { files: [legacyDoc] } });
+    expect(
+      await screen.findByText(
+        'Legacy .doc files are not supported. Save the document as .docx or .txt in Word and try again.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Transcript text')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Import transcript' })).toBeDisabled();
+
+    // 3-file batch with a valid .docx, legacy .doc, and valid .md blocks submit until legacy .doc is removed.
+    fireEvent.change(fileInput, { target: { files: [validDocx, legacyDoc, validMd] } });
+    const filesList = await screen.findByRole('list', { name: 'Selected files' });
+    expect(
+      within(filesList).getByText(
+        'Legacy .doc files are not supported. Save the document as .docx or .txt in Word and try again.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import 3 transcripts' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove legacy-notes.doc' }));
+    expect(screen.getByRole('button', { name: 'Import 2 transcripts' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 transcripts' }));
+    expect(await screen.findByText('Imported 2 transcripts (Interviews 1 and 2).')).toBeInTheDocument();
+    expect(study.interviews).toHaveLength(2);
+
+    // Removing a corrupt .docx from a 2-file batch drops seamlessly to Single Mode with the remaining .docx text.
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [validDocx, corruptDocx] },
+    });
+    const twoFileList = await screen.findByRole('list', { name: 'Selected files' });
+    expect(within(twoFileList).getByText('Word document ZIP archive is truncated.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import 2 transcripts' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove broken.docx' }));
+    const textarea = await screen.findByLabelText('Transcript text');
+    expect((textarea as HTMLTextAreaElement).value).toContain('Everyone wrote doses on clipboards.');
+    expect(screen.getByLabelText('Source note')).toHaveValue('field-valid.docx');
+    expect(screen.getByRole('button', { name: 'Import transcript' })).toBeEnabled();
   });
 });
 

@@ -25,6 +25,12 @@ import {
 import { MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { INTERVIEW_LANGUAGES, languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import {
+  DOCX_MIME_TYPE,
+  extractDocxText,
+  hasZipMagic,
+  isDocxFileName,
+} from '@/lib/import/docx';
+import {
   MAX_SOURCE_LABEL_CHARS,
   defaultSpeakerRoles,
   formatHintFromFileName,
@@ -44,6 +50,21 @@ export { defaultSpeakerRoles };
 
 const SAMPLE_PREVIEW_CHARS = 88;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
+const TRANSCRIPT_FILE_ACCEPT = [
+  '.vtt',
+  '.srt',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.docx',
+  '.json',
+  '.jsonl',
+  'text/vtt',
+  'text/plain',
+  'text/markdown',
+  DOCX_MIME_TYPE,
+  'application/json',
+].join(',');
 
 type AfterImport = 'none' | 'reading';
 
@@ -172,11 +193,25 @@ export function buildImportedTurns(
   };
 }
 
-async function readFileBytes(file: File): Promise<ArrayBuffer> {
+type ReadTranscriptFileResult =
+  | { ok: true; text: string; formatHint: TranscriptFormat | undefined }
+  | { ok: false; error: string };
+
+function hasOle2Magic(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4
+    && bytes[0] === 0xd0
+    && bytes[1] === 0xcf
+    && bytes[2] === 0x11
+    && bytes[3] === 0xe0
+  );
+}
+
+async function readFileBytes(file: File): Promise<Uint8Array> {
   if (typeof file.arrayBuffer === 'function') {
-    return file.arrayBuffer();
+    return new Uint8Array(await file.arrayBuffer());
   }
-  return new Promise<ArrayBuffer>((resolve, reject) => {
+  const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       if (reader.result instanceof ArrayBuffer) resolve(reader.result);
@@ -185,11 +220,29 @@ async function readFileBytes(file: File): Promise<ArrayBuffer> {
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
     reader.readAsArrayBuffer(file);
   });
+  return new Uint8Array(buffer);
 }
 
-async function readFileText(file: File): Promise<string> {
-  const bytes = await readFileBytes(file);
-  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+async function readTranscriptFile(file: File): Promise<ReadTranscriptFileResult> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await readFileBytes(file);
+  } catch {
+    return { ok: false, error: S.import.fileUnreadable };
+  }
+
+  if (isDocxFileName(file.name) || hasZipMagic(bytes) || hasOle2Magic(bytes)) {
+    const extracted = await extractDocxText(bytes);
+    if (!extracted.ok) return { ok: false, error: extracted.error };
+    return { ok: true, text: extracted.text, formatHint: undefined };
+  }
+
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return { ok: true, text, formatHint: formatHintFromFileName(file.name) };
+  } catch {
+    return { ok: false, error: S.import.fileUnreadable };
+  }
 }
 
 function summarizePartialReadings(committed: readonly ImportCompleted[]): string | null {
@@ -413,70 +466,71 @@ export function ImportInterview({
     try {
       if (files.length === 1) {
         const file = files[0];
-        try {
-          const contents = await readFileText(file);
-          if (seq !== selectionSeqRef.current) return;
-          const hint = formatHintFromFileName(file.name);
-          const parsedFile =
-            contents.trim() === '' ? null : parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
-          const suggestedLabel = cleanSingleLine(
-            parsedFile?.ok && parsedFile.sourceLabel ? parsedFile.sourceLabel : file.name,
-            MAX_SOURCE_LABEL_CHARS,
-          );
-          batchKeyMapRef.current.clear();
-          setBatchFiles([]);
-          setFormatHint(hint);
-          setRawText(contents);
-          setOverrides(createRoleRecord());
-          setSourceLabel((current) => {
-            if (!sourceLabelEditedRef.current || current.trim() === '') {
-              sourceLabelEditedRef.current = false;
-              return suggestedLabel;
-            }
-            return current;
-          });
-        } catch {
-          if (seq !== selectionSeqRef.current) return;
+        const read = await readTranscriptFile(file);
+        if (seq !== selectionSeqRef.current) return;
+        if (!read.ok) {
           batchKeyMapRef.current.clear();
           importKeyRef.current = null;
           setBatchFiles([]);
           setRawText('');
           setFormatHint(undefined);
           setOverrides(createRoleRecord());
-          setFileError(S.import.fileUnreadable);
+          setFileError(read.error);
+          return;
         }
+        const parsedFile =
+          read.text.trim() === ''
+            ? null
+            : parseTranscriptSource(read.text, read.formatHint ? { formatHint: read.formatHint } : undefined);
+        const suggestedLabel = cleanSingleLine(
+          parsedFile?.ok && parsedFile.sourceLabel ? parsedFile.sourceLabel : file.name,
+          MAX_SOURCE_LABEL_CHARS,
+        );
+        batchKeyMapRef.current.clear();
+        setBatchFiles([]);
+        setFormatHint(read.formatHint);
+        setRawText(read.text);
+        setOverrides(createRoleRecord());
+        setSourceLabel((current) => {
+          if (!sourceLabelEditedRef.current || current.trim() === '') {
+            sourceLabelEditedRef.current = false;
+            return suggestedLabel;
+          }
+          return current;
+        });
         return;
       }
 
       const loaded = await Promise.all(
         files.map(async (file): Promise<BatchFileItem> => {
           const id = `batch-file-${++batchIdSeqRef.current}`;
-          const hint = formatHintFromFileName(file.name);
-          try {
-            const contents = await readFileText(file);
-            const parsedFile = parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
-            const embedded = parsedFile.ok ? parsedFile.sourceLabel : null;
-            return {
-              id,
-              fileName: file.name,
-              readable: true,
-              rawText: contents,
-              formatHint: hint,
-              parsed: parsedFile,
-              sourceLabel: cleanSingleLine(embedded ?? file.name, MAX_SOURCE_LABEL_CHARS),
-              hasEmbeddedSourceLabel: embedded !== null,
-            };
-          } catch {
+          const read = await readTranscriptFile(file);
+          if (!read.ok) {
             return {
               id,
               fileName: file.name,
               readable: false,
-              readError: S.import.fileUnreadable,
-              formatHint: hint,
+              readError: read.error,
+              formatHint: undefined,
               sourceLabel: cleanSingleLine(file.name, MAX_SOURCE_LABEL_CHARS),
               hasEmbeddedSourceLabel: false,
             };
           }
+          const parsedFile = parseTranscriptSource(
+            read.text,
+            read.formatHint ? { formatHint: read.formatHint } : undefined,
+          );
+          const embedded = parsedFile.ok ? parsedFile.sourceLabel : null;
+          return {
+            id,
+            fileName: file.name,
+            readable: true,
+            rawText: read.text,
+            formatHint: read.formatHint,
+            parsed: parsedFile,
+            sourceLabel: cleanSingleLine(embedded ?? file.name, MAX_SOURCE_LABEL_CHARS),
+            hasEmbeddedSourceLabel: embedded !== null,
+          };
         }),
       );
 
@@ -789,7 +843,7 @@ export function ImportInterview({
             type="file"
             multiple
             disabled={busy}
-            accept=".vtt,.srt,.md,.markdown,.txt,.json,.jsonl,text/vtt,text/plain,text/markdown,application/json"
+            accept={TRANSCRIPT_FILE_ACCEPT}
             onChange={(event) => void onFileChange(event)}
           />
         </Field>
