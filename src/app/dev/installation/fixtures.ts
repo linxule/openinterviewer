@@ -294,6 +294,7 @@ export function createInstallationMemoryFixture(
       listProjects: installationPort.listProjects,
       listStudies: installationPort.listStudies,
       createProject: unserved,
+      createStudy: unserved,
     },
     people: UNSERVED_PEOPLE_PORT,
     installation: installationPort,
@@ -301,7 +302,9 @@ export function createInstallationMemoryFixture(
       countInProgress: unserved,
       listInterviews: unserved,
       listLinks: unserved,
+      listCrossCaseReadings: unserved,
       setCollecting: unserved,
+      saveStudyFraming: unserved,
       endInProgress: unserved,
       createLink: unserved,
       revokeLink: unserved,
@@ -311,6 +314,8 @@ export function createInstallationMemoryFixture(
         const reply = await installationPort.saveRevision(input);
         return reply.status === 'signed-out' ? { status: 'unavailable' } : reply;
       },
+      saveInterviewProtocol: unserved,
+      saveStudyFraming: unserved,
       readStudy: async (input) => {
         const reply = await installationPort.readStudy(input);
         return reply.status === 'signed-out' ? { status: 'unavailable' } : reply;

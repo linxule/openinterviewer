@@ -6,7 +6,18 @@
 import { utf8Bytes } from '@/lib/byteSize';
 import { sha256Hex } from '@/lib/digest';
 import type { Person } from '@/lib/people/types';
+import {
+  applyInterviewProtocol,
+  applyStudyFraming,
+  canonicalInterviewProtocolJson,
+  canonicalStudyFramingJson,
+  extractInterviewProtocol,
+  extractStudyFraming,
+  sameInterviewProtocol,
+  sameRenderedConsentPages,
+} from '@/lib/protocol/slices';
 import { MAX_STIMULUS_HTML_BYTES, type Protocol, type StudyRevision } from '@/lib/protocol/types';
+import { validateProtocol } from '@/lib/protocol/validate';
 import type { RevisionSummary } from '@/lib/storage/methods';
 import type { ReadStudyStimulus, UploadStudyStimulus } from './stimulusApi';
 import type { StudyFound } from './store';
@@ -95,7 +106,62 @@ export interface SaveRecord {
 export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRecord[] = []): ProtocolPort {
   const current = () => holder.get().revisions.at(-1) ?? null;
   const known = (studyId: string) => holder.get().studyId === studyId;
-  const peopleFor = (revisions: readonly Pick<StudyRevision, 'createdBy'>[]) => peopleNamedBy(holder.get().people, revisions);
+  const peopleFor = (revisions: readonly StudyRevision[]) => {
+    const ids = new Set(
+      revisions.flatMap((rev) => [
+        ...(rev.createdBy === 'upgrade' ? [] : [rev.createdBy.by]),
+        ...rev.protocol.reading.codebook.map((c) => c.addedBy),
+      ]),
+    );
+    return holder.get().people.filter((person) => ids.has(person.id));
+  };
+
+  function saveSlice<S>(
+    kind: 'interview' | 'framing',
+    studyId: string,
+    base: S,
+    submitted: S,
+    idempotencyKey: string,
+    canonicalJson: (slice: S) => string | null,
+    extractSlice: (protocol: Protocol) => S,
+    applySlice: (protocol: Protocol, slice: S) => Protocol,
+  ): ReturnType<ProtocolPort['saveStudyFraming']> {
+    if (!known(studyId)) return Promise.resolve({ status: 'not-found' });
+    const baseJson = canonicalJson(base);
+    const submittedJson = canonicalJson(submitted);
+    if (baseJson === null || submittedJson === null) return Promise.resolve({ status: 'invalid' });
+    const study = holder.get();
+    const now = current();
+    if (!now) return Promise.resolve({ status: 'not-found' });
+    const body = `${kind}:${submittedJson}`;
+    const used = study.keys?.[idempotencyKey];
+    if (used) {
+      return Promise.resolve(
+        used.body === body
+          ? { status: 'saved', revision: used.revision, current: now, people: peopleFor([now]) }
+          : { status: 'key-reused' },
+      );
+    }
+    const validated = validateProtocol(applySlice(now.protocol, submitted));
+    if (!validated.ok) return Promise.resolve({ status: 'invalid' });
+    if (canonicalJson(extractSlice(now.protocol)) !== baseJson) {
+      return Promise.resolve({ status: 'stale', current: now, people: peopleFor([now]) });
+    }
+    const revision: StudyRevision = {
+      studyId: study.studyId,
+      revision: now.revision + 1,
+      createdAt: Date.now(),
+      createdBy: { by: personId },
+      protocol: validated.protocol,
+    };
+    saves.push({ by: personId, expectedRevision: now.revision, protocol: revision.protocol });
+    holder.set({
+      ...study,
+      revisions: [...study.revisions, revision],
+      keys: { ...study.keys, [idempotencyKey]: { revision: revision.revision, body } },
+    });
+    return Promise.resolve({ status: 'saved', revision: revision.revision, current: revision, people: peopleFor([revision]) });
+  }
 
   return {
     async saveRevision(input) {
@@ -122,6 +188,32 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
       return { status: 'saved', revision: revision.revision };
     },
 
+    saveInterviewProtocol(input) {
+      return saveSlice(
+        'interview',
+        input.studyId,
+        input.base,
+        input.interview,
+        input.idempotencyKey,
+        canonicalInterviewProtocolJson,
+        extractInterviewProtocol,
+        applyInterviewProtocol,
+      );
+    },
+
+    saveStudyFraming(input) {
+      return saveSlice(
+        'framing',
+        input.studyId,
+        input.base,
+        input.framing,
+        input.idempotencyKey,
+        canonicalStudyFramingJson,
+        extractStudyFraming,
+        applyStudyFraming,
+      );
+    },
+
     async readStudy({ studyId }) {
       return (known(studyId) && studyFound(holder.get())) || { status: 'not-found' };
     },
@@ -129,14 +221,24 @@ export function memoryPort(holder: StudyHolder, personId: string, saves: SaveRec
     async listRevisions({ studyId }) {
       if (!known(studyId)) return { status: 'not-found' };
       const study = holder.get();
-      const revisions: RevisionSummary[] = study.revisions.map((revision) => ({
-        revision: revision.revision,
-        createdAt: revision.createdAt,
-        createdBy: revision.createdBy,
-        interviews: study.interviews?.[revision.revision]?.interviews ?? 0,
-        inProgress: study.interviews?.[revision.revision]?.inProgress ?? 0,
-      }));
-      return { status: 'revisions', revisions, people: peopleFor(revisions) };
+      let prev: Protocol | null = null;
+      const revisions: RevisionSummary[] = study.revisions.map((revision) => {
+        const interviewChanged =
+          prev === null
+          || !sameInterviewProtocol(extractInterviewProtocol(prev), extractInterviewProtocol(revision.protocol));
+        const consentChanged = prev === null || !sameRenderedConsentPages(prev, revision.protocol);
+        prev = revision.protocol;
+        return {
+          revision: revision.revision,
+          createdAt: revision.createdAt,
+          createdBy: revision.createdBy,
+          interviews: study.interviews?.[revision.revision]?.interviews ?? 0,
+          inProgress: study.interviews?.[revision.revision]?.inProgress ?? 0,
+          interviewChanged,
+          consentChanged,
+        };
+      });
+      return { status: 'revisions', revisions, people: peopleNamedBy(study.people, revisions) };
     },
 
     async readRevision({ studyId, revision }) {

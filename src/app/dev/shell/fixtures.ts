@@ -7,7 +7,13 @@
 // participant. Imported by page.dev.tsx, which is a route under `next dev`
 // alone (next.config.js), so a build never includes it.
 
-import { studyGround } from '@/lib/protocol/ground';
+import { nextGround, studyGround } from '@/lib/protocol/ground';
+import {
+  applyAnalysisProtocol,
+  canonicalAnalysisProtocolJson,
+  extractAnalysisProtocol,
+} from '@/lib/protocol/slices';
+import { validateProtocol } from '@/lib/protocol/validate';
 import { STUDIES as INTERVIEWS } from '@/app/dev/interviews/fixtures';
 import { memoryPort as interviewsPort, type MemoryStudy as InterviewRecords } from '@/app/dev/interviews/memoryPort';
 import { memoryStudy, type MemoryStudy as OverviewStudy } from '@/app/dev/overview/memoryStudy';
@@ -386,6 +392,55 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
         projects.push(project);
         return { status: 'created', project: view(project) };
       },
+      async createStudy(input) {
+        if (me.status === 'signed-out') return me;
+        const project = projects.find((candidate) => candidate.id === input.projectId);
+        const role = project ? roleIn(project) : null;
+        if (!signedIn || !project || role === null) return notFound;
+        if (role === 'read') return { status: 'forbidden' };
+        const trimmedName = input.name.trim();
+        if (!trimmedName) return { status: 'invalid' };
+        const existing = studies.find((candidate) => candidate.id === input.studyId && candidate.versions.get().revisions.length > 0);
+        if (existing) {
+          if (existing.projectId !== project.id) return notFound;
+          const found = existing.overview.found();
+          return { status: 'stale', current: found.current, people: found.people };
+        }
+        const taken = studies
+          .filter((candidate) => candidate.projectId === project.id && candidate.versions.get().revisions.length > 0)
+          .map((candidate) => studyGround(candidate.id, candidate.overview.found().current.protocol.ground));
+        const base = startingProtocol({
+          name: trimmedName,
+          researchQuestion: input.researchQuestion ?? '',
+          languages: ['en'],
+          model: { provider: 'claude', model: 'claude-haiku-5-5' },
+          readingLanguage: 'en',
+        });
+        const validated = validateProtocol({
+          ...base,
+          ground: input.ground ?? nextGround(taken),
+          description: input.description ?? '',
+        });
+        if (!validated.ok) return { status: 'invalid' };
+        const rev1: StudyRevision = {
+          studyId: input.studyId,
+          revision: 1,
+          createdAt: later(),
+          createdBy: { by: signedIn.id },
+          protocol: validated.protocol,
+        };
+        const created = stored(
+          input.studyId,
+          project.id,
+          [rev1],
+          { collecting: input.collecting ?? 'paused', inProgress: 0 },
+          INTERVIEWS.day1(),
+        );
+        const existingIndex = studies.findIndex((candidate) => candidate.id === input.studyId);
+        if (existingIndex >= 0) studies.splice(existingIndex, 1, created);
+        else studies.push(created);
+        return { status: 'created', studyId: input.studyId, revision: 1 };
+      },
     },
     people: UNSERVED_PEOPLE_PORT,
     installation: UNSERVED_INSTALLATION_PORT,
@@ -393,13 +448,25 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
       countInProgress: async (input) => readable(input.studyId)?.overview.countInProgress(input) ?? notFound,
       listInterviews: async (input) => readable(input.studyId)?.overview.listInterviews(input) ?? notFound,
       listLinks: async (input) => readable(input.studyId)?.overview.listLinks(input) ?? notFound,
+      listCrossCaseReadings: async (input) => readable(input.studyId)?.overview.listCrossCaseReadings(input) ?? notFound,
       setCollecting: async (input) => readable(input.studyId)?.overview.setCollecting(input) ?? notFound,
+      saveStudyFraming: async (input) => readable(input.studyId)?.overview.saveStudyFraming(input) ?? notFound,
       endInProgress: async (input) => readable(input.studyId)?.overview.endInProgress(input) ?? notFound,
       createLink: async (input) => readable(input.studyId)?.overview.createLink(input) ?? notFound,
       revokeLink: async (input) => onScreen()?.overview.revokeLink(input) ?? notFound,
     },
     protocol: {
       saveRevision,
+      saveInterviewProtocol: async (input) => {
+        const saved = readable(input.studyId);
+        if (!saved) return notFound;
+        return saved.role === 'read' ? { status: 'forbidden' } : saved.protocol.saveInterviewProtocol(input);
+      },
+      saveStudyFraming: async (input) => {
+        const saved = readable(input.studyId);
+        if (!saved) return notFound;
+        return saved.role === 'read' ? { status: 'forbidden' } : saved.protocol.saveStudyFraming(input);
+      },
       readStudy,
       listRevisions: async (input) => readable(input.studyId)?.protocol.listRevisions(input) ?? notFound,
       readRevision: async (input) => readable(input.studyId)?.protocol.readRevision(input) ?? notFound,
@@ -410,6 +477,7 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
       listInterviews: async (input) => readable(input.studyId)?.interviews.listInterviews(input) ?? notFound,
       readInterview: async (input) => readable(input.studyId)?.interviews.readInterview(input) ?? notFound,
       listReadings: interviews.listReadings,
+      requestReading: interviews.requestReading,
       listCrossCaseReadings: async (input) =>
         readable(input.studyId) ? { status: 'cross-case-readings', readings: [], decisions: [], people: [] } : notFound,
       requestCrossCase: async (input) => {
@@ -420,6 +488,34 @@ export function fixturePorts(fixture: Fixture, as: As = 'owner'): ResearcherPort
       addCode,
       setDecision: interviews.setDecision,
       saveRevision,
+      saveAnalysisProtocol: async (input) => {
+        const saved = readable(input.studyId);
+        if (!saved || !signedIn) return notFound;
+        if (saved.role === 'read') return { status: 'forbidden' };
+        const baseJson = canonicalAnalysisProtocolJson(input.base);
+        const submittedJson = canonicalAnalysisProtocolJson(input.analysis);
+        if (baseJson === null || submittedJson === null) return { status: 'invalid' };
+        const held = saved.found.versions.get();
+        const latest = held.revisions[held.revisions.length - 1];
+        const validated = validateProtocol(applyAnalysisProtocol(latest.protocol, input.analysis));
+        if (!validated.ok) return { status: 'invalid' };
+        if (canonicalAnalysisProtocolJson(extractAnalysisProtocol(latest.protocol)) !== baseJson) {
+          return { status: 'stale', current: latest, people: held.people };
+        }
+        const next: StudyRevision = {
+          studyId: input.studyId,
+          revision: latest.revision + 1,
+          createdAt: later(),
+          createdBy: { by: signedIn.id },
+          protocol: validated.protocol,
+        };
+        saved.found.versions.set({ ...held, revisions: [...held.revisions, next] });
+        saved.found.records.codebook = structuredClone(validated.protocol.reading.codebook);
+        return { status: 'saved', revision: next.revision, current: next, people: held.people };
+      },
+      readStudy,
+      listRevisions: async (input) => readable(input.studyId)?.protocol.listRevisions(input) ?? notFound,
+      readRevision: async (input) => readable(input.studyId)?.protocol.readRevision(input) ?? notFound,
       listMemos: async (input) => readable(input.studyId)?.interviews.listMemos(input) ?? notFound,
       addMemo: async (input) => readable(input.studyId)?.interviews.addMemo(input) ?? notFound,
       editMemo: interviews.editMemo,

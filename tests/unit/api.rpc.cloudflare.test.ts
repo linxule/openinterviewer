@@ -640,5 +640,47 @@ describe('POST /api/rpc and researcherRpc', () => {
         idempotencyKey: 'key-0000000000000004',
       }),
     ).toMatchObject({ status: 'saved', revision: 3 });
+
+    // Also verify createResearcherPorts exposes all newly wired browser port methods cleanly.
+    const ports = createResearcherPorts({
+      fetchImpl: async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.toString(), ORIGIN);
+        const headers = new Headers(init?.headers);
+        headers.set('Origin', ORIGIN);
+        return rpcPOST(new Request(url.toString(), { ...init, headers }));
+      },
+    });
+    expect(
+      await ports.studies.createStudy({
+        projectId: 'proj-1',
+        studyId: 'study-2',
+        name: 'Via StudiesPort',
+        idempotencyKey: 'key-0000000000000005',
+      }),
+    ).toEqual({ status: 'created', studyId: 'study-2', revision: 1 });
+    expect(
+      await ports.overview.saveStudyFraming({
+        studyId: 'study-1',
+        base: framing,
+        framing,
+        idempotencyKey: 'key-0000000000000006',
+      }),
+    ).toMatchObject({ status: 'saved', revision: 2 });
+    expect(
+      await ports.protocol.saveInterviewProtocol({
+        studyId: 'study-1',
+        base: interview,
+        interview,
+        idempotencyKey: 'key-0000000000000007',
+      }),
+    ).toMatchObject({ status: 'stale', current: { revision: 2 } });
+    expect(
+      await ports.analysis.saveAnalysisProtocol({
+        studyId: 'study-1',
+        base: analysis,
+        analysis,
+        idempotencyKey: 'key-0000000000000008',
+      }),
+    ).toMatchObject({ status: 'saved', revision: 3 });
   });
 });

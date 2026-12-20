@@ -8,7 +8,13 @@ import { useCallback, useState } from 'react';
 import type { CreateLinkReply, OverviewPort, StudyFound } from '@/components/study/port';
 import type { Ending } from '@/lib/conversation/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
+import {
+  applyStudyFraming,
+  canonicalStudyFramingJson,
+  extractStudyFraming,
+} from '@/lib/protocol/slices';
 import type { StudyRevision } from '@/lib/protocol/types';
+import { validateProtocol } from '@/lib/protocol/validate';
 import type { Collecting, InterviewListItem, LinkListItem, MethodReply } from '@/lib/storage/methods';
 
 export interface MemoryStudyStart {
@@ -36,6 +42,7 @@ export function memoryStudy(start: MemoryStudyStart) {
   let sessions = [...start.sessions];
   let nextNumber = Math.max(0, ...interviews.map((interview) => interview.number)) + 1;
   let minted = 0;
+  const usedFramingKeys = new Map<string, { revision: number; body: string }>();
   const refusals = new Map<keyof OverviewPort, Refusal>();
 
   const current = () => revisions[revisions.length - 1];
@@ -88,9 +95,45 @@ export function memoryStudy(start: MemoryStudyStart) {
       })),
       listInterviews: () => answer<MethodReply<'listInterviews'>>('listInterviews', false, () => ({ status: 'interviews', interviews: [...interviews] })),
       listLinks: () => answer<MethodReply<'listLinks'>>('listLinks', false, () => ({ status: 'links', links: [...links] })),
+      listCrossCaseReadings: () => answer<MethodReply<'listCrossCaseReadings'>>('listCrossCaseReadings', false, () => ({
+        status: 'cross-case-readings',
+        readings: [],
+        runs: [],
+        decisions: [],
+        people: [],
+      })),
       setCollecting: (input) => answer<MethodReply<'setCollecting'>>('setCollecting', true, () => {
         collecting = input.collecting;
         return { status: 'set' };
+      }),
+      saveStudyFraming: (input) => answer<MethodReply<'saveStudyFraming'>>('saveStudyFraming', true, () => {
+        if (input.studyId !== studyId) return { status: 'not-found' };
+        const baseJson = canonicalStudyFramingJson(input.base);
+        const submittedJson = canonicalStudyFramingJson(input.framing);
+        if (baseJson === null || submittedJson === null) return { status: 'invalid' };
+        const latest = current();
+        const used = usedFramingKeys.get(input.idempotencyKey);
+        if (used) {
+          return used.body === submittedJson
+            ? { status: 'saved', revision: used.revision, current: latest, people: namedBy(latest) }
+            : { status: 'key-reused' };
+        }
+        const validated = validateProtocol(applyStudyFraming(latest.protocol, input.framing));
+        if (!validated.ok) return { status: 'invalid' };
+        if (canonicalStudyFramingJson(extractStudyFraming(latest.protocol)) !== baseJson) {
+          return { status: 'stale', current: latest, people: namedBy(latest) };
+        }
+        const authorId = latest.createdBy === 'upgrade' ? (people[0]?.id ?? 'person-memory') : latest.createdBy.by;
+        const next: StudyRevision = {
+          studyId,
+          revision: latest.revision + 1,
+          createdAt: now(),
+          createdBy: { by: authorId },
+          protocol: validated.protocol,
+        };
+        revisions.push(next);
+        usedFramingKeys.set(input.idempotencyKey, { revision: next.revision, body: submittedJson });
+        return { status: 'saved', revision: next.revision, current: next, people: namedBy(next) };
       }),
       endInProgress: () => answer<MethodReply<'endInProgress'>>('endInProgress', true, () => {
         const ended = sessions.length;

@@ -73,6 +73,8 @@ describe('Gate 1 Export v2 & pagination continuation regressions', () => {
         };
       },
       setCollecting: async () => ({ status: 'set' }),
+      saveStudyFraming: async () => ({ status: 'unavailable' }),
+      listCrossCaseReadings: async () => ({ status: 'unavailable' }),
       endInProgress: async () => ({ status: 'ended', ended: 0, kept: 0, deleted: 0 }),
       revokeLink: async () => ({ status: 'revoked', ended: 0, kept: 0 }),
       createLink: async () => ({ status: 'quota-exceeded' }),

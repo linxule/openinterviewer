@@ -2,7 +2,16 @@ import type { AnalysisPlacePort } from '@/components/studyAnalysis';
 import type { ExplorationAnswer } from '@/lib/exploration/types';
 import type { Person, ProjectRole } from '@/lib/people/types';
 import { followupProtocol } from '@/lib/prompts/reading';
-import type { Code, Protocol } from '@/lib/protocol/types';
+import {
+  applyAnalysisProtocol,
+  canonicalAnalysisProtocolJson,
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  sameInterviewProtocol,
+  sameRenderedConsentPages,
+} from '@/lib/protocol/slices';
+import type { Code, Protocol, StudyRevision } from '@/lib/protocol/types';
+import { validateProtocol } from '@/lib/protocol/validate';
 import { effectivePassages, selectPinnedReading, type ModelPassage, type PersonPassage } from '@/lib/reading/passages';
 import { targetKey, type Memo } from '@/lib/reading/types';
 import type { SyntheticAnalysisDataset } from './fixtures';
@@ -19,6 +28,9 @@ export function createMemoryAnalysisPort(
 ): MemoryAnalysisController {
   const canWrite = viewer.role === 'write' || viewer.role === 'owner';
   const savedProtocols: Array<{ studyId: string; projectId?: string; protocol: Protocol }> = [];
+  const revisionsHistory: StudyRevision[] = [structuredClone(dataset.found.current)];
+  const analysisSliceKeys = new Map<string, { revision: number; body: string }>();
+  const readingKeys = new Map<string, { runId: string; generation: number }>();
   const followupDraftReceipts = new Map<string, { fingerprint: string; reply: Awaited<ReturnType<AnalysisPlacePort['draftFollowup']>> }>();
 
   const port: AnalysisPlacePort = {
@@ -50,6 +62,44 @@ export function createMemoryAnalysisPort(
         decisions,
         people: dataset.people,
       };
+    },
+
+    async requestReading({ interviewId, expectedGeneration, idempotencyKey, model }) {
+      if (!canWrite) return { status: 'forbidden' };
+      const found = dataset.interviews.find((i) => i.item.id === interviewId);
+      if (!found) return { status: 'not-found' };
+      const existingReceipt = readingKeys.get(`${interviewId}:${idempotencyKey}`);
+      if (existingReceipt) {
+        return { status: 'existing', runId: existingReceipt.runId, generation: existingReceipt.generation };
+      }
+      const active = found.readings.find((r) => r.state === 'pending' || r.state === 'claimed' || r.state === 'started');
+      const highestGen = found.readings.reduce((max, r) => Math.max(max, r.generation), 0);
+      if (active) {
+        const chosen = model ?? dataset.found.current.protocol.models.reading;
+        if (active.model && (active.model.provider !== chosen.provider || active.model.model !== chosen.model)) {
+          return { status: 'state-changed' };
+        }
+        return { status: 'existing', runId: active.runId, generation: active.generation };
+      }
+      if (expectedGeneration !== highestGen) return { status: 'state-changed' };
+      const generation = highestGen + 1;
+      const runId = `run-rd-${interviewId}-g${generation}`;
+      const chosen = model ?? dataset.found.current.protocol.models.reading;
+      found.readings.push({
+        id: `reading-${interviewId}-g${generation}`,
+        interviewId,
+        runId,
+        generation,
+        specRevision: dataset.found.study.revision,
+        state: 'complete',
+        model: { ...chosen },
+        execution: { release: 'dev', model: chosen.model, routedProvider: null },
+        completedAt: Date.now(),
+        summary: `Reading generation ${generation} under version ${dataset.found.study.revision}.`,
+      });
+      found.item.readingStatus = 'ready';
+      readingKeys.set(`${interviewId}:${idempotencyKey}`, { runId, generation });
+      return { status: 'accepted', runId, generation };
     },
 
     async listCrossCaseReadings({ studyId }) {
@@ -108,6 +158,13 @@ export function createMemoryAnalysisPort(
       };
       codebook.push(code);
       dataset.found.study.revision += 1;
+      dataset.found.current = {
+        ...dataset.found.current,
+        revision: dataset.found.study.revision,
+        createdAt: Date.now(),
+        createdBy: { by: viewer.person.id },
+      };
+      revisionsHistory.push(structuredClone(dataset.found.current));
       return { status: 'added', code, revision: dataset.found.study.revision, people: dataset.people };
     },
 
@@ -139,6 +196,79 @@ export function createMemoryAnalysisPort(
         protocol: input.protocol,
       });
       return { status: 'saved', revision: input.expectedRevision + 1 };
+    },
+
+    async saveAnalysisProtocol({ studyId, base, analysis, idempotencyKey }) {
+      if (!canWrite) return { status: 'forbidden' };
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      const baseJson = canonicalAnalysisProtocolJson(base);
+      const submittedJson = canonicalAnalysisProtocolJson(analysis);
+      if (baseJson === null || submittedJson === null) return { status: 'invalid' };
+      const used = analysisSliceKeys.get(idempotencyKey);
+      if (used) {
+        return used.body === submittedJson
+          ? { status: 'saved', revision: used.revision, current: dataset.found.current, people: dataset.people }
+          : { status: 'key-reused' };
+      }
+      const validated = validateProtocol(applyAnalysisProtocol(dataset.found.current.protocol, analysis));
+      if (!validated.ok) return { status: 'invalid' };
+      if (canonicalAnalysisProtocolJson(extractAnalysisProtocol(dataset.found.current.protocol)) !== baseJson) {
+        return { status: 'stale', current: dataset.found.current, people: dataset.people };
+      }
+      const nextRevNum = dataset.found.study.revision + 1;
+      const now = Date.now();
+      const nextCurrent: StudyRevision = {
+        studyId,
+        revision: nextRevNum,
+        createdAt: now,
+        createdBy: { by: viewer.person.id },
+        protocol: validated.protocol,
+      };
+      dataset.found.study = { ...dataset.found.study, revision: nextRevNum, updatedAt: now };
+      dataset.found.current = nextCurrent;
+      revisionsHistory.push(structuredClone(nextCurrent));
+      savedProtocols.push({ studyId, protocol: validated.protocol });
+      analysisSliceKeys.set(idempotencyKey, { revision: nextRevNum, body: submittedJson });
+      return { status: 'saved', revision: nextRevNum, current: nextCurrent, people: dataset.people };
+    },
+
+    async readStudy({ studyId }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      return {
+        status: 'found',
+        study: { ...dataset.found.study },
+        current: structuredClone(dataset.found.current),
+        people: [...dataset.people],
+      };
+    },
+
+    async listRevisions({ studyId }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      let prev: Protocol | null = null;
+      const summaries = revisionsHistory
+        .map((rev) => {
+          const interviewChanged =
+            prev === null || !sameInterviewProtocol(extractInterviewProtocol(prev), extractInterviewProtocol(rev.protocol));
+          const consentChanged = prev === null || !sameRenderedConsentPages(prev, rev.protocol);
+          prev = rev.protocol;
+          return {
+            revision: rev.revision,
+            createdAt: rev.createdAt,
+            createdBy: rev.createdBy,
+            interviews: dataset.interviews.filter((i) => i.item.revision === rev.revision).length,
+            inProgress: 0,
+            interviewChanged,
+            consentChanged,
+          };
+        })
+        .reverse();
+      return { status: 'revisions', revisions: summaries, people: [...dataset.people] };
+    },
+
+    async readRevision({ studyId, revision }) {
+      if (studyId !== dataset.found.study.id) return { status: 'not-found' };
+      const found = revisionsHistory.find((rev) => rev.revision === revision);
+      return found ? { status: 'found', revision: structuredClone(found), people: [...dataset.people] } : { status: 'not-found' };
     },
 
     async listMemos({ studyId, target, withPassages }) {

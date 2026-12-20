@@ -71,17 +71,22 @@ export interface AskTranscriptsPort {
   }): Promise<SaveQuestionReply>;
 }
 
-/** Everything the 6.0 Analysis place calls from the browser. */
+/** Everything the 6.0 Analysis and Analysis protocol places call from the browser. */
 export type AnalysisPlacePort =
   & Port<
     | 'listInterviews'
     | 'readInterview'
     | 'listReadings'
+    | 'requestReading'
     | 'listCrossCaseReadings'
     | 'requestCrossCase'
     | 'addCode'
     | 'setDecision'
     | 'saveRevision'
+    | 'saveAnalysisProtocol'
+    | 'readStudy'
+    | 'listRevisions'
+    | 'readRevision'
   >
   & MemosPort
   & FollowupPort
@@ -225,11 +230,16 @@ export const UNSERVED_ANALYSIS_PORT: AnalysisPlacePort = {
   listInterviews: unavailable,
   readInterview: unavailable,
   listReadings: unavailable,
+  requestReading: unavailable,
   listCrossCaseReadings: unavailable,
   requestCrossCase: unavailable,
   addCode: unavailable,
   setDecision: unavailable,
   saveRevision: unavailable,
+  saveAnalysisProtocol: unavailable,
+  readStudy: unavailable,
+  listRevisions: unavailable,
+  readRevision: unavailable,
   listMemos: unavailable,
   addMemo: unavailable,
   editMemo: unavailable,

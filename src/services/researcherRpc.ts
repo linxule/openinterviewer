@@ -151,12 +151,21 @@ const OVERVIEW_METHODS = [
   'countInProgress',
   'listInterviews',
   'listLinks',
+  'listCrossCaseReadings',
   'setCollecting',
   'endInProgress',
   'revokeLink',
+  'saveStudyFraming',
 ] as const;
 
-const PROTOCOL_METHODS = ['saveRevision', 'readStudy', 'listRevisions', 'readRevision'] as const;
+const PROTOCOL_METHODS = [
+  'saveRevision',
+  'saveInterviewProtocol',
+  'saveStudyFraming',
+  'readStudy',
+  'listRevisions',
+  'readRevision',
+] as const;
 
 const FILES_METHODS = ['listRevisions', 'readRevision', 'deleteStudy'] as const;
 
@@ -181,11 +190,16 @@ const ANALYSIS_METHODS = [
   'listInterviews',
   'readInterview',
   'listReadings',
+  'requestReading',
   'listCrossCaseReadings',
   'requestCrossCase',
   'addCode',
   'setDecision',
   'saveRevision',
+  'saveAnalysisProtocol',
+  'readStudy',
+  'listRevisions',
+  'readRevision',
   'listMemos',
   'addMemo',
   'editMemo',
@@ -206,6 +220,7 @@ export function createResearcherPorts(options: ResearcherRpcOptions = {}): Resea
     listProjects: () => rpc.call('listProjects'),
     listStudies: (input) => rpc.call('listStudies', input),
     createProject: (input) => rpc.call('createProject', input),
+    createStudy: (input) => rpc.call('createStudy', input),
   };
 
   const people: PeoplePort = {

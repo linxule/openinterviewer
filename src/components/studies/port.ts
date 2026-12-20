@@ -3,10 +3,11 @@
 // browser can get, a sign-in that has ended.
 
 import type { SignedOut } from '@/components/shell/port';
-import type { MethodReply } from '@/lib/storage/methods';
+import type { MethodInput, MethodReply } from '@/lib/storage/methods';
 
 export interface StudiesPort {
   listProjects(): Promise<MethodReply<'listProjects'> | SignedOut>;
   listStudies(input: { projectId: string }): Promise<MethodReply<'listStudies'> | SignedOut>;
   createProject(input: { name: string }): Promise<MethodReply<'createProject'> | SignedOut>;
+  createStudy(input: Omit<MethodInput<'createStudy'>, 'actor' | 'now'>): Promise<MethodReply<'createStudy'> | SignedOut>;
 }

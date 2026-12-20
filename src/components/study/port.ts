@@ -9,8 +9,9 @@
 import type { MethodInput, MethodReply } from '@/lib/storage/methods';
 import { collectPages } from '@/lib/storage/pages';
 
-type Read = 'countInProgress' | 'listInterviews' | 'listLinks';
-type Write = 'setCollecting' | 'endInProgress' | 'revokeLink';
+type CoreRead = 'countInProgress' | 'listInterviews' | 'listLinks';
+type Read = CoreRead | 'listCrossCaseReadings';
+type Write = 'setCollecting' | 'endInProgress' | 'revokeLink' | 'saveStudyFraming';
 
 type Ask<M extends Read | Write | 'createLink'> = Omit<MethodInput<M>, 'actor' | 'now'>;
 type Created = Extract<MethodReply<'createLink'>, { status: 'created' }>;
@@ -26,7 +27,7 @@ export type OverviewPort = {
 /** The study as the shell read it: its state, its current version and whoever saved that. */
 export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;
 
-type Answer<M extends Read, S extends string> = Extract<MethodReply<M>, { status: S }>;
+type Answer<M extends CoreRead, S extends string> = Extract<MethodReply<M>, { status: S }>;
 
 /** What the place reads for itself, as the store's replies gave it. */
 export interface OverviewData {
@@ -39,7 +40,7 @@ export interface OverviewData {
 
 export type OverviewRead =
   | { status: 'read'; data: OverviewData }
-  | { status: Exclude<MethodReply<Read>['status'], 'counted' | 'interviews' | 'links'> };
+  | { status: Exclude<MethodReply<CoreRead>['status'], 'counted' | 'interviews' | 'links'> };
 
 /** Reads the counts, the interviews and the links together, following continuation cursors. */
 export async function readOverview(port: OverviewPort, studyId: string): Promise<OverviewRead> {

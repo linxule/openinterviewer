@@ -14,6 +14,8 @@ export type PortCall<M extends MethodName> = (input: Without<MethodInput<M>, 'ac
 
 export interface ProtocolPort {
   saveRevision: PortCall<'saveRevision'>;
+  saveInterviewProtocol: PortCall<'saveInterviewProtocol'>;
+  saveStudyFraming: PortCall<'saveStudyFraming'>;
   /** The study's version now: after an ambiguous save, and for "Use saved version". */
   readStudy: PortCall<'readStudy'>;
   listRevisions: PortCall<'listRevisions'>;
