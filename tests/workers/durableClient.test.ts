@@ -262,6 +262,9 @@ describe('v6.5 V8 RPC routing and deploy skew', () => {
     const stub = new Proxy({}, {
       get(_target, method: string) {
         return async (input: Record<string, unknown>) => {
+          if (method.endsWith('V9')) {
+            throw new TypeError(`The RPC receiver does not implement "${method}".`);
+          }
           calls.push({ method, input });
           const isV8 = method.endsWith('V8');
           if (isV8 && mode === 'missing-method') {
@@ -599,17 +602,10 @@ describe('v6.5 V8 RPC routing and deploy skew', () => {
 
 
 describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
-  const v8Protocols = () => [
+  const v8OnlyProtocols = () => [
     makeProtocol({ voice: 'provider' }),
     makeProtocol({ interviewerVoice: 'provider' }),
     makeProtocol({ interviewerVoice: 'device' }),
-    makeProtocol({ conversationReasoning: 'high' }),
-    makeProtocol({
-      models: {
-        ...makeProtocol().models,
-        reading: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'xhigh' },
-      },
-    }),
     makeProtocol({
       stimulus: {
         title: 'Observed flow',
@@ -619,14 +615,31 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     }),
   ];
 
+  const v9Protocols = () => [
+    makeProtocol({ conversationReasoning: 'high' }),
+    makeProtocol({
+      conversationReasoning: 'low',
+      models: {
+        ...makeProtocol().models,
+        interview: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
+      },
+    }),
+    makeProtocol({
+      models: {
+        ...makeProtocol().models,
+        reading: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'xhigh' },
+      },
+    }),
+  ];
+
   const clientOver = (namespace: unknown) =>
     createDurableWorkspaceMethods({
       namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT,
     });
 
-  it('routes V8-bearing saves (before hasStimulus) to saveRevisionV8 and maps an old 6.5 DO lacking it to unavailable', async () => {
+  it('routes V9 and V8 saves through saveRevisionV9 -> saveRevisionV8 and fails closed on older DOs without calling legacy writers', async () => {
     for (const style of ['throws-missing' as const, 'absent-method' as const]) {
-      for (const protocol of v8Protocols()) {
+      for (const protocol of v8OnlyProtocols()) {
         const calls: string[] = [];
         const old65Target: Record<string, unknown> = {
           saveRevision: async () => { calls.push('saveRevision'); return { status: 'saved', revision: 2 }; },
@@ -648,21 +661,50 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
         expect(await methods.saveRevision({
           actor: ACTOR, studyId: 's', expectedRevision: 1, protocol, idempotencyKey: 'v8-skew-save-key-000001', now: T0,
         })).toEqual({ status: 'unavailable' });
-        // saveRevisionV8 was the only RPC attempted: neither legacy writer ran to strip 6.6 fields.
-        expect(calls).toEqual(style === 'throws-missing' ? ['saveRevisionV8'] : []);
+        expect(calls).toEqual(style === 'throws-missing' ? ['saveRevisionV9', 'saveRevisionV8'] : []);
+      }
+
+      for (const protocol of v9Protocols()) {
+        const calls: string[] = [];
+        const old66Target: Record<string, unknown> = {
+          saveRevision: async () => { calls.push('saveRevision'); return { status: 'saved', revision: 2 }; },
+          saveRevisionV7: async () => { calls.push('saveRevisionV7'); return { status: 'saved', revision: 2 }; },
+          saveRevisionV8: async () => { calls.push('saveRevisionV8'); return { status: 'saved', revision: 2 }; },
+        };
+        const target = style === 'throws-missing'
+          ? new Proxy(old66Target, {
+              get(obj, method: string) {
+                if (method in obj) return obj[method];
+                return async () => {
+                  calls.push(method);
+                  throw new TypeError(`The RPC receiver does not implement the method "${method}".`);
+                };
+              },
+            })
+          : old66Target;
+        const methods = clientOver({ getByName: () => target });
+
+        expect(await methods.saveRevision({
+          actor: ACTOR, studyId: 's', expectedRevision: 1, protocol, idempotencyKey: 'v9-skew-save-key-000001', now: T0,
+        })).toEqual({ status: 'unavailable' });
+        // Fails closed immediately on missing saveRevisionV9 without calling saveRevisionV8!
+        expect(calls).toEqual(style === 'throws-missing' ? ['saveRevisionV9'] : []);
       }
     }
   });
 
-  it('falls back to legacy saveRevision/saveRevisionV7 only when saveRevisionV8 is missing on an old DO and maps transport drop on saveRevisionV8 to ambiguous without fallback', async () => {
+  it('falls back through saveRevisionV9 -> saveRevisionV8 -> saveRevision/saveRevisionV7 only on missing-method and maps transport drop to ambiguous without fallback', async () => {
     const calls: string[] = [];
-    let dropV8Transport = false;
+    let dropV9Transport = false;
     const target = new Proxy({}, {
       get(_obj, method: string) {
         return async () => {
           calls.push(method);
+          if (method === 'saveRevisionV9') {
+            if (dropV9Transport) throw new Error('synthetic network connection reset');
+            throw new TypeError('The RPC receiver does not implement the method "saveRevisionV9".');
+          }
           if (method === 'saveRevisionV8') {
-            if (dropV8Transport) throw new Error('synthetic network connection reset');
             throw new TypeError('The RPC receiver does not implement the method "saveRevisionV8".');
           }
           if (method === 'saveRevision' || method === 'saveRevisionV7') return { status: 'saved', revision: 2 };
@@ -675,14 +717,14 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'plain-save-key-00000001', now: T0,
     })).toEqual({ status: 'saved', revision: 2 });
-    expect(calls).toEqual(['saveRevisionV8', 'saveRevision']);
+    expect(calls).toEqual(['saveRevisionV9', 'saveRevisionV8', 'saveRevision']);
 
     calls.length = 0;
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol({ interviewerVoice: 'off' }),
       idempotencyKey: 'voice-off-save-key-000001', now: T0,
     })).toEqual({ status: 'saved', revision: 2 });
-    expect(calls).toEqual(['saveRevisionV8', 'saveRevision']);
+    expect(calls).toEqual(['saveRevisionV9', 'saveRevisionV8', 'saveRevision']);
 
     calls.length = 0;
     expect(await methods.saveRevision({
@@ -697,26 +739,26 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
       idempotencyKey: 'html-v7-save-key-0000001',
       now: T0,
     })).toEqual({ status: 'saved', revision: 2 });
-    expect(calls).toEqual(['saveRevisionV8', 'saveRevisionV7']);
+    expect(calls).toEqual(['saveRevisionV9', 'saveRevisionV8', 'saveRevisionV7']);
 
-    // Transport error on saveRevisionV8 -> ambiguous without falling back, even for a non-V8 save.
+    // Transport error on saveRevisionV9 -> ambiguous without falling back, even for a plain save.
     calls.length = 0;
-    dropV8Transport = true;
+    dropV9Transport = true;
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol({ voice: 'provider' }),
       idempotencyKey: 'v8-drop-save-key-00000001', now: T0,
     })).toEqual({ status: 'ambiguous' });
-    expect(calls).toEqual(['saveRevisionV8']);
+    expect(calls).toEqual(['saveRevisionV9']);
 
     calls.length = 0;
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(),
       idempotencyKey: 'non-v8-drop-save-key-0001', now: T0,
     })).toEqual({ status: 'ambiguous' });
-    expect(calls).toEqual(['saveRevisionV8']);
+    expect(calls).toEqual(['saveRevisionV9']);
   });
 
-  it('passes through a DO unavailable reply on saveRevisionV8 without mapping to ambiguous or falling back', async () => {
+  it('passes through a DO unavailable reply on saveRevisionV9 without mapping to ambiguous or falling back', async () => {
     const fake = fakeNamespace(() => ({ status: 'unavailable' }));
     const methods = createDurableWorkspaceMethods({
       namespace: fake.namespace, workspaceId: testEnv.WORKSPACE_ID, jurisdiction: '', rateLimitSalt: SALT,
@@ -724,7 +766,147 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     expect(await methods.saveRevision({
       actor: ACTOR, studyId: 's', expectedRevision: 1, protocol: makeProtocol(), idempotencyKey: 'held-save-key-000000001', now: T0,
     })).toEqual({ status: 'unavailable' });
-    expect(fake.calls.map((call) => call.method)).toEqual(['saveRevisionV8']);
+    expect(fake.calls.map((call) => call.method)).toEqual(['saveRevisionV9']);
+  });
+
+  it('routes saveInterviewProtocol, saveAnalysisProtocol, requestReading, and requestCrossCase through *V9 first and fails closed on old DO only when non-legacy efforts are present', async () => {
+    type Mode = 'v9' | 'old-v8' | 'transport-drop';
+    let mode: Mode = 'v9';
+    const calls: string[] = [];
+    const stub = new Proxy({}, {
+      get(_obj, method: string) {
+        return async () => {
+          calls.push(method);
+          if (method.endsWith('V9')) {
+            if (mode === 'transport-drop') throw new Error('network reset');
+            if (mode === 'old-v8') throw new TypeError(`The RPC receiver does not implement "${method}".`);
+          }
+          if (method === 'saveInterviewProtocolV9' || method === 'saveInterviewProtocol') {
+            return { status: 'saved', revision: 2, current: { studyId: 's', revision: 2, createdAt: T0, createdBy: { by: 'p1' }, protocol: makeProtocol() }, people: [] };
+          }
+          if (method === 'saveAnalysisProtocolV9' || method === 'saveAnalysisProtocol') {
+            return { status: 'saved', revision: 2, current: { studyId: 's', revision: 2, createdAt: T0, createdBy: { by: 'p1' }, protocol: makeProtocol() }, people: [] };
+          }
+          if (method === 'requestReadingV9' || method === 'requestReadingV8' || method === 'requestReading') {
+            return { status: 'accepted', runId: `${method}-run`, generation: 1 };
+          }
+          if (method === 'requestCrossCaseV9' || method === 'requestCrossCaseV8' || method === 'requestCrossCase') {
+            return { status: 'accepted', runId: `${method}-cc` };
+          }
+          throw new Error(`unexpected ${method}`);
+        };
+      },
+    });
+    const methods = clientOver({ getByName: () => stub });
+    const proto = makeProtocol();
+    const budget = { counters: [{ key: 'researcher-ai:analysis:person:60:k', maximum: 5, windowSeconds: 60 }] };
+    const ipBase = {
+      guide: proto.guide,
+      instructions: proto.instructions,
+      languages: proto.languages,
+      consent: proto.consent,
+      thankYou: proto.thankYou,
+      voice: proto.voice,
+      unfinished: proto.unfinished,
+      model: { ...proto.models.interview, effort: 'low' as const },
+      conversationReasoning: 'low' as const,
+    };
+    const apBase = {
+      reading: proto.reading,
+      models: {
+        reading: { ...proto.models.reading, effort: 'medium' as const },
+        crossCase: { ...proto.models.crossCase, effort: 'medium' as const },
+        explore: { ...proto.models.explore, effort: 'medium' as const },
+      },
+    };
+
+    // 1. Against V9 DO: all four go directly to *V9.
+    expect(await methods.saveInterviewProtocol({
+      actor: ACTOR, studyId: 's', base: ipBase, interview: { ...ipBase, conversationReasoning: 'high', model: { ...ipBase.model, effort: 'high' } },
+      idempotencyKey: 'ip-v9-direct-key-00001', now: T0,
+    })).toMatchObject({ status: 'saved' });
+    expect(await methods.saveAnalysisProtocol({
+      actor: ACTOR, studyId: 's', base: apBase, analysis: { ...apBase, models: { ...apBase.models, reading: { ...apBase.models.reading, effort: 'xhigh' } } },
+      idempotencyKey: 'ap-v9-direct-key-00001', now: T0,
+    })).toMatchObject({ status: 'saved' });
+    expect(await methods.requestReading({
+      actor: ACTOR, interviewId: 'i', expectedGeneration: 0, model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+      idempotencyKey: 'rr-v9-direct-key-00001', budget, now: T0,
+    })).toEqual({ status: 'accepted', runId: 'requestReadingV9-run', generation: 1 });
+    expect(await methods.requestCrossCase({
+      actor: ACTOR, studyId: 's', interviewIds: ['i'], model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'max' },
+      idempotencyKey: 'cc-v9-direct-key-00001', budget, now: T0,
+    })).toEqual({ status: 'accepted', runId: 'requestCrossCaseV9-cc' });
+    expect(calls).toEqual(['saveInterviewProtocolV9', 'saveAnalysisProtocolV9', 'requestReadingV9', 'requestCrossCaseV9']);
+
+    // 2. Against old V8 DO: legacy efforts fall back cleanly; non-legacy efforts fail closed with unavailable!
+    mode = 'old-v8';
+    calls.length = 0;
+    expect(await methods.saveInterviewProtocol({
+      actor: ACTOR, studyId: 's', base: ipBase, interview: { ...ipBase, conversationReasoning: 'medium', model: { ...ipBase.model, effort: 'medium' } },
+      idempotencyKey: 'ip-v8-fallback-key-001', now: T0,
+    })).toMatchObject({ status: 'saved' });
+    expect(calls).toEqual(['saveInterviewProtocolV9', 'saveInterviewProtocol']);
+
+    calls.length = 0;
+    expect(await methods.saveInterviewProtocol({
+      actor: ACTOR, studyId: 's', base: ipBase, interview: { ...ipBase, conversationReasoning: 'high', model: { ...ipBase.model, effort: 'high' } },
+      idempotencyKey: 'ip-v8-failclosed-key-1', now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(calls).toEqual(['saveInterviewProtocolV9']);
+
+    calls.length = 0;
+    expect(await methods.saveAnalysisProtocol({
+      actor: ACTOR, studyId: 's', base: apBase, analysis: apBase,
+      idempotencyKey: 'ap-v8-fallback-key-001', now: T0,
+    })).toMatchObject({ status: 'saved' });
+    expect(calls).toEqual(['saveAnalysisProtocolV9', 'saveAnalysisProtocol']);
+
+    calls.length = 0;
+    expect(await methods.saveAnalysisProtocol({
+      actor: ACTOR, studyId: 's', base: apBase, analysis: { ...apBase, models: { ...apBase.models, explore: { ...apBase.models.explore, effort: 'low' } } },
+      idempotencyKey: 'ap-v8-failclosed-key-1', now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(calls).toEqual(['saveAnalysisProtocolV9']);
+
+    calls.length = 0;
+    expect(await methods.requestReading({
+      actor: ACTOR, interviewId: 'i', expectedGeneration: 0, model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'medium' },
+      idempotencyKey: 'rr-v8-fallback-key-001', budget, now: T0,
+    })).toEqual({ status: 'accepted', runId: 'requestReadingV8-run', generation: 1 });
+    expect(calls).toEqual(['requestReadingV9', 'requestReadingV8']);
+
+    calls.length = 0;
+    expect(await methods.requestReading({
+      actor: ACTOR, interviewId: 'i', expectedGeneration: 0, model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'none' },
+      idempotencyKey: 'rr-v8-failclosed-key-1', budget, now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(calls).toEqual(['requestReadingV9']);
+
+    calls.length = 0;
+    expect(await methods.requestCrossCase({
+      actor: ACTOR, studyId: 's', interviewIds: ['i'],
+      model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'medium' },
+      readingModel: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
+      idempotencyKey: 'cc-v8-fallback-key-001', budget, now: T0,
+    })).toEqual({ status: 'accepted', runId: 'requestCrossCaseV8-cc' });
+    expect(calls).toEqual(['requestCrossCaseV9', 'requestCrossCaseV8']);
+
+    calls.length = 0;
+    expect(await methods.requestCrossCase({
+      actor: ACTOR, studyId: 's', interviewIds: ['i'],
+      readingModel: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
+      idempotencyKey: 'cc-v8-failclosed-key-1', budget, now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(calls).toEqual(['requestCrossCaseV9']);
+
+    // 3. Transport drop on *V9 returns ambiguous without falling back.
+    mode = 'transport-drop';
+    calls.length = 0;
+    expect(await methods.saveInterviewProtocol({
+      actor: ACTOR, studyId: 's', base: ipBase, interview: ipBase, idempotencyKey: 'ip-drop-key-0000000001', now: T0,
+    })).toEqual({ status: 'ambiguous' });
+    expect(calls).toEqual(['saveInterviewProtocolV9']);
   });
 
   it('salts admitSpeech budget keys and keeps replies inside admitSpeech closed union', async () => {

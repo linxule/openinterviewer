@@ -138,3 +138,11 @@ export type CreateLinkRpcReply =
 
 /** `enterLink` as the object receives it: the code's digest, never the code. */
 export type EnterLinkRpcInput = Omit<Methods.EnterLinkInput, 'code'> & { linkId: string };
+
+// ---------- V9 thinking-effort skew-gated RPC shapes ----------
+
+export type SaveRevisionV9RpcInput = Methods.SaveRevisionInput;
+export type SaveInterviewProtocolV9RpcInput = Methods.SaveInterviewProtocolInput;
+export type SaveAnalysisProtocolV9RpcInput = Methods.SaveAnalysisProtocolInput;
+export type RequestReadingV9RpcInput = Methods.RequestReadingInput;
+export type RequestCrossCaseV9RpcInput = Methods.RequestCrossCaseInput;

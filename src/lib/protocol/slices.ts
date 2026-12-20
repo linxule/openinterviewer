@@ -456,6 +456,53 @@ export function canonicalAnalysisProtocolJson(analysis: AnalysisProtocolSlice): 
   return normalized === null ? null : JSON.stringify(canonicalValue(normalized));
 }
 
+/**
+ * Pre-V9 canonical JSON for an interview slice carrying legacy `'low' | 'medium'`
+ * reasoning (omitting `model.effort`), or `null` when the slice carries non-legacy V9 efforts.
+ */
+export function legacyCanonicalInterviewProtocolJson(interview: InterviewProtocolSlice): string | null {
+  const normalized = normalizeInterviewProtocol(interview) as (Record<string, unknown> & {
+    model: { provider: string; model: string; effort: string };
+    conversationReasoning: string;
+  }) | null;
+  if (normalized === null) return null;
+  if (normalized.conversationReasoning !== 'low' && normalized.conversationReasoning !== 'medium') {
+    return null;
+  }
+  return JSON.stringify(
+    canonicalValue({
+      ...normalized,
+      model: { provider: normalized.model.provider, model: normalized.model.model },
+    }),
+  );
+}
+
+/**
+ * Pre-V9 canonical JSON for an analysis slice carrying legacy `'medium'` efforts
+ * across all analysis jobs (omitting `models.*.effort`), or `null` when any job differs from `'medium'`.
+ */
+export function legacyCanonicalAnalysisProtocolJson(analysis: AnalysisProtocolSlice): string | null {
+  const normalized = normalizeAnalysisProtocol(analysis) as (Record<string, unknown> & {
+    models: Record<'reading' | 'crossCase' | 'explore', { provider: string; model: string; effort: string }>;
+  }) | null;
+  if (normalized === null) return null;
+  const jobs = ['reading', 'crossCase', 'explore'] as const;
+  if (jobs.some((job) => normalized.models[job].effort !== ANALYSIS_EFFORT)) {
+    return null;
+  }
+  return JSON.stringify(
+    canonicalValue({
+      ...normalized,
+      models: Object.fromEntries(
+        jobs.map((job) => [
+          job,
+          { provider: normalized.models[job].provider, model: normalized.models[job].model },
+        ]),
+      ),
+    }),
+  );
+}
+
 export function sameStudyFraming(a: StudyFraming, b: StudyFraming): boolean {
   const left = canonicalStudyFramingJson(a);
   const right = canonicalStudyFramingJson(b);

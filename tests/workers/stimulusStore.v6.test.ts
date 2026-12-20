@@ -579,7 +579,7 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
       rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
     });
 
-    // Stimulus save on old 6.3 DO -> tries saveRevisionV8 (missing), falls back to saveRevisionV7 (missing) -> `unavailable` without ever calling `saveRevision`!
+    // Stimulus save on old 6.3 DO -> tries saveRevisionV9 (missing) -> saveRevisionV8 (missing) -> saveRevisionV7 (missing) -> `unavailable` without ever calling `saveRevision`!
     expect(
       await skewedClient.saveRevision({
         actor: EDITOR,
@@ -590,9 +590,9 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
         now: T0 + 20,
       }),
     ).toEqual({ status: 'unavailable' });
-    expect(oldDoCalls).toEqual(['saveRevisionV8', 'saveRevisionV7']);
+    expect(oldDoCalls).toEqual(['saveRevisionV9', 'saveRevisionV8', 'saveRevisionV7']);
 
-    // Stimulus-free saves (`undefined` or `null`) try saveRevisionV8 (missing), fall back to `saveRevision` and succeed on 6.3 DO!
+    // Stimulus-free saves (`undefined` or `null`) try saveRevisionV9 -> saveRevisionV8 (missing), fall back to `saveRevision` and succeed on 6.3 DO!
     oldDoCalls.length = 0;
     expect(
       await skewedClient.saveRevision({
@@ -604,7 +604,7 @@ describe('Prototype stimuli & participant milestone events (Schema 7)', () => {
         now: T0 + 21,
       }),
     ).toEqual({ status: 'saved', revision: 3 });
-    expect(oldDoCalls).toEqual(['saveRevisionV8', 'saveRevision']);
+    expect(oldDoCalls).toEqual(['saveRevisionV9', 'saveRevisionV8', 'saveRevision']);
 
     // Transport error on `saveRevisionV7` -> `ambiguous` (write may have committed on a 6.4 DO).
     failTransport = true;
@@ -876,9 +876,19 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
                   ? { conversationReasoning: 'high', models: { ...protocol().models, interview: { ...protocol().models.interview, effort: 'high' } } }
                   : { models: { ...protocol().models, reading: { ...protocol().models.reading, effort: 'xhigh' } } };
 
-      expect(await stub.saveRevisionV8({
-        actor: EDITOR, studyId, expectedRevision: 1, protocol: protocol(overrides), idempotencyKey: `skew-v8-add-${index}-key`, now: T0 + 1,
-      })).toEqual({ status: 'saved', revision: 2 });
+      const isV9Case = index >= 4;
+      const saveInput = {
+        actor: EDITOR,
+        studyId,
+        expectedRevision: 1,
+        protocol: protocol(overrides),
+        idempotencyKey: `skew-v8-add-${index}-key`,
+        now: T0 + 1,
+      };
+      expect(await (isV9Case ? stub.saveRevisionV9(saveInput) : stub.saveRevisionV8(saveInput))).toEqual({
+        status: 'saved',
+        revision: 2,
+      });
 
       // Old 6.5 writer calls saveRevision (or saveRevisionV7 for a stimulus study): held as unavailable, nothing written.
       expect(await stub.saveRevision({
@@ -890,9 +900,15 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
       expect(await stub.saveRevisionV7({
         actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(), idempotencyKey: `skew-old-v7-${index}-key`, now: T0 + 2,
       })).toEqual({ status: 'unavailable' });
+      // For V9 non-legacy thinking efforts (cases 4 & 5), an old 6.6-6.9 writer calling saveRevisionV8 is ALSO held as unavailable!
+      if (isV9Case) {
+        expect(await stub.saveRevisionV8({
+          actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(), idempotencyKey: `skew-old-v8-${index}-key`, now: T0 + 2,
+        })).toEqual({ status: 'unavailable' });
+      }
       expect(await stub.readStudy({ actor: EDITOR, studyId })).toMatchObject({ status: 'found', study: { revision: 2 } });
 
-      // New 6.6 client with V8-bearing incoming protocol routes to saveRevisionV8 and writes revision 3.
+      // New client routes to saveRevisionV9 and writes revision 3.
       expect(await client.saveRevision({
         actor: EDITOR, studyId, expectedRevision: 2, protocol: protocol(overrides), idempotencyKey: `skew-client-v8-${index}-key`, now: T0 + 3,
       })).toEqual({ status: 'saved', revision: 3 });

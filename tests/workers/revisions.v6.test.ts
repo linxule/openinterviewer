@@ -6,10 +6,14 @@ import { reset, runDurableObjectAlarm } from 'cloudflare:test';
 import { serializedBytes } from '../../src/lib/byteSize';
 import { defaultLinkLabel } from '../../src/lib/storage/types';
 import { PROTOCOL_LIMITS } from '../../src/lib/protocol/validate';
+import type { Protocol } from '../../src/lib/protocol/types';
+import { createHash } from 'node:crypto';
 import {
   extractAnalysisProtocol,
   extractInterviewProtocol,
   extractStudyFraming,
+  legacyCanonicalAnalysisProtocolJson,
+  legacyCanonicalInterviewProtocolJson,
 } from '../../src/lib/protocol/slices';
 import { GROUNDS, studyGround } from '../../src/lib/protocol/ground';
 import { targetKey } from '../../src/lib/reading/types';
@@ -903,6 +907,126 @@ describe('createStudy, scoped protocol slice saves, and revision change flags', 
       { revision: 2, interviewChanged: true, consentChanged: false },
       { revision: 1, interviewChanged: true, consentChanged: true },
     ]);
+
+    expect(await restoreRefuses()).toEqual({});
+  });
+
+  it('holds unversioned saveInterviewProtocol/saveAnalysisProtocol only when the target slice carries V9 efforts and replays pre-upgrade receipts across V9', async () => {
+    const stub = workspaceStub();
+    const studyId = crypto.randomUUID();
+
+    // 1. Seed a pre-V9 study and revision 1 directly (study_revisions is insert-only!) without ModelChoice.effort keys.
+    const baseProto = protocol({ name: 'V9 Slice Skew & Pre-Upgrade Replay', researchQuestion: 'How does rolling deploy preserve efforts?' });
+    const legacyRawProtocol = {
+      ...baseProto,
+      models: Object.fromEntries(
+        (['interview', 'reading', 'crossCase', 'explore'] as const).map((job) => [
+          job,
+          { provider: baseProto.models[job].provider, model: baseProto.models[job].model },
+        ]),
+      ),
+    };
+    await sql(
+      `INSERT INTO studies (id, revision, collecting, created_at, updated_at, project_id) VALUES (?, 1, 'paused', ?, ?, ?)`,
+      studyId, T0, T0, NIGHT,
+    );
+    await sql(
+      `INSERT INTO study_revisions (study_id, revision, created_at, created_by, protocol_json) VALUES (?, 1, ?, NULL, ?)`,
+      studyId, T0, JSON.stringify(legacyRawProtocol),
+    );
+    const read1 = await stub.readStudy({ actor: EDITOR, studyId });
+    if (read1.status !== 'found') throw new Error(read1.status);
+    await sql(
+      `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+       VALUES ('revision-save', ?, '1', ?, 'saved', NULL, ?, ?)`,
+      `${studyId}:pre-v9-full-save-key-01`,
+      studyId,
+      T0,
+      T0 + DAY,
+    );
+
+    // Replaying pre-upgrade full saveRevision under V9 matches projected canonical protocol!
+    const currentProto = read1.current.protocol as unknown as Protocol;
+    expect(await stub.saveRevisionV9({
+      actor: OWNER,
+      projectId: NIGHT,
+      studyId,
+      expectedRevision: 0,
+      protocol: currentProto,
+      idempotencyKey: 'pre-v9-full-save-key-01',
+      now: T0 + 100,
+    })).toEqual({ status: 'saved', revision: 1 });
+    // Different protocol under the same pre-upgrade key still returns key-reused.
+    expect(await stub.saveRevisionV9({
+      actor: OWNER,
+      projectId: NIGHT,
+      studyId,
+      expectedRevision: 0,
+      protocol: { ...currentProto, name: 'Different Name' },
+      idempotencyKey: 'pre-v9-full-save-key-01',
+      now: T0 + 101,
+    })).toEqual({ status: 'key-reused' });
+
+    // Seed pre-V9 slice receipts (computed without effort fields on ModelChoice) and verify replay.
+    const baseIp = extractInterviewProtocol(read1.current.protocol);
+    const baseAp = extractAnalysisProtocol(read1.current.protocol);
+    const preV9IpDigest = createHash('sha256').update(legacyCanonicalInterviewProtocolJson(baseIp)!, 'utf8').digest('hex');
+    const preV9ApDigest = createHash('sha256').update(legacyCanonicalAnalysisProtocolJson(baseAp)!, 'utf8').digest('hex');
+    await sql(
+      `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+       VALUES ('revision-save', ?, ?, ?, 'saved', NULL, ?, ?),
+              ('revision-save', ?, ?, ?, 'saved', NULL, ?, ?)`,
+      `${studyId}:pre-v9-ip-slice-key-01`, `interview:1:${preV9IpDigest}`, studyId, T0, T0 + DAY,
+      `${studyId}:pre-v9-ap-slice-key-01`, `analysis:1:${preV9ApDigest}`, studyId, T0, T0 + DAY,
+    );
+    expect(await stub.saveInterviewProtocolV9({
+      actor: EDITOR, studyId, base: baseIp, interview: baseIp, idempotencyKey: 'pre-v9-ip-slice-key-01', now: T0 + 200,
+    })).toMatchObject({ status: 'saved', revision: 1 });
+    expect(await stub.saveInterviewProtocolV9({
+      actor: EDITOR, studyId, base: baseIp,
+      interview: { ...baseIp, conversationReasoning: 'high', model: { ...baseIp.model, effort: 'high' } },
+      idempotencyKey: 'pre-v9-ip-slice-key-01', now: T0 + 201,
+    })).toEqual({ status: 'key-reused' });
+    expect(await stub.saveAnalysisProtocolV9({
+      actor: EDITOR, studyId, base: baseAp, analysis: baseAp, idempotencyKey: 'pre-v9-ap-slice-key-01', now: T0 + 202,
+    })).toMatchObject({ status: 'saved', revision: 1 });
+    expect(await stub.saveAnalysisProtocolV9({
+      actor: EDITOR, studyId, base: baseAp,
+      analysis: { ...baseAp, models: { ...baseAp.models, reading: { ...baseAp.models.reading, effort: 'high' } } },
+      idempotencyKey: 'pre-v9-ap-slice-key-01', now: T0 + 203,
+    })).toEqual({ status: 'key-reused' });
+
+    // 2. Save V9 interview effort ('high') via saveInterviewProtocolV9 -> revision 2.
+    const v9Ip = { ...baseIp, conversationReasoning: 'high' as const, model: { ...baseIp.model, effort: 'high' as const } };
+    expect(await stub.saveInterviewProtocolV9({
+      actor: EDITOR, studyId, base: baseIp, interview: v9Ip, idempotencyKey: 'v9-ip-set-high-key-0001', now: T0 + 300,
+    })).toMatchObject({ status: 'saved', revision: 2 });
+
+    // Old Worker calling unversioned saveInterviewProtocol fails closed (`unavailable`) because interview slice holds 'high'.
+    expect(await stub.saveInterviewProtocol({
+      actor: EDITOR, studyId, base: baseIp, interview: baseIp, idempotencyKey: 'old-ip-held-key-0000001', now: T0 + 301,
+    })).toEqual({ status: 'unavailable' });
+
+    // Meanwhile, analysis slice still holds legacy 'medium', so old Worker calling unversioned saveAnalysisProtocol SUCCEEDS -> revision 3!
+    const nextApFocus = { ...baseAp, reading: { ...baseAp.reading, focus: 'Updated focus from old worker.' } };
+    const rev3 = await stub.saveAnalysisProtocol({
+      actor: EDITOR, studyId, base: baseAp, analysis: nextApFocus, idempotencyKey: 'old-ap-allowed-key-0001', now: T0 + 302,
+    });
+    expect(rev3).toMatchObject({ status: 'saved', revision: 3 });
+    if (rev3.status !== 'saved') throw new Error(rev3.status);
+    expect(rev3.current.protocol.conversationReasoning).toBe('high');
+
+    // 3. Save V9 analysis effort ('xhigh') via saveAnalysisProtocolV9 -> revision 4; unversioned saveAnalysisProtocol now fails closed (`unavailable`).
+    const v9Ap = {
+      ...nextApFocus,
+      models: { ...nextApFocus.models, reading: { ...nextApFocus.models.reading, effort: 'xhigh' as const } },
+    };
+    expect(await stub.saveAnalysisProtocolV9({
+      actor: EDITOR, studyId, base: nextApFocus, analysis: v9Ap, idempotencyKey: 'v9-ap-set-xhigh-key-001', now: T0 + 303,
+    })).toMatchObject({ status: 'saved', revision: 4 });
+    expect(await stub.saveAnalysisProtocol({
+      actor: EDITOR, studyId, base: nextApFocus, analysis: nextApFocus, idempotencyKey: 'old-ap-held-key-0000001', now: T0 + 304,
+    })).toEqual({ status: 'unavailable' });
 
     expect(await restoreRefuses()).toEqual({});
   });

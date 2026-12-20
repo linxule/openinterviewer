@@ -1,4 +1,5 @@
 import type { AIProviderType } from '@/types';
+import { utf8Bytes } from '@/lib/byteSize';
 import { sha256Hex } from '@/lib/digest';
 import {
   isWellFormedModelId,
@@ -8,6 +9,7 @@ import {
   PROVIDER_TYPES,
   validBoundedText,
 } from '@/lib/providerRegistry';
+import { readStreamBytes } from '@/lib/requestBody';
 import { logRequestEvent } from '@/lib/requestLog';
 import {
   isReasoningEffort,
@@ -27,6 +29,7 @@ import {
 
 export const CATALOG_FETCH_TIMEOUT_MS = 4_000;
 export const CATALOG_CACHE_TTL_MS = 15 * 60 * 1_000;
+export const CATALOG_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_LIVE_EXTRA_MODELS = 250;
 
 const CLAUDE_EFFORT_KEYS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -52,9 +55,11 @@ type CacheRecord = {
 };
 
 const catalogCache = new Map<string, CacheRecord>();
+const inflightCatalog = new Map<string, Promise<ProviderCatalogEntry>>();
 
 export function clearProviderCatalogServerCache(): void {
   catalogCache.clear();
+  inflightCatalog.clear();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -135,8 +140,8 @@ function mergeWithCuratedModels(
   };
 }
 
-export function parseAnthropicModelsPayload(payload: unknown): DiscoveredModel[] {
-  if (!isRecord(payload) || !Array.isArray(payload.data)) return [];
+export function parseAnthropicModelsPayload(payload: unknown): DiscoveredModel[] | null {
+  if (!isRecord(payload) || !Array.isArray(payload.data)) return null;
   const out: DiscoveredModel[] = [];
   for (const raw of payload.data) {
     if (!isRecord(raw) || !isWellFormedModelId('claude', raw.id)) continue;
@@ -148,25 +153,29 @@ export function parseAnthropicModelsPayload(payload: unknown): DiscoveredModel[]
       const thinking = isRecord(caps.thinking) ? caps.thinking : null;
       const thinkingTypes = thinking && isRecord(thinking.types) ? thinking.types : null;
       const disabledSupport = thinkingTypes && isRecord(thinkingTypes.disabled) ? thinkingTypes.disabled : null;
+      const adaptiveSupport = thinkingTypes && isRecord(thinkingTypes.adaptive) ? thinkingTypes.adaptive : null;
       const allowsNone = disabledSupport?.supported !== false;
+      const adaptiveDisallowed = thinking?.supported === false || adaptiveSupport?.supported === false;
 
-      const effortCap = isRecord(caps.effort) ? caps.effort : null;
-      if (effortCap) {
-        const levels: ReasoningEffort[] = [];
-        if (allowsNone) levels.push('none');
-        if (effortCap.supported !== false) {
-          for (const key of CLAUDE_EFFORT_KEYS) {
-            const support = effortCap[key];
-            if (isRecord(support) && support.supported === true) {
-              levels.push(key);
+      if (adaptiveDisallowed) {
+        supportedEfforts = ['none'];
+      } else {
+        const effortCap = isRecord(caps.effort) ? caps.effort : null;
+        if (effortCap) {
+          const levels: ReasoningEffort[] = [];
+          if (allowsNone) levels.push('none');
+          if (effortCap.supported !== false) {
+            for (const key of CLAUDE_EFFORT_KEYS) {
+              const support = effortCap[key];
+              if (isRecord(support) && support.supported === true) {
+                levels.push(key);
+              }
             }
           }
+          if (levels.length > 0) {
+            supportedEfforts = orderReasoningEfforts(levels);
+          }
         }
-        if (levels.length > 0) {
-          supportedEfforts = orderReasoningEfforts(levels);
-        }
-      } else if (thinking?.supported === false) {
-        supportedEfforts = ['none'];
       }
     }
 
@@ -178,11 +187,11 @@ export function parseAnthropicModelsPayload(payload: unknown): DiscoveredModel[]
       supportedEfforts,
     });
   }
-  return out;
+  return out.length > 0 ? out : null;
 }
 
-export function parseOpenRouterModelsPayload(payload: unknown): DiscoveredModel[] {
-  if (!isRecord(payload) || !Array.isArray(payload.data)) return [];
+export function parseOpenRouterModelsPayload(payload: unknown): DiscoveredModel[] | null {
+  if (!isRecord(payload) || !Array.isArray(payload.data)) return null;
   const out: DiscoveredModel[] = [];
   for (const raw of payload.data) {
     if (!isRecord(raw) || !isWellFormedModelId('openrouter', raw.id)) continue;
@@ -199,6 +208,7 @@ export function parseOpenRouterModelsPayload(payload: unknown): DiscoveredModel[
 
     if (reasoning) {
       const mandatory = reasoning.mandatory === true;
+      const defaultEnabled = reasoning.default_enabled === true || reasoning.defaultEnabled === true;
       const rawDefault = reasoning.default_effort ?? reasoning.defaultEffort;
       if (isReasoningEffort(rawDefault) && (!mandatory || rawDefault !== 'none')) {
         defaultEffort = rawDefault;
@@ -207,11 +217,19 @@ export function parseOpenRouterModelsPayload(payload: unknown): DiscoveredModel[
       const rawSupported = reasoning.supported_efforts ?? reasoning.supportedEfforts;
       if (Array.isArray(rawSupported)) {
         const levels: ReasoningEffort[] = rawSupported.filter(isReasoningEffort);
-        if (!mandatory && !levels.includes('none')) levels.push('none');
+        if (!mandatory && !defaultEnabled && !levels.includes('none')) {
+          levels.push('none');
+        }
         const filtered = mandatory ? levels.filter((lvl) => lvl !== 'none') : levels;
-        if (filtered.length > 0) supportedEfforts = orderReasoningEfforts(filtered);
+        supportedEfforts = filtered.length > 0
+          ? orderReasoningEfforts(filtered)
+          : orderReasoningEfforts(
+              SDK_PROVIDER_EFFORTS.openrouter.filter(
+                (lvl) => (!mandatory && !defaultEnabled) || lvl !== 'none',
+              ),
+            );
       } else {
-        const all = mandatory
+        const all = mandatory || defaultEnabled
           ? SDK_PROVIDER_EFFORTS.openrouter.filter((lvl) => lvl !== 'none')
           : SDK_PROVIDER_EFFORTS.openrouter;
         supportedEfforts = orderReasoningEfforts(all);
@@ -233,11 +251,11 @@ export function parseOpenRouterModelsPayload(payload: unknown): DiscoveredModel[
       ...(defaultEffort ? { defaultEffort } : {}),
     });
   }
-  return out;
+  return out.length > 0 ? out : null;
 }
 
-export function parseGeminiModelsPayload(payload: unknown): DiscoveredModel[] {
-  if (!isRecord(payload) || !Array.isArray(payload.models)) return [];
+export function parseGeminiModelsPayload(payload: unknown): DiscoveredModel[] | null {
+  if (!isRecord(payload) || !Array.isArray(payload.models)) return null;
   const out: DiscoveredModel[] = [];
   for (const raw of payload.models) {
     if (!isRecord(raw) || typeof raw.name !== 'string') continue;
@@ -269,11 +287,11 @@ export function parseGeminiModelsPayload(payload: unknown): DiscoveredModel[] {
       supportedEfforts,
     });
   }
-  return out;
+  return out.length > 0 ? out : null;
 }
 
-export function parseOpenAIModelsPayload(payload: unknown): DiscoveredModel[] {
-  if (!isRecord(payload) || !Array.isArray(payload.data)) return [];
+export function parseOpenAIModelsPayload(payload: unknown): DiscoveredModel[] | null {
+  if (!isRecord(payload) || !Array.isArray(payload.data)) return null;
   const out: DiscoveredModel[] = [];
   for (const raw of payload.data) {
     if (!isRecord(raw) || !isWellFormedModelId('openai', raw.id)) continue;
@@ -284,14 +302,14 @@ export function parseOpenAIModelsPayload(payload: unknown): DiscoveredModel[] {
       supportedEfforts: SDK_PROVIDER_EFFORTS.openai,
     });
   }
-  return out;
+  return out.length > 0 ? out : null;
 }
 
 function buildProviderCatalogRequest(
   provider: AIProviderType,
   route: ProviderRoute,
   key: string,
-): { url: string; headers: Headers; parse: (payload: unknown) => DiscoveredModel[] } {
+): { url: string; headers: Headers; parse: (payload: unknown) => DiscoveredModel[] | null } {
   const endpoint = providerEndpoint(provider, route);
   switch (provider) {
     case 'claude':
@@ -349,52 +367,123 @@ async function fetchOneProviderCatalog(
   key: string,
   options: { fetchImpl: typeof fetch; now: number; routePath?: string; timeoutMs: number },
 ): Promise<ProviderCatalogEntry> {
-  const keyPrefix = (await sha256Hex(key)).slice(0, 16);
-  const cacheKey = `${provider}:${route.accountId}:${route.gatewayId}:${keyPrefix}`;
+  const [tokenPrefix, keyPrefix] = await Promise.all([
+    sha256Hex(route.token).then((digest) => digest.slice(0, 16)),
+    sha256Hex(key).then((digest) => digest.slice(0, 16)),
+  ]);
+  const cacheKey = `${provider}:${route.accountId}:${route.gatewayId}:${tokenPrefix}:${keyPrefix}`;
   const cached = catalogCache.get(cacheKey);
-  if (cached && cached.expiresAt > options.now) {
-    return cached.entry;
+  if (cached) {
+    if (cached.expiresAt > options.now) {
+      return cached.entry;
+    }
+    catalogCache.delete(cacheKey);
   }
 
-  const req = buildProviderCatalogRequest(provider, route, key);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-  try {
-    const response = await options.fetchImpl(req.url, {
-      method: 'GET',
-      headers: req.headers,
-      signal: controller.signal,
-    });
-    if (!response.ok) {
+  const existing = inflightCatalog.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const pending = (async (): Promise<ProviderCatalogEntry> => {
+    const req = buildProviderCatalogRequest(provider, route, key);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+    try {
+      const response = await options.fetchImpl(req.url, {
+        method: 'GET',
+        headers: req.headers,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        logRequestEvent({
+          event: 'provider.failure',
+          ...(options.routePath ? { route: options.routePath } : {}),
+          provider,
+          operation: 'models-catalog',
+          status: response.status,
+          reason: 'provider-failure',
+        });
+        return baselineProviderEntry(provider, true);
+      }
+      const declaredLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(declaredLength) && declaredLength > CATALOG_MAX_RESPONSE_BYTES) {
+        response.body?.cancel().catch(() => undefined);
+        logRequestEvent({
+          event: 'provider.failure',
+          ...(options.routePath ? { route: options.routePath } : {}),
+          provider,
+          operation: 'models-catalog',
+          reason: 'too-large',
+        });
+        return baselineProviderEntry(provider, true);
+      }
+      const bytes = await readStreamBytes(response.body, CATALOG_MAX_RESPONSE_BYTES);
+      if (bytes === null) {
+        logRequestEvent({
+          event: 'provider.failure',
+          ...(options.routePath ? { route: options.routePath } : {}),
+          provider,
+          operation: 'models-catalog',
+          reason: 'too-large',
+        });
+        return baselineProviderEntry(provider, true);
+      }
+      const text = new TextDecoder().decode(bytes);
+      if (utf8Bytes(text) > CATALOG_MAX_RESPONSE_BYTES) {
+        logRequestEvent({
+          event: 'provider.failure',
+          ...(options.routePath ? { route: options.routePath } : {}),
+          provider,
+          operation: 'models-catalog',
+          reason: 'too-large',
+        });
+        return baselineProviderEntry(provider, true);
+      }
+      const payload: unknown = JSON.parse(text);
+      const discovered = req.parse(payload);
+      if (discovered === null) {
+        logRequestEvent({
+          event: 'provider.failure',
+          ...(options.routePath ? { route: options.routePath } : {}),
+          provider,
+          operation: 'models-catalog',
+          reason: 'invalid',
+        });
+        return baselineProviderEntry(provider, true);
+      }
+      const entry = mergeWithCuratedModels(provider, discovered);
+      for (const [k, record] of catalogCache) {
+        if (record.expiresAt <= options.now) {
+          catalogCache.delete(k);
+        }
+      }
+      catalogCache.set(cacheKey, {
+        expiresAt: options.now + CATALOG_CACHE_TTL_MS,
+        entry,
+      });
+      return entry;
+    } catch {
       logRequestEvent({
         event: 'provider.failure',
         ...(options.routePath ? { route: options.routePath } : {}),
         provider,
         operation: 'models-catalog',
-        status: response.status,
-        reason: 'provider-failure',
+        reason: controller.signal.aborted ? 'timeout' : 'provider-failure',
       });
       return baselineProviderEntry(provider, true);
+    } finally {
+      clearTimeout(timer);
     }
-    const payload: unknown = await response.json();
-    const discovered = req.parse(payload);
-    const entry = mergeWithCuratedModels(provider, discovered);
-    catalogCache.set(cacheKey, {
-      expiresAt: options.now + CATALOG_CACHE_TTL_MS,
-      entry,
-    });
-    return entry;
-  } catch {
-    logRequestEvent({
-      event: 'provider.failure',
-      ...(options.routePath ? { route: options.routePath } : {}),
-      provider,
-      operation: 'models-catalog',
-      reason: controller.signal.aborted ? 'timeout' : 'provider-failure',
-    });
-    return baselineProviderEntry(provider, true);
+  })();
+
+  inflightCatalog.set(cacheKey, pending);
+  try {
+    return await pending;
   } finally {
-    clearTimeout(timer);
+    if (inflightCatalog.get(cacheKey) === pending) {
+      inflightCatalog.delete(cacheKey);
+    }
   }
 }
 

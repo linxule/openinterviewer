@@ -207,6 +207,11 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   );
 }
 
+type DemoCodeFocus =
+  | { kind: 'input'; index: number }
+  | { kind: 'move'; index: number; dir: 'up' | 'down' }
+  | { kind: 'add' };
+
 function DirectCodebook({
   codes,
   onChange,
@@ -215,12 +220,21 @@ function DirectCodebook({
   onChange: (nextCodes: readonly string[]) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const listRootRef = useRef<HTMLOListElement>(null);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
-  const focusNext = useFocusNext<number | 'add'>((target) => {
-    if (target === 'add') return addButtonRef.current;
-    return inputRefs.current[target] ?? null;
+  const focusNext = useFocusNext<DemoCodeFocus>((req) => {
+    if (req.kind === 'add') return addButtonRef.current;
+    if (req.kind === 'move') {
+      const row = listRootRef.current?.querySelector<HTMLElement>(`li[data-index="${req.index}"]`);
+      return (
+        row?.querySelector<HTMLElement>(`[data-focus="${req.dir}"]`)
+        ?? inputRefs.current[req.index]
+        ?? null
+      );
+    }
+    return inputRefs.current[req.index] ?? null;
   });
 
   const appendCode = (afterIndex?: number) => {
@@ -228,7 +242,7 @@ function DirectCodebook({
     const next = [...codes.slice(0, insertAt), '', ...codes.slice(insertAt)];
     onChange(next);
     setActiveIndex(insertAt);
-    focusNext(insertAt);
+    focusNext({ kind: 'input', index: insertAt });
   };
 
   const removeCode = (index: number) => {
@@ -237,10 +251,10 @@ function DirectCodebook({
     if (next.length > 0) {
       const nextFocus = Math.min(index, next.length - 1);
       setActiveIndex(nextFocus);
-      focusNext(nextFocus);
+      focusNext({ kind: 'input', index: nextFocus });
     } else {
       setActiveIndex(null);
-      focusNext('add');
+      focusNext({ kind: 'add' });
     }
   };
 
@@ -252,18 +266,19 @@ function DirectCodebook({
     next.splice(target, 0, moved);
     onChange(next);
     setActiveIndex(target);
-    focusNext(target);
+    focusNext({ kind: 'move', index: target, dir: delta < 0 ? 'up' : 'down' });
   };
 
   return (
     <div className="max-w-measure space-y-4">
       {codes.length > 0 ? (
-        <ol aria-label="Codes" className="space-y-3">
+        <ol ref={listRootRef} aria-label="Codes" className="space-y-3">
           {codes.map((label, index) => {
             const isActive = activeIndex === index;
             return (
               <li
                 key={index}
+                data-index={index}
                 onFocusCapture={() => setActiveIndex(index)}
                 className="group space-y-1.5"
               >
@@ -301,6 +316,7 @@ function DirectCodebook({
                       <Button
                         type="button"
                         variant="text"
+                        data-focus="up"
                         aria-label={`Move ${label.trim() || `code ${index + 1}`} up`}
                         onClick={() => moveCode(index, -1)}
                       >
@@ -311,6 +327,7 @@ function DirectCodebook({
                       <Button
                         type="button"
                         variant="text"
+                        data-focus="down"
                         aria-label={`Move ${label.trim() || `code ${index + 1}`} down`}
                         onClick={() => moveCode(index, 1)}
                       >

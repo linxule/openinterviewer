@@ -341,8 +341,14 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async saveInterviewProtocol(input: M.SaveInterviewProtocolInput): Promise<ObjectReply<'saveInterviewProtocol'>> {
     return this.researcher('saveInterviewProtocol', input, study, revisions.saveInterviewProtocol);
   }
+  async saveInterviewProtocolV9(input: Rpc.SaveInterviewProtocolV9RpcInput): Promise<ObjectReply<'saveInterviewProtocol'>> {
+    return this.researcher('saveInterviewProtocol', input, study, revisions.saveInterviewProtocolV9);
+  }
   async saveAnalysisProtocol(input: M.SaveAnalysisProtocolInput): Promise<ObjectReply<'saveAnalysisProtocol'>> {
     return this.researcher('saveAnalysisProtocol', input, study, revisions.saveAnalysisProtocol);
+  }
+  async saveAnalysisProtocolV9(input: Rpc.SaveAnalysisProtocolV9RpcInput): Promise<ObjectReply<'saveAnalysisProtocol'>> {
+    return this.researcher('saveAnalysisProtocol', input, study, revisions.saveAnalysisProtocolV9);
   }
   async saveRevision(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
     return this.researcher('saveRevision', input, saveTarget, revisions.saveRevision);
@@ -352,6 +358,9 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   }
   async saveRevisionV8(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
     return this.researcher('saveRevision', input, saveTarget, revisions.saveRevisionV8);
+  }
+  async saveRevisionV9(input: Rpc.SaveRevisionV9RpcInput): Promise<ObjectReply<'saveRevision'>> {
+    return this.researcher('saveRevision', input, saveTarget, revisions.saveRevisionV9);
   }
   async putStudyStimulus(input: M.PutStudyStimulusInput): Promise<ObjectReply<'putStudyStimulus'>> {
     return this.researcher('putStudyStimulus', input, study, revisions.putStudyStimulus);
@@ -422,11 +431,17 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async requestReadingV8(input: M.RequestReadingInput): Promise<ObjectReply<'requestReading'>> {
     return this.researcher('requestReading', input, interview, analysis.requestReading);
   }
+  async requestReadingV9(input: Rpc.RequestReadingV9RpcInput): Promise<ObjectReply<'requestReading'>> {
+    return this.researcher('requestReading', input, interview, analysis.requestReadingV9);
+  }
   async requestCrossCase(input: M.RequestCrossCaseInput): Promise<ObjectReply<'requestCrossCase'>> {
     return this.requestCrossCaseV8(input);
   }
   async requestCrossCaseV8(input: M.RequestCrossCaseInput): Promise<ObjectReply<'requestCrossCase'>> {
     return this.researcher('requestCrossCase', input, study, analysis.requestCrossCase);
+  }
+  async requestCrossCaseV9(input: Rpc.RequestCrossCaseV9RpcInput): Promise<ObjectReply<'requestCrossCase'>> {
+    return this.researcher('requestCrossCase', input, study, analysis.requestCrossCaseV9);
   }
   async claimRun(input: M.ClaimRunInput): Promise<ObjectReply<'claimRun'>> {
     return this.open(input, analysis.claimRun);

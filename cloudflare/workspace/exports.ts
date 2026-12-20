@@ -9,6 +9,7 @@ import type { Ending, Execution, ImportedTurn } from '../../src/lib/conversation
 import { isInterviewLanguage } from '../../src/lib/i18n/languages';
 import type { ModelChoice, StudyRevision } from '../../src/lib/protocol/types';
 import { projectRevision } from '../../src/lib/protocol/project';
+import { isReasoningEffort } from '../../src/lib/providers/effort';
 import type { StimulusMilestoneEvent } from '../../src/lib/stimulus/bridge';
 import { targetKey, type CrossCaseReading, type Passage } from '../../src/lib/reading/types';
 import type { RunSource } from '../../src/lib/reading/crossCase';
@@ -78,7 +79,11 @@ function parseModelChoice(raw: string | null): ModelChoice | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (isPlainObject(parsed) && typeof parsed.provider === 'string' && typeof parsed.model === 'string') {
-      return { provider: parsed.provider as ModelChoice['provider'], model: parsed.model };
+      return {
+        provider: parsed.provider as ModelChoice['provider'],
+        model: parsed.model,
+        ...(isReasoningEffort(parsed.effort) ? { effort: parsed.effort } : {}),
+      };
     }
   } catch {
     // Malformed model JSON omits optional provenance rather than dropping the reading.

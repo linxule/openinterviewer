@@ -11,6 +11,7 @@ import { noStoreJson } from '@/lib/noStoreJson';
 import { discoverProviderCatalog } from '@/lib/providers/catalog';
 import { createRequestId, logRequestEvent, logRequestFailure } from '@/lib/requestLog';
 import { resolveResearcherActor } from '@/lib/researcherActor';
+import { deploymentNotReadyResponse } from '@/lib/runtime/readinessGate';
 import { currentWorkerInvocation, type WorkerEnv } from '@/lib/runtime/workerInvocation';
 import { createDurableWorkspaceMethods } from '@/lib/storage/durableObject';
 import { durableWorkspaceSettings, WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
@@ -19,6 +20,9 @@ const ROUTE = '/api/providers/models';
 
 export async function GET(request: Request): Promise<NextResponse> {
   try {
+    const notReady = deploymentNotReadyResponse(ROUTE);
+    if (notReady) return notReady;
+
     const env = currentWorkerInvocation()?.env ?? (process.env as WorkerEnv);
     const auth = await resolveResearcherActor(request, env);
     if (auth.status === 'unauthenticated') return noStoreJson({ status: 'signed-out' }, 401);

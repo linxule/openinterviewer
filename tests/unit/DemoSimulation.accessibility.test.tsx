@@ -298,6 +298,19 @@ describe('DemoSimulation', () => {
     const newCodeInput = screen.getByRole('textbox', { name: 'Code 7' });
     expect(newCodeInput).toHaveFocus();
     fireEvent.change(newCodeInput, { target: { value: 'Reading cue' } });
+
+    // Reordering keeps focus on the active Move up / Move down button, falling back to the input at list bounds.
+    const moveUpFrom7 = screen.getByRole('button', { name: 'Move Reading cue up' });
+    moveUpFrom7.focus();
+    fireEvent.click(moveUpFrom7);
+    expect(screen.getByRole('textbox', { name: 'Code 6' })).toHaveValue('Reading cue');
+    expect(screen.getByRole('button', { name: 'Move Reading cue up' })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move Reading cue down' }));
+    expect(screen.getByRole('textbox', { name: 'Code 7' })).toHaveValue('Reading cue');
+    // At the bottom bound (Code 7 of 7), Move down unmounts and focus falls back to the Code 7 input.
+    expect(screen.getByRole('textbox', { name: 'Code 7' })).toHaveFocus();
+
     click('Continue');
     expect(screen.getByRole('heading', { level: 2, name: /Analysis models/ })).toHaveFocus();
     fireEvent.change(screen.getByLabelText('Thinking'), { target: { value: 'xhigh' } });

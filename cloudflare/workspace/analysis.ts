@@ -13,7 +13,7 @@ import {
   isNonterminalJobState,
 } from '../../src/lib/storage/analysisProtocol';
 import { isProviderType, isWellFormedModelId, validBoundedText } from '../../src/lib/providerRegistry';
-import { isReasoningEffort } from '../../src/lib/providers/effort';
+import { ANALYSIS_EFFORT, isReasoningEffort } from '../../src/lib/providers/effort';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { canonicalJson } from '../../src/lib/backup/format';
 import type { Execution } from '../../src/lib/conversation/types';
@@ -71,7 +71,7 @@ import {
   readStudyWithCurrent,
 } from './studies';
 import { transcriptOf } from './transcript';
-import type { OpenStep, ResearcherStep } from './access';
+import type { ObjectReply, OpenStep, ResearcherStep } from './access';
 import { IDEMPOTENCY_KEY } from '../../src/lib/storage/types';
 
 // ---------- Preserved 5.x job rows (operator & transcript projection) ----------
@@ -331,20 +331,20 @@ function readStoredRunModel(modelJson: string | null): ModelChoice | undefined {
   return undefined;
 }
 
-function isModelChoiceInput(value: unknown): value is ModelChoice {
+function isModelChoiceInput(value: unknown, checkEffort = true): value is ModelChoice {
   return (
     isPlainObject(value)
     && isProviderType(value.provider)
     && isWellFormedModelId(value.provider, value.model)
-    && (value.effort === undefined || isReasoningEffort(value.effort))
+    && (!checkEffort || value.effort === undefined || isReasoningEffort(value.effort))
   );
 }
 
-function sanitizeModelChoice(choice: ModelChoice): ModelChoice {
+function sanitizeModelChoice(choice: ModelChoice, preserveEffort = true): ModelChoice {
   return {
     provider: choice.provider,
     model: choice.model,
-    ...(choice.effort !== undefined ? { effort: choice.effort } : {}),
+    ...(preserveEffort && choice.effort !== undefined ? { effort: choice.effort } : {}),
   };
 }
 
@@ -592,13 +592,18 @@ function storeRunReceipt(
   );
 }
 
-export const requestReading: ResearcherStep<'requestReading'> = async (ws, _grant, input) => {
+const requestReadingStep = async (
+  ws: WorkspaceContext,
+  _grant: unknown,
+  input: Methods.RequestReadingInput,
+  preserveEffort: boolean,
+): Promise<ObjectReply<'requestReading'>> => {
   if (
     !Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 0
     || typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(input.idempotencyKey)
     || !isValidCounterList(input.budget?.counters)
     || !isSafeTime(input.now)
-    || (input.model !== undefined && !isModelChoiceInput(input.model))
+    || (input.model !== undefined && !isModelChoiceInput(input.model, preserveEffort))
   ) {
     return { status: 'invalid' };
   }
@@ -616,11 +621,13 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   const found = readStudyWithCurrent(ws, interview.study_id);
   if (!found?.current) return { status: 'not-found' };
 
-  const chosenModel = input.model ? sanitizeModelChoice(input.model) : found.current.protocol.models.reading;
+  const chosenModel = input.model ? sanitizeModelChoice(input.model, preserveEffort) : found.current.protocol.models.reading;
   const keyDigest = `${interview.id}:${input.idempotencyKey}`;
   const fingerprint = input.model === undefined
     ? String(input.expectedGeneration)
-    : `${input.expectedGeneration}:${chosenModel.provider}:${chosenModel.model}${input.model.effort !== undefined ? `:${input.model.effort}` : ''}`;
+    : preserveEffort && input.model.effort !== undefined
+      ? canonicalJson([input.expectedGeneration, chosenModel])
+      : `${input.expectedGeneration}:${chosenModel.provider}:${chosenModel.model}`;
   const receipt = sql
     .exec<RetryReceiptRow>(
       `SELECT fingerprint, target_id, disposition, result_json, expires_at FROM idempotency_receipts
@@ -720,15 +727,26 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   return { status: 'accepted', runId, generation };
 };
 
-export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _grant, input) => {
+export const requestReading: ResearcherStep<'requestReading'> = (ws, grant, input) =>
+  requestReadingStep(ws, grant, input, false);
+
+export const requestReadingV9: ResearcherStep<'requestReading'> = (ws, grant, input) =>
+  requestReadingStep(ws, grant, input, true);
+
+const requestCrossCaseStep = async (
+  ws: WorkspaceContext,
+  _grant: unknown,
+  input: Methods.RequestCrossCaseInput,
+  preserveEffort: boolean,
+): Promise<ObjectReply<'requestCrossCase'>> => {
   if (
     !Array.isArray(input.interviewIds)
     || !input.interviewIds.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 200)
     || typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(input.idempotencyKey)
     || !isValidCounterList(input.budget?.counters)
     || !isSafeTime(input.now)
-    || (input.model !== undefined && !isModelChoiceInput(input.model))
-    || (input.readingModel !== undefined && !isModelChoiceInput(input.readingModel))
+    || (input.model !== undefined && !isModelChoiceInput(input.model, preserveEffort))
+    || (input.readingModel !== undefined && !isModelChoiceInput(input.readingModel, preserveEffort))
   ) {
     return { status: 'invalid' };
   }
@@ -740,8 +758,8 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
   const found = readStudyWithCurrent(ws, input.studyId);
   if (!found?.current || isFenced(sql, input.studyId, '')) return { status: 'not-found' };
 
-  const chosenModel = input.model ? sanitizeModelChoice(input.model) : found.current.protocol.models.crossCase;
-  const chosenReadingModel = input.readingModel ? sanitizeModelChoice(input.readingModel) : undefined;
+  const chosenModel = input.model ? sanitizeModelChoice(input.model, preserveEffort) : found.current.protocol.models.crossCase;
+  const chosenReadingModel = input.readingModel ? sanitizeModelChoice(input.readingModel, preserveEffort) : undefined;
   const keyDigest = `${input.studyId}:${input.idempotencyKey}`;
   const fingerprint = groups === undefined && chosenReadingModel === undefined && input.model === undefined
     ? JSON.stringify([...wantedIds].sort())
@@ -808,7 +826,7 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
           ...(model ? { model } : {}),
         };
       });
-    const pinnedReading = selectPinnedReading(completedReadings, input.readingModel ?? null);
+    const pinnedReading = selectPinnedReading(completedReadings, chosenReadingModel ?? null);
     const rawPassages = sql
       .exec<PassageRow>(
         `SELECT ${PASSAGE_COLUMNS} FROM passages
@@ -823,7 +841,7 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
     const people = rawPassages.filter((passage): passage is PersonPassage => passage.source === 'person');
     const decisions = decisionsForKeys(sql, rawPassages.map((passage) => targetKey({ kind: 'passage', passageId: passage.id })));
     const effective = effectivePassages(pinnedPassages, people, decisions, allModelPassages);
-    if (input.readingModel !== undefined && pinnedReading === null && effective.length === 0) {
+    if (chosenReadingModel !== undefined && pinnedReading === null && effective.length === 0) {
       unreadIds.push(interview.id);
     }
     totalPassages += effective.length;
@@ -997,6 +1015,12 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
   await armAlarmNoLaterThan(ws.storage, input.now);
   return { status: 'accepted', runId };
 };
+
+export const requestCrossCase: ResearcherStep<'requestCrossCase'> = (ws, grant, input) =>
+  requestCrossCaseStep(ws, grant, input, false);
+
+export const requestCrossCaseV9: ResearcherStep<'requestCrossCase'> = (ws, grant, input) =>
+  requestCrossCaseStep(ws, grant, input, true);
 
 export const listReadings: ResearcherStep<'listReadings'> = (ws, _grant, input) => {
   const { sql } = ws;
@@ -1256,7 +1280,12 @@ function gateRun(
 function buildRunInput(ws: WorkspaceContext, run: RunRow, parent: NonNullable<ReturnType<typeof liveRunParent>>): Methods.RunInput | 'cancelled' {
   const stored = readStoredRevision(ws, run.study_id, run.spec_revision);
   if (!stored) throw new CorruptRecordError('analysis');
-  const model = parseRunModel(run.model_json);
+  const rawModel = parseRunModel(run.model_json);
+  const specModel = run.kind === 'reading' ? stored.protocol.models.reading : stored.protocol.models.crossCase;
+  const model: ModelChoice =
+    rawModel.effort === undefined && sameModelChoice(rawModel, specModel) && specModel.effort !== undefined
+      ? { ...rawModel, effort: specModel.effort }
+      : rawModel;
   const protocol: StudyProtocol = {
     ...stored.protocol,
     models: {
@@ -1387,6 +1416,13 @@ export const claimRun: OpenStep<'claimRun'> = async (ws, input) => {
       if (runInput === 'cancelled') {
         settleRunTerminal(sql, run, { state: 'cancelled' }, null, now);
         return { status: 'cancelled' };
+      }
+      const effectiveEffort =
+        (runInput.kind === 'reading'
+          ? runInput.protocol.models.reading.effort
+          : runInput.protocol.models.crossCase.effort) ?? ANALYSIS_EFFORT;
+      if (input.supportsEffort !== true && effectiveEffort !== ANALYSIS_EFFORT) {
+        return { status: 'unavailable' };
       }
       if (run.state === 'claimed') {
         if (run.claim_nonce !== input.claimNonce || run.claim_expires_at === null) return { status: 'busy' };

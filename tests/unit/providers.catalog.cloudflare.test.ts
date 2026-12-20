@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as modelsGET } from '@/app/api/providers/models/route';
 import {
   CATALOG_CACHE_TTL_MS,
+  CATALOG_MAX_RESPONSE_BYTES,
   clearProviderCatalogServerCache,
   discoverProviderCatalog,
   parseAnthropicModelsPayload,
@@ -215,6 +216,27 @@ describe('live provider /models payload parsers', () => {
           },
         },
         {
+          id: 'claude-3-7-sonnet-budget-only',
+          display_name: 'Claude 3.7 Sonnet',
+          lifecycle: 'active',
+          capabilities: {
+            effort: {
+              supported: true,
+              low: { supported: true },
+              medium: { supported: true },
+              high: { supported: true },
+            },
+            thinking: {
+              supported: true,
+              types: {
+                adaptive: { supported: false },
+                enabled: { supported: true },
+                disabled: { supported: true },
+              },
+            },
+          },
+        },
+        {
           id: 'claude-3-retired',
           display_name: 'Claude 3 Retired',
           lifecycle: 'retired',
@@ -233,7 +255,14 @@ describe('live provider /models payload parsers', () => {
         label: 'Claude Haiku 4.5',
         supportedEfforts: ['none'],
       },
+      {
+        id: 'claude-3-7-sonnet-budget-only',
+        label: 'Claude 3.7 Sonnet',
+        supportedEfforts: ['none'],
+      },
     ]);
+    expect(parseAnthropicModelsPayload({ error: 'upstream fault' })).toBeNull();
+    expect(parseAnthropicModelsPayload({ data: [{ id: 'claude-3-retired', lifecycle: 'retired' }] })).toBeNull();
   });
 
   it('parses OpenRouter /models in both snake_case wire format and camelCase SDK format', () => {
@@ -263,6 +292,32 @@ describe('live provider /models payload parsers', () => {
           supported_parameters: ['temperature', 'response_format'],
         },
         {
+          id: 'qwen/qwq-mandatory-empty',
+          name: 'QwQ Mandatory Empty',
+          reasoning: {
+            mandatory: true,
+            supported_efforts: [],
+          },
+        },
+        {
+          id: 'anthropic/claude-default-on',
+          name: 'Claude Default On',
+          reasoning: {
+            mandatory: false,
+            default_enabled: true,
+            supported_efforts: ['low', 'medium', 'high'],
+          },
+        },
+        {
+          id: 'openai/o-default-on-with-none',
+          name: 'O Default On Explicit None',
+          reasoning: {
+            mandatory: false,
+            default_enabled: true,
+            supported_efforts: ['none', 'low', 'medium', 'high'],
+          },
+        },
+        {
           id: 'openrouter/auto',
           name: 'Auto Router',
         },
@@ -288,7 +343,24 @@ describe('live provider /models payload parsers', () => {
         supportedEfforts: ['none'],
         defaultEffort: 'none',
       },
+      {
+        id: 'qwen/qwq-mandatory-empty',
+        label: 'QwQ Mandatory Empty',
+        supportedEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      {
+        id: 'anthropic/claude-default-on',
+        label: 'Claude Default On',
+        supportedEfforts: ['low', 'medium', 'high'],
+      },
+      {
+        id: 'openai/o-default-on-with-none',
+        label: 'O Default On Explicit None',
+        supportedEfforts: ['none', 'low', 'medium', 'high'],
+      },
     ]);
+    expect(parseOpenRouterModelsPayload({ error: 'bad payload' })).toBeNull();
+    expect(parseOpenRouterModelsPayload({ data: [] })).toBeNull();
   });
 
   it('parses Gemini /v1beta/models and OpenAI /models, stripping models/ prefixes and skipping non-LLM endpoints', () => {
@@ -465,6 +537,13 @@ describe('discoverProviderCatalog & GET /api/providers/models', () => {
     );
     expect(calls.filter((c) => c.url.includes('/anthropic/v1/models'))).toHaveLength(2);
 
+    // Rotating CF_AI_GATEWAY_TOKEN misses the previous token digest's cache entry immediately.
+    await discoverProviderCatalog(
+      { ...env, CF_AI_GATEWAY_TOKEN: 'synthetic-ai-gateway-run-token-rotated-999' },
+      { fetchImpl: fakeFetch, now: t0 + 2_000 },
+    );
+    expect(calls.filter((c) => c.url.includes('/anthropic/v1/models'))).toHaveLength(3);
+
     // Invalid gateway route makes zero outbound network calls.
     const invalidCalls: string[] = [];
     const offline = await discoverProviderCatalog(
@@ -525,5 +604,91 @@ describe('discoverProviderCatalog & GET /api/providers/models', () => {
     expect(body.providers.openai.configured).toBe(true);
     expect(body.providers.openai.live).toBe(true);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses GET /api/providers/models via deploymentNotReadyResponse before touching sign-in, DO, or AI Gateway when deployment is not ready', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetchSpy = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    const notReadyEnv = { ...CLOUDFLARE_ENV, PARTICIPANT_TOKEN_SECRET: '' };
+    stubEnv(notReadyEnv);
+    installInvocation(baseEnv({ PARTICIPANT_TOKEN_SECRET: '' }), { kind: 'address', address: '203.0.113.42' });
+
+    const res = await modelsGET(new Request(`${ORIGIN}/api/providers/models`));
+    expect(res.status).toBe(503);
+    expect(workspace.calls).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('bounds upstream /models response bodies at 2 MiB, refuses empty/malformed 200 payloads without caching, and coalesces concurrent cold misses', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let mode: 'oversized-header' | 'oversized-stream' | 'empty-200' | 'coalesce' = 'oversized-header';
+    let releaseCoalesced: (() => void) | null = null;
+    let fetchCount = 0;
+
+    const fakeFetch: typeof fetch = vi.fn(async () => {
+      fetchCount += 1;
+      if (mode === 'oversized-header') {
+        return new Response('{"data":[{"id":"gpt-6.2-sol"}]}', {
+          status: 200,
+          headers: { 'content-length': String(CATALOG_MAX_RESPONSE_BYTES + 1) },
+        });
+      }
+      if (mode === 'oversized-stream') {
+        const bigChunk = new Uint8Array(CATALOG_MAX_RESPONSE_BYTES + 64).fill(0x61);
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bigChunk);
+            controller.close();
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      if (mode === 'empty-200') {
+        return new Response(JSON.stringify({ error: 'gateway soft error' }), { status: 200 });
+      }
+      await new Promise<void>((resolve) => {
+        releaseCoalesced = resolve;
+      });
+      return new Response(JSON.stringify({ data: [{ id: 'gpt-6.2-sol' }] }), { status: 200 });
+    });
+
+    const env = {
+      ...CLOUDFLARE_ENV,
+      ANTHROPIC_API_KEY: '',
+      GEMINI_API_KEY: '',
+      OPENROUTER_API_KEY: '',
+      OPENAI_API_KEY: 'sk-openai-bounded',
+    };
+    const t0 = 1_810_000_000_000;
+
+    // 1. Declared Content-Length > 2 MiB -> live: false, uncached.
+    const overHeader = await discoverProviderCatalog(env, { fetchImpl: fakeFetch, now: t0 });
+    expect(overHeader.providers.openai.live).toBe(false);
+    expect(fetchCount).toBe(1);
+
+    // 2. Streamed body > 2 MiB without Content-Length -> live: false, uncached.
+    mode = 'oversized-stream';
+    const overStream = await discoverProviderCatalog(env, { fetchImpl: fakeFetch, now: t0 + 100 });
+    expect(overStream.providers.openai.live).toBe(false);
+    expect(fetchCount).toBe(2);
+
+    // 3. HTTP 200 with missing/empty models array -> live: false, uncached!
+    mode = 'empty-200';
+    const empty200 = await discoverProviderCatalog(env, { fetchImpl: fakeFetch, now: t0 + 200 });
+    expect(empty200.providers.openai.live).toBe(false);
+    expect(fetchCount).toBe(3);
+
+    // 4. Concurrent cold misses coalesce into a single upstream fetch.
+    mode = 'coalesce';
+    const p1 = discoverProviderCatalog(env, { fetchImpl: fakeFetch, now: t0 + 300 });
+    const p2 = discoverProviderCatalog(env, { fetchImpl: fakeFetch, now: t0 + 300 });
+    await vi.waitFor(() => expect(releaseCoalesced).not.toBeNull());
+    expect(fetchCount).toBe(4);
+    releaseCoalesced!();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.providers.openai.live).toBe(true);
+    expect(r2.providers.openai.live).toBe(true);
+    expect(fetchCount).toBe(4);
   });
 });

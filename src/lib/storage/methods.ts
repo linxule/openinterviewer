@@ -234,9 +234,13 @@ export type SliceSaveReply = ResearcherReply<
  * `saveAnalysisProtocol`). Each compares only its own slice against `base`,
  * merges onto `current.protocol`, validates, and appends the next revision.
  * Deploy skew:
- * - New Worker -> Old DO: Old DO lacks these methods, so `durableObject.ts`
- *   maps missing-method errors deterministically to `unavailable`.
- * - Old Worker -> New DO: Old Worker continues calling `saveRevisionV8` / `saveRevision`.
+ * - New Worker -> New/Old DO: `saveInterviewProtocol` and `saveAnalysisProtocol` try `*V9` first; on
+ *   missing-method from an older DO, legacy-effort slices (`interview` in `'low' | 'medium'`, `analysis`
+ *   models all `'medium'`) fall back to unversioned `saveInterviewProtocol` / `saveAnalysisProtocol`
+ *   while non-legacy efforts fail closed with `unavailable`.
+ * - Old Worker -> New DO: Unversioned `saveInterviewProtocol` and `saveAnalysisProtocol` strip unknown
+ *   model `effort` fields and fail closed with `unavailable` if the current revision's target slice holds
+ *   non-legacy V9 efforts.
  */
 export type SaveStudyFramingInput = {
   actor: Actor;
@@ -271,14 +275,14 @@ export type SaveAnalysisProtocolReply = SliceSaveReply;
 /**
  * Creating a study is saving its first version (`expectedRevision: 0`) in a project.
  * Deploy skew:
- * - New Worker -> New/Old DO: `saveRevision` tries `saveRevisionV8` first so a New DO can both enable
- *   6.6 fields (`interviewerVoice`, `voice: 'provider'`, HTML `observeInteractions`) and intentionally turn
- *   them back off. When `saveRevisionV8` is missing (Old 6.4/6.5 DO), saves carrying 6.6 fields fail closed
- *   with `unavailable`, remaining saves with `protocol.stimulus` fall back to `saveRevisionV7` (failing
- *   closed on Old 6.3 DO), and all other saves fall back to `saveRevision`.
- * - Old Worker -> New DO: Old Worker calls `saveRevision` or `saveRevisionV7` without 6.6 fields; New DO
- *   accepts them when the current revision has no 6.6 fields and returns `unavailable` if it does so an Old
- *   Worker cannot silently strip them.
+ * - New Worker -> New/Old DO: `saveRevision` tries `saveRevisionV9` first so a New DO can set, update, and
+ *   clear non-legacy thinking efforts (`conversationReasoning` outside `'low' | 'medium'`, non-`medium`
+ *   analysis `models.*.effort`). On missing-method, saves carrying non-legacy V9 efforts fail closed with
+ *   `unavailable`; legacy-effort saves fall back to `saveRevisionV8` (failing closed on Old 6.4/6.5 DO if
+ *   6.6 fields are present), then `saveRevisionV7` for stimulus studies, then `saveRevision`.
+ * - Old Worker -> New DO: `saveRevision` and `saveRevisionV7` fail closed with `unavailable` when the current
+ *   revision holds 6.6 or V9 fields; `saveRevisionV8` fails closed with `unavailable` when the current
+ *   revision holds V9 fields.
  */
 export type SaveRevisionInput = { actor: Actor; studyId: string; protocol: Protocol; idempotencyKey: string; now: number } & (
   | { expectedRevision: 0; projectId: string }
@@ -603,7 +607,7 @@ export type RunInput =
       readingModel?: ModelChoice;
     };
 
-export type ClaimRunInput = RunFence & { supportsGroups?: true };
+export type ClaimRunInput = RunFence & { supportsGroups?: true; supportsEffort?: true };
 export type ClaimRunReply = Reply<
   | { status: 'claimed'; input: RunInput; leaseExpiresAt: number; replayed: boolean }
   | { status: 'busy' }

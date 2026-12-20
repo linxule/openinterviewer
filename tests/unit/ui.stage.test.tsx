@@ -34,7 +34,8 @@ describe('Stage', () => {
 
     const changeButton = within(region).getByRole('button', { name: 'Change Interview guide' });
     expect(changeButton).toHaveAttribute('aria-expanded', 'false');
-    expect(changeButton).toHaveAttribute('aria-controls', 'guide-body');
+    expect(changeButton).not.toHaveAttribute('aria-controls');
+    expect(changeButton).toHaveAttribute('data-stage-trigger', 'open');
 
     fireEvent.click(changeButton);
     const heading = within(region).getByRole('heading', { level: 2, name: '1. Interview guide' });

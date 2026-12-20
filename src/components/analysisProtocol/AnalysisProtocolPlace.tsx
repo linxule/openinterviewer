@@ -1606,17 +1606,19 @@ function CodebookStageContent({
     emit(next, [...keys]);
   };
 
-  const addBlankCode = () => {
+  const addBlankCode = (afterIndex?: number) => {
     clearOutcome();
-    const newIndex = codebook.length;
+    const insertAt = afterIndex === undefined ? codebook.length : afterIndex + 1;
     const newCode: Code = {
       id: crypto.randomUUID(),
       label: '',
       addedBy: personId,
     };
-    focusCode({ kind: 'label', index: newIndex });
-    emit([...codebook, newCode], [...keys, mintCodeRowKey()]);
-    onActiveIndex(newIndex);
+    const next = [...codebook.slice(0, insertAt), newCode, ...codebook.slice(insertAt)];
+    const nextKeys = [...keys.slice(0, insertAt), mintCodeRowKey(), ...keys.slice(insertAt)];
+    focusCode({ kind: 'label', index: insertAt });
+    emit(next, nextKeys);
+    onActiveIndex(insertAt);
   };
 
   const parsedPaste = useMemo(() => parseStarterCodes(pasteText), [pasteText]);
@@ -1728,7 +1730,7 @@ function CodebookStageContent({
                                   && !event.nativeEvent.isComposing
                                 ) {
                                   event.preventDefault();
-                                  addBlankCode();
+                                  addBlankCode(index);
                                 }
                               }}
                               className="min-h-11 md:min-h-9"
@@ -1816,7 +1818,7 @@ function CodebookStageContent({
       {canEdit ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <Button ref={addCodeButtonRef} variant="text" onClick={addBlankCode}>
+            <Button ref={addCodeButtonRef} variant="text" onClick={() => addBlankCode()}>
               {S.codebook.add}
             </Button>
             {!pasteOpen ? (

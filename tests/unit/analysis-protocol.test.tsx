@@ -898,6 +898,28 @@ describe('Analysis protocol place', () => {
     const codebookStage = document.getElementById('codebook')!;
     fireEvent.click(within(codebookStage).getByRole('button', { name: '+ Add code' }));
     const onlyInput = within(codebookStage).getByLabelText('Code name') as HTMLInputElement;
+    fireEvent.change(onlyInput, { target: { value: 'First code' } });
+
+    // Append a second code with "+ Add code", then press Enter on row 0 to insert at index 1.
+    fireEvent.click(within(codebookStage).getByRole('button', { name: '+ Add code' }));
+    let codeInputs = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(codeInputs).toHaveLength(2);
+    fireEvent.change(codeInputs[1], { target: { value: 'Third code' } });
+
+    codeInputs[0].focus();
+    fireEvent.keyDown(codeInputs[0], { key: 'Enter' });
+    codeInputs = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    expect(codeInputs).toHaveLength(3);
+    expect(codeInputs.map((el) => el.value)).toEqual(['First code', '', 'Third code']);
+    expect(document.activeElement).toBe(codeInputs[1]);
+
+    // Clean up back to 1 code so the existing last-code removal -> Undo focus assertion runs cleanly.
+    fireEvent.click(within(codebookStage).getByRole('button', { name: /Remove, code 2/i }));
+    codeInputs = within(codebookStage).getAllByLabelText('Code name') as HTMLInputElement[];
+    fireEvent.focus(codeInputs[1]);
+    fireEvent.click(within(codebookStage).getByRole('button', { name: /Remove, “Third code”/i }));
+    const remainingInput = within(codebookStage).getByLabelText('Code name') as HTMLInputElement;
+    fireEvent.focus(remainingInput);
     expect(document.activeElement).toBe(onlyInput);
     fireEvent.change(onlyInput, { target: { value: 'Sole code' } });
     fireEvent.click(within(codebookStage).getByRole('button', { name: 'Remove, “Sole code”' }));

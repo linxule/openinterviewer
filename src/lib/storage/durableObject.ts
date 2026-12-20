@@ -415,28 +415,38 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     return call(method, sent, lost, acceptMethod(method, input));
   }
 
-  async function sendV8<N extends MethodName>(method: N, rpcMethod: string, input: MethodInput<N>): Promise<MethodReply<N>> {
+  async function tryRpc<N extends MethodName>(
+    method: N,
+    rpcMethod: string,
+    input: MethodInput<N>,
+  ): Promise<{ handled: true; reply: MethodReply<N> } | { handled: false }> {
     let sent: unknown = input;
-    const budget = (input as { budget?: Methods.Budget }).budget;
+    const budget = input !== null && typeof input === 'object' ? (input as { budget?: Methods.Budget }).budget : undefined;
     if (budget) {
       try {
         sent = { ...input, budget: await salted(budget) };
       } catch {
-        return unavailable as MethodReply<N>;
+        return { handled: true, reply: unavailable as MethodReply<N> };
       }
     }
     const lost = (METHOD_WRITES[method] ? ambiguous : unavailable) as MethodReply<N>;
     let result: unknown;
     try {
       const target = openStub();
-      if (typeof target[rpcMethod] !== 'function') return unavailable as MethodReply<N>;
+      if (typeof target[rpcMethod] !== 'function') return { handled: false };
       result = await target[rpcMethod](sent);
     } catch (error) {
-      return (isMissingRpcMethod(error, rpcMethod) ? unavailable : lost) as MethodReply<N>;
+      if (isMissingRpcMethod(error, rpcMethod)) return { handled: false };
+      return { handled: true, reply: lost };
     }
-    if (acceptMethod(method, input)(result)) return result as MethodReply<N>;
+    if (acceptMethod(method, input)(result)) return { handled: true, reply: result as MethodReply<N> };
     logRequestEvent({ event: 'workspace.store', operation: rpcMethod, reason: 'unknown-outcome' });
-    return lost;
+    return { handled: true, reply: lost };
+  }
+
+  async function sendV8<N extends MethodName>(method: N, rpcMethod: string, input: MethodInput<N>): Promise<MethodReply<N>> {
+    const tried = await tryRpc(method, rpcMethod, input);
+    return tried.handled ? tried.reply : (unavailable as MethodReply<N>);
   }
 
   const each = Object.fromEntries(
@@ -464,8 +474,57 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
 
     createStudy: (input) => sendV8('createStudy', 'createStudy', input),
     saveStudyFraming: (input) => sendV8('saveStudyFraming', 'saveStudyFraming', input),
-    saveInterviewProtocol: (input) => sendV8('saveInterviewProtocol', 'saveInterviewProtocol', input),
-    saveAnalysisProtocol: (input) => sendV8('saveAnalysisProtocol', 'saveAnalysisProtocol', input),
+
+    async saveInterviewProtocol(input) {
+      const v9 = await tryRpc('saveInterviewProtocol', 'saveInterviewProtocolV9', input);
+      if (v9.handled) return v9.reply;
+      const slice =
+        input !== null
+        && typeof input === 'object'
+        && input.interview !== null
+        && typeof input.interview === 'object'
+          ? input.interview
+          : null;
+      const modelEffort =
+        slice !== null && slice.model !== null && typeof slice.model === 'object'
+          ? (slice.model as { effort?: unknown }).effort
+          : undefined;
+      const reasoning = slice?.conversationReasoning;
+      const needsV9 =
+        slice !== null
+        && (
+          (reasoning !== undefined && reasoning !== 'low' && reasoning !== 'medium')
+          || (modelEffort !== undefined
+            && (
+              (modelEffort !== 'low' && modelEffort !== 'medium')
+              || (reasoning !== undefined && modelEffort !== reasoning)
+              || reasoning === undefined
+            ))
+        );
+      if (needsV9) return unavailable;
+      return sendV8('saveInterviewProtocol', 'saveInterviewProtocol', input);
+    },
+
+    async saveAnalysisProtocol(input) {
+      const v9 = await tryRpc('saveAnalysisProtocol', 'saveAnalysisProtocolV9', input);
+      if (v9.handled) return v9.reply;
+      const models =
+        input !== null
+        && typeof input === 'object'
+        && input.analysis !== null
+        && typeof input.analysis === 'object'
+        && input.analysis.models !== null
+        && typeof input.analysis.models === 'object'
+          ? (input.analysis.models as unknown as Record<string, { effort?: unknown }>)
+          : null;
+      const needsV9 =
+        models !== null
+        && (['reading', 'crossCase', 'explore'] as const).some(
+          (job) => models[job]?.effort !== undefined && models[job]?.effort !== 'medium',
+        );
+      if (needsV9) return unavailable;
+      return sendV8('saveAnalysisProtocol', 'saveAnalysisProtocol', input);
+    },
 
     async listInterviews(input) {
       const reply = await send('listInterviews', input);
@@ -503,11 +562,36 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     },
 
     async requestReading(input) {
-      return input.model !== undefined ? sendV8('requestReading', 'requestReadingV8', input) : send('requestReading', input);
+      const v9 = await tryRpc('requestReading', 'requestReadingV9', input);
+      if (v9.handled) return v9.reply;
+      const model =
+        input !== null && typeof input === 'object' && input.model !== null && typeof input.model === 'object'
+          ? input.model
+          : undefined;
+      if (model?.effort !== undefined && model.effort !== 'medium') {
+        return unavailable;
+      }
+      return input?.model !== undefined ? sendV8('requestReading', 'requestReadingV8', input) : send('requestReading', input);
     },
 
     async requestCrossCase(input) {
-      if (input.groups !== undefined || input.readingModel !== undefined || input.model !== undefined) {
+      const v9 = await tryRpc('requestCrossCase', 'requestCrossCaseV9', input);
+      if (v9.handled) return v9.reply;
+      const model =
+        input !== null && typeof input === 'object' && input.model !== null && typeof input.model === 'object'
+          ? input.model
+          : undefined;
+      const readingModel =
+        input !== null && typeof input === 'object' && input.readingModel !== null && typeof input.readingModel === 'object'
+          ? input.readingModel
+          : undefined;
+      if (
+        (model?.effort !== undefined && model.effort !== 'medium')
+        || (readingModel?.effort !== undefined && readingModel.effort !== 'medium')
+      ) {
+        return unavailable;
+      }
+      if (input?.groups !== undefined || input?.readingModel !== undefined || input?.model !== undefined) {
         return sendV8('requestCrossCase', 'requestCrossCaseV8', input);
       }
       return send('requestCrossCase', input);
@@ -521,20 +605,17 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         && typeof input.protocol === 'object'
           ? input.protocol
           : null;
-      // Deploy skew (New Worker -> Old 6.4/6.5 DO): saves carrying 6.6 protocol features
-      // (`interviewerVoice` other than `'off'`, `voice: 'provider'`, or HTML `observeInteractions: true`)
-      // require `saveRevisionV8` so an older DO fails closed with `unavailable` instead of
-      // silently stripping fields or rejecting `'provider'` voice.
-      // Against a New 6.6 DO, even saves without V8 fields try `saveRevisionV8` first so a
-      // researcher can intentionally turn V8 fields back off (a 6.6 DO rejects `saveRevision`/
-      // `saveRevisionV7` whenever the current revision holds V8 fields); only a missing-method
-      // error on `saveRevisionV8` falls back cleanly to `saveRevisionV7` / `saveRevision`.
+      // Deploy skew (New Worker -> Old DO): saves carrying non-legacy V9 thinking efforts
+      // require `saveRevisionV9` (failing closed with `unavailable` when missing); saves
+      // carrying 6.6 fields (`interviewerVoice !== 'off'`, `voice: 'provider'`, or HTML
+      // `observeInteractions: true`) require at least `saveRevisionV8`. Newer writers are
+      // always attempted first so a New DO can intentionally turn V9/V8 fields back off.
       const modelsRecord =
         protocol !== null && protocol.models !== null && typeof protocol.models === 'object'
           ? (protocol.models as unknown as Record<string, { effort?: unknown }>)
           : null;
       const interviewModelEffort = modelsRecord?.interview?.effort;
-      const nonLegacyEffort =
+      const needsV9 =
         protocol !== null
         && (
           (protocol.conversationReasoning !== undefined
@@ -554,7 +635,6 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         && (
           (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off')
           || protocol.voice === 'provider'
-          || nonLegacyEffort
           || (
             protocol.stimulus !== undefined
             && protocol.stimulus !== null
@@ -574,19 +654,14 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
         && protocol.stimulus !== undefined
         && protocol.stimulus !== null;
 
-      try {
-        const target = openStub();
-        if (typeof target.saveRevisionV8 === 'function') {
-          const result = await target.saveRevisionV8(input);
-          if (acceptMethod('saveRevision', input)(result)) return result as MethodReply<'saveRevision'>;
-          logRequestEvent({ event: 'workspace.store', operation: 'saveRevisionV8', reason: 'unknown-outcome' });
-          return ambiguous;
-        }
-      } catch (error) {
-        if (!isMissingRpcMethod(error, 'saveRevisionV8')) return ambiguous;
-      }
+      const v9 = await tryRpc('saveRevision', 'saveRevisionV9', input);
+      if (v9.handled) return v9.reply;
+      if (needsV9) return unavailable;
 
+      const v8 = await tryRpc('saveRevision', 'saveRevisionV8', input);
+      if (v8.handled) return v8.reply;
       if (needsV8) return unavailable;
+
       if (hasStimulus) return sendV8('saveRevision', 'saveRevisionV7', input);
       return send('saveRevision', input);
     },

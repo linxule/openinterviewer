@@ -175,8 +175,8 @@ export function Stage({
                     ref={changeRef}
                     type="button"
                     variant="text"
+                    data-stage-trigger="open"
                     aria-expanded={false}
-                    aria-controls={bodyId}
                     aria-label={namedAction(changeLabel, title)}
                     onClick={handleOpen}
                   >

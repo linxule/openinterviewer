@@ -32,6 +32,8 @@ export interface BlockListProps<T> {
   }) => ReactNode;
   /** Moves a row to another section in one action; the parent places it there. */
   transfer?: { label: string; onTransfer: (index: number) => void };
+  /** Schedules synchronous focus when transferring the sole remaining item empties this list. */
+  onEmptyFocus?: () => void;
   /** False when the list must keep the rows it has, such as a study's last language. */
   canRemove?: boolean;
   /** Keep row controls visible on every row (for non-input rows such as offered languages). */
@@ -76,6 +78,7 @@ export function BlockList<T>({
   renderEditor,
   renderControls,
   transfer,
+  onEmptyFocus,
   canRemove = true,
   alwaysShowControls = false,
 }: BlockListProps<T>) {
@@ -279,6 +282,7 @@ export function BlockList<T>({
                               focusNext({ kind: 'entry', index: nextIdx });
                             } else {
                               setFocusedIndex(null);
+                              onEmptyFocus?.();
                             }
                             transfer.onTransfer(index);
                           }}

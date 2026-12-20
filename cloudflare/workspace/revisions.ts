@@ -4,6 +4,7 @@
 // rolls that transaction back.
 
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../../src/lib/backup/format';
 import { isInterviewLanguage } from '../../src/lib/i18n/languages';
 import { isGround, nextGround, studyGround } from '../../src/lib/protocol/ground';
 import { projectProtocol } from '../../src/lib/protocol/project';
@@ -18,9 +19,13 @@ import {
   extractAnalysisProtocol,
   extractInterviewProtocol,
   extractStudyFraming,
+  legacyCanonicalAnalysisProtocolJson,
+  legacyCanonicalInterviewProtocolJson,
   sameInterviewProtocol,
   sameRenderedConsentPages,
   sameStudyFraming,
+  type AnalysisProtocolSlice,
+  type InterviewProtocolSlice,
 } from '../../src/lib/protocol/slices';
 import { startingProtocol } from '../../src/lib/protocol/startingTexts';
 import { serializedBytes, utf8Bytes } from '../../src/lib/byteSize';
@@ -37,6 +42,7 @@ import { peopleByIds } from './names';
 import {
   insertRevision,
   isFenced,
+  isPlainObject,
   isRevision,
   isSafeTime,
   readStoredRevision,
@@ -180,42 +186,49 @@ function advance(ws: WorkspaceContext, revision: StudyRevision): void {
   bumpMutationSeq(ws.sql, revision.createdAt);
 }
 
-/** Fields a writer before 6.6/6.10 does not know and would silently strip or refuse on full replacement. */
+/** 6.6 fields a writer before 6.6 (`saveRevision` / `saveRevisionV7`) does not know. */
 function hasV8Fields(protocol: Protocol): boolean {
-  const nonLegacyConversation =
-    protocol.conversationReasoning !== 'low' && protocol.conversationReasoning !== 'medium';
-  const nonLegacyInterviewEffort =
-    protocol.models.interview.effort !== undefined
-    && (
-      protocol.models.interview.effort !== protocol.conversationReasoning
-      || (protocol.models.interview.effort !== 'low' && protocol.models.interview.effort !== 'medium')
-    );
-  const nonLegacyAnalysisEffort = (['reading', 'crossCase', 'explore'] as const).some(
-    (job) => protocol.models[job].effort !== undefined && protocol.models[job].effort !== 'medium',
-  );
   return (
     protocol.voice === 'provider'
     || (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off')
     || (protocol.stimulus?.source.kind === 'html' && protocol.stimulus.source.observeInteractions === true)
-    || nonLegacyConversation
-    || nonLegacyInterviewEffort
-    || nonLegacyAnalysisEffort
   );
+}
+
+function hasNonLegacyInterviewEffort(protocol: Protocol): boolean {
+  const conv = protocol.conversationReasoning;
+  const modelEffort = protocol.models.interview.effort;
+  return (
+    (conv !== 'low' && conv !== 'medium')
+    || (modelEffort !== undefined
+      && (modelEffort !== conv || (modelEffort !== 'low' && modelEffort !== 'medium')))
+  );
+}
+
+function hasNonLegacyAnalysisEffort(protocol: Protocol): boolean {
+  return (['reading', 'crossCase', 'explore'] as const).some(
+    (job) => protocol.models[job].effort !== undefined && protocol.models[job].effort !== 'medium',
+  );
+}
+
+/** Non-legacy thinking efforts a writer before V9 (`saveRevision` / `V7` / `V8`) does not know. */
+function hasV9Fields(protocol: Protocol): boolean {
+  return hasNonLegacyInterviewEffort(protocol) || hasNonLegacyAnalysisEffort(protocol);
 }
 
 /**
  * A version is saved against the one the editor started from: a save from an
  * older one stores nothing and gets the current version back, with its author.
  * A repeat of a save under its key is answered from the version it wrote.
- * Legacy `saveRevision` (and `saveRevisionV7`) holds a writer that cannot carry
- * 6.6 fields off a current version that has them; only `saveRevisionV8` replaces
- * such a version, including intentionally turning its 6.6 fields off.
+ * Legacy `saveRevision` / `saveRevisionV7` holds a writer when the current
+ * version carries 6.6 or V9 fields; `saveRevisionV8` holds a writer when the
+ * current version carries V9 fields; `saveRevisionV9` replaces any version.
  */
 const saveRevisionStep = (
   ws: WorkspaceContext,
   grant: Granted,
   input: Methods.SaveRevisionInput,
-  fullReplacementV8: boolean,
+  writerLevel: 'v7' | 'v8' | 'v9',
 ): ObjectReply<'saveRevision'> => {
   const { studyId, expectedRevision, idempotencyKey, now } = input;
   // A first version is authorized in the project it names, so it is written there and nowhere else.
@@ -238,12 +251,18 @@ const saveRevisionStep = (
   }
   const author = grantee(grant).id;
   const { sql } = ws;
-  const protocolJson = JSON.stringify(validated.protocol);
   const revision = expectedRevision + 1;
   const found = readStudyWithCurrent(ws, studyId);
   // An id already used in another project says nothing of the study there, a repeated save included.
   if (found?.current && projectId !== null && found.study.projectId !== projectId) return notFound;
-  if (!fullReplacementV8 && found?.current && hasV8Fields(found.current.protocol)) return { status: 'unavailable' };
+  if (found?.current) {
+    if (writerLevel === 'v7' && (hasV8Fields(found.current.protocol) || hasV9Fields(found.current.protocol))) {
+      return { status: 'unavailable' };
+    }
+    if (writerLevel === 'v8' && hasV9Fields(found.current.protocol)) {
+      return { status: 'unavailable' };
+    }
+  }
 
   const receiptKey = `${studyId}:${idempotencyKey}`;
   const receipt = sql
@@ -259,7 +278,17 @@ const saveRevisionStep = (
     const written = receipt.disposition === 'saved' && receipt.fingerprint === String(revision)
       ? sql.exec<{ protocol_json: string }>(`SELECT protocol_json FROM study_revisions WHERE study_id = ? AND revision = ?`, studyId, revision).toArray()[0]
       : undefined;
-    return written?.protocol_json === protocolJson ? { status: 'saved', revision } : { status: 'key-reused' };
+    if (written) {
+      try {
+        const storedProjected = projectProtocol(JSON.parse(written.protocol_json) as object);
+        if (canonicalJson(storedProjected) === canonicalJson(validated.protocol)) {
+          return { status: 'saved', revision };
+        }
+      } catch {
+        // Malformed stored JSON falls through to key-reused.
+      }
+    }
+    return { status: 'key-reused' };
   }
 
   if (found?.current && found.study.revision !== expectedRevision) {
@@ -477,6 +506,10 @@ function saveProtocolSlice<S>(
   canonicalSliceJson: (slice: S) => string | null,
   extractSlice: (protocol: Protocol) => S,
   applySlice: (protocol: Protocol, slice: S) => Protocol,
+  options?: {
+    holdIfCurrent?: (protocol: Protocol) => boolean;
+    legacyCanonicalSliceJson?: (slice: S) => string | null;
+  },
 ): ObjectReply<'saveStudyFraming'> {
   const baseJson = canonicalSliceJson(base);
   const submittedJson = canonicalSliceJson(submitted);
@@ -492,9 +525,12 @@ function saveProtocolSlice<S>(
 
   const found = readStudyWithCurrent(ws, studyId);
   if (!found?.current || isFenced(ws, 'study', studyId, now)) return notFound;
+  if (options?.holdIfCurrent?.(found.current.protocol)) return { status: 'unavailable' };
 
   const { sql } = ws;
   const sliceDigest = sha256Utf8(submittedJson);
+  const legacyJson = options?.legacyCanonicalSliceJson ? options.legacyCanonicalSliceJson(submitted) : null;
+  const legacyDigest = legacyJson !== null ? sha256Utf8(legacyJson) : null;
   const receiptKey = `${studyId}:${idempotencyKey}`;
   const receipt = readSaveReceipt(sql, studyId, receiptKey, idempotencyKey);
   if (receipt && receipt.expires_at > now) {
@@ -504,7 +540,7 @@ function saveProtocolSlice<S>(
       const colon = rest.indexOf(':');
       const revNum = colon > 0 ? Number(rest.slice(0, colon)) : NaN;
       const storedDigest = colon > 0 ? rest.slice(colon + 1) : '';
-      if (isRevision(revNum) && storedDigest === sliceDigest) {
+      if (isRevision(revNum) && (storedDigest === sliceDigest || (legacyDigest !== null && storedDigest === legacyDigest))) {
         return {
           status: 'saved',
           revision: revNum,
@@ -550,6 +586,37 @@ function saveProtocolSlice<S>(
   return { status: 'saved', revision, current: nextRevision, people: namedIn(ws, nextRevision) };
 }
 
+function projectLegacyInterviewSlice(raw: unknown): InterviewProtocolSlice | null {
+  if (!isPlainObject(raw) || !isPlainObject(raw.model)) return null;
+  if (raw.conversationReasoning !== 'low' && raw.conversationReasoning !== 'medium') return null;
+  return {
+    ...(raw as unknown as InterviewProtocolSlice),
+    model: {
+      provider: raw.model.provider as ModelChoice['provider'],
+      model: raw.model.model as string,
+    },
+    conversationReasoning: raw.conversationReasoning,
+  };
+}
+
+function projectLegacyAnalysisSlice(raw: unknown): AnalysisProtocolSlice | null {
+  if (!isPlainObject(raw) || !isPlainObject(raw.models)) return null;
+  const jobs = ['reading', 'crossCase', 'explore'] as const;
+  const models: Record<string, unknown> = {};
+  for (const job of jobs) {
+    const choice = raw.models[job];
+    if (!isPlainObject(choice)) return null;
+    models[job] = {
+      provider: choice.provider,
+      model: choice.model,
+    };
+  }
+  return {
+    ...(raw as unknown as AnalysisProtocolSlice),
+    models: models as AnalysisProtocolSlice['models'],
+  };
+}
+
 export const saveStudyFraming: ResearcherStep<'saveStudyFraming'> = (ws, grant, input) =>
   saveProtocolSlice(
     ws,
@@ -565,7 +632,30 @@ export const saveStudyFraming: ResearcherStep<'saveStudyFraming'> = (ws, grant, 
     applyStudyFraming,
   );
 
-export const saveInterviewProtocol: ResearcherStep<'saveInterviewProtocol'> = (ws, grant, input) =>
+export const saveInterviewProtocol: ResearcherStep<'saveInterviewProtocol'> = (ws, grant, input) => {
+  const base = projectLegacyInterviewSlice(input.base);
+  const submitted = projectLegacyInterviewSlice(input.interview);
+  if (!base || !submitted) return invalid;
+  return saveProtocolSlice(
+    ws,
+    grant,
+    'interview',
+    input.studyId,
+    base,
+    submitted,
+    input.idempotencyKey,
+    input.now,
+    canonicalInterviewProtocolJson,
+    extractInterviewProtocol,
+    applyInterviewProtocol,
+    {
+      holdIfCurrent: hasNonLegacyInterviewEffort,
+      legacyCanonicalSliceJson: legacyCanonicalInterviewProtocolJson,
+    },
+  );
+};
+
+export const saveInterviewProtocolV9: ResearcherStep<'saveInterviewProtocol'> = (ws, grant, input) =>
   saveProtocolSlice(
     ws,
     grant,
@@ -578,9 +668,35 @@ export const saveInterviewProtocol: ResearcherStep<'saveInterviewProtocol'> = (w
     canonicalInterviewProtocolJson,
     extractInterviewProtocol,
     applyInterviewProtocol,
+    {
+      legacyCanonicalSliceJson: legacyCanonicalInterviewProtocolJson,
+    },
   );
 
-export const saveAnalysisProtocol: ResearcherStep<'saveAnalysisProtocol'> = (ws, grant, input) =>
+export const saveAnalysisProtocol: ResearcherStep<'saveAnalysisProtocol'> = (ws, grant, input) => {
+  const base = projectLegacyAnalysisSlice(input.base);
+  const submitted = projectLegacyAnalysisSlice(input.analysis);
+  if (!base || !submitted) return invalid;
+  return saveProtocolSlice(
+    ws,
+    grant,
+    'analysis',
+    input.studyId,
+    base,
+    submitted,
+    input.idempotencyKey,
+    input.now,
+    canonicalAnalysisProtocolJson,
+    extractAnalysisProtocol,
+    applyAnalysisProtocol,
+    {
+      holdIfCurrent: hasNonLegacyAnalysisEffort,
+      legacyCanonicalSliceJson: legacyCanonicalAnalysisProtocolJson,
+    },
+  );
+};
+
+export const saveAnalysisProtocolV9: ResearcherStep<'saveAnalysisProtocol'> = (ws, grant, input) =>
   saveProtocolSlice(
     ws,
     grant,
@@ -593,10 +709,14 @@ export const saveAnalysisProtocol: ResearcherStep<'saveAnalysisProtocol'> = (ws,
     canonicalAnalysisProtocolJson,
     extractAnalysisProtocol,
     applyAnalysisProtocol,
+    {
+      legacyCanonicalSliceJson: legacyCanonicalAnalysisProtocolJson,
+    },
   );
 
-export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, false);
-export const saveRevisionV8: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, true);
+export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, 'v7');
+export const saveRevisionV8: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, 'v8');
+export const saveRevisionV9: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, 'v9');
 
 export const putStudyStimulus: ResearcherStep<'putStudyStimulus'> = (ws, grant, input) => {
   if (

@@ -101,12 +101,24 @@ export function scriptedWorkspace(options: { onCall?: (method: string) => void }
   const handlers: RpcHandlers = {};
   const jurisdictions: string[] = [];
 
+  const missingMethodFallbacks: Readonly<Partial<Record<WorkspaceRpc, ReadonlyArray<WorkspaceRpc>>>> = {
+    saveRevisionV9: ['saveRevisionV8', 'saveRevisionV7', 'saveRevision'],
+    saveRevisionV8: ['saveRevisionV7', 'saveRevision'],
+    saveInterviewProtocolV9: ['saveInterviewProtocol'],
+    saveAnalysisProtocolV9: ['saveAnalysisProtocol'],
+    requestReadingV9: ['requestReadingV8', 'requestReading'],
+    requestReadingV8: ['requestReading'],
+    requestCrossCaseV9: ['requestCrossCaseV8', 'requestCrossCase'],
+    requestCrossCaseV8: ['requestCrossCase'],
+  };
+
   const stub = new Proxy({}, {
     get(_target, property) {
       if (typeof property !== 'string' || property === 'then') return undefined;
-      if (property === 'saveRevisionV8' && !handlers.saveRevisionV8 && (handlers.saveRevision || handlers.saveRevisionV7)) {
+      const fallbacks = missingMethodFallbacks[property as WorkspaceRpc];
+      if (fallbacks && !handlers[property as WorkspaceRpc] && fallbacks.some((legacy) => Boolean(handlers[legacy]))) {
         return async () => {
-          throw new TypeError('saveRevisionV8 is not a function');
+          throw new TypeError(`${property} is not a function`);
         };
       }
       return async (input?: Record<string, unknown>) => {

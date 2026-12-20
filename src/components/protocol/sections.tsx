@@ -429,9 +429,11 @@ function GuideItemEditor({
 export function GuideSection({ draft, change, canEdit, consentLanguage }: Common & { consentLanguage: InterviewLanguage }) {
   const announce = useAnnounce();
   const rootRef = useRef<HTMLDivElement>(null);
+  const addQuestionRef = useRef<HTMLButtonElement>(null);
   const focusItem = useFocusNext<string>((itemId) =>
     rootRef.current?.querySelector<HTMLElement>(`[data-item-input="${itemId}"]`),
   );
+  const focusEmptyGuide = useFocusNext<true>(() => addQuestionRef.current);
 
   const addPlaced = (item: GuideItem, placement: GuideInsertPlacement) => {
     focusItem(item.id);
@@ -504,11 +506,12 @@ export function GuideSection({ draft, change, canEdit, consentLanguage }: Common
           ) : null
         }
         transfer={{ label: S.guide.toConsent, onTransfer: toConsent }}
+        onEmptyFocus={() => focusEmptyGuide(true)}
       />
       {canEdit ? (
         <div className="space-y-3 pt-1">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <Button variant="quiet" onClick={() => addPrompt('question', 'before-closing')}>
+            <Button ref={addQuestionRef} variant="quiet" onClick={() => addPrompt('question', 'before-closing')}>
               {S.guide.addQuestion}
             </Button>
             <Button variant="quiet" onClick={() => addPrompt('aspect', 'before-closing')}>
@@ -840,11 +843,13 @@ export function ConsentSection({ draft, change, canEdit, language, setLanguage }
 }) {
   const announce = useAnnounce();
   const rootRef = useRef<HTMLElement>(null);
+  const addConsentRef = useRef<HTMLButtonElement>(null);
   const { consent } = draft;
   const tag = LANGUAGE_TAGS[language];
   const focusClause = useFocusNext<number>((index) =>
     rootRef.current?.querySelector<HTMLElement>(`[data-item-input="consent-${index}"]`),
   );
+  const focusEmptyConsent = useFocusNext<true>(() => addConsentRef.current);
 
   const addBlock = (text: LocalizedText) => {
     const targetIndex = consent.blocks.length;
@@ -921,11 +926,12 @@ export function ConsentSection({ draft, change, canEdit, language, setLanguage }
           />
         )}
         transfer={{ label: S.consent.toGuide, onTransfer: toGuide }}
+        onEmptyFocus={() => focusEmptyConsent(true)}
       />
       {canEdit ? (
         <div className="space-y-3 pt-1">
           <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
-            <Button variant="quiet" onClick={() => addBlock({})}>
+            <Button ref={addConsentRef} variant="quiet" onClick={() => addBlock({})}>
               {S.consent.add}
             </Button>
             <Select

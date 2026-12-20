@@ -4,12 +4,17 @@ import { StructuredProvider, type WireRequest } from './shared';
 import type { ReasoningEffort } from './effort';
 export { claudeOutputSchema } from './wireSchema';
 
-/** The reasoning members of a Messages request: adaptive thinking, its text omitted, at `effort` (`'none'` omits thinking). */
-function reasoningMembers(effort: ReasoningEffort) {
-  if (effort === 'none') return {};
+/** The reasoning members of a Messages request: adaptive thinking, its text omitted, at `effort` (`'none'` disables thinking). */
+function reasoningMembers(effort: ReasoningEffort):
+  | { thinking: { type: 'disabled' }; output_config?: undefined }
+  | {
+      thinking: { type: 'adaptive'; display: 'omitted' };
+      output_config: { effort: Exclude<ReasoningEffort, 'none' | 'minimal'> };
+    } {
+  if (effort === 'none') return { thinking: { type: 'disabled' } };
   const claudeEffort = effort === 'minimal' ? 'low' : effort;
   return {
-    thinking: { type: 'adaptive' as const, display: 'omitted' as const },
+    thinking: { type: 'adaptive', display: 'omitted' },
     output_config: { effort: claudeEffort },
   };
 }

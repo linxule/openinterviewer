@@ -28,6 +28,15 @@ import { CODE, OTHER_CODE, STUDY, seedInterview, seedWorkspace } from './marksFi
 import { EDITOR, OWNER, READER, ROOT, asPerson } from './peopleFixtures';
 import { createDurableWorkspaceMethods, createDurableWorkspaceStore } from '../../src/lib/storage/durableObject';
 import { askWholeTranscripts, generateFollowupFromComparison, listTranscriptQuestions } from '../../src/lib/reading/studyActions';
+import {
+  buildExportV2Readme,
+  buildStudyExportContext,
+  buildStudyMetadataObject,
+  projectExportInterview,
+  readingsV2CsvHeader,
+  readingsV2CsvRows,
+} from '../../src/lib/export/v6';
+import { readStudyExport } from '../../src/lib/mcp/export';
 
 let queue: QueueCapture;
 
@@ -1909,7 +1918,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     const read0 = await stub.readStudy({ actor: EDITOR, studyId: STUDY });
     if (read0.status !== 'found') throw new Error(read0.status);
     const apBase = extractAnalysisProtocol(read0.current.protocol);
-    expect(await stub.saveAnalysisProtocol({
+    expect(await methods.saveAnalysisProtocol({
       actor: EDITOR,
       studyId: STUDY,
       base: apBase,
@@ -1928,7 +1937,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     await seedCleanInterview('int-eff-1', [{ i: 'What changed?' }, { p: 'We switched to morning huddles.' }], { number: 1 });
 
     // 1. Request reading 1 (uses protocol.models.reading effort = 'low'); active dedup checks effort too!
-    const r1 = await stub.requestReading({
+    const r1 = await methods.requestReading({
       actor: EDITOR,
       interviewId: 'int-eff-1',
       expectedGeneration: 0,
@@ -1939,8 +1948,17 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     expect(r1).toMatchObject({ status: 'accepted', generation: 1 });
     if (r1.status !== 'accepted') throw new Error('expected accepted');
 
+    // Old consumer without `supportsEffort: true` is refused with `unavailable` so it cannot spend a paid call at medium!
+    expect(await stub.claimRun({
+      runId: r1.runId,
+      recoveryEpoch: String(testEnv.ANALYSIS_RECOVERY_EPOCH),
+      claimNonce: 'old-consumer-nonce-0001',
+      supportsGroups: true,
+      now: T0 + 1,
+    })).toEqual({ status: 'unavailable' });
+
     // Same provider + model + effort ('low') deduplicates to existing run:
-    expect(await stub.requestReading({
+    expect(await methods.requestReading({
       actor: EDITOR,
       interviewId: 'int-eff-1',
       expectedGeneration: 0,
@@ -1951,7 +1969,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     })).toEqual({ status: 'existing', runId: r1.runId, generation: 1 });
 
     // Same provider + model at DIFFERENT effort ('high') returns state-changed instead of deduplicating!
-    expect(await stub.requestReading({
+    expect(await methods.requestReading({
       actor: EDITOR,
       interviewId: 'int-eff-1',
       expectedGeneration: 0,
@@ -1977,7 +1995,7 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
 
     // 2. Request contrasting reading 2 on the SAME provider/model at effort 'high':
     // reading-lens grouping (`sameModelChoice`) still groups both generations under `openai / gpt-6.2-sol` and pins generation 2!
-    const r2 = await stub.requestReading({
+    const r2 = await methods.requestReading({
       actor: EDITOR,
       interviewId: 'int-eff-1',
       expectedGeneration: 1,
@@ -1988,6 +2006,17 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     });
     expect(r2).toMatchObject({ status: 'accepted', generation: 2 });
     if (r2.status !== 'accepted') throw new Error('expected accepted');
+
+    // Reusing idempotencyKey with OpenRouter colon slug `{ model: 'openai/gpt-6.2-sol:high' }` (no effort) vs `{ model: 'openai/gpt-6.2-sol', effort: 'high' }` never collides!
+    expect(await stub.requestReadingV9({
+      actor: EDITOR,
+      interviewId: 'int-eff-1',
+      expectedGeneration: 1,
+      model: { provider: 'openai', model: 'gpt-6.2-sol:high' },
+      idempotencyKey: 'effort_read_high_key_0001',
+      budget: BUDGET,
+      now: T0 + 4,
+    })).toEqual({ status: 'invalid' });
 
     const readProvider2 = installProviderFixture({
       kind: 'success',
@@ -2011,11 +2040,11 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
 
     // 3. Cross-case with `readingModel: { provider: 'openai', model: 'gpt-6.2-sol' }` matches the lens (generation 2's passage)
     // and active cross-case dedup checks `sameModelAndEffort`.
-    const cc1 = await stub.requestCrossCase({
+    const cc1 = await methods.requestCrossCase({
       actor: EDITOR,
       studyId: STUDY,
       interviewIds: ['int-eff-1'],
-      readingModel: { provider: 'openai', model: 'gpt-6.2-sol' },
+      readingModel: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
       idempotencyKey: 'effort_cc_xhigh_key_0001',
       budget: BUDGET,
       now: T0 + 5,
@@ -2023,12 +2052,21 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     expect(cc1.status).toBe('accepted');
     if (cc1.status !== 'accepted') throw new Error('expected accepted');
 
+    // Old consumer without `supportsEffort: true` is refused on the `'xhigh'` cross-case run.
+    expect(await stub.claimRun({
+      runId: cc1.runId,
+      recoveryEpoch: String(testEnv.ANALYSIS_RECOVERY_EPOCH),
+      claimNonce: 'old-consumer-cc-nonce-01',
+      supportsGroups: true,
+      now: T0 + 5,
+    })).toEqual({ status: 'unavailable' });
+
     // Same model at DIFFERENT effort ('low') while 'xhigh' run is active -> busy!
-    expect(await stub.requestCrossCase({
+    expect(await methods.requestCrossCase({
       actor: EDITOR,
       studyId: STUDY,
       interviewIds: ['int-eff-1'],
-      readingModel: { provider: 'openai', model: 'gpt-6.2-sol' },
+      readingModel: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
       model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' },
       idempotencyKey: 'effort_cc_low_busy_key_01',
       budget: BUDGET,
@@ -2105,6 +2143,65 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
     });
     expect(asked.status).toBe('answered');
     expect((exploreProvider.requests[0].body as { reasoning?: { effort?: string } }).reasoning).toEqual({ effort: 'max' });
+
+    // 6. Export (`study.json`, `interviews.jsonl`, `readings.csv`, `README.md`) & `/mcp` `readStudyExport` preserve per-run `effort`.
+    const expStudy = await methods.readExportStudy({ actor: READER, studyId: STUDY });
+    const expPages = await methods.readExportInterviews({ actor: READER, studyId: STUDY, cursor: null, maximum: 10 });
+    if (expStudy.status !== 'found' || expPages.status !== 'page') throw new Error('expected export');
+    const expCtx = buildStudyExportContext(expStudy);
+    const metadata = buildStudyMetadataObject(expCtx, new Date(T0));
+    expect(metadata.comparisons[0].requestedModel).toEqual({ provider: 'openai', model: 'gpt-6.2-sol', effort: 'xhigh' });
+    expect(metadata.comparisons[0].readingModel).toEqual({ provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' });
+
+    const projected = projectExportInterview(expCtx, expPages.items[0]);
+    expect(projected.readings.map((r) => r.requestedModel)).toEqual([
+      { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' },
+      { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+    ]);
+    expect(readingsV2CsvHeader()).toContain('"requested_provider","requested_model","requested_effort","served_model"');
+    const csvRows = readingsV2CsvRows(projected);
+    expect(csvRows).toContain('"openai","gpt-6.2-sol","low"');
+    expect(csvRows).toContain('"openai","gpt-6.2-sol","high"');
+    const readme = buildExportV2Readme(expCtx);
+    expect(readme).toContain('- `requested_effort`:');
+    expect(readme).toContain('(none, minimal, low, medium, high, xhigh, or max)');
+
+    const mcpReadings = await readStudyExport(methods, READER, { studyId: STUDY, artifact: 'readings' });
+    expect(mcpReadings).toMatchObject({
+      status: 'artifact',
+      artifact: 'readings',
+      readings: [
+        { requestedModel: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' } },
+        { requestedModel: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' } },
+      ],
+    });
+    const mcpComparisons = await readStudyExport(methods, READER, { studyId: STUDY, artifact: 'comparisons' });
+    expect(mcpComparisons).toMatchObject({
+      status: 'artifact',
+      artifact: 'comparisons',
+      comparisons: [
+        {
+          requestedModel: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'xhigh' },
+          readingModel: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+        },
+      ],
+    });
+
+    // Legacy `requestReadingV8` strips `effort` on DO.
+    const v8Read = await stub.requestReadingV8({
+      actor: EDITOR,
+      interviewId: 'int-eff-1',
+      expectedGeneration: 2,
+      model: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' },
+      idempotencyKey: 'legacy_v8_strip_effort_01',
+      budget: BUDGET,
+      now: T0 + 10,
+    });
+    expect(v8Read).toMatchObject({ status: 'accepted', generation: 3 });
+    const afterV8List = await stub.listReadings({ actor: READER, interviewId: 'int-eff-1' });
+    if (afterV8List.status !== 'readings') throw new Error('expected readings');
+    expect(afterV8List.readings[2].model).toEqual({ provider: 'claude', model: 'claude-sonnet-5-5' });
+
     await assertCleanReferences();
   });
 });

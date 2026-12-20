@@ -326,7 +326,7 @@ describe('delivery envelopes', () => {
     expect(result.retryOptions).toEqual([{ delaySeconds: TRANSPORT_RETRY_DELAY_SECONDS }]);
     expect(provider.requests).toHaveLength(0);
     expect(seenClaims).toHaveLength(1);
-    expect(seenClaims[0]).toMatchObject({ runId: job.runId, supportsGroups: true });
+    expect(seenClaims[0]).toMatchObject({ runId: job.runId, supportsGroups: true, supportsEffort: true });
   });
 
   it('claims and executes a grouped cross-case run end-to-end with supportsGroups, attaching the comparison with its group and model metadata', async () => {

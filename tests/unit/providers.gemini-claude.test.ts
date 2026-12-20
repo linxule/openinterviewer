@@ -199,7 +199,7 @@ describe('GeminiProvider Interactions API', () => {
 
 describe('ClaudeProvider native structured output', () => {
   it.each([
-    ['claude-sonnet-5-5', 'none' as const, undefined, undefined],
+    ['claude-sonnet-5-5', 'none' as const, { type: 'disabled' }, undefined],
     ['claude-sonnet-5-5', 'minimal' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-sonnet-5-5', 'low' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-sonnet-5-5', 'medium' as const, { type: 'adaptive', display: 'omitted' }, 'medium'],
@@ -209,7 +209,7 @@ describe('ClaudeProvider native structured output', () => {
     ['claude-haiku-5-5', 'low' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-fable-5', 'medium' as const, { type: 'adaptive', display: 'omitted' }, 'medium'],
     ['claude-haiku-4-5', 'medium' as const, { type: 'adaptive', display: 'omitted' }, 'medium'],
-    ['claude-haiku-4-5', 'none' as const, undefined, undefined],
+    ['claude-haiku-4-5', 'none' as const, { type: 'disabled' }, undefined],
   ])('%s at effort %s sends thinking %j and effort %s, without forced tools or sampling', async (model, effort, thinking, expectedEffort) => {
     claudeCreateMock.mockResolvedValue({
       content: [
