@@ -174,7 +174,7 @@ it('discovers precisely the five tools, every researcher operation, navigable sc
   expect(names.sort()).toEqual([
     ...Object.keys(RESEARCHER_RPC_METHODS),
     'askStudy','saveAskReceipt','listExplorations','getExploration','draftFollowupStudy','readStudyExport',
-    'putStudyStimulus','readStudyStimulus','tryStudy',
+    'putStudyStimulus','readStudyStimulus','tryStudy','importInterviews',
   ].sort());
   expect(new Set(all.operations.map((op: {alias: string}) => op.alias)).size).toBe(names.length);
   for (const name of ['putStudyStimulus', 'readStudyStimulus', 'tryStudy']) {

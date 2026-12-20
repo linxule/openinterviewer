@@ -257,3 +257,147 @@ it('runs tryStudy on the real store and budget with zero interview rows, role/ma
   expect(hung.requests).toHaveLength(1);
   expect(hung.unexpected).toEqual([]);
 });
+
+it('imports raw transcript batches on the real store with role, maintenance, upfront validation, and replay checks', async () => {
+  // beforeEach seeds interview #1 via raw SQL without bumping next_interview_number.
+  await sql(`UPDATE studies SET next_interview_number = 2 WHERE id = ?`, STUDY);
+  const editor = researcherBridge(EDITOR, testEnv);
+  const reader = researcherBridge(READER, testEnv);
+  const countInterviews = async () =>
+    Number((await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = '${STUDY}'`))[0].n);
+  const before = await countInterviews();
+
+  const vtt = [
+    'WEBVTT',
+    '',
+    '00:00:02.000 --> 00:00:05.000',
+    '<v Dr. Lin>Walk me through your notes.</v>',
+    '',
+    '00:00:06.000 --> 00:00:11.000',
+    '<v Sam>I keep index cards on my desk.</v>',
+  ].join('\n');
+  const md = 'Interviewer: What stays behind?\n\nParticipant: Usually the sticky notes.';
+  const json = JSON.stringify({
+    sourceLabel: 'Field recorder 03',
+    turns: [
+      { speaker: 'Researcher', text: 'Any surprises?', offsetMs: 1000 },
+      { speaker: 'Participant', text: 'Voice memos were easier than typing.', offsetMs: 4200 },
+    ],
+  });
+
+  // Upfront validation failure writes 0 rows.
+  expect(
+    await editor('importInterviews', {
+      studyId: STUDY,
+      language: 'en',
+      items: [
+        { idempotencyKey: 'real-ok-0', text: md },
+        { idempotencyKey: 'real-bad-1', text: 'Interviewer: Hi?\n\nSpeaker 2: Hello.' },
+      ],
+    }),
+  ).toMatchObject({
+    status: 'invalid-items',
+    errors: [{ index: 1, reason: 'unmapped-speaker', unmappedSpeakers: ['Speaker 2'] }],
+  });
+  expect(await countInterviews()).toBe(before);
+
+  // Reader role is refused directly on item 0 without writing.
+  expect(
+    await reader('importInterviews', {
+      studyId: STUDY,
+      language: 'en',
+      items: [{ idempotencyKey: 'reader-attempt', text: md }],
+    }),
+  ).toEqual({ status: 'forbidden' });
+  expect(await countInterviews()).toBe(before);
+
+  // Draining holds batch imports.
+  await setMaintenance('draining');
+  expect(
+    await editor('importInterviews', {
+      studyId: STUDY,
+      language: 'en',
+      items: [{ idempotencyKey: 'draining-attempt', text: md }],
+    }),
+  ).toEqual({ status: 'held', reason: 'maintenance' });
+  await setMaintenance('open');
+
+  // Valid batch commits all 3 items cleanly via execute (paidCalls: 0).
+  const batchArgs = {
+    studyId: STUDY,
+    language: 'en',
+    items: [
+      {
+        idempotencyKey: 'mcp-batch-vtt',
+        sourceLabel: 'zoom-sam.vtt',
+        text: vtt,
+        speakerMapping: { 'Dr. Lin': 'interviewer', Sam: 'participant' },
+      },
+      { idempotencyKey: 'mcp-batch-md', text: md },
+      { idempotencyKey: 'mcp-batch-json', text: json },
+    ],
+  };
+  const committed = await executeSandbox('return await oi.interviews.importBatch(args);', batchArgs, editor);
+  expect(committed.stats.paidCalls).toBe(0);
+  expect(committed.result).toMatchObject({
+    status: 'completed',
+    importedCount: 3,
+    replayedCount: 0,
+    failedCount: 0,
+  });
+  expect(await countInterviews()).toBe(before + 3);
+
+  // Verify persisted turns, speaker labels, offsets, and inherited sourceLabel.
+  const importedResults = (committed.result as { results: Array<{ interview: { number: number } }> }).results;
+  const firstRead = await reader('readInterview', { studyId: STUDY, number: importedResults[0].interview.number });
+  expect(firstRead).toMatchObject({
+    status: 'found',
+    transcript: {
+      kind: 'imported',
+      sourceLabel: 'zoom-sam.vtt',
+      turns: [
+        { role: 'interviewer', speaker: 'Dr. Lin', text: 'Walk me through your notes.', offsetMs: 2000 },
+        { role: 'participant', speaker: 'Sam', text: 'I keep index cards on my desk.', offsetMs: 6000 },
+      ],
+    },
+  });
+  const thirdRead = await reader('readInterview', { studyId: STUDY, number: importedResults[2].interview.number });
+  expect(thirdRead).toMatchObject({
+    status: 'found',
+    transcript: {
+      kind: 'imported',
+      sourceLabel: 'Field recorder 03',
+    },
+  });
+
+  // Identical replay reports all 3 replayed and writes no duplicates.
+  expect(await editor('importInterviews', batchArgs)).toMatchObject({
+    status: 'completed',
+    importedCount: 3,
+    replayedCount: 3,
+    failedCount: 0,
+  });
+  expect(await countInterviews()).toBe(before + 3);
+
+  // Altering item 1's payload with the same key yields key-reused for item 1 while replaying items 0 and 2.
+  expect(
+    await editor('importInterviews', {
+      ...batchArgs,
+      items: [
+        batchArgs.items[0],
+        { idempotencyKey: 'mcp-batch-md', text: 'Interviewer: Different?\n\nParticipant: Altered text.' },
+        batchArgs.items[2],
+      ],
+    }),
+  ).toMatchObject({
+    status: 'completed',
+    importedCount: 2,
+    replayedCount: 2,
+    failedCount: 1,
+    results: [
+      { index: 0, status: 'imported', replayed: true },
+      { index: 1, status: 'key-reused' },
+      { index: 2, status: 'imported', replayed: true },
+    ],
+  });
+});

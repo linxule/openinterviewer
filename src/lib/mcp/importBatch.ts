@@ -1,0 +1,690 @@
+import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
+import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
+import {
+  MAX_SOURCE_LABEL_CHARS,
+  mergeImportedSegments,
+  parseTranscriptSource,
+  resolveSpeakerRoles,
+  SPEAKER_ROLES,
+  type SpeakerMapping,
+  type SpeakerRole,
+  type TranscriptFormat,
+} from '@/lib/import/parseTranscript';
+import { isValidRecordingOffsetMs } from '@/lib/import/timestamps';
+import type { PersonActor } from '@/lib/researcherActor';
+import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
+import type {
+  Forbidden,
+  Held,
+  ImportInterviewTurnInput,
+  InterviewListItem,
+  Invalid,
+  NotFound,
+  Unavailable,
+  WorkspaceMethods,
+} from '@/lib/storage/methods';
+import { WorkspaceStoreUnavailableError } from '@/lib/storage/resolve';
+import type { WorkspaceHoldReason } from '@/lib/storage/types';
+import type { OperationCallOptions } from './sandbox';
+import { isRecord } from './values';
+
+export const MAX_BATCH_IMPORT_ITEMS = 50;
+
+const STUDY_ID = /^[A-Za-z0-9-]{1,128}$/;
+const MAX_IMPORT_KEY_CHARS = 256;
+const MAX_SPEAKER_LABEL_CHARS = 200;
+const MAX_DATE_MS = 8_640_000_000_000_000;
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+
+export const IMPORT_BATCH_ERROR_REASONS = [
+  'duplicate-key',
+  'invalid-item',
+  'empty',
+  'invalid-format',
+  'no-turns',
+  'unmapped-speaker',
+  'turn-too-long',
+  'no-participant-turns',
+  'transcript-too-long',
+] as const;
+
+export type ImportBatchItemErrorReason = (typeof IMPORT_BATCH_ERROR_REASONS)[number];
+
+export type ImportBatchItemInput = {
+  idempotencyKey: string;
+  language?: InterviewLanguage;
+  conductedAt?: number | null;
+  sourceLabel?: string | null;
+  turns?: ImportInterviewTurnInput[];
+  text?: string;
+  formatHint?: TranscriptFormat;
+  speakerMapping?: { [speaker: string]: SpeakerRole };
+};
+
+export type ImportInterviewsInput = {
+  studyId: string;
+  language?: InterviewLanguage;
+  items: ImportBatchItemInput[];
+};
+
+export type ImportBatchItemError = {
+  index: number;
+  idempotencyKey: string;
+  sourceLabel: string | null;
+  reason: ImportBatchItemErrorReason;
+  error: string;
+  detectedSpeakers?: string[];
+  unmappedSpeakers?: string[];
+};
+
+export type ImportBatchItemResult =
+  | {
+      index: number;
+      idempotencyKey: string;
+      status: 'imported';
+      interview: InterviewListItem;
+      replayed: boolean;
+    }
+  | {
+      index: number;
+      idempotencyKey: string;
+      status: 'held';
+      reason: WorkspaceHoldReason;
+    }
+  | {
+      index: number;
+      idempotencyKey: string;
+      status: 'key-reused' | 'invalid' | 'forbidden' | 'not-found' | 'unavailable' | 'ambiguous' | 'skipped';
+    };
+
+export type ImportInterviewsReply =
+  | {
+      status: 'completed';
+      importedCount: number;
+      replayedCount: number;
+      failedCount: number;
+      results: ImportBatchItemResult[];
+    }
+  | {
+      status: 'invalid-items';
+      errors: ImportBatchItemError[];
+    }
+  | Invalid
+  | Forbidden
+  | NotFound
+  | Held
+  | Unavailable;
+
+type PreparedImportItem = {
+  index: number;
+  idempotencyKey: string;
+  language: InterviewLanguage;
+  conductedAt: number | null;
+  sourceLabel: string | null;
+  turns: ImportInterviewTurnInput[];
+};
+
+function isRepresentableTime(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_MS;
+}
+
+function isSpeakerRole(value: unknown): value is SpeakerRole {
+  return typeof value === 'string' && (SPEAKER_ROLES as readonly string[]).includes(value);
+}
+
+function isValidSpeakerMapping(value: unknown): value is SpeakerMapping {
+  if (!isRecord(value)) return false;
+  for (const role of Object.values(value)) {
+    if (!isSpeakerRole(role)) return false;
+  }
+  return true;
+}
+
+function errorKeyOf(value: unknown): string {
+  if (typeof value !== 'string' || hasLoneSurrogate(value)) return '';
+  return value.trim();
+}
+
+function errorLabelOf(value: unknown): string | null {
+  if (
+    typeof value !== 'string'
+    || value.length > MAX_SOURCE_LABEL_CHARS
+    || CONTROL_CHAR_RE.test(value)
+    || hasLoneSurrogate(value)
+  ) {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function validateStructuredTurns(
+  turns: unknown,
+  index: number,
+  idempotencyKey: string,
+  sourceLabel: string | null,
+): { ok: true; turns: ImportInterviewTurnInput[] } | { ok: false; error: ImportBatchItemError } {
+  if (!Array.isArray(turns)) {
+    return {
+      ok: false,
+      error: { index, idempotencyKey, sourceLabel, reason: 'invalid-item', error: 'turns must be an array.' },
+    };
+  }
+  if (turns.length === 0) {
+    return {
+      ok: false,
+      error: { index, idempotencyKey, sourceLabel, reason: 'no-turns', error: 'turns must contain at least one turn.' },
+    };
+  }
+
+  const normalized: ImportInterviewTurnInput[] = [];
+  let totalChars = 0;
+  let hasParticipant = false;
+
+  for (let i = 0; i < turns.length; i += 1) {
+    const turn = turns[i];
+    if (!isRecord(turn)) {
+      return {
+        ok: false,
+        error: { index, idempotencyKey, sourceLabel, reason: 'invalid-item', error: `Turn ${i + 1} must be an object.` },
+      };
+    }
+    if (turn.role !== 'interviewer' && turn.role !== 'participant') {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey,
+          sourceLabel,
+          reason: 'invalid-item',
+          error: `Turn ${i + 1} role must be "interviewer" or "participant".`,
+        },
+      };
+    }
+    if (typeof turn.text !== 'string' || turn.text.trim() === '' || hasLoneSurrogate(turn.text)) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey,
+          sourceLabel,
+          reason: 'invalid-item',
+          error: `Turn ${i + 1} text must be a non-empty valid UTF-16 string.`,
+        },
+      };
+    }
+    if (turn.text.length > MAX_ANSWER_CHARS) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey,
+          sourceLabel,
+          reason: 'turn-too-long',
+          error: `Turn ${i + 1} exceeds the ${MAX_ANSWER_CHARS}-character limit (${turn.text.length} characters).`,
+        },
+      };
+    }
+    if (
+      turn.speaker !== undefined
+      && turn.speaker !== null
+      && (
+        typeof turn.speaker !== 'string'
+        || turn.speaker.length > MAX_SPEAKER_LABEL_CHARS
+        || CONTROL_CHAR_RE.test(turn.speaker)
+        || hasLoneSurrogate(turn.speaker)
+      )
+    ) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey,
+          sourceLabel,
+          reason: 'invalid-item',
+          error: `Turn ${i + 1} speaker must be a string up to ${MAX_SPEAKER_LABEL_CHARS} characters with no control characters.`,
+        },
+      };
+    }
+    if (turn.offsetMs !== undefined && turn.offsetMs !== null && !isValidRecordingOffsetMs(turn.offsetMs)) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey,
+          sourceLabel,
+          reason: 'invalid-item',
+          error: `Turn ${i + 1} offsetMs must be a valid non-negative millisecond offset.`,
+        },
+      };
+    }
+
+    totalChars += turn.text.length;
+    if (totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey,
+          sourceLabel,
+          reason: 'transcript-too-long',
+          error: `Imported transcript exceeds the ${MAX_IMPORTED_TRANSCRIPT_CHARS}-character limit.`,
+        },
+      };
+    }
+    if (turn.role === 'participant') hasParticipant = true;
+
+    const speaker = typeof turn.speaker === 'string' && turn.speaker.trim() !== '' ? turn.speaker.trim() : null;
+    normalized.push({
+      role: turn.role,
+      text: turn.text,
+      ...(speaker !== null ? { speaker } : {}),
+      ...(turn.offsetMs !== undefined && turn.offsetMs !== null ? { offsetMs: turn.offsetMs } : {}),
+    });
+  }
+
+  if (!hasParticipant) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey,
+        sourceLabel,
+        reason: 'no-participant-turns',
+        error: 'Imported transcript must include at least one participant turn.',
+      },
+    };
+  }
+
+  return { ok: true, turns: normalized };
+}
+
+function validateAndPrepareItem(
+  rawItem: unknown,
+  index: number,
+  defaultLanguage: unknown,
+  seenKeys: Set<string>,
+): { ok: true; item: PreparedImportItem } | { ok: false; error: ImportBatchItemError } {
+  if (!isRecord(rawItem)) {
+    return {
+      ok: false,
+      error: { index, idempotencyKey: '', sourceLabel: null, reason: 'invalid-item', error: 'Item must be an object.' },
+    };
+  }
+
+  const safeKey = errorKeyOf(rawItem.idempotencyKey);
+  const safeLabel = errorLabelOf(rawItem.sourceLabel);
+
+  if (
+    typeof rawItem.idempotencyKey !== 'string'
+    || safeKey.length === 0
+    || rawItem.idempotencyKey.length > MAX_IMPORT_KEY_CHARS
+    || CONTROL_CHAR_RE.test(rawItem.idempotencyKey)
+    || hasLoneSurrogate(rawItem.idempotencyKey)
+  ) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: safeLabel,
+        reason: 'invalid-item',
+        error: `idempotencyKey must be a non-empty string up to ${MAX_IMPORT_KEY_CHARS} characters with no control characters.`,
+      },
+    };
+  }
+
+  if (seenKeys.has(safeKey)) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: safeLabel,
+        reason: 'duplicate-key',
+        error: `Duplicate idempotencyKey "${safeKey}" in the same batch.`,
+      },
+    };
+  }
+  seenKeys.add(safeKey);
+
+  const effectiveLanguage = rawItem.language !== undefined ? rawItem.language : defaultLanguage;
+  if (!isInterviewLanguage(effectiveLanguage)) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: safeLabel,
+        reason: 'invalid-item',
+        error: `language must be one of: ${INTERVIEW_LANGUAGES.join(', ')}.`,
+      },
+    };
+  }
+
+  if (rawItem.conductedAt !== undefined && rawItem.conductedAt !== null && !isRepresentableTime(rawItem.conductedAt)) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: safeLabel,
+        reason: 'invalid-item',
+        error: 'conductedAt must be an epoch millisecond integer between 0 and 8640000000000000.',
+      },
+    };
+  }
+  const conductedAt = rawItem.conductedAt ?? null;
+
+  if (
+    rawItem.sourceLabel !== undefined
+    && rawItem.sourceLabel !== null
+    && (
+      typeof rawItem.sourceLabel !== 'string'
+      || rawItem.sourceLabel.length > MAX_SOURCE_LABEL_CHARS
+      || CONTROL_CHAR_RE.test(rawItem.sourceLabel)
+      || hasLoneSurrogate(rawItem.sourceLabel)
+    )
+  ) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: null,
+        reason: 'invalid-item',
+        error: `sourceLabel must be a string up to ${MAX_SOURCE_LABEL_CHARS} characters with no control characters.`,
+      },
+    };
+  }
+  const explicitSourceLabel = safeLabel;
+
+  const hasTurns = rawItem.turns !== undefined;
+  const hasText = rawItem.text !== undefined;
+  if (hasTurns === hasText) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: explicitSourceLabel,
+        reason: 'invalid-item',
+        error: 'Provide either turns or text for each item, not both or neither.',
+      },
+    };
+  }
+
+  if (hasTurns) {
+    const validated = validateStructuredTurns(rawItem.turns, index, safeKey, explicitSourceLabel);
+    if (!validated.ok) return validated;
+    return {
+      ok: true,
+      item: {
+        index,
+        idempotencyKey: safeKey,
+        language: effectiveLanguage,
+        conductedAt,
+        sourceLabel: explicitSourceLabel,
+        turns: validated.turns,
+      },
+    };
+  }
+
+  if (typeof rawItem.text !== 'string' || hasLoneSurrogate(rawItem.text)) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: explicitSourceLabel,
+        reason: 'invalid-item',
+        error: 'text must be a valid UTF-16 string.',
+      },
+    };
+  }
+
+  let speakerMapping: SpeakerMapping | null = null;
+  if (rawItem.speakerMapping !== undefined && rawItem.speakerMapping !== null) {
+    if (!isValidSpeakerMapping(rawItem.speakerMapping)) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: 'invalid-item',
+          error: 'speakerMapping must map speaker names to interviewer, participant, or omit.',
+        },
+      };
+    }
+    speakerMapping = rawItem.speakerMapping;
+  }
+
+  const parsed = parseTranscriptSource(
+    rawItem.text,
+    rawItem.formatHint !== undefined ? { formatHint: rawItem.formatHint as TranscriptFormat } : undefined,
+  );
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: explicitSourceLabel,
+        reason: parsed.reason,
+        error: parsed.error,
+      },
+    };
+  }
+
+  const resolvedSourceLabel = explicitSourceLabel ?? parsed.sourceLabel ?? null;
+  if (resolvedSourceLabel !== null && hasLoneSurrogate(resolvedSourceLabel)) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: explicitSourceLabel,
+        reason: 'invalid-item',
+        error: 'Transcript sourceLabel contains an invalid UTF-16 surrogate.',
+      },
+    };
+  }
+
+  const roles = resolveSpeakerRoles(parsed.speakers, speakerMapping, { fallbackPositional: false });
+  if (!roles.ok) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: resolvedSourceLabel,
+        reason: 'unmapped-speaker',
+        error: `Unmapped speaker(s): ${roles.unmappedSpeakers.join(', ')}. Provide speakerMapping with interviewer, participant, or omit.`,
+        detectedSpeakers: parsed.speakers,
+        unmappedSpeakers: roles.unmappedSpeakers,
+      },
+    };
+  }
+
+  const merged = mergeImportedSegments(parsed.segments, roles.mapping, { format: parsed.format });
+  if (!merged.ok) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: resolvedSourceLabel,
+        reason: merged.reason,
+        error: merged.error,
+      },
+    };
+  }
+
+  if (merged.totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) {
+    return {
+      ok: false,
+      error: {
+        index,
+        idempotencyKey: safeKey,
+        sourceLabel: resolvedSourceLabel,
+        reason: 'transcript-too-long',
+        error: `Imported transcript has ${merged.totalChars} characters, exceeding the ${MAX_IMPORTED_TRANSCRIPT_CHARS}-character limit.`,
+      },
+    };
+  }
+
+  const preparedTurns: ImportInterviewTurnInput[] = [];
+  for (let i = 0; i < merged.turns.length; i += 1) {
+    const turn = merged.turns[i];
+    if (hasLoneSurrogate(turn.text) || (turn.speaker !== null && hasLoneSurrogate(turn.speaker))) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: resolvedSourceLabel,
+          reason: 'invalid-item',
+          error: `Turn ${i + 1} contains an invalid UTF-16 surrogate.`,
+        },
+      };
+    }
+    preparedTurns.push({
+      role: turn.role,
+      text: turn.text,
+      ...(turn.speaker !== null ? { speaker: turn.speaker } : {}),
+      ...(turn.offsetMs !== undefined && turn.offsetMs !== null ? { offsetMs: turn.offsetMs } : {}),
+    });
+  }
+
+  return {
+    ok: true,
+    item: {
+      index,
+      idempotencyKey: safeKey,
+      language: effectiveLanguage,
+      conductedAt,
+      sourceLabel: resolvedSourceLabel,
+      turns: preparedTurns,
+    },
+  };
+}
+
+function summarizeBatch(results: ImportBatchItemResult[]): ImportInterviewsReply {
+  let importedCount = 0;
+  let replayedCount = 0;
+  let failedCount = 0;
+  for (const entry of results) {
+    if (entry.status === 'imported') {
+      importedCount += 1;
+      if (entry.replayed) replayedCount += 1;
+    } else {
+      failedCount += 1;
+    }
+  }
+  return { status: 'completed', importedCount, replayedCount, failedCount, results };
+}
+
+/**
+ * Validates every item in a transcript batch upfront (writing nothing when any
+ * item fails validation), then commits prepared items sequentially to the
+ * workspace store using `methods.importInterview` (`paid: false`).
+ */
+export async function importInterviewBatch(
+  methods: Pick<WorkspaceMethods, 'importInterview'>,
+  actor: PersonActor,
+  input: Record<string, unknown>,
+  options?: OperationCallOptions,
+): Promise<ImportInterviewsReply> {
+  const { studyId, language, items } = input;
+  if (
+    typeof studyId !== 'string'
+    || !STUDY_ID.test(studyId)
+    || !Array.isArray(items)
+    || items.length === 0
+    || items.length > MAX_BATCH_IMPORT_ITEMS
+  ) {
+    return { status: 'invalid' };
+  }
+
+  const prepared: PreparedImportItem[] = [];
+  const errors: ImportBatchItemError[] = [];
+  const seenKeys = new Set<string>();
+
+  for (let index = 0; index < items.length; index += 1) {
+    const result = validateAndPrepareItem(items[index], index, language, seenKeys);
+    if (result.ok) {
+      prepared.push(result.item);
+    } else {
+      errors.push(result.error);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { status: 'invalid-items', errors };
+  }
+
+  const results: ImportBatchItemResult[] = [];
+  const appendSkippedFrom = (startIndex: number) => {
+    for (let j = startIndex; j < prepared.length; j += 1) {
+      results.push({ index: prepared[j].index, idempotencyKey: prepared[j].idempotencyKey, status: 'skipped' });
+    }
+  };
+
+  for (let index = 0; index < prepared.length; index += 1) {
+    if (index > 0 && (options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt))) {
+      appendSkippedFrom(index);
+      break;
+    }
+
+    const item = prepared[index];
+    let reply: Awaited<ReturnType<WorkspaceMethods['importInterview']>>;
+    try {
+      reply = await methods.importInterview({
+        actor,
+        studyId,
+        idempotencyKey: item.idempotencyKey,
+        language: item.language,
+        turns: item.turns,
+        conductedAt: item.conductedAt,
+        sourceLabel: item.sourceLabel,
+        now: Date.now(),
+      });
+    } catch (error) {
+      reply = { status: error instanceof WorkspaceStoreUnavailableError ? 'unavailable' : 'ambiguous' };
+    }
+
+    if (
+      index === 0
+      && (reply.status === 'forbidden' || reply.status === 'not-found' || reply.status === 'held' || reply.status === 'unavailable')
+    ) {
+      return reply;
+    }
+
+    if (reply.status === 'imported') {
+      results.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        status: 'imported',
+        interview: reply.interview,
+        replayed: reply.replayed,
+      });
+      continue;
+    }
+
+    if (reply.status === 'key-reused' || reply.status === 'invalid') {
+      results.push({ index: item.index, idempotencyKey: item.idempotencyKey, status: reply.status });
+      continue;
+    }
+
+    if (reply.status === 'held') {
+      results.push({ index: item.index, idempotencyKey: item.idempotencyKey, status: 'held', reason: reply.reason });
+    } else {
+      results.push({ index: item.index, idempotencyKey: item.idempotencyKey, status: reply.status });
+    }
+    appendSkippedFrom(index + 1);
+    break;
+  }
+
+  return summarizeBatch(results);
+}

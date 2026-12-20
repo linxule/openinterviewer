@@ -32,7 +32,7 @@ Ask only what you cannot find out:
 - Install, update, or one operation on an existing installation? An existing installation has a receipt at `cloudflare/installations/<install>-<env>/receipt.json`, or under the folder given with `--state-dir`.
 - The installation name and environment (`production` or `staging`).
 - For a first installation: the default provider, other provider keys, the jurisdiction and whether a web address exists. The install guide explains each. The jurisdiction cannot be changed later, and it does not cover AI Gateway processing: where participants must be told, the researcher says so in the consent text.
-- For an update: which one operation. Each run does one thing: deploy the release, change the default provider, add, replace or forget provider keys, replace the Run token or change the Cloudflare Access settings (`--change-access`).
+- For an update: which one operation. Each run does one thing: deploy the release, change the default provider, add, replace or forget provider keys, replace the Run token or change the Cloudflare Access settings (`--change-access`). Before deploying a release that raises the workspace schema floor (such as Schema 8 / Backup Format 8, a one-way upgrade), read `docs/operations/runbook.md` ("Update to a release that changes the schema") and drain, freeze, and take a backup first.
 
 ## Prepare the release
 
@@ -62,7 +62,7 @@ If an `update` operation stops part way, the same command finishes it. Every oth
 
 ## Run the operator CLI
 
-The operator CLI changes maintenance states, backs up, imports and restores. In 6.0 it reads the Cloudflare Access service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`) and `OPERATOR_TOKEN` as one JSON object on standard input, or asks for them at hidden prompts in a terminal. It does not read them from the environment. Only the person supplies them.
+The operator CLI changes maintenance states, backs up, imports and restores. It reads the Cloudflare Access service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`) and `OPERATOR_TOKEN` as one JSON object on standard input, or asks for them at hidden prompts in a terminal. It does not read them from the environment. Only the person supplies them.
 
 A state change, restore or activation whose reply is lost exits 1 with `outcome unknown`. Never repeat it: run `status` first (runbook, "When the outcome is unknown").
 

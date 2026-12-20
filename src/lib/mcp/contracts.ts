@@ -9,6 +9,7 @@ import type {
   askWholeTranscripts, generateFollowupFromComparison, listTranscriptQuestions, saveTranscriptQuestion,
 } from '@/lib/reading/studyActions';
 import type { ArtifactInput, readStimulusSlice, readStudyExport } from './export';
+import type { ImportInterviewsInput, ImportInterviewsReply } from './importBatch';
 
 type Contract<Input, Reply> = { input: Input; reply: Reply };
 type DeploymentNotReady = { status: 'unavailable'; code: 'DEPLOYMENT_NOT_READY' };
@@ -26,6 +27,7 @@ export type Composed = {
   putStudyStimulus: Contract<{ studyId: string; html: string }, PutStudyStimulusReply | WriteFailure>;
   readStudyStimulus: Contract<{ studyId: string; stimulusId: string; offset?: number; limit?: number }, Awaited<ReturnType<typeof readStimulusSlice>>>;
   tryStudy: Contract<TryDraftRequest, TryDraftOutcome | WriteFailure>;
+  importInterviews: Contract<ImportInterviewsInput, ImportInterviewsReply | WriteFailure>;
 };
 type ClientFields<T> = T extends unknown ? Omit<T, 'actor' | 'now' | 'budget'> : never;
 type RpcReply<M extends ResearcherRpcMethod> = M extends 'whoAmI' ? Exclude<MeReply, SignedOut>

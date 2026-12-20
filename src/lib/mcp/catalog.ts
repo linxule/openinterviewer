@@ -65,6 +65,7 @@ const composed = {
   putStudyStimulus: ['stimuli.put', 'Store an HTML prototype (up to 1 MiB UTF-8) on a study; identical HTML is deduplicated. Returns the stored stimulusId and sha256 for protocol.stimulus.source.', 'collect', 'researcher-mutation', false],
   readStudyStimulus: ['stimuli.read', 'Read a stored HTML prototype in UTF-16 slices bounded by result bytes; pass nextOffset back as offset until nextOffset is null.', 'see', 'read', false],
   tryStudy: ['studies.try', 'Run one unpersisted practice interviewer turn on a draft protocol, charged to your AI budget and stored nowhere. Omit studyId for an unsaved study; turns: [] tries the opening.', 'collect', 'researcher-ai', true],
+  importInterviews: ['interviews.importBatch', 'Import a batch of human or field interview transcripts (structured turns or raw VTT, SRT, Markdown/text, JSON, or JSONL with speaker roles); validates every item before writing and commits replay-safely by idempotencyKey.', 'collect', 'researcher-mutation', false],
 } as const satisfies Record<keyof Composed, readonly [...Entry, Action, OperationClass, boolean]>;
 
 export type Operation = keyof OperationContracts;

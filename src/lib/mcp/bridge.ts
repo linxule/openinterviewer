@@ -20,6 +20,7 @@ import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
 import { maintenanceClass, operationByName, type Operation } from './catalog';
 import type { Composed } from './contracts';
 import { readStimulusSlice, readStudyExport, type ArtifactInput } from './export';
+import { importInterviewBatch } from './importBatch';
 import type { OperationCall, OperationCallOptions } from './sandbox';
 
 const isRpc = (name: Operation): name is ResearcherRpcMethod => Object.hasOwn(RESEARCHER_RPC_METHODS, name);
@@ -130,6 +131,8 @@ export function researcherBridge(actor: PersonActor, env: WorkerEnv): OperationC
           if (utf8Bytes(html) > MAX_STIMULUS_HTML_BYTES) return { status: 'too-large' };
           return await methods.putStudyStimulus({ actor, studyId, html, now: Date.now() });
         }
+        case 'importInterviews':
+          return await importInterviewBatch(methods, actor, fields, options);
         case 'askStudy':
           return await askWholeTranscripts({
             ...fields as Composed['askStudy']['input'], ...ctx,
